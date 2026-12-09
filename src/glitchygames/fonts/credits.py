@@ -17,12 +17,13 @@ pin. The ``font-credits`` tool lists both.
 
 from __future__ import annotations
 
+import io
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.fonts.font_cache import font_cache_root
-from glitchygames.fonts.font_licenses import COPYRIGHT_LINE, artifact_path, artifact_problem
+from glitchygames.fonts.font_licenses import COPYRIGHT_LINE, artifact_path, verify_artifact
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -217,12 +218,20 @@ def _artifact_text(
 ) -> str | None:
     """Read one artifact's text when it is present and verified.
 
+    The text is the bytes that were verified, read once (``verify_artifact``): a file replaced
+    after the check can neither change the text nor fail a second read. They are read as text
+    mode reads a file (every line end becomes a newline: upstream license files keep CRLF,
+    pinned byte for byte). A byte that is not UTF-8 is shown as U+FFFD, so a pinned notice in
+    another encoding is still shown, never hidden and never a crash in the player's prompt.
+
     Returns:
         str | None: The text, or None when the artifact is absent or fails its pin.
     """
     path = artifact_path(
         entry=entry, artifact=artifact, directory=catalog.directory, root=cache_root
     )
-    if path is None or artifact_problem(entry=entry, artifact=artifact, path=path) is not None:
+    content, _problem = verify_artifact(entry=entry, artifact=artifact, path=path)
+    if content is None:
         return None
-    return path.read_text(encoding='utf-8')
+    with io.TextIOWrapper(io.BytesIO(content), encoding='utf-8', errors='replace') as text:
+        return text.read()

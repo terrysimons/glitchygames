@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from glitchygames import clock
 from glitchygames.ai import get_sprite_size_hint
-from glitchygames.ai.local_service import ChatChoice
+from glitchygames.ai.chat_models import ChatChoice
 from glitchygames.ai.sprite_generator import PIXEL_ROWS_ERROR_PREFIX
 from glitchygames.checks import required
 from glitchygames.sprites.pixel_utils import normalize_pixel_rows
@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     import tenacity
 
     from bitmappy.protocols import QueueReader, QueueWriter
-    from glitchygames.ai.local_service import ChatClient, ChatResponse
+    from glitchygames.ai.chat_models import ChatClient, ChatResponse
 
 
 def _setup_ai_worker_logging() -> logging.Logger:

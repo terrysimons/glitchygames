@@ -1330,6 +1330,18 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'every game and engine context.'
         ),
     },
+    'fonts/download_client.py': {
+        '_REGISTRY': (
+            "S9: the page's font download client installer, installed once by its page; the "
+            'desktop installs none.'
+        ),
+    },
+    'fonts/font_cache.py': {
+        '_FONT_WRITE_OBSERVERS': (
+            "S11: the browser's IndexedDB flush, registered once by its page; no desktop code "
+            'registers one.'
+        ),
+    },
     'fonts/font_manager.py': {
         'FontManager._font_cache': (
             'R9: fonts by their settings and the file each was made from (a system font found '

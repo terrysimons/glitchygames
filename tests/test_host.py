@@ -962,6 +962,7 @@ def font_start(*, requests: tuple[FontRequest, ...] = ()) -> FontStart:
         policy=MissingFontsPolicy.ERROR,
         command_name='hosted-game',
         player_can_answer=False,
+        asks_before_downloading=False,
     )
 
 
@@ -1006,8 +1007,9 @@ class TestHostFontStep:
     ):
         """A missing face is fetched (the hosts are doubles) between pumps of these doors."""
         monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(tmp_path / 'cache'))
-        for module in ('glitchygames.fonts.session', 'glitchygames.fonts.loader'):
-            mocker.patch(f'{module}.reason_font_downloads_are_off', return_value=None)
+        mocker.patch(
+            'glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None
+        )
         hosts = FontHosts()
         request = hosted_font_request(directory=tmp_path)
         hosts.serve_jsdelivr(

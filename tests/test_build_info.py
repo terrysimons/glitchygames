@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tarfile
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,7 @@ import pytest
 from scripts import write_build_stamp as write_build_stamp_script
 
 from glitchygames import build_info
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.build_info import (
     ARCHIVE_FILE_NAME,
     BUILD_STAMP_FILE_NAME,
@@ -219,6 +221,15 @@ class TestGitCheckout:
         mocker.patch.object(build_info.shutil, 'which', return_value=None)
 
         assert git_checkout_revision(package_directory=package_directory) is None
+
+    def test_a_browser_page_starts_no_git(self, tmp_path, mocker, monkeypatch):
+        """A page can start no program: a real checkout gets no git answer, and git never runs."""
+        package_directory = _repository_with_package(tmp_path)
+        run_command = mocker.patch.object(build_info, 'run_command')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        assert git_checkout_revision(package_directory=package_directory) is None
+        run_command.assert_not_called()
 
     @pytest.mark.parametrize(
         'failure', [TimeoutExpired(cmd='git', timeout=5.0), OSError('git vanished')]

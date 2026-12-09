@@ -45,6 +45,31 @@ ACCEPTED_FONT_LICENSES: Final[frozenset[str]] = frozenset({
     'LicenseRef-k8x12',
 })
 
+# Each license's name as players read it in the download prompt (decision 16: "Free license: SIL
+# Open Font License 1.1"); a license not listed (a LicenseRef text) is named by its SPDX id
+LICENSE_NAMES: Final[MappingProxyType[str, str]] = MappingProxyType({
+    'OFL-1.1': 'SIL Open Font License 1.1',
+    'Apache-2.0': 'Apache License 2.0',
+    'MIT': 'MIT License',
+    'CC-BY-4.0': 'Creative Commons Attribution 4.0',
+    'CC0-1.0': 'Creative Commons Zero 1.0',
+    'Bitstream-Vera': 'Bitstream Vera Fonts License',
+    'Ubuntu-font-1.0': 'Ubuntu Font Licence 1.0',
+})
+
+
+def license_name(*, spdx: str) -> str:
+    """Name a license as players read it.
+
+    Args:
+        spdx: The license's SPDX id.
+
+    Returns:
+        Its name from ``LICENSE_NAMES``, else the id itself.
+    """
+    return LICENSE_NAMES.get(spdx, spdx)
+
+
 # What each license needs at minimum (the owner, 2026-12-06). Apache-2.0 also records a NOTICE file
 # when upstream has one, and CC-BY-4.0's attribution is shown to players. Bitstream-Vera is not in
 # the owner's list: its license makes the copyright and permission notices part of every copy, and

@@ -2582,6 +2582,45 @@ standard library's `tomllib`. In order:
 
 ## Code quality
 
+- **Browser code paths: what the static guard leaves to run-time gates** (2026-12-08, the
+  browser path sweep on feature/bitmappy-controller-layers). `tests/test_build_browser_bundle.py`
+  `TestBrowserCodePaths` reads every module that loads with what a page imports and fails on a
+  desktop-only import (httpx2, an engine subpackage the bundle leaves out) and on any thread or
+  process start not listed with its gate (`BROWSER_UNREACHED_STARTS`). Open:
+  - Imports inside functions are not followed, so lazily imported desktop paths rest on their
+    gates alone. Each, with its gate (followed to a fixed point by the 2026-12-08 review):
+    - The AI console (`ai_console.py`): its thread (1055), `glitchygames.ai.local_service`
+      (1060, httpx2), `glitchygames.services` (1061-1062, left out of the bundle), and through
+      `saved_sprites.save_sprite` `glitchygames.api.client` (left out). The console exists only
+      with an AI link (`game_engine.py` `_host_sources`, `self.ai_link is None`), and Lucid
+      Circuit is unavailable on emscripten.
+    - The font download session (`fonts/session.py` 249, its `ThreadPoolExecutor`): font
+      downloads are unavailable on emscripten (`loader._reason_there_is_no_session`).
+    - `replay/tools/traces.py` 389 -> `replay/tools/golden_traces` -> `glitchygames.testing.keys`
+      (left out): `--record-golden-trace` only, a tool option no page passes.
+    - `replay/tools/font_cache_tools.py` 396 -> `glitchygames.fonts.fetch` (httpx2): the
+      font-cache fill tools only.
+    Done in part (2026-12-08): `test_every_browser_game_starts_no_thread_or_process_on_a_page`
+    runs each browser game on the browser's platform, faked before the game's import, through
+    `start_async` for 10 ticks, every start API the static guard lists made to fail
+    (`BROWSER_STARTER_CALLS` proves each is refused; it found `print_system_info`'s `uname -p`,
+    now skipped on a page). Open: it covers only a start with the page's default arguments and no
+    input, so paths behind a player's action (the AI console, a font Download, Load and Save) rest
+    on their gates; a scripted input per game would reach them. It also skips boot.py's install
+    steps (clipboard, user files, disk-save observer, font client, Masterhub bridge, frame
+    probe), which need Pyodide's js module; a stand-in `js` module would let it run them.
+  - Done (2026-12-08): the six starts once kept off a page only by what Pyodide lacks
+    (`build_info._git_output`, `machine_state._tool_output`, ControllerAudio's three players,
+    `VoiceAssistant.start_listening`, which tells the player, with
+    `stop_listening_and_respond` as a backstop) now check `browser_platform.in_browser()` first.
+  - Done (2026-12-08): every standard-library read of the processor, which asks `uname -p` in a
+    child process, is skipped on a page: `print_system_info`, `replay/processing.py`
+    `machine_description` and `machine_state`'s other-systems branch. Not gated:
+    `src/glitchygames/testing/text_metrics.py` (`platform.platform()`), as no bundle ships
+    `glitchygames.testing`.
+  - A `threading.Thread` subclass started by `.start()` is not seen by the scan.
+  - Done (2026-12-08): the font loader invariant (`tests/fonts/test_font_loader.py`) uses
+    `tests/ast_scanning.py`'s `import_closure`, so one walker remains.
 - **Four scripts still start their children themselves** (2026-11-22, the launcher fix,
   bugs/2026-11-20-process-stop-tests-failed-under-load.md). `scripts/audio_glitch_probe.py`,
   `scripts/build_browser_bundle.py` (two) and `scripts/generate_sbom.py` call `subprocess.run`, so
@@ -3053,19 +3092,140 @@ not). Found while bringing `tests/effects` under ty (plans/2026-11-26-ty-checks-
 
 Master plan: plans/2026-12-05-font-library.md (the engine's catalog, cache, fetcher, shaping,
 script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled core) was done
-2026-12-05, and so was sub-plan 2 (front-end capabilities and rendering by script). **To do:**
-sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, script packs
-(Japanese first), right-to-left, our mirror (the entry below) and the loading screen.
+2026-12-05, so was sub-plan 2 (front-end capabilities and rendering by script), and sub-plan 3
+(the fetcher, the loader and the cache tools; only Vera ships, the browser downloads too) on
+2026-12-08. **To do:** sub-plans 4 to 8, in the master's order: builds, script packs (Japanese
+first; the per-run script fallback, decision 2b, belongs to sub-plan 5), right-to-left, our
+mirror (the entry below) and the loading screen's vignettes.
 
-**To do (found in sub-plan 3's Task 13):** a way for a player to reset the remembered "don't
+**Owner calls open after sub-plan 3** (details in docs/glitchygames/fonts/index.md, "Open
+questions"): Lexend's credit line (the name-table copyright lacks the Reserved Font Name
+sentence); the named exception that gives five faces (Noto Sans, Noto Sans Mono, JetBrains Mono)
+a `url` source though their releases exist (the release zips are 20 to 140 times the faces);
+second, browser-readable sources for Bungee and Monogram; where the download prompt shows each
+license's address; opening input devices before the font step (below); a timeout for the browser
+flush (below); when WOFF2 is cataloged (below); `browser/` outside lint and type checks (below).
+
+**To do (found in sub-plan 3):** a way for a player to reset the remembered "don't
 ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
 `font-cache-clear` deliberately keeps): today it is only undone by deleting that file by hand.
 
-**To do (found in sub-plan 3's Task 13, carry 8):** a host lookup that hangs can delay the exit of
+**To do (found in sub-plan 3):** a host lookup that hangs can delay the exit of
 a CLI process that downloaded fonts (`font-cache-fill`): the download session lets its
 host-lookup threads go without waiting (session rule 8), but a thread still blocked in the
 system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
 doubles, so they never start such a thread and cannot show it.
+
+**To do (found in sub-plan 3; the owner's call pending): a gamepad
+answers the font screens.** No gamepad press reaches the loader's screens today (the browser's
+prompt and error screen, the desktop's report): the joystick and controller managers, the only
+code that opens devices, are made in `GameEngine._build_game` (`_initialize_event_managers`),
+after the font step, and SDL queues a device's button presses only once it is open
+(docs/glitchygames/fonts/index.md, "No gamepad"). The fix: open the devices
+before `host.prepare_fonts[_async]`, then read them with the engine's existing mapping,
+`GamepadChoiceButtons` (`scenes/builtin_scenes/gamepad_choice.py`): A or Start for Download or
+Play with substitute fonts, B or Back for Play without; Next and Previous need buttons the
+engine has no mapping for yet (the shoulders or the D-pad). It changes when every live run opens
+its devices, so what a recording's device records hold and in what order: decide that first.
+Two siblings list gamepad presses that cannot arrive for the same reason, and would start
+working with it: `fonts/loading_screen.py` `DISMISSING_EVENT_TYPES` (the desktop report) and
+`crt_power_on.py` `SKIP_EVENT_TYPES` (the power-on also runs before `_build_game`).
+
+**To do (found in sub-plan 3; the owner's call pending): a browser flush
+that never ends.** `browser/browser_storage.py` `_sync` waits for `FS.syncfs`'s callback, and
+IDBFS can fail to call it: Pyodide 314.0.3's Emscripten (`src/lib/libidbfs.js`) calls
+`db.transaction` in `reconcile` outside any try block, so after an asynchronous `getDB` a throw
+there goes to the browser's event loop and the callback never runs. The boot's mounts (before
+the game starts) or that flush would then wait forever. Pyodide gives nothing to catch; the guard
+is a timeout, which needs decisions: how long, and what a timed-out load or flush means (the
+game starting without stored saves and fonts, a later flush retrying). Read from the source, not
+provoked in a page.
+
+**To do (found in sub-plan 3): prune the font cache of superseded pins.**
+A re-pin leaves the old file in every cache: `.cache/font-cache` held each core face twice after
+the core faces moved to downloads (the old bundled copy and the new pin), CI restores its font cache by key prefix and saves
+what the folder holds, so every re-pin adds files nothing removes, and players' platform caches do
+the same. Lookups go by hash and `font-cache-verify` lists them as "in no catalog", so nothing
+breaks; it is only growth. Not built, because the safe rule needs decisions:
+
+- A prune by "no catalog pins it" would delete files a recording pins (a golden recorded with an
+  older pin of a game's face, which the fill makes ready on purpose: rule 3); the files to keep
+  are what the whole-project fill was asked for (catalog pins plus recorded pins).
+- The no-game fill runs each project game as its own process (`--font-cache-fill`), so the
+  parent does not know the games' requests; it would need each game to report them (as
+  `--declared-fonts` reports ids) before anything is removed.
+- The platform cache is shared by every game on a machine, so a prune must be an explicit flag
+  (`font-cache-fill --prune`, say), passed by `nox -s font-cache` and never the default.
+
+**Not done, the owner's call pending: WOFF2 in the catalog.** The owner said yes (2026-12-08) to
+cataloging WOFF2 with sub-plan 3's browser work. It was not done: that task's brief planned TTF
+for the browser and was followed, so no WOFF2 file is cataloged (master decision 6). The owner's
+yes stands; when it lands awaits the owner's call. It needs the catalog tool to write two files
+per entry (today it writes one), and it changes what the desktop draws (the resolver prefers
+WOFF2 where an entry has one).
+
+**Owner call (a gate gap): `browser/` is outside ruff and both type checkers.** The page's own
+modules (`browser/browser_font_client.py`, `browser/browser_storage.py`) are excluded from the
+lint and type-check configuration; sub-plan 3's final review ran ruff on copies (clean), and no
+type checker covers them.
+
+**Minor items deferred in sub-plan 3's task reviews** (kept here when the worktree's review
+ledger went; each was judged not to block a push), by area:
+
+- Fetching (`fonts/fetch.py`): verified archives are held for the client's whole life; a zip is
+  decompressed inside one loop slice (watch it with the large script-pack zips of sub-plan 5); an
+  un-injected client under the environment's proxy variables is unverified; the `EOFError` case
+  is tested by injection only (Python 3.15's zipfile stops such a file earlier).
+- The session (`fonts/session.py`): `close()` has no try/finally if `run_until_complete` raises
+  (the executor and loop are then not released; no path reaches it); a session never stepped
+  leaves its executor object unreleased (no thread was started); the hung-lookup test fixture's
+  join could hang if a test fails before `close`; whether a file is cached is decided when the
+  session is made, so a clear during the run is not seen.
+- License artifacts (`fonts/font_licenses.py`, the resolver): the mismatch message says SHA-256
+  when only the size differs; the corrupt-bundled message no longer prints the actual hash; a
+  dead `reason or ''` fallback in `_artifact_set_problems`; the exactly-one license-text test is
+  stricter than the spec; no two-games test of the artifact refusal (master decision 5; covered
+  per context by other two-game tests); the engine's refusal message is not tested for naming
+  the id; the designer invariant covers bundled faces only; the catalog tool skips an empty pin
+  without saying so.
+- The loader (`fonts/loader.py`): a fetch-only face with downloads off is reported as "no window
+  to answer in" (`CONSENT_NOT_ASKED_REASON`) rather than "downloads are off"; Esc does nothing at
+  the consent prompt; under `python -m` the command the fixes name is read from `argv[0]`
+  (`__main__.py`); each missing font can be logged twice under `--missing-fonts fallback`; the
+  consent file's model refuses an unknown key, so a file with one counts as damaged; the async
+  quit test was not proven by a planted defect.
+- The fallback chain and resolver: Vera answers at the catalog-face step ignoring weight and the
+  monospace role; `_on_disk` and `_is_available_for_planning` catch every `ValueError`; under
+  `--missing-fonts error` a damaged file whose download fails is reported only by the download's
+  reason (the damage is at INFO); a declared game-only id whose game catalog cannot be read
+  raises `UnknownFontError` without naming that cause; `_request_for` says "unknown font id"
+  after a game-catalog load failure; `UNREADABLE_GAME_CATALOGS_SLOT`'s isolation check was not
+  proven by a planted leak.
+- Recorded fonts (`resolver.pin_fonts`, the replay driver): a fallback pin names the face, not
+  its file's hash; a pinned file ignores the front end's formats (WOFF2, above); a pin's
+  `sha256` and `font_id` formats are not validated; `PYGAME_DEFAULT_FACE_ID` and
+  `pygame_default_font_path` have two import paths; `pin_fonts`'s docstring overclaims clearing
+  earlier answers; an undeclared pin that is listed but missing still refuses a rebaseline though
+  NEW drops it; the drop warning compares font ids case-sensitively; `recorded_run_font_ids`
+  runs on every plain replay; the engine-face warning can repeat under `--rebaseline`; a
+  recording made before fonts were recorded (no `fonts` header) diverges at frame 0
+  (`REPLAY_DIVERGED`) rather than refusing with a font reason.
+- The cache API and tools (`fonts/font_cache.py`, `replay/tools/font_cache_tools.py`): an empty
+  string root means the current folder (`Path('')`), where decision 7 says empty refuses (the
+  sound cache's `audio/cache_inventory.py` has the same pattern); `accepted_terms` compares ids
+  case-sensitively while `clear` does not; a crashed write's `.writing-` temporary is never
+  removed (clear leaves it and its folders) and a symlinked face folder is followed; a face
+  copied and then completed with an artifact is reported under "fetched" while rule 10 says
+  nothing of it; `FILL_STEP_SECONDS`'s comment says "never a spin"; no test shows the fill
+  enforcing the 60 s source deadline; `test_verify_finds_nothing_damaged_in_a_sound_cache`
+  means "healthy"; a clear outside a project keeps only the core faces; a game's own clear finds
+  itself by its console script only; the project's game timeout (an hour by default) can stall
+  a clear; two failed files of one face are reported under the same face name.
+- Tests: `tests/fonts` holds the `Scene` default-fonts test (it belongs in `tests/scenes`);
+  `src/apps/bitmappy/tests/test_bitmappy_ai_manager.py` keeps local copies of the AI reason
+  strings; the mock game classes added for the Tiny5 switch could be real `Scene` subclasses.
+- Seen once, not reproduced: three signal and process-group test failures under an agent's
+  backgrounded `nox` run (2026-12-08); the next full run passed them. Watch for a repeat.
 
 **To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
 first:**
@@ -3096,13 +3256,14 @@ first:**
   for non-core scripts arrive). Sub-plan 3's fallback chain only replaces an unavailable face.
 - Live games inside the Arcade (the owner, 2026-12-06: "as long as the arcade calls setup on all of
   the games in its setup, that should be fine"): today only recordings run inner, and a tile's
-  replay refuses a missing font (sub-plan 3, Task 11). When live inner games arrive, the Arcade's
+  replay refuses a missing font (sub-plan 3). When live inner games arrive, the Arcade's
   own start gathers every tile game's declared fonts (each game's `FONTS` and catalog, read from
   the class without running it, as `font-cache-fill` does) into its one loading screen, so every
   tile's fonts are on disk before any tile starts; a test proves a tile never starts with a font
   its loader did not plan.
 - A credits or about screen in the wrapper that shows players the font credits their license
-  requires (`font_credits`, sub-plan 3); until then the `font-credits` tool lists them.
+  requires (`font_credits`, sub-plan 3): the artifacts with `shown_to_players` set are listed by
+  the `font-credits` tool only until then.
 - Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
   number right after an Arabic word in a left-to-right line stays after it ("Hi سلام 12"; full
   bidi puts 12 to the word's left), neutrals at a right-to-left run's edge stay left to right,
@@ -3159,38 +3320,39 @@ first:**
   module (beside `engine_context` or in `src/glitchygames/game_identity.py`), so the fonts
   (`font_manager.current_game_package`) and audio (`SceneManager.audio_for`) import it at module
   level instead of inside a function to dodge the replay package's import cycle.
-- The loading screen's consent prompt (sub-plan 3, Task 9, `fonts/loading_screen.py`) names a
-  fetch-only face by its family, site, license id and license page only: the catalog has no
-  designer, foundry or player-facing use-terms field (`license.review` is the owner's note and is
-  not shown). Add them to the catalog schema if the prompt should say who made the face and what
-  its terms allow. (Sub-plan 3, Task 14: every entry now has `designer` and `description`; the
-  prompt showing them and a use-terms field remain.)
-- Catalog tool follow-ups (sub-plan 3, Task 14):
+- The loading screen's prompts (sub-plan 3, `fonts/loading_screen.py`) show a face's family,
+  description, scripts, designer and copyright line (one shared description), its site and its
+  license; the catalog has no player-facing use-terms field (`license.review` is the owner's note
+  and is not shown). Add one if a prompt should say what a license's terms allow.
+- Catalog tool follow-ups (sub-plan 3):
   - A source guard limiting the real `httpx2.AsyncHTTPTransport()` in tests to the two
     hung-lookup tests in `tests/fonts/test_font_session.py` (the owner, 2026-12-07): every other
     test reaches a font host only through the `tests/fonts/font_hosts.py` doubles.
   - Every engine family must pin a `copyright` artifact (the owner, 2026-12-07; the prompt shows
     the holder from it), but `add --font-path` (a local file, no `--fetch`) cannot write one:
-    only `--fetch` derives it from the name table. Monogram's (`core/monogram/COPYRIGHT.txt`)
+    only `--fetch` derives it from the name table. Monogram's (`licenses/monogram/COPYRIGHT.txt`)
     was added to the catalog by hand. Let a local add derive it the same way.
-  - The prompt showing the designer and the copyright holder (read from the `copyright`
-    artifact) is not built yet; `shown_to_players` stays false on the core copyright artifacts.
-  - Russo One's designer record (name ID 9) reads "Jovanny lemonad" (lowercase l; its copyright
-    line has "Lemonad"); the catalog takes the record as it is. An owner call whether to override.
+  - (Done: both prompts, the browser's and the desktop's fetch-only consent prompt, show the
+    designer and the copyright holder read from the `copyright` artifact.)
+  - Russo One's designer is stored as "Jovanny Lemonad" through `--designer` (the font's name
+    record reads "Jovanny lemonad", a typo; Google Fonts lists "Lemonad").
   - The tool always commits a downloaded artifact under `licenses/<family>/`; it cannot write an
     artifact whose origin stays a URL (fetched by the player). `nox -s font-sources` checks such
     artifacts, but only a hand edit can make one.
   - `COPYRIGHT.txt` is one file per family: a second face of the family whose name-table line
     differs is refused, not given its own file.
-  - The core faces' license texts still live under `core/<family>/`; Task 16 moves them.
+  - (Done: the core faces' license texts now live under `fonts/licenses/<family>/`.)
 
 ## Self-host the font downloads (the owner, 2026-12-05)
 
 The font library (brainstormed 2026-12-05; research in the git-ignored
 `.superpowers/font-research/2026-12-05-font-candidates.md`) downloads each font a game declares
-from Fontsource (its jsDelivr CDN) or the font's GitHub release, pinned by version and SHA-256.
+from the font's own repository at a commit, its GitHub release or Fontsource (its jsDelivr CDN),
+pinned by SHA-256.
 **To do:** replicate those files on a host we control and make it the first source, with
-Fontsource and GitHub as fallbacks. Fontsource itself recommends self-hosting, and a mirror keeps
+the upstream hosts (raw.githubusercontent.com, GitHub releases, GitLab, Fontsource) as fallbacks.
+A mirror would also give Bungee and Monogram a browser-readable source (github.com and gitlab.com
+refuse cross-site reads). Fontsource itself recommends self-hosting, and a mirror keeps
 shipped games working if an upstream host moves or drops a file. Open: where it is hosted (the
 docs site's host, a GitHub release of our own, or a bucket), how the manifest names it, and how a
 mirror is refreshed and checked against the pinned hashes.

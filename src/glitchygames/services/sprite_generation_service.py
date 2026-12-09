@@ -19,7 +19,7 @@ from glitchygames.services.config import ServiceConfig
 from glitchygames.services.exceptions import AIProviderError
 
 if TYPE_CHECKING:
-    from glitchygames.ai.local_service import ChatClient
+    from glitchygames.ai.chat_models import ChatClient
 
 LOG = logging.getLogger('glitchygames.services.sprite_generation')
 

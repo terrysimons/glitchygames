@@ -1,17 +1,18 @@
 """The font download session: a game's missing fonts fetched on a private loop, one slice a step.
 
 plans/2026-12-05-font-library.md, sub-plan 3 (its fetch rulings). The wrapper's loader asks
-``resolver.missing_fonts`` what the game's declared fonts lack, then ``prepared_font_session`` for
-a session, and steps it once per loader frame between event pumps until it is ``done``; the
-loading screen draws its progress line from ``progress``. A game whose fonts are all cached or
-bundled gets no session, so it starts at once.
+``resolver.missing_fonts`` what the game's declared fonts lack, asks
+``downloads.reason_there_is_no_session`` whether a session is made, makes it with
+``font_download_session``, and steps it once per loader frame between event pumps until it is
+``done``; the loading screen draws its progress line from ``progress``. A game whose fonts are
+all cached or bundled gets no session, so it starts at once.
 
 Rules:
 
-1. No session (None, and so no loop and no client) when nothing is missing, when
-   ``downloads.reason_font_downloads_are_off()`` gives a reason (logged once at INFO), or when the
-   font cache cannot store (disabled, or read-only: ``font_cache.reason_the_cache_cannot_store``;
-   each missing font logged unavailable once at INFO, as nothing could be stored). Failures are
+1. No session (so no loop and no client) when ``downloads.reason_there_is_no_session`` gives a
+   reason (nothing missing, downloads off, or a font cache that cannot store: disabled, or
+   read-only). That is the one decision, and the loader asks it before it imports this module;
+   it reports each missing font with that reason (its rule 5). Failures are
    INFO, never WARNING: the loader reports the outcome (decision 15's report under
    ``--missing-fonts error``, the fallback chain's one WARNING per face under
    ``fallback``), so no face is warned about twice.
@@ -35,11 +36,14 @@ Rules:
    gives up, but the deadline still moves the session on (rule 6), and ``close`` lets the
    executor go without waiting for it (rule 8). The owner accepted this thread on 2026-12-06,
    on desktop only (memory: games are single-threaded; nothing else here runs off the main
-   thread). In the browser httpx2 goes through the page's fetch, which has no thread; the
-   browser path itself is being planned and is not built here.
+   thread). The executor is made with the private loop, never before, so a session that runs on
+   a running loop (rule 4) has none. In the browser (``sys.platform == 'emscripten'``) httpx2
+   goes through the page's fetch (``httpx2-jsfetch``), which looks hosts up itself, so no thread
+   exists there (decision 13): a browser session runs only on the running loop, and stepping
+   one that was not started there is refused before any loop or executor is made.
 4. For an engine already inside an asyncio loop, ``start_on_running_loop`` makes the session's
    task on that loop instead, and the awaited ticks advance it; no nested loop. This is how the
-   browser (``GameHost.run_async``) will run a session. ``step`` then only enforces rule 6's
+   browser (``GameHost.run_async``) runs a session. ``step`` then only enforces rule 6's
    deadlines. A session starts once, either way, and never after ``close``. ``step`` called
    inside a running loop on a session not started there is refused at once (``RuntimeError``),
    before any private loop is made.
@@ -56,8 +60,10 @@ Rules:
    face that needs it (unless a later source answers) without being downloaded again. The counter
    is read as a step starts and after each loop iteration.
 7. ``progress``: ``bytes_needed`` counts each distinct planned download once (a file already
-   cached is not planned), a file by its first remote source (a zip asset shared by several
-   files once, keyed by its URL and asset hash; a plain file by its hash), artifacts included.
+   cached is not planned), a file by its first remote source this platform can read
+   (``browser_hosts.planned_file_download``, the one plan the prompt states too: a zip asset
+   shared by several files once, keyed by its URL and asset hash; a plain file by its hash),
+   artifacts included.
    ``bytes_received`` is every byte that arrived, clamped to ``bytes_needed`` (a failed attempt's
    bytes are not taken back, but cannot push the bar past full). ``waiting`` is true while no
    byte arrived in the last step. ``done`` is every request stored or failed, never the bar
@@ -82,9 +88,9 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames import clock
-from glitchygames.fonts.catalog import BundledSource, GithubZipSource, download_bytes, download_url
-from glitchygames.fonts.downloads import reason_font_downloads_are_off
+from glitchygames import browser_platform, clock
+from glitchygames.checks import required
+from glitchygames.fonts.browser_hosts import planned_file_download
 from glitchygames.fonts.fetch import (
     SourceAbandonedError,
     fetch_artifact,
@@ -94,7 +100,6 @@ from glitchygames.fonts.fetch import (
 from glitchygames.fonts.fetch_results import FetchedFile, FetchFailure
 from glitchygames.fonts.font_cache import (
     cached_font_path,
-    reason_the_cache_cannot_store,
     store_fetched,
     verified_content,
 )
@@ -122,6 +127,7 @@ SOURCE_DEADLINE_SECONDS: Final[float] = 60.0
 # asks a few hosts: jsDelivr, github.com and its release-asset host)
 HOST_LOOKUP_THREAD_PREFIX: Final[str] = 'glitchygames-font-host-lookup'
 HOST_LOOKUP_THREADS: Final[int] = 4
+# Rule 3: the browser's platform, where no thread exists (the page's fetch looks hosts up)
 
 type DownloadKey = tuple[str, ...]
 
@@ -144,26 +150,6 @@ class FetchProgress(BaseModel):
     fonts_done: int
     fonts_needed: int
     waiting: bool
-
-
-def _planned_file_download(*, request: FontRequest) -> tuple[DownloadKey, int] | None:
-    """Name a request's planned file download and its size: its first remote source (rule 7).
-
-    Returns:
-        tuple[DownloadKey, int] | None: The key (a zip by URL and asset hash, a plain file by its
-            hash) and the bytes, or None when the file has no remote source.
-    """
-    file = request.file
-    for source in file.sources:
-        if isinstance(source, BundledSource):
-            continue
-        if isinstance(source, GithubZipSource):
-            url = download_url(source=source, file_format=file.format)
-            key: DownloadKey = ('asset', url, source.asset_sha256)
-        else:
-            key = ('file', file.sha256)
-        return key, download_bytes(source=source, file=file)
-    return None
 
 
 def _refuse_a_running_loop(*, message: str) -> None:
@@ -228,10 +214,10 @@ class FontDownloadSession:
             file_download = (
                 None
                 if self._file_cached[request.entry.id]
-                else _planned_file_download(request=request)
+                else planned_file_download(request=request)
             )
             if file_download is not None:
-                planned[file_download[0]] = file_download[1]
+                planned[file_download.key] = file_download.byte_count
             for artifact in self._artifacts[request.entry.id]:
                 planned[_artifact_key(artifact=artifact)] = artifact.bytes
         self._bytes_needed = sum(planned.values())
@@ -244,11 +230,9 @@ class FontDownloadSession:
         self._attempt_starts: dict[asyncio.Task[bytes], float] = {}
         self._artifact_downloads: dict[DownloadKey, asyncio.Task[FetchedFile | FetchFailure]] = {}
         self._private_loop: asyncio.AbstractEventLoop | None = None
-        # Rule 3: the private loop's executor, where asyncio runs host lookups; no thread starts
-        # until a lookup is asked
-        self._host_lookups = ThreadPoolExecutor(
-            max_workers=HOST_LOOKUP_THREADS, thread_name_prefix=HOST_LOOKUP_THREAD_PREFIX
-        )
+        # Rule 3: the private loop's executor, where asyncio runs host lookups; made with the
+        # private loop (never in the browser), and no thread starts until a lookup is asked
+        self._host_lookups: ThreadPoolExecutor | None = None
         self._task: asyncio.Task[None] | None = None
         self._on_running_loop = False
         self._finished = False
@@ -283,6 +267,10 @@ class FontDownloadSession:
 
         Args:
             budget_seconds: The time this step may use; anything not a positive number is none.
+
+        Raises:
+            RuntimeError: Inside a running loop before ``start_on_running_loop``, or in the
+                browser before it (rule 3: no private loop there).
         """
         if self._closed:
             return
@@ -294,6 +282,12 @@ class FontDownloadSession:
                     'step it each tick'
                 )
             )
+            if browser_platform.in_browser():
+                message = (
+                    'in the browser a font download session runs only on the running loop (no '
+                    'thread there for a private loop): call start_on_running_loop() first'
+                )
+                raise RuntimeError(message)
         try:
             self._advance(budget_seconds=budget_seconds)
         except BaseException:
@@ -344,7 +338,9 @@ class FontDownloadSession:
         loop.run_until_complete(loop.shutdown_asyncgens())
         # Rule 8: not loop.shutdown_default_executor(), which joins the threads and so would
         # wait on a hung lookup; the lookup's thread ends on its own when the system gives up
-        self._host_lookups.shutdown(wait=False, cancel_futures=True)
+        # Made with the private loop (rule 3), so a session with one always has it
+        host_lookups = required(self._host_lookups, what="the private loop's lookup executor")
+        host_lookups.shutdown(wait=False, cancel_futures=True)
         loop.close()
 
     def _advance(self, *, budget_seconds: float) -> None:
@@ -361,6 +357,9 @@ class FontDownloadSession:
         """Run the private loop an iteration at a time until the budget is used (rules 3, 6)."""
         loop = self._private_loop
         if loop is None:
+            self._host_lookups = ThreadPoolExecutor(
+                max_workers=HOST_LOOKUP_THREADS, thread_name_prefix=HOST_LOOKUP_THREAD_PREFIX
+            )
             loop = self._private_loop = asyncio.new_event_loop()
             loop.set_default_executor(self._host_lookups)
             self._task = loop.create_task(self._run(), context=self._context)
@@ -546,36 +545,14 @@ class FontDownloadSession:
             log.info('Font %r is unavailable: %s', font_id, '; '.join(reasons))
 
 
-def prepared_font_session(
-    *, requests: Sequence[FontRequest], root: Path | None
-) -> FontDownloadSession | None:
-    """Make the session that fetches these requests, or None when there must be none (rule 1).
+def font_download_session(*, requests: Sequence[FontRequest], root: Path) -> FontDownloadSession:
+    """Make the session for requests ``reason_there_is_no_session`` said get one (rule 1).
 
     Args:
-        requests: What is missing (``resolver.missing_fonts``).
-        root: The font cache root (``font_cache.font_cache_root``), or None when it is disabled.
+        requests: What is missing.
+        root: The font cache root, which can store.
 
     Returns:
-        FontDownloadSession | None: A session that has opened nothing yet, or None (also for a
-            root that cannot store: disabled or read-only).
+        FontDownloadSession: A session that has opened nothing yet.
     """
-    if not requests:
-        return None
-    reason = reason_font_downloads_are_off()
-    if reason is not None:
-        log.info(
-            'Font downloads are off (%s): not fetching %s',
-            reason,
-            ', '.join(repr(request.entry.id) for request in requests),
-        )
-        return None
-    cannot_store = reason_the_cache_cannot_store(root=root)
-    if root is None or cannot_store is not None:
-        for request in requests:
-            log.info(
-                'Font %r is unavailable: %s, so it cannot be downloaded',
-                request.entry.id,
-                cannot_store,
-            )
-        return None
     return FontDownloadSession(requests=requests, root=root, client_factory=font_client)

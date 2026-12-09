@@ -15,6 +15,7 @@ import pytest
 from pydantic import ValidationError
 
 from glitchygames import feature_flags
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.feature_flags import (
@@ -44,7 +45,7 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 LUCID_CIRCUIT = 'lucid-circuit'
 FONT_DOWNLOADS = 'font-downloads'
-BROWSER = 'emscripten'
+BROWSER = BROWSER_PLATFORM
 ENGINE_ARGUMENTS = ('--headless', '--resolution', '320x240', '--log-level', 'warning')
 MISSING_PART = 'the part is missing here'
 

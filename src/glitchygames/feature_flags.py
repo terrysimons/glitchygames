@@ -267,18 +267,6 @@ def lucid_circuit_availability() -> str | None:
     return None
 
 
-def font_downloads_availability() -> str | None:
-    """Say whether fonts can be downloaded here: a browser game carries its fonts in its bundle.
-
-    Returns:
-        None, or why a browser cannot.
-
-    """
-    if sys.platform == 'emscripten':
-        return 'a browser game carries its fonts in its bundle'
-    return None
-
-
 # Every flag (rule 1): read-only
 FEATURE_FLAGS: FlagDeclarations = MappingProxyType(
     declare_flags(
@@ -297,8 +285,10 @@ FEATURE_FLAGS: FlagDeclarations = MappingProxyType(
                 'Downloading fonts a game needs that are not cached yet: never used with '
                 '--headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it'
             ),
+            # Available everywhere: the browser downloads its fonts too (decision 11 of
+            # plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md, Task 17), through the
+            # page's fetch and after its player says yes (fonts/loader.py)
             default=True,
-            availability=font_downloads_availability,
         ),
     )
 )

@@ -7,7 +7,11 @@ The only code in the engine that opens a network connection for fonts. The rules
    source's requests. Redirects (GitHub's release downloads) are followed here, one hop at a time
    up to ``MAX_REDIRECTS``, and every URL, each redirect target included, must be ``https``
    before it is requested: anything else fails that source without asking it. (httpx2's own
-   redirect following would request the target before any check could refuse it.)
+   redirect following would request the target before any check could refuse it.) In the
+   browser httpx2 sends through the page's fetch (``httpx2-jsfetch``), which follows redirects
+   itself, so this loop sees none there; the rule still holds, because the page is served over
+   https and a browser never lets an https page fetch an http URL (mixed content is blocked),
+   redirect hops included.
 2. An injected transport is never the network. With no transport, ``font_client`` asks
    ``GLITCHYGAMES_FONT_DOWNLOADS`` only (``reason_the_variable_forbids_font_downloads``) and raises
    ``FontDownloadsDisabledError`` when it is ``never``, as the test harness sets it, so a test
@@ -56,6 +60,13 @@ The only code in the engine that opens a network connection for fonts. The rules
     file is not there, and the tool looks elsewhere), and any other failure raises
     ``UnpinnedDownloadError`` naming the URL. Nothing the engine draws with comes through it: a
     game's downloads are pinned files and artifacts only (rules 3 and 5).
+12. In the browser a host must also let the page read its answer (cross-origin resource
+    sharing: the answer, and each redirect's, carries ``Access-Control-Allow-Origin``). A host
+    that does not (``browser_hosts.BROWSER_UNREADABLE_HOSTS``, measured in Chrome 2026-12-08:
+    GitHub's release downloads on github.com, GitLab's raw files) fails that source there at
+    once, its reason naming the URL and why, never asking it, and the next source is tried; the
+    desktop has no such rule and asks it. jsDelivr (Fontsource) and raw.githubusercontent.com
+    allow any page. The platform is read at each use (``browser_platform.in_browser``).
 """
 
 from __future__ import annotations
@@ -70,6 +81,8 @@ from typing import TYPE_CHECKING, Final
 
 import httpx2
 
+from glitchygames import browser_platform
+from glitchygames.fonts.browser_hosts import unreadable_host_reason
 from glitchygames.fonts.catalog import (
     BundledSource,
     FontFile,
@@ -107,7 +120,6 @@ UNREADABLE_ZIP_ERRORS: Final[tuple[type[Exception], ...]] = (
 )
 # Rule 3: the one reason of a file that has nothing but bundled sources
 NO_REMOTE_SOURCE: Final[str] = 'no remote source'
-
 type ProgressCallback = Callable[[int], None]
 # Rule 10: given the URL and one source attempt's coroutine, returns the attempt's bytes
 type SourceAttempt = Callable[[str, Coroutine[object, object, bytes]], Awaitable[bytes]]
@@ -136,6 +148,19 @@ class UnpinnedDownloadError(Exception):
         """
         super().__init__(reason)
         self.reason = reason
+
+
+def _refuse_what_the_browser_cannot_read(*, url: str) -> None:
+    """Fail a source the page cannot read, in the browser only, before asking it (rule 12).
+
+    Raises:
+        _SourceFailedError: In the browser, for a host ``browser_hosts`` lists as unreadable.
+    """
+    if not browser_platform.in_browser():
+        return
+    reason = unreadable_host_reason(url=url)
+    if reason is not None:
+        raise _SourceFailedError(reason=f'{url}: skipped in the browser: {reason}')
 
 
 async def _attempt_directly(url: str, attempt: Coroutine[object, object, bytes]) -> bytes:
@@ -385,6 +410,7 @@ async def _source_content(
         bytes: The verified bytes.
     """
     url = download_url(source=source, file_format=file.format)
+    _refuse_what_the_browser_cannot_read(url=url)
     if isinstance(source, GithubZipSource):
         archive = await _asset_content(
             client=client, source=source, url=url, progress=progress, attempt_source=attempt_source
@@ -464,6 +490,7 @@ async def fetch_artifact(
         message = f'artifact {artifact.origin!r} is committed beside the catalog, never fetched'
         raise ValueError(message)
     try:
+        _refuse_what_the_browser_cannot_read(url=artifact.origin)
         content = await attempt_source(
             artifact.origin,
             _download_verified(
