@@ -4556,8 +4556,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # The setter gives the scene manager this engine's options (manager.engine_options).
         # Before the game is built: a constructor asking for scene_manager.audio (a sprite
         # loading its sound) gets an audio engine made from these options, where it once got
-        # cache ram and the default partition whenever the CRT power-on had not made one first
-        self.scene_manager.game_engine = self
+        # cache ram and the default partition whenever the CRT power-on had not made one first.
+        # A live run already set it as it opened its devices (review M1: once per start)
+        if self.scene_manager.game_engine is not self:
+            self.scene_manager.game_engine = self
 
         # A recorded run whose devices changed before the build opens them again (review F2)
         self._reopen_devices_for_a_recording()

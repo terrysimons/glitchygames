@@ -4339,3 +4339,16 @@ class TestThePadIsOpenBeforeTheFontStep:
         assert recorded_game_devices == [expected]
         assert replay_devices == [expected]
         assert replay.exit_status == ExitCode.SUCCESS, replay.result.divergence
+
+    @pytest.mark.draws_frames
+    def test_the_engine_is_handed_to_the_scene_manager_once_per_start(
+        self, loading_game_package, mocker, caplog
+    ):
+        """Review M1: the setter's lines are logged once, though the devices open first."""
+        caplog.set_level(logging.INFO)
+        engine = pad_engine(mocker, game=loading_game(package=loading_game_package, fonts=()))
+
+        engine.start()
+
+        assert built_game(engine) is not None
+        assert caplog.text.count('Screen update type') == 1
