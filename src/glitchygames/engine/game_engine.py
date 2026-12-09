@@ -2392,8 +2392,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # The managers tell the scene manager what devices did; with no scene yet it passes
         # that on to this engine (unhandled device events are not errors), which the setter
         # names here, before the game is built, rather than in _build_game. The engine's own
-        # audio before the build is made from this engine already (audio_for)
-        self.scene_manager.game_engine = self
+        # audio before the build is made from this engine already (audio_for). Once per run:
+        # a recorded run's reopen comes back here, and the setter logs (review M1a)
+        if self.scene_manager.game_engine is not self:
+            self.scene_manager.game_engine = self
         # A new run's own managers, not an earlier run's in this process (as below)
         events.ResourceManager.release_shared_instances()
         self._open_input_device_managers()

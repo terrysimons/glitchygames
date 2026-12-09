@@ -4387,3 +4387,36 @@ class TestThePadIsOpenBeforeTheFontStep:
 
         assert built_game(engine) is not None
         assert caplog.text.count('Screen update type') == 1
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='how many chunks arrive in each loader frame follows the real counter'
+    )
+    @pytest.mark.usefixtures('downloads_allowed', 'hosts')
+    def test_a_recording_that_reopens_its_devices_hands_the_engine_over_once(
+        self, loading_game_package, tmp_path, mocker, caplog
+    ):
+        """Review M1a: the F2 reopen does not hand the engine to the scene manager again."""
+        caplog.set_level(logging.INFO)
+        mocker.patch('glitchygames.clock.raw_sleep')
+        demo_runs.serve_fixed_frame_time(mocker=mocker)
+        game = loading_game(package=loading_game_package)
+        engine = pad_engine(
+            mocker,
+            game=game,
+            extra_arguments=('--record-trace', str(tmp_path / 'run.jsonl.gz')),
+        )
+        reopen = mocker.spy(GoldenTraceEngine, 'open_input_devices_before_the_game')
+        # A pad pulled before the build: the recorded run opens its devices again there
+        instance_id = STAND_IN_PAD.instance_id
+        pygame.event.post(
+            pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
+        )
+        pygame.event.post(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
+
+        engine.start()
+
+        assert built_game(engine) is not None
+        # The early open and the reopen
+        assert reopen.call_count == 2
+        assert caplog.text.count('Screen update type') == 1
