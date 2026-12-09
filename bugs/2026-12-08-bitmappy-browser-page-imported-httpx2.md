@@ -34,8 +34,10 @@
   guard (`test_every_browser_game_starts_no_thread_or_process_on_a_page`) runs each game's start
   on the browser's platform (faked before the game's import) with every thread and process start
   the static guard lists made to fail, multiprocessing included, but only the default start with
-  no input, on a desktop Python rather than Pyodide (pygame is imported before the platform is
-  faked: its emscripten path needs Pyodide's static build), and without boot.py's install steps
+  no input, on a desktop Python rather than Pyodide (pygame and the standard-library modules the
+  probe patches are imported before the platform is faked: pygame's emscripten path needs
+  Pyodide's static build, and asyncio, subprocess and multiprocessing would take their POSIX
+  branches on Windows), and without boot.py's install steps
   (`observe_disk_save_changes`, `install_clipboard`, `install_user_files`,
   `browser_font_client.install_from_boot_config`, `install_masterhub_bridge`,
   `install_frame_probe`), which need Pyodide's js module

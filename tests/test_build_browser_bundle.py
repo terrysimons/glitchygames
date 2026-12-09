@@ -1849,8 +1849,11 @@ BROWSER_RUN_TICK_LIMIT: Final[int] = 200
 # Run in a child Python. It fakes the page first: sys.platform becomes the browser's (the way the
 # engine's own tests fake a page) before the game and the engine are imported, so import-time
 # platform gates (RESTARTS_AVAILABLE) and import-time starts come out as on a page. Only pygame and
-# the standard-library modules it patches are imported first: under emscripten pygame-ce takes the
-# path of Pyodide's static build, which a desktop pygame lacks. Then every thread and process
+# the standard-library modules the probe patches or checks calls through are imported first, on the
+# desktop's platform: under emscripten pygame-ce takes the path of Pyodide's static build, which a
+# desktop pygame lacks, and on Windows asyncio would pick its Unix event loop and subprocess and
+# multiprocessing their POSIX branches (Pyodide's own standard library is a build of its own
+# anyway); the probe reports any of them imported after the fake. Then every thread and process
 # start is made to fail as Pyodide fails it (RuntimeError for a thread, OSError for a process),
 # each recorded with the call outside the standard library that made it. The refusals sit where
 # every start API in the static guard's lists (tests/ast_scanning.py) ends up: Thread.start and
@@ -1871,18 +1874,26 @@ BROWSER_RUN_TICK_LIMIT: Final[int] = 200
 # install_frame_probe), which need Pyodide's js module (boot.py imports it at its top), and any
 # input: a game runs its default start only.
 BROWSER_RUN_PROBE = """
-import json, sys, sysconfig, traceback
+import json, sys, sysconfig, traceback, types
 
 settings = json.loads(sys.argv[1])
 standard_library = sysconfig.get_paths()['stdlib']
 import pygame
+import _thread, asyncio, concurrent.futures, concurrent.futures.process, concurrent.futures.thread
+import importlib, multiprocessing, multiprocessing.pool, multiprocessing.process, os, subprocess
+import threading
 
+launchers = []
+for launcher_module, launcher in (('_posixsubprocess', 'fork_exec'), ('_winapi', 'CreateProcess')):
+    try:
+        launchers.append((importlib.import_module(launcher_module), launcher))
+    except ImportError:
+        pass
+
+modules_at_the_fake = set(sys.modules)
 sys.platform = settings['platform']
 if settings['search_directory']:
     sys.path.insert(0, settings['search_directory'])
-
-import _thread, asyncio, concurrent.futures, importlib, multiprocessing, multiprocessing.process
-import os, subprocess, threading
 
 started = []
 
@@ -1912,15 +1923,18 @@ process_starts += [
     if name in {'fork', 'forkpty', 'system', 'popen', 'posix_spawn', 'posix_spawnp'}
     or name.startswith(('spawn', 'exec'))
 ]
-for launcher_module, launcher in (('_posixsubprocess', 'fork_exec'), ('_winapi', 'CreateProcess')):
-    try:
-        process_starts.append((importlib.import_module(launcher_module), launcher))
-    except ImportError:
-        pass
+process_starts += launchers
 for owner, name in thread_starts:
     setattr(owner, name, refuse('thread'))
 for owner, name in process_starts:
     setattr(owner, name, refuse('process'))
+# The modules the refusals patch and the ones the checked calls go through: each must have been
+# imported before the fake, on the desktop's platform
+desktop_modules = {
+    owner.__name__ if isinstance(owner, types.ModuleType) else owner.__module__
+    for owner, _ in thread_starts + process_starts
+} | {'asyncio', 'concurrent.futures.process', 'concurrent.futures.thread', 'multiprocessing.pool'}
+imported_after_the_fake = sorted(desktop_modules - modules_at_the_fake)
 
 if settings['mode'] == 'refusals':
     import glitchygames.process
@@ -1943,7 +1957,7 @@ if settings['mode'] == 'refusals':
         except Exception:
             pass
         refused[key] = len(started) > before
-    print(json.dumps({'refused': refused}))
+    print(json.dumps({'refused': refused, 'imported_after_the_fake': imported_after_the_fake}))
     raise SystemExit(0)
 
 game_class = getattr(importlib.import_module(settings['module']), settings['scene_class'])
@@ -1991,6 +2005,9 @@ class BrowserRefusals(BaseModel):
 
     # Each call's key, and whether the call was refused as a start
     refused: dict[str, bool]
+    # The modules the refusals patch or the calls go through that were first imported after
+    # the platform was faked
+    imported_after_the_fake: list[str]
 
 
 def run_the_page_probe(*, settings: dict[str, object]) -> str:
@@ -2075,16 +2092,25 @@ MISSING_PROGRAM: Final[str] = '/nonexistent/glitchygames-page-probe-check'
 # ``receiver.name`` (STARTERS_BY_RECEIVER), ``os.prefix*`` (OS_STARTER_PREFIXES, run once for each
 # such name os has; ``{name}`` is the name), the bare name (STARTERS_BY_BARE_NAME) or
 # ``*.name`` (STARTERS_ON_ANY_RECEIVER). Each must be refused by the page probe. A fork that slips
-# past the probe ends its child at once
+# past the probe ends its child at once. The comments name the refusal each row reaches first
+# (measured on macOS, 2026-12-08; the multiprocessing rows may differ by platform): a row is the
+# only proof of its refusal where it says so, so keep it even when its API looks covered by another
 BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
+    # Thread.start
     'threading.Thread': 'threading.Thread(target=print).start()',
     'threading.Timer': 'threading.Timer(0, print).start()',
+    # _thread's own starters, by name
     '_thread.start_new_thread': '_thread.start_new_thread(print, ())',
     '_thread.start_new': '_thread.start_new(print, ())',
+    # BaseProcess.start: the only row that reaches it (Pool and ProcessPoolExecutor stop earlier)
     'multiprocessing.Process': 'multiprocessing.Process(target=print).start()',
+    # _posixsubprocess.fork_exec: multiprocessing's resource tracker, launched before any worker;
+    # with that refusal gone they fall to their first thread or to BaseProcess.start
     'multiprocessing.Pool': 'multiprocessing.Pool(1)',
-    'futures.ThreadPoolExecutor': 'concurrent.futures.ThreadPoolExecutor().submit(print)',
     'futures.ProcessPoolExecutor': 'concurrent.futures.ProcessPoolExecutor().submit(print)',
+    # Thread.start (the executor's first worker)
+    'futures.ThreadPoolExecutor': 'concurrent.futures.ThreadPoolExecutor().submit(print)',
+    # Popen.__init__, for the subprocess helpers below too
     'subprocess.Popen': f'subprocess.Popen([{MISSING_PROGRAM!r}])',
     'subprocess.run': f'subprocess.run([{MISSING_PROGRAM!r}])',
     'subprocess.call': f'subprocess.call([{MISSING_PROGRAM!r}])',
@@ -2092,6 +2118,7 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
     'subprocess.check_output': f'subprocess.check_output([{MISSING_PROGRAM!r}])',
     'subprocess.getoutput': f'subprocess.getoutput({MISSING_PROGRAM!r})',
     'subprocess.getstatusoutput': f'subprocess.getstatusoutput({MISSING_PROGRAM!r})',
+    # os's starters, each by its own name
     'os.fork': 'os._exit(0) if os.fork() == 0 else None',
     'os.forkpty': 'os._exit(0) if os.forkpty()[0] == 0 else None',
     'os.system': f'os.system({MISSING_PROGRAM!r})',
@@ -2102,7 +2129,9 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
         f'os.{{name}}(os.P_NOWAIT, {MISSING_PROGRAM!r}, [{MISSING_PROGRAM!r}], {{{{}}}})'
     ),
     'os.exec*': f'os.{{name}}({MISSING_PROGRAM!r}, [{MISSING_PROGRAM!r}], {{{{}}}})',
+    # Thread.start (the loop's default executor)
     'asyncio.to_thread': 'asyncio.run(asyncio.to_thread(print))',
+    # Popen.__init__, for asyncio's subprocesses and glitchygames.process alike
     'asyncio.create_subprocess_exec': (
         f'asyncio.run(asyncio.create_subprocess_exec({MISSING_PROGRAM!r}))'
     ),
@@ -2117,6 +2146,7 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
         f'glitchygames.process.start_command(command=[{MISSING_PROGRAM!r}], environment={{}},'
         ' output=None)'
     ),
+    # The bare names reach the same refusals as their receiver forms above
     'Thread': 'threading.Thread(target=print).start()',
     'Popen': f'subprocess.Popen([{MISSING_PROGRAM!r}])',
     'ThreadPoolExecutor': 'concurrent.futures.ThreadPoolExecutor().submit(print)',
@@ -2130,6 +2160,7 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
         f'glitchygames.process.start_command(command=[{MISSING_PROGRAM!r}], environment={{}},'
         ' output=None)'
     ),
+    # Thread.start (the loop's default executor)
     '*.run_in_executor': (
         'async def run_in_executor():\n'
         '    await asyncio.get_running_loop().run_in_executor(None, print)\n'
@@ -2186,6 +2217,17 @@ def test_the_page_probe_refuses_every_listed_start_api():
 
     assert set(refusals.refused) == set(calls)
     assert [key for key, refused in refusals.refused.items() if not refused] == []
+
+
+def test_the_page_probe_imports_what_it_patches_before_it_fakes_the_page():
+    """The patched standard-library modules make their import-time choices on the desktop.
+
+    Imported under the faked platform, asyncio would pick its Unix event loop and subprocess and
+    multiprocessing their POSIX branches on Windows.
+    """
+    refusals = refusals_on_the_browsers_platform(calls={})
+
+    assert refusals.imported_after_the_fake == []
 
 
 def test_a_call_that_starts_nothing_is_not_counted_as_refused():
