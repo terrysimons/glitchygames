@@ -17,8 +17,11 @@ from src.apps.bitmappy.tests.real_editor_support import (
     strip_slot_points,
     write_sprite_of_colored_animations,
 )
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
-from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    editor_sees_stand_in_pads,
+    running_editor_manager,
+)
 
 from bitmappy import onion_skinning
 from bitmappy.animated_canvas import AnimatedCanvasSprite

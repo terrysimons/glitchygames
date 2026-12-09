@@ -3,13 +3,22 @@
 Drives the VisualIndicators delegate through a real ControllerEventHandler with real
 ModeSwitcher, ControllerSelection, VisualCollisionManager and MultiControllerManager
 objects, and small fake sliders, film strips and canvas that record what was asked of them.
+Registering a new controller places it on the first film strip, so that test runs the real
+editor and reads the screen.
 """
 
 from typing import TYPE_CHECKING
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import connected, stand_in_pad
+from src.apps.bitmappy.tests.real_editor_support import write_sprite_of_colored_animations
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    connected,
+    editor_sees_stand_in_pads,
+    running_editor_manager,
+    stand_in_pad,
+)
 
 from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.controllers.manager import (
@@ -24,6 +33,7 @@ from bitmappy.indicators.collision import (
     LocationType,
     VisualCollisionManager,
 )
+from glitchygames.checks import required
 from glitchygames.ui.sliders import ColorChannel
 
 if TYPE_CHECKING:
@@ -37,6 +47,9 @@ WHITE = (255, 255, 255)
 GRAY = (128, 128, 128)
 PURPLE = (128, 0, 128)
 BLACK = (0, 0, 0)
+# Film strip indicator triangles sit 4 pixels above a frame, 8 pixels apart, centered as a group
+INDICATOR_HEIGHT_ABOVE_THE_FRAME = 4
+INDICATOR_SPACING = 8
 
 
 class FakeTextSprite:
@@ -393,19 +406,47 @@ class TestUpdateControllerVisualIndicatorForMode:
 class TestRenderVisualIndicators:
     """Test render_visual_indicators, the main entry point."""
 
-    def test_registers_new_controller_and_tracks_film_strip_selection(self, handler, editor):
-        """A newly found controller is registered active in film strip mode."""
-        editor.input_devices.append(connected(stand_in_pad(4)))
-        editor.multi_controller_manager.controllers[4] = ControllerInfo(
-            controller_id=2, instance_id=4, status=ControllerStatus.CONNECTED, color=YELLOW
-        )
+    @pytest.mark.draws_frames
+    def test_registers_new_controller_and_tracks_film_strip_selection(self, mocker, tmp_path):
+        """A newly found controller is registered active in film strip mode, on the first strip.
 
-        handler.indicators.render_visual_indicators()
+        The real editor opens a, b, c and d and sees a stand-in pad plugged in; one render
+        registers the controller the manager found, places it on the first animation in the
+        sprite's order (``place_on_the_first_animation``) and draws its triangle on the screen,
+        beside the keyboard's white one over a's first frame.
+        """
+        mocker.patch.object(MultiControllerManager, '_instance', None)
+        editor_sees_stand_in_pads(mocker, instance_ids=(4,))
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            editor.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+                )
+            )
+            running_editor.settle()
+            editor.multi_controller_manager.controllers[4] = ControllerInfo(
+                controller_id=2, instance_id=4, status=ControllerStatus.CONNECTED, color=YELLOW
+            )
 
-        selection = editor.controller_selections[2]
-        assert selection.instance_id == 4
-        assert selection.is_active()
-        assert editor.mode_switcher.get_controller_mode(2) == ControllerMode.FILM_STRIP
+            editor.controller_handler.render_visual_indicators()
+            running_editor.settle()
+
+            selection = editor.controller_selections[2]
+            assert selection.instance_id == 4
+            assert selection.is_active()
+            assert selection.get_selection() == ('a', 0)
+            assert editor.mode_switcher.get_controller_mode(2) == ControllerMode.FILM_STRIP
+            strip = editor.film_strip_sprites['a']
+            frame_rect = editor.film_strips['a'].frame_layouts['a', 0]
+            indicator_y = strip.rect.y + frame_rect.top - INDICATOR_HEIGHT_ABOVE_THE_FRAME
+            screen = required(pygame.display.get_surface(), what='the display surface')
+            indicator_colors = [
+                tuple(screen.get_at((strip.rect.x + frame_rect.centerx + offset, indicator_y)))[:3]
+                for offset in (-INDICATOR_SPACING // 2, INDICATOR_SPACING // 2)
+            ]
+            assert indicator_colors == [WHITE, YELLOW]
 
     def test_without_screen_stops_before_updating(self, mocker, handler, editor):
         """With no display surface no indicators are updated."""

@@ -2982,10 +2982,29 @@ The sliders are read plainly (`SliderManager.slider_for_channel` replaces the lo
 `FileIOEditorContext` declare the canvas `| None` and are read plainly; the file I/O manager loads
 into the editor's canvas (typed `FileIOCanvas`) instead of scanning the scene's sprites for one. One
 probe hid a bug: a slider text box showed its hover border only the first time
-(bugs/2026-12-07-a-slider-text-box-showed-its-hover-border-only-once.md). To do: the controller
-handler's joystick fallback (`event.joy`, `_read_joystick_trigger_values`; the owner said remove it
-after thorough tests of both SDL layers, 2026-12-07; the layering findings are in the sweep's report),
-then the package-wide guard in place of the lookup-by-name guard. The 78 private `_animations` reads
+(bugs/2026-12-07-a-slider-text-box-showed-its-hover-border-only-once.md). **The controller layers, done**
+(2026-12-07, branch `feature/bitmappy-controller-layers`, the owner's root fix): Bitmappy reads only
+mapped game controllers, from the engine's device list (`Scene.input_devices`), each on its own
+controller layer (triggers from the event and the snapshot's `controller_axis`, buttons from
+`controller_button`); an unmapped device or a fifth controller takes no slot (logged once); slots
+are the lowest free 0..3. The joystick fallback is gone (`event.joy`, the joystick trigger reader,
+the joystick A/B actions), and with it the last `hasattr` and the `getattr` in `controllers/`, so
+the package-wide `hasattr` guard replaces the lookup-by-name guard, and every module but three
+(`ai_worker`, `film_strip`, `film_strip_animation`: debug logs of engine sprites and a third-party
+error's field, still to sweep) is held free of `getattr`. Tests drive both SDL layers through the
+engine on stand-in devices (`running_editor_with_devices`; the golden harness's `golden_game` takes
+`input_mode` and `stand_in_devices`, `PostedPolledInput` follows controller-layer events, a lone
+stand-in pad is found). Bug files: the four `bugs/2026-12-07-*` on triggers and buttons, slots, the
+scripted-session snapshots and the lone stand-in pad. After review: a freed slot starts fresh
+for its next pad (`scan_for_controllers(on_slot_freed=...)` calls
+`ControllerEventHandler.forget_slot`: mode, trigger history, selection, drag, indicators), a found
+pad is set up before its first event (`on_slot_taken` calls `ControllerEventHandler.set_up_slot`,
+the owner's choice, 2026-12-07: a press in its arrival frame used to leave it without a mode), and
+the one-second scan throttle is gone (the owner, 2026-12-07: "we can remove it but we'll need to be
+sure to test it"); the scan reads the device list once per drawn frame and once per controller
+button press, so a pad plugged in or unplugged is followed from that frame or press, and the tests
+that leaned on the throttle see real stand-in pads. Still open: one posted event moving both layers of a stand-in waits for the hardware check of real
+rests (#184.5); `MultiControllerManager` is still a process-wide singleton. The 78 private `_animations` reads
 in Bitmappy's source now read the engine's public `animation_data` (the same live dict, so writes
 through it still land), and their 78 `reportPrivateUsage` suppressions are gone (the owner,
 2026-12-07). None is a fast path: counted in the running editor, no read runs in an idle, hovering,
@@ -3039,31 +3058,6 @@ The one kept on a stand-in frame, test_bitmappy_film_strip.py's
 too. The branch and the test were removed (the owner, 2026-12-08). Outside this count: the
 other Mock-built tests in these files, the `mock_editor` fixtures' other users, and
 test_bitmappy_history_commands.py's coordinator stand-in.
-(bugs/2026-12-07-a-slider-text-box-showed-its-hover-border-only-once.md). **The controller layers, done**
-(2026-12-07, branch `feature/bitmappy-controller-layers`, the owner's root fix): Bitmappy reads only
-mapped game controllers, from the engine's device list (`Scene.input_devices`), each on its own
-controller layer (triggers from the event and the snapshot's `controller_axis`, buttons from
-`controller_button`); an unmapped device or a fifth controller takes no slot (logged once); slots
-are the lowest free 0..3. The joystick fallback is gone (`event.joy`, the joystick trigger reader,
-the joystick A/B actions), and with it the last `hasattr` and the `getattr` in `controllers/`, so
-the package-wide `hasattr` guard replaces the lookup-by-name guard, and every module but three
-(`ai_worker`, `film_strip`, `film_strip_animation`: debug logs of engine sprites and a third-party
-error's field, still to sweep) is held free of `getattr`. Tests drive both SDL layers through the
-engine on stand-in devices (`running_editor_with_devices`; the golden harness's `golden_game` takes
-`input_mode` and `stand_in_devices`, `PostedPolledInput` follows controller-layer events, a lone
-stand-in pad is found). Bug files: the four `bugs/2026-12-07-*` on triggers and buttons, slots, the
-scripted-session snapshots and the lone stand-in pad. After review: a freed slot starts fresh
-for its next pad (`scan_for_controllers(on_slot_freed=...)` calls
-`ControllerEventHandler.forget_slot`: mode, trigger history, selection, drag, indicators), a found
-pad is set up before its first event (`on_slot_taken` calls `ControllerEventHandler.set_up_slot`,
-the owner's choice, 2026-12-07: a press in its arrival frame used to leave it without a mode), and
-the one-second scan throttle is gone (the owner, 2026-12-07: "we can remove it but we'll need to be
-sure to test it"); the scan reads the device list once per drawn frame and once per controller
-button press, so a pad plugged in or unplugged is followed from that frame or press, and the tests
-that leaned on the throttle see real stand-in pads. Still open: one posted event moving both layers of a stand-in waits for the hardware check of real
-rests (#184.5); `MultiControllerManager` is still a process-wide singleton. The 78 private `_animations` reads
-in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
-owner, unchanged. The record below is the to-do as it stood.
 
 **Done** 2026-12-07 (branch feature/bitmappy-esc-confirms-quit; the owner's design): Bitmappy asks
 before quitting with unsaved changes. Every QUIT now asks the active scene first
