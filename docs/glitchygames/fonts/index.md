@@ -34,8 +34,8 @@ Noto Sans, Noto Sans Mono and JetBrains Mono do have releases, but each is one z
 than the face (117 MB, 32 MB and 5.6 MB for faces of 0.8 MB, 0.6 MB and 0.3 MB), so their
 five faces come from commit-pinned URLs serving the same file, byte for byte the zip's member
 (JetBrains Mono's at its release tag's commit, the Noto faces' from notofonts.github.io). That
-is a named exception to the rule that a face with a release uses it, and it waits for the
-owner's decision: if declined, the five faces move to release sources.
+is a named exception to the rule that a face with a release uses it, accepted by the owner
+(2026-12-08).
 Their license texts and notices stay committed under `src/glitchygames/fonts/licenses/<family>/`.
 
 | Kind | Face (ids) | Scripts | License |
@@ -304,12 +304,17 @@ to-do in plans/future-work.md).
 
 These are recorded here as open; nothing in the engine depends on the answers yet.
 
-- The five-face `url` exception above (Noto Sans, Noto Sans Mono, JetBrains Mono).
 - Second, browser-readable sources for Bungee and Monogram: their hosts refuse cross-site reads,
-  so both are unavailable in the browser (the prompt says so, with the reason).
+  so both are unavailable in the browser (the prompt says so, with the reason). No
+  commit-pinned file on raw.githubusercontent.com is byte for byte the pinned one (looked up
+  2026-12-08). Bungee's own repositories (djrrb/Bungee, googlefonts/Bungee) commit no font
+  file; google/fonts' `ofl/bungee/Bungee-Regular.ttf` is Bungee 2.000, whose glyphs equal the
+  pinned 2.001's (only its `head` and `name` tables, the version, differ), so re-pinning Bungee
+  to 2.000 would give it a browser-readable source with no pixel changed. Monogram's author
+  keeps it on GitLab only; the copies on GitHub are other people's game projects, none of them
+  byte for byte the pin.
 - Opening the input devices before the font step, so a gamepad can answer the browser's screens
   (see "No gamepad" above).
-- A timeout for the browser's IndexedDB flush, which can in principle never finish.
 
 ## The fallback chain
 

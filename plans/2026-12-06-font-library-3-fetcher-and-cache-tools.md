@@ -87,10 +87,10 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    is the full, uncut upstream file, pinned by hash: a GitHub release where the family has one,
    otherwise a commit-pinned `url` source (a full commit SHA in its path, never a branch or a
    tag); never a Fontsource subset, so no core face loses a script and a Reserved Font Name face
-   stays unmodified (the owner, 2026-12-08). Named exception, proposed 2026-12-08 and waiting
-   for the owner: a family whose release is one zip far larger than its faces takes the same
-   file, byte for byte the release's member, from a commit-pinned `url` (Task 16 names the three
-   families and their sizes).
+   stays unmodified (the owner, 2026-12-08). Named exception, accepted by the owner (2026-12-08):
+   a family whose release is one zip far larger than its faces takes the same file, byte for
+   byte the release's member, from a commit-pinned `url` (Task 16 names the three families and
+   their sizes).
 13. **A thread is allowed on the desktop, never in the browser** ("We can't use threads *in* the
    browser, but if it's for something not in the browser, it's ok"): on the desktop the host-name
    lookup runs on asyncio's executor thread (the system lookup blocks); it touches no game state
@@ -774,13 +774,13 @@ one, otherwise a commit-pinned `url` source (the kind is pulled forward from sub
 task); no Fontsource subsets; license texts are each family's own, with its copyright lines. TTF
 only here. The owner also said yes (2026-12-08) to WOFF2 with the browser work in Task 17, but
 Task 17's brief said the browser plans TTF, and the implementer was told to follow the brief, so
-WOFF2 was not done: no WOFF2 file is cataloged. The owner's yes stands; when WOFF2 lands awaits
-the owner's call (it needs the catalog tool to write two files per entry, and it changes what
-the desktop draws). Recorded in plans/future-work.md.
+WOFF2 was not done: no WOFF2 file is cataloged. The owner's yes stands, and WOFF2 is a
+follow-up after this branch is pushed (the owner, 2026-12-08): it needs the catalog tool to write
+two files per entry, and it changes what the desktop draws. Recorded in plans/future-work.md.
 
 Sources as built, and two records the owner's rule did not settle:
 
-- **Named exception (proposed 2026-12-08, waiting for the owner): a release far larger than the
+- **Named exception (accepted by the owner, 2026-12-08): a release far larger than the
   face.** Three families have a GitHub release, but each release's only asset is one zip, which
   a `github-zip` source downloads in full for each face on every fill and every player's first
   launch. Measured (GitHub's releases API, 2026-12-08):
@@ -795,8 +795,8 @@ Sources as built, and two records the owner's rule did not settle:
   release zip's member (checked by hashing the members): JetBrains Mono's at the `v2.304` tag's
   commit (`cd5227bd…`), the Noto faces' from the Noto project's built fonts
   (notofonts/notofonts.github.io at `265bd139…`; Noto Sans from `full/`, the build with
-  Devanagari, which the hinted one lacks). If the owner declines, the five faces move to
-  `github-zip` sources of those releases.
+  Devanagari, which the hinted one lacks). The owner accepted the exception (2026-12-08), so
+  the five faces keep their `url` sources.
 - **Orbitron from google/fonts.** Its own repository (theleagueof/orbitron) has no release and no
   static Regular of the current version, so Orbitron is google/fonts' file at the commit Press
   Start 2P and Russo One use (`1179807583…`, `ofl/orbitron/Orbitron[wght].ttf`, the variable
@@ -932,7 +932,8 @@ reload drew it again with no request to any font host (read from IndexedDB).
   the callback's error as its text, an FS.ErrnoError named by its errno), no longer a blind
   except. A gamepad cannot answer the font screens (re-review R4; the Ledger: documented for
   now): no device is open while the loader runs (docs/glitchygames/fonts/index.md, "No
-  gamepad"; the fix is a future-work to-do, as is a timeout for a flush that never ends).
+  gamepad"; the fix is a future-work to-do; a flush that never ends gets no time limit, for fonts or
+  sounds: the owner, 2026-12-08).
 - On the error screen only its button (or S) answers; other presses do nothing; closing the
   window refuses.
 - One browser check, `glitchygames.browser_platform.in_browser()`.

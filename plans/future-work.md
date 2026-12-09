@@ -2908,10 +2908,11 @@ first; the per-run script fallback, decision 2b, belongs to sub-plan 5), right-t
 mirror (the entry below) and the loading screen's vignettes.
 
 **Owner calls open after sub-plan 3** (details in docs/glitchygames/fonts/index.md, "Open
-questions"): the named exception that gives five faces (Noto Sans, Noto Sans Mono, JetBrains Mono)
-a `url` source though their releases exist (the release zips are 20 to 140 times the faces);
-second, browser-readable sources for Bungee and Monogram; opening input devices before the font step (below); a timeout for the browser
-flush (below); when WOFF2 is cataloged (below); `browser/` outside lint and type checks (below).
+questions"): second, browser-readable sources for Bungee and Monogram (none found byte for byte
+the pins; re-pinning Bungee to 2.000, glyph for glyph the same, would give it one); opening input
+devices before the font step (below). Decided 2026-12-08 by the owner: the five faces' `url`
+exception is accepted; the browser flush gets no time limit (below); WOFF2 is a follow-up after
+sub-plan 3's branch is pushed (below).
 
 **To do (found in sub-plan 3):** a way for a player to reset the remembered "don't
 ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
@@ -2938,15 +2939,16 @@ Two siblings list gamepad presses that cannot arrive for the same reason, and wo
 working with it: `fonts/loading_screen.py` `DISMISSING_EVENT_TYPES` (the desktop report) and
 `crt_power_on.py` `SKIP_EVENT_TYPES` (the power-on also runs before `_build_game`).
 
-**To do (found in sub-plan 3; the owner's call pending): a browser flush
-that never ends.** `browser/browser_storage.py` `_sync` waits for `FS.syncfs`'s callback, and
+**Decided, no time limit (the owner, 2026-12-08): a browser flush that never ends.** Neither the
+font cache's nor the sound cache's IndexedDB load or flush gets a timeout; what follows is the
+reason the question came up, kept as the record. `browser/browser_storage.py` `_sync` waits for `FS.syncfs`'s callback, and
 IDBFS can fail to call it: Pyodide 314.0.3's Emscripten (`src/lib/libidbfs.js`) calls
 `db.transaction` in `reconcile` outside any try block, so after an asynchronous `getDB` a throw
 there goes to the browser's event loop and the callback never runs. The boot's mounts (before
 the game starts) or that flush would then wait forever. Pyodide gives nothing to catch; the guard
 is a timeout, which needs decisions: how long, and what a timed-out load or flush means (the
 game starting without stored saves and fonts, a later flush retrying). Read from the source, not
-provoked in a page.
+provoked in a page. The owner decided against a time limit for fonts and sounds.
 
 **To do (found in sub-plan 3): prune the font cache of superseded pins.**
 A re-pin leaves the old file in every cache: `.cache/font-cache` held each core face twice after
@@ -2964,10 +2966,10 @@ breaks; it is only growth. Not built, because the safe rule needs decisions:
 - The platform cache is shared by every game on a machine, so a prune must be an explicit flag
   (`font-cache-fill --prune`, say), passed by `nox -s font-cache` and never the default.
 
-**Not done, the owner's call pending: WOFF2 in the catalog.** The owner said yes (2026-12-08) to
-cataloging WOFF2 with sub-plan 3's browser work. It was not done: that task's brief planned TTF
-for the browser and was followed, so no WOFF2 file is cataloged (master decision 6). The owner's
-yes stands; when it lands awaits the owner's call. It needs the catalog tool to write two files
+**To do after sub-plan 3's branch is pushed (the owner, 2026-12-08): WOFF2 in the catalog.** The
+owner said yes (2026-12-08) to cataloging WOFF2 with sub-plan 3's browser work. It was not done:
+that task's brief planned TTF for the browser and was followed, so no WOFF2 file is cataloged
+(master decision 6). The owner's yes stands, and it is a follow-up once this branch is pushed. It needs the catalog tool to write two files
 per entry (today it writes one), and it changes what the desktop draws (the resolver prefers
 WOFF2 where an entry has one).
 
