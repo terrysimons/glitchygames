@@ -714,7 +714,7 @@ class TestTheLoadingScreen:
 
     @pytest.mark.parametrize(
         ('key', 'choice'),
-        [(pygame.K_d, 'download'), (pygame.K_p, 'plain'), (pygame.K_n, 'never_ask')],
+        [(pygame.K_d, 'download'), (pygame.K_p, 'plain'), (pygame.K_a, 'never_ask')],
     )
     def test_the_consent_prompt_is_answered_by_keys(self, screen, tmp_path, key, choice):
         loading_screen = LoadingScreen(screen=screen)
@@ -3296,7 +3296,7 @@ class TestTheConsentPromptFits:
         assert seen == must_show
         assert 'never_ask' in loading_screen.consent_labels
         assert (
-            loading_screen.consent_answer(request=request, events=(key_down(pygame.K_n),))
+            loading_screen.consent_answer(request=request, events=(key_down(pygame.K_a),))
             == 'never_ask'
         )
 
@@ -3334,6 +3334,61 @@ class TestTheConsentPromptFits:
             buttons_alone(size=size, labels=loading_screen.consent_labels),
             top=buttons_top - MARGIN,
         )
+
+    def long_prompt(self, *, tmp_path: Path) -> tuple[LoadingScreen, FontRequest]:
+        """Make a 320x240 consent prompt long enough to page, drawn once.
+
+        Returns:
+            The screen and the request it asks about.
+        """
+        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
+            update={'description': LONG_DESCRIPTION}
+        )
+        request = request_for(entry=entry, tmp_path=tmp_path)
+        loading_screen.consent_answer(request=request, events=())
+        return loading_screen, request
+
+    def test_paging_with_n_never_answers_even_twice_in_one_frame(self, tmp_path):
+        """N, N in one frame turns one page and answers nothing (review N1)."""
+        loading_screen, request = self.long_prompt(tmp_path=tmp_path)
+        pages_before = loading_screen.consent_page
+
+        answer = loading_screen.consent_answer(
+            request=request, events=(key_down(pygame.K_n), key_down(pygame.K_n))
+        )
+
+        assert answer is None
+        assert loading_screen.consent_page == pages_before + 1
+
+    def test_a_held_n_pages_to_the_end_and_never_answers(self, tmp_path):
+        """Key repeat sends N every frame: it stops on the last page, never storing an answer."""
+        loading_screen, request = self.long_prompt(tmp_path=tmp_path)
+
+        answers = [
+            loading_screen.consent_answer(request=request, events=(key_down(pygame.K_n),))
+            for _frame in range(20)
+        ]
+
+        assert answers == [None] * 20
+        assert 'never_ask' in loading_screen.consent_labels
+        assert 'next' not in loading_screen.consent_labels
+
+    def test_a_press_after_a_page_turn_in_the_same_frame_is_ignored(self, tmp_path):
+        """The page the press would answer was never drawn: nothing after the turn counts."""
+        loading_screen, request = self.long_prompt(tmp_path=tmp_path)
+        before_last = loading_screen.consent_page
+        while 'next' in loading_screen.consent_labels:
+            before_last = loading_screen.consent_page
+            loading_screen.consent_answer(request=request, events=(key_down(pygame.K_n),))
+        loading_screen.consent_answer(request=request, events=(key_down(pygame.K_b),))
+        assert loading_screen.consent_page == before_last
+
+        answer = loading_screen.consent_answer(
+            request=request, events=(key_down(pygame.K_n), key_down(pygame.K_d))
+        )
+
+        assert answer is None
 
     def test_previous_goes_back_a_page(self, tmp_path):
         """B, as on the browser's prompt, turns back to the page shown before."""

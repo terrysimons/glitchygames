@@ -181,13 +181,14 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
 - **A fetch-only face asks first.** A face whose license forbids our redistributing it is
   downloaded only after the player says yes, on a prompt naming the face and describing it as the
   browser's prompt does (its description, scripts, designer and copyright line), then the site it
-  comes from, its license and the page stating it: "Download it", "Plain font", or the plain font
-  and don't ask again. The choices are buttons along the bottom, laid out as the browser's prompt;
-  in a window too small for the text it is paged (Next, Previous), and the two lasting answers
-  (Download it, don't ask again) are offered only on the last page. That last answer is kept in `fonts/font-consent.toml` under the font cache
-  root, never in the package; a damaged or unwritable file only means the player is asked again
-  (with a warning in the log), never a failed start. A
-  declined face is drawn by the fallback font whatever `--missing-fonts` says. Nothing is asked,
+  comes from, its license and the page stating it: "Download it" (D), "Plain font" (P), or the
+  plain font and don't ask again (A). The choices are buttons along the bottom, laid out as the
+  browser's prompt; in a window too small for the text it is paged (Next, Previous: N and B), and
+  the two lasting answers are offered only on the last page. No answer shares a key with a page
+  turn, and a press after a page turn in the same frame is ignored, so paging never answers. The
+  "don't ask again" answer is kept in `fonts/font-consent.toml` under the font cache root, never
+  in the package; a damaged or unwritable file only means the player is asked again (with a
+  warning in the log), never a failed start. A declined face is drawn by the fallback font whatever `--missing-fonts` says. Nothing is asked,
   and nothing fetch-only fetched, with `--headless`, on the dummy driver, with downloads off or in
   a replay.
 - **A font still missing is an error unless the player overrides it.** `--missing-fonts error`

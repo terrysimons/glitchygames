@@ -19,12 +19,14 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    shown. The catalog has no use-terms field, so the prompt shows the license page only. It is
    laid out as rule 5's prompt, by the same code (``_draw_paged_prompt``): the title
    (``CONSENT_PROMPT_TITLE``) at the top, the choices as buttons along the bottom, answered by a
-   key (D, P, N or 1, 2, 3) or a click inside a button (``choice_areas``, set when the prompt is
+   key (D, P, A or 1, 2, 3) or a click inside a button (``choice_areas``, set when the prompt is
    drawn), and the text between, cut above the buttons. Text too long for the window is paged,
    turned by **Next** and **Previous** (N and B, or their buttons), the title saying which page
    of how many; **Download it** and **Plain font, don't ask again** are offered only on the last
    page (``consent_labels``), so every line was shown before the player says yes or answers for
-   good, and **Plain font** on every page. On the last page N is "don't ask again".
+   good, and **Plain font** on every page. No answer shares a key with a page turn, and a page
+   turn ends the frame's reading: a press after it in the same frame is ignored (it would
+   answer a page never shown), so paging with a held or doubled N never answers.
 4. The missing-fonts report is drawn line by line from the top, each wrapped to the width, until
    a press (a key, a mouse or controller button) dismisses it. A report taller than the space
    it has ends with ``REPORT_CUT_NOTE`` (the whole report is in the log, where the loader wrote
@@ -121,14 +123,14 @@ WIDEST_CONSENT_PAGED_TITLE: Final[str] = (
 CHOICE_LABELS: Final[dict[ConsentChoice, str]] = {
     'download': 'D: Download it',
     'plain': 'P: Plain font',
-    'never_ask': "N: Plain font, don't ask again",
+    'never_ask': "A: Plain font, don't ask again",
 }
 CHOICE_KEYS: Final[dict[int, ConsentChoice]] = {
     pygame.K_d: 'download',
     pygame.K_1: 'download',
     pygame.K_p: 'plain',
     pygame.K_2: 'plain',
-    pygame.K_n: 'never_ask',
+    pygame.K_a: 'never_ask',
     pygame.K_3: 'never_ask',
 }
 # Rule 5: the browser's prompt: its title, the note under the list, and its buttons and keys
@@ -600,7 +602,9 @@ class LoadingScreen:
                 return button
             else:
                 continue
+            # The new page was never seen: the frame's later presses answer nothing
             self._draw_consent_prompt(request=request)
+            return None
         return None
 
     def _draw_consent_prompt(self, *, request: FontRequest) -> None:
@@ -666,7 +670,9 @@ class LoadingScreen:
                 return button
             else:
                 continue
+            # The new page was never seen: the frame's later presses answer nothing
             self._draw_download_prompt(requests=requests)
+            return None
         return None
 
     @staticmethod
@@ -679,8 +685,8 @@ class LoadingScreen:
     ) -> Button | None:
         """Read which of a drawn prompt's buttons an event pressed (its key or a click in it).
 
-        A key answers for the first button it names that the page shows (on the consent
-        prompt's last page N is "don't ask again", on the others Next).
+        A key answers for the first button it names that the page shows; a key the page shows
+        no button for answers nothing.
 
         Returns:
             The button, or None for a press of no button the page shows.
