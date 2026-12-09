@@ -1398,15 +1398,15 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     ),
     'glitchygames.audio.controller_audio:ControllerAudio.play_file': UnreachedStart(
         calls=('threading.Thread',),
-        gate='needs miniaudio and a controller speaker; no page installs miniaudio',
+        gate='browser_platform.in_browser() returns False first (and no page installs miniaudio)',
     ),
     'glitchygames.audio.controller_audio:ControllerAudio.play_haptic': UnreachedStart(
         calls=('threading.Thread',),
-        gate='needs miniaudio and a controller speaker; no page installs miniaudio',
+        gate='browser_platform.in_browser() returns False first (and no page installs miniaudio)',
     ),
     'glitchygames.audio.controller_audio:ControllerAudio.play_haptic_custom': UnreachedStart(
         calls=('threading.Thread',),
-        gate='needs miniaudio and a controller speaker; no page installs miniaudio',
+        gate='browser_platform.in_browser() returns False first (and no page installs miniaudio)',
     ),
     'glitchygames.audio.tts:MacOSTTS.speak_to_file': UnreachedStart(
         calls=('run_command',),
@@ -1415,12 +1415,13 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     'glitchygames.audio.voice_assistant:VoiceAssistant.stop_listening_and_respond': UnreachedStart(
         calls=('threading.Thread',),
         gate=(
-            'a VoiceAssistant needs ControllerAudio.discover, which needs miniaudio: none on a page'
+            'browser_platform.in_browser() drops the recording first (and a VoiceAssistant needs '
+            'miniaudio, which no page installs)'
         ),
     ),
     'glitchygames.build_info:_git_output': UnreachedStart(
         calls=('run_command',),
-        gate='shutil.which finds no git program on a page (only an environment gate)',
+        gate='browser_platform.in_browser() returns None first',
     ),
     'glitchygames.code_tree:_completed_git': UnreachedStart(
         calls=('run_command',), gate='the measure and performance tools only'
@@ -1432,8 +1433,8 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     'glitchygames.machine_state:_tool_output': UnreachedStart(
         calls=('run_command',),
         gate=(
-            'a recording measurement only (--record-trace), and shutil.which finds no '
-            'program on a page'
+            'a recording measurement only (--record-trace), and browser_platform.in_browser() '
+            'returns None first'
         ),
     ),
     'glitchygames.process:_run_owned_child': UnreachedStart(

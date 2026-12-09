@@ -2602,9 +2602,9 @@ standard library's `tomllib`. In order:
       font-cache fill tools only.
     A run-time check would start each browser game under `sys.platform == 'emscripten'` for a
     few frames with thread and process starts made to fail, and cover all of these.
-  - Three gates are only the environment's (`build_info._git_output`, `machine_state._tool_output`:
-    `shutil.which` finds nothing on a page; ControllerAudio: no miniaudio). An explicit
-    `sys.platform` check would not depend on what Pyodide happens to lack.
+  - Done (2026-12-08): the six starts once kept off a page only by what Pyodide lacks
+    (`build_info._git_output`, `machine_state._tool_output`, ControllerAudio's three players,
+    `VoiceAssistant.stop_listening_and_respond`) now check `browser_platform.in_browser()` first.
   - A `threading.Thread` subclass started by `.start()` is not seen by the scan.
   - When feature/mascot-demo's font loader invariant (`module_level_imports` in
     `tests/fonts/test_font_loader.py`) merges here, make it use `tests/ast_scanning.py`'s

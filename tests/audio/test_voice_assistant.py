@@ -21,6 +21,7 @@ import pytest
 import glitchygames.audio
 from glitchygames.audio import voice_assistant
 from glitchygames.audio.voice_assistant import VoiceAssistant
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.process import OutputCapture, run_command
 
 HEARD_TEXT = 'how do I jump'
@@ -295,6 +296,21 @@ class TestListening:
         assert thread.args == (b'\x01\x02\x03\x04',)
         assert assistant.is_listening is False
         assert assistant.is_processing is True
+
+    @pytest.mark.expected_log('WARNING', 'game.audio.voice_assistant', 'unavailable in the browser')
+    def test_a_browser_page_drops_the_recording(
+        self, assistant, controller, monkeypatch, recorded_threads
+    ):
+        """A page runs no thread: the capture stops, and nothing is processed."""
+        assistant.start_listening()
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        assistant.stop_listening_and_respond()
+
+        controller.stop_capture.assert_called_once_with()
+        assert recorded_threads == []
+        assert assistant.is_listening is False
+        assert assistant.is_processing is False
 
 
 class TestPipeline:

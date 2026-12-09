@@ -23,6 +23,7 @@ import os
 import threading
 from typing import TYPE_CHECKING, Any
 
+from glitchygames import browser_platform
 from glitchygames.audio.controller_audio import ControllerAudio
 from glitchygames.audio.tts import get_tts_backend
 
@@ -140,13 +141,18 @@ class VoiceAssistant:
         The pipeline runs in a background thread:
         audio → speech-to-text → AI → TTS → play through speaker.
 
-        Results are delivered via callbacks and the update() method.
+        Results are delivered via callbacks and the update() method. In a browser page, which
+        runs no thread, the recording is dropped and nothing is processed.
         """
         if not self._listening:
             return
 
         audio_data = self._audio.stop_capture()
         self._listening = False
+        if browser_platform.in_browser():
+            # A browser page runs no thread for the pipeline: the recording is dropped
+            log.warning('Voice assistant: unavailable in the browser, which runs no thread')
+            return
         self._processing = True
 
         log.info('Voice assistant: processing %d bytes of audio...', len(audio_data))

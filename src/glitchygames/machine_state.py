@@ -34,6 +34,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames import browser_platform
 from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 
 TOOL_TIMEOUT_SECONDS = 5.0
@@ -92,9 +93,12 @@ def _tool_output(*, command: list[str]) -> str | None:
         command: The tool and its arguments (the tool looked up on PATH).
 
     Returns:
-        The output, or None when the tool is missing, fails or times out.
+        The output, or None when the tool is missing, fails or times out, and in a browser page,
+        which can start no program.
 
     """
+    if browser_platform.in_browser():
+        return None
     program = shutil.which(command[0])
     if program is None:
         return None
