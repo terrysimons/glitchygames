@@ -37,5 +37,6 @@ animation is shown.
 - The invariant `TestTheSelectedAnimationIsAlwaysShown` (test_bitmappy_film_strip_coordinator.py)
   covers undo and redo of an insert and of a delete, with and without a scroll between. Six of its
   cases failed before the fix, and fail with the fix planted out.
-- `test_history_at_the_deepest_scroll_keeps_the_slots_filled` now accepts any offset that fills
-  both slots and shows the selection, instead of the deepest offset.
+- The deepest-scroll history test was split: `test_undoing_an_append_at_the_deepest_scroll_keeps_both_slots_filled`
+  (the selection stays shown, so only the clamp keeps the second slot full) and
+  `test_redoing_a_delete_while_scrolled_keeps_both_slots_filled`.

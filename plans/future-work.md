@@ -2974,8 +2974,8 @@ shown and selected (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scrol
 redo scroll to the animation they select
 (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md); the invariant
 `TestTheSelectedAnimationIsAlwaysShown` holds the selected animation in a shown slot after every
-film strip step. To do, the owner's call: a new canvas keeps the scroll, so scrolled to 2 a new
-canvas's one strip is not shown at all (`clear_film_strips_for_new_canvas`). Batch 3 rebuilt the last 12 that
+film strip step, and no slot empty while there are strips to fill it. A new canvas starts at the
+top too (the Ledger's ruling, same day). Batch 3 rebuilt the last 12 that
 can run on real objects: test_bitmappy_pure_functions.py 8 (the ASCII renderers, with the real
 `ASCIIRenderer`; a renderer failure is still injected) and test_bitmappy_film_strip_scrolling.py 4.
 The one kept on a stand-in frame, test_bitmappy_film_strip.py's

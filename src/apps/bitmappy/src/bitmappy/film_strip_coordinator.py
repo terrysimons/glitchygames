@@ -1854,6 +1854,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self.editor.film_strips.clear()
             self.editor.film_strip_sprites.clear()
 
+        # A new canvas starts at the top, as a file opened does (on_file_opened): kept, the
+        # previous sprite's scroll hid the new canvas's one strip
+        # (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md)
+        self.editor.film_strip_scroll_offset = 0
+
         self.log.info('Creating new film strip for new canvas')
         self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
 

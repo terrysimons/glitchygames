@@ -1,6 +1,7 @@
 # Opening a File Kept the Previous File's Scroll
 
-- **Status**: Resolved (2026-12-08; the owner's rule: opening a file always starts at the top).
+- **Status**: Resolved (2026-12-08; the owner's rule: opening a file, or making a new canvas,
+  always starts at the top).
 - **Found by**: the strip order item's review fixes, then the owner's call on load's scroll.
 
 ## What happened
@@ -34,8 +35,10 @@ checked that the selected animation is on screen after a load.
 - The invariant `TestTheSelectedAnimationIsAlwaysShown` (test_bitmappy_film_strip_coordinator.py):
   `open-a-file-scrolled-to-the-bottom` failed before the fix and fails with the fix planted out.
 
-## Sibling found, not fixed (the owner's call)
+## A new canvas: the same rule (fixed the same day, the Ledger's ruling)
 
-A new canvas (`on_new_file_event`) keeps the scroll too: scrolled to 2, a new 8x8 canvas has one
-animation and shows no strip at all (measured: offset 2, no strip visible).
-`clear_film_strips_for_new_canvas` rebuilds the strips without touching the offset.
+A new canvas (`on_new_file_event`) kept the scroll too: scrolled to 2, the new 8x8 canvas's one
+strip was not shown at all (measured: offset 2, no strip visible). `clear_film_strips_for_new_canvas`
+rebuilt the strips without touching the offset. It now sets the offset to 0 first, as
+`on_file_opened` does. The invariant's `new-canvas` cases (scrolled to the bottom) failed before the
+fix.

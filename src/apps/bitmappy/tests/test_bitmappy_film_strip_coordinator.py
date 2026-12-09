@@ -826,6 +826,17 @@ def _scroll_then_redo_a_delete(running_editor: RunningEditor, tmp_path: Path) ->
     running_editor.scene.handle_redo()
 
 
+def _undo_an_append(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _append_an_animation(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_undo()
+
+
+def _make_a_new_canvas(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    running_editor.scene.on_new_file_event('8x8')
+
+
 def _open_another_file(running_editor: RunningEditor, tmp_path: Path) -> None:
     (tmp_path / 'opened').mkdir()
     running_editor.scene.load_opened_file(
@@ -844,6 +855,8 @@ class TestTheSelectedAnimationIsAlwaysShown:
     step) and bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md (a load). The real
     editor opens a, b, c and d, each its own color; the player scrolls (or not) and clicks a
     shown strip, then takes one step. Which animation each slot shows is read off the screen.
+    A new canvas starts at the top too
+    (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md).
     """
 
     @pytest.mark.draws_frames
@@ -852,6 +865,7 @@ class TestTheSelectedAnimationIsAlwaysShown:
         [
             pytest.param(0, 'b', id='at-the-top'),
             pytest.param(2, 'c', id='scrolled-to-the-bottom'),
+            pytest.param(2, 'd', id='scrolled-to-the-bottom-on-the-last'),
         ],
     )
     @pytest.mark.parametrize(
@@ -870,13 +884,21 @@ class TestTheSelectedAnimationIsAlwaysShown:
             pytest.param(_scroll_then_redo_an_insert, id='scroll-then-redo-an-insert'),
             pytest.param(_scroll_then_undo_a_delete, id='scroll-then-undo-a-delete'),
             pytest.param(_scroll_then_redo_a_delete, id='scroll-then-redo-a-delete'),
+            pytest.param(_undo_an_append, id='undo-an-append'),
             pytest.param(_open_another_file, id='open-a-file'),
+            pytest.param(_make_a_new_canvas, id='new-canvas'),
         ],
     )
     def test_the_selected_animation_is_in_a_shown_slot(
         self, tmp_path, scroll_offset, clicked_animation, step
     ):
-        """The canvas's animation and the selection agree, and its strip is on screen."""
+        """The canvas's animation and the selection agree, its strip is on screen, no slot empty.
+
+        A slot may be empty only when there are fewer strips than slots: on_sprite_loaded clamps
+        the scroll a rebuild keeps (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-
+        strips.md), so undoing an append of the last strip, scrolled to the bottom, still shows
+        two strips, not one.
+        """
         with running_editor_manager() as manager:
             running_editor = RunningEditor(manager)
             editor = running_editor.scene
@@ -903,6 +925,11 @@ class TestTheSelectedAnimationIsAlwaysShown:
             assert selected_animation in shown, (
                 f'{selected_animation!r} is selected, the slots show {shown}'
             )
+            strips_to_show = min(
+                editor.max_visible_strips,
+                len(editor.film_strip_coordinator.animation_names_in_order()),
+            )
+            assert None not in shown[:strips_to_show], f'a slot is empty: {shown}'
 
 
 # ---------------------------------------------------------------------------

@@ -766,36 +766,55 @@ class TestScrollToControllerAnimation:
             assert shown == ['p', 'q']
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('history_step', ['undo of an add', 'redo of a delete'])
-    def test_history_at_the_deepest_scroll_keeps_the_slots_filled(self, tmp_path, history_step):
-        """An undo or redo that takes a strip away, at the deepest scroll, keeps both slots full.
+    def test_undoing_an_append_at_the_deepest_scroll_keeps_both_slots_filled(self, tmp_path):
+        """Scrolled to the bottom on jump, append a strip and undo: run and jump are shown.
 
-        Both rebuild the strips through on_sprite_loaded, which clamps the scroll offset to the
-        strips left (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md);
-        without the clamp the last slot shows nothing. The view then scrolls to the animation the
-        step selects (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-
-        view.md), so the offset is any that fills both slots and shows the selection.
+        The undo rebuilds the strips through on_sprite_loaded, which clamps the scroll offset to
+        the last one that fills the slots
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md). Jump stays
+        selected and shown, so the scroll to the selection
+        (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md) does
+        not move the view: without the clamp the offset stays 3 and the second slot is empty.
         """
         with running_editor_manager() as manager:
             running_editor, slot_points = self._open_on_screen(manager, tmp_path)
             editor = running_editor.scene
-            coordinator = editor.film_strip_coordinator
-            if history_step == 'undo of an add':
-                coordinator.add_new_animation()
-                self._show_from(running_editor, 3)
-                editor.handle_undo()
-            else:
-                coordinator.delete_animation('idle', confirmed=True)
-                editor.handle_undo()
-                self._show_from(running_editor, 2)
-                editor.handle_redo()
+            self._show_from(running_editor, 2)
+            editor.on_film_strip_frame_selected(editor.film_strips['jump'], 'jump', 0)
+            running_editor.settle()
+            editor.film_strip_coordinator.add_new_animation()
+            running_editor.settle()
+
+            editor.handle_undo()
+            running_editor.settle()
+
+            assert editor.selected_animation == 'jump'
+            assert editor.film_strip_scroll_offset == len(self.SCREEN_ANIMATIONS) - 2
+            shown = animations_shown_in_slots(editor, slot_points=slot_points)
+            assert shown == ['run', 'jump']
+
+    @pytest.mark.draws_frames
+    def test_redoing_a_delete_while_scrolled_keeps_both_slots_filled(self, tmp_path):
+        """Delete idle, undo, scroll to the bottom, redo: two strips are shown, one selected.
+
+        The redo rebuilds three strips at offset 2 and selects the first animation; the clamp
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md) and the scroll to
+        the selection together leave both slots filled with the selection in one of them.
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            editor = running_editor.scene
+            editor.film_strip_coordinator.delete_animation('idle', confirmed=True)
+            editor.handle_undo()
+            self._show_from(running_editor, 2)
+            editor.handle_redo()
             running_editor.settle()
 
             names = list(editor.canvas.animated_sprite.animation_data)
             offset = editor.film_strip_scroll_offset
-            assert 0 <= offset <= len(names) - 2
             shown = animations_shown_in_slots(editor, slot_points=slot_points)
             assert shown == names[offset : offset + 2]
+            assert None not in shown
             assert editor.selected_animation in shown
 
     def test_no_film_strips_does_nothing(self, handler, editor):

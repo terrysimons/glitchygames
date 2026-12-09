@@ -51,13 +51,19 @@ or loaded.
     in test_bitmappy_editor_scene.py. It is parametrized over add, delete and load at scroll 0, 1
     and 2, and checks that the panel stays where it is at the top and covers no shown strip.
     Before the fix, 5 of the 9 failed: add at 1, delete at 1 and 2, load at 1 and 2.
-  - `test_a_load_while_scrolled_keeps_the_slots_filled` in test_bitmappy_film_strip_operations.py
-    (running editor, read off the screen). Before the fix, the offset stayed 2.
-  - `test_history_at_the_deepest_scroll_keeps_the_slots_filled[undo of an add|redo of a delete]`
-    (same file, read off the screen; tidy round). Both history steps take a strip away and
-    rebuild through `on_sprite_loaded`, so its clamp keeps both slots full at the deepest scroll.
-    With the clamp planted out (a scratch plugin restoring the offset after the rebuild), both
-    fail, as does the load test.
+  - A load test in test_bitmappy_film_strip_operations.py (running editor, read off the screen).
+    Before the fix, the offset stayed 2. Since the owner's rule that opening a file starts at the
+    top it is `test_opening_a_file_while_scrolled_shows_it_from_the_top`
+    (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md).
+  - The clamp that undo and redo rely on (they rebuild through `on_sprite_loaded`):
+    `test_undoing_an_append_at_the_deepest_scroll_keeps_both_slots_filled` (same file; scrolled
+    to the bottom on the last strip, append, undo: offset 2, both slots full) and the invariant's
+    "no slot empty" check in `TestTheSelectedAnimationIsAlwaysShown`
+    (test_bitmappy_film_strip_coordinator.py). With the clamp planted out (a scratch plugin
+    restoring the offset after the rebuild), the first and the invariant's two
+    `undo-an-append`/`undo-an-insert` cases on the last strip fail (`['d', None]`). The earlier
+    deepest-scroll pair stopped deciding the clamp once undo and redo scrolled to their selection
+    (review of the scroll follow-ups).
 
 ## Defect class and sweep
 
