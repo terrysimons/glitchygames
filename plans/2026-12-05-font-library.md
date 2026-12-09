@@ -61,8 +61,8 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
    uses that are not already on disk, before the game starts, on the desktop and in the browser,
    behind its loading screen (asynchronous, the screen showing progress), so downloads never touch
    gameplay. Sources: a file of the font's own repository at a commit (`url`), a GitHub release
-   asset or a file inside a release zip, and Fontsource's CDN for a game's own face; a mirror of
-   our own is a to-do. "We don't want to be in the business of distributing a bunch of fonts"
+   asset or a file inside a release zip, and Fontsource's CDN (the engine's four Noto script
+   faces, and a game's own face); a mirror of our own is a to-do. "We don't want to be in the business of distributing a bunch of fonts"
    (the owner, 2026-12-06): the package, binaries and browser bundles carry Vera only (and the
    capability probe's two small files, which nothing draws with); every other face, the core
    included, is downloaded on first use (sub-plan 3), the browser too.
@@ -78,7 +78,11 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
    brotli). Desktop pygame-ce 2.5.8 loads WOFF2 in both renderers (measured 2026-12-05), and
    WOFF2 is about a third the size of the TTF (Fontsource's Abel: 9.6 KB, against 12.5 KB WOFF and
    29 KB TTF), so desktop fetches WOFF2 where offered. The core's pins are TTF files from
-   upstream (no WOFF2 is cataloged yet); the resolver prefers WOFF2 when an entry has one.
+   upstream (no WOFF2 is cataloged yet); the resolver prefers WOFF2 when an entry has one. The
+   owner said yes (2026-12-08) to cataloging WOFF2 with sub-plan 3's browser work; it was not
+   done (that task's brief planned TTF for the browser and was followed), so WOFF2 is not done.
+   The owner's yes stands, and when it lands awaits the owner's call: it needs the catalog tool
+   to write two files per entry, and it changes what the desktop draws (plans/future-work.md).
 7. **Layers per front end**: what each front end (desktop, browser) can do is factored into its
    own layer, not scattered through the font code.
 8. **Browser compatibility is a property, not a filter**: a compelling desktop-only font is
@@ -440,7 +444,8 @@ Each gets its own implementation plan, linking back here; ordered by what they u
   renderer.
 - Arabic, Devanagari and Thai sample strings render joined and reordered on a shaping build
   (pixel checks against reference renders, the same way the sound renders are guarded).
-- A browser bundle contains exactly the core plus its game's declared fonts, none in WOFF2.
+- A browser bundle carries Vera only (and the capability probe's two small files), none in
+  WOFF2 (decision 12); every other face is downloaded in the page.
 - The bar's fill is bytes received over the catalog's total for the missing fonts, ending full;
   the spinner turns while no byte arrives and stops once the bar moves.
 - A live game with an uncached declared font shows the loading screen, then starts; with every

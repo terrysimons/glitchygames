@@ -2913,7 +2913,7 @@ sentence); the named exception that gives five faces (Noto Sans, Noto Sans Mono,
 a `url` source though their releases exist (the release zips are 20 to 140 times the faces);
 second, browser-readable sources for Bungee and Monogram; where the download prompt shows each
 license's address; opening input devices before the font step (below); a timeout for the browser
-flush (below).
+flush (below); when WOFF2 is cataloged (below); `browser/` outside lint and type checks (below).
 
 **To do (found in sub-plan 3):** a way for a player to reset the remembered "don't
 ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
@@ -2965,6 +2965,76 @@ breaks; it is only growth. Not built, because the safe rule needs decisions:
   `--declared-fonts` reports ids) before anything is removed.
 - The platform cache is shared by every game on a machine, so a prune must be an explicit flag
   (`font-cache-fill --prune`, say), passed by `nox -s font-cache` and never the default.
+
+**Not done, the owner's call pending: WOFF2 in the catalog.** The owner said yes (2026-12-08) to
+cataloging WOFF2 with sub-plan 3's browser work. It was not done: that task's brief planned TTF
+for the browser and was followed, so no WOFF2 file is cataloged (master decision 6). The owner's
+yes stands; when it lands awaits the owner's call. It needs the catalog tool to write two files
+per entry (today it writes one), and it changes what the desktop draws (the resolver prefers
+WOFF2 where an entry has one).
+
+**Owner call (a gate gap): `browser/` is outside ruff and both type checkers.** The page's own
+modules (`browser/browser_font_client.py`, `browser/browser_storage.py`) are excluded from the
+lint and type-check configuration; sub-plan 3's final review ran ruff on copies (clean), and no
+type checker covers them.
+
+**Minor items deferred in sub-plan 3's task reviews** (kept here when the worktree's review
+ledger went; each was judged not to block a push), by area:
+
+- Fetching (`fonts/fetch.py`): verified archives are held for the client's whole life; a zip is
+  decompressed inside one loop slice (watch it with the large script-pack zips of sub-plan 5); an
+  un-injected client under the environment's proxy variables is unverified; the `EOFError` case
+  is tested by injection only (Python 3.15's zipfile stops such a file earlier).
+- The session (`fonts/session.py`): `close()` has no try/finally if `run_until_complete` raises
+  (the executor and loop are then not released; no path reaches it); a session never stepped
+  leaves its executor object unreleased (no thread was started); the hung-lookup test fixture's
+  join could hang if a test fails before `close`; whether a file is cached is decided when the
+  session is made, so a clear during the run is not seen.
+- License artifacts (`fonts/font_licenses.py`, the resolver): the mismatch message says SHA-256
+  when only the size differs; the corrupt-bundled message no longer prints the actual hash; a
+  dead `reason or ''` fallback in `_artifact_set_problems`; the exactly-one license-text test is
+  stricter than the spec; no two-games test of the artifact refusal (master decision 5; covered
+  per context by other two-game tests); the engine's refusal message is not tested for naming
+  the id; the designer invariant covers bundled faces only; the catalog tool skips an empty pin
+  without saying so.
+- The loader (`fonts/loader.py`): a fetch-only face with downloads off is reported as "no window
+  to answer in" (`CONSENT_NOT_ASKED_REASON`) rather than "downloads are off"; Esc does nothing at
+  the consent prompt; under `python -m` the command the fixes name is read from `argv[0]`
+  (`__main__.py`); each missing font can be logged twice under `--missing-fonts fallback`; the
+  consent file's model refuses an unknown key, so a file with one counts as damaged; the async
+  quit test was not proven by a planted defect.
+- The fallback chain and resolver: Vera answers at the catalog-face step ignoring weight and the
+  monospace role; `_on_disk` and `_is_available_for_planning` catch every `ValueError`; under
+  `--missing-fonts error` a damaged file whose download fails is reported only by the download's
+  reason (the damage is at INFO); a declared game-only id whose game catalog cannot be read
+  raises `UnknownFontError` without naming that cause; `_request_for` says "unknown font id"
+  after a game-catalog load failure; `UNREADABLE_GAME_CATALOGS_SLOT`'s isolation check was not
+  proven by a planted leak.
+- Recorded fonts (`resolver.pin_fonts`, the replay driver): a fallback pin names the face, not
+  its file's hash; a pinned file ignores the front end's formats (WOFF2, above); a pin's
+  `sha256` and `font_id` formats are not validated; `PYGAME_DEFAULT_FACE_ID` and
+  `pygame_default_font_path` have two import paths; `pin_fonts`'s docstring overclaims clearing
+  earlier answers; an undeclared pin that is listed but missing still refuses a rebaseline though
+  NEW drops it; the drop warning compares font ids case-sensitively; `recorded_run_font_ids`
+  runs on every plain replay; the engine-face warning can repeat under `--rebaseline`; a
+  recording made before fonts were recorded (no `fonts` header) diverges at frame 0
+  (`REPLAY_DIVERGED`) rather than refusing with a font reason.
+- The cache API and tools (`fonts/font_cache.py`, `replay/tools/font_cache_tools.py`): an empty
+  string root means the current folder (`Path('')`), where decision 7 says empty refuses (the
+  sound cache's `audio/cache_inventory.py` has the same pattern); `accepted_terms` compares ids
+  case-sensitively while `clear` does not; a crashed write's `.writing-` temporary is never
+  removed (clear leaves it and its folders) and a symlinked face folder is followed; a face
+  copied and then completed with an artifact is reported under "fetched" while rule 10 says
+  nothing of it; `FILL_STEP_SECONDS`'s comment says "never a spin"; no test shows the fill
+  enforcing the 60 s source deadline; `test_verify_finds_nothing_damaged_in_a_sound_cache`
+  means "healthy"; a clear outside a project keeps only the core faces; a game's own clear finds
+  itself by its console script only; the project's game timeout (an hour by default) can stall
+  a clear; two failed files of one face are reported under the same face name.
+- Tests: `tests/fonts` holds the `Scene` default-fonts test (it belongs in `tests/scenes`);
+  `src/apps/bitmappy/tests/test_bitmappy_ai_manager.py` keeps local copies of the AI reason
+  strings; the mock game classes added for the Tiny5 switch could be real `Scene` subclasses.
+- Seen once, not reproduced: three signal and process-group test failures under an agent's
+  backgrounded `nox` run (2026-12-08); the next full run passed them. Watch for a repeat.
 
 **To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
 first:**

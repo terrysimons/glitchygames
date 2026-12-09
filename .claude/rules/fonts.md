@@ -47,6 +47,9 @@ A game's declared fonts (`Scene.FONTS`) that are not cached are fetched by the l
 then ends the run with `ExitCode.SERVICE_UNAVAILABLE` unless `--missing-fonts fallback`. A
 recording's header names each declared font as it resolved (`fonts`); its replay pins them in its
 engine context (`resolver.pin_fonts`) or refuses with `ExitCode.UNUSABLE_INPUT`, never fetching.
+So `glitchygames verify` (and any golden or demo replay) of a game whose fonts are downloaded
+(Brave Adventurer's Tiny5) needs a filled font cache: run `nox -s font-cache` first on a machine
+whose cache lacks them, or its recordings refuse, naming `font-cache-fill`.
 
 In the browser the player chooses first (`loader.py` rule 7: Download / Play without, a failed
 download offers substitute fonts); the font cache root is kept in IndexedDB

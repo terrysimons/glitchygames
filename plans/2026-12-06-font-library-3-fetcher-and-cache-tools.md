@@ -488,9 +488,10 @@ The engine of the loader, with no screen: one session drives the fetches on a pr
   `step(budget_seconds)` (advance the private loop for the budget, at least one loop iteration),
   `start_on_running_loop()` (the async path), `done`, `progress`, `unavailable: tuple[FetchFailure,
   ...]` and `close()`. Requests cover the font files and their fetched license artifacts.
-  `prepared_font_session(*, requests, root)` returns None (no session, no loop) when nothing is
-  missing, when `downloads.reason_there_is_no_session` gives a reason (downloads off or the cache
-  cannot store), each missing font logged unavailable once at INFO with that reason.
+  No session (no loop) is made when `downloads.reason_there_is_no_session` (the one decision,
+  which imports no httpx2) gives a reason: nothing missing, downloads off, or a cache that cannot
+  store; the loader asks it, reports each missing font with that reason, and otherwise makes the
+  session with `font_download_session(*, requests, root)`.
 - After `done`, every failure is logged once at WARNING (font id, each source's reason), the loop
   is closed and the session dropped; the resolver then sees the stored files.
 
@@ -551,14 +552,17 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   fetched: replays, `--headless`, the dummy driver, `--no-font-downloads`, and
   `GLITCHYGAMES_FONT_DOWNLOADS=never`. `font-cache-fill` fetches a fetch-only face only with an
   explicit `--accept-terms <face-id>` (the operator's yes). Interface:
-  `consent_needed(*, requests) -> tuple[FontRequest, ...]`, `ConsentAnswer` (frozen:
+  `faces_never_to_ask() -> frozenset[str]` (the consent file, read once per start),
+  `consent_needed(*, requests, never_ask) -> tuple[FontRequest, ...]`,
+  `remember_consent(*, answers, stored)`, `ConsentAnswer` (frozen:
   `face_id`, `choice: Literal['download', 'plain', 'never_ask']`), the prompt drawn by
   `loading_screen.py` and answered by keys or mouse.
 - **The async path is the browser's** (decision 11): under `GameHost.run_async` the loader starts
   the session on the running loop and steps it on every awaited tick, which is what enforces each
   download's deadline there (Task 8's rule 4); the loading scene shows the same progress line.
   The screen reads `done` to end, never `bytes_received == bytes_needed` (the total counts each
-  file's first remote source, so a fallback source can finish short of it).
+  file's first remote source this platform can read, `browser_hosts.planned_file_download`, the
+  one plan the prompt's size and site also come from; a later source can finish short of it).
 - It is presentation: nothing it draws or reads is recorded, and it never runs in a replay or
   under `--headless` (downloads are off there). It runs in the main thread; the loop only pumps
   events and steps the session, so the window stays responsive and nothing sleeps beyond the
@@ -765,7 +769,11 @@ Reserved Font Name face (Lexend, Press Start 2P, Russo One, Orbitron) breaks the
 rule. So every core face is the full, uncut upstream file: a GitHub release where the family has
 one, otherwise a commit-pinned `url` source (the kind is pulled forward from sub-plan 5 into this
 task); no Fontsource subsets; license texts are each family's own, with its copyright lines. TTF
-only here; WOFF2 waits for Task 17.
+only here. The owner also said yes (2026-12-08) to WOFF2 with the browser work in Task 17, but
+Task 17's brief said the browser plans TTF, and the implementer was told to follow the brief, so
+WOFF2 was not done: no WOFF2 file is cataloged. The owner's yes stands; when WOFF2 lands awaits
+the owner's call (it needs the catalog tool to write two files per entry, and it changes what
+the desktop draws). Recorded in plans/future-work.md.
 
 Sources as built, and two records the owner's rule did not settle:
 
