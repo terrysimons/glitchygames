@@ -142,7 +142,7 @@ from glitchygames.fonts.loading_screen import (
 from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
 from glitchygames.fonts.session import FetchProgress, FontDownloadSession
 from glitchygames.input.devices import CONTROLLER_COUNT_CALL, JOYSTICK_COUNT_CALL, EnumerationAnswer
-from glitchygames.input.stand_in_devices import stand_in_registry
+from glitchygames.input.stand_in_devices import StandInDeviceRegistry, stand_in_registry
 from glitchygames.recording import DEVICE_ENUMERATION_FIELD, DEVICES_HEADER_FIELD
 from glitchygames.replay.tools import golden_traces as golden_traces_module
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
@@ -4311,7 +4311,9 @@ class TestThePadIsOpenBeforeTheFontStep:
         # by then: open_input_devices_before_the_game), before recording starts. SDL counts the
         # devices attached when asked: after the change, one (the stick, at device index 0). The
         # stand-ins repeat their last count, so the change's count is queued as SDL would give it
-        active_sources().devices().add_enumeration_answers(
+        registry = active_sources().devices()
+        assert isinstance(registry, StandInDeviceRegistry)
+        registry.add_enumeration_answers(
             answers=[
                 EnumerationAnswer(call=JOYSTICK_COUNT_CALL, device_index=None, value=1),
                 EnumerationAnswer(call=CONTROLLER_COUNT_CALL, device_index=None, value=1),
