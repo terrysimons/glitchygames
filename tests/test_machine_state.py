@@ -144,6 +144,16 @@ class TestThisMachine:
         assert (state.cpu_model, state.memory_bytes, state.power_source) == (None, None, None)
         run_command.assert_not_called()
 
+    def test_a_browser_page_never_asks_the_platform_for_the_processor(self, mocker, monkeypatch):
+        """platform.processor() runs ``uname -p`` in a child; on a page the CPU is unknown."""
+        processor = mocker.patch.object(platform, 'processor', return_value='wasm32')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        state = machine_state(system='Emscripten', environment=NOT_IN_CI)
+
+        assert state.cpu_model is None
+        processor.assert_not_called()
+
     def test_a_tool_that_fails_is_unknown(self, mocker):
         mocker.patch.object(machine_state_module.shutil, 'which', return_value='/usr/bin/false')
         failed = mocker.Mock(returncode=1, stdout='')

@@ -2601,18 +2601,26 @@ standard library's `tomllib`. In order:
     - `replay/tools/font_cache_tools.py` 396 -> `glitchygames.fonts.fetch` (httpx2): the
       font-cache fill tools only.
     Done in part (2026-12-08): `test_every_browser_game_starts_no_thread_or_process_on_a_page`
-    runs each browser game on the browser's platform through `start_async` for 10 ticks, every
-    thread and process start made to fail (it found `print_system_info`'s `uname -p`, now skipped
-    on a page). Open: it covers only a start with the page's default arguments and no input, so
-    paths behind a player's action (the AI console, a font Download, Load and Save) rest on their
-    gates; a scripted input per game would reach them.
+    runs each browser game on the browser's platform, faked before the game's import, through
+    `start_async` for 10 ticks, every start API the static guard lists made to fail
+    (`BROWSER_STARTER_CALLS` proves each is refused; it found `print_system_info`'s `uname -p`,
+    now skipped on a page). Open: it covers only a start with the page's default arguments and no
+    input, so paths behind a player's action (the AI console, a font Download, Load and Save) rest
+    on their gates; a scripted input per game would reach them. It also skips boot.py's install
+    steps (clipboard, user files, disk-save observer, font client, Masterhub bridge, frame
+    probe), which need Pyodide's js module; a stand-in `js` module would let it run them.
   - Done (2026-12-08): the six starts once kept off a page only by what Pyodide lacks
     (`build_info._git_output`, `machine_state._tool_output`, ControllerAudio's three players,
-    `VoiceAssistant.stop_listening_and_respond`) now check `browser_platform.in_browser()` first.
+    `VoiceAssistant.start_listening`, which tells the player, with
+    `stop_listening_and_respond` as a backstop) now check `browser_platform.in_browser()` first.
+  - Done (2026-12-08): every standard-library read of the processor, which asks `uname -p` in a
+    child process, is skipped on a page: `print_system_info`, `replay/processing.py`
+    `machine_description` and `machine_state`'s other-systems branch. Not gated:
+    `glitchygames/testing/text_metrics.py` (`platform.platform()`), as no bundle ships
+    `glitchygames.testing`.
   - A `threading.Thread` subclass started by `.start()` is not seen by the scan.
-  - When feature/mascot-demo's font loader invariant (`module_level_imports` in
-    `tests/fonts/test_font_loader.py`) merges here, make it use `tests/ast_scanning.py`'s
-    `import_closure`, so one walker remains.
+  - Done (2026-12-08): the font loader invariant (`tests/fonts/test_font_loader.py`) uses
+    `tests/ast_scanning.py`'s `import_closure`, so one walker remains.
 - **Four scripts still start their children themselves** (2026-11-22, the launcher fix,
   bugs/2026-11-20-process-stop-tests-failed-under-load.md). `scripts/audio_glitch_probe.py`,
   `scripts/build_browser_bundle.py` (two) and `scripts/generate_sbom.py` call `subprocess.run`, so
