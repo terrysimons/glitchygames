@@ -43,6 +43,10 @@ if TYPE_CHECKING:
 # The local AI service's role name: it answers with whichever size this machine can run
 _DEFAULT_MODEL = 'reasoning'
 
+# What the player is told when a browser page, which runs no thread for the pipeline, is asked
+# to listen
+UNAVAILABLE_IN_THE_BROWSER = 'Unavailable in the browser, which runs no thread'
+
 _SYSTEM_PROMPT = (
     'You are a helpful game assistant. The player is speaking to you through '
     'their controller microphone during gameplay. Keep responses concise '
@@ -116,11 +120,18 @@ class VoiceAssistant:
     def start_listening(self) -> bool:
         """Start recording from the controller mic.
 
+        A browser page, which runs no thread for the pipeline, refuses before the buzz and the
+        capture, and the player is told through the error callback.
+
         Returns:
             True if recording started successfully.
 
         """
         if self._listening or self._processing:
+            return False
+
+        if browser_platform.in_browser():
+            self._fire_error(UNAVAILABLE_IN_THE_BROWSER)
             return False
 
         if not self._audio.has_microphone:
@@ -142,7 +153,8 @@ class VoiceAssistant:
         audio → speech-to-text → AI → TTS → play through speaker.
 
         Results are delivered via callbacks and the update() method. In a browser page, which
-        runs no thread, the recording is dropped and nothing is processed.
+        runs no thread, the recording is dropped, nothing is processed and the player is told
+        (a backstop: ``start_listening`` already refuses there).
         """
         if not self._listening:
             return
@@ -151,7 +163,7 @@ class VoiceAssistant:
         self._listening = False
         if browser_platform.in_browser():
             # A browser page runs no thread for the pipeline: the recording is dropped
-            log.warning('Voice assistant: unavailable in the browser, which runs no thread')
+            self._fire_error(UNAVAILABLE_IN_THE_BROWSER)
             return
         self._processing = True
 
