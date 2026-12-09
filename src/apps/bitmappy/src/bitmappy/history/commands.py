@@ -701,6 +701,9 @@ class FrameAddCommand:
     def _remove_frame(self) -> bool:
         """Remove the frame at frame_index and keep the canvas on a valid frame.
 
+        The animation's frame list is edited in place, never rebuilt: undo and redo tell the
+        canvas's animation by that list (``BitmapEditorScene._frames_of_the_canvas_animation``).
+
         Returns:
             True when the frame was removed, False when the canvas, animation or frame is
             missing.
@@ -857,6 +860,9 @@ class FrameReorderCommand:
 
     def _move_frame(self, *, source: int, destination: int) -> bool:
         """Move the frame at source to destination and refresh the film strip.
+
+        The animation's frame list is edited in place, never rebuilt: undo and redo tell the
+        canvas's animation by that list (``BitmapEditorScene._frames_of_the_canvas_animation``).
 
         Args:
             source: The frame's index before the move.

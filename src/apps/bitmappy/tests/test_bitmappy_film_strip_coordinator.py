@@ -1000,6 +1000,43 @@ class TestAPaintUndoKeepsTheView:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('history_step', ['undo', 'redo'])
+    @pytest.mark.parametrize('frame_step', ['add', 'delete'])
+    def test_a_frame_step_from_a_scrolled_view_keeps_the_view(
+        self, tmp_path, frame_step, history_step
+    ):
+        """Add (or delete) a frame of a, scroll to the bottom, undo or redo: c and d stay shown.
+
+        The canvas stays on a, whose frame list the step edits in place: the rule compares the
+        list itself (`_frames_of_the_canvas_animation`), so a frame editor that rebuilt the list
+        would scroll the view as if the animation had changed.
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open(manager, tmp_path)
+            editor = running_editor.scene
+            running_editor.click_tab(animation='a', tab_class_name='FilmTabWidget')
+            if frame_step == 'delete':
+                running_editor.strip_sprite('a').film_strip_widget._remove_frame('a', 1)
+                running_editor.settle()
+            frame_count_after_the_step = len(editor.canvas.animated_sprite.animation_data['a'])
+            if history_step == 'redo':
+                running_editor.press_with_control(pygame.K_z)
+            editor.film_strip_scroll_offset = 2
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+
+            running_editor.press_with_control(pygame.K_z if history_step == 'undo' else pygame.K_y)
+
+            frame_count = len(editor.canvas.animated_sprite.animation_data['a'])
+            if history_step == 'undo':
+                assert frame_count != frame_count_after_the_step
+            else:
+                assert frame_count == frame_count_after_the_step
+            assert editor.canvas.current_animation == 'a'
+            assert editor.film_strip_scroll_offset == 2
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('history_step', ['undo', 'redo'])
     def test_a_paint_step_from_a_scrolled_view_keeps_the_view(self, tmp_path, history_step):
         """Paint on a, scroll to the bottom, undo (or undo, scroll, redo): c and d stay shown."""
         with running_editor_manager() as manager:

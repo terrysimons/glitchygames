@@ -1299,8 +1299,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def _frames_of_the_canvas_animation(self) -> list[SpriteFrame] | None:
         """The frame list of the animation on the canvas: the animation itself, whatever its name.
 
-        A rename gives the same list a new name (``AnimatedSprite.rename_animation``); an
-        animation added or brought back by a step has a list of its own.
+        A rename gives the same list a new name (``AnimatedSprite.rename_animation``), and the
+        frame editors the history replays (``add_frame``, ``remove_frame``, the frame delete's
+        and reorder's commands) edit it in place; an animation added or brought back by a step
+        has a list of its own. ``TestAPaintUndoKeepsTheView`` pins it.
 
         Returns:
             The list, or None when the canvas's animation is not one of the sprite's.
