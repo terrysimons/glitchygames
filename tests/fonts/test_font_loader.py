@@ -23,12 +23,13 @@ import shutil
 import sys
 import tomllib
 import types
+from collections.abc import Callable, Mapping, Sequence  # PromptDriver's fields, at run time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.checks import required
@@ -110,6 +111,7 @@ from glitchygames.fonts.loading_screen import (
     DOWNLOAD_PROMPT_PAGED_TITLE,
     MARGIN,
     NEXT_PAGE_LABEL,
+    PAGE_TURN_ANSWER_HOLD_FRAMES,
     PREVIOUS_PAGE_LABEL,
     REPORT_CUT_NOTE,
     SUBSTITUTE_LABEL,
@@ -138,7 +140,7 @@ from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator, Sequence
+    from collections.abc import Generator, Iterator
 
     from pytest_mock import MockerFixture
 
@@ -3618,3 +3620,150 @@ def test_a_face_the_browser_cannot_download_is_named_so_and_left_out_of_the_tota
     )
     # One downloadable face beside it: no total to state
     assert download_prompt_lines(requests=(readable[0], unreadable))[-1] == SUBSTITUTE_NOTE
+
+
+def mouse_click(position: tuple[int, int]) -> pygame.event.Event:
+    """Make a left-button press at a position, as the mouse sends it.
+
+    Returns:
+        The event.
+    """
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=position)
+
+
+class PromptDriver(BaseModel):
+    """One paged prompt, frame by frame: what a frame answers, its buttons and their areas."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    frame: Callable[[Sequence[pygame.event.Event]], str | None]
+    labels: Callable[[], Mapping[str, str]]
+    areas: Callable[[], Mapping[str, pygame.Rect]]
+
+
+VERY_LONG_DESCRIPTION = ' '.join([LONG_DESCRIPTION] * 4)
+# Frames between a double-click's two presses that the tests try: the same frame, the next, a few
+DOUBLE_CLICK_GAPS = [0, 1, 2, 5]
+
+
+@pytest.mark.draws_frames
+class TestADoubleClickOnNextNeverAnswers:
+    """Review F1: Next's spot on the page before the last is an answer's on the last page."""
+
+    @staticmethod
+    def consent_prompt(*, tmp_path: Path) -> PromptDriver:
+        """Drive a 320x240 consent prompt for a face whose text takes three pages or more.
+
+        Returns:
+            The driver.
+        """
+        entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
+            update={'description': VERY_LONG_DESCRIPTION}
+        )
+        request = request_for(entry=entry, tmp_path=tmp_path)
+        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+
+        def frame(events: Sequence[pygame.event.Event]) -> str | None:
+            return loading_screen.consent_answer(request=request, events=events)
+
+        return PromptDriver(
+            frame=frame,
+            labels=lambda: loading_screen.consent_labels,
+            areas=lambda: loading_screen.choice_areas,
+        )
+
+    @staticmethod
+    def browser_prompt(*, tmp_path: Path) -> PromptDriver:
+        """Drive a 640x480 browser prompt whose list takes three pages or more.
+
+        At 640 pixels the last page's buttons stay on one row, so Download stands where Next
+        stood (at 320 they take two rows and the spot is empty).
+
+        Returns:
+            The driver.
+        """
+        requests = (
+            *consent_requests(count=4, tmp_path=tmp_path),
+            *many_requests(count=16, tmp_path=tmp_path),
+        )
+        loading_screen = LoadingScreen(screen=pygame.Surface((640, 480)))
+
+        def frame(events: Sequence[pygame.event.Event]) -> str | None:
+            return loading_screen.download_answer(requests=requests, events=events)
+
+        return PromptDriver(
+            frame=frame,
+            labels=lambda: loading_screen.download_labels,
+            areas=lambda: loading_screen.download_choice_areas,
+        )
+
+    @pytest.mark.parametrize('prompt', ['consent', 'browser'])
+    @pytest.mark.parametrize('gap', DOUBLE_CLICK_GAPS)
+    def test_a_double_click_on_the_last_next_never_answers(self, tmp_path, prompt, gap):
+        """Two clicks on Next from the page before the last, ``gap`` frames apart: no answer."""
+        make = self.consent_prompt if prompt == 'consent' else self.browser_prompt
+        # A first copy counts the pages and shows where the last page's answers are
+        probe = make(tmp_path=tmp_path)
+        probe.frame(())
+        pages = 1
+        while 'next' in probe.labels():
+            probe.frame((mouse_click(probe.areas()['next'].center),))
+            pages += 1
+        assert pages >= 3
+        driver = make(tmp_path=tmp_path)
+        driver.frame(())
+        for _page in range(pages - 2):
+            driver.frame((mouse_click(driver.areas()['next'].center),))
+        position = driver.areas()['next'].center
+        # The second click lands on an answer of the last page: the defect's own spot
+        assert any(
+            area.collidepoint(position)
+            for button, area in probe.areas().items()
+            if button not in {'next', 'previous'}
+        )
+
+        if gap == 0:
+            answers = [driver.frame((mouse_click(position), mouse_click(position)))]
+        else:
+            answers = [driver.frame((mouse_click(position),))]
+            answers.extend(driver.frame(()) for _frame in range(gap - 1))
+            answers.append(driver.frame((mouse_click(position),)))
+
+        assert answers == [None] * len(answers)
+        assert 'next' not in driver.labels()
+
+    def test_a_click_on_download_answers_once_the_hold_is_over(self, tmp_path):
+        """The hold is a count of frames: after it, Download's button answers as before."""
+        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        (request,) = consent_requests(count=1, tmp_path=tmp_path)
+        requests = (*consent_requests(count=4, tmp_path=tmp_path), request)
+        loading_screen.download_answer(requests=requests, events=())
+        while 'next' in loading_screen.download_labels:
+            loading_screen.download_answer(
+                requests=requests,
+                events=(mouse_click(loading_screen.download_choice_areas['next'].center),),
+            )
+        download = loading_screen.download_choice_areas['download'].center
+
+        for _frame in range(PAGE_TURN_ANSWER_HOLD_FRAMES):
+            assert (
+                loading_screen.download_answer(requests=requests, events=(mouse_click(download),))
+                is None
+            )
+
+        assert (
+            loading_screen.download_answer(requests=requests, events=(mouse_click(download),))
+            == 'download'
+        )
+
+    def test_a_page_turn_is_never_held(self, tmp_path):
+        """Only answers wait: Previous and Next turn at once, frame after frame."""
+        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        requests = consent_requests(count=6, tmp_path=tmp_path)
+        loading_screen.download_answer(requests=requests, events=())
+
+        loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_n),))
+        loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_n),))
+        loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_b),))
+
+        assert loading_screen.download_page == 1

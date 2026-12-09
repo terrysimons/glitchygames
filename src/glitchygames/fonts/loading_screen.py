@@ -26,7 +26,10 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    page (``consent_labels``), so every line was shown before the player says yes or answers for
    good, and **Plain font** on every page. No answer shares a key with a page turn, and a page
    turn ends the frame's reading: a press after it in the same frame is ignored (it would
-   answer a page never shown), so paging with a held or doubled N never answers.
+   answer a page never shown), so paging with a held or doubled N never answers. A click
+   answers nothing for ``PAGE_TURN_ANSWER_HOLD_FRAMES`` frames after a page turn (review F1):
+   Next's spot on the page before the last is an answer's on the last, so a double-click on
+   Next never answers (both prompts; keys are not held, as each names its own button).
 4. The missing-fonts report is drawn line by line from the top, each wrapped to the width, until
    a press (a key, a mouse or controller button) dismisses it. A report taller than the space
    it has ends with ``REPORT_CUT_NOTE`` (the whole report is in the log, where the loader wrote
@@ -158,6 +161,12 @@ DOWNLOAD_CHOICE_KEYS: Final[dict[int, DownloadChoice]] = {
 NEXT_PAGE_LABEL: Final[str] = 'N: Next'
 PREVIOUS_PAGE_LABEL: Final[str] = 'B: Previous'
 PAGE_TURN_KEYS: Final[dict[int, PageTurn]] = {pygame.K_n: 'next', pygame.K_b: 'previous'}
+# Rules 3 and 5 (review F1): frames after a page turn in which no click answers. Next's button
+# on the page before the last stands where an answer stands on the last page, so a double-click
+# on Next would land on that answer; half a second at 60 frames a second is past a double-click.
+# Counted in frames (one per answer call), never the wall clock
+PAGE_TURN_ANSWER_HOLD_FRAMES: Final[int] = 30
+PAGE_TURN_BUTTONS: Final[frozenset[str]] = frozenset({'next', 'previous'})
 FETCH_ONLY_LICENSE_NOTE: Final[str] = 'this font comes only if you say yes'
 # Rule 5: a face the page cannot download, in full and in one line
 UNREADABLE_IN_THE_BROWSER_NOTE: Final[str] = (
@@ -548,6 +557,8 @@ class LoadingScreen:
         self.download_page = 0
         self._download_prompt_fonts: tuple[str, ...] = ()
         self.substitute_area = pygame.Rect(0, 0, 0, 0)
+        # Frames left in which a paged prompt takes no answer, after its last page turn (F1)
+        self.answer_hold_frames = 0
 
     def draw_progress(self, progress: FetchProgress) -> None:
         """Draw the progress line, and the note while waiting (rule 2)."""
@@ -599,25 +610,20 @@ class LoadingScreen:
             self._consent_prompt_font = request.entry.id
             self.consent_page = 0
         self._draw_consent_prompt(request=request)
-        for event in events:
-            button = self._pressed_prompt_button(
-                event=event,
-                labels=self.consent_labels,
-                areas=self.choice_areas,
-                keys=(CHOICE_KEYS, PAGE_TURN_KEYS),
-            )
-            if button == 'next':
-                self.consent_page += 1
-            elif button == 'previous':
-                self.consent_page -= 1
-            elif button is not None:
+        button = self._paged_prompt_press(
+            events=events,
+            labels=self.consent_labels,
+            areas=self.choice_areas,
+            keys=(CHOICE_KEYS, PAGE_TURN_KEYS),
+        )
+        match button:
+            case 'next' | 'previous':
+                self.consent_page += 1 if button == 'next' else -1
+                # The new page was never seen: the frame's later presses answer nothing
+                self._draw_consent_prompt(request=request)
+                return None
+            case _:
                 return button
-            else:
-                continue
-            # The new page was never seen: the frame's later presses answer nothing
-            self._draw_consent_prompt(request=request)
-            return None
-        return None
 
     def _draw_consent_prompt(self, *, request: FontRequest) -> None:
         """Draw the consent prompt's current page: title, text and that page's buttons."""
@@ -667,24 +673,52 @@ class LoadingScreen:
             self._download_prompt_fonts = fonts
             self.download_page = 0
         self._draw_download_prompt(requests=requests)
-        for event in events:
-            button = self._pressed_prompt_button(
-                event=event,
-                labels=self.download_labels,
-                areas=self.download_choice_areas,
-                keys=(DOWNLOAD_CHOICE_KEYS, PAGE_TURN_KEYS),
-            )
-            if button == 'next':
-                self.download_page += 1
-            elif button == 'previous':
-                self.download_page -= 1
-            elif button is not None:
+        button = self._paged_prompt_press(
+            events=events,
+            labels=self.download_labels,
+            areas=self.download_choice_areas,
+            keys=(DOWNLOAD_CHOICE_KEYS, PAGE_TURN_KEYS),
+        )
+        match button:
+            case 'next' | 'previous':
+                self.download_page += 1 if button == 'next' else -1
+                # The new page was never seen: the frame's later presses answer nothing
+                self._draw_download_prompt(requests=requests)
+                return None
+            case _:
                 return button
-            else:
+
+    def _paged_prompt_press[Button: str](
+        self,
+        *,
+        events: Sequence[pygame.event.Event],
+        labels: dict[Button, str],
+        areas: dict[Button, pygame.Rect],
+        keys: Sequence[Mapping[int, Button]],
+    ) -> Button | None:
+        """Read a paged prompt's one press this frame (rules 3 and 5; reviews N1 and F1).
+
+        The first press of a button the page shows counts. A page turn ends the frame's reading
+        (its later presses would answer a page never shown) and starts the hold: for
+        ``PAGE_TURN_ANSWER_HOLD_FRAMES`` frames after it no click answers (a click on an answer
+        is passed over), so a double-click on Next never presses what the next page shows in
+        its place. Only clicks are held: a key names its button wherever it stands, and a page
+        turn by key ends the frame (N1). Page turns are never held.
+
+        Returns:
+            The button pressed, or None.
+        """
+        holding = self.answer_hold_frames > 0
+        self.answer_hold_frames = max(0, self.answer_hold_frames - 1)
+        for event in events:
+            button = self._pressed_prompt_button(event=event, labels=labels, areas=areas, keys=keys)
+            if button is None:
                 continue
-            # The new page was never seen: the frame's later presses answer nothing
-            self._draw_download_prompt(requests=requests)
-            return None
+            if button in PAGE_TURN_BUTTONS:
+                self.answer_hold_frames = PAGE_TURN_ANSWER_HOLD_FRAMES
+                return button
+            if not holding or event.type != pygame.MOUSEBUTTONDOWN:
+                return button
         return None
 
     @staticmethod
