@@ -74,6 +74,76 @@ def test_a_face_with_a_shown_artifact_has_its_credit_text(tmp_path: Path):
     )
 
 
+def test_a_credit_is_the_bytes_that_were_verified_read_once(tmp_path: Path, mocker):
+    """Read and checked once: a file replaced after the check cannot change or break the text."""
+    catalog = _credited_catalog(directory=tmp_path)
+    read_text = mocker.patch('pathlib.Path.read_text', side_effect=OSError('replaced'))
+
+    (credit,) = font_credits(font_ids=['sample'], catalogs=[catalog])
+
+    assert credit.text == CREDIT_TEXT
+    read_text.assert_not_called()
+
+
+def test_a_pinned_artifact_that_is_not_utf_8_is_still_shown(tmp_path: Path):
+    """A notice is shown whatever its encoding: a byte that is not UTF-8 never hides it."""
+    data = 'Copyright \N{COPYRIGHT SIGN} 2026 A. Author\n'.encode('latin-1')
+    (tmp_path / 'CREDIT.txt').write_bytes(data)
+    entry = (
+        engine_catalog()
+        .fonts[0]
+        .model_copy(
+            update={
+                'id': 'sample',
+                'required_artifacts': (
+                    LicenseArtifact(
+                        kind='attribution',
+                        origin='CREDIT.txt',
+                        sha256=hashlib.sha256(data).hexdigest(),
+                        bytes=len(data),
+                        shown_to_players=True,
+                    ),
+                ),
+            }
+        )
+    )
+    catalog = FontCatalog(directory=tmp_path, fonts=(entry,))
+
+    (credit,) = font_credits(font_ids=['sample'], catalogs=[catalog])
+
+    assert credit.text == 'Copyright \N{REPLACEMENT CHARACTER} 2026 A. Author\n'
+
+
+def test_a_credit_reads_its_line_ends_as_text_does(tmp_path: Path):
+    """An artifact pinned byte for byte with CRLF ends (upstream OFL.txt files) reads as LF."""
+    data = b'Sample Face by A. Author,\r\nlicensed CC BY 4.0.\r\n'
+    (tmp_path / 'CREDIT.txt').write_bytes(data)
+    entry = (
+        engine_catalog()
+        .fonts[0]
+        .model_copy(
+            update={
+                'id': 'sample',
+                'required_artifacts': (
+                    LicenseArtifact(
+                        kind='attribution',
+                        origin='CREDIT.txt',
+                        sha256=hashlib.sha256(data).hexdigest(),
+                        bytes=len(data),
+                        shown_to_players=True,
+                    ),
+                ),
+            }
+        )
+    )
+
+    (credit,) = font_credits(
+        font_ids=['sample'], catalogs=[FontCatalog(directory=tmp_path, fonts=(entry,))]
+    )
+
+    assert credit.text == 'Sample Face by A. Author,\nlicensed CC BY 4.0.\n'
+
+
 def test_a_face_with_no_shown_artifact_returns_no_credit(tmp_path: Path):
     """Only an artifact shown to players makes a credit."""
     catalog = _credited_catalog(directory=tmp_path, shown=False)
@@ -286,9 +356,10 @@ def test_press_start_2p_credits_codeman38_and_its_project_authors():
     [notice] = font_notices(font_ids=['press-start-2p-regular'], catalogs=[engine_catalog()])
 
     assert (notice.family, notice.designer) == ('Press Start 2P', 'CodeMan38')
+    # The font's own name-table copyright line, as the catalog tool pinned it (COPYRIGHT.txt)
     assert notice.copyright == (
         'Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font'
-        ' Name "Press Start 2P".'
+        ' Name "Press Start 2P"'
     )
 
 

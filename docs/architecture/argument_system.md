@@ -380,7 +380,7 @@ on in the current engine context and, when it is off, why. Each is local to the 
 never sets one.
 
 - `--lucid-circuit, --no-lucid-circuit` (`bool`, default on): Lucid Circuit, the local AI: it needs the AI service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes
-- `--font-downloads, --no-font-downloads` (`bool`, default on): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; unavailable in the browser, a browser game carries its fonts in its bundle
+- `--font-downloads, --no-font-downloads` (`bool`, default on): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; in the browser too, where the page's player is asked first (Download / Play without) and the fonts are kept in IndexedDB
 
 !!! note "Wanted and possible, no more"
 

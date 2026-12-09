@@ -82,6 +82,10 @@ from glitchygames.feature_flags import (
     take_flag_options,
 )
 from glitchygames.fonts import FontManager
+from glitchygames.fonts.downloads import (
+    FontDownloadsVariableError,
+    reason_the_variable_forbids_font_downloads,
+)
 from glitchygames.fonts.font_manager import (
     FONT_SYSTEM_MEANING_HEADER_FIELD,
     FONT_SYSTEM_THREE_VALUE_MEANING,
@@ -1696,6 +1700,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # tool that runs no game needs none
         self._run_game_flag_tool(game=game, options=options)
 
+        # A misconfigured GLITCHYGAMES_FONT_DOWNLOADS is the user's to fix: refused on every run,
+        # whether or not a declared font is missing (glitchygames/fonts/downloads.py rule 2)
+        self._refuse_a_bad_font_downloads_variable()
+
         # A replay's recorded options and seed are in place from here on (start_replay), so
         # everything below reads the options as the recorded run did
         self.replay_sources = self._start_requested_replay(game=game, options=options)
@@ -3121,6 +3129,24 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 self.log.error('Cannot write %s: %s', flag, refusal_reason)
                 exit_with(exit_code=ExitCode.CANNOT_WRITE_OUTPUT)
 
+    def _refuse_a_bad_font_downloads_variable(self: Self) -> None:
+        """Exit with ExitCode.OPTIONS_REFUSED if ``GLITCHYGAMES_FONT_DOWNLOADS`` holds a bad value.
+
+        Only unset and ``never`` are allowed (glitchygames/fonts/downloads.py rule 2). Checked as
+        the engine is made, on every run, so a typo (or an empty value from a CI template) is
+        reported as the configuration error it is, naming the variable and the values it allows,
+        and never as a crash when a game first needs a download.
+        """
+        try:
+            reason_the_variable_forbids_font_downloads()
+        except FontDownloadsVariableError as error:
+            refusal = error
+        else:
+            return
+        # Logged without a traceback: the message names the variable and the values it allows
+        self.log.error('Cannot start: %s', refusal)
+        exit_with(exit_code=ExitCode.OPTIONS_REFUSED, cause=refusal)
+
     def _refuse_a_forced_power_on_during_a_run(self: Self, *, options: dict[str, Any]) -> None:
         """Exit with ExitCode.OPTIONS_REFUSED for --crt-power-on on with a replay or recording.
 
@@ -4390,12 +4416,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         start as an undeclarable sound is).
 
         Returns:
-            The plan with ``--missing-fonts``, the command the report's fixes name, and whether a
-            player can answer the window (not ``--headless``, not the dummy driver).
+            The plan with ``--missing-fonts``, the command the report's fixes name, whether a
+            player can answer the window (not ``--headless``, not the dummy driver), and whether
+            the player chooses before any download (the browser: the loader's rule 7).
         """
         from glitchygames.fonts.loader import (
             FontStart,
             MissingFontsPolicy,
+            asks_before_downloading,
             plan_declared_fonts,
             player_can_answer,
         )
@@ -4412,6 +4440,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 headless=bool(self.options.get('headless')),
                 video_driver=pygame.display.get_driver(),
             ),
+            asks_before_downloading=asks_before_downloading(),
         )
 
     def _fonts_let_the_game_start(self: Self, *, outcome: FontStartOutcome) -> bool:

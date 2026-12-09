@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 def fresh_capabilities() -> Iterator[None]:
     """Clear the probe's cached answer before and after each test, so none leaks.
 
+    tests/front_end_probe_warm.py warms it again once the test's patches are gone.
+
     Yields:
         None: Control to the test.
     """

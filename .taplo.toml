@@ -7,6 +7,13 @@
 # .claude/: Claude Code's worktrees (.claude/worktrees/<name>/) are other checkouts nested in this
 # one, each on its own branch. Formatted from here they were rewritten mid-task (their CRLF
 # fixtures included: the paths above are this checkout's, not theirs) (BUGS.md #271)
+# Files the engine writes itself: the engine is their one writer, and tests require its exact
+# bytes (sprite files end with a blank line; the sound render fixture has its own layout).
+# taplo format stripped that blank line from 150 sprite files and expanded the render fixture by
+# about 2760 lines, failing about 212 tests (bugs/2026-12-08-taplo-format-rewrites-engine-written-files.md).
+# Sprite files have no name of their own, so: every sprites/ folder (a new one is covered), and
+# the sprite files elsewhere by path (tests/test_ci_config.py checks that every actual sprite
+# file matches one of these)
 exclude = [
   ".claude/**",
   "third_party/**",
@@ -16,4 +23,9 @@ exclude = [
   "src/quicklook/.build/**",
   "src/quicklook/tools/fixtures/**",
   "src/quicklook/Tests/SpriteCoreTests/Golden/**",
+  "**/sprites/**",
+  "scripts/animated.toml",
+  "scripts/animation.toml",
+  "src/glitchygames/assets/*.toml",
+  "tests/audio/fixtures/engine_sound_renders.toml",
 ]

@@ -47,11 +47,13 @@ from glitchygames.fonts.catalog import (
     GithubSource,
     GithubZipSource,
     LicenseArtifact,
+    UrlSource,
     load_catalog,
 )
 from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.font_licenses import license_problems
 from glitchygames.fonts.scripts import covered_scripts
+from tests.fonts.catalog_checks import filled_engine_face_path
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
@@ -134,8 +136,8 @@ def _add_vera(*, catalog_path: Path, font_id: str = 'vera-copy') -> None:
 def _add_bundled_noto_sans(*, catalog_path: Path, font_id: str) -> None:
     """Add the core Noto Sans as a bundled entry (its file has a designer record)."""
     folder = catalog_path.parent
-    shutil.copy(NOTO_SANS_FOLDER / 'NotoSans-Regular.ttf', folder / 'NotoSans-Regular.ttf')
-    license_text = (NOTO_SANS_FOLDER / 'OFL.txt').read_bytes()
+    shutil.copy(noto_sans_font_path(), folder / 'NotoSans-Regular.ttf')
+    license_text = (NOTO_SANS_LICENSE_FOLDER / 'OFL.txt').read_bytes()
     (folder / 'OFL.txt').write_bytes(license_text)
     add_entry(
         catalog_path=catalog_path,
@@ -733,9 +735,20 @@ HEBREW_REPOSITORY_URL = 'https://raw.githubusercontent.com/notofonts/hebrew/v2.0
 HEBREW_DESCRIPTION = 'A plain Hebrew sans in the Noto family, for menus and running text.'
 # Fontsource's subset has no designer record (name ID 9): the people come from the README
 HEBREW_DESIGNER = 'Monotype Design Team'
-NOTO_SANS_FOLDER = (
-    Path(__file__).parents[1] / 'src' / 'glitchygames' / 'fonts' / 'core' / 'noto-sans'
+# Noto Sans's license folder; its font (a designer record, name ID 9) downloads on demand, so a
+# test reads it from the filled font cache (decision 14: no font file is a committed fixture)
+NOTO_SANS_LICENSE_FOLDER = (
+    Path(__file__).parents[1] / 'src' / 'glitchygames' / 'fonts' / 'licenses' / 'noto-sans'
 )
+
+
+def noto_sans_font_path() -> Path:
+    """Find the engine's Noto Sans Regular in the filled font cache.
+
+    Returns:
+        Path: The cached file.
+    """
+    return filled_engine_face_path(font_id='noto-sans-regular')
 
 
 def _zip_of(*, members: dict[str, bytes]) -> bytes:
@@ -1219,8 +1232,8 @@ def test_add_names_the_designer_from_the_designer_record_and_the_option_override
 ) -> None:
     """Without --designer the font's designer record (name ID 9); with it, the option's text."""
     folder = catalog_path.parent
-    shutil.copy(NOTO_SANS_FOLDER / 'NotoSans-Regular.ttf', folder / 'NotoSans-Regular.ttf')
-    shutil.copy(NOTO_SANS_FOLDER / 'OFL.txt', folder / 'OFL.txt')
+    shutil.copy(noto_sans_font_path(), folder / 'NotoSans-Regular.ttf')
+    shutil.copy(NOTO_SANS_LICENSE_FOLDER / 'OFL.txt', folder / 'OFL.txt')
     base = [
         'add',
         '--catalog', str(catalog_path),
@@ -1402,7 +1415,7 @@ def test_a_second_face_of_a_family_shares_its_license_folder(catalog_path: Path)
 
 def test_designer_record_reads_name_id_9() -> None:
     """The name table's designer string of a TrueType file; Vera and the subsets have none."""
-    noto_sans = (NOTO_SANS_FOLDER / 'NotoSans-Regular.ttf').read_bytes()
+    noto_sans = noto_sans_font_path().read_bytes()
     assert designer_record(font_bytes=noto_sans) == 'Monotype Design Team'
     assert designer_record(font_bytes=VERA_PATH.read_bytes()) is None
     # Fontsource's subsets drop the record
@@ -2141,3 +2154,104 @@ def test_a_committed_designer_names_the_people_never_the_copyright_holder(
         assert entry.designer == record
     else:
         assert entry.designer not in (copyright_notice(font_bytes=font_bytes) or '')
+
+
+# Task 16: the ``url`` source kind (a commit-pinned repository file, for a face with no release)
+
+HEBREW_PINNED_URL = (
+    'https://raw.githubusercontent.com/notofonts/hebrew/0123456789abcdef0123456789abcdef01234567/'
+    'fonts/ttf/NotoSansHebrew-Regular.ttf'
+)
+# The file's own folder at the commit: where a repository of many families (google/fonts) keeps
+# the family's license and FONTLOG beside its font
+HEBREW_PINNED_FOLDER_URL = (
+    'https://raw.githubusercontent.com/notofonts/hebrew/0123456789abcdef0123456789abcdef01234567/'
+    'fonts/ttf/'
+)
+HEBREW_PINNED_REPOSITORY_ROOT_URL = (
+    'https://raw.githubusercontent.com/notofonts/hebrew/0123456789abcdef0123456789abcdef01234567/'
+)
+
+
+def test_add_fetch_with_a_url_source_writes_it_and_finds_the_license_beside_the_file(
+    catalog_path: Path,
+) -> None:
+    """``--url``: measured from its URL, the format its suffix, the license found beside it."""
+    hosts = FontHosts()
+    hosts.serve_github_raw(url=HEBREW_PINNED_URL, content=HEBREW_FONT)
+    hosts.serve_github_raw(url=f'{HEBREW_PINNED_FOLDER_URL}OFL.txt', content=HEBREW_LICENSE)
+
+    status = main(
+        _hebrew_add_arguments(catalog_path=catalog_path, extra=['--url', HEBREW_PINNED_URL]),
+        transport=hosts.transport(),
+    )
+
+    assert status == ExitCode.SUCCESS
+    catalog = load_catalog(path=catalog_path)
+    entry = required(catalog.entry(font_id='noto-sans-hebrew-regular'), what='entry')
+    assert entry.files[0].sources == (UrlSource(kind='url', url=HEBREW_PINNED_URL),)
+    assert entry.files[0].format == 'ttf'
+    assert entry.files[0].sha256 == hashlib.sha256(HEBREW_FONT).hexdigest()
+    assert entry.files[0].bytes == len(HEBREW_FONT)
+    assert entry.license.text == 'licenses/noto-sans-hebrew/OFL.txt'
+    assert license_problems(entry=entry, catalog=catalog) == []
+
+
+def test_add_fetch_with_a_url_source_never_takes_the_repository_roots_files(
+    catalog_path: Path,
+) -> None:
+    """Planted defect: a ``--url`` face never records the repository root's AUTHORS.
+
+    A repository of many families (google/fonts) keeps its own AUTHORS at its root, which is not
+    the font's: only what is beside the file is the family's.
+    """
+    hosts = FontHosts()
+    hosts.serve_github_raw(url=HEBREW_PINNED_URL, content=HEBREW_FONT)
+    hosts.serve_github_raw(url=f'{HEBREW_PINNED_FOLDER_URL}OFL.txt', content=HEBREW_LICENSE)
+    hosts.serve_github_raw(
+        url=f'{HEBREW_PINNED_REPOSITORY_ROOT_URL}AUTHORS.txt', content=b'Google LLC\n'
+    )
+
+    status = main(
+        _hebrew_add_arguments(catalog_path=catalog_path, extra=['--url', HEBREW_PINNED_URL]),
+        transport=hosts.transport(),
+    )
+
+    assert status == ExitCode.SUCCESS
+    entry = required(
+        load_catalog(path=catalog_path).entry(font_id='noto-sans-hebrew-regular'), what='entry'
+    )
+    assert {artifact.kind for artifact in entry.required_artifacts} == {
+        'license-text',
+        'copyright',
+    }
+    assert f'{HEBREW_PINNED_REPOSITORY_ROOT_URL}AUTHORS.txt' not in hosts.requested
+
+
+@pytest.mark.parametrize(
+    'bad_url', ['http://example.com/A.ttf', 'example.com/A.ttf', 'https://example.com']
+)
+def test_main_refuses_a_url_source_that_is_not_an_https_file_url(
+    catalog_path: Path, bad_url: str
+) -> None:
+    """A ``--url`` that is not https with a path is a usage error, and nothing is written."""
+    with pytest.raises(SystemExit) as raised:
+        main(
+            _hebrew_add_arguments(catalog_path=catalog_path, extra=['--url', bad_url]),
+            transport=FontHosts().transport(),
+        )
+
+    assert raised.value.code == ExitCode.ARGUMENT_PARSER_ERROR
+    assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
+
+
+def test_repository_urls_of_a_url_source_are_its_files_folder_at_its_commit() -> None:
+    """A repository file's URL gives its folder at that commit; another host gives none."""
+    urls = repository_urls(
+        sources=[
+            UrlSource(kind='url', url=HEBREW_PINNED_URL),
+            UrlSource(kind='url', url='https://www.example.com/fonts/Hebrew.ttf'),
+        ]
+    )
+
+    assert urls == [HEBREW_PINNED_FOLDER_URL]

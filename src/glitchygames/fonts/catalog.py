@@ -3,7 +3,8 @@
 A catalog is a TOML file holding an array of ``[[font]]`` tables, each with a nested
 ``[font.license]`` table and ``[[font.files]]`` tables, each of which lists its
 ``[[font.files.sources]]``. Files marked ``bundled`` live beside the catalog; others are
-downloaded by later sub-plans. The engine's own catalog is ``catalog.toml`` in this package.
+downloaded on first use (glitchygames/fonts/fetch.py) into the font cache. The engine's own
+catalog is ``catalog.toml`` in this package.
 
 Source kinds:
 
@@ -16,6 +17,10 @@ Source kinds:
 - ``github-zip``: a release asset that is an archive; ``member`` names the font inside it,
   ``asset_sha256`` and ``asset_bytes`` describe the archive (the file's own ``sha256`` and
   ``bytes`` describe the extracted member). Downloaded from the same URL form as ``github``.
+- ``url``: a plain https URL that is the font file itself (``url``), for a file no release
+  carries: the engine's core faces without a release name a file of the family's repository at
+  a commit (``raw.githubusercontent.com/<owner>/<name>/<commit>/<path>``), so the URL never
+  changes what it serves. Verified by hash and size like every source.
 
 ``download_url`` gives a remote source's URL and ``download_bytes`` the number of bytes a download
 of that source transfers (the archive's size for a zip, else the file's).
@@ -35,6 +40,7 @@ import tomllib
 import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Final, Literal
+from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -47,8 +53,8 @@ HTTPS_PREFIX: Final[str] = 'https://'
 # What a font cache fill makes ready beside a game's declared fonts, and what a game's cache
 # clear never removes (glitchygames/replay/tools/font_cache_tools.py). Named here, not derived
 # from the catalog's entries: being core is the owner's decision about the engine, not something
-# a face's files say, and Task 16 removes their bundled ``core/`` files (they then download on
-# demand like any face), so a set read off bundled sources would empty. A face added to or
+# a face's files say, and since Task 16 they ship no file (they download on demand like any
+# face), so a set read off bundled sources would be empty. A face added to or
 # taken from the core changes this tuple, and tests/fonts/test_font_catalog.py checks every id
 # is an engine entry, the twelve families, and that the fallback chain's faces are among them.
 CORE_FACE_IDS: Final[tuple[str, ...]] = (
@@ -186,8 +192,57 @@ class GithubZipSource(BaseModel):
     asset_bytes: int
 
 
+class UrlSource(BaseModel):
+    """A font file downloaded from a plain https URL (a file of a repository at a commit).
+
+    Attributes:
+        kind: Always ``'url'``.
+        url: The https URL the file is downloaded from, with a host and a path.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    kind: Literal['url']
+    url: str
+
+    @model_validator(mode='after')
+    def _url_is_https(self) -> UrlSource:
+        """Reject a URL that is not https with a host and a path, or carries anything more.
+
+        Parsed by ``urllib.parse.urlsplit``. A pinned file's URL is a host and a path only: user
+        info would put a secret in the catalog (and in every log line naming the URL), and a
+        query or fragment is something a server may vary. White space anywhere is refused (a
+        URL percent-encodes it, as Orbitron's ``%5Bwght%5D`` is).
+
+        Returns:
+            UrlSource: The source, unchanged.
+
+        Raises:
+            ValueError: If the URL is not an https URL with a host and a path, or has user info,
+                a query or a fragment.
+        """
+        parts = urlsplit(self.url)
+        if (
+            parts.scheme != 'https'
+            or not parts.hostname
+            or not parts.path.strip('/')
+            or any(character.isspace() for character in self.url)
+        ):
+            message = f'url source {self.url!r} is not an https URL with a host and a path'
+            raise ValueError(message)
+        for part, present in (
+            ('user info', '@' in parts.netloc),
+            ('a query', '?' in self.url),
+            ('a fragment', '#' in self.url),
+        ):
+            if present:
+                message = f'url source {self.url!r} has {part}: give the host and path only'
+                raise ValueError(message)
+        return self
+
+
 FontSource = Annotated[
-    BundledSource | FontsourceSource | GithubSource | GithubZipSource,
+    BundledSource | FontsourceSource | GithubSource | GithubZipSource | UrlSource,
     Field(discriminator='kind'),
 ]
 
@@ -396,7 +451,7 @@ def download_url(*, source: FontSource, file_format: str) -> str:
     """Give the URL a remote source is downloaded from.
 
     Args:
-        source: A fontsource, github or github-zip source.
+        source: A fontsource, github, github-zip or url source.
         file_format: The file's format, used as the Fontsource file extension.
 
     Returns:
@@ -408,6 +463,8 @@ def download_url(*, source: FontSource, file_format: str) -> str:
     if source.kind == 'bundled':
         message = f'a bundled source ({source.path!r}) has no download URL'
         raise ValueError(message)
+    if source.kind == 'url':
+        return source.url
     if source.kind == 'fontsource':
         return (
             f'https://cdn.jsdelivr.net/fontsource/fonts/{source.font_id}@{source.version}/'

@@ -19,8 +19,24 @@ never subset or renamed.
 
 ### The core faces
 
-Every face is bundled under `src/glitchygames/fonts/core/<family>/` with its license text. Vera
-lives in `src/glitchygames/fonts/bitstream_vera/`.
+Only Vera ships with the engine (`src/glitchygames/fonts/bitstream_vera/`): the engine package,
+the binaries and the browser bundles carry no other font (decision 12 of the fetcher sub-plan,
+"we don't want to be in the business of distributing a bunch of fonts"). Every other face below
+downloads on demand into the font cache, like any cataloged face, and until it is downloaded its
+text draws with Vera through the fallback chain. Each is the family's full, uncut TTF, pinned by
+SHA-256 (the owner, 2026-12-08: never a Fontsource subset, which would drop scripts and modify a
+Reserved Font Name face): Bungee from its GitHub release, every other family from a
+commit-pinned `url` source, a file of the family's own repository at a commit (JetBrains Mono at
+its v2.304 tag; Noto Sans and Noto Sans Mono from the Noto project's built fonts,
+notofonts.github.io; Monogram from its author's GitLab repository), or of google/fonts at a commit
+for Press Start 2P, Russo One and Orbitron, whose own repositories have no release of the face.
+Noto Sans, Noto Sans Mono and JetBrains Mono do have releases, but each is one zip far larger
+than the face (117 MB, 32 MB and 5.6 MB for faces of 0.8 MB, 0.6 MB and 0.3 MB), so their
+five faces come from commit-pinned URLs serving the same file, byte for byte the zip's member
+(JetBrains Mono's at its release tag's commit, the Noto faces' from notofonts.github.io). That
+is a named exception to the rule that a face with a release uses it, and it waits for the
+owner's decision: if declined, the five faces move to release sources.
+Their license texts and notices stay committed under `src/glitchygames/fonts/licenses/<family>/`.
 
 | Kind | Face (ids) | Scripts | License |
 | --- | --- | --- | --- |
@@ -82,10 +98,10 @@ download asks:
 | --- | --- |
 | unset | The gate goes on: a replay, `--headless` and `--no-font-downloads` each turn downloads off |
 | `never` | No download in this process or its children, whatever was asked (the test harness sets this) |
-| anything else | Refused with `FontDownloadsVariableError` (a typo never leaves downloads on) |
+| anything else | Refused (a typo never leaves downloads on): every game exits `OPTIONS_REFUSED` as it starts, whether or not a font is missing, with a message naming the variable and the values it allows; so does `font-cache-fill` |
 
-`--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game;
-it is unavailable in the browser, where a game carries its fonts in its bundle.
+`--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game,
+in the browser too (see "The browser" below).
 
 ### The cache tools
 
@@ -163,9 +179,12 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   every download is stored or failed. Esc cancels the downloads (nothing unfinished is stored);
   closing the window ends the run, as it always does.
 - **A fetch-only face asks first.** A face whose license forbids our redistributing it is
-  downloaded only after the player says yes, on a prompt naming the face, the site it comes from,
-  its license and the page stating it: "Download it", "Use the plain font", or the plain font and
-  don't ask again. That last answer is kept in `fonts/font-consent.toml` under the font cache
+  downloaded only after the player says yes, on a prompt naming the face and describing it as the
+  browser's prompt does (its description, scripts, designer and copyright line), then the site it
+  comes from, its license and the page stating it: "Download it", "Plain font", or the plain font
+  and don't ask again. The choices are buttons along the bottom, laid out as the browser's prompt;
+  in a window too small for the text it is paged (Next, Previous), and the two lasting answers
+  (Download it, don't ask again) are offered only on the last page. That last answer is kept in `fonts/font-consent.toml` under the font cache
   root, never in the package; a damaged or unwritable file only means the player is asked again
   (with a warning in the log), never a failed start. A
   declined face is drawn by the fallback font whatever `--missing-fonts` says. Nothing is asked,
@@ -189,8 +208,108 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   when no catalog lists the recorded file any more (a rebaseline draws it with today's file; a
   listed file not on disk refuses the rebaseline too)
   ([gameplay replay](../../architecture/gameplay_replay.md#replay-replay-trace-path)).
-- **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`); its
-  downloads run on the page's loop.
+- **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`), and
+  downloads its fonts too (the loader's rule 7). A page has no command line, so when a declared
+  font is missing the player chooses first: the screen describes each font (its family, a
+  one-line description, the scripts it covers, its designer and copyright line, its license by
+  name, its size and the host it comes from; the desktop's consent prompt for a fetch-only face
+  gives the same description, from the same function, then its site, license and license page) and offers **Download** and **Play without**.
+  Download runs the session and then decision 15 with `--missing-fonts error`; Play without
+  opens no connection and starts the game with substitute fonts. That answer is not remembered:
+  the next visit asks again, and once the fonts are stored nothing is missing and nothing is
+  asked. If a download fails, the error screen names each font and why and offers **Play with
+  substitute fonts**: only that button (or S) answers it, so a missed click never ends the
+  game. This one prompt is also the player's yes for a fetch-only face. Both screens fit any
+  window: the title is at the top and the note just above the buttons. The prompt never hides
+  what the player agrees to: the list shows each font in full when that fits, else one line for
+  each face that needs no yes (its family, size, host and license name) with each fetch-only
+  face still in full, else that list on pages turned by **Next** and **Previous** (N and B),
+  with **Download** offered only on the last page and **Play without** on every page. A report
+  too long for its space ends by saying the whole report is in the log (the browser's
+  console).
+  - **Storage.** The page mounts the font cache root on IndexedDB before the game starts
+    (`browser/browser_storage.py` `mount_engine_caches`; it is the sound cache's folder,
+    `~/.cache/glitchygames`, so one mount holds both), loads what earlier visits stored and
+    writes each stored font back (`font_cache.observe_font_writes`, through `flush_soon`), so a
+    font is downloaded once, not per visit.
+  - **No thread.** httpx2 sends through the page's fetch (`httpx2-jsfetch`, which httpx2 picks
+    under Emscripten), which looks hosts up itself; the session makes no executor there and
+    runs only on the running loop.
+  - **Nothing fetched when the page loads.** The page installs no part of the download client
+    when it loads. The bundle carries httpx2's, httpx2-jsfetch's and idna's wheels in `wheels/`
+    (`uv.lock`'s own wheels, fetched once when the bundle is built and checked against
+    `uv.lock`'s hashes: `scripts/build_browser_bundle.py`), and the page installs them with
+    micropip, from its own origin, only after the player presses Download
+    (`browser/browser_font_client.py`, `src/glitchygames/fonts/download_client.py`). Play
+    without, a game whose fonts are all stored, a game declaring none and `--no-font-downloads`
+    install nothing, and httpx2 is imported only once a session is made (a test follows the imports that
+    run as the loader, its screens and the engine load). If the client cannot be installed,
+    that is the reason each font is missing, and the error screen offers substitute fonts.
+  - **Cross-site reads.** A host must let the page read its answer
+    (`Access-Control-Allow-Origin`). Measured 2026-12-08: jsDelivr (Fontsource) and
+    raw.githubusercontent.com allow it; GitHub's release downloads (github.com) and GitLab's raw
+    files do not, so in the browser those sources are skipped with that reason
+    (`browser_hosts.BROWSER_UNREADABLE_HOSTS`) and the next source is tried. Bungee (a GitHub
+    release zip) and Monogram (GitLab) cannot be downloaded in the browser today: the prompt
+    says so for such a face, with the reason, and leaves it out of the total size. Every host a
+    committed catalog downloads from must be one measured readable or unreadable
+    (`tests/test_font_catalog_browser_hosts.py`); measure a new host in a real browser first.
+  - **Formats.** The browser plans TTF, never WOFF2 (its FreeType has no brotli: the capability
+    probe says so, `resolver.preferred_formats`).
+  - **No gamepad.** A gamepad cannot answer the prompt or the error screen: the keyboard, a
+    click or a tap must. The engine opens joysticks and game controllers in `_build_game`
+    (`_initialize_event_managers`), after the font step, and SDL queues a device's button
+    presses only once it is open, so no gamepad press arrives while these screens are up (the
+    desktop's report, dismissed by any press, has the same gap for gamepads). Opening the
+    devices before the font step is a to-do in plans/future-work.md (the font library).
+
+## Hosts, privacy and the one no-session decision
+
+A live game that has to download a font contacts the host named by that font's catalog source,
+and no other. The hosts today, by source kind:
+
+| Source kind | Host contacted | Used by |
+| --- | --- | --- |
+| `url` | `raw.githubusercontent.com` (a file of the family's repository, or of google/fonts, at a commit) | every core face but Bungee and Monogram |
+| `url` | `gitlab.com` (raw file at a commit) | Monogram |
+| `github-zip` | `github.com`, which redirects to GitHub's release storage (every redirect target must be https) | Bungee |
+| `fontsource` | `cdn.jsdelivr.net` | the engine's four Noto script faces (Arabic, Hebrew, Devanagari, Thai) and Brave Adventurer's Tiny5 (its own catalog) |
+
+The host sees the player's network address and which file was asked for; the request carries no key, identifier or cookie of ours (the client's own
+User-Agent aside), and nothing is sent to a host the catalog does not name.
+`--no-font-downloads`, `--headless`, a replay and `GLITCHYGAMES_FONT_DOWNLOADS=never` each open no
+connection at all (the gate above). In the browser nothing is contacted when the page loads: the
+download client's wheels come from the bundle itself, and the player's own Download starts the
+first request.
+
+Only `src/glitchygames/fonts/fetch.py` opens a connection for fonts. Whether a start gets a
+download session at all is one decision, `reason_there_is_no_session()`
+(`src/glitchygames/fonts/downloads.py`, which imports no httpx2): it answers nothing missing,
+downloads off, or a cache that cannot store, and both the loader and the session module ask it,
+so a start that needs no download never loads the client (the browser page has no httpx2 until
+the player says yes). Whether code runs in the browser is asked of
+`glitchygames.browser_platform.in_browser()`, never of a copy of `'emscripten'`.
+
+On the desktop, host-name lookup runs on asyncio's executor thread, because the system's lookup
+blocks; it touches no game state and closing the session releases it without waiting. That is the
+only thread the font download uses, and the browser has none (its page's fetch looks hosts up). A
+lookup that hangs can still delay the exit of a command-line tool that downloaded fonts (a
+to-do in plans/future-work.md).
+
+### Open questions (the owner's calls)
+
+These are recorded here as open; nothing in the engine depends on the answers yet.
+
+- Lexend's credit line: the catalog takes the font's name-table copyright line, which lacks the
+  Reserved Font Name sentence the family's own notice carries.
+- The five-face `url` exception above (Noto Sans, Noto Sans Mono, JetBrains Mono).
+- Second, browser-readable sources for Bungee and Monogram: their hosts refuse cross-site reads,
+  so both are unavailable in the browser (the prompt says so, with the reason).
+- Where the download prompt shows each face's license terms: the license name is shown, its
+  address is not yet.
+- Opening the input devices before the font step, so a gamepad can answer the browser's screens
+  (see "No gamepad" above).
+- A timeout for the browser's IndexedDB flush, which can in principle never finish.
 
 ## The fallback chain
 
@@ -256,7 +375,7 @@ path = "MyGameTitle-Regular.ttf"
 ```
 
 An entry need not ship its file: like the engine's, a game's entry may name only remote sources
-(a Fontsource file, a GitHub release asset), pinned by SHA-256. The engine then downloads it on
+(a Fontsource file, a GitHub release asset, a plain URL), pinned by SHA-256. The engine then downloads it on
 the game's first launch, on the loading screen, verifies it and keeps it in the font cache, and
 `font-cache-fill` and the tests' filled font cache include it (it is a declared font). Brave
 Adventurer's Tiny5 is such an entry ([Brave Adventurer](../../games/brave_adventurer.md#font)).
@@ -411,13 +530,16 @@ each engine context keeps one measurement per font file, size, style and font sy
 reuses it. A font with no known file (pygame's default font, a system font found by name) is
 measured each time, uncached.
 
-The bundled Noto Sans holds the Devanagari block, so its text-box lines grow even for Latin text
+Noto Sans holds the Devanagari block, so its text-box lines grow even for Latin text
 (the owner accepted this, 2026-12-05):
 
 | Noto Sans size | Rise / drop before | Rise / drop now |
 | --- | --- | --- |
-| 14 pt | 17 / 5 | 17 / 7 |
+| 14 pt | 17 / 5 | 16 / 7 |
 | 24 pt | 26 / 6 | 26 / 10 |
+
+The 14 pt rise was 17 with the Google Fonts copy the engine once bundled; the full upstream
+build it downloads now (Noto Sans v2.015) rises 16.
 
 Faces with none of the shaping scripts (Vera, a Latin pixel face) keep their extents.
 
@@ -442,8 +564,8 @@ uv run python -m scripts.font_catalog add --help
 uv run python -m scripts.font_catalog add \
     --font-path NotoSans-Regular.ttf --id noto-sans-regular --family "Noto Sans" \
     --description "A plain, even sans-serif ..." \
-    --kind readable --spdx OFL-1.1 --license-text core/noto-sans/OFL.txt \
-    --bundled core/noto-sans/NotoSans-Regular.ttf
+    --kind readable --spdx OFL-1.1 --license-text licenses/noto-sans/OFL.txt \
+    --bundled NotoSans-Regular.ttf
 ```
 
 With `--fetch` the tool downloads the file instead, from every remote source given (through
@@ -461,8 +583,12 @@ uv run python -m scripts.font_catalog add --fetch \
 The sources: `--bundled PATH`, `--fontsource ID:VERSION:SUBSET:WEIGHT:STYLE`,
 `--github REPOSITORY:TAG:ASSET` and `--github-zip REPOSITORY:TAG:ASSET:MEMBER` (a release archive
 and the font's path inside it; its `asset_sha256` and `asset_bytes` are measured from the download,
-so it needs `--fetch`). `--format` names the downloaded file's format (default: a release asset's
-or member's suffix, else `ttf`).
+so it needs `--fetch`) and `--url URL` (an https URL that is the font file itself: for a face no
+release carries, a file of the family's repository at a commit,
+`https://raw.githubusercontent.com/<owner>/<name>/<commit>/<path>`, so the URL never changes what
+it serves; the catalog refuses a URL with user info, a query or a fragment, and a test holds every
+core face's URL to a full 40-character commit SHA, never a branch or a tag). `--format` names the downloaded file's format (default: a release asset's, member's or
+URL's suffix, else `ttf`).
 
 **License artifacts.** `add` gathers what the license requires (`LICENSE_REQUIREMENTS`) and refuses
 an entry that lacks one, naming the kind and the option that supplies it:
@@ -472,7 +598,8 @@ an entry that lacks one, naming the kind and the option that supplies it:
 - with `--fetch`, the font's repository is searched for the license text, NOTICE, AUTHORS and
   FONTLOG files: a Fontsource source's npm package on jsDelivr
   (`cdn.jsdelivr.net/npm/@fontsource/<id>@<version>/`), a GitHub source's repository at its tag
-  (`raw.githubusercontent.com/<owner>/<name>/<tag>/`);
+  (`raw.githubusercontent.com/<owner>/<name>/<tag>/`), a `--url` repository file's own folder at
+  its commit (never the repository's root, which in google/fonts holds that project's AUTHORS);
 - the copyright notice is the font's own name-table copyright line, written as `COPYRIGHT.txt`,
   else the license text when it carries a copyright line.
 
@@ -482,8 +609,8 @@ already there with other bytes is refused, never overwritten. `--shown-to-player
 artifacts (copyright, attribution) as shown to players.
 
 Git keeps every pinned license text and notice byte for byte: `.gitattributes` marks them `-text`
-(the engine's `core/`, `bitstream_vera/` and `probe/` texts, the test fixtures', and any
-`fonts/licenses/` folder), so no checkout rewrites their line ends and changes their hashes.
+(the engine's `bitstream_vera/` and `probe/` texts, the test fixtures', and any
+`fonts/licenses/` folder, where the core faces' texts are), so no checkout rewrites their line ends and changes their hashes.
 `tests/test_pinned_font_licenses_attributes.py` fails on a pinned path left unmarked, and on a
 pinned file whose bytes in git are not the pinned ones. A license beside a catalog in a new place
 needs its pattern there.
@@ -493,8 +620,9 @@ plain text, which the download prompt shows. The designer is the people the font
 record names (name table ID 9), never the copyright holder; a file without one (Vera, Fontsource's
 subsets) needs `--designer`, the people its README names, which also overrides the record. The
 copyright holder, shown to players beside the designer, is read from the family's pinned
-`copyright` artifact, never copied into the catalog; every engine family has one (Monogram's,
-CC0 needing none, is its name-table line, `core/monogram/COPYRIGHT.txt`).
+`copyright` artifact, never copied into the catalog; every engine family has one (each core
+family's is its font's name-table line, `licenses/<family>/COPYRIGHT.txt`, Monogram's too, CC0
+needing none).
 `--description` is required, written for a player deciding whether to
 download the face: its look, its character and what it suits. `describe` sets both on existing
 entries from a TOML file of `[faces.<id>]` tables (each a `description` and, optionally, a

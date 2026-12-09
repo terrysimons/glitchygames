@@ -64,7 +64,6 @@ import operator
 import os
 import re
 import struct
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -73,7 +72,7 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames import clock
+from glitchygames import browser_platform, clock
 from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
 if TYPE_CHECKING:
@@ -110,9 +109,6 @@ def _notify_sound_written(*, path: Path) -> None:
     for observer in _SOUND_WRITE_OBSERVERS.copy():
         observer(path)
 
-
-# sys.platform in the browser (Pyodide): one Python process per page, so no write lock (rule 5a)
-BROWSER_PLATFORM: Final[str] = 'emscripten'
 
 # RIFF layout (little-endian throughout, as WAV requires)
 RIFF_TAG: Final[bytes] = b'RIFF'
@@ -286,7 +282,8 @@ class DiskSoundCache:
         """
         path = self.path_for(identity_key=identity_key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        if sys.platform == BROWSER_PLATFORM:
+        # The browser (Pyodide) runs one Python process per page, so no write lock (rule 5a)
+        if browser_platform.in_browser():
             yield True
             return
         # Here, not at the top: the browser bundle does not install filelock (rule 5a)

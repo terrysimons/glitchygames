@@ -116,7 +116,7 @@ def test_the_catalogs_pin_license_paths() -> None:
     paths = pinned_license_paths()
 
     assert 'src/glitchygames/fonts/bitstream_vera/COPYRIGHT.TXT' in paths
-    assert 'src/glitchygames/fonts/core/noto-sans/OFL.txt' in paths
+    assert 'src/glitchygames/fonts/licenses/noto-sans/OFL.txt' in paths
     assert 'src/glitchygames/fonts/licenses/noto-sans-thai/LICENSE' in paths
     assert 'src/glitchygames/fonts/probe/OFL.txt' in paths
     assert 'tests/fonts/fixtures/noto-sans-thai/OFL.txt' in paths
@@ -133,10 +133,10 @@ def test_the_paths_the_catalog_tool_writes_are_kept_byte_for_byte() -> None:
 
 
 def test_an_unmarked_path_is_reported() -> None:
-    """The check can fail: a license beside a core face with no matching pattern is named."""
-    planted = 'src/glitchygames/fonts/core/noto-sans/NOTICE'
+    """The check can fail: a license beside a font with no matching pattern is named."""
+    planted = 'src/glitchygames/fonts/probe/NOTICE'
 
-    assert paths_git_may_rewrite(paths=[planted, 'src/glitchygames/fonts/core/lexend/OFL.txt']) == [
+    assert paths_git_may_rewrite(paths=[planted, 'src/glitchygames/fonts/probe/OFL.txt']) == [
         f'{planted}: text auto'
     ]
 

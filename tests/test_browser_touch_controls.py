@@ -43,7 +43,7 @@ def test_every_touch_key_has_its_scancode_here():
 
 def test_boot_config_carries_the_layout_with_each_keys_event_fields():
     """The page builds the buttons from boot_config.json, which names each key fully."""
-    config = boot_config(game='mr-muncher', arguments=[])
+    config = boot_config(game='mr-muncher', arguments=[], font_download_wheels=())
     controls = touch_controls_config(layout=TOUCH_LAYOUTS['mr-muncher'])
 
     assert config['touch_controls'] == controls
@@ -69,4 +69,7 @@ def test_boot_config_carries_the_layout_with_each_keys_event_fields():
 
 def test_bitmappy_has_no_touch_controls_in_its_config():
     """Without a layout the config says None, and the page shows no buttons."""
-    assert boot_config(game='bitmappy', arguments=[])['touch_controls'] is None
+    assert (
+        boot_config(game='bitmappy', arguments=[], font_download_wheels=())['touch_controls']
+        is None
+    )

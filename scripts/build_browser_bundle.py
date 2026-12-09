@@ -10,7 +10,8 @@ It writes, into the output directory:
   index.html          browser/index.html for the game (the canvas, a click-to-play overlay)
   boot.py             browser/boot.py, which starts the game with GameEngine.start_async
   browser_*.py        the page's services for the engine (browser/): IndexedDB-backed saves,
-                      the clipboard, and the player's own files (a file picker, downloads)
+                      the clipboard, the player's own files (a file picker, downloads), and
+                      the font download client's installer
   touch_controls.js   on-screen buttons on touch devices (the layout in boot_config.json)
   boot_config.json    which game to start, and its command-line arguments
   <package>.zip       a member game's own package (mr_muncher.zip), unpacked beside the engine's;
@@ -21,13 +22,18 @@ It writes, into the output directory:
                       and its services, test helpers, project templates, the large PNG assets,
                       and Bitmappy unless the build is Bitmappy itself); unpacked by PyScript
                       into Python's working directory
-  wheels/             the pygame-ce wheel
+  wheels/             the pygame-ce wheel, and the font download client's wheels (httpx2,
+                      httpx2-jsfetch, idna: uv.lock's own wheels, checked against its hashes),
+                      which the page installs only after the player presses Download
+                      (browser/browser_font_client.py); boot_config.json names them
   pyscript.toml       packages (our wheel, numpy, pydantic, tomlkit) and the engine archive
 
 The wheel is reused when ``dist-pyodide/build-info.json`` in the submodule says it was built
 from the submodule's current commit with no uncommitted changes; otherwise it is built with the
 submodule's ``buildconfig/glitchygames/build_pyodide_wheel.sh`` (about 2 GB of toolchain, cached
-under ~/.cache/glitchygames-pyodide-build; the first build takes several minutes). Without
+under ~/.cache/glitchygames-pyodide-build; the first build takes several minutes). The client
+wheels are fetched from uv.lock's URLs the first time and kept, checked, in that cache's
+``download-client-wheels`` folder (``fetched_download_client_wheels``). Without
 ``--wheel``, a submodule not checked out yet (``git worktree add`` leaves it empty) is checked
 out first, at the commit the repository records (``check_out_submodule``).
 
@@ -51,6 +57,7 @@ import argparse
 import dataclasses
 import errno
 import functools
+import hashlib
 import html
 import importlib.metadata
 import json
@@ -64,12 +71,16 @@ import webbrowser
 import zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import override
+from typing import TYPE_CHECKING, override
 
+import httpx2
 from pydantic import BaseModel, ConfigDict
 
 from scripts.git_checkout import files_not_ignored, run_git
 from scripts.workspace_packages import workspace_members
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 REPOSITORY_DIRECTORY = Path(__file__).resolve().parent.parent
 PACKAGE_DIRECTORY = REPOSITORY_DIRECTORY / 'src' / 'glitchygames'
@@ -82,12 +93,29 @@ WHEEL_OUTPUT_DIRECTORY_NAME = 'dist-pyodide'
 PYSCRIPT_RELEASE = '2026.7.3'
 # Pyodide packages the engine imports (numpy for surfarray and the synth, pydantic, tomlkit)
 PYODIDE_PACKAGES = ('numpy', 'pydantic', 'tomlkit')
+# The font download client (Task 17 of plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md):
+# httpx2 and what it needs under Emscripten, httpx2-jsfetch (the page's fetch as its transport)
+# and idna. Their uv.lock wheels ship in the bundle; the page installs them only after the
+# player presses Download (fix round 1: no third-party request when the page loads)
+FONT_DOWNLOAD_PACKAGES = ('httpx2', 'httpx2-jsfetch', 'idna')
+LOCK_FILE = REPOSITORY_DIRECTORY / 'uv.lock'
+# The only wheels a page installs from its bundle: pure Python, for any Python 3
+PURE_PYTHON_WHEEL_SUFFIX = '-py3-none-any.whl'
+DOWNLOAD_CLIENT_WHEEL_CACHE = (
+    Path.home() / '.cache' / 'glitchygames-pyodide-build' / ('download-client-wheels')
+)
+WHEEL_FETCH_TIMEOUT_SECONDS = 60.0
 
 # The game argument that builds every game into one site
 ALL_GAMES = 'all'
 
 # browser/boot.py's own modules, served next to it (pyscript.toml's [files])
-BROWSER_MODULES = ('browser_storage.py', 'browser_clipboard.py', 'browser_user_files.py')
+BROWSER_MODULES = (
+    'browser_storage.py',
+    'browser_clipboard.py',
+    'browser_user_files.py',
+    'browser_font_client.py',
+)
 # The page's own scripts, served next to it (index.html loads them)
 BROWSER_PAGE_SCRIPTS = ('touch_controls.js',)
 
@@ -666,6 +694,121 @@ def member_distribution(*, import_package: str) -> DistributionMetadata | None:
     return None
 
 
+class DownloadClientWheel(BaseModel):
+    """One of the font download client's wheels, as uv.lock pins it.
+
+    Attributes:
+        name: The package's name (``httpx2``).
+        version: Its locked version.
+        file_name: The wheel's file name.
+        url: Where uv.lock says the wheel is.
+        sha256: The wheel's SHA-256, as uv.lock records it (hex).
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    name: str
+    version: str
+    file_name: str
+    url: str
+    sha256: str
+
+
+class WheelMismatchError(RuntimeError):
+    """A client wheel could not be fetched, or its bytes are not the ones uv.lock pins."""
+
+
+def download_client_wheels() -> tuple[DownloadClientWheel, ...]:
+    """Read the font download client's wheels from uv.lock.
+
+    Returns:
+        One wheel per ``FONT_DOWNLOAD_PACKAGES`` entry, in order.
+
+    Raises:
+        KeyError: If uv.lock holds no version of one of them.
+        ValueError: If a package's lock entry has no single pure-Python wheel.
+    """
+    lock = tomllib.loads(LOCK_FILE.read_text(encoding='utf-8'))
+    packages = {package['name']: package for package in lock['package']}
+    missing = [name for name in FONT_DOWNLOAD_PACKAGES if name not in packages]
+    if missing:
+        message = f'uv.lock holds no version of {", ".join(missing)}'
+        raise KeyError(message)
+    wheels: list[DownloadClientWheel] = []
+    for name in FONT_DOWNLOAD_PACKAGES:
+        package = packages[name]
+        pure = [
+            wheel
+            for wheel in package.get('wheels', [])
+            if wheel['url'].endswith(PURE_PYTHON_WHEEL_SUFFIX)
+        ]
+        if len(pure) != 1:
+            message = (
+                f'{name}: uv.lock has not exactly one py3-none-any wheel (a page installs that)'
+            )
+            raise ValueError(message)
+        (wheel,) = pure
+        wheels.append(
+            DownloadClientWheel(
+                name=name,
+                version=package['version'],
+                file_name=wheel['url'].rpartition('/')[2],
+                url=wheel['url'],
+                sha256=wheel['hash'].removeprefix('sha256:'),
+            )
+        )
+    return tuple(wheels)
+
+
+def fetched_download_client_wheels(
+    *,
+    wheels: tuple[DownloadClientWheel, ...] | None = None,
+    cache_directory: Path = DOWNLOAD_CLIENT_WHEEL_CACHE,
+    transport: httpx2.BaseTransport | None = None,
+) -> tuple[Path, ...]:
+    """Return the client wheels' files, fetching each the first time and checking its hash.
+
+    Args:
+        wheels: The wheels; None reads them from uv.lock (``download_client_wheels``).
+        cache_directory: Where fetched wheels are kept between builds.
+        transport: The HTTP transport (a test's); None is the network.
+
+    Returns:
+        Each wheel's file, in order, its bytes the ones uv.lock pins.
+
+    Raises:
+        WheelMismatchError: If a wheel cannot be fetched, or its bytes are not the pinned ones
+            (nothing is kept then).
+    """
+    pinned = download_client_wheels() if wheels is None else wheels
+    cache_directory.mkdir(parents=True, exist_ok=True)
+    paths: list[Path] = []
+    with httpx2.Client(
+        transport=transport, follow_redirects=True, timeout=WHEEL_FETCH_TIMEOUT_SECONDS
+    ) as client:
+        for wheel in pinned:
+            path = cache_directory / wheel.file_name
+            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == wheel.sha256:
+                paths.append(path)
+                continue
+            report(f'Fetching {wheel.file_name} (the font download client, uv.lock)')
+            response = client.get(wheel.url)
+            if not response.is_success:
+                message = f'{wheel.file_name}: HTTP {response.status_code} from {wheel.url}'
+                raise WheelMismatchError(message)
+            content = response.content
+            if hashlib.sha256(content).hexdigest() != wheel.sha256:
+                message = (
+                    f'{wheel.file_name}: the bytes from {wheel.url} are not the ones uv.lock pins'
+                )
+                raise WheelMismatchError(message)
+            temporary = path.with_name(f'{path.name}.partial')
+            temporary.write_bytes(content)
+            temporary.replace(path)
+            paths.append(path)
+    return tuple(paths)
+
+
 def pyscript_config(
     *,
     wheel_name: str,
@@ -703,10 +846,13 @@ def pyscript_config(
     )
 
 
-def boot_config(*, game: str, arguments: list[str]) -> dict[str, object]:
+def boot_config(
+    *, game: str, arguments: list[str], font_download_wheels: Sequence[str]
+) -> dict[str, object]:
     """Return what browser/boot.py starts, and the touch controls the page shows.
 
-    browser/boot.py starts the game (its module, scene class and arguments);
+    browser/boot.py starts the game (its module, scene class and arguments) and gives
+    browser/browser_font_client.py the client wheels' file names (in wheels/);
     browser/touch_controls.js builds the on-screen buttons.
 
     Returns:
@@ -723,6 +869,8 @@ def boot_config(*, game: str, arguments: list[str]) -> dict[str, object]:
         'arguments': arguments,
         # browser/touch_controls.js builds the on-screen buttons from it (None: no buttons)
         'touch_controls': None if layout is None else touch_controls_config(layout=layout),
+        # browser/browser_font_client.py installs these only after the player presses Download
+        'font_download_wheels': list(font_download_wheels),
     }
 
 
@@ -860,13 +1008,24 @@ def member_package_directory(*, import_package: str) -> Path:
 
 
 def write_bundle(
-    *, game: str, output_directory: Path, wheel_path: Path, arguments: list[str]
+    *,
+    game: str,
+    output_directory: Path,
+    wheel_path: Path,
+    download_client_wheel_paths: Sequence[Path],
+    arguments: list[str],
 ) -> None:
-    """Write the browser site for ``game`` into ``output_directory`` (replacing what was there)."""
+    """Write the browser site for ``game`` into ``output_directory`` (replacing what was there).
+
+    ``download_client_wheel_paths`` are the font download client's checked wheels
+    (``fetched_download_client_wheels``), copied into wheels/ beside pygame-ce's.
+    """
     if output_directory.exists():
         shutil.rmtree(output_directory)
     (output_directory / 'wheels').mkdir(parents=True)
     shutil.copy2(wheel_path, output_directory / 'wheels' / wheel_path.name)
+    for client_wheel in download_client_wheel_paths:
+        shutil.copy2(client_wheel, output_directory / 'wheels' / client_wheel.name)
     shutil.copy2(BROWSER_DIRECTORY / 'boot.py', output_directory / 'boot.py')
     for file_name in (*BROWSER_MODULES, *GAMES[game].browser_modules, *BROWSER_PAGE_SCRIPTS):
         shutil.copy2(BROWSER_DIRECTORY / file_name, output_directory / file_name)
@@ -883,7 +1042,16 @@ def write_bundle(
         encoding='utf-8',
     )
     (output_directory / 'boot_config.json').write_text(
-        json.dumps(boot_config(game=game, arguments=arguments), indent=2) + '\n', encoding='utf-8'
+        json.dumps(
+            boot_config(
+                game=game,
+                arguments=arguments,
+                font_download_wheels=[path.name for path in download_client_wheel_paths],
+            ),
+            indent=2,
+        )
+        + '\n',
+        encoding='utf-8',
     )
     # Each archive's file count, the engine's first, then each member package's
     file_counts = {
@@ -1081,7 +1249,9 @@ def repository_commit() -> str:
     return output.strip()
 
 
-def write_site(*, output_directory: Path, wheel_path: Path) -> None:
+def write_site(
+    *, output_directory: Path, wheel_path: Path, download_client_wheel_paths: Sequence[Path]
+) -> None:
     """Write every game's bundle, an index linking them, and the site's stamp.
 
     Each game goes to ``output_directory/<game>``; the stamp (``SITE_STAMP_NAME``) holds the
@@ -1092,7 +1262,11 @@ def write_site(*, output_directory: Path, wheel_path: Path) -> None:
     output_directory.mkdir(parents=True)
     for game in GAMES:
         write_bundle(
-            game=game, output_directory=output_directory / game, wheel_path=wheel_path, arguments=[]
+            game=game,
+            output_directory=output_directory / game,
+            wheel_path=wheel_path,
+            download_client_wheel_paths=download_client_wheel_paths,
+            arguments=[],
         )
     (output_directory / 'index.html').write_text(site_index_page(), encoding='utf-8')
     (output_directory / SITE_STAMP_NAME).write_text(
@@ -1150,13 +1324,19 @@ def main(argv: list[str] | None = None) -> int:
                 f'Building the pygame-ce wheel for {commit[:9]} (several minutes the first time)'
             )
             wheel_path = build_wheel(pygame_ce_directory=PYGAME_CE_DIRECTORY)
+    download_client_wheel_paths = fetched_download_client_wheels()
     if builds_site:
-        write_site(output_directory=output_directory, wheel_path=wheel_path)
+        write_site(
+            output_directory=output_directory,
+            wheel_path=wheel_path,
+            download_client_wheel_paths=download_client_wheel_paths,
+        )
     else:
         write_bundle(
             game=arguments.game,
             output_directory=output_directory,
             wheel_path=wheel_path,
+            download_client_wheel_paths=download_client_wheel_paths,
             arguments=arguments.game_arguments,
         )
     if arguments.serve:

@@ -16,8 +16,10 @@ import argparse
 import hashlib
 import importlib
 import inspect
+import io
 import json
 import sys
+import zipfile
 from typing import TYPE_CHECKING, ClassVar
 
 import pytest
@@ -26,10 +28,14 @@ from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import fetch as fetch_module
+from glitchygames.fonts import resolver as resolver_module
 from glitchygames.fonts.catalog import (
     CORE_FACE_IDS,
+    FontCatalog,
     FontsourceSource,
     GithubSource,
+    GithubZipSource,
+    UrlSource,
     download_url,
     engine_catalog,
 )
@@ -54,7 +60,8 @@ from glitchygames.replay.tools.font_cache_tools import (
 )
 from glitchygames.replay.tools.registry import tool_named, tool_summary
 from glitchygames.scenes import Scene
-from tests.fonts.font_hosts import FontHosts
+from tests.fonts.catalog_checks import filled_engine_face_path, store_filled_engine_faces
+from tests.fonts.font_hosts import GITLAB_HOST, FontHosts
 from tests.stand_in_games import (
     NEVER_ENDING_GAME_SOURCE,
     NEVER_ENDING_GAME_TIMEOUT_SECONDS,
@@ -366,16 +373,31 @@ def engine_entry(font_id: str) -> FontEntry:
 
 
 def cache_engine_face(*, root: Path, font_id: str) -> Path:
-    """Copy an engine face's bundled file into the cache, as a lookup would.
+    """Put an engine face's file in the cache, as a lookup or a download would.
+
+    Vera's faces are copied from their bundled files; every other engine face (the core faces:
+    decision 12, only Vera ships) is stored with its bytes from the filled font cache, as its
+    download would store it.
 
     Returns:
         The cached file.
     """
     entry = engine_entry(font_id)
-    return required(
-        ensure_cached(catalog=engine_catalog(), entry=entry, file=entry.files[0], root=root),
-        what=font_id,
-    )
+    copied = ensure_cached(catalog=engine_catalog(), entry=entry, file=entry.files[0], root=root)
+    if copied is not None:
+        return copied
+    (stored,) = store_filled_engine_faces(root=root, font_ids=(font_id,))
+    return stored
+
+
+def keep_core_faces(*, root: Path) -> None:
+    """Put every core face in the cache, as an earlier fill would have downloaded them.
+
+    The core faces download from their upstream hosts, which these tests' doubles do not serve
+    (GitLab, a release zip): a fill on such a cache counts them kept and connects only for the
+    game's own faces.
+    """
+    store_filled_engine_faces(root=root, font_ids=CORE_FACE_IDS)
 
 
 def cached_faces(root: Path) -> set[str]:
@@ -841,14 +863,16 @@ def test_a_game_whose_catalog_cannot_be_read_is_unusable_input(
 # --- Fill on a game: its declared fonts and the core faces, through the doubles ---
 
 
-def test_fill_on_the_game_fetches_its_declared_font_and_copies_the_core_faces(
+def test_fill_on_the_game_fetches_its_declared_font_and_keeps_the_core_faces(
     cache_root, stand_in_package, downloads_allowed, capsys
 ):
     """The declared face arrives through the doubles, with --no-font-downloads given (decision 7).
 
-    The core faces are asked for explicitly (the API fills only what it is asked for): bundled
-    today, so copied with no connection. A second fill counts everything kept.
+    The core faces are asked for explicitly (the API fills only what it is asked for); already
+    in the cache here, they are counted kept, with no connection. A second fill counts
+    everything kept.
     """
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package)
     hosts = served_hosts()
     clients = CountedClients(hosts=hosts)
@@ -860,11 +884,9 @@ def test_fill_on_the_game_fetches_its_declared_font_and_copies_the_core_faces(
     assert status == ExitCode.SUCCESS
     assert hosts.requested == [FETCHED_URL]
     assert cached_faces(cache_root) == {FETCHED_ID, *CORE_FACE_IDS}
-    lines = capsys.readouterr().out.splitlines()
-    assert [f'copied {font_id} from its bundled file' for font_id in CORE_FACE_IDS] == lines[:-2]
-    assert lines[-2:] == [
+    assert capsys.readouterr().out.splitlines() == [
         f'fetched {FETCHED_ID}',
-        f'font cache fill: 0 already kept, {len(CORE_FACE_IDS)} copied, 1 fetched, 0 unavailable',
+        f'font cache fill: {len(CORE_FACE_IDS)} already kept, 0 copied, 1 fetched, 0 unavailable',
     ]
 
     again = font_cache_fill_on_the_game(options={}, game=game, client_factory=clients)
@@ -879,10 +901,97 @@ def test_fill_on_the_game_fetches_its_declared_font_and_copies_the_core_faces(
     assert clients.made == 1
 
 
+def engine_catalog_served_by(*, hosts: FontHosts) -> FontCatalog:
+    """Serve every core face from its own upstream URL through the doubles, with its real bytes.
+
+    A ``url`` source is served at its URL (GitHub's or GitLab's raw files). A ``github-zip``
+    source (Bungee's) is served a zip holding the face at its member path; the real release zip
+    is not a fixture, so the returned catalog pins that zip (its SHA-256 and size) instead, the
+    face's own file pin unchanged.
+
+    Returns:
+        The engine catalog, its zip sources pinned to the doubles' zips.
+    """
+    catalog = engine_catalog()
+    fonts = []
+    for entry in catalog.fonts:
+        if entry.id not in CORE_FACE_IDS:
+            fonts.append(entry)
+            continue
+        font_file = entry.files[0]
+        content = filled_engine_face_path(font_id=entry.id).read_bytes()
+        sources = []
+        for source in font_file.sources:
+            if isinstance(source, UrlSource):
+                if source.url.startswith(f'https://{GITLAB_HOST}/'):
+                    hosts.serve_gitlab_raw(url=source.url, content=content)
+                else:
+                    hosts.serve_github_raw(url=source.url, content=content)
+                sources.append(source)
+            else:
+                assert isinstance(source, GithubZipSource), entry.id
+                archive = io.BytesIO()
+                with zipfile.ZipFile(archive, 'w') as writer:
+                    writer.writestr(source.member, content)
+                zipped = archive.getvalue()
+                hosts.serve_github_asset(
+                    url=download_url(source=source, file_format=font_file.format), content=zipped
+                )
+                sources.append(
+                    source.model_copy(
+                        update={
+                            'asset_sha256': hashlib.sha256(zipped).hexdigest(),
+                            'asset_bytes': len(zipped),
+                        }
+                    )
+                )
+        served = font_file.model_copy(update={'sources': tuple(sources)})
+        fonts.append(entry.model_copy(update={'files': (served,)}))
+    return catalog.model_copy(update={'fonts': tuple(fonts)})
+
+
+def test_a_fill_on_an_empty_cache_downloads_every_core_face_from_its_upstream_host(
+    cache_root, stand_in_package, downloads_allowed, mocker, capsys
+):
+    """Decision 12: only Vera ships, so a fill fetches each core face from its own source.
+
+    Through the doubles, every face's real bytes at the catalog's own URLs (GitHub raw, GitLab
+    raw, a release zip): each is verified by its pin and stored; nothing is copied.
+    """
+    hosts = served_hosts()
+    catalog = engine_catalog_served_by(hosts=hosts)
+    mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
+    mocker.patch.object(font_cache_tools, 'engine_catalog', return_value=catalog)
+    game = stand_in_game(package=stand_in_package)
+
+    status = font_cache_fill_on_the_game(
+        options={}, game=game, client_factory=CountedClients(hosts=hosts)
+    )
+
+    assert status == ExitCode.SUCCESS
+    assert cached_faces(cache_root) == {FETCHED_ID, *CORE_FACE_IDS}
+    lines = capsys.readouterr().out.splitlines()
+    assert sorted(lines[:-1]) == sorted(
+        f'fetched {font_id}' for font_id in (FETCHED_ID, *CORE_FACE_IDS)
+    )
+    assert lines[-1] == (
+        f'font cache fill: 0 already kept, 0 copied, {len(CORE_FACE_IDS) + 1} fetched, '
+        '0 unavailable'
+    )
+    for font_id in CORE_FACE_IDS:
+        entry = required(catalog.entry(font_id=font_id), what=font_id)
+        font_file = entry.files[0]
+        (source,) = font_file.sources
+        assert download_url(source=source, file_format=font_file.format) in hosts.requested
+        cached = cached_font_path(root=cache_root, entry=entry, file=font_file)
+        assert cached.read_bytes() == filled_engine_face_path(font_id=font_id).read_bytes()
+
+
 def test_fill_on_the_game_names_each_font_it_could_not_fetch(
     cache_root, stand_in_package, downloads_allowed, capsys
 ):
     """Carry 1: a failed download is the tool's line (font and reasons) and the unavailable exit."""
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package)
 
     status = font_cache_fill_on_the_game(
@@ -901,6 +1010,7 @@ def test_fill_refuses_a_fetch_only_face_without_its_terms_accepted(
     cache_root, stand_in_package, downloads_allowed, capsys
 ):
     """Ruling R4: no --accept-terms naming it, no connection for it, and the unavailable exit."""
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
     hosts = served_hosts()
 
@@ -920,6 +1030,7 @@ def test_fill_fetches_a_fetch_only_face_whose_terms_were_accepted(
     cache_root, stand_in_package, downloads_allowed, capsys
 ):
     """--accept-terms naming it (any case) is the operator's yes: fetched from its own site."""
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
     hosts = served_hosts()
 
@@ -951,6 +1062,7 @@ def test_a_fill_with_no_client_given_downloads_through_the_real_client(
     Looked up when the fill starts, not when this module is imported: the module is on every
     game's import path, and ``fetch`` imports httpx2, which the browser bundle lacks.
     """
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
     hosts = served_hosts()
     mocker.patch.object(fetch_module, 'font_client', CountedClients(hosts=hosts))
@@ -1251,11 +1363,9 @@ ENGINE_CREDITS_LINES = [
         ' (https://github.com/googlefonts/atkinson-hyperlegible-next)'
     ),
     'Lexend (lexend-regular, OFL-1.1), designed by Bonnie Shaver-Troup, Thomas Jockin',
-    (
-        '    Copyright 2018 The Lexend Project Authors'
-        ' (https://github.com/googlefonts/lexend), with Reserved Font Name “RevReading'
-        ' Lexend”.'
-    ),
+    # Each core face's line is its file's own name-table line (COPYRIGHT.txt), as the catalog
+    # tool pinned it; Lexend's names no Reserved Font Name (its OFL.txt's header does)
+    '    Copyright 2019 The Lexend Project Authors (https://github.com/googlefonts/lexend)',
     (
         'JetBrains Mono (jetbrains-mono-regular, OFL-1.1), designed by Philipp Nurullin,'
         ' Konstantin Bulenkov'
@@ -1280,7 +1390,7 @@ ENGINE_CREDITS_LINES = [
     'Press Start 2P (press-start-2p-regular, OFL-1.1), designed by CodeMan38',
     (
         '    Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with'
-        ' Reserved Font Name "Press Start 2P".'
+        ' Reserved Font Name "Press Start 2P"'
     ),
     'Monogram (monogram-regular, CC0-1.0), designed by Vinicius Menezio',
     '    Copyright Vinicius Menezio 2024',
@@ -1298,7 +1408,7 @@ ENGINE_CREDITS_LINES = [
     'Orbitron (orbitron-regular, OFL-1.1), designed by Matt McInerney',
     (
         '    Copyright 2018 The Orbitron Project Authors'
-        ' (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron"'
+        ' (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron".'
     ),
     'Noto Sans Arabic (noto-sans-arabic-regular, OFL-1.1), designed by Monotype Design Team',
     '    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)',

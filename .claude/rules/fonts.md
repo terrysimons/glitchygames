@@ -32,11 +32,33 @@ Text in a shaping script (Arabic, Devanagari, Thai; Hebrew for direction) is dra
 render_label, the text box), never by their own render. Lines are cut into direction runs
 (`shaping.line_runs`; its docstring states the rule); full bidi is sub-plan 6.
 
+Only Vera ships in the package, the binaries and the browser bundles (the probe's two small files
+beside it); every other face is a catalog entry with a remote source, downloaded on first use.
+Only `fonts/fetch.py` opens a connection for fonts; a game declares what it draws with in
+`Scene.FONTS` (catalog ids; never fetch mid-game), names the package holding its catalog with
+`Scene.FONT_CATALOG_PACKAGE` and the font its engine screens use with `Scene.SCREEN_FONT`; fetched
+bytes are written under `font_cache_root` only, never a path into the package. Whether a start
+gets a download session is `downloads.reason_there_is_no_session`, the one decision (it imports
+no httpx2). The test harness sets `GLITCHYGAMES_FONT_DOWNLOADS=never` and warms
+`front_end_capabilities`, so no test downloads or probes at its first font.
+
 A game's declared fonts (`Scene.FONTS`) that are not cached are fetched by the loading screen
 (`fonts/loader.py`, its docstring is the contract) before the game is built; one still missing
 then ends the run with `ExitCode.SERVICE_UNAVAILABLE` unless `--missing-fonts fallback`. A
 recording's header names each declared font as it resolved (`fonts`); its replay pins them in its
 engine context (`resolver.pin_fonts`) or refuses with `ExitCode.UNUSABLE_INPUT`, never fetching.
+So `glitchygames verify` (and any golden or demo replay) of a game whose fonts are downloaded
+(Brave Adventurer's Tiny5) needs a filled font cache: run `nox -s font-cache` first on a machine
+whose cache lacks them, or its recordings refuse, naming `font-cache-fill`.
+
+In the browser the player chooses first (`loader.py` rule 7: Download / Play without, a failed
+download offers substitute fonts); the font cache root is kept in IndexedDB
+(`browser/browser_storage.py` `mount_engine_caches`), the session runs only on the running loop
+with no thread, and a host that refuses cross-site reads is skipped (`fetch.py` rule 12,
+`fonts/browser_hosts.py`: a new catalog host must be measured in a real browser first). The page
+installs httpx2 from the bundle's own wheels only after Download (`fonts/download_client.py`):
+never add the client to pyscript.toml's packages. Check the browser with
+`browser_platform.in_browser()`, never a copy of `'emscripten'`.
 
 Cache operations are one API, `fonts/font_cache.py` (`inventory`, `verify`, `clear`, `fill`); the
 `font-cache-{list,verify,clear,fill}` and `font-credits` tools
