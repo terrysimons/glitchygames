@@ -321,9 +321,9 @@ shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "licenses/lexend/COPYRIGHT.txt"
-sha256 = "0f109bf2e3f692b843fdb828a0e904bba300898f0007195d38adb2ceaf2948c3"
-bytes = 82
+origin = "licenses/lexend/OFL.txt"
+sha256 = "2350f3ac22769acdacf2ffa1d7e30e35131b75ff6a45e459b21a27edde058294"
+bytes = 4529
 shown_to_players = false
 
 [[font.files]]
@@ -471,9 +471,9 @@ shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "licenses/press-start-2p/COPYRIGHT.txt"
-sha256 = "fbc19d8e64e30251598fabdff442831c49c5601c8072a6d447b6694beb76edc5"
-bytes = 110
+origin = "licenses/press-start-2p/OFL.txt"
+sha256 = "3d8c34c1211e8f9b231de41a87f3bae476174cd3d5d3e0f09b109213b0828b45"
+bytes = 4508
 shown_to_players = false
 
 [[font.required_artifacts]]
@@ -678,9 +678,9 @@ shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "licenses/russo-one/COPYRIGHT.txt"
-sha256 = "42d6e7591e85ff245a133859e4c9c2243761836b88581052d7cc8da387227c33"
-bytes = 87
+origin = "licenses/russo-one/OFL.txt"
+sha256 = "03c7ab438ff03031e2298851bc3aa9d6c3818469774a5a08d95b51f6d7ca04b6"
+bytes = 4484
 shown_to_players = false
 
 [[font.required_artifacts]]
@@ -723,9 +723,9 @@ shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "licenses/orbitron/COPYRIGHT.txt"
-sha256 = "3b62574d0e52c30e602aabfdbf32da9547ed1d483c017ccfb9d9192402fcfc03"
-bytes = 124
+origin = "licenses/orbitron/OFL.txt"
+sha256 = "8eac52bc8ada70d211e0cada8332542248af55a12e7ec9b32fbf9eba10ba4819"
+bytes = 4520
 shown_to_players = false
 
 [[font.files]]

@@ -2255,3 +2255,152 @@ def test_repository_urls_of_a_url_source_are_its_files_folder_at_its_commit() ->
     )
 
     assert urls == [HEBREW_PINNED_FOLDER_URL]
+
+
+# The owner's rule (2026-12-08): a license header whose copyright line names a Reserved Font Name
+# is the credit, since the name-table line may drop that sentence (Lexend's did)
+
+_HEBREW_LICENSE_HEADER = HEBREW_LICENSE.split(b'\n', maxsplit=1)[0]
+HEBREW_RESERVED_NAME_LICENSE = HEBREW_LICENSE.replace(
+    _HEBREW_LICENSE_HEADER,
+    _HEBREW_LICENSE_HEADER + b', with Reserved Font Name "Noto Sans Hebrew".',
+    1,
+)
+
+
+def _hebrew_replace_arguments(*, catalog_path: Path, extra: Sequence[str]) -> list[str]:
+    return [*_hebrew_add_arguments(catalog_path=catalog_path, extra=extra), '--replace']
+
+
+def test_add_fetch_prefers_a_license_header_naming_a_reserved_font_name(
+    catalog_path: Path,
+) -> None:
+    """The license text is the copyright artifact when its copyright line names the RFN."""
+    assert HEBREW_RESERVED_NAME_LICENSE != HEBREW_LICENSE
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=HEBREW_FONTSOURCE_URL, content=HEBREW_FONT)
+    hosts.serve_jsdelivr(url=f'{HEBREW_PACKAGE_URL}LICENSE', content=HEBREW_RESERVED_NAME_LICENSE)
+
+    status = main(
+        _hebrew_add_arguments(catalog_path=catalog_path, extra=['--fontsource', HEBREW_FONTSOURCE]),
+        transport=hosts.transport(),
+    )
+
+    assert status == ExitCode.SUCCESS
+    entry = required(
+        load_catalog(path=catalog_path).entry(font_id='noto-sans-hebrew-regular'), what='entry'
+    )
+    assert {artifact.kind: artifact.origin for artifact in entry.required_artifacts} == {
+        'license-text': 'licenses/noto-sans-hebrew/LICENSE',
+        'copyright': 'licenses/noto-sans-hebrew/LICENSE',
+    }
+    assert not (catalog_path.parent / 'licenses' / 'noto-sans-hebrew' / 'COPYRIGHT.txt').exists()
+
+
+def _add_hebrew_twice(*, catalog_path: Path, hosts: FontHosts, replace_extra: Sequence[str]) -> int:
+    """Add Vera, the Hebrew face and Vera again, then replace the Hebrew face.
+
+    Returns:
+        int: The replacing run's status.
+    """
+    _add_vera(catalog_path=catalog_path, font_id='before')
+    first = main(
+        _hebrew_add_arguments(catalog_path=catalog_path, extra=['--fontsource', HEBREW_FONTSOURCE]),
+        transport=hosts.transport(),
+    )
+    assert first == ExitCode.SUCCESS
+    _add_vera(catalog_path=catalog_path, font_id='after')
+    return main(
+        _hebrew_replace_arguments(
+            catalog_path=catalog_path, extra=['--fontsource', HEBREW_FONTSOURCE, *replace_extra]
+        ),
+        transport=hosts.transport(),
+    )
+
+
+def test_add_replace_rewrites_an_entry_in_its_place(catalog_path: Path) -> None:
+    """--replace re-derives an existing entry where it stands; the others and comments stay."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=HEBREW_FONTSOURCE_URL, content=HEBREW_FONT)
+    hosts.serve_jsdelivr(url=f'{HEBREW_PACKAGE_URL}LICENSE', content=HEBREW_LICENSE)
+    notice_url = 'https://raw.githubusercontent.com/notofonts/hebrew/main/COPYRIGHT.md'
+    hosts.serve_github_raw(url=notice_url, content=b'Copyright 2024 The Noto Project Authors\n')
+
+    status = _add_hebrew_twice(
+        catalog_path=catalog_path,
+        hosts=hosts,
+        replace_extra=['--artifact', f'copyright={notice_url}'],
+    )
+
+    assert status == ExitCode.SUCCESS
+    text = catalog_path.read_text(encoding='utf-8')
+    assert text.startswith(STARTING_CATALOG)
+    catalog = load_catalog(path=catalog_path)
+    assert [entry.id for entry in catalog.fonts] == ['before', 'noto-sans-hebrew-regular', 'after']
+    entry = required(catalog.entry(font_id='noto-sans-hebrew-regular'), what='entry')
+    copyright_artifact = next(a for a in entry.required_artifacts if a.kind == 'copyright')
+    assert copyright_artifact.origin == 'licenses/noto-sans-hebrew/COPYRIGHT.md'
+    assert license_problems(entry=entry, catalog=catalog) == []
+
+
+def test_add_replace_removes_a_file_only_the_replaced_entry_pinned(catalog_path: Path) -> None:
+    """The name-table COPYRIGHT.txt the old entry pinned goes; the license both pin stays."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=HEBREW_FONTSOURCE_URL, content=HEBREW_FONT)
+    hosts.serve_jsdelivr(url=f'{HEBREW_PACKAGE_URL}LICENSE', content=HEBREW_LICENSE)
+    notice_url = 'https://raw.githubusercontent.com/notofonts/hebrew/main/COPYRIGHT.md'
+    hosts.serve_github_raw(url=notice_url, content=b'Copyright 2024 The Noto Project Authors\n')
+    folder = catalog_path.parent / 'licenses' / 'noto-sans-hebrew'
+
+    status = _add_hebrew_twice(
+        catalog_path=catalog_path,
+        hosts=hosts,
+        replace_extra=['--artifact', f'copyright={notice_url}'],
+    )
+
+    assert status == ExitCode.SUCCESS
+    assert sorted(path.name for path in folder.iterdir()) == ['COPYRIGHT.md', 'LICENSE']
+
+
+def test_add_replace_refuses_an_id_the_catalog_lacks(
+    catalog_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing to replace is refused, the catalog untouched."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=HEBREW_FONTSOURCE_URL, content=HEBREW_FONT)
+    hosts.serve_jsdelivr(url=f'{HEBREW_PACKAGE_URL}LICENSE', content=HEBREW_LICENSE)
+
+    status = main(
+        _hebrew_replace_arguments(
+            catalog_path=catalog_path, extra=['--fontsource', HEBREW_FONTSOURCE]
+        ),
+        transport=hosts.transport(),
+    )
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert 'noto-sans-hebrew-regular' in capsys.readouterr().err
+    assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
+    assert not (catalog_path.parent / 'licenses').exists()
+
+
+@pytest.mark.parametrize('position', ['between-entries', 'last-entry'])
+def test_add_replace_with_the_same_inputs_leaves_the_catalog_byte_for_byte(
+    catalog_path: Path, position: str
+) -> None:
+    """Re-deriving an unchanged entry rewrites nothing: layout and blank lines are kept."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=HEBREW_FONTSOURCE_URL, content=HEBREW_FONT)
+    hosts.serve_jsdelivr(url=f'{HEBREW_PACKAGE_URL}LICENSE', content=HEBREW_LICENSE)
+    _add_vera(catalog_path=catalog_path, font_id='before')
+    arguments = _hebrew_add_arguments(
+        catalog_path=catalog_path, extra=['--fontsource', HEBREW_FONTSOURCE]
+    )
+    assert main(arguments, transport=hosts.transport()) == ExitCode.SUCCESS
+    if position == 'between-entries':
+        _add_vera(catalog_path=catalog_path, font_id='after')
+    before = catalog_path.read_bytes()
+
+    status = main([*arguments, '--replace'], transport=hosts.transport())
+
+    assert status == ExitCode.SUCCESS
+    assert catalog_path.read_bytes() == before

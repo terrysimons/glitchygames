@@ -724,7 +724,8 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   the zip's `asset_sha256` and `asset_bytes` measured from the download; **`add` derives the
   required artifacts**: it looks up the license in `LICENSE_REQUIREMENTS`, downloads the license
   text and every required artifact it can find in the font's repository (LICENSE/OFL.txt, NOTICE,
-  AUTHORS, FONTLOG, the copyright line from the font's name table), pins and commits them under
+  AUTHORS, FONTLOG, the copyright line: the license header when it names a Reserved Font Name,
+  else the font's name table; the owner, 2026-12-08), pins and commits them under
   `fonts/licenses/<family-slug>/`, and **refuses to write an entry** that lacks a required
   artifact, naming it, unless `--artifact` supplies it; **`designer` and `description`**
   (decision 16): `designer` taken from the font's designer record, nameID 9, else its README, never the copyright holder (the owner, 2026-12-07; `--designer` overrides), `description`

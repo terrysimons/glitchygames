@@ -214,7 +214,9 @@ def test_git_holds_every_pinned_file_with_its_pinned_bytes() -> None:
         path for path, raw_id in zip(paths, raw_ids, strict=True) if index_ids.get(path) != raw_id
     ]
 
-    assert len(pinned) > 50
+    # A floor, so an empty walk never passes (49 files since the RFN faces' name-table
+    # COPYRIGHT.txt files went, 2026-12-08)
+    assert len(pinned) > 40
     assert not_as_pinned == []
     assert held_otherwise == []
 

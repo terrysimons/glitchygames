@@ -301,8 +301,6 @@ to-do in plans/future-work.md).
 
 These are recorded here as open; nothing in the engine depends on the answers yet.
 
-- Lexend's credit line: the catalog takes the font's name-table copyright line, which lacks the
-  Reserved Font Name sentence the family's own notice carries.
 - The five-face `url` exception above (Noto Sans, Noto Sans Mono, JetBrains Mono).
 - Second, browser-readable sources for Bungee and Monogram: their hosts refuse cross-site reads,
   so both are unavailable in the browser (the prompt says so, with the reason).
@@ -601,8 +599,13 @@ an entry that lacks one, naming the kind and the option that supplies it:
   (`cdn.jsdelivr.net/npm/@fontsource/<id>@<version>/`), a GitHub source's repository at its tag
   (`raw.githubusercontent.com/<owner>/<name>/<tag>/`), a `--url` repository file's own folder at
   its commit (never the repository's root, which in google/fonts holds that project's AUTHORS);
-- the copyright notice is the font's own name-table copyright line, written as `COPYRIGHT.txt`,
-  else the license text when it carries a copyright line.
+- the copyright notice is the license text when its copyright line names a Reserved Font Name
+  (a font's name-table line may drop that sentence, as Lexend's does), else the font's own
+  name-table copyright line, written as `COPYRIGHT.txt`, else the license text when it carries a
+  copyright line.
+
+`--replace` re-derives an entry the catalog already has and writes it in that entry's place,
+every other entry and comment kept; an artifact file only the replaced entry pinned is removed.
 
 Downloaded artifacts are pinned (SHA-256 and size) and committed under
 `licenses/<family-slug>/` beside the catalog, so a face's license can be shown offline; a file
@@ -621,7 +624,8 @@ plain text, which the download prompt shows. The designer is the people the font
 record names (name table ID 9), never the copyright holder; a file without one (Vera, Fontsource's
 subsets) needs `--designer`, the people its README names, which also overrides the record. The
 copyright holder, shown to players beside the designer, is read from the family's pinned
-`copyright` artifact, never copied into the catalog; every engine family has one (each core
+`copyright` artifact, never copied into the catalog; every engine family has one (a Reserved Font Name family's, Lexend, Press Start 2P, Russo One and
+Orbitron, is its license text, whose copyright line names the reserved name; each other core
 family's is its font's name-table line, `licenses/<family>/COPYRIGHT.txt`, Monogram's too, CC0
 needing none).
 `--description` is required, written for a player deciding whether to

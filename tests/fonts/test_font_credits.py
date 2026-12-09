@@ -21,6 +21,7 @@ from glitchygames.fonts.credits import (
     font_credits,
     font_notices,
 )
+from glitchygames.fonts.font_licenses import RESERVED_FONT_NAME_SENTENCE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -356,11 +357,34 @@ def test_press_start_2p_credits_codeman38_and_its_project_authors():
     [notice] = font_notices(font_ids=['press-start-2p-regular'], catalogs=[engine_catalog()])
 
     assert (notice.family, notice.designer) == ('Press Start 2P', 'CodeMan38')
-    # The font's own name-table copyright line, as the catalog tool pinned it (COPYRIGHT.txt)
+    # The license header's copyright line, which names the Reserved Font Name (the catalog
+    # tool's rule: the owner, 2026-12-08)
     assert notice.copyright == (
         'Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font'
-        ' Name "Press Start 2P"'
+        ' Name "Press Start 2P".'
     )
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_a_license_header_naming_a_reserved_font_name_is_the_faces_credit(entry: FontEntry):
+    """Invariant (the owner, 2026-12-08): the catalog tool's copyright rule holds for each face.
+
+    When the license text's copyright line names a Reserved Font Name, that text is the face's
+    copyright artifact, so its credit keeps the sentence; a face whose catalog entry declares a
+    Reserved Font Name has a license header naming one.
+    """
+    catalog = engine_catalog()
+    license_text = (catalog.directory / entry.license.text).read_text(encoding='utf-8')
+    header = copyright_line(text=license_text)
+    names_one = header is not None and RESERVED_FONT_NAME_SENTENCE.search(header) is not None
+    [notice] = font_notices(font_ids=[entry.id], catalogs=[catalog])
+    copyright_origins = [a.origin for a in entry.required_artifacts if a.kind == 'copyright']
+
+    if entry.license.reserved_font_name is not None:
+        assert names_one
+    if names_one:
+        assert copyright_origins == [entry.license.text]
+        assert notice.copyright == header
 
 
 @pytest.mark.parametrize(
