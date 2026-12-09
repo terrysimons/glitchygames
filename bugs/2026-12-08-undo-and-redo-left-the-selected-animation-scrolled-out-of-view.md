@@ -34,11 +34,15 @@ animation is shown.
   `_after_a_history_step`: correct the canvas, then, only when the step changed which animation is
   on the canvas, `scroll_to_current_animation()`, then redraw. The owner's rule (2026-12-08): a
   step that keeps the canvas's animation (a paint stroke's undo or redo) leaves the view as the
-  player, or a controller walking the strips, scrolled it. The first version scrolled after every
+  player, or a controller walking the strips, scrolled it. The animation is compared by its
+  frame list, not its name, so a rename's undo or redo (same animation, new name) keeps the view
+  too (the Ledger's ruling on the owner's wording; `test_a_rename_step_from_a_scrolled_view_keeps_the_view`
+  failed when the names were compared). The first version scrolled after every
   step, so a paint undo jumped the view away from a controller's strip (review of the follow-ups).
 - `TestAPaintUndoKeepsTheView` (test_bitmappy_film_strip_coordinator.py, running editor, Ctrl+Z
   and Ctrl+Y, slots read off the screen): a paint's undo and redo from a scrolled view keep c and
-  d shown, and a paint undo after a controller walked to d keeps d's strip shown. All three failed
+  d shown (the pixel read off the screen), and a paint undo after a controller walked to d keeps
+  d's strip shown. All three failed
   with the scroll after every step (offset 0, a and b shown).
 - The invariant `TestTheSelectedAnimationIsAlwaysShown` (test_bitmappy_film_strip_coordinator.py)
   covers undo and redo of an insert and of a delete, with and without a scroll between. Six of its

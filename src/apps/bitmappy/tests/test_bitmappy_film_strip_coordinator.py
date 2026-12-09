@@ -960,6 +960,44 @@ class TestAPaintUndoKeepsTheView:
         running_editor.settle()
         return running_editor, strip_slot_points(editor)
 
+    @staticmethod
+    def _first_pixel_on_screen(running_editor: UndoingEditor) -> tuple[int, int, int]:
+        """The color the screen shows at the center of the canvas's pixel (0, 0).
+
+        Returns:
+            tuple[int, int, int]: The color.
+
+        """
+        canvas = running_editor.scene.canvas
+        return running_editor.canvas_screen_rgb(
+            x=canvas.pixel_width // 2, y=canvas.pixel_height // 2
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('history_step', ['undo', 'redo'])
+    def test_a_rename_step_from_a_scrolled_view_keeps_the_view(self, tmp_path, history_step):
+        """Rename a to z, scroll to the bottom, undo (or undo, scroll, redo): c and d stay shown.
+
+        A rename's undo changes the canvas animation's name, not the animation: the view stays
+        (the Ledger's ruling on the owner's "only when the animation on the canvas changes").
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open(manager, tmp_path)
+            editor = running_editor.scene
+            editor.on_animation_rename('a', 'z')
+            running_editor.settle()
+            if history_step == 'redo':
+                running_editor.press_with_control(pygame.K_z)
+            editor.film_strip_scroll_offset = 2
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+
+            running_editor.press_with_control(pygame.K_z if history_step == 'undo' else pygame.K_y)
+
+            assert editor.canvas.current_animation == ('a' if history_step == 'undo' else 'z')
+            assert editor.film_strip_scroll_offset == 2
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
+
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('history_step', ['undo', 'redo'])
     def test_a_paint_step_from_a_scrolled_view_keeps_the_view(self, tmp_path, history_step):
@@ -967,8 +1005,9 @@ class TestAPaintUndoKeepsTheView:
         with running_editor_manager() as manager:
             running_editor, slot_points = self._open(manager, tmp_path)
             editor = running_editor.scene
-            painted_before = running_editor.pixel_at(x=0, y=0)
+            painted_before = self._first_pixel_on_screen(running_editor)
             running_editor.paint(x=0, y=0, color=self.PAINT_COLOR)
+            assert self._first_pixel_on_screen(running_editor) == self.PAINT_COLOR
             if history_step == 'redo':
                 running_editor.press_with_control(pygame.K_z)
             editor.film_strip_scroll_offset = 2
@@ -978,7 +1017,7 @@ class TestAPaintUndoKeepsTheView:
             running_editor.press_with_control(pygame.K_z if history_step == 'undo' else pygame.K_y)
 
             expected_pixel = painted_before if history_step == 'undo' else self.PAINT_COLOR
-            assert running_editor.pixel_at(x=0, y=0) == expected_pixel
+            assert self._first_pixel_on_screen(running_editor) == expected_pixel
             assert editor.canvas.current_animation == 'a'
             assert editor.film_strip_scroll_offset == 2
             assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
