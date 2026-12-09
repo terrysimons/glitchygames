@@ -2932,9 +2932,20 @@ pump meanwhile go to the managers (`follow_device_events`). A or Start says yes,
 (the pause and game-over screens' `gamepad_choice` buttons), Y "don't ask again", the shoulders
 and the d-pad's left and right turn the pages (fonts/loading_screen.py rule 7); the desktop's
 report and the power-on take any button. A recording's device records are unchanged: they go
-into its header as recording starts, after the game is built. Left as is: a joystick SDL has no
-mapping for, or any pad under `--input-mode joystick`, does not answer (no common button
-numbers).
+into its header as recording starts, after the game is built; a recorded run in which a device
+came or went before the build opens its devices again at the build
+(`_reopen_devices_for_a_recording`, review F2), so its replay opens the devices the recorded
+game had.
+
+**To do (found 2026-12-08; the owner's call): an unmapped joystick answers the font screens.**
+A joystick SDL has no mapping for (its joystick layer only), or any pad under `--input-mode
+joystick` (controller events are blocked at SDL), cannot answer the font screens: they read the
+controller layer's button ids (fonts/loading_screen.py rule 7), and joystick button numbers
+mean nothing in common. In `auto` mode a mapped pad sends both layers, so reading the joystick
+layer too would count a press twice; the screens would need the engine's per-device layer choice
+(`InputDevices.dispatches`) or the `ActionMap` the pause and game-over screens use
+(`gamepad_choice`, which binds both layers and relies on the engine's dispatch). Any button
+already dismisses the desktop's report and skips the power-on.
 
 **Decided, no time limit (the owner, 2026-12-08): a browser flush that never ends.** Neither the
 font cache's nor the sound cache's IndexedDB load or flush gets a timeout; what follows is the
