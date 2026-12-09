@@ -60,7 +60,7 @@ TEST_WAITING_ON_A_CHILD = textwrap.dedent(
                 sys.executable,
                 '-c',
                 {PUBLISH_FILE_SOURCE!r}
-                + 'import sys, time; '
+                + 'import os, sys, time; '
                 + 'publish_file(sys.argv[1], str(os.getpid())); time.sleep(120)',
                 os.environ['STAND_IN_CHILD_PID'],
             ],
