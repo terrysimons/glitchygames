@@ -1026,6 +1026,21 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Set up parent scene reference for canvas
         self.editor.canvas.parent_scene = self.editor
 
+    def on_file_opened(self, opened_sprite: AnimatedSprite) -> None:
+        """Show an opened file's strips from the top, its first animation shown and selected.
+
+        The owner's rule (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md): a
+        file opened never keeps the previous file's scroll. The rebuilds that are not a file
+        opened (a delete, an undo or redo) go to on_sprite_loaded alone, which keeps the scroll
+        as far as the strips fill the slots.
+
+        Args:
+            opened_sprite: The sprite the file holds.
+
+        """
+        self.editor.film_strip_scroll_offset = 0
+        self.on_sprite_loaded(opened_sprite)
+
     def on_sprite_loaded(self, loaded_sprite: AnimatedSprite) -> None:
         """Handle when a new sprite is loaded - recreate film strips."""
         self.log.debug('=== _on_sprite_loaded called ===')
@@ -1085,7 +1100,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             # The canvas should remain static for editing
 
             # The view keeps its scroll only as far as the loaded sprite's strips fill the slots
-            # (a delete rebuilds through here too, BUGS.md #170)
+            # (a delete and an undo or redo rebuild through here, BUGS.md #170; a file opened
+            # starts at the top, on_file_opened)
             last_full_offset = max(
                 0, len(loaded_sprite.animation_data) - self.editor.max_visible_strips
             )

@@ -55,9 +55,8 @@ scroll tests scrolled to a named animation and never added one.
   - `AnimationAddCommand` (the insert's redo, the delete's undo): covered for the order. It puts
     the frames back at the recorded position
     (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md).
-- **Related, not fixed (listed for the owner)**: after a history step that brings an animation
-  back, the view does not follow the selection. Measured with a, b, c and d: insert after a, undo,
-  scroll to the bottom, redo. The re-added animation is selected and on the canvas, but the slots
-  show b and c. Undoing a delete with the view scrolled behaves the same. Same family (the scroll
-  does not follow the selection after an add), different path (the history commands rebuild
-  through `on_sprite_loaded` and never call `scroll_to_current_animation`).
+- **Related, fixed the same day with the owner's yes**: after a history step that brings an
+  animation back, the view did not follow the selection
+  (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md). The
+  invariant that catches the whole family, the selected animation is in a shown slot after every
+  film strip step, is `TestTheSelectedAnimationIsAlwaysShown`.

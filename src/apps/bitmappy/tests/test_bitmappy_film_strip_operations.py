@@ -740,11 +740,13 @@ class TestScrollToControllerAnimation:
             assert pygame.image.tobytes(screen.subsurface(arrow_area), 'RGB') != arrow_before
 
     @pytest.mark.draws_frames
-    def test_a_load_while_scrolled_keeps_the_slots_filled(self, tmp_path):
-        """Scrolled to run and jump, a load of three animations shows its last two, not one.
+    def test_opening_a_file_while_scrolled_shows_it_from_the_top(self, tmp_path):
+        """Scrolled to run and jump, opening a file of three animations shows its first two.
 
-        The load kept the offset (2): with three animations only one strip was shown. It is
-        clamped to the last offset that fills the slots, as the delete does.
+        The load kept the offset (2), so it showed one strip; then (2026-12-08) clamped it, so it
+        showed q and r with p selected. The owner's rule: opening a file always starts at the top,
+        its first animation shown and selected
+        (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md).
         """
         with running_editor_manager() as manager:
             running_editor, slot_points = self._open_on_screen(manager, tmp_path)
@@ -758,9 +760,10 @@ class TestScrollToControllerAnimation:
             )
             running_editor.settle()
 
-            assert running_editor.scene.film_strip_scroll_offset == 1
+            assert running_editor.scene.film_strip_scroll_offset == 0
+            assert running_editor.scene.selected_animation == 'p'
             shown = animations_shown_in_slots(running_editor.scene, slot_points=slot_points)
-            assert shown == ['q', 'r']
+            assert shown == ['p', 'q']
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('history_step', ['undo of an add', 'redo of a delete'])
@@ -769,7 +772,9 @@ class TestScrollToControllerAnimation:
 
         Both rebuild the strips through on_sprite_loaded, which clamps the scroll offset to the
         strips left (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md);
-        without the clamp the last slot shows nothing.
+        without the clamp the last slot shows nothing. The view then scrolls to the animation the
+        step selects (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-
+        view.md), so the offset is any that fills both slots and shows the selection.
         """
         with running_editor_manager() as manager:
             running_editor, slot_points = self._open_on_screen(manager, tmp_path)
@@ -788,9 +793,10 @@ class TestScrollToControllerAnimation:
 
             names = list(editor.canvas.animated_sprite.animation_data)
             offset = editor.film_strip_scroll_offset
-            assert offset == len(names) - 2
+            assert 0 <= offset <= len(names) - 2
             shown = animations_shown_in_slots(editor, slot_points=slot_points)
             assert shown == names[offset : offset + 2]
+            assert editor.selected_animation in shown
 
     def test_no_film_strips_does_nothing(self, handler, editor):
         """With no film strips (none built yet), nothing scrolls."""

@@ -1488,7 +1488,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         # The film strips are rebuilt by the parent scene's film strip coordinator
-        # (on_sprite_loaded below)
+        # (on_file_opened below)
 
         # Notify parent scene about sprite load
         LOG.debug(
@@ -1497,9 +1497,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.on_sprite_loaded,
         )
         if self.parent_scene is not None:
-            self.log.debug('Calling parent scene _on_sprite_loaded')
-            LOG.debug('DEBUG: Calling parent scene _on_sprite_loaded')
-            self.parent_scene.film_strip_coordinator.on_sprite_loaded(loaded_sprite)
+            self.log.debug('Calling parent scene on_file_opened')
+            # A file opened: its strips are shown from the top, never at the previous file's scroll
+            self.parent_scene.film_strip_coordinator.on_file_opened(loaded_sprite)
         elif self.on_sprite_loaded is not None:
             self.log.debug('Calling on_sprite_loaded callback')
             LOG.debug('DEBUG: Calling on_sprite_loaded callback')

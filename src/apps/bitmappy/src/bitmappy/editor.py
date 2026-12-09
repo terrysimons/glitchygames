@@ -1291,11 +1291,20 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         if self.undo_redo_manager.undo_latest_step():
             self.log.info('Undo successful')
-            # A film strip step may have removed the frame or animation the canvas showed
-            self._synchronize_canvas_state_after_undo()
-            self.canvas.request_redraw()
+            self._after_a_history_step()
         else:
             self.log.debug('Nothing to undo, or the undo failed')
+
+    def _after_a_history_step(self) -> None:
+        """Make the canvas and the film strips agree with the step an undo or redo just took.
+
+        A film strip step may have removed the frame or animation the canvas showed, and the
+        animation a step selects may be scrolled out of view: the view scrolls to it
+        (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md).
+        """
+        self._synchronize_canvas_state_after_undo()
+        self.film_strip_coordinator.scroll_to_current_animation()
+        self.canvas.request_redraw()
 
     def _synchronize_canvas_state_after_undo(self) -> None:
         """Synchronize canvas state after undo operations to prevent invalid states.
@@ -1374,9 +1383,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         if self.undo_redo_manager.redo_latest_step():
             self.log.info('Redo successful')
-            # A film strip step may have removed the frame or animation the canvas showed
-            self._synchronize_canvas_state_after_undo()
-            self.canvas.request_redraw()
+            self._after_a_history_step()
         else:
             self.log.debug('Nothing to redo, or the redo failed')
 

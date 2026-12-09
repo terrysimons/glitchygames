@@ -2968,10 +2968,14 @@ The film strip order tests read the screen: a sprite whose animations each have 
 and `real_editor_support.animations_shown_in_slots`, which reads each slot off the display.
 An inserted animation was selected but scrolled out of view (`_activate_new_animation` scrolled to
 the last strip); fixed with the owner's yes, 2026-12-08: it scrolls the new animation into view by
-its index (bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md). To do,
-the owner's call: after a history step that brings an animation back (an insert's redo, a delete's
-undo) the view does not follow the selection (measured: a, b, c, d; insert after a, undo, scroll
-to the bottom, redo: the re-added animation is selected, the slots show b and c). Batch 3 rebuilt the last 12 that
+its index (bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md). The
+owner's follow-ups, done the same day: opening a file always starts at the top, its first animation
+shown and selected (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md), and undo and
+redo scroll to the animation they select
+(bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md); the invariant
+`TestTheSelectedAnimationIsAlwaysShown` holds the selected animation in a shown slot after every
+film strip step. To do, the owner's call: a new canvas keeps the scroll, so scrolled to 2 a new
+canvas's one strip is not shown at all (`clear_film_strips_for_new_canvas`). Batch 3 rebuilt the last 12 that
 can run on real objects: test_bitmappy_pure_functions.py 8 (the ASCII renderers, with the real
 `ASCIIRenderer`; a renderer failure is still injected) and test_bitmappy_film_strip_scrolling.py 4.
 The one kept on a stand-in frame, test_bitmappy_film_strip.py's

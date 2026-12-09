@@ -1062,9 +1062,9 @@ class RecordingFilmStripCoordinator:
         """Record an animated sprite update notification."""
         self.notifications.append(('animated_sprite_update', ()))
 
-    def on_sprite_loaded(self, sprite: AnimatedSprite) -> None:
-        """Record a sprite load notification."""
-        self.notifications.append(('on_sprite_loaded', (sprite,)))
+    def on_file_opened(self, sprite: AnimatedSprite) -> None:
+        """Record a file opened notification (the canvas's load reports through it)."""
+        self.notifications.append(('on_file_opened', (sprite,)))
 
     def names(self) -> list[str]:
         """Return the names of the notifications received, in order.
@@ -2104,7 +2104,7 @@ class TestLoading:
         assert canvas.current_animation == 'blink'
         assert canvas.animated_sprite.is_playing
         assert canvas.pixels[0][:3] == (255, 0, 0)
-        assert parent_scene.film_strip_coordinator.names()[0] == 'on_sprite_loaded'
+        assert parent_scene.film_strip_coordinator.names()[0] == 'on_file_opened'
         assert parent_scene.debug_text.text == (
             'Enter a description of the sprite you want to create:'
         )

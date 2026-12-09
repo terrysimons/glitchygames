@@ -36,6 +36,8 @@ from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.dialogs import DeleteAnimationDialogScene, DeleteFrameDialogScene
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from bitmappy.editor import BitmapEditorScene
     from bitmappy.film_strip import FilmStripWidget
     from bitmappy.film_strip_sprite import FilmStripSprite
@@ -727,6 +729,180 @@ class TestANewAnimationIsShown:
             assert editor.canvas.current_animation == new_animation
             shown = animations_shown_in_slots(editor, slot_points=slot_points)
             assert shown == [new_animation if name == 'new' else name for name in shown_after]
+
+
+def _append_an_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    running_editor.scene.film_strip_coordinator.add_new_animation(insert_after_index=None)
+
+
+def _insert_after_the_selected_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    editor = running_editor.scene
+    selected_index = editor.film_strip_coordinator.animation_names_in_order().index(
+        editor.selected_animation
+    )
+    editor.film_strip_coordinator.add_new_animation(insert_after_index=selected_index)
+
+
+def _delete_the_selected_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    editor = running_editor.scene
+    editor.film_strip_coordinator.delete_animation(editor.selected_animation, confirmed=True)
+
+
+def _delete_the_last_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    editor = running_editor.scene
+    last_animation = editor.film_strip_coordinator.animation_names_in_order()[-1]
+    editor.film_strip_coordinator.delete_animation(last_animation, confirmed=True)
+
+
+def _rename_the_selected_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    editor = running_editor.scene
+    editor.on_animation_rename(editor.selected_animation, 'renamed')
+
+
+def _undo_an_insert(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _insert_after_the_selected_animation(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_undo()
+
+
+def _redo_an_insert(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _undo_an_insert(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_redo()
+
+
+def _undo_a_delete(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _delete_the_selected_animation(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_undo()
+
+
+def _redo_a_delete(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _undo_a_delete(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_redo()
+
+
+def _scroll_to_the_other_end(running_editor: RunningEditor) -> None:
+    editor = running_editor.scene
+    last_full_offset = max(
+        0, len(editor.film_strip_coordinator.animation_names_in_order()) - editor.max_visible_strips
+    )
+    editor.film_strip_scroll_offset = 0 if editor.film_strip_scroll_offset else last_full_offset
+    editor.update_film_strip_visibility()
+    running_editor.settle()
+
+
+def _scroll_then_redo_an_insert(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _undo_an_insert(running_editor, tmp_path)
+    running_editor.settle()
+    _scroll_to_the_other_end(running_editor)
+    running_editor.scene.handle_redo()
+
+
+def _scroll_then_undo_an_insert(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _insert_after_the_selected_animation(running_editor, tmp_path)
+    running_editor.settle()
+    _scroll_to_the_other_end(running_editor)
+    running_editor.scene.handle_undo()
+
+
+def _scroll_then_undo_a_delete(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _delete_the_selected_animation(running_editor, tmp_path)
+    running_editor.settle()
+    _scroll_to_the_other_end(running_editor)
+    running_editor.scene.handle_undo()
+
+
+def _scroll_then_redo_a_delete(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _undo_a_delete(running_editor, tmp_path)
+    running_editor.settle()
+    _scroll_to_the_other_end(running_editor)
+    running_editor.scene.handle_redo()
+
+
+def _open_another_file(running_editor: RunningEditor, tmp_path: Path) -> None:
+    (tmp_path / 'opened').mkdir()
+    running_editor.scene.load_opened_file(
+        write_sprite_of_colored_animations(
+            directory=tmp_path / 'opened', animation_names=['p', 'q', 'r', 's']
+        )
+    )
+
+
+class TestTheSelectedAnimationIsAlwaysShown:
+    """After every film strip step the selected animation's strip is drawn in a slot.
+
+    The invariant behind three bugs of one family, the view not following the selection:
+    bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md (an insert),
+    bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md (a history
+    step) and bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md (a load). The real
+    editor opens a, b, c and d, each its own color; the player scrolls (or not) and clicks a
+    shown strip, then takes one step. Which animation each slot shows is read off the screen.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('scroll_offset', 'clicked_animation'),
+        [
+            pytest.param(0, 'b', id='at-the-top'),
+            pytest.param(2, 'c', id='scrolled-to-the-bottom'),
+        ],
+    )
+    @pytest.mark.parametrize(
+        'step',
+        [
+            pytest.param(_append_an_animation, id='add'),
+            pytest.param(_insert_after_the_selected_animation, id='insert'),
+            pytest.param(_delete_the_selected_animation, id='delete-the-selected'),
+            pytest.param(_delete_the_last_animation, id='delete-the-last'),
+            pytest.param(_rename_the_selected_animation, id='rename'),
+            pytest.param(_undo_an_insert, id='undo-an-insert'),
+            pytest.param(_redo_an_insert, id='redo-an-insert'),
+            pytest.param(_undo_a_delete, id='undo-a-delete'),
+            pytest.param(_redo_a_delete, id='redo-a-delete'),
+            pytest.param(_scroll_then_undo_an_insert, id='scroll-then-undo-an-insert'),
+            pytest.param(_scroll_then_redo_an_insert, id='scroll-then-redo-an-insert'),
+            pytest.param(_scroll_then_undo_a_delete, id='scroll-then-undo-a-delete'),
+            pytest.param(_scroll_then_redo_a_delete, id='scroll-then-redo-a-delete'),
+            pytest.param(_open_another_file, id='open-a-file'),
+        ],
+    )
+    def test_the_selected_animation_is_in_a_shown_slot(
+        self, tmp_path, scroll_offset, clicked_animation, step
+    ):
+        """The canvas's animation and the selection agree, and its strip is on screen."""
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            editor.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+                )
+            )
+            running_editor.settle()
+            slot_points = strip_slot_points(editor)
+            editor.film_strip_scroll_offset = scroll_offset
+            editor.update_film_strip_visibility()
+            editor.on_film_strip_frame_selected(
+                editor.film_strips[clicked_animation], clicked_animation, 0
+            )
+            running_editor.settle()
+
+            step(running_editor, tmp_path)
+            running_editor.settle()
+
+            selected_animation = editor.selected_animation
+            assert editor.canvas.current_animation == selected_animation
+            shown = animations_shown_in_slots(editor, slot_points=slot_points)
+            assert selected_animation in shown, (
+                f'{selected_animation!r} is selected, the slots show {shown}'
+            )
 
 
 # ---------------------------------------------------------------------------
