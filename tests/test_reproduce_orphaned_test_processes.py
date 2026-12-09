@@ -8,7 +8,6 @@ it needs no game: stopped with SIGTERM to its group, the run leaves the child ru
 from __future__ import annotations
 
 import os
-import runpy
 import signal
 import sys
 import textwrap
@@ -25,6 +24,7 @@ from scripts.reproduce_orphaned_test_processes import (
 )
 
 from glitchygames.exit_codes import ExitCode
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,26 +35,9 @@ if TYPE_CHECKING:
 GONE_WITHIN_SECONDS = 10.0
 # How long the stand-in test may take to start its child, however loaded the machine
 CHILD_STARTED_WITHIN_SECONDS = 60.0
-# What a stand-in test runs to say "my child started": the pid file appears only once complete.
-# A file another process polls must never be seen half-written: ``write_text`` creates the file
-# empty, then writes, and a poller (or the stop that follows it) in between sees an empty pid
-# (bugs/2026-12-09-orphan-test-read-an-empty-pid-file.md). ``.partial`` is not the polled name.
-PUBLISH_PID_SOURCE = textwrap.dedent(
-    """
-    import os
-    from pathlib import Path
-
-
-    def publish_pid(path, pid):
-        path = Path(path)
-        partial = path.with_name(path.name + '.partial')
-        partial.write_text(str(pid), encoding='utf-8')
-        os.replace(partial, path)
-    """
-)
 # A stand-in test: a child in a session of its own (naming the test's tmp_path, as a test's
 # children do), its pid written to child.pid, then a wait; its cleanup ends the child
-STAND_IN_TEST = PUBLISH_PID_SOURCE + textwrap.dedent(
+STAND_IN_TEST = PUBLISH_FILE_SOURCE + textwrap.dedent(
     """
     import subprocess
     import sys
@@ -67,7 +50,7 @@ STAND_IN_TEST = PUBLISH_PID_SOURCE + textwrap.dedent(
             start_new_session=True,
         )
         try:
-            publish_pid(tmp_path / 'child.pid', child.pid)
+            publish_file(tmp_path / 'child.pid', str(child.pid))
             time.sleep(120)
         finally:
             child.kill()
@@ -155,33 +138,6 @@ def test_a_test_node_of_the_checkout_keeps_the_checkouts_rootdir(tmp_path):
     assert not [argument for argument in command if argument.startswith('--rootdir')]
 
 
-def test_the_pid_file_appears_only_once_it_holds_the_pid(tmp_path, mocker):
-    """A file another process polls is never seen half-written (the pid file's whole life).
-
-    The writer is paused at its last step: whatever it has done by then, the polled name must
-    not exist yet, or a poller that stops the run on seeing it reads an empty file
-    (bugs/2026-12-09-orphan-test-read-an-empty-pid-file.md).
-    """
-    publisher_path = tmp_path / 'publisher.py'
-    publisher_path.write_text(PUBLISH_PID_SOURCE, encoding='utf-8')
-    publish_pid = runpy.run_path(str(publisher_path))['publish_pid']
-    pid_path = tmp_path / 'child.pid'
-    seen_while_paused: list[bool] = []
-    real_replace = os.replace
-
-    def pause_before_publishing(source, destination):
-        seen_while_paused.append(pid_path.exists())
-        real_replace(source, destination)
-
-    mocker.patch.object(os, 'replace', pause_before_publishing)
-
-    publish_pid(pid_path, 4242)
-
-    assert seen_while_paused == [False]
-    assert pid_path.read_text(encoding='utf-8') == '4242'
-    assert not (tmp_path / 'child.pid.partial').exists()
-
-
 # Giving up ends the run's group (os.killpg), which Windows does not have; the script is POSIX
 @pytest.mark.skipif(sys.platform == 'win32', reason='process groups and SIGINT are POSIX')
 def test_a_run_that_never_reaches_the_moment_is_reported(tmp_path: Path, capsys):
@@ -229,7 +185,7 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
     mocker.patch.object(reproducer, 'reach_the_moment', give_up_once_the_child_has_started)
     test_path = tmp_path / 'test_never_ready.py'
     test_path.write_text(
-        PUBLISH_PID_SOURCE
+        PUBLISH_FILE_SOURCE
         + textwrap.dedent(
             f"""
             import subprocess
@@ -241,7 +197,7 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
                     [sys.executable, '-c', 'import time; time.sleep(120)', str(tmp_path / 'tool')],
                     start_new_session=True,
                 )
-                publish_pid({str(child_pid_path)!r}, child.pid)
+                publish_file({str(child_pid_path)!r}, str(child.pid))
                 time.sleep(120)
             """
         ),

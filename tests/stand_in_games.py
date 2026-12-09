@@ -69,6 +69,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.scenes import Scene
 from glitchygames.tracing import REPLAY_FIXTURES_PATH_PARTS, TRACE_FORMAT_VERSION, write_trace
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -96,15 +97,18 @@ UNPACED_TARGET_FPS = '0'
 # process killed while waiting on it (SIGKILL, a killed xdist worker) cannot stop it, and one such
 # orphan ran for ten days, holding the Mac's audio so the native driver comparison failed
 NEVER_ENDING_GAME_GIVE_UP_SECONDS = 600
-NEVER_ENDING_GAME_SOURCE = f"""\
+NEVER_ENDING_GAME_SOURCE = (
+    PUBLISH_FILE_SOURCE
+    + f"""\
 import os
 import pathlib
 import time
 
-pathlib.Path(__file__).with_name('never-ending.pid').write_text(str(os.getpid()), encoding='utf-8')
+publish_file(pathlib.Path(__file__).with_name('never-ending.pid'), str(os.getpid()))
 for _second in range({NEVER_ENDING_GAME_GIVE_UP_SECONDS}):
     time.sleep(1)
 """
+)
 # The game-timeout-seconds a project with the never-ending game sets: short, for the tests
 NEVER_ENDING_GAME_TIMEOUT_SECONDS = 2.0
 

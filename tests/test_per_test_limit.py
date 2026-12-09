@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from glitchygames.process import OutputCapture, run_command
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # The inner run's limit: long enough for its test to start its child and record it
@@ -42,7 +43,7 @@ NOT_A_TESTS_WAIT_ON_A_CHILD = {
 # The stand-in: records its child as the harness's guard does, then waits on it in run_command
 # (as the Mr. Muncher replay test did) far past the limit
 TEST_WAITING_ON_A_CHILD = textwrap.dedent(
-    """
+    f"""
     import os
     import sys
     from pathlib import Path
@@ -58,9 +59,9 @@ TEST_WAITING_ON_A_CHILD = textwrap.dedent(
             command=[
                 sys.executable,
                 '-c',
-                'import os, sys, time; '
-                'open(sys.argv[1] + ".partial", "w").write(str(os.getpid())); '
-                'os.replace(sys.argv[1] + ".partial", sys.argv[1]); time.sleep(120)',
+                {PUBLISH_FILE_SOURCE!r}
+                + 'import sys, time; '
+                + 'publish_file(sys.argv[1], str(os.getpid())); time.sleep(120)',
                 os.environ['STAND_IN_CHILD_PID'],
             ],
             environment=os.environ,

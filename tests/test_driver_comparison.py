@@ -26,6 +26,7 @@ from glitchygames.testing.frame_fingerprints import (
     OWNER_VARIABLE,
     SEED_VARIABLE,
 )
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.child_process_guard import kill_if_running
 from tests.driver_comparison import (
     CI_VARIABLE,
@@ -410,7 +411,7 @@ STAND_IN_POLL_SECONDS = 0.05
 # A stand-in test that starts a child in a session of its own (as a test of the engine's tools
 # starts the tool it checks), writes the child's pid where it is told, then waits to be stopped;
 # its cleanup ends the child
-TEST_STARTING_A_SESSION_CHILD = textwrap.dedent(
+TEST_STARTING_A_SESSION_CHILD = PUBLISH_FILE_SOURCE + textwrap.dedent(
     """
     import os
     import subprocess
@@ -424,7 +425,7 @@ TEST_STARTING_A_SESSION_CHILD = textwrap.dedent(
             [sys.executable, '-c', 'import time; time.sleep(120)'], start_new_session=True
         )
         try:
-            Path(os.environ['STAND_IN_CHILD_PID']).write_text(str(child.pid), encoding='utf-8')
+            publish_file(os.environ['STAND_IN_CHILD_PID'], str(child.pid))
             time.sleep(120)
         finally:
             child.kill()

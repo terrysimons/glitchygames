@@ -22,6 +22,7 @@ import pytest
 
 from glitchygames import process
 from glitchygames.process import ErrorOutput, OutputCapture, start_command, stop_command
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOPPED
 
 # SIGKILL's number on POSIX (Windows' signal module has no SIGKILL)
@@ -915,8 +916,8 @@ class TestStopCommand:
 
 # A child that writes its process id to the file it is given, then never ends on its own
 CHILD_THAT_NEVER_ENDS = (
-    'import os, pathlib, sys, time\n'
-    "pathlib.Path(sys.argv[1]).write_text(f'{os.getpid()}\\n', encoding='utf-8')\n"
+    PUBLISH_FILE_SOURCE + 'import os, sys, time\n'
+    "publish_file(sys.argv[1], f'{os.getpid()}\\n')\n"
     'time.sleep(60)\n'
 )
 # The same, ignoring SIGTERM (so only the kill ends it)
@@ -1040,14 +1041,14 @@ class TestRunCommandStoppedAtTimeout:
 # A child that writes its process id to the file it is given, then, asked to stop (SIGTERM),
 # writes 'terminated' there and ends: the gentle stop a game's engine turns into its teardown
 CHILD_THAT_SAYS_IT_WAS_TERMINATED = (
-    'import os, pathlib, signal, sys\n'
+    PUBLISH_FILE_SOURCE + 'import os, pathlib, signal, sys\n'
     'path = pathlib.Path(sys.argv[1])\n'
     'def terminated(signal_number, frame):\n'
     "    with path.open('a', encoding='utf-8') as file:\n"
     "        file.write('terminated\\n')\n"
     '    sys.exit(0)\n'
     'signal.signal(signal.SIGTERM, terminated)\n'
-    "path.write_text(f'{os.getpid()}\\n', encoding='utf-8')\n"
+    "publish_file(path, f'{os.getpid()}\\n')\n"
 ) + WAIT_TO_BE_STOPPED
 
 
@@ -1083,9 +1084,9 @@ def test_a_child_acts_on_a_signal_that_interrupts_no_sleep(tmp_path, source, sig
 
 # A child that writes whether it was started with SIGHUP ignored, then ends
 CHILD_REPORTING_SIGHUP = (
-    'import pathlib, signal, sys\n'
+    PUBLISH_FILE_SOURCE + 'import signal, sys\n'
     'ignored = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN\n'
-    "pathlib.Path(sys.argv[1]).write_text(f'{ignored}\\n', encoding='utf-8')\n"
+    "publish_file(sys.argv[1], f'{ignored}\\n')\n"
 )
 # Long enough that only the interrupt ends a launch
 LAUNCH_TIMEOUT_SECONDS = 60.0
