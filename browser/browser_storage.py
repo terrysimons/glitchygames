@@ -18,9 +18,22 @@ from pathlib import Path
 
 import js
 import pyodide_js
-from pyodide.ffi import create_once_callable, create_proxy, jsnull
+from pyodide.ffi import JsException, create_once_callable, create_proxy, jsnull
 
 file_system = pyodide_js.FS
+
+# How IDBFS fails, from Pyodide 314.0.3's Emscripten (src/lib/libfs.js, libidbfs.js) and measured
+# in a page (fix round 3 of the Task 17 report):
+# - FS.mount throws FS.ErrnoError. Already mounted (EBUSY) or not a folder (ENOTDIR) arrive as
+#   pyodide.ffi.JsException; a folder that does not exist (ENOENT, thrown from FS.lookupPath)
+#   arrives as SystemError ("exception <class 'pyodide.ffi.JsProxy'> is not a BaseException
+#   subclass"), Pyodide's own mishandling of that throw. Reading a filesystem the page's FS does
+#   not have (a Pyodide that renamed IDBFS) is AttributeError.
+# - FS.syncfs reports almost every failure through its callback: an IndexedDB DOMException, an
+#   FS.ErrnoError, an Error or a plain string ("Unable to connect to IndexedDB"), each read as
+#   its text. Only IDBFS's first walk of a mounted folder (FS.readdir) is outside its try
+#   blocks: it throws out of FS.syncfs itself, JsException again.
+MOUNT_ERRORS: tuple[type[Exception], ...] = (JsException, SystemError, AttributeError)
 
 # Flushes started without waiting for them (flush_in_background). Kept until done: the event
 # loop holds only weak references to tasks, and one nobody holds can be collected mid-flush
@@ -44,7 +57,10 @@ async def _sync(*, populate: bool) -> str | None:
         if not future.done():
             future.set_result(None if error is None or error is jsnull else str(error))
 
-    file_system.syncfs(populate, create_once_callable(done))
+    try:
+        file_system.syncfs(populate, create_once_callable(done))
+    except JsException as error:
+        return str(error)
     return await future
 
 
@@ -60,7 +76,7 @@ async def mount_persistent_directory(path: str) -> dict:
     try:
         file_system.mount(file_system.filesystems.IDBFS, js.Object.new(), path)
         report['mounted'] = True
-    except Exception as error:  # ruff: ignore[blind-except] - report every failure
+    except MOUNT_ERRORS as error:
         report['mounted'] = f'FAILED: {type(error).__name__}: {error}'
         return report
     report['load_error'] = await _sync(populate=True)

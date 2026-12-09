@@ -915,6 +915,13 @@ reload drew it again with no request to any font host (read from IndexedDB).
   page and Play without on every page; Play without alone when not one line fits. ("And N
   more", from round 1, is gone.) The page installer catches micropip's measured failure types
   (see the Task 17 report's fix round 2).
+- **Fix round 3:** a page whose micropip or Pyodide lacks the installer's exception classes
+  (`micropip.metadata.UnsupportedWheel`, `pyodide.ffi.JsException`) fails the install with that
+  reason (the error screen), never a dead page. browser_storage catches IDBFS's failures by
+  their real types, measured in a page (FS.mount: JsException, or SystemError for a missing
+  folder; a FS.syncfs that throws at once: JsException; a missing filesystem: AttributeError;
+  the callback's error as its text), no longer a blind except. Controller input on the browser
+  screens (re-review R4) is held: no device is open while the loader runs (the report).
 - On the error screen only its button (or S) answers; other presses do nothing; closing the
   window refuses.
 - One browser check, `glitchygames.browser_platform.in_browser()`.

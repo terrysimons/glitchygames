@@ -15,6 +15,7 @@ subclasses there).
 from __future__ import annotations
 
 import asyncio
+import importlib.machinery
 import importlib.util
 import types
 import zipfile
@@ -45,6 +46,8 @@ class StandInMicropip(types.ModuleType):
     def __init__(self, *, error: Exception | None = None) -> None:
         """Install everything, or raise ``error`` from each install."""
         super().__init__('micropip')
+        # As an imported module has: pytest's failure report reads a traceback's modules' specs
+        self.__spec__ = importlib.machinery.ModuleSpec('micropip', loader=None)
         self.error = error
         self.installs: list[tuple[list[str], bool]] = []
 
@@ -71,30 +74,38 @@ def stand_in_module(name: str, **attributes: object) -> types.ModuleType:
         The module.
     """
     module = types.ModuleType(name)
+    module.__spec__ = importlib.machinery.ModuleSpec(name, loader=None)
     for attribute, value in attributes.items():
         setattr(module, attribute, value)
     return module
 
 
 def load_browser_font_client(
-    *, mocker: MockerFixture, micropip: StandInMicropip
+    *,
+    mocker: MockerFixture,
+    micropip: StandInMicropip,
+    page_modules: dict[str, types.ModuleType] | None = None,
 ) -> types.ModuleType:
     """Load browser/browser_font_client.py with micropip and Pyodide's ffi stood in for.
+
+    Args:
+        mocker: The test's mocker.
+        micropip: The stand-in micropip.
+        page_modules: The page's other modules the installer imports, in place of a page whose
+            micropip.metadata has UnsupportedWheel and whose pyodide.ffi has JsException.
 
     Returns:
         The module.
     """
-    mocker.patch.dict(
-        'sys.modules',
-        {
-            'micropip': micropip,
+    if page_modules is None:
+        page_modules = {
             'micropip.metadata': stand_in_module(
                 'micropip.metadata', UnsupportedWheel=StandInUnsupportedWheelError
             ),
             'pyodide': stand_in_module('pyodide'),
             'pyodide.ffi': stand_in_module('pyodide.ffi', JsException=StandInJsExceptionError),
-        },
-    )
+        }
+    mocker.patch.dict('sys.modules', {'micropip': micropip, **page_modules})
     specification = importlib.util.spec_from_file_location(
         'browser_font_client', BROWSER_FONT_CLIENT_PATH
     )
@@ -181,6 +192,44 @@ def test_a_wheel_that_cannot_be_installed_is_the_reason_and_a_later_try_installs
     micropip.error = None
     assert asyncio.run(install()) is None
     assert len(micropip.installs) == 2
+
+
+@pytest.mark.parametrize(
+    'page_modules',
+    [
+        pytest.param(
+            {
+                'pyodide': stand_in_module('pyodide'),
+                'pyodide.ffi': stand_in_module('pyodide.ffi', JsException=StandInJsExceptionError),
+            },
+            id='micropip without metadata',
+        ),
+        pytest.param(
+            {
+                'micropip.metadata': stand_in_module(
+                    'micropip.metadata', UnsupportedWheel=StandInUnsupportedWheelError
+                ),
+                'pyodide': stand_in_module('pyodide'),
+                'pyodide.ffi': stand_in_module('pyodide.ffi'),
+            },
+            id='pyodide.ffi without JsException',
+        ),
+    ],
+)
+def test_a_page_whose_install_failures_cannot_be_named_gives_a_reason_and_installs_nothing(
+    mocker: MockerFixture, page_modules: dict[str, types.ModuleType]
+):
+    """Re-review R3: a Pyodide that moved those classes reaches the error screen, never a crash."""
+    micropip = StandInMicropip()
+    install = load_browser_font_client(
+        mocker=mocker, micropip=micropip, page_modules=page_modules
+    ).installer_for(wheel_names=WHEEL_NAMES)
+
+    reason = asyncio.run(install())
+
+    assert reason is not None
+    assert 'font download client could not be installed' in reason
+    assert micropip.installs == []
 
 
 def test_an_error_micropip_never_raises_for_an_install_is_not_hidden(mocker: MockerFixture):

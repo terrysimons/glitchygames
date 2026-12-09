@@ -34,7 +34,9 @@ WHEELS_FOLDER = './wheels/'
 # - TypeError: a URL scheme it cannot download from (source)
 # Two more are the page's own classes, imported in the page when an install is tried
 # (installer_for): micropip.metadata.UnsupportedWheel (a zip with no .dist-info, measured) and
-# pyodide.ffi.JsException (Pyodide's unpack of the wheel failed, measured with a bad member)
+# pyodide.ffi.JsException (Pyodide's unpack of the wheel failed, measured with a bad member).
+# A Pyodide that moved or renamed either, or a page without micropip, fails that import: the
+# install then fails with that reason, as a failed install does (re-review R3), never a crash
 INSTALL_ERRORS: tuple[type[Exception], ...] = (
     zipfile.BadZipFile,
     ValueError,
@@ -61,10 +63,15 @@ def installer_for(*, wheel_names: Sequence[str]) -> Callable[[], Awaitable[str |
             return None
         if not wheel_names:
             return 'this page carries no font download client (its build named no wheels)'
-        import micropip
-        from micropip.metadata import UnsupportedWheel
-        from pyodide.ffi import JsException
-
+        try:
+            import micropip
+            from micropip.metadata import UnsupportedWheel
+            from pyodide.ffi import JsException
+        except ImportError as error:
+            return (
+                'the font download client could not be installed in this page (its micropip '
+                f'or Pyodide lacks what the installer needs: {error})'
+            )
         try:
             await micropip.install([f'{WHEELS_FOLDER}{name}' for name in wheel_names], deps=False)
         except (*INSTALL_ERRORS, UnsupportedWheel, JsException) as error:

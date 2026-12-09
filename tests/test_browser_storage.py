@@ -4,9 +4,10 @@ The module runs only in Pyodide: it imports ``js``, ``pyodide_js`` and ``pyodide
 tests load it with stand-ins built from Emscripten's contract for ``FS.syncfs(populate,
 callback)``: the work is asynchronous, and the callback is called once, with JS null (Pyodide's
 ``jsnull``) on success or an error object. The stand-in finishes a write-back only when a test
-says so (``finish_one``), so no wall-clock time decides an outcome. Only ``flush_soon``'s
-scheduling is tested here; the storage itself was checked across reloads in Chromium and WebKit
-(the branch's pull request).
+says so (``finish_one``), so no wall-clock time decides an outcome. ``flush_soon``'s scheduling
+and the failures IDBFS reports (mount and syncfs, by the types measured in a page) are tested
+here; the storage itself was checked across reloads in Chromium and WebKit (the branch's pull
+request).
 """
 
 from __future__ import annotations
@@ -51,9 +52,19 @@ class StandInFileSystem:
         self.in_flight = 0
         self.most_in_flight = 0
         self.pending_callbacks: list[Callable[[object], None]] = []
+        # Injected failures: what mount or syncfs throws at once, and the error a load's
+        # callback is given in place of JS null
+        self.mount_error: Exception | None = None
+        self.syncfs_error: Exception | None = None
+        self.load_callback_error: object = None
 
     def mount(self, filesystem: object, options: object, path: str) -> None:
-        """Mount IDBFS at a path (Emscripten's ``FS.mount(type, opts, mountpoint)``)."""
+        """Mount IDBFS at a path (Emscripten's ``FS.mount(type, opts, mountpoint)``).
+
+        The injected mount_error is raised instead, as FS.mount throws FS.ErrnoError.
+        """
+        if self.mount_error is not None:
+            raise self.mount_error
         assert filesystem is self.filesystems.IDBFS
         del options
         self.mounted.append(path)
@@ -61,11 +72,16 @@ class StandInFileSystem:
     def syncfs(self, populate: bool, callback: Callable[[object], None]) -> None:  # ruff: ignore[boolean-type-hint-positional-argument] - Emscripten's positional signature
         """Load (populate True: done on the loop's next turn) or start a write-back.
 
-        A write-back finishes when finish_one is called.
+        A write-back finishes when finish_one is called. The injected syncfs_error is raised at
+        once instead, as FS.syncfs throws when IDBFS's walk of a mounted folder fails outside its
+        try blocks.
         """
+        if self.syncfs_error is not None:
+            raise self.syncfs_error
         if populate:
             self.loads += 1
-            asyncio.get_running_loop().call_soon(callback, self._jsnull)
+            result = self._jsnull if self.load_callback_error is None else self.load_callback_error
+            asyncio.get_running_loop().call_soon(callback, result)
             return
         self.write_backs += 1
         self.in_flight += 1
@@ -80,9 +96,14 @@ class StandInFileSystem:
         asyncio.get_running_loop().call_soon(callback, self._jsnull)
 
 
+class StandInJsExceptionError(Exception):
+    """Stands in for ``pyodide.ffi.JsException``: what a JavaScript throw becomes in Python."""
+
+
 class StandInPyodideFfi(types.ModuleType):
     """``pyodide.ffi``'s members browser_storage.py uses."""
 
+    JsException: type[Exception]
     create_once_callable: Callable[[Callable[..., Any]], Callable[..., Any]]
     create_proxy: Callable[[Callable[..., Any]], Callable[..., Any]]
     jsnull: object
@@ -130,6 +151,7 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
     pyodide_ffi.create_once_callable = lambda function: function
     pyodide_ffi.create_proxy = lambda function: function
     pyodide_ffi.jsnull = jsnull
+    pyodide_ffi.JsException = StandInJsExceptionError
     pyodide = StandInPyodide('pyodide')
     pyodide.ffi = pyodide_ffi
     pyodide_js = StandInPyodideJs('pyodide_js')
@@ -448,3 +470,114 @@ def test_a_written_sound_is_flushed(
     asyncio.run(mount_then_write())
 
     assert file_system.write_backs == 1
+
+
+# What Pyodide 314.0.3's Emscripten throws or calls back with (its src/lib/libfs.js and
+# libidbfs.js, and the page probe of the Task 17 report's fix round 3)
+THROWN_ERRNO_ERROR_TEXT = (
+    'Error: A value of type object with tag [object Object] was thrown as an error!'
+)
+MOUNT_FAILURES = {
+    'folder already mounted (EBUSY)': StandInJsExceptionError(THROWN_ERRNO_ERROR_TEXT),
+    'a file, not a folder (ENOTDIR)': StandInJsExceptionError(THROWN_ERRNO_ERROR_TEXT),
+    'no such folder (ENOENT)': SystemError(
+        "_PyErr_SetObject: exception <class 'pyodide.ffi.JsProxy'> is not a BaseException subclass"
+    ),
+}
+
+
+@pytest.mark.parametrize('error', MOUNT_FAILURES.values(), ids=MOUNT_FAILURES.keys())
+def test_a_mount_the_page_refuses_is_reported_and_nothing_is_loaded(
+    mocker: MockerFixture, tmp_path: Path, error: Exception
+) -> None:
+    """FS.mount's ErrnoError, as each reaches Python: reported, and the game still starts."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.mount_error = error
+
+    report = asyncio.run(storage.mount_persistent_directory(str(tmp_path)))
+
+    assert report['mounted'] == f'FAILED: {type(error).__name__}: {error}'
+    assert file_system.loads == 0
+
+
+def test_a_page_whose_file_system_has_no_idbfs_is_reported(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A Pyodide that renamed IDBFS: reading a JS object's missing member is AttributeError."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.filesystems = types.SimpleNamespace()
+
+    report = asyncio.run(storage.mount_persistent_directory(str(tmp_path)))
+
+    assert str(report['mounted']).startswith('FAILED: AttributeError')
+    assert file_system.loads == 0
+
+
+def test_an_error_a_mount_never_raises_is_not_hidden(mocker: MockerFixture, tmp_path: Path) -> None:
+    """Only the page's refusals are reported: a defect in our code still raises."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.mount_error = KeyError('a defect, not a refused mount')
+
+    with pytest.raises(KeyError, match='a defect'):
+        asyncio.run(storage.mount_persistent_directory(str(tmp_path)))
+
+
+class StandInJsError:
+    """A JS error object as Pyodide hands it to a Python callback: its str is the JS text."""
+
+    def __init__(self, text: str) -> None:
+        """Hold the JS text."""
+        self._text = text
+
+    def __str__(self) -> str:
+        """Return the JS text (Pyodide's JsProxy str is the object's toString())."""
+        return self._text
+
+
+# The error a syncfs callback is given (libidbfs.js): a JS error object (an IndexedDB
+# DOMException or FS.ErrnoError, which Pyodide hands over as a proxy whose str is its message) or
+# a plain string (getDB's "Unable to connect to IndexedDB")
+@pytest.mark.parametrize(
+    ('error', 'text'),
+    [
+        pytest.param(
+            StandInJsError('InvalidStateError: The database connection is closing.'),
+            'InvalidStateError: The database connection is closing.',
+            id='an IndexedDB DOMException',
+        ),
+        pytest.param(
+            'Unable to connect to IndexedDB',
+            'Unable to connect to IndexedDB',
+            id='a plain string',
+        ),
+    ],
+)
+def test_a_load_whose_callback_reports_an_error_returns_its_text(
+    mocker: MockerFixture, tmp_path: Path, error: object, text: str
+) -> None:
+    """The callback's error, whatever its JS type, is reported as its text."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.load_callback_error = error
+
+    report = asyncio.run(storage.mount_persistent_directory(str(tmp_path)))
+
+    assert report == {'path': str(tmp_path), 'mounted': True, 'load_error': text}
+
+
+def test_a_syncfs_that_throws_at_once_returns_its_text_instead_of_raising(
+    mocker: MockerFixture,
+) -> None:
+    """IDBFS's first walk of a mounted folder (FS.readdir) is outside its try blocks."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.syncfs_error = StandInJsExceptionError('ErrnoError: FS error')
+
+    assert asyncio.run(storage.flush()) == 'ErrnoError: FS error'
+
+
+def test_an_error_syncfs_never_throws_is_not_hidden(mocker: MockerFixture) -> None:
+    """Only a JavaScript throw is a failed sync: a defect in our code still raises."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.syncfs_error = KeyError('a defect, not a failed sync')
+
+    with pytest.raises(KeyError, match='a defect'):
+        asyncio.run(storage.flush())
