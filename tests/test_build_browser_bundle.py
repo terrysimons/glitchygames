@@ -62,11 +62,16 @@ from scripts.workspace_packages import (
     workspace_members,
 )
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.children import game_entry_point
 from tests.ast_scanning import (
     MODULE_LEVEL,
+    OS_STARTER_PREFIXES,
+    STARTERS_BY_BARE_NAME,
+    STARTERS_BY_RECEIVER,
+    STARTERS_ON_ANY_RECEIVER,
     ReachedModule,
     StartSite,
     import_chain,
@@ -1841,20 +1846,44 @@ class TestBrowserCodePaths:
 BROWSER_RUN_TICKS: Final[int] = 10
 BROWSER_RUN_TICK_LIMIT: Final[int] = 200
 
-# Run in a child Python, one game each: import the game's module, then do as browser/boot.py
-# does (sys.argv the game's command, GameEngine(game=...), start_async on outer ticks) with
-# sys.platform the browser's (the way the engine's own tests fake a page) and every thread and
-# process start made to fail as Pyodide fails it (RuntimeError for a thread, OSError for a
-# process), each recorded with the call outside the standard library that made it. QUIT is
-# posted after BROWSER_RUN_TICKS ticks. The last line printed is the run as JSON
+# Run in a child Python. It fakes the page first: sys.platform becomes the browser's (the way the
+# engine's own tests fake a page) before the game and the engine are imported, so import-time
+# platform gates (RESTARTS_AVAILABLE) and import-time starts come out as on a page. Only pygame and
+# the standard-library modules it patches are imported first: under emscripten pygame-ce takes the
+# path of Pyodide's static build, which a desktop pygame lacks. Then every thread and process
+# start is made to fail as Pyodide fails it (RuntimeError for a thread, OSError for a process),
+# each recorded with the call outside the standard library that made it. The refusals sit where
+# every start API in the static guard's lists (tests/ast_scanning.py) ends up: Thread.start and
+# _thread's starters for threads (Timer, executors, asyncio.to_thread, run_in_executor),
+# Popen.__init__ for subprocess, asyncio's subprocesses and glitchygames.process, BaseProcess.start
+# for multiprocessing (Process, Pool, every context, ProcessPoolExecutor), os's starters by name,
+# and the C launchers below them (_posixsubprocess.fork_exec, which spawn and forkserver call
+# directly, and Windows' _winapi.CreateProcess). BROWSER_STARTER_CALLS proves each listed API hits
+# one.
+#
+# Mode 'game': import the game's module, then do as browser/boot.py does (sys.argv the game's
+# command, GameEngine(game=...), start_async on outer ticks); QUIT is posted after run_ticks
+# ticks. Mode 'refusals': run each of the given calls and say whether it was refused. The last
+# line printed is the result as JSON.
+#
+# Not run: boot.py's install steps (observe_disk_save_changes, install_clipboard,
+# install_user_files, browser_font_client.install_from_boot_config, install_masterhub_bridge,
+# install_frame_probe), which need Pyodide's js module (boot.py imports it at its top), and any
+# input: a game runs its default start only.
 BROWSER_RUN_PROBE = """
-import _thread, asyncio, importlib, json, os, subprocess, sys, sysconfig, threading, traceback
+import json, sys, sysconfig, traceback
 
-module_name, scene_class, command, search_directory = sys.argv[1:5]
-run_ticks, tick_limit = int(sys.argv[5]), int(sys.argv[6])
-if search_directory:
-    sys.path.insert(0, search_directory)
+settings = json.loads(sys.argv[1])
 standard_library = sysconfig.get_paths()['stdlib']
+import pygame
+
+sys.platform = settings['platform']
+if settings['search_directory']:
+    sys.path.insert(0, settings['search_directory'])
+
+import _thread, asyncio, concurrent.futures, importlib, multiprocessing, multiprocessing.process
+import os, subprocess, threading
+
 started = []
 
 
@@ -1871,29 +1900,66 @@ def refuse(kind):
     return refused
 
 
-game_class = getattr(importlib.import_module(module_name), scene_class)
-import pygame
-from glitchygames.browser_platform import BROWSER_PLATFORM
+thread_starts = [(threading.Thread, 'start')] + [
+    (_thread, name)
+    for name in ('start_new_thread', 'start_new', 'start_joinable_thread')
+    if hasattr(_thread, name)
+]
+process_starts = [(subprocess.Popen, '__init__'), (multiprocessing.process.BaseProcess, 'start')]
+process_starts += [
+    (os, name)
+    for name in dir(os)
+    if name in {'fork', 'forkpty', 'system', 'popen', 'posix_spawn', 'posix_spawnp'}
+    or name.startswith(('spawn', 'exec'))
+]
+for launcher_module, launcher in (('_posixsubprocess', 'fork_exec'), ('_winapi', 'CreateProcess')):
+    try:
+        process_starts.append((importlib.import_module(launcher_module), launcher))
+    except ImportError:
+        pass
+for owner, name in thread_starts:
+    setattr(owner, name, refuse('thread'))
+for owner, name in process_starts:
+    setattr(owner, name, refuse('process'))
+
+if settings['mode'] == 'refusals':
+    import glitchygames.process
+
+    names = {
+        '_thread': _thread,
+        'asyncio': asyncio,
+        'concurrent': concurrent,
+        'glitchygames': glitchygames,
+        'multiprocessing': multiprocessing,
+        'os': os,
+        'subprocess': subprocess,
+        'threading': threading,
+    }
+    refused = {}
+    for key, statement in settings['calls'].items():
+        before = len(started)
+        try:
+            exec(statement, dict(names))
+        except Exception:
+            pass
+        refused[key] = len(started) > before
+    print(json.dumps({'refused': refused}))
+    raise SystemExit(0)
+
+game_class = getattr(importlib.import_module(settings['module']), settings['scene_class'])
 from glitchygames.engine import GameEngine
 from glitchygames.recording import post_input_event
 
-sys.platform = BROWSER_PLATFORM
-threading.Thread.start = refuse('thread')
-_thread.start_new_thread = refuse('thread')
-subprocess.Popen.__init__ = refuse('process')
-for name in ('fork', 'forkpty', 'posix_spawn', 'posix_spawnp', 'system'):
-    if hasattr(os, name):
-        setattr(os, name, refuse('process'))
-sys.argv = [command]
+sys.argv = [settings['command']]
 ticks = []
 
 
 async def wait_for_tick():
     await asyncio.sleep(0)
     ticks.append(len(ticks) / 60)
-    if len(ticks) == run_ticks:
+    if len(ticks) == settings['run_ticks']:
         post_input_event(pygame.event.Event(pygame.QUIT))
-    if len(ticks) > tick_limit:
+    if len(ticks) > settings['tick_limit']:
         raise RuntimeError(f'still running after {len(ticks)} ticks')
     return ticks[-1]
 
@@ -1908,7 +1974,7 @@ print(json.dumps({'started': started, 'ticks': len(ticks), 'exit_code': exit_cod
 
 
 class BrowserRun(BaseModel):
-    """What one game did on the browser's platform (``BROWSER_RUN_PROBE``'s last line)."""
+    """What one game did on the browser's platform (``BROWSER_RUN_PROBE``'s 'game' mode)."""
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
@@ -1916,6 +1982,46 @@ class BrowserRun(BaseModel):
     started: list[str]
     ticks: int
     exit_code: int
+
+
+class BrowserRefusals(BaseModel):
+    """Which calls the page probe refused (``BROWSER_RUN_PROBE``'s 'refusals' mode)."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    # Each call's key, and whether the call was refused as a start
+    refused: dict[str, bool]
+
+
+def run_the_page_probe(*, settings: dict[str, object]) -> str:
+    """Run ``BROWSER_RUN_PROBE`` in a child Python and return its last line.
+
+    Args:
+        settings: The probe's settings (its mode and that mode's values); the browser's
+            platform is added here.
+
+    Returns:
+        The probe's last printed line, its result as JSON.
+
+    Raises:
+        AssertionError: If the probe itself failed (its output is in the message).
+    """
+    result = run_command(
+        command=[
+            sys.executable,
+            '-c',
+            BROWSER_RUN_PROBE,
+            json.dumps({'platform': BROWSER_PLATFORM, **settings}),
+        ],
+        environment=os.environ,
+        timeout_seconds=120,
+        capture_output=OutputCapture.TOGETHER,
+    )
+    last_line = result.stdout.strip().rpartition('\n')[2]
+    if result.returncode != 0 or not last_line.startswith('{'):
+        message = f'the page probe failed (exit {result.returncode}):\n{result.stdout}'
+        raise AssertionError(message)
+    return last_line
 
 
 def run_on_the_browsers_platform(
@@ -1931,31 +2037,162 @@ def run_on_the_browsers_platform(
 
     Returns:
         The run.
-
-    Raises:
-        AssertionError: If the probe itself failed (its output is in the message).
     """
-    result = run_command(
-        command=[
-            sys.executable,
-            '-c',
-            BROWSER_RUN_PROBE,
-            module,
-            scene_class,
-            command,
-            '' if search_directory is None else str(search_directory),
-            str(BROWSER_RUN_TICKS),
-            str(BROWSER_RUN_TICK_LIMIT),
-        ],
-        environment=os.environ,
-        timeout_seconds=120,
-        capture_output=OutputCapture.TOGETHER,
+    last_line = run_the_page_probe(
+        settings={
+            'mode': 'game',
+            'module': module,
+            'scene_class': scene_class,
+            'command': command,
+            'search_directory': '' if search_directory is None else str(search_directory),
+            'run_ticks': BROWSER_RUN_TICKS,
+            'tick_limit': BROWSER_RUN_TICK_LIMIT,
+        }
     )
-    last_line = result.stdout.strip().rpartition('\n')[2]
-    if result.returncode != 0 or not last_line.startswith('{'):
-        message = f'{module}: the probe failed (exit {result.returncode}):\n{result.stdout}'
-        raise AssertionError(message)
     return BrowserRun.model_validate_json(last_line)
+
+
+def refusals_on_the_browsers_platform(*, calls: dict[str, str]) -> BrowserRefusals:
+    """Run each call under the page probe's refusals and say which were refused.
+
+    Args:
+        calls: Each call's key and its statement (run with the probe's modules in scope).
+
+    Returns:
+        Which calls were refused.
+    """
+    last_line = run_the_page_probe(
+        settings={'mode': 'refusals', 'search_directory': '', 'calls': calls}
+    )
+    return BrowserRefusals.model_validate_json(last_line)
+
+
+# A program that does not exist: a call that slips past the probe's refusals fails to find it
+# rather than running anything
+MISSING_PROGRAM: Final[str] = '/nonexistent/glitchygames-page-probe-check'
+
+# One statement for each start API in the static guard's lists (tests/ast_scanning.py), keyed as
+# ``receiver.name`` (STARTERS_BY_RECEIVER), ``os.prefix*`` (OS_STARTER_PREFIXES, run once for each
+# such name os has; ``{name}`` is the name), the bare name (STARTERS_BY_BARE_NAME) or
+# ``*.name`` (STARTERS_ON_ANY_RECEIVER). Each must be refused by the page probe. A fork that slips
+# past the probe ends its child at once
+BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
+    'threading.Thread': 'threading.Thread(target=print).start()',
+    'threading.Timer': 'threading.Timer(0, print).start()',
+    '_thread.start_new_thread': '_thread.start_new_thread(print, ())',
+    '_thread.start_new': '_thread.start_new(print, ())',
+    'multiprocessing.Process': 'multiprocessing.Process(target=print).start()',
+    'multiprocessing.Pool': 'multiprocessing.Pool(1)',
+    'futures.ThreadPoolExecutor': 'concurrent.futures.ThreadPoolExecutor().submit(print)',
+    'futures.ProcessPoolExecutor': 'concurrent.futures.ProcessPoolExecutor().submit(print)',
+    'subprocess.Popen': f'subprocess.Popen([{MISSING_PROGRAM!r}])',
+    'subprocess.run': f'subprocess.run([{MISSING_PROGRAM!r}])',
+    'subprocess.call': f'subprocess.call([{MISSING_PROGRAM!r}])',
+    'subprocess.check_call': f'subprocess.check_call([{MISSING_PROGRAM!r}])',
+    'subprocess.check_output': f'subprocess.check_output([{MISSING_PROGRAM!r}])',
+    'subprocess.getoutput': f'subprocess.getoutput({MISSING_PROGRAM!r})',
+    'subprocess.getstatusoutput': f'subprocess.getstatusoutput({MISSING_PROGRAM!r})',
+    'os.fork': 'os._exit(0) if os.fork() == 0 else None',
+    'os.forkpty': 'os._exit(0) if os.forkpty()[0] == 0 else None',
+    'os.system': f'os.system({MISSING_PROGRAM!r})',
+    'os.popen': f'os.popen({MISSING_PROGRAM!r})',
+    'os.posix_spawn': f'os.posix_spawn({MISSING_PROGRAM!r}, [{MISSING_PROGRAM!r}], {{}})',
+    'os.posix_spawnp': f'os.posix_spawnp({MISSING_PROGRAM!r}, [{MISSING_PROGRAM!r}], {{}})',
+    'os.spawn*': (
+        f'os.{{name}}(os.P_NOWAIT, {MISSING_PROGRAM!r}, [{MISSING_PROGRAM!r}], {{{{}}}})'
+    ),
+    'os.exec*': f'os.{{name}}({MISSING_PROGRAM!r}, [{MISSING_PROGRAM!r}], {{{{}}}})',
+    'asyncio.to_thread': 'asyncio.run(asyncio.to_thread(print))',
+    'asyncio.create_subprocess_exec': (
+        f'asyncio.run(asyncio.create_subprocess_exec({MISSING_PROGRAM!r}))'
+    ),
+    'asyncio.create_subprocess_shell': (
+        f'asyncio.run(asyncio.create_subprocess_shell({MISSING_PROGRAM!r}))'
+    ),
+    'process.run_command': (
+        f'glitchygames.process.run_command(command=[{MISSING_PROGRAM!r}], environment={{}},'
+        ' timeout_seconds=None)'
+    ),
+    'process.start_command': (
+        f'glitchygames.process.start_command(command=[{MISSING_PROGRAM!r}], environment={{}},'
+        ' output=None)'
+    ),
+    'Thread': 'threading.Thread(target=print).start()',
+    'Popen': f'subprocess.Popen([{MISSING_PROGRAM!r}])',
+    'ThreadPoolExecutor': 'concurrent.futures.ThreadPoolExecutor().submit(print)',
+    'ProcessPoolExecutor': 'concurrent.futures.ProcessPoolExecutor().submit(print)',
+    'start_new_thread': '_thread.start_new_thread(print, ())',
+    'run_command': (
+        f'glitchygames.process.run_command(command=[{MISSING_PROGRAM!r}], environment={{}},'
+        ' timeout_seconds=None)'
+    ),
+    'start_command': (
+        f'glitchygames.process.start_command(command=[{MISSING_PROGRAM!r}], environment={{}},'
+        ' output=None)'
+    ),
+    '*.run_in_executor': (
+        'async def run_in_executor():\n'
+        '    await asyncio.get_running_loop().run_in_executor(None, print)\n'
+        'asyncio.run(run_in_executor())'
+    ),
+}
+
+
+def listed_starters() -> set[str]:
+    """Every start API in the static guard's lists, keyed as ``BROWSER_STARTER_CALLS`` is.
+
+    Returns:
+        The keys.
+    """
+    return (
+        {f'{receiver}.{name}' for receiver, names in STARTERS_BY_RECEIVER.items() for name in names}
+        | {f'os.{prefix}*' for prefix in OS_STARTER_PREFIXES}
+        | set(STARTERS_BY_BARE_NAME)
+        | {f'*.{name}' for name in STARTERS_ON_ANY_RECEIVER}
+    )
+
+
+def starter_calls_on_this_platform() -> dict[str, str]:
+    """``BROWSER_STARTER_CALLS`` for this platform's os: prefixes expanded, absent names left out.
+
+    Returns:
+        Each call's key and statement.
+    """
+    calls: dict[str, str] = {}
+    for key, statement in BROWSER_STARTER_CALLS.items():
+        receiver, _, name = key.rpartition('.')
+        if receiver == 'os' and name.endswith('*'):
+            prefix = name.removesuffix('*')
+            calls |= {
+                f'os.{os_name}': statement.format(name=os_name)
+                for os_name in dir(os)
+                if os_name.startswith(prefix)
+            }
+        elif receiver != 'os' or hasattr(os, name):
+            calls[key] = statement
+    return calls
+
+
+def test_every_listed_start_api_has_a_call_in_the_page_probes_check():
+    """A start API added to the static guard's lists needs a call the page probe must refuse."""
+    assert set(BROWSER_STARTER_CALLS) == listed_starters()
+
+
+def test_the_page_probe_refuses_every_listed_start_api():
+    """Each start API the static guard lists is refused on the page probe's faked page."""
+    calls = starter_calls_on_this_platform()
+
+    refusals = refusals_on_the_browsers_platform(calls=calls)
+
+    assert set(refusals.refused) == set(calls)
+    assert [key for key, refused in refusals.refused.items() if not refused] == []
+
+
+def test_a_call_that_starts_nothing_is_not_counted_as_refused():
+    """The check can fail: a call that reaches no refusal is reported as not refused."""
+    refusals = refusals_on_the_browsers_platform(calls={'print': 'print()', 'missing': 'nothing'})
+
+    assert refusals.refused == {'print': False, 'missing': False}
 
 
 @pytest.mark.parametrize('game', sorted(GAMES))
@@ -1963,8 +2200,12 @@ def test_every_browser_game_starts_no_thread_or_process_on_a_page(game: str):
     """A game run as a page runs it starts no thread or process, lazily imported paths included.
 
     The static guards read only what loads with a page's modules; this runs each game, on the
-    browser's platform, through ``start_async`` as browser/boot.py does, with every start made to
-    fail, so a start behind a function-level import fails here.
+    browser's platform from before its first import, through ``start_async`` as browser/boot.py
+    does, with every start made to fail, so a start behind a function-level import fails here.
+
+    Not covered: boot.py's install steps (clipboard, user files, disk-save observer, font client,
+    Masterhub bridge, frame probe), which need Pyodide's js module, and any input: each game runs
+    its default start only, as ``BROWSER_RUN_PROBE``'s comment says.
     """
     specification = GAMES[game]
 
@@ -1976,37 +2217,82 @@ def test_every_browser_game_starts_no_thread_or_process_on_a_page(game: str):
     assert (run.exit_code, run.ticks) == (ExitCode.SUCCESS, BROWSER_RUN_TICKS)
 
 
-# A game whose first frame starts a thread behind an import inside a function, which the static
-# scan does not see (written to tmp_path; never imported by this process)
-PLANTED_LAZY_THREAD_GAME = """
+# A game whose first frame makes a start behind an import inside a function, which the static
+# scan does not see (written to tmp_path; never imported by this process). The start is on line 11
+PLANTED_LAZY_START_GAME = """
 from glitchygames.scenes import Scene
 
 
-class PlantedLazyThreadGame(Scene):
-    NAME = 'PlantedLazyThreadGame'
+class PlantedLazyStartGame(Scene):
+    NAME = 'PlantedLazyStartGame'
 
     def dt_tick(self, dt):
-        import threading
+        import {module}
 
-        threading.Thread(target=print).start()
+        {start}
 """
+PLANTED_LAZY_START_LINE: Final[int] = 11
 
 
-def test_a_planted_lazy_thread_start_fails_the_run_on_a_page(tmp_path):
-    """A thread started behind a function-level import is caught, with the line that starts it."""
-    (tmp_path / 'planted_lazy_thread_game.py').write_text(PLANTED_LAZY_THREAD_GAME)
+@pytest.mark.parametrize(
+    ('kind', 'module', 'start'),
+    [
+        ('thread', 'threading', 'threading.Thread(target=print).start()'),
+        ('process', 'subprocess', "subprocess.run(['true'], check=False)"),
+        ('process', 'multiprocessing', 'multiprocessing.Process(target=print).start()'),
+    ],
+    ids=['thread', 'subprocess-run', 'multiprocessing-process'],
+)
+def test_a_planted_lazy_start_fails_the_run_on_a_page(kind, module, start, tmp_path):
+    """A start behind a function-level import is caught, with the line that makes it."""
+    game_file = tmp_path / 'planted_lazy_start_game.py'
+    game_file.write_text(PLANTED_LAZY_START_GAME.format(module=module, start=start))
 
     run = run_on_the_browsers_platform(
-        module='planted_lazy_thread_game',
-        scene_class='PlantedLazyThreadGame',
-        command='planted-lazy-thread-game',
+        module='planted_lazy_start_game',
+        scene_class='PlantedLazyStartGame',
+        command='planted-lazy-start-game',
         search_directory=tmp_path,
     )
 
-    assert run.started[:1] == [
-        f'thread from {tmp_path / "planted_lazy_thread_game.py"}:11 (dt_tick)'
-    ]
+    assert run.started[:1] == [f'{kind} from {game_file}:{PLANTED_LAZY_START_LINE} (dt_tick)']
     assert run.exit_code != ExitCode.SUCCESS
+
+
+# A game that starts a thread while it is imported, only when the platform already reads as the
+# browser's then (the start is on line 9, refused and caught, so the game still runs)
+PLANTED_IMPORT_TIME_START_GAME = """
+import sys
+import threading
+
+from glitchygames.scenes import Scene
+
+if sys.platform == 'emscripten':
+    try:
+        threading.Thread(target=print).start()
+    except RuntimeError:
+        pass
+
+
+class PlantedImportTimeStartGame(Scene):
+    NAME = 'PlantedImportTimeStartGame'
+"""
+PLANTED_IMPORT_TIME_START_LINE: Final[int] = 9
+
+
+def test_a_game_is_imported_on_the_browsers_platform_with_its_starts_refused(tmp_path):
+    """The page is faked before the game's import: import-time gates and starts are a page's."""
+    game_file = tmp_path / 'planted_import_time_start_game.py'
+    game_file.write_text(PLANTED_IMPORT_TIME_START_GAME)
+
+    run = run_on_the_browsers_platform(
+        module='planted_import_time_start_game',
+        scene_class='PlantedImportTimeStartGame',
+        command='planted-import-time-start-game',
+        search_directory=tmp_path,
+    )
+
+    assert run.started == [f'thread from {game_file}:{PLANTED_IMPORT_TIME_START_LINE} (<module>)']
 
 
 def test_the_games_site_is_stamped_with_its_commit_and_its_games(tmp_path, mocker):
