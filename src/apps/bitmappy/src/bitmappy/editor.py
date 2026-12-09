@@ -1289,21 +1289,29 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self._finish_pan_gesture_in_progress()
 
+        animation_before = self.canvas.current_animation
         if self.undo_redo_manager.undo_latest_step():
             self.log.info('Undo successful')
-            self._after_a_history_step()
+            self._after_a_history_step(animation_before=animation_before)
         else:
             self.log.debug('Nothing to undo, or the undo failed')
 
-    def _after_a_history_step(self) -> None:
+    def _after_a_history_step(self, *, animation_before: str) -> None:
         """Make the canvas and the film strips agree with the step an undo or redo just took.
 
         A film strip step may have removed the frame or animation the canvas showed, and the
         animation a step selects may be scrolled out of view: the view scrolls to it
         (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md).
+        Only then: a step that leaves the same animation on the canvas (a paint stroke's) leaves
+        the view as the player, or a controller, scrolled it (the owner, 2026-12-08).
+
+        Args:
+            animation_before: The animation on the canvas before the step.
+
         """
         self._synchronize_canvas_state_after_undo()
-        self.film_strip_coordinator.scroll_to_current_animation()
+        if self.canvas.current_animation != animation_before:
+            self.film_strip_coordinator.scroll_to_current_animation()
         self.canvas.request_redraw()
 
     def _synchronize_canvas_state_after_undo(self) -> None:
@@ -1381,9 +1389,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self._finish_pan_gesture_in_progress()
 
+        animation_before = self.canvas.current_animation
         if self.undo_redo_manager.redo_latest_step():
             self.log.info('Redo successful')
-            self._after_a_history_step()
+            self._after_a_history_step(animation_before=animation_before)
         else:
             self.log.debug('Nothing to redo, or the redo failed')
 

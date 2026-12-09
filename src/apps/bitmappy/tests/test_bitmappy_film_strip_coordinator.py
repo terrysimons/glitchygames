@@ -20,7 +20,11 @@ from src.apps.bitmappy.tests.real_editor_support import (
     strip_slot_points,
     write_sprite_of_colored_animations,
 )
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    UndoingEditor,
+    running_editor_manager,
+)
 
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.history.commands import (
@@ -930,6 +934,79 @@ class TestTheSelectedAnimationIsAlwaysShown:
                 len(editor.film_strip_coordinator.animation_names_in_order()),
             )
             assert None not in shown[:strips_to_show], f'a slot is empty: {shown}'
+
+
+class TestAPaintUndoKeepsTheView:
+    """An undo or redo that leaves the canvas on the same animation leaves the view where it is.
+
+    The owner's rule (2026-12-08): undo and redo scroll only when the step changes which
+    animation is on the canvas
+    (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md). A paint
+    stroke's undo or redo keeps the player's scroll, and a controller's walked-to strip stays
+    shown. The real editor opens a, b, c and d; the slots are read off the screen.
+    """
+
+    PAINT_COLOR = (10, 20, 30)
+
+    @staticmethod
+    def _open(manager, tmp_path):
+        running_editor = UndoingEditor(manager)
+        editor = running_editor.scene
+        editor.load_opened_file(
+            write_sprite_of_colored_animations(
+                directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+            )
+        )
+        running_editor.settle()
+        return running_editor, strip_slot_points(editor)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('history_step', ['undo', 'redo'])
+    def test_a_paint_step_from_a_scrolled_view_keeps_the_view(self, tmp_path, history_step):
+        """Paint on a, scroll to the bottom, undo (or undo, scroll, redo): c and d stay shown."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open(manager, tmp_path)
+            editor = running_editor.scene
+            painted_before = running_editor.pixel_at(x=0, y=0)
+            running_editor.paint(x=0, y=0, color=self.PAINT_COLOR)
+            if history_step == 'redo':
+                running_editor.press_with_control(pygame.K_z)
+            editor.film_strip_scroll_offset = 2
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+
+            running_editor.press_with_control(pygame.K_z if history_step == 'undo' else pygame.K_y)
+
+            expected_pixel = painted_before if history_step == 'undo' else self.PAINT_COLOR
+            assert running_editor.pixel_at(x=0, y=0) == expected_pixel
+            assert editor.canvas.current_animation == 'a'
+            assert editor.film_strip_scroll_offset == 2
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
+
+    @pytest.mark.draws_frames
+    def test_a_paint_undo_keeps_a_controllers_strip_shown(self, tmp_path):
+        """Paint on a, a controller walks to d (the view follows it), undo: d stays shown."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open(manager, tmp_path)
+            editor = running_editor.scene
+            running_editor.paint(x=0, y=0, color=self.PAINT_COLOR)
+            selection = ControllerSelection(controller_id=0, instance_id=10)
+            selection.set_selection('a', 0)
+            selection.activate()
+            editor.controller_selections[0] = selection
+            for _ in range(3):
+                editor.controller_handler.film_strip.multi_controller_next_animation(
+                    controller_id=0
+                )
+            running_editor.settle()
+            assert selection.get_animation() == 'd'
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
+
+            running_editor.press_with_control(pygame.K_z)
+
+            assert editor.canvas.current_animation == 'a'
+            assert selection.get_animation() == 'd'
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
 
 
 # ---------------------------------------------------------------------------

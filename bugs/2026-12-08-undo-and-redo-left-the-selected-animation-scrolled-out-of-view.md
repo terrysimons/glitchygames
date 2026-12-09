@@ -31,9 +31,15 @@ animation is shown.
 ## Fix and tests
 
 - `BitmapEditorScene.handle_undo` and `handle_redo` share one after-step,
-  `_after_a_history_step`: correct the canvas, then `scroll_to_current_animation()`, then redraw.
-  Every undo and redo scrolls the canvas's animation into view (a paint's undo too: its animation
-  is the one on the canvas).
+  `_after_a_history_step`: correct the canvas, then, only when the step changed which animation is
+  on the canvas, `scroll_to_current_animation()`, then redraw. The owner's rule (2026-12-08): a
+  step that keeps the canvas's animation (a paint stroke's undo or redo) leaves the view as the
+  player, or a controller walking the strips, scrolled it. The first version scrolled after every
+  step, so a paint undo jumped the view away from a controller's strip (review of the follow-ups).
+- `TestAPaintUndoKeepsTheView` (test_bitmappy_film_strip_coordinator.py, running editor, Ctrl+Z
+  and Ctrl+Y, slots read off the screen): a paint's undo and redo from a scrolled view keep c and
+  d shown, and a paint undo after a controller walked to d keeps d's strip shown. All three failed
+  with the scroll after every step (offset 0, a and b shown).
 - The invariant `TestTheSelectedAnimationIsAlwaysShown` (test_bitmappy_film_strip_coordinator.py)
   covers undo and redo of an insert and of a delete, with and without a scroll between. Six of its
   cases failed before the fix, and fail with the fix planted out.
