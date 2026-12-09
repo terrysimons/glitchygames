@@ -14,6 +14,8 @@ from __future__ import annotations
 import stat
 from typing import TYPE_CHECKING
 
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -76,12 +78,12 @@ def install(
         if environment_record is None
         else (
             'import os\n'
-            f'with open({str(environment_record)!r}, "w", encoding="utf-8") as record:\n'
-            '    record.writelines(f"{name}={value}\\n" for name, value in os.environ.items())\n'
+            f'publish_file({str(environment_record)!r},'
+            ' "".join(f"{name}={value}\\n" for name, value in os.environ.items()))\n'
         )
     )
     python_twin(control_script=script).write_text(
-        'import sys\n'
+        PUBLISH_FILE_SOURCE + 'import sys\n'
         f'with open({str(calls)!r}, "a", encoding="utf-8") as calls:\n'
         '    calls.write(sys.argv[1] + "\\n")\n'
         f'{python_record}'

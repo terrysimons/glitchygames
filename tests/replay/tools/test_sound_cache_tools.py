@@ -31,6 +31,7 @@ from glitchygames.replay.tools.sound_cache_tools import (
     sound_cache_verify_on_the_game,
 )
 from glitchygames.scenes import Scene
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -230,8 +231,8 @@ def _game_script(directory: Path, *, name: str, exit_code: int) -> Path:
     """
     script = directory / f'{name}.py'
     script.write_text(
-        'import json, pathlib, sys\n'
-        f'pathlib.Path(sys.argv[0]).with_suffix(".json").write_text(json.dumps(sys.argv[1:]))\n'
+        PUBLISH_FILE_SOURCE + 'import json, pathlib, sys\n'
+        'publish_file(pathlib.Path(sys.argv[0]).with_suffix(".json"), json.dumps(sys.argv[1:]))\n'
         f'sys.exit({exit_code})\n',
         encoding='utf-8',
     )

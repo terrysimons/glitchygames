@@ -45,6 +45,7 @@ from glitchygames.testing.frame_fingerprints import (
     read_recorded_frames,
     save_frame_image,
 )
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.display_canvas import TEST_DISPLAY_SIZE, show_canvas, show_canvas_on_new_display
 
 if TYPE_CHECKING:
@@ -95,7 +96,7 @@ INNER_TESTS = textwrap.dedent(
 )
 # An inner test that writes two unseeded master seed draws to the file the variable names
 SEEDS_OUTPUT_VARIABLE = 'FRAME_FINGERPRINTS_TEST_SEEDS_OUTPUT'
-INNER_SEEDS_TEST = textwrap.dedent(
+INNER_SEEDS_TEST = PUBLISH_FILE_SOURCE + textwrap.dedent(
     f"""
     import json
     import os
@@ -105,8 +106,7 @@ INNER_SEEDS_TEST = textwrap.dedent(
 
     def test_draws_two_seeds():
         seeds = [seed_engine_random(), seed_engine_random()]
-        with open(os.environ[{SEEDS_OUTPUT_VARIABLE!r}], 'w') as seeds_file:
-            json.dump(seeds, seeds_file)
+        publish_file(os.environ[{SEEDS_OUTPUT_VARIABLE!r}], json.dumps(seeds))
     """
 )
 PRESENTS_TWICE = 'test_inner.py::test_presents_twice_then_draws_blue'

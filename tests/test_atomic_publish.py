@@ -229,19 +229,10 @@ def test_waits():
     publish_file('child.pid', str(os.getpid()))
 '''
 """
-# Child sources that write a file in place and were reviewed (2026-12-09): not read by a second
-# process while the child can still be stopped. Keyed by file; each names why. A file listed here
+# Sources that write a file in place and were reviewed (2026-12-09): data or in-process test code,
+# not a child another process reads. Keyed by file; each names why. A file listed here
 # must still hold such a write (a stale entry fails), and a new file never joins by default.
 REVIEWED_IN_PLACE_WRITES = {
-    'tests/ai_service_stand_in.py': 'a twin script records its environment; read after it ends',
-    'tests/logged_records.py': 'a child writes its counts at exit; read after the child ended',
-    'tests/replay/test_frames_equal_a_full_repaint.py': 'a result file read after the child ended',
-    'tests/replay/tools/test_sound_cache_tools.py': 'a stand-in tool echoes its arguments, once',
-    'tests/test_frame_fingerprints.py': 'a seeds file read after the child ended',
-    'tests/test_logger_levels_at_import.py': 'a result file read after the child ended',
-    'tests/test_patch_pre_push_hook.py': 'a hook stand-in marks a burst; read after it ended',
-    'tests/world/test_gameplay_replay.py': 'a digest file read after the child ended',
-    # Sources that are data or in-process test code, not a child another process reads
     'tests/sprites/test_sprite_save_source_guard.py': "a guard test's sample source",
     'tests/test_disk_sound_cache_fixture.py': "a pytester test's own in-process test source",
     'tests/test_import_failure_threads.py': 'pytester test sources, run in-process',

@@ -140,6 +140,7 @@ from glitchygames.tracing import (
     read_trace_result,
     write_trace,
 )
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.display_canvas import display_looks_entirely_black, real_display_surface
 from tests.harness import TEST_WINDOWS_HIDDEN, imported_engine_is_the_checkouts
 from tests.leaked_state_guard import environment_holds
@@ -229,16 +230,23 @@ if __name__ == '__main__':
 
 # A stand-in replay child for _run_replay_subprocess: writes its PYTHONHASHSEED as its one
 # digest to the --replay-digest path (the last argument), then a clean summary line
-DIGEST_WRITING_CHILD_SOURCE = """\
+DIGEST_WRITING_CHILD_SOURCE = (
+    PUBLISH_FILE_SOURCE
+    + """\
 import json
 import logging
 import os
 import sys
 
-with open(sys.argv[-1], 'w', encoding='utf-8') as digest_file:
-    digest_file.write(json.dumps({'frame': 0, 'digest': os.environ['PYTHONHASHSEED']}) + '\\n')
-    digest_file.write(json.dumps({'divergence': None}) + '\\n')
+publish_file(
+    sys.argv[-1],
+    json.dumps({'frame': 0, 'digest': os.environ['PYTHONHASHSEED']})
+    + '\\n'
+    + json.dumps({'divergence': None})
+    + '\\n',
+)
 """
+)
 
 
 def digest_writing_child_source(*, divergence: str | None, exit_status: int) -> str:
@@ -249,10 +257,14 @@ def digest_writing_child_source(*, divergence: str | None, exit_status: int) -> 
 
     """
     return (
-        'import json, sys\n'
-        "with open(sys.argv[-1], 'w', encoding='utf-8') as digest_file:\n"
-        "    digest_file.write(json.dumps({'frame': 0, 'digest': 'a'}) + '\\n')\n"
-        f"    digest_file.write(json.dumps({{'divergence': {divergence!r}}}) + '\\n')\n"
+        PUBLISH_FILE_SOURCE + 'import json, sys\n'
+        'publish_file(\n'
+        '    sys.argv[-1],\n'
+        "    json.dumps({'frame': 0, 'digest': 'a'})\n"
+        "    + '\\n'\n"
+        f"    + json.dumps({{'divergence': {divergence!r}}})\n"
+        "    + '\\n',\n"
+        ')\n'
         f'raise SystemExit({exit_status})\n'
     )
 
