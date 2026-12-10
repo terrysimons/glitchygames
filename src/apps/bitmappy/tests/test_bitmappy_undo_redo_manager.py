@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the core UndoRedoManager functionality."""
 
+import logging
+
 import pytest
 
 from bitmappy.history.undo_redo import OperationType, UndoRedoManager
+
+UNDO_REDO_LOGGER = 'bitmappy.history.undo_redo'
 
 # A command that raises also logs the error it raised, as well as the failure
 RAISES_OR_RETURNS_FALSE = [
@@ -273,6 +277,45 @@ class TestAFramesStacksFollowTheFrame:
 
         assert not manager.can_undo_frame('idle', 5)
         assert not manager.can_undo_frame('missing', 0)
+
+
+class TestTheLogNamesAFramesStepWhereTheFrameIsNow:
+    """Ctrl+Z and Ctrl+Y log a frame's step as animation[index], or by its key once it is gone."""
+
+    @pytest.mark.parametrize('direction', ['undo', 'redo'])
+    def test_a_step_on_a_frame_still_in_the_sprite_is_named_where_the_frame_is_now(
+        self, caplog, direction
+    ):
+        """A frame moved by an insert before it is named at its new index."""
+        animations = {'walk': [_Frame()], 'idle': [_Frame(), _Frame()]}
+        manager = _following(animations)
+        manager.push_frame_command('idle', 1, _Step())
+        if direction == 'redo':
+            assert manager.undo_latest_step()
+        animations['idle'].insert(0, _Frame())
+
+        with caplog.at_level(logging.DEBUG, logger=UNDO_REDO_LOGGER):
+            assert manager.undo_latest_step() if direction == 'undo' else manager.redo_latest_step()
+
+        done = 'Undid' if direction == 'undo' else 'Redid'
+        assert f'{done} frame command for idle[2]: a step' in caplog.messages
+
+    @pytest.mark.parametrize('direction', ['undo', 'redo'])
+    def test_a_step_on_a_frame_no_longer_in_the_sprite_is_named_by_its_key(self, caplog, direction):
+        """A frame taken out of the sprite (by no step) is named by the frame itself."""
+        animations = {'walk': [_Frame()], 'idle': [_Frame(), _Frame()]}
+        manager = _following(animations)
+        stepped = animations['idle'][1]
+        manager.push_frame_command('idle', 1, _Step())
+        if direction == 'redo':
+            assert manager.undo_latest_step()
+        animations['idle'].remove(stepped)
+
+        with caplog.at_level(logging.DEBUG, logger=UNDO_REDO_LOGGER):
+            assert manager.undo_latest_step() if direction == 'undo' else manager.redo_latest_step()
+
+        done = 'Undid' if direction == 'undo' else 'Redid'
+        assert f'{done} frame command for {stepped}: a step' in caplog.messages
 
 
 class _Recorded:
