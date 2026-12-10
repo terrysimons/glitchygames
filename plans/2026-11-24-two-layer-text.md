@@ -3,7 +3,7 @@
 - **Date:** 2026-11-24
 - **Status:** Design; the owner's decisions are in section 7. Nothing built.
 - **Branch:** `feature/mascot-demo` (the owner: everything in this round stays on this branch).
-- **Related:** the screen fit (`glitchygames.screen_fit`, committed in f01f19f49), the Mascot demo's
+- **Related:** the screen fit (`glitchygames.screen_fit`, committed in #346: "a window that fits the screen"), the Mascot demo's
   text sizing (`src/demos/mascot-demo/src/mascot_demo/game.py`), memory
   "text is drawn at its real size". Scheduled after the owls' forest Task 5
   (`plans/2026-11-24-engine-lighting-3-owl-forest-implementation.md`).

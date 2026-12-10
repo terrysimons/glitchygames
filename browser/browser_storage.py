@@ -17,6 +17,7 @@ import asyncio
 import errno
 import os
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 import js
 import pyodide_js
@@ -44,6 +45,13 @@ MOUNT_ERRORS: tuple[type[Exception], ...] = (JsException, SystemError, Attribute
 # those reports can only say a JavaScript value was thrown.
 
 
+@runtime_checkable
+class NumberedError(Protocol):
+    """An error that carries an errno (FS.ErrnoError, as a syncfs callback receives it)."""
+
+    errno: object
+
+
 def error_text(error: object) -> str:
     """Describe an error from Emscripten's file system for the log.
 
@@ -54,12 +62,9 @@ def error_text(error: object) -> str:
     Returns:
         The text.
     """
-    try:
-        number = error.errno
-    except AttributeError:
+    if not isinstance(error, NumberedError) or not isinstance(error.errno, int):
         return str(error)
-    if not isinstance(number, int):
-        return str(error)
+    number = error.errno
     return f'ErrnoError {errno.errorcode.get(number, "unknown")} ({number}): {os.strerror(number)}'
 
 
@@ -92,7 +97,7 @@ async def _sync(*, populate: bool) -> str | None:
     return await future
 
 
-async def mount_persistent_directory(path: str) -> dict:
+async def mount_persistent_directory(path: str) -> dict[str, object]:
     """Mount IDBFS at `path` and load what earlier page loads stored there.
 
     Returns:
@@ -100,7 +105,7 @@ async def mount_persistent_directory(path: str) -> dict:
     """
     # In memory (Pyodide's MEMFS): nothing here blocks
     Path(path).mkdir(parents=True, exist_ok=True)  # ruff: ignore[blocking-path-method-in-async-function]
-    report: dict = {'path': path}
+    report: dict[str, object] = {'path': path}
     try:
         file_system.mount(file_system.filesystems.IDBFS, js.Object.new(), path)
         report['mounted'] = True
@@ -209,7 +214,7 @@ def cache_folders_to_mount(*, roots: list[Path | None]) -> list[Path]:
     return folders
 
 
-async def mount_engine_caches() -> list[dict]:
+async def mount_engine_caches() -> list[dict[str, object]]:
     """Mount the sound cache's and the font cache's roots on IDBFS, then observe their writes.
 
     Each folder is loaded (what earlier visits stored, so a font is downloaded once, not per

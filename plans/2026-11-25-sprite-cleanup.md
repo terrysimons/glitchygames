@@ -1,7 +1,7 @@
 # Sprite clean-up before format version 2
 
 - **Date:** 2026-11-25
-- **Status:** Tasks 1, 2, 4 and 5 built (0462369ae, then batches 1-7, 05288f840..94cd658a9; the
+- **Status:** Tasks 1, 2, 4 and 5 built (#346: "Sprite checks: find every sprite file by content", then clean-up batches 1-7; the
   known failures left are listed in `tests/test_workspace_sprite_files.py`). Task 5b is the
   version 2 bump, planned below (the owner, 2026-11-25); the owner steps through the rest one task
   at a time.
@@ -135,7 +135,7 @@ this task means exactly:
   names `profile` and `color_space`;
 - a sprite with no hitbox in its file collides as its visible pixels.
 
-**Step 1: measure first (no engine change). Done** (31deb1b38; the owner's yes, 2026-11-26).
+**Step 1: measure first (no engine change). Done** (#346, "record every frame's hitbox and drawn pixels"; the owner's yes, 2026-11-26).
 - **Built:** `glitchygames.testing.sprite_baseline` (per frame: the hitbox the sprite collides
   with, whether the file declares it, the surface kind, digests of the drawn frame over black and
   white; frozen pydantic models written as TOML through tomlkit; `differences()` lists every
@@ -143,7 +143,9 @@ this task means exactly:
   file, reporting the keyed and per-pixel-alpha frame counts.
 - **The baseline** stays out of git (the owner: "Yes", 2026-11-26), at
   `.ledger/triage-tools/sprite-hitbox-baseline/baseline-e2fda3f47.toml` (1.6 MB; 183 files, 8,379
-  frames), regenerable by running `--baseline` at commit e2fda3f47.
+  frames; the file name keeps the commit it was taken at), regenerable by running `--baseline` at
+  #346's "Plans: the light-data plan's AI path follows the repair-and-report load"
+  (`refs/pull/346/head` keeps it).
 - **The trial** (`trial-alpha-only.patch` beside it: the key at alpha 0 in the color map, and
   `is_color_transparent` by alpha only), measured and reverted:
   - every golden replay and bundled demo passes (19 recordings); none is re-recorded;
@@ -161,8 +163,8 @@ this task means exactly:
     under the alpha rule it draws visible (QuickLook's `ragged-animated` frame 1, the only drawn
     change); step 2 fills it with `TRANSPARENCY_KEY_COLOR`.
 
-**Step 2: the engine reads by alpha (`CURRENT_SPRITE_FORMAT_VERSION` stays 1). Done** (6189fdbcd,
-with option A; c53971b4d fixed Bitmappy's library counts after the `slime_jump.toml` deletion).
+**Step 2: the engine reads by alpha (`CURRENT_SPRITE_FORMAT_VERSION` stays 1). Done** (#346, "Sprites: only alpha 0 hides",
+with option A; "the sprite library holds 70 files" fixed Bitmappy's library counts after the `slime_jump.toml` deletion).
 Measured: 7,492 default-hitbox changes in 45 files (the approved 43, plus QuickLook's
 `rows-edge-cases` in both copies, whose missing glyph now fits what was drawn), no drawn-pixel,
 surface-kind, declared-hitbox or load changes; all 19 recordings pass; option A builds frames 2.6x

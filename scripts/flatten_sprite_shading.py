@@ -1,8 +1,8 @@
 """Flatten a shaded sprite: each material keeps a base tone and at most one shadow tone.
 
-The owner, 2026-11-27: Bitmappy's redrawn library (a7dc1b4f2) looks 3D, shaded as if lit from the
-upper left with highlights, shadows and smooth ramps. This writes a flat version of each sprite,
-``<stem>.8-bit+-flattened.sprite.gg.toml``, to ``OUTPUT_DIRECTORY``
+The owner, 2026-11-27: Bitmappy's redrawn library (#346, "every sprite 8-bit+") looks 3D, shaded
+as if lit from the upper left with highlights, shadows and smooth ramps. This writes a flat
+version of each sprite, ``<stem>.8-bit+-flattened.sprite.gg.toml``, to ``OUTPUT_DIRECTORY``
 (``sprite-comparison/flattened``, kept out of git by the owner's ``.git/info/exclude``), never
 beside the sprite: a copy in Bitmappy's library folder would ship in its package. The sprite
 itself is left as it is.

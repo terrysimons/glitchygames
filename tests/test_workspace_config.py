@@ -222,7 +222,11 @@ def test_ty_excludes_only_member_tests_not_yet_checked():
     one that reaches it comes off the list, so a name here must still be a member's tests.
     """
     member_tests = {repository_path(member.tests_directory) for member in MEMBERS}
+    # browser/boot.py is one top-level await (PyScript's), invalid syntax to a type checker; what
+    # it runs, browser/browser_boot.py, is checked (the owner put browser/ under both, 2026-12-08)
+    never_checkable = {'browser/boot.py'}
     excluded = set(root_pyproject()['tool']['ty']['src']['exclude']) - {'.venv', '.nox'}
+    excluded -= never_checkable
     assert excluded <= member_tests, sorted(excluded - member_tests)
 
 

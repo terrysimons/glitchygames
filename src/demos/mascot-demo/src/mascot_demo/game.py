@@ -88,7 +88,6 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Self, cast, override
 
-import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.color import WHITE, YELLOW
@@ -177,6 +176,8 @@ from mascot_demo.lighting_modes import (
 )
 
 if TYPE_CHECKING:
+    import pygame
+
     from glitchygames.events.base import KeyEvent
     from glitchygames.sprites import AnimatedSprite
 
@@ -420,19 +421,17 @@ class Game(Scene):
     def __init__(
         self: Self,
         options: dict[str, object],
-        groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
+        groups: pygame.sprite.LayeredDirty[Any] | None = None,
     ) -> None:
         """Load the first owl, show it and put up the legend.
 
         Args:
             options (dict[str, object]): The options passed to the game.
-            groups (pygame.sprite.LayeredDirty | None): The sprite groups to add the sprite to.
+            groups (pygame.sprite.LayeredDirty[Any] | None): The sprite groups to add the sprite
+                to (None: the scene makes its own).
 
         """
-        if groups is None:
-            groups = pygame.sprite.LayeredDirty()  # type: ignore[type-arg]
-
-        super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
+        super().__init__(options=options, groups=groups)
         self.background_color = BACKGROUND_COLOR
         self.owl_scale = max(1, self.screen_height // WINDOW_HEIGHT_PER_SCALE_STEP)
         # Scaled by --font-size (in proportion to 14), then held to the minimum, so no

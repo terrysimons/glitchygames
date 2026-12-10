@@ -85,6 +85,11 @@ MINIMUM_REQUIREMENT: Final[tuple[ArtifactKind, ...]] = ('license-text',)
 
 ARTIFACTS_FOLDER: Final[str] = 'artifacts'
 COPYRIGHT_LINE: Final[re.Pattern[str]] = re.compile(r'^Copyright .*\b(19|20)\d\d', re.MULTILINE)
+# What a copyright line says when it names an OFL Reserved Font Name: a license header saying it
+# is a face's credit, as the catalog tool derives it (the owner, 2026-12-08)
+RESERVED_FONT_NAME_SENTENCE: Final[re.Pattern[str]] = re.compile(
+    r'Reserved\s+Font\s+Names?', re.IGNORECASE
+)
 _URL_PREFIX: Final[str] = 'https://'
 
 

@@ -8,8 +8,10 @@ Design: plans/2026-10-23-game-host-and-browser-runner.md.
 It writes, into the output directory:
 
   index.html          browser/index.html for the game (the canvas, a click-to-play overlay)
-  boot.py             browser/boot.py, which starts the game with GameEngine.start_async
-  browser_*.py        the page's services for the engine (browser/): IndexedDB-backed saves,
+  boot.py             browser/boot.py, which awaits browser_boot.py's main: that starts the
+                      game with GameEngine.start_async
+  browser_*.py        the page's services for the engine (browser/): the bootstrap
+                      (browser_boot.py), IndexedDB-backed saves,
                       the clipboard, the player's own files (a file picker, downloads), and
                       the font download client's installer
   touch_controls.js   on-screen buttons on touch devices (the layout in boot_config.json)
@@ -111,6 +113,8 @@ ALL_GAMES = 'all'
 
 # browser/boot.py's own modules, served next to it (pyscript.toml's [files])
 BROWSER_MODULES = (
+    # What boot.py runs: the whole bootstrap (boot.py itself only awaits its main)
+    'browser_boot.py',
     'browser_storage.py',
     'browser_clipboard.py',
     'browser_user_files.py',

@@ -3056,12 +3056,11 @@ first; the per-run script fallback, decision 2b, belongs to sub-plan 5), right-t
 mirror (the entry below) and the loading screen's vignettes.
 
 **Owner calls open after sub-plan 3** (details in docs/glitchygames/fonts/index.md, "Open
-questions"): Lexend's credit line (the name-table copyright lacks the Reserved Font Name
-sentence); the named exception that gives five faces (Noto Sans, Noto Sans Mono, JetBrains Mono)
-a `url` source though their releases exist (the release zips are 20 to 140 times the faces);
-second, browser-readable sources for Bungee and Monogram; where the download prompt shows each
-license's address; opening input devices before the font step (below); a timeout for the browser
-flush (below); when WOFF2 is cataloged (below); `browser/` outside lint and type checks (below).
+questions"): a second, browser-readable source for Monogram (none found byte for byte the pin;
+Bungee was re-pinned to 2.000 from google/fonts by the owner, 2026-12-09, which gave it one); opening input
+devices before the font step (below). Decided 2026-12-08 by the owner: the five faces' `url`
+exception is accepted; the browser flush gets no time limit (below); WOFF2 is a follow-up after
+sub-plan 3's branch is pushed (below).
 
 **To do (found in sub-plan 3):** a way for a player to reset the remembered "don't
 ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
@@ -3073,30 +3072,39 @@ host-lookup threads go without waiting (session rule 8), but a thread still bloc
 system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
 doubles, so they never start such a thread and cannot show it.
 
-**To do (found in sub-plan 3; the owner's call pending): a gamepad
-answers the font screens.** No gamepad press reaches the loader's screens today (the browser's
-prompt and error screen, the desktop's report): the joystick and controller managers, the only
-code that opens devices, are made in `GameEngine._build_game` (`_initialize_event_managers`),
-after the font step, and SDL queues a device's button presses only once it is open
-(docs/glitchygames/fonts/index.md, "No gamepad"). The fix: open the devices
-before `host.prepare_fonts[_async]`, then read them with the engine's existing mapping,
-`GamepadChoiceButtons` (`scenes/builtin_scenes/gamepad_choice.py`): A or Start for Download or
-Play with substitute fonts, B or Back for Play without; Next and Previous need buttons the
-engine has no mapping for yet (the shoulders or the D-pad). It changes when every live run opens
-its devices, so what a recording's device records hold and in what order: decide that first.
-Two siblings list gamepad presses that cannot arrive for the same reason, and would start
-working with it: `fonts/loading_screen.py` `DISMISSING_EVENT_TYPES` (the desktop report) and
-`crt_power_on.py` `SKIP_EVENT_TYPES` (the power-on also runs before `_build_game`).
+**Done** 2026-12-08 (`feature/mascot-demo`, the owner: "do it now"): **a gamepad answers the
+font screens.** A live run opens its joysticks and game controllers before the CRT power-on and
+the font step (`GameEngine.open_input_devices_before_the_game`), through the devices door as
+before, and the game is built with those same managers and devices; device events the screens
+pump meanwhile go to the managers (`follow_device_events`). A or Start says yes, B or Back no
+(the pause and game-over screens' `gamepad_choice` buttons), Y "don't ask again", the shoulders
+and the d-pad's left and right turn the pages (fonts/loading_screen.py rule 7); the desktop's
+report and the power-on take any button. A recording's device records are unchanged: they go
+into its header as recording starts, after the game is built; a recorded run in which a device
+came or went before the build opens its devices again at the build
+(`_reopen_devices_for_a_recording`, review F2), so its replay opens the devices the recorded
+game had.
 
-**To do (found in sub-plan 3; the owner's call pending): a browser flush
-that never ends.** `browser/browser_storage.py` `_sync` waits for `FS.syncfs`'s callback, and
+**To do (found 2026-12-08; the owner's call): an unmapped joystick answers the font screens.**
+A joystick SDL has no mapping for (its joystick layer only), or any pad under `--input-mode
+joystick` (controller events are blocked at SDL), cannot answer the font screens: they read the
+controller layer's button ids (fonts/loading_screen.py rule 7), and joystick button numbers
+mean nothing in common. In `auto` mode a mapped pad sends both layers, so reading the joystick
+layer too would count a press twice; the screens would need the engine's per-device layer choice
+(`InputDevices.dispatches`) or the `ActionMap` the pause and game-over screens use
+(`gamepad_choice`, which binds both layers and relies on the engine's dispatch). Any button
+already dismisses the desktop's report and skips the power-on.
+
+**Decided, no time limit (the owner, 2026-12-08): a browser flush that never ends.** Neither the
+font cache's nor the sound cache's IndexedDB load or flush gets a timeout; what follows is the
+reason the question came up, kept as the record. `browser/browser_storage.py` `_sync` waits for `FS.syncfs`'s callback, and
 IDBFS can fail to call it: Pyodide 314.0.3's Emscripten (`src/lib/libidbfs.js`) calls
 `db.transaction` in `reconcile` outside any try block, so after an asynchronous `getDB` a throw
 there goes to the browser's event loop and the callback never runs. The boot's mounts (before
 the game starts) or that flush would then wait forever. Pyodide gives nothing to catch; the guard
 is a timeout, which needs decisions: how long, and what a timed-out load or flush means (the
 game starting without stored saves and fonts, a later flush retrying). Read from the source, not
-provoked in a page.
+provoked in a page. The owner decided against a time limit for fonts and sounds.
 
 **To do (found in sub-plan 3): prune the font cache of superseded pins.**
 A re-pin leaves the old file in every cache: `.cache/font-cache` held each core face twice after
@@ -3114,17 +3122,22 @@ breaks; it is only growth. Not built, because the safe rule needs decisions:
 - The platform cache is shared by every game on a machine, so a prune must be an explicit flag
   (`font-cache-fill --prune`, say), passed by `nox -s font-cache` and never the default.
 
-**Not done, the owner's call pending: WOFF2 in the catalog.** The owner said yes (2026-12-08) to
-cataloging WOFF2 with sub-plan 3's browser work. It was not done: that task's brief planned TTF
-for the browser and was followed, so no WOFF2 file is cataloged (master decision 6). The owner's
-yes stands; when it lands awaits the owner's call. It needs the catalog tool to write two files
+**To do after sub-plan 3's branch is pushed (the owner, 2026-12-08): WOFF2 in the catalog.** The
+owner said yes (2026-12-08) to cataloging WOFF2 with sub-plan 3's browser work. It was not done:
+that task's brief planned TTF for the browser and was followed, so no WOFF2 file is cataloged
+(master decision 6). The owner's yes stands, and it is a follow-up once this branch is pushed. It needs the catalog tool to write two files
 per entry (today it writes one), and it changes what the desktop draws (the resolver prefers
 WOFF2 where an entry has one).
 
-**Owner call (a gate gap): `browser/` is outside ruff and both type checkers.** The page's own
-modules (`browser/browser_font_client.py`, `browser/browser_storage.py`) are excluded from the
-lint and type-check configuration; sub-plan 3's final review ran ruff on copies (clean), and no
-type checker covers them.
+**Done (the owner, 2026-12-08): `browser/` is under ruff and both type checkers.** The page's
+modules are in ruff's include, basedpyright's include and ty's src (noxfile `_CODE_DIRS` formats
+them); Pyodide's `js`, `pyodide_js`, `pyodide.ffi` and `micropip` are stubbed in `typings/`, and
+JavaScript values are typed `pyodide.ffi.JsProxy`. `browser/boot.py` is now only PyScript's
+top-level `await` of `browser_boot.main` (the bootstrap moved to `browser/browser_boot.py`), and
+is excluded from both type checkers, which read a top-level `await` as invalid syntax. Still
+open: basedpyright warns once per Pyodide import that the stub has no source
+(`reportMissingModuleSource`, 18 warnings), the owner's call (a scoped setting for `browser/`,
+or stand-in source modules).
 
 **Minor items deferred in sub-plan 3's task reviews** (kept here when the worktree's review
 ledger went; each was judged not to block a push), by area:
@@ -3308,8 +3321,8 @@ from the font's own repository at a commit, its GitHub release or Fontsource (it
 pinned by SHA-256.
 **To do:** replicate those files on a host we control and make it the first source, with
 the upstream hosts (raw.githubusercontent.com, GitHub releases, GitLab, Fontsource) as fallbacks.
-A mirror would also give Bungee and Monogram a browser-readable source (github.com and gitlab.com
-refuse cross-site reads). Fontsource itself recommends self-hosting, and a mirror keeps
+A mirror would also give Monogram a browser-readable source (gitlab.com refuses cross-site
+reads; github.com's release downloads do too, which a face on a release would meet). Fontsource itself recommends self-hosting, and a mirror keeps
 shipped games working if an upstream host moves or drops a file. Open: where it is hosted (the
 docs site's host, a GitHub release of our own, or a bucket), how the manifest names it, and how a
 mirror is refreshed and checked against the pinned hashes.

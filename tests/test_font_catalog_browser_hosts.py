@@ -85,3 +85,26 @@ def test_every_catalog_host_was_measured_for_a_browser_page(catalog_path: Path):
 def test_a_host_is_measured_one_way_only():
     """No host is listed both readable and unreadable."""
     assert not BROWSER_READABLE_HOSTS & set(BROWSER_UNREADABLE_HOSTS)
+
+
+def faces_the_browser_cannot_download(*, catalog_path: Path) -> set[str]:
+    """Name a catalog's faces each of whose download URLs is on an unreadable host.
+
+    Returns:
+        set[str]: The ids of faces a browser page cannot download.
+    """
+    readable: dict[str, bool] = {}
+    for font_id, url in remote_urls(catalog_path=catalog_path):
+        readable[font_id] = readable.get(font_id, False) or url_host(url=url) not in (
+            BROWSER_UNREADABLE_HOSTS
+        )
+    return {font_id for font_id, can_read in readable.items() if not can_read}
+
+
+def test_only_monogram_of_the_core_faces_cannot_be_downloaded_in_the_browser():
+    """Bungee's google/fonts source (the owner, 2026-12-09) reads in a page; GitLab's does not."""
+    engine_catalog_path = PROJECT_ROOT / 'src' / 'glitchygames' / 'fonts' / 'catalog.toml'
+
+    assert faces_the_browser_cannot_download(catalog_path=engine_catalog_path) == {
+        'monogram-regular'
+    }
