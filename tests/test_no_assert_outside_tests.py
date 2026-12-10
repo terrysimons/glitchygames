@@ -4,8 +4,8 @@
 optimized run (the owner's rule: never ``assert`` outside tests; a None-check is
 ``glitchygames.checks.required``, anything else an explicit raise). ruff's S101 enforces it
 wherever ruff lints, and security-scan's bandit B101 run in the shipped packages. This covers
-the rest: ruff's ``include`` leaves some tracked files out (``browser/``, ``ansible/``,
-``src/quicklook/``, the root ``conftest.py``), and bandit scans only the packages.
+the rest: ruff's ``include`` leaves some tracked files out (``ansible/``, ``src/quicklook/``,
+the root ``conftest.py``), and bandit scans only the packages.
 
 Where an assert is allowed is read from ruff's own per-file ignores (a glob whose ignores hold
 S101), in every tracked pyproject.toml that has them (the repository's, and a nested project's
@@ -171,19 +171,19 @@ def test_a_nested_projects_globs_are_read_relative_to_its_folder(tmp_path: Path)
 
 
 def test_the_scan_reads_the_files_ruff_does_not_lint():
-    """The tracked files include ones outside ruff's include, as browser/'s are."""
+    """The tracked files include ones outside ruff's include, as ansible/'s are."""
     files = tracked_files(project_root=PROJECT_ROOT, pattern='*.py')
 
-    assert 'browser/boot.py' in files
+    assert 'ansible/callback_plugins/natural_order.py' in files
     assert 'src/glitchygames/checks.py' in files
 
 
 def test_an_assert_in_a_file_ruff_does_not_lint_is_found(tmp_path: Path):
-    """A planted assert in browser/ is reported with its line; a test's own assert is not."""
+    """A planted assert in ansible/ is reported with its line; a test's own assert is not."""
     files = write_stand_in_project(
         project_root=tmp_path,
         files={
-            'browser/boot.py': ASSERTING_SOURCE,
+            'ansible/plugin.py': ASSERTING_SOURCE,
             'tests/test_boot.py': ASSERTING_SOURCE,
         },
     )
@@ -192,7 +192,7 @@ def test_an_assert_in_a_file_ruff_does_not_lint_is_found(tmp_path: Path):
         project_root=tmp_path, files=files, test_globs=STAND_IN_TEST_GLOBS
     )
 
-    assert found == {'browser/boot.py': [2]}
+    assert found == {'ansible/plugin.py': [2]}
 
 
 def test_an_assert_in_a_member_module_is_found(tmp_path: Path):

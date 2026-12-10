@@ -3875,15 +3875,28 @@ class TestTransitionData:
             sprite.rename_animation(old_name='idle', new_name='strike')
         assert list(sprite._animations) == ['idle', 'strike']
 
-    def test_removing_an_animation_drops_its_transitions_with_a_warning(self, tmp_path, caplog):
-        """Transitions from or to a removed animation are dropped and logged."""
+    def test_removing_an_animation_drops_its_transitions_and_logs_each_at_info(
+        self, tmp_path, caplog
+    ):
+        """Transitions from or to a removed animation are dropped and logged at INFO.
+
+        INFO, not WARNING: undo restores them (#346). The capture names its level and
+        logger, so the test holds at any --log-cli-level (test-random runs at WARNING).
+        """
         sprite = self._load(tmp_path)
 
-        with caplog.at_level(logging.WARNING):
+        with caplog.at_level(logging.INFO, logger='game.sprites.animated'):
             sprite.remove_animation('strike')
 
         assert sprite.transition_data == []
-        assert 'strike' in caplog.text
+        dropped_records = [
+            record
+            for record in caplog.records
+            if record.name == 'game.sprites.animated' and 'Dropping transition' in record.message
+        ]
+        assert dropped_records
+        assert all(record.levelno == logging.INFO for record in dropped_records)
+        assert all("'strike'" in record.message for record in dropped_records)
 
     def test_when_strings_with_quotes_and_backslashes_round_trip(self, tmp_path):
         """Transition when strings are escaped for TOML: quotes and backslashes survive a save."""

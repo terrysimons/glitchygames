@@ -87,10 +87,10 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    is the full, uncut upstream file, pinned by hash: a GitHub release where the family has one,
    otherwise a commit-pinned `url` source (a full commit SHA in its path, never a branch or a
    tag); never a Fontsource subset, so no core face loses a script and a Reserved Font Name face
-   stays unmodified (the owner, 2026-12-08). Named exception, proposed 2026-12-08 and waiting
-   for the owner: a family whose release is one zip far larger than its faces takes the same
-   file, byte for byte the release's member, from a commit-pinned `url` (Task 16 names the three
-   families and their sizes).
+   stays unmodified (the owner, 2026-12-08). Named exception, accepted by the owner (2026-12-08):
+   a family whose release is one zip far larger than its faces takes the same file, byte for
+   byte the release's member, from a commit-pinned `url` (Task 16 names the three families and
+   their sizes).
 13. **A thread is allowed on the desktop, never in the browser** ("We can't use threads *in* the
    browser, but if it's for something not in the browser, it's ok"): on the desktop the host-name
    lookup runs on asyncio's executor thread (the system lookup blocks); it touches no game state
@@ -131,7 +131,9 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    designer, and its copyright line as the license requires it (read from the family's pinned
    `copyright` artifact, never a second copy in the catalog; the owner, 2026-12-07), for example
    "Lexend, by Bonnie Shaver-Troup and Thomas Jockin, (c) 2018 The Lexend Project Authors"; its
-   license by name ("Free license: SIL Open Font License 1.1"); its size
+   license by name ("Free license: SIL Open Font License 1.1"), and for a fetch-only face where
+   its terms are (its license page, as the desktop's consent prompt says it; the owner,
+   2026-12-08); its size
    and the host it comes from, kept so it downloads once; and, under the list, that without them
    the game's text uses a substitute font, with the total size when several are listed. Each
    catalog entry gains `designer` and `description` (Task 14: the catalog tool fills them, the
@@ -724,7 +726,8 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   the zip's `asset_sha256` and `asset_bytes` measured from the download; **`add` derives the
   required artifacts**: it looks up the license in `LICENSE_REQUIREMENTS`, downloads the license
   text and every required artifact it can find in the font's repository (LICENSE/OFL.txt, NOTICE,
-  AUTHORS, FONTLOG, the copyright line from the font's name table), pins and commits them under
+  AUTHORS, FONTLOG, the copyright line: the license header when it names a Reserved Font Name,
+  else the font's name table; the owner, 2026-12-08), pins and commits them under
   `fonts/licenses/<family-slug>/`, and **refuses to write an entry** that lacks a required
   artifact, naming it, unless `--artifact` supplies it; **`designer` and `description`**
   (decision 16): `designer` taken from the font's designer record, nameID 9, else its README, never the copyright holder (the owner, 2026-12-07; `--designer` overrides), `description`
@@ -771,13 +774,13 @@ one, otherwise a commit-pinned `url` source (the kind is pulled forward from sub
 task); no Fontsource subsets; license texts are each family's own, with its copyright lines. TTF
 only here. The owner also said yes (2026-12-08) to WOFF2 with the browser work in Task 17, but
 Task 17's brief said the browser plans TTF, and the implementer was told to follow the brief, so
-WOFF2 was not done: no WOFF2 file is cataloged. The owner's yes stands; when WOFF2 lands awaits
-the owner's call (it needs the catalog tool to write two files per entry, and it changes what
-the desktop draws). Recorded in plans/future-work.md.
+WOFF2 was not done: no WOFF2 file is cataloged. The owner's yes stands, and WOFF2 is a
+follow-up after this branch is pushed (the owner, 2026-12-08): it needs the catalog tool to write
+two files per entry, and it changes what the desktop draws. Recorded in plans/future-work.md.
 
 Sources as built, and two records the owner's rule did not settle:
 
-- **Named exception (proposed 2026-12-08, waiting for the owner): a release far larger than the
+- **Named exception (accepted by the owner, 2026-12-08): a release far larger than the
   face.** Three families have a GitHub release, but each release's only asset is one zip, which
   a `github-zip` source downloads in full for each face on every fill and every player's first
   launch. Measured (GitHub's releases API, 2026-12-08):
@@ -792,15 +795,18 @@ Sources as built, and two records the owner's rule did not settle:
   release zip's member (checked by hashing the members): JetBrains Mono's at the `v2.304` tag's
   commit (`cd5227bd…`), the Noto faces' from the Noto project's built fonts
   (notofonts/notofonts.github.io at `265bd139…`; Noto Sans from `full/`, the build with
-  Devanagari, which the hinted one lacks). If the owner declines, the five faces move to
-  `github-zip` sources of those releases.
+  Devanagari, which the hinted one lacks). The owner accepted the exception (2026-12-08), so
+  the five faces keep their `url` sources.
 - **Orbitron from google/fonts.** Its own repository (theleagueof/orbitron) has no release and no
   static Regular of the current version, so Orbitron is google/fonts' file at the commit Press
   Start 2P and Russo One use (`1179807583…`, `ofl/orbitron/Orbitron[wght].ttf`, the variable
   font, whose default instance is Regular and draws exactly as the old bundled file did). The
   Ledger's ruling named google/fonts for Press Start 2P and Russo One only; Orbitron's is the
   implementer's choice, for the same reason.
-- Bungee is its own release (`djrrb/Bungee` `v2.001`, a 1.16 MB zip); the four families with no
+- Bungee is google/fonts' file at the same commit (`1179807583…`, `ofl/bungee/Bungee-Regular.ttf`,
+  Bungee 2.000, byte for byte the `djrrb/Bungee` `v2.000` release's `Bungee_Basic` member): the
+  owner re-pinned it from the `v2.001` release zip (2026-12-09) so the browser can read it (same
+  glyphs; only the version in `head` and `name` differs). The four families with no
   release (Atkinson Hyperlegible Next, Lexend, Pixelify Sans, Silkscreen) and Monogram (its
   author's GitLab repository) are `url` sources at commits.
 
@@ -889,18 +895,18 @@ headers):
 | Source kind (who uses it) | Host | Page can read it? | Why |
 | --- | --- | --- | --- |
 | `fontsource` (Brave's Tiny5, the four Noto script faces) | cdn.jsdelivr.net | Yes (HTTP 200, 23,972 B read) | `Access-Control-Allow-Origin: *` |
-| `url` on GitHub raw (eleven core faces) | raw.githubusercontent.com | Yes (HTTP 200, 118,204 B read) | `Access-Control-Allow-Origin: *` |
+| `url` on GitHub raw (twelve core faces, Bungee among them since 2026-12-09) | raw.githubusercontent.com | Yes (HTTP 200, 118,204 B read) | `Access-Control-Allow-Origin: *` |
 | `url` on GitLab raw (Monogram) | gitlab.com | No (`TypeError: Failed to fetch`) | no `Access-Control-Allow-Origin` |
-| `github` / `github-zip` release download (Bungee) | github.com, redirecting to release-assets.githubusercontent.com | No (`TypeError: Failed to fetch`) | github.com's 302 carries no `Access-Control-Allow-Origin`, so the redirect is refused before the asset host is asked |
+| `github` / `github-zip` release download (no core face since Bungee's re-pin, 2026-12-09) | github.com, redirecting to release-assets.githubusercontent.com | No (`TypeError: Failed to fetch`) | github.com's 302 carries no `Access-Control-Allow-Origin`, so the redirect is refused before the asset host is asked |
 
 So in the browser the two unreadable hosts are skipped with their reason
-(`browser_hosts.BROWSER_UNREADABLE_HOSTS`, `fetch.py` rule 12): Bungee and Monogram cannot be
-downloaded in the browser today (each has only that source); the prompt says so for such a face,
+(`browser_hosts.BROWSER_UNREADABLE_HOSTS`, `fetch.py` rule 12): Monogram cannot be
+downloaded in the browser today (it has only that source; Bungee had the same until its re-pin
+to google/fonts, 2026-12-09); the prompt says so for such a face,
 with the reason, and leaves it out of the total, and a download still gets the error screen with
 **Play with substitute fonts**. Every catalog host must be one of the measured ones
-(`tests/test_font_catalog_browser_hosts.py`). A second, readable source for those two (a commit-pinned
-`url` on raw.githubusercontent.com, Bungee's release member byte for byte, as the named
-exception above does for three families) would fix it; that is the owner's call. The real
+(`tests/test_font_catalog_browser_hosts.py`). A second, readable source for Monogram would fix
+it; that is the owner's call (Bungee's was the google/fonts re-pin, above). The real
 browser run (Brave Adventurer, declaring Tiny5): the prompt drew each line of decision 16, D
 downloaded Tiny5 from jsDelivr with the progress line showing, the title drew in Tiny5, and a
 reload drew it again with no request to any font host (read from IndexedDB).
@@ -927,9 +933,10 @@ reload drew it again with no request to any font host (read from IndexedDB).
   their real types, measured in a page (FS.mount: JsException, or SystemError for a missing
   folder; a FS.syncfs that throws at once: JsException; a missing filesystem: AttributeError;
   the callback's error as its text, an FS.ErrnoError named by its errno), no longer a blind
-  except. A gamepad cannot answer the font screens (re-review R4; the Ledger: documented for
-  now): no device is open while the loader runs (docs/glitchygames/fonts/index.md, "No
-  gamepad"; the fix is a future-work to-do, as is a timeout for a flush that never ends).
+  except. A gamepad answers the font screens (re-review R4; the owner, 2026-12-08: "do it
+  now"): a live run opens its devices before the power-on and the font step, and the game gets
+  the same ones (docs/glitchygames/fonts/index.md, "Gamepads"; loading_screen.py rule 7). A
+  flush that never ends gets no time limit, for fonts or sounds (the owner, 2026-12-08).
 - On the error screen only its button (or S) answers; other presses do nothing; closing the
   window refuses.
 - One browser check, `glitchygames.browser_platform.in_browser()`.
@@ -1023,7 +1030,7 @@ credits, the fill) runs in a real game.
   Press Start 2P is not declared (the owner's ruling, 2026-12-07): the pixel role's chain draws
   it as the fallback, and a declared face would become required once Task 16 unbundles it. Sizes on the 8-px grid: title 48, subtitle 24,
   card names 32, card lines, HUD and help 16; layout measured to fit. `font-credits` lists each
-  face's designer and copyright line (`credits.font_notices`, bddbdd446).
+  face's designer and copyright line (`credits.font_notices`, #346).
 - The filled font cache (`nox -s font-cache`) includes Tiny5 (it is declared); CI's cache key
   follows the manifest, which gains its file.
 - Recordings: Brave's two goldens, two demos and AI-behaviour capture are rebaselined once, from

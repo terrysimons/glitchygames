@@ -2,7 +2,8 @@
 
 - **Description**: Every Bitmappy browser page would have stopped at import:
   `bitmappy/__init__.py` imports `ai_manager`, which imports `ai_worker`, which imported
-  `ChatChoice` from `glitchygames.ai.local_service` at load (commit b04dcbb4f), and
+  `ChatChoice` from `glitchygames.ai.local_service` at load (the controller-layers pull request's
+  commit "Bitmappy: read the AI response through ChatResponse and ChatChoice"), and
   `local_service` imports httpx2 at its top. No page holds httpx2 as it loads (a page installs it
   only when the player presses Download for a font). `tests/test_build_browser_bundle.py`'s
   `test_every_browser_game_imports_with_only_the_browser_packages[bitmappy]` and

@@ -39,7 +39,7 @@
   `test_undo_acts_on_the_pasted_frame_after_a_frame_goes_in_before_it`. Five planted defects were
   each caught (`planted.log`).
 - **Defect class**: editor state kept by a frame's position instead of by the frame. Swept:
-  - Covered: onion marks (be0003f47), frame undo histories, pan and paste targets, the frame
+  - Covered: onion marks (#346: "Bitmappy: onion marks stay on their frames"), frame undo histories, pan and paste targets, the frame
     delete and add records; film strip layouts and preview durations are rebuilt from the frames.
   - Covered since (2026-11-28, the owner's go-ahead):
     - Controller selections follow their frame (`ControllerSelection(frames=...)`, read through

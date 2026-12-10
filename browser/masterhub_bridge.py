@@ -14,7 +14,12 @@ re-handshakes from scratch -- and shows a "not connected" banner that clears whe
 again.
 """
 
+from typing import TYPE_CHECKING
+
 import js
+from pyodide.ffi import create_proxy
+
+from bitmappy.editor import BitmapEditorScene
 from bitmappy.masterhub_push import (
     BITMAPPY_SOURCE,
     COLOR_TYPE,
@@ -24,18 +29,146 @@ from bitmappy.masterhub_push import (
     KEY_TYPE,
     KNOB_COLORS_TYPE,
     KNOB_DELTA_TYPE,
+    RGB,
     MasterHubPush,
 )
-from pyodide.ffi import create_proxy
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from pyodide.ffi import JsProxy
 
 HUB_SOURCE = 'masterhub-hub'  # the hub's messages to us
 READY_TYPE = 'ready'  # the hub is up and wants the current sprite
 PING_TYPE = 'ping'  # bitmappy -> hub heartbeat: are you still there?
 HEARTBEAT_INTERVAL_MS = 5000  # ping the hub this often
 DISCONNECT_AFTER_MS = 12000  # no word from the hub for this long -> treat it as disconnected
+DISCONNECTED_BANNER_ID = 'masterhub-disconnected'
+DISCONNECTED_BANNER_STYLE = (
+    'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#b00020;'
+    'color:#fff;font:600 13px system-ui,sans-serif;text-align:center;padding:4px'
+)
 
 
-def install(scene):
+def _post(message: JsProxy) -> None:
+    """Post a message to the page holding this one (the hub's sibling frame listens there)."""
+    js.window.parent.postMessage(message, '*')
+
+
+def _message(*, message_type: str) -> JsProxy:
+    """Start a ``masterhub-bitmappy`` message of a type.
+
+    Returns:
+        The JavaScript object, its source and type set.
+    """
+    message = js.Object.new()
+    message.source = BITMAPPY_SOURCE
+    message.type = message_type
+    return message
+
+
+def screen_poster(*, message_type: str) -> Callable[[bytes, int, int], None]:
+    """Make a poster of one screen: a ``Uint8Array`` of RGBA pixels with its width and height.
+
+    Returns:
+        The poster.
+    """
+
+    def poster(pixels: bytes, width: int, height: int) -> None:
+        array = js.Uint8Array.new(len(pixels))
+        array.assign(pixels)
+        message = _message(message_type=message_type)
+        message.pixels = array
+        message.width = width
+        message.height = height
+        _post(message)
+
+    return poster
+
+
+def colors_poster(*, message_type: str) -> Callable[[Sequence[RGB]], None]:
+    """Make a poster of an LED legend: a list of ``[r, g, b]`` triples.
+
+    Returns:
+        The poster.
+    """
+
+    def poster(colors: Sequence[RGB]) -> None:
+        array = js.Array.new()
+        for red, green, blue in colors:
+            triple = js.Array.new()
+            triple.push(red)
+            triple.push(green)
+            triple.push(blue)
+            array.push(triple)
+        message = _message(message_type=message_type)
+        message.colors = array
+        _post(message)
+
+    return poster
+
+
+def post_color(red: int, green: int, blue: int, alpha: int) -> None:
+    """Post the colorwell's color."""
+    message = _message(message_type=COLOR_TYPE)
+    message.red = red
+    message.green = green
+    message.blue = blue
+    message.alpha = alpha
+    _post(message)
+
+
+def show_disconnected(*, disconnected: bool) -> None:
+    """Show or hide the "not connected" banner (made the first time it is needed)."""
+    banner = js.document.getElementById(DISCONNECTED_BANNER_ID)
+    if banner is None:
+        banner = js.document.createElement('div')
+        banner.id = DISCONNECTED_BANNER_ID
+        banner.textContent = 'MasterHUB not connected'
+        banner.setAttribute('style', DISCONNECTED_BANNER_STYLE)
+        js.document.body.appendChild(banner)
+    banner.style.display = 'block' if disconnected else 'none'
+
+
+class HubConnection:
+    """The hub's messages and the heartbeat: whether the hub is still there, and what it asks."""
+
+    def __init__(self, *, push: MasterHubPush) -> None:
+        """Watch the hub for ``push``, connected until it goes quiet."""
+        self.push = push
+        self.last_seen: float = js.Date.now()
+        self.connected = True
+
+    def on_message(self, event: JsProxy) -> None:
+        """Handle one message from the page: only the hub's count."""
+        data = event.data
+        if not data or data.source != HUB_SOURCE:
+            return
+        self.last_seen = js.Date.now()  # any word from the hub is proof it is still there
+        if not self.connected:
+            # The hub is back: the next push re-handshakes (mark_hub_disconnected reset the state).
+            self.connected = True
+            show_disconnected(disconnected=False)
+        if data.type == READY_TYPE:
+            self.push.push_now()
+        elif data.type == KNOB_DELTA_TYPE:
+            # A knob turn from the hub: nudge the color channel that knob drives (the RGB picker).
+            self.push.apply_knob_delta(knob=data.knob, delta=data.delta)
+        elif data.type == FADER_TYPE:
+            # A fader move from the hub: set its target (H/S/V/alpha of the color, or onion skin).
+            self.push.apply_fader(fader=data.fader, position=data.position)
+
+    def heartbeat_tick(self) -> None:
+        """Ping the hub, and run the disconnect path once it has been quiet too long."""
+        _post(_message(message_type=PING_TYPE))
+        if self.connected and js.Date.now() - self.last_seen > DISCONNECT_AFTER_MS:
+            # The hub stopped answering: run the real disconnect path and say so on screen.
+            self.connected = False
+            self.push.mark_hub_disconnected()
+            show_disconnected(disconnected=True)
+
+
+def install(scene: object) -> None:
     """Wire the scene's canvas to the sibling MasterHUB hub iframe and attach the push to the scene.
 
     Posts two ``masterhub-bitmappy`` screen messages (each a ``Uint8Array`` of RGBA pixels plus
@@ -44,107 +177,22 @@ def install(scene):
     a ``knob_colors`` and a ``fader_colors`` message (each a list of ``[r, g, b]`` triples) carry
     the fixed M003K knob and M005S fader LED legends; and it re-posts all of them when the hub
     announces ``ready`` (so a freshly (re)connected hub shows the sprite and relights the controls).
+
+    Raises:
+        TypeError: If ``scene`` is not Bitmappy's editor (the only scene that installs it).
     """
-
-    def make_poster(message_type):
-        def poster(pixels, width, height):
-            array = js.Uint8Array.new(len(pixels))
-            array.assign(pixels)
-            message = js.Object.new()
-            message.source = BITMAPPY_SOURCE
-            message.type = message_type
-            message.pixels = array
-            message.width = width
-            message.height = height
-            js.window.parent.postMessage(message, '*')
-
-        return poster
-
-    def make_colors_poster(message_type):
-        def poster(colors):
-            array = js.Array.new()
-            for color in colors:
-                triple = js.Array.new()
-                triple.push(color[0])
-                triple.push(color[1])
-                triple.push(color[2])
-                array.push(triple)
-            message = js.Object.new()
-            message.source = BITMAPPY_SOURCE
-            message.type = message_type
-            message.colors = array
-            js.window.parent.postMessage(message, '*')
-
-        return poster
-
-    def post_color(red, green, blue, alpha):
-        message = js.Object.new()
-        message.source = BITMAPPY_SOURCE
-        message.type = COLOR_TYPE
-        message.red = red
-        message.green = green
-        message.blue = blue
-        message.alpha = alpha
-        js.window.parent.postMessage(message, '*')
-
+    if not isinstance(scene, BitmapEditorScene):
+        message = f'the MasterHUB bridge wires only the Bitmappy editor, not {scene!r}'
+        raise TypeError(message)
     push = MasterHubPush(
         scene,
-        post_dial=make_poster(FRAME_TYPE),
-        post_key=make_poster(KEY_TYPE),
-        post_knob_colors=make_colors_poster(KNOB_COLORS_TYPE),
-        post_fader_colors=make_colors_poster(FADER_COLORS_TYPE),
+        post_dial=screen_poster(message_type=FRAME_TYPE),
+        post_key=screen_poster(message_type=KEY_TYPE),
+        post_knob_colors=colors_poster(message_type=KNOB_COLORS_TYPE),
+        post_fader_colors=colors_poster(message_type=FADER_COLORS_TYPE),
         post_color=post_color,
     )
-
-    def post_ping():
-        message = js.Object.new()
-        message.source = BITMAPPY_SOURCE
-        message.type = PING_TYPE
-        js.window.parent.postMessage(message, '*')
-
-    # The heartbeat's mutable state (a dict so the nested callbacks can rebind its fields).
-    heartbeat = {'last_seen': js.Date.now(), 'connected': True}
-
-    def show_disconnected(*, disconnected):
-        banner = js.document.getElementById('masterhub-disconnected')
-        if banner is None:
-            banner = js.document.createElement('div')
-            banner.id = 'masterhub-disconnected'
-            banner.textContent = 'MasterHUB not connected'
-            banner.setAttribute(
-                'style',
-                'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#b00020;'
-                'color:#fff;font:600 13px system-ui,sans-serif;text-align:center;padding:4px',
-            )
-            js.document.body.appendChild(banner)
-        banner.style.display = 'block' if disconnected else 'none'
-
-    def on_message(event):
-        data = event.data
-        if not data or data.source != HUB_SOURCE:
-            return
-        heartbeat['last_seen'] = js.Date.now()  # any word from the hub is proof it is still there
-        if not heartbeat['connected']:
-            # The hub is back: the next push re-handshakes (mark_hub_disconnected reset the state).
-            heartbeat['connected'] = True
-            show_disconnected(disconnected=False)
-        if data.type == READY_TYPE:
-            push.push_now()
-        elif data.type == KNOB_DELTA_TYPE:
-            # A knob turn from the hub: nudge the color channel that knob drives (the RGB picker).
-            push.apply_knob_delta(knob=data.knob, delta=data.delta)
-        elif data.type == FADER_TYPE:
-            # A fader move from the hub: set its target (H/S/V/alpha of the color, or onion skin).
-            push.apply_fader(fader=data.fader, position=data.position)
-
-    def heartbeat_tick():
-        post_ping()
-        if heartbeat['connected'] and js.Date.now() - heartbeat['last_seen'] > DISCONNECT_AFTER_MS:
-            # The hub stopped answering: run the real disconnect path and say so on screen.
-            heartbeat['connected'] = False
-            push.mark_hub_disconnected()
-            show_disconnected(disconnected=True)
-
-    js.window.addEventListener('message', create_proxy(on_message))
-    js.window.setInterval(create_proxy(heartbeat_tick), HEARTBEAT_INTERVAL_MS)
+    connection = HubConnection(push=push)
+    js.window.addEventListener('message', create_proxy(connection.on_message))
+    js.window.setInterval(create_proxy(connection.heartbeat_tick), HEARTBEAT_INTERVAL_MS)
     scene.set_masterhub_push(push)

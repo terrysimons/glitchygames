@@ -23,12 +23,18 @@ license requires (``LICENSE_REQUIREMENTS``), naming it:
   GitHub source's repository at its tag, a ``--url`` repository file's own folder at its commit
   (``raw.githubusercontent.com``; never that repository's root, whose files may be another
   project's);
-- the copyright notice is the font's own name-table copyright line (written as
-  ``COPYRIGHT.txt``), else the license text when it carries a copyright line.
+- the copyright notice is the license text when its copyright line names a Reserved Font
+  Name (the name-table line may drop that sentence, as Lexend's does: the owner, 2026-12-08),
+  else the font's own name-table copyright line (written as ``COPYRIGHT.txt``), else the license
+  text when it carries a copyright line.
 
 Every downloaded artifact is pinned and committed under ``licenses/<family-slug>/`` beside the
 catalog; an artifact file already there with other bytes is refused, never overwritten.
 ``--shown-to-players`` marks the credit artifacts (copyright, attribution) as shown to players.
+
+``--replace`` re-derives an entry the catalog already has (same id) and writes it in that entry's
+place, every other entry and comment kept; an artifact file only the replaced entry pinned is
+removed. Without it an existing id is refused, and with it a missing one is.
 
 ``designer`` and ``description`` (decision 16): the designer is the people the font's own
 designer record names (name ID 9), never the copyright holder; a font without one needs
@@ -47,7 +53,7 @@ Usage:
         [--bundled PATH] [--fontsource ID:VERSION:SUBSET:WEIGHT:STYLE] \\
         [--github REPOSITORY:TAG:ASSET] [--github-zip REPOSITORY:TAG:ASSET:MEMBER] [--url URL] \\
         [--format ttf] [--license-text PATH] [--artifact KIND=URL] [--shown-to-players] \\
-        [--designer NAME] [--reserved-font-name NAME] [--review TEXT]
+        [--designer NAME] [--reserved-font-name NAME] [--review TEXT] [--replace]
     uv run python -m scripts.font_catalog describe --descriptions FILE [--catalog PATH]
     uv run python -m scripts.font_catalog refresh-scripts [--catalog PATH] [--id ID]
 """
@@ -93,6 +99,7 @@ from glitchygames.fonts.catalog import (
     download_url,
     load_catalog,
 )
+from glitchygames.fonts.credits import copyright_line
 from glitchygames.fonts.downloads import FontDownloadsDisabledError
 from glitchygames.fonts.fetch import (
     UNREADABLE_ZIP_ERRORS,
@@ -105,6 +112,7 @@ from glitchygames.fonts.font_licenses import (
     COPYRIGHT_LINE,
     LICENSE_REQUIREMENTS,
     MINIMUM_REQUIREMENT,
+    RESERVED_FONT_NAME_SENTENCE,
 )
 from glitchygames.fonts.scripts import covered_scripts
 
@@ -349,6 +357,7 @@ def add_entry(
     font_path: Path,
     new_entry: NewFontEntry,
     artifact_files: Mapping[str, bytes] = MappingProxyType({}),
+    replace: bool = False,
 ) -> FontEntry:
     """Measure a font file and append its entry to a catalog, writing its new artifact files.
 
@@ -358,13 +367,16 @@ def add_entry(
         new_entry: The entry's id, family, license and sources.
         artifact_files: The bytes of each artifact origin to commit beside the catalog (the
             files a derivation downloaded); written only when the entry is.
+        replace: Write the entry in place of the existing one with its id (``--replace``),
+            removing the artifact files only that entry pinned, instead of appending it.
 
     Returns:
         FontEntry: The entry that was written.
 
     Raises:
-        ValueError: If the id already exists, the license lacks a required artifact, an artifact
-            file is already there with other bytes, or the candidate catalog fails validation.
+        ValueError: If the id already exists (without ``replace``) or does not (with it), the
+            license lacks a required artifact, an artifact file is already there with other
+            bytes, or the candidate catalog fails validation.
     """
     font_bytes = font_path.read_bytes()
     entry = FontEntry.model_validate({
@@ -403,18 +415,33 @@ def add_entry(
         raise ValueError(message)
 
     existing_text = catalog_path.read_text(encoding='utf-8')
-    if load_catalog(path=catalog_path).entry(font_id=new_entry.font_id) is not None:
+    existing_catalog = load_catalog(path=catalog_path)
+    replaced = existing_catalog.entry(font_id=new_entry.font_id)
+    if replaced is not None and not replace:
         message = f'font id {new_entry.font_id!r} already exists in {catalog_path}'
+        raise ValueError(message)
+    if replaced is None and replace:
+        message = f'font id {new_entry.font_id!r} is not in {catalog_path}: nothing to replace'
         raise ValueError(message)
     new_files = _new_artifact_files(
         catalog_directory=catalog_path.parent, artifact_files=artifact_files
     )
 
-    # Appending text keeps every existing comment and byte of the file as it was. The candidate
-    # is validated before anything is written; the artifact files are written, then the
-    # candidate moved over the catalog, and a failure removes the files this call wrote.
-    separator = '' if not existing_text.strip() else '\n'
-    candidate_text = existing_text.rstrip('\n') + '\n' + separator + _entry_document(entry=entry)
+    # Appending text keeps every existing comment and byte of the file as it was; a replacement
+    # swaps the one table through tomlkit, which keeps the rest. The candidate is validated
+    # before anything is written; the artifact files are written, then the candidate moved over
+    # the catalog, and a failure removes the files this call wrote.
+    if replaced is None:
+        separator = '' if not existing_text.strip() else '\n'
+        candidate_text = (
+            existing_text.rstrip('\n') + '\n' + separator + _entry_document(entry=entry)
+        )
+    else:
+        candidate_text = _replaced_entry_text(
+            text=existing_text,
+            index=[font.id for font in existing_catalog.fonts].index(entry.id),
+            entry=entry,
+        )
     written: list[Path] = []
     try:
         for path, content in new_files.items():
@@ -427,7 +454,47 @@ def add_entry(
         for path in written:
             path.unlink(missing_ok=True)
         raise
+    if replaced is not None:
+        _remove_unpinned_files(catalog_path=catalog_path, replaced=replaced)
     return entry
+
+
+def _replaced_entry_text(*, text: str, index: int, entry: FontEntry) -> str:
+    """Give a catalog's text with its ``[[font]]`` table at ``index`` replaced by ``entry``'s.
+
+    Returns:
+        str: The candidate catalog's text.
+
+    Raises:
+        TypeError: If the catalog's ``font`` key, or the entry's rendered one, is not an array
+            of tables (never for a catalog ``load_catalog`` accepted).
+    """
+    document = tomlkit.parse(text)
+    font_tables = document.item('font')
+    # The blank line between two entries belongs to the earlier one's last table: keep it
+    is_last = isinstance(font_tables, AoT) and index == len(font_tables.body) - 1
+    separator = '' if is_last else '\n'
+    new_tables = tomlkit.parse(_entry_document(entry=entry) + separator).item('font')
+    if not isinstance(font_tables, AoT) or not isinstance(new_tables, AoT):
+        message = 'a catalog without its [[font]] array of tables'
+        raise TypeError(message)
+    font_tables[index] = new_tables.body[0]
+    return tomlkit.dumps(document)
+
+
+def _remove_unpinned_files(*, catalog_path: Path, replaced: FontEntry) -> None:
+    """Remove the files a replaced entry pinned that no entry of the catalog pins now."""
+    pinned = {
+        origin
+        for font in load_catalog(path=catalog_path).fonts
+        for origin in (
+            font.license.text,
+            *(artifact.origin for artifact in font.required_artifacts),
+        )
+    }
+    for origin in {replaced.license.text, *(a.origin for a in replaced.required_artifacts)}:
+        if origin not in pinned and not origin.startswith(HTTPS_PREFIX):
+            (catalog_path.parent / origin).unlink(missing_ok=True)
 
 
 def copyright_notice(*, font_bytes: bytes) -> str | None:
@@ -841,7 +908,24 @@ def _derive_copyright(
     found: dict[ArtifactKind, tuple[str, bytes]],
     files: dict[str, bytes],
 ) -> None:
-    """Record the copyright notice: the name table's line, else the license text when it has one."""
+    """Record the copyright notice, in the module docstring's order.
+
+    A license header naming a Reserved Font Name, else the name table's line, else the license
+    text when it has a copyright line.
+    """
+    license_found = found.get('license-text')
+    license_header = (
+        None
+        if license_found is None
+        else copyright_line(text=license_found[1].decode('utf-8', errors='replace'))
+    )
+    if (
+        license_found is not None
+        and license_header is not None
+        and RESERVED_FONT_NAME_SENTENCE.search(license_header)
+    ):
+        found['copyright'] = license_found
+        return
     notice = copyright_notice(font_bytes=font_bytes)
     if notice is not None and COPYRIGHT_LINE.search(notice):
         origin = f'{folder}/{COPYRIGHT_FILE_NAME}'
@@ -849,10 +933,7 @@ def _derive_copyright(
         found['copyright'] = (origin, content)
         files[origin] = content
         return
-    license_found = found.get('license-text')
-    if license_found is not None and COPYRIGHT_LINE.search(
-        license_found[1].decode('utf-8', errors='replace')
-    ):
+    if license_found is not None and license_header is not None:
         found['copyright'] = license_found
 
 
@@ -1291,6 +1372,11 @@ def _add_add_options(*, add: argparse.ArgumentParser) -> None:
     )
     add.add_argument('--reserved-font-name')
     add.add_argument(
+        '--replace',
+        action='store_true',
+        help="write the entry in place of the catalog's entry with this id (re-derive it)",
+    )
+    add.add_argument(
         '--review',
         metavar='TEXT',
         help="the owner's review of a restricted license (stored as the license's review)",
@@ -1468,6 +1554,7 @@ def _write_entry(
             required_artifacts=derived.artifacts,
         ),
         artifact_files=derived.files,
+        replace=options.replace,
     )
 
 
