@@ -12,7 +12,7 @@ xargs uv run ty check --output-format concise`), ty reports 2,320 diagnostics in
 only 2 involve mocks. basedpyright already checks the tests and passes. The findings are real
 typing gaps a type checker would catch in tests the way it does in source.
 
-## What the 2,320 are (measured 2026-11-26 at c6fc60c74)
+## What the 2,320 are (measured 2026-11-26 in #346)
 
 | Kind | Count | Example |
 |---|---|---|
@@ -69,9 +69,9 @@ case models), run its tests on both drivers, ask the owner to take the folder of
 list, and run `nox -s static-analysis`. Record each step's before and after counts here.
 
 **Each folder step also declares its warnings** (the owner, 2026-11-27). Bitmappy's tests fail on
-any WARNING-or-above record a test does not declare with `@pytest.mark.expected_log` (0302b5bfa:
+any WARNING-or-above record a test does not declare with `@pytest.mark.expected_log` (#346, "every warning a test logs is one it declares":
 `src/apps/bitmappy/tests/conftest.py` `every_warning_is_expected`, rules in `expected_logs.py`).
-The engine's tests do not have that guard yet: measured at 0302b5bfa, 1,039 engine tests log
+The engine's tests do not have that guard yet: measured at that commit, 1,039 engine tests log
 2,414 such records, most in `tests/world`, `tests/replay`, `tests/engine` and `tests/audio`. A
 folder step brings the guard to its folder: declare each expected record, report any record
 that is a real problem (a normal action that logs a warning is lowered to debug, as the film
@@ -107,7 +107,7 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     passed; the shutdown sentinel `None`, now in the queue's type), and 109 stale test ones.
   - `test_malformed_pixels_have_no_content` passed `[7]` (not a pixel) to reach a defensive
     branch the types rule out: the owner said yes, and the branch and its test were removed
-    (f5fe3c316).
+    (#346: "Bitmappy AIManager: no defensive branch for pixels that are not pixels").
   - Bitmappy's tests after AIManager: 589 -> 435.
 - 2026-11-26, step 2, FilmStripCoordinator's tests (`test_bitmappy_film_strip_coordinator.py`,
   98 -> 18 findings; Bitmappy's tests 435 -> 354). The owner decided the coordinator stays on
@@ -137,7 +137,7 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - Seen, not changed: an out-of-range pixel channel raises `OverflowError` out of
     `_create_frame_image_from_pixels`, which catches other errors and logs (moot: the repair went on
     2026-11-27); and after adding an animation the first undo only moved the selection back (fixed
-    in 8a9062f03, bugs/2026-11-26-adding-an-animation-took-two-undos.md).
+    in #346 ("one film strip action is one undo step"), bugs/2026-11-26-adding-an-animation-took-two-undos.md).
 - 2026-11-27, step 2, FileIOManager's tests (`test_bitmappy_file_io.py`, 48 -> 5 findings;
   Bitmappy's tests 336 -> 292). The AIManager pattern, since FileIOManager reads only three editor
   members:
@@ -392,7 +392,7 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     `required()` for optionals. A capture-device double now sends miniaudio's `array.array`.
   - Checks: the top-level files pass on dummy and cocoa (10795 passed); the whole suite 39,906
     passed at 100% before the guard; `nox -s static-analysis` clean (it had failed from
-    a2f6c4db2, a declaration basedpyright rejects, until the fix here: the engine's `Any`
+    #346's "Read-only view tests: the instance's own value declared", a declaration basedpyright rejects, until the fix here: the engine's `Any`
     pattern for an instance's own value over a class-only view).
 - 2026-11-29, `tests/replay` 97 -> 0, with the warning guard on (`tests/replay/conftest.py`) and off
   ty's exclude list (the owner's yes; a planted error is reported).

@@ -57,7 +57,7 @@ light key. Each light's pool is cached by what the light is, never where it is, 
 pixel corner nearest the light, so a flying firefly hits on every relight (one pool per throb
 level), a relight costs about 3 ms instead of 17, and the pool follows the firefly within half a
 native pixel instead of stepping up to 6 at each light-key change. Why it was relit by key before
-(7474af831, "the floor light around the firefly"): the patch was one more lit sprite, its single
+(#346, "the floor light around the firefly"): the patch was one more lit sprite, its single
 frame lit once per throb level and then hit in the lit-frame cache (8 entries) while the firefly
 stood still. That reason holds for still lights only: a flying firefly never repeats a key.
 """

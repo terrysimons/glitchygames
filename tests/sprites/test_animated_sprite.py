@@ -3880,7 +3880,7 @@ class TestTransitionData:
     ):
         """Transitions from or to a removed animation are dropped and logged at INFO.
 
-        INFO, not WARNING: undo restores them (3dced817b). The capture names its level and
+        INFO, not WARNING: undo restores them (#346). The capture names its level and
         logger, so the test holds at any --log-cli-level (test-random runs at WARNING).
         """
         sprite = self._load(tmp_path)

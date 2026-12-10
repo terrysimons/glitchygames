@@ -55,8 +55,9 @@ FIELD=VALUE`` (the value read as JSON when it parses, else as text: ``--set wing
 These replace the per-owl helpers the owls were first drawn with (``zoom.py``, ``preview.py``,
 ``preview_module.py``, ``view.py``, ``strip.py``, ``edges.py``, ``edgecheck.py``,
 ``check_edges.py``, ``check.py``, ``checks.py`` and their shell wrappers, and the pose previews
-``preview.py`` and Tempest's ``zoom.py``; the originals are in commit 051a80f16), and the
-earlier ``render_sprite_sheet`` (``zoom OWL --background checker --scale 6``).
+``preview.py`` and Tempest's ``zoom.py``; the originals are in #346's "the owl generator scripts,
+exactly as written"), and the earlier ``render_sprite_sheet``
+(``zoom OWL --background checker --scale 6``).
 """
 
 from __future__ import annotations

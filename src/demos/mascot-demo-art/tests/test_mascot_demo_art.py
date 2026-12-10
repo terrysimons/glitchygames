@@ -992,7 +992,8 @@ def test_each_extending_module_reserves_eight_characters_the_palette_leaves_free
 
 # Ogham's chest (s) and back (n) carry the letters onn, gort, ailm, muin in ogham strokes, bottom
 # to top: two strokes across the stem, two slanted, one across, one slanted. From the raw helper
-# art_tools/characters/ogham/check_strokes.py (commit 051a80f16), which this check replaces.
+# art_tools/characters/ogham/check_strokes.py (#346, "the owl generator scripts"), which this
+# check replaces.
 OGHAM_LETTERS = [('cross', 2), ('slant', 2), ('cross', 1), ('slant', 1)]
 OGHAM_STEM_GLYPH = 'd'
 OGHAM_STROKE_GLYPHS = 'cC'

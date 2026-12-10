@@ -1,7 +1,7 @@
 # The Bundled Monogram Was Its Italic Style Under an Upright Catalog Row
 
 - **Description**: The catalog row `monogram-regular` says `italic = false`, but the bundled
-  file it pinned, `monogram-extended.ttf` (added with the font core in 290692bcc), was
+  file it pinned, `monogram-extended.ttf` (added with the font core in #346: "Bundle the font core"), was
   Monogram's Italic style: its name table's style (name ID 2) reads "Italic", and
   `pygame.freetype` reports the style as Italic. Every game or screen that asked for Monogram
   drew slanted glyphs where an upright face was promised.
@@ -15,7 +15,7 @@
 - **Root Cause**: The core faces were pinned by hand, with the catalog's style fields written
   from the family's name, not read from the file. Nothing compared a file's own style record
   with its row, so the Italic file passed every check (hash, size, scripts, license).
-- **Evidence**: The old file (in git at b93b3d9aa) reads style `Italic` through
+- **Evidence**: The old file (in #346's history, `refs/pull/346/head`, at "Exclude the engine-written TOML files from taplo") reads style `Italic` through
   `pygame.freetype`; the new pin reads `Regular`. A before/after render shows the old glyphs
   visibly slanted and the new ones upright (Task 16 report and review, in the sub-plan's
   working notes).

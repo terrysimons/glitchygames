@@ -1030,7 +1030,7 @@ credits, the fill) runs in a real game.
   Press Start 2P is not declared (the owner's ruling, 2026-12-07): the pixel role's chain draws
   it as the fallback, and a declared face would become required once Task 16 unbundles it. Sizes on the 8-px grid: title 48, subtitle 24,
   card names 32, card lines, HUD and help 16; layout measured to fit. `font-credits` lists each
-  face's designer and copyright line (`credits.font_notices`, bddbdd446).
+  face's designer and copyright line (`credits.font_notices`, #346).
 - The filled font cache (`nox -s font-cache`) includes Tiny5 (it is declared); CI's cache key
   follows the manifest, which gains its file.
 - Recordings: Brave's two goldens, two demos and AI-behaviour capture are rebaselined once, from
