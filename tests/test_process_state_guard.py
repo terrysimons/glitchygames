@@ -1326,7 +1326,7 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
     },
     'fonts/capabilities.py': {
         'front_end_capabilities': (
-            'R9: a property of the pygame build (WOFF2 loading, text shaping), the same for '
+            'R9: a property of the pygame build (text shaping), the same for '
             'every game and engine context.'
         ),
     },

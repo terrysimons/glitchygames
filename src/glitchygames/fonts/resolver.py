@@ -85,7 +85,6 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
-from glitchygames.fonts.capabilities import front_end_capabilities
 from glitchygames.fonts.catalog import (
     BundledSource,
     FontCatalog,
@@ -109,9 +108,9 @@ log: logging.Logger = logging.getLogger('game.fonts')
 NOT_ON_DISK: Final[str] = 'not on disk: no file of it is cached or bundled'
 # Where a game package keeps its font catalog, relative to the package
 GAME_FONT_CATALOG: Final[str] = 'fonts/catalog.toml'
-# Formats tried, in order, when the front end cannot load WOFF2; ``preferred_formats`` adds WOFF2
-# first where it can
-_FORMATS_WITHOUT_WOFF2: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
+# Formats tried, in order. Never WOFF2: its probe crashed the interpreter on Windows (the owner,
+# 2026-12-09, #346); a crash-safe probe comes back with cataloging WOFF2 (plans/future-work.md)
+PREFERRED_FORMATS: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
 # The game font catalogs that could not be read, per engine context (``<package>/fonts/
 # catalog.toml``): each gets its one WARNING the first time it is read there
 UNREADABLE_GAME_CATALOGS_SLOT: ContextSlot[set[str]] = ContextSlot(
@@ -202,12 +201,10 @@ def preferred_formats() -> tuple[str, ...]:
     """Return the file formats to try, best first, for this front end.
 
     Returns:
-        tuple[str, ...]: ``woff2`` first (smallest) where the capability probe says the front end
-            loads it, then ttf, otf, woff. WOFF2 is never listed where it does not load.
+        tuple[str, ...]: ttf, otf, woff, on every front end. WOFF2 is never listed (see
+            ``PREFERRED_FORMATS``).
     """
-    if front_end_capabilities().loads_woff2:
-        return ('woff2', *_FORMATS_WITHOUT_WOFF2)
-    return _FORMATS_WITHOUT_WOFF2
+    return PREFERRED_FORMATS
 
 
 def game_catalog(*, game_package: str | None) -> FontCatalog | None:
@@ -340,9 +337,6 @@ def _game_file(
     *, font_id: str, game_package: str | None
 ) -> tuple[tuple[Path, FontFile] | None, str | None]:
     """Resolve a name through the game's catalog.
-
-    The capability probe (``preferred_formats``) runs outside the game's error handling: a probe
-    that cannot run is the engine's failure and propagates, never blamed on the game's font.
 
     Returns:
         tuple[tuple[Path, FontFile] | None, str | None]: The game's path and catalog file (None

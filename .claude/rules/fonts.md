@@ -32,8 +32,9 @@ Text in a shaping script (Arabic, Devanagari, Thai; Hebrew for direction) is dra
 render_label, the text box), never by their own render. Lines are cut into direction runs
 (`shaping.line_runs`; its docstring states the rule); full bidi is sub-plan 6.
 
-Only Vera ships in the package, the binaries and the browser bundles (the probe's two small files
-beside it); every other face is a catalog entry with a remote source, downloaded on first use.
+Only Vera ships in the package, the binaries and the browser bundles (the shaping probe's small
+file beside it; no WOFF2 probe since #346: it crashed Windows, plans/future-work.md); every
+other face is a catalog entry with a remote source, downloaded on first use.
 Only `fonts/fetch.py` opens a connection for fonts; a game declares what it draws with in
 `Scene.FONTS` (catalog ids; never fetch mid-game), names the package holding its catalog with
 `Scene.FONT_CATALOG_PACKAGE` and the font its engine screens use with `Scene.SCREEN_FONT`; fetched

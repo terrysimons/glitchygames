@@ -1,8 +1,9 @@
 """Keep the font front-end probe out of every test: warm before it, check after it.
 
 front_end_capabilities() is a process-wide cache (tests/test_process_state_guard.py, R9) whose
-first call opens fonts itself: one freetype and three pygame.font constructor calls. Cold, it
-breaks tests in both directions:
+first call opens fonts itself: two pygame.font constructor calls (the shaped and unshaped
+renders; no freetype call since the WOFF2 probe was removed, #346). Cold, it breaks tests in both
+directions:
 
 - a test spying on the font constructors counts the probe's calls as font loads when it happens
   to run first;

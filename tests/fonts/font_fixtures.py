@@ -88,7 +88,7 @@ def patch_shaping_capabilities(*, mocker: MockerFixture, shapes_text: bool) -> N
     """
     mocker.patch(
         'glitchygames.fonts.shaping.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=shapes_text),
+        return_value=FrontEndCapabilities(shapes_text=shapes_text),
     )
 
 

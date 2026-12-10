@@ -2977,9 +2977,30 @@ breaks; it is only growth. Not built, because the safe rule needs decisions:
 **To do after sub-plan 3's branch is pushed (the owner, 2026-12-08): WOFF2 in the catalog.** The
 owner said yes (2026-12-08) to cataloging WOFF2 with sub-plan 3's browser work. It was not done:
 that task's brief planned TTF for the browser and was followed, so no WOFF2 file is cataloged
-(master decision 6). The owner's yes stands, and it is a follow-up once this branch is pushed. It needs the catalog tool to write two files
-per entry (today it writes one), and it changes what the desktop draws (the resolver prefers
-WOFF2 where an entry has one).
+(master decision 6). The owner's yes stands, and it is a follow-up once this branch is pushed. It
+needs the catalog tool to write two files per entry (today it writes one), it changes what the
+desktop draws, and it needs a crash-safe WOFF2 probe first:
+
+- Why there is none today: the in-process probe (`capabilities._loads_woff2`, opening the
+  probe's bundled `probe.woff2` with `pygame.font.Font`, then `pygame.freetype.Font`) crashed the
+  interpreter on CircleCI's Windows machines (Python 3.15.2): "Fatal Python error:
+  pygame_parachute: Segmentation Fault" at the `pygame.freetype.Font(woff2_path, ...)` line, with
+  `pygame.font.Font` on the line before having opened the file. It ran in `glitchygames
+  font-cache-fill` (through `resolver.preferred_formats` to `front_end_capabilities`) and in every
+  pytest worker (`tests/harness.py`'s autouse `front_end_probe_is_warm`). Why FreeType crashes
+  there is unverified (pygame-ce's Windows wheel and its FreeType/brotli build are the first
+  suspects). The owner had the probe removed (2026-12-09, #346, "Fonts: remove the WOFF2 probe
+  that crashed Windows"): `FrontEndCapabilities` lost `loads_woff2`, `probe.woff2` and its
+  `probe-woff2` entry went, and `preferred_formats()` is `ttf, otf, woff` everywhere, guarded by
+  `test_the_probe_never_opens_a_woff2_file` and
+  `test_preferred_formats_are_ttf_otf_woff_and_never_woff2`.
+- What the follow-up brings back: on the desktop, the probe runs in a child process (its exit is
+  the answer; a crash means "no WOFF2"), once per machine and pygame build (a cached answer is
+  worth it: a child process per start is slow); in the browser, which has no processes, it runs
+  in the page (that FreeType has no brotli, so it answers no). Then the resolver may prefer
+  WOFF2 again where the probe says it loads. The probe file's cutting command is in
+  `fonts/probe/OFL.txt`. Before turning it on, run the child probe on CircleCI Windows and the
+  Pis.
 
 **Done (the owner, 2026-12-08): `browser/` is under ruff and both type checkers.** The page's
 modules are in ruff's include, basedpyright's include and ty's src (noxfile `_CODE_DIRS` formats
@@ -3092,8 +3113,8 @@ first:**
   brackets are not mirrored, and a run holding two shaping scripts is shaped in the first
   (`fonts/shaping.py`'s docstring).
 - Check the capability probe on the Raspberry Pis' pygame-ce wheels: run
-  `tests/fonts/test_font_capabilities.py::test_this_desktop_build_loads_woff2_and_shapes_text`
-  on each Pi (it asserts both answers True, which holds for a HarfBuzz and brotli build).
+  `tests/fonts/test_font_capabilities.py::test_this_desktop_build_shapes_text` on each Pi (it
+  asserts text is shaped, which holds for a HarfBuzz build).
 - Ink extents are measured at run time, once per engine context for each font file, size, style
   and font system (`INK_EXTENTS_SLOT`; the presentation forms are not measured: the owner,
   2026-12-06): about 34 ms for Noto Sans at 14 pt in `pygame.freetype`, 11 ms for the Arabic

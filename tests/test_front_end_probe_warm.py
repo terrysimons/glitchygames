@@ -12,9 +12,9 @@ from tests.front_end_probe_warm import settle_front_end_probe
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120
 
-# The first test in a fresh process, as a test run first would be. Patched constructors: freetype
-# refusing to load (tests/events/test_events_font_events.py patches it so) and spies that count
-# font loads (tests/fonts/test_font_manager.py).
+# The first test in a fresh process, as a test run first would be. Patched constructors: pygame.font
+# refusing to load (as tests/events/test_events_font_events.py patches freetype, the probe's
+# constructor before #346) and spies that count font loads (tests/fonts/test_font_manager.py).
 COLD_PROCESS_TESTS = """\
 import pygame
 import pygame.freetype
@@ -23,9 +23,9 @@ from glitchygames.fonts.capabilities import front_end_capabilities
 
 
 def test_a_patched_constructor_does_not_change_the_probe_answer(mocker):
-    mocker.patch('pygame.freetype.Font', side_effect=OSError('unreadable font file'))
+    mocker.patch('pygame.font.Font', side_effect=OSError('unreadable font file'))
 
-    assert front_end_capabilities().loads_woff2 is True
+    assert front_end_capabilities().shapes_text is True
 
 
 def test_a_spy_sees_no_probe_loads(mocker):
@@ -43,9 +43,10 @@ def test_a_cold_process_runs_the_probe_before_the_first_test_body(pytester, monk
     """The first test in a fresh process sees an unpatched, already-run probe.
 
     Regression: tests/events/test_events_font_events.py patches pygame.freetype.Font to raise;
-    run first in a process, the probe ran inside the patch and cached loads_woff2=False. A spy
-    run first counted the probe's own constructor calls (2 + 3 instead of 1). Run in a fresh
-    interpreter, so the answer does not depend on what ran earlier in this worker.
+    run first in a process, the probe (which opened a WOFF2 file with freetype until #346) ran
+    inside the patch and cached a wrong answer. A spy run first counted the probe's own
+    constructor calls. The patched constructor is now pygame.font's, the one the probe uses. Run
+    in a fresh interpreter, so the answer does not depend on what ran earlier in this worker.
     """
     test_name = (
         'test_a_patched_constructor_does_not_change_the_probe_answer'
@@ -86,7 +87,7 @@ def test_a_cache_filled_under_a_patch_is_reported_naming_the_test(mocker):
     """The check names a test that cleared the cache and let a patched probe fill it."""
     warmed = front_end_capabilities()
     front_end_capabilities.cache_clear()
-    mocker.patch('pygame.freetype.Font', side_effect=OSError('unreadable font file'))
+    mocker.patch('pygame.font.Font', side_effect=OSError('unreadable font file'))
     front_end_capabilities()
     mocker.stopall()
 
