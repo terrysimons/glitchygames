@@ -1183,7 +1183,11 @@ class TestCrtPowerOnBeforeEveryGame:
 
         player.assert_called_once()
         assert player.call_args.kwargs['screen'] is engine.screen
-        assert player.call_args.kwargs['sources'] is active_sources()
+        # The doors' pump, its device events handed to the managers first: the devices are open
+        # before the power-on, so a pad can skip it (the owner, 2026-12-08)
+        pump = player.call_args.kwargs['sources']
+        assert isinstance(pump, game_engine_module.DeviceFollowingPump)
+        assert pump.inner is active_sources()
         # And its sound (--crt-power-on-sound on, the default): glitchygames/crt_power_on_sound.py
         assert isinstance(player.call_args.kwargs['sound_cues'], CrtPowerOnSound)
 

@@ -19,42 +19,62 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    shown. The catalog has no use-terms field, so the prompt shows the license page only. It is
    laid out as rule 5's prompt, by the same code (``_draw_paged_prompt``): the title
    (``CONSENT_PROMPT_TITLE``) at the top, the choices as buttons along the bottom, answered by a
-   key (D, P, N or 1, 2, 3) or a click inside a button (``choice_areas``, set when the prompt is
+   key (D, P, A or 1, 2, 3) or a click inside a button (``choice_areas``, set when the prompt is
    drawn), and the text between, cut above the buttons. Text too long for the window is paged,
    turned by **Next** and **Previous** (N and B, or their buttons), the title saying which page
    of how many; **Download it** and **Plain font, don't ask again** are offered only on the last
    page (``consent_labels``), so every line was shown before the player says yes or answers for
-   good, and **Plain font** on every page. On the last page N is "don't ask again".
+   good, and **Plain font** on every page. No answer shares a key with a page turn, and a page
+   turn ends the frame's reading: a press after it in the same frame is ignored (it would
+   answer a page never shown), so paging with a held or doubled N never answers. A click
+   answers nothing for ``PAGE_TURN_ANSWER_HOLD_SECONDS`` after a page turn (reviews F1, F3):
+   Next's spot on the page before the last is an answer's on the last, so a double-click on
+   Next never answers (both prompts; keys are not held, as each names its own button). The
+   hold is time, whatever the frame rate (a browser ticks at its display's, 120 Hz or more),
+   read on glitchygames/clock.py's raw counter: the frame clock stands still before the game,
+   as no frame closes while the loader runs, and the loader is never recorded or replayed (it
+   paces its frames on the same counter).
 4. The missing-fonts report is drawn line by line from the top, each wrapped to the width, until
    a press (a key, a mouse or controller button) dismisses it. A report taller than the space
    it has ends with ``REPORT_CUT_NOTE`` (the whole report is in the log, where the loader wrote
    it: a browser's console).
 5. The browser's prompt (the loader's rule 7, decisions 15 and 16) lists each font
-   (``font_description_lines``: its family; its description; the scripts it covers in plain
-   words; its designer and the copyright line of its pinned ``copyright`` artifact when that can
-   be read before the download (``credits.font_notices``); its license by name, "Free license"
-   for one the engine accepts, and for a fetch-only face that it comes only with the player's
-   yes; its size and the host it comes from), then ``SUBSTITUTE_NOTE`` with the total size when
-   several are listed (``download_prompt_lines``). A face the page cannot download (every
-   source on a host that refuses cross-site reads: ``browser_hosts``) is named with that reason
-   instead, and its bytes are left out of the total. No sample of a face is drawn: it cannot be
-   before the download. Two buttons at the bottom, **Download** and **Play without**, are
-   answered by a key (D or 1, P or 2) or a click inside a button (``download_choice_areas``).
-   The title is drawn at the top and the note just above the buttons; the list fills the space
-   between (review I2: a small window, or many fonts). A prompt never hides what the player
-   agrees to (re-review R1, the Ledger's ruling): every font in full when that fits; else each
-   face that needs no yes in one line (``font_summary_line``: family, size, host and license
-   name) and each face that does (fetch-only: ``needs_the_players_yes``) still in full; else
-   that list on pages (``prompt_pages``), turned by **Next** and **Previous** (N and B, or
-   their buttons), the title saying which page of how many. **Download** is offered only on
-   the last page, so every page was shown before it answers; **Play without** is on every
-   page; and when not one line of the list fits, Play without alone. Buttons that do not fit
-   one row wrap onto more. Nothing is drawn within ``MARGIN`` of the buttons, so a click on
-   text never lands on a button.
+   (``font_description_lines``: its family; its description; the scripts it covers in plain words;
+   its designer and the copyright line of its pinned ``copyright`` artifact when that can be read
+   before the download (``credits.font_notices``); its license by name, "Free license" for one the
+   engine accepts, and for a fetch-only face that it comes only with the player's yes and where its
+   terms are (``license_terms_line``, rule 3's line: its license page, or ``BUNDLED_TERMS_NOTE``);
+   its size and the host it comes from), then ``SUBSTITUTE_NOTE`` with the total size when several
+   are listed (``download_prompt_lines``). A face the page cannot download (every source on a host
+   that refuses cross-site reads: ``browser_hosts``) is named with that reason instead, and its
+   bytes are left out of the total. No sample of a face is drawn: it cannot be before the download.
+   Two buttons at the bottom, **Download** and **Play without**, are answered by a key (D or 1, P or
+   2) or a click inside a button (``download_choice_areas``). The title is drawn at the top and the
+   note just above the buttons; the list fills the space between (review I2: a small window, or many
+   fonts). A prompt never hides what the player agrees to (re-review R1, the Ledger's ruling): every
+   font in full when that fits; else each face that needs no yes in one line (``font_summary_line``:
+   family, size, host and license name) and each face that does (fetch-only:
+   ``needs_the_players_yes``) still in full; else that list on pages (``prompt_pages``), turned by
+   **Next** and **Previous** (N and B, or their buttons), the title saying which page of how many.
+   **Download** is offered only on the last page, so every page was shown before it answers; **Play
+   without** is on every page; and when not one line of the list fits, Play without alone. Buttons
+   that do not fit one row wrap onto more. Nothing is drawn within ``MARGIN`` of the buttons, so a
+   click on text never lands on a button.
 6. The browser's report is rule 4's with a **Play with substitute fonts** button at the bottom:
    S or a click inside it (``substitute_area``) chooses substitutes, and nothing else answers it
    (a missed click must not end the game: the loader's rule 7); its text stops above the button
    as rule 4 cuts it.
+7. A mapped game pad answers every screen, on its controller layer (``CONTROLLERBUTTONDOWN``,
+   the same button ids on every mapped pad; the engine opens the devices before the power-on and
+   the font step: ``GameEngine.open_input_devices_before_the_game``). As the engine's pause and
+   game-over screens (``gamepad_choice``): A or Start says yes (Download, Download it, Play with
+   substitute fonts), B or Back no (Play without, Plain font); Y is "don't ask again", a button
+   no page turn shares; the shoulders and the d-pad's left and right turn the pages
+   (``PAGE_TURN_PAD_BUTTONS``). A pad's button names its answer as a key does: it answers only
+   where the page shows that button, a page turn by it ends the frame's reading (rule 3), and it
+   is never held after a page turn as a click is. Any pad button dismisses the report (rule 4).
+   A joystick SDL has no mapping for (its joystick layer only, or ``--input-mode joystick``)
+   does not answer: its button numbers name nothing in common.
 """
 
 from __future__ import annotations
@@ -64,6 +84,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 import pygame
 
+from glitchygames import clock
 from glitchygames.fonts.browser_hosts import face_unreadable_in_the_browser
 from glitchygames.fonts.credits import font_notices
 from glitchygames.fonts.font_licenses import ACCEPTED_FONT_LICENSES, license_name
@@ -76,10 +97,12 @@ from glitchygames.fonts.loader import (
 )
 from glitchygames.fonts.scripts import scripts_in_plain_words
 from glitchygames.opacity import make_opaque
+from glitchygames.scenes.builtin_scenes.gamepad_choice import CONTINUE_BUTTONS, QUIT_BUTTONS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from glitchygames.fonts.catalog import FontEntry
     from glitchygames.fonts.font_manager import TextFont
     from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.fonts.resolver import FontRequest
@@ -121,14 +144,14 @@ WIDEST_CONSENT_PAGED_TITLE: Final[str] = (
 CHOICE_LABELS: Final[dict[ConsentChoice, str]] = {
     'download': 'D: Download it',
     'plain': 'P: Plain font',
-    'never_ask': "N: Plain font, don't ask again",
+    'never_ask': "A: Plain font, don't ask again",
 }
 CHOICE_KEYS: Final[dict[int, ConsentChoice]] = {
     pygame.K_d: 'download',
     pygame.K_1: 'download',
     pygame.K_p: 'plain',
     pygame.K_2: 'plain',
-    pygame.K_n: 'never_ask',
+    pygame.K_a: 'never_ask',
     pygame.K_3: 'never_ask',
 }
 # Rule 5: the browser's prompt: its title, the note under the list, and its buttons and keys
@@ -152,9 +175,35 @@ DOWNLOAD_CHOICE_KEYS: Final[dict[int, DownloadChoice]] = {
     pygame.K_p: 'play_without',
     pygame.K_2: 'play_without',
 }
+# Rule 7: a mapped game pad's buttons (SDL's controller layer, the same on every mapped pad).
+# The engine's other screens' buttons (gamepad_choice: pause, game over): A or Start says yes,
+# B or Back no; Y says "don't ask again" (no page turn shares it); the shoulders and the d-pad's
+# left and right turn the pages
+CONSENT_PAD_BUTTONS: Final[dict[int, ConsentChoice]] = {
+    **dict.fromkeys(CONTINUE_BUTTONS, 'download'),
+    **dict.fromkeys(QUIT_BUTTONS, 'plain'),
+    pygame.CONTROLLER_BUTTON_Y: 'never_ask',
+}
+DOWNLOAD_PAD_BUTTONS: Final[dict[int, DownloadChoice]] = {
+    **dict.fromkeys(CONTINUE_BUTTONS, 'download'),
+    **dict.fromkeys(QUIT_BUTTONS, 'play_without'),
+}
+SUBSTITUTE_PAD_BUTTONS: Final[frozenset[int]] = frozenset(CONTINUE_BUTTONS)
 NEXT_PAGE_LABEL: Final[str] = 'N: Next'
 PREVIOUS_PAGE_LABEL: Final[str] = 'B: Previous'
 PAGE_TURN_KEYS: Final[dict[int, PageTurn]] = {pygame.K_n: 'next', pygame.K_b: 'previous'}
+PAGE_TURN_PAD_BUTTONS: Final[dict[int, PageTurn]] = {
+    pygame.CONTROLLER_BUTTON_RIGHTSHOULDER: 'next',
+    pygame.CONTROLLER_BUTTON_DPAD_RIGHT: 'next',
+    pygame.CONTROLLER_BUTTON_LEFTSHOULDER: 'previous',
+    pygame.CONTROLLER_BUTTON_DPAD_LEFT: 'previous',
+}
+# Rules 3 and 5 (reviews F1, F3): seconds after a page turn in which no click answers. Next's
+# button on the page before the last stands where an answer stands on the last page, so a
+# double-click on Next would land on that answer; half a second is past a double-click (Windows'
+# default interval is 500 ms)
+PAGE_TURN_ANSWER_HOLD_SECONDS: Final[float] = 0.5
+PAGE_TURN_BUTTONS: Final[frozenset[str]] = frozenset({'next', 'previous'})
 FETCH_ONLY_LICENSE_NOTE: Final[str] = 'this font comes only if you say yes'
 # Rule 5: a face the page cannot download, in full and in one line
 UNREADABLE_IN_THE_BROWSER_NOTE: Final[str] = (
@@ -241,12 +290,29 @@ def font_character_lines(*, request: FontRequest) -> tuple[str, ...]:
     )
 
 
+def license_terms_line(*, entry: FontEntry) -> str:
+    """Say where a face's license terms are, the same in both prompts (rules 3 and 5).
+
+    Only what a player can use: the license's page when the catalog states one. A license text
+    kept beside the catalog is a path in the package, not an address (``BUNDLED_TERMS_NOTE``
+    says the text comes with the game), and the catalog's review note is the owner's.
+
+    Returns:
+        The line.
+    """
+    license_text = entry.license.text
+    if license_text.startswith(LICENSE_PAGE_SCHEMES):
+        return f'Read the terms: {license_text}'
+    return BUNDLED_TERMS_NOTE
+
+
 def font_description_lines(*, request: FontRequest) -> tuple[str, ...]:
     """Describe one font for the browser's prompt (rule 5, decision 16).
 
     Returns:
-        The lines: family, description, scripts, credit, license, size and host; for a face the
-            page cannot download, its family and why (rule 5).
+        The lines: family, description, scripts, credit, license (and for a fetch-only face
+            where its terms are), size and host; for a face the page cannot download, its family
+            and why (rule 5).
     """
     entry = request.entry
     unreadable_reason = face_unreadable_in_the_browser(request=request)
@@ -254,15 +320,18 @@ def font_description_lines(*, request: FontRequest) -> tuple[str, ...]:
         return (entry.family, f'{UNREADABLE_IN_THE_BROWSER_NOTE}: {unreadable_reason}')
     name = license_name(spdx=entry.license.spdx)
     if entry.fetch_only:
-        license_line = f'License: {name} ({FETCH_ONLY_LICENSE_NOTE})'
+        license_lines = (
+            f'License: {name} ({FETCH_ONLY_LICENSE_NOTE})',
+            license_terms_line(entry=entry),
+        )
     elif entry.license.spdx in ACCEPTED_FONT_LICENSES:
-        license_line = f'Free license: {name}'
+        license_lines = (f'Free license: {name}',)
     else:
-        license_line = f'License: {name}'
+        license_lines = (f'License: {name}',)
     return (
         entry.family,
         *font_character_lines(request=request),
-        license_line,
+        *license_lines,
         (
             f'{kilobytes(planned_download_bytes(request=request))} KB from '
             f'{face_site(request=request)}, kept so it downloads once'
@@ -507,12 +576,17 @@ def fitted_report(
 class LoadingScreen:
     """The loader's screens on one surface (rules in the module docstring)."""
 
-    def __init__(self, *, screen: pygame.Surface) -> None:
+    def __init__(
+        self, *, screen: pygame.Surface, counter: Callable[[], float] | None = None
+    ) -> None:
         """Draw on ``screen``.
 
         Args:
             screen: The game's display surface.
+            counter: Reads seconds for the click hold after a page turn (rule 3); None is
+                glitchygames/clock.py's raw counter, looked up when called.
         """
+        self._counter = counter
         self.screen = screen
         # The consent prompt: its buttons as last drawn, and the page of its text shown
         self.consent_labels: dict[ConsentButton, str] = {}
@@ -525,6 +599,8 @@ class LoadingScreen:
         self.download_page = 0
         self._download_prompt_fonts: tuple[str, ...] = ()
         self.substitute_area = pygame.Rect(0, 0, 0, 0)
+        # When the click hold after the last page turn ends, on the counter (reviews F1 and F3)
+        self.answer_hold_ends_at = -math.inf
 
     def draw_progress(self, progress: FetchProgress) -> None:
         """Draw the progress line, and the note while waiting (rule 2)."""
@@ -551,21 +627,12 @@ class LoadingScreen:
             The lines under the title (``CONSENT_PROMPT_TITLE``), before the choices.
         """
         entry = request.entry
-        # Only what a player can use: the license's page when it is one. The catalog's review
-        # note is the owner's, and a license text kept beside the catalog is a path in the
-        # package, not an address (BUNDLED_TERMS_NOTE says the text comes with the game)
-        license_text = entry.license.text
-        terms = (
-            (f'Read the terms: {license_text}',)
-            if license_text.startswith(LICENSE_PAGE_SCHEMES)
-            else (BUNDLED_TERMS_NOTE,)
-        )
         return (
             entry.family,
             *font_character_lines(request=request),
             f'From: {face_site(request=request)}',
             f'License: {entry.license.spdx}',
-            *terms,
+            license_terms_line(entry=entry),
         )
 
     def consent_answer(
@@ -585,23 +652,21 @@ class LoadingScreen:
             self._consent_prompt_font = request.entry.id
             self.consent_page = 0
         self._draw_consent_prompt(request=request)
-        for event in events:
-            button = self._pressed_prompt_button(
-                event=event,
-                labels=self.consent_labels,
-                areas=self.choice_areas,
-                keys=(CHOICE_KEYS, PAGE_TURN_KEYS),
-            )
-            if button == 'next':
-                self.consent_page += 1
-            elif button == 'previous':
-                self.consent_page -= 1
-            elif button is not None:
+        button = self._paged_prompt_press(
+            events=events,
+            labels=self.consent_labels,
+            areas=self.choice_areas,
+            keys=(CHOICE_KEYS, PAGE_TURN_KEYS),
+            pad_buttons=(CONSENT_PAD_BUTTONS, PAGE_TURN_PAD_BUTTONS),
+        )
+        match button:
+            case 'next' | 'previous':
+                self.consent_page += 1 if button == 'next' else -1
+                # The new page was never seen: the frame's later presses answer nothing
+                self._draw_consent_prompt(request=request)
+                return None
+            case _:
                 return button
-            else:
-                continue
-            self._draw_consent_prompt(request=request)
-        return None
 
     def _draw_consent_prompt(self, *, request: FontRequest) -> None:
         """Draw the consent prompt's current page: title, text and that page's buttons."""
@@ -651,22 +716,56 @@ class LoadingScreen:
             self._download_prompt_fonts = fonts
             self.download_page = 0
         self._draw_download_prompt(requests=requests)
+        button = self._paged_prompt_press(
+            events=events,
+            labels=self.download_labels,
+            areas=self.download_choice_areas,
+            keys=(DOWNLOAD_CHOICE_KEYS, PAGE_TURN_KEYS),
+            pad_buttons=(DOWNLOAD_PAD_BUTTONS, PAGE_TURN_PAD_BUTTONS),
+        )
+        match button:
+            case 'next' | 'previous':
+                self.download_page += 1 if button == 'next' else -1
+                # The new page was never seen: the frame's later presses answer nothing
+                self._draw_download_prompt(requests=requests)
+                return None
+            case _:
+                return button
+
+    def _paged_prompt_press[Button: str](
+        self,
+        *,
+        events: Sequence[pygame.event.Event],
+        labels: dict[Button, str],
+        areas: dict[Button, pygame.Rect],
+        keys: Sequence[Mapping[int, Button]],
+        pad_buttons: Sequence[Mapping[int, Button]],
+    ) -> Button | None:
+        """Read a paged prompt's one press this frame (rules 3 and 5; reviews N1 and F1).
+
+        The first press of a button the page shows counts. A page turn ends the frame's reading
+        (its later presses would answer a page never shown) and starts the hold: for
+        ``PAGE_TURN_ANSWER_HOLD_SECONDS`` after it no click answers (a click on an answer is
+        passed over), so a double-click on Next never presses what the next page shows in its
+        place. Only clicks are held: a key or a pad button names its button wherever it
+        stands, and a page turn by either ends the frame (N1). Page turns are never held.
+
+        Returns:
+            The button pressed, or None.
+        """
+        now = clock.raw_counter_seconds() if self._counter is None else self._counter()
+        holding = now < self.answer_hold_ends_at
         for event in events:
             button = self._pressed_prompt_button(
-                event=event,
-                labels=self.download_labels,
-                areas=self.download_choice_areas,
-                keys=(DOWNLOAD_CHOICE_KEYS, PAGE_TURN_KEYS),
+                event=event, labels=labels, areas=areas, keys=keys, pad_buttons=pad_buttons
             )
-            if button == 'next':
-                self.download_page += 1
-            elif button == 'previous':
-                self.download_page -= 1
-            elif button is not None:
-                return button
-            else:
+            if button is None:
                 continue
-            self._draw_download_prompt(requests=requests)
+            if button in PAGE_TURN_BUTTONS:
+                self.answer_hold_ends_at = now + PAGE_TURN_ANSWER_HOLD_SECONDS
+                return button
+            if not holding or event.type != pygame.MOUSEBUTTONDOWN:
+                return button
         return None
 
     @staticmethod
@@ -676,21 +775,25 @@ class LoadingScreen:
         labels: dict[Button, str],
         areas: dict[Button, pygame.Rect],
         keys: Sequence[Mapping[int, Button]],
+        pad_buttons: Sequence[Mapping[int, Button]],
     ) -> Button | None:
-        """Read which of a drawn prompt's buttons an event pressed (its key or a click in it).
+        """Read which of a drawn prompt's buttons an event pressed (a key, a pad button, a click).
 
-        A key answers for the first button it names that the page shows (on the consent
-        prompt's last page N is "don't ask again", on the others Next).
+        A key or a game pad's button (its controller layer, rule 7) answers for the first button
+        it names that the page shows; one the page shows no button for answers nothing.
 
         Returns:
             The button, or None for a press of no button the page shows.
         """
-        if event.type == pygame.KEYDOWN:
-            for key_buttons in keys:
-                button = key_buttons.get(event.key)
-                if button is not None and button in labels:
-                    return button
-            return None
+        if event.type in {pygame.KEYDOWN, pygame.CONTROLLERBUTTONDOWN}:
+            named = (
+                (key_buttons.get(event.key) for key_buttons in keys)
+                if event.type == pygame.KEYDOWN
+                else (pad_map.get(event.button) for pad_map in pad_buttons)
+            )
+            return next(
+                (button for button in named if button is not None and button in labels), None
+            )
         if event.type == pygame.MOUSEBUTTONDOWN:
             for button, area in areas.items():
                 if area.collidepoint(event.pos):
@@ -803,7 +906,8 @@ class LoadingScreen:
         """Draw the browser's report with its substitute-fonts button and read the events (rule 6).
 
         Returns:
-            ``substitute`` for S or a click inside the button, else None: nothing else answers.
+            ``substitute`` for S, a pad's A or Start, or a click inside the button, else None:
+                nothing else answers.
         """
         self.screen.fill(BACKGROUND_COLOR)
         self.substitute_area = self.draw_buttons(labels={'substitute': SUBSTITUTE_LABEL})[
@@ -813,6 +917,8 @@ class LoadingScreen:
         self._present()
         for event in events:
             if event.type == pygame.KEYDOWN and event.key == pygame.K_s:
+                return 'substitute'
+            if event.type == pygame.CONTROLLERBUTTONDOWN and event.button in SUBSTITUTE_PAD_BUTTONS:
                 return 'substitute'
             if event.type == pygame.MOUSEBUTTONDOWN and self.substitute_area.collidepoint(
                 event.pos

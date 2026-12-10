@@ -45,6 +45,7 @@ from glitchygames.events.base import (
     named_custom_event_type,
     pygame_event_names,
 )
+from glitchygames.events.keyboard import KeyboardEventManager
 from glitchygames.events.mouse import MouseEventManager
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.tracing import JsonValue, TraceFormatError
@@ -1112,6 +1113,17 @@ class TestResourceManager:
 
         assert second_manager is not first_manager
         assert second_manager.proxies[0].game is second_game
+
+    def test_a_kept_manager_stays_shared_and_the_others_are_released(self):
+        """release_shared_instances(keeping=...) keeps those managers as their classes' own."""
+        first_game = GameWithOptions(options={})
+        kept = MouseEventManager(game=first_game)
+        released = KeyboardEventManager(game=first_game)
+
+        ResourceManager.release_shared_instances(keeping=[kept])
+
+        assert MouseEventManager(game=GameWithOptions(options={})) is kept
+        assert KeyboardEventManager(game=GameWithOptions(options={})) is not released
 
     def test_each_context_has_its_own_shared_managers(self):
         """A shared manager is shared within its context only (audit C12)."""

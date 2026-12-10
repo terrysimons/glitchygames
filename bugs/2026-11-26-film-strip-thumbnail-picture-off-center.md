@@ -4,7 +4,7 @@
   center: the thumbnail's gray bevel showed on the left, while on the right the picture ran into
   the white selection border. The animation preview beside it was centered. Reported by the owner
   with a screenshot of a 32x32 owl sprite.
-- **Status**: Fixed (2026-11-26, `feature/mascot-demo`, d464aa151).
+- **Status**: Fixed (2026-11-26, `feature/mascot-demo`, #346: "Bitmappy: a film strip thumbnail centers its picture, by the preview's one rule").
 - **Priority**: Low. A visual misalignment in the editor; no data was affected.
 - **Root Cause**: `FilmStripRendering._draw_scaled_image`
   (`src/apps/bitmappy/src/bitmappy/film_strip_rendering.py`) placed the scaled picture at

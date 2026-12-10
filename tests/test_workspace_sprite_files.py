@@ -491,7 +491,7 @@ def test_text_is_in_the_writers_layout(sprite_file):
     )
 
 
-# QuickLook's two goldens carrying hand-written comments (restored in 588c87fb4)
+# QuickLook's two goldens carrying hand-written comments (restored in #346)
 FILES_WITH_HAND_WRITTEN_COMMENTS = frozenset({
     'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
     'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',

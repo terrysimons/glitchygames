@@ -5,7 +5,7 @@
   bumped first by [Sprite clean-up](2026-11-25-sprite-cleanup.md) Task 5b, carrying only
   transparency by alpha and the color keys `color_budget` and `color_palette`; this plan's light
   data joins version 2 afterwards, before anything is released). Built so far:
-  Task 0's duplicate-color part (commit 477bc9dbf: the unique-color check, the five sprites fixed,
+  Task 0's duplicate-color part (#346, "Sprite palettes: every color unique": the unique-color check, the five sprites fixed,
   the legacy fixtures listed in `tests/legacy_sprite_fixtures.py`); everything else is unbuilt.
 - **Branch:** `feature/mascot-demo` (the owner: everything in this round stays on this branch).
 - **Master plan:** [Engine lighting](2026-11-23-engine-lighting.md) (5.2 shape from the art, 5.3
@@ -959,7 +959,7 @@ with a logged warning naming the pair (`slime-jump.toml: version 1 palette has d
 the second glyph of each pair, in file order, takes the nearest unused shade (one step on one
 channel), chosen at load and applied to the loaded pixels so the two stay apart through any edit
 (**proposal**, decision 29's note), and written by the next save, which reports the change. (The
-repository's own five duplicates were fixed by hand in commit 477bc9dbf, nudging the glyph with
+repository's own five duplicates were fixed by hand in #346 ("Sprite palettes: every color unique"), nudging the glyph with
 fewer pixels; that was a one-off review choice. Every automatic path, a forward save and the AI
 repair, nudges the second glyph in file order, decision 29; Bitmappy cannot create a duplicate.)
 So a legacy sprite always has a valid `Palette` (5f). That legacy path is tested only through the listed legacy fixtures (decision 21):
@@ -2861,7 +2861,7 @@ Line numbers are the map's (2026-11-24).
 | `ai_console.py:362`, `events/sprite_spawn.py:78`, `sprites/spawned.py:62` | check only | pass the text through |
 | `ai_introspection.py:339` | out of scope, reported | it reads `value.image`, which copies a shared frame; should read `read_only_image` (a separate bug, the map's aside; recorded in `bugs/` by whoever fixes it) |
 | `services/sprite_generation_service.py:351`, `api/client.py:265` | check only | version assertions (6.5) |
-| QuickLook: `src/quicklook/Sources/SpriteCore/SpriteDocument.swift:4-7` | check only now; Task 9 | it ignores unknown keys, so `depth` and `[lighting]` are skipped and version 2 files preview as today; it never checks the header, so it never refuses a newer version (commit 90909e410). Task 9 makes it read the header and the grid for its lit view (`plans/future-work.md:145`) |
+| QuickLook: `src/quicklook/Sources/SpriteCore/SpriteDocument.swift:4-7` | check only now; Task 9 | it ignores unknown keys, so `depth` and `[lighting]` are skipped and version 2 files preview as today; it never checks the header, so it never refuses a newer version (#346, "Sprite files carry a format version"). Task 9 makes it read the header and the grid for its lit view (`plans/future-work.md:145`) |
 | Browser: `scripts/build_browser_bundle.py:84` (Pyodide 3.14, numpy only) | check only | the new module is standard library; no dependency added |
 | Docs: `docs/glitchygames/sprites/index.md:144-180`; `ANIMATION_README.md:32-180` (:128 "stay version 0" stale; :129 contradicts the strict schema); `docs/architecture/bitmappy.md:465-510`; `LOADER_README.md`; `src/glitchygames/ai/README.md`; `docs/specs/2026-10-29-sprite-quicklook-design.md` | change | Task 8; the new site page exists already (this change) |
 | Spritesheets (`plans/2026-11-06-spritesheet-formats-design.md`) | out of scope | none built; the design gains a line: a sheet keeps a grid per frame |
@@ -2898,7 +2898,7 @@ Line numbers are the map's (2026-11-24).
 
 | Map entry | Verdict | What |
 |---|---|---|
-| 90909e410 (format version and migration registry) | check only | this change follows its pattern: a converter per step, every writer writes the current version, no committed file rewritten by hand |
+| #346, "Sprite files carry a format version" (format version and migration registry) | check only | this change follows its pattern: a converter per step, every writer writes the current version, no committed file rewritten by hand |
 
 ---
 
@@ -2946,7 +2946,7 @@ make a fixtured sprite in the old style to test with, but we should convert all 
 the new format" (decisions 20, 21). Independent of the version 2 format: the version 2 rules later
 only formalize it.
 
-**Done** (commit 477bc9dbf, 2026-11-24): `check_palette_colors_are_unique` (RGBA, the key counted
+**Done** (#346, "Sprite palettes: every color unique", 2026-11-24): `check_palette_colors_are_unique` (RGBA, the key counted
 like any color, naming the file, the glyphs and the color) runs over every real sprite file; the
 five files it found were fixed (argent, relay and tempest in their generators and rebuilt, both
 slime-jump files saved through the engine's writer; each nudge one step of blue on the glyph with
@@ -2966,7 +2966,7 @@ below.**
 
   | Finding | Files | Verdict (Task 0 reads each file's tests to confirm) |
   |---|---|---|
-  | Duplicate colors (done, 477bc9dbf) | slime-jump (both files), argent, relay, tempest | fixed |
+  | Duplicate colors (done, #346) | slime-jump (both files), argent, relay, tempest | fixed |
   | Old-style input by design (the controller's ruling, round 2 N6) | the QuickLook row-rule fixtures in `src/quicklook/Tests/SpriteCoreTests/Golden/` and `src/quicklook/tools/fixtures/`: `crlf-animated`, `crlf-static` (CRLF line ends), `ragged-animated`, `ragged-static` (ragged rows, no magenta entry), `rows-edge-cases`, `rows-static-pyramid` (row rules, comments), and `slime-jump-alpha` (two key glyphs) | added to the list in `tests/legacy_sprite_fixtures.py` (with its predicates), **not converted**: converting would remove what they test |
   | No header | `scripts/animated.toml`, `scripts/animation.toml` (the animation demo scripts' sprites, with comments) | convert by text (below), comments kept |
   | No header | `tests/fixtures/sprites/colors.toml`, `foo2.toml`, `girl.toml`, `static.toml` (engine test fixtures) | convert, unless a test is about the old style; then move to `tests/fixtures/sprites/legacy/` and list it |
@@ -3548,7 +3548,7 @@ controller's first defaults are listed as questions too, marked so.
    `<stem>.gg.<kind>.toml`, discovered by the engine, listed nowhere (2.10; decision 46); the main
    file is `<stem>.gg.toml` (decision 47, 2.11).
 3. **How a grid becomes sources. Decided** (the owner, 2026-11-25, after trying the forest's three
-   light-combine modes, commit da7dbdc38, `--light-combine`, key C: "patch looks the best for this
+   light-combine modes, #346 ("three ways their lit pixels combine"), `--light-combine`, key C: "patch looks the best for this
    scene"). The default is `per-patch`: each 4-connected lit patch is one light, as bright as its
    highest glyph, at its brightness-weighted center. `per-pixel` and `patch-average` stay as
    switchable options (the owner kept them in the forest demo). Measured there: per-pixel made 16
@@ -3702,7 +3702,7 @@ controller's rulings are applied in the body; this table says where.
 | R3-m2 | `LIGHTING_KEYS` lacked the depth keys | added (6.1) |
 | R3-m3 | "QuickLook ignores [physics]" | QuickLook shows a heat panel (6.8b) |
 | R3-m4 | 6.5 still said "through the engine's writer" | by Task 0's text conversion (6.5) |
-| R3-m5 | The status and Task 0 stale against 477bc9dbf | the status names what is built; Task 0 rewritten as what remains, the legacy list in `tests/legacy_sprite_fixtures.py`; which nudge rule each path uses (2.7) |
+| R3-m5 | The status and Task 0 stale against #346's "Sprite palettes: every color unique" | the status names what is built; Task 0 rewritten as what remains, the legacy list in `tests/legacy_sprite_fixtures.py`; which nudge rule each path uses (2.7) |
 | R3-m6 | Rename leftovers | fixed ("a depth 0-F", "is zero", "waits", "shows"; the page's depth tab says "at the default `depth_scale`") |
 | R3-m7 | The physics cell size listed as a lighting speed setting | lighting's speed settings are `LightSteps` and the pixel count; the cell size is the physics' cost (decision 31, 4.1, page) |
 | R3-m8 | "the snapped position"; "the same on every machine" | the world position converted to 1/256 units; the claim limited to replays and pinned cell sizes (4.7 item 4, page) |
@@ -3790,7 +3790,7 @@ R6-I2; this table says where each is applied.
 The audit is `.ledger/triage-tools/sprite-light-data/audit-round-7.txt`: 1 Critical, 5 Important,
 8 Minor. The owner's decisions of 2026-11-25 (decisions 33-37) and the controller's rulings are
 applied across this plan, its page, physics 3.7 and lighting 6b; this table says where. Main was
-merged first (c23e7b5ca: #319 feature flags, #321 format versions in string enumerations).
+merged first (main merged into #346: #319 feature flags, #321 format versions in string enumerations).
 
 | # | Finding | Done |
 |---|---|---|

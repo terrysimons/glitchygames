@@ -17,10 +17,10 @@ suite; tests/test_browser_font_client.py loads it with a stand-in micropip.
 from __future__ import annotations
 
 import zipfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeIs
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 # Where the bundle keeps its wheels, relative to the page
 WHEELS_FOLDER = './wheels/'
@@ -82,7 +82,16 @@ def installer_for(*, wheel_names: Sequence[str]) -> Callable[[], Awaitable[str |
     return install
 
 
-def install_from_boot_config(*, config: dict[str, object]) -> None:
+def is_a_list(value: object) -> TypeIs[list[object]]:
+    """Tell whether a value read from boot_config.json is a list (of values of any kind).
+
+    Returns:
+        True for a list.
+    """
+    return isinstance(value, list)
+
+
+def install_from_boot_config(*, config: Mapping[str, object]) -> None:
     """Install the installer for the wheels boot_config.json names, as the engine's.
 
     Args:
@@ -91,5 +100,5 @@ def install_from_boot_config(*, config: dict[str, object]) -> None:
     from glitchygames.fonts.download_client import install_download_client_installer
 
     wheel_names = config.get('font_download_wheels')
-    names = [str(name) for name in wheel_names] if isinstance(wheel_names, list) else []
+    names = [str(name) for name in wheel_names] if is_a_list(wheel_names) else []
     install_download_client_installer(installer=installer_for(wheel_names=names))

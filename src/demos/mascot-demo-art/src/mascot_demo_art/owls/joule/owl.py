@@ -123,9 +123,9 @@ type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
 
 # Lambert shading: brightness = AMBIENT + DIFFUSE * lambert, as a fraction of the ramp. Joule's
-# own diffuse, not the shared 0.8: drawn so from the start (commit 051a80f16), its lit side
-# reaches each brighter glyph of its five-glyph ramps sooner (the top glyph at lambert 0.85, not
-# 0.9), and the shared value would change its sprite file
+# own diffuse, not the shared 0.8: drawn so from the start (#346, "the owl generator scripts"),
+# its lit side reaches each brighter glyph of its five-glyph ramps sooner (the top glyph at
+# lambert 0.85, not 0.9), and the shared value would change its sprite file
 DIFFUSE: Final = 0.85
 
 

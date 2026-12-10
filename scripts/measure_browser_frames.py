@@ -73,7 +73,8 @@ CHROME_CANDIDATES: Final = (
 )
 # The line Chrome writes to standard error once DevTools listens (--remote-debugging-port=0)
 DEVTOOLS_LISTENING_PATTERN: Final = re.compile(r'DevTools listening on ws://[^:/]+:(?P<port>\d+)/')
-# What boot.py's status line ends with once the game waits for the player's click
+# What the page's status line ends with once the game waits for the player's click
+# (browser/browser_boot.py's main)
 READY_TEXT: Final = ': click to play'
 # The start overlay's middle in page coordinates, or null while it is hidden
 OVERLAY_MIDDLE_EXPRESSION: Final = (
@@ -255,8 +256,9 @@ class DevToolsSession:
 async def click_start_overlay(*, session: DevToolsSession) -> None:
     """Click the middle of the page's start overlay (a real mouse click, as a player's).
 
-    Called once boot.py says the game waits for a click (``READY_TEXT`` on the console):
-    boot.py shows the overlay and listens for the click before it next yields to the page.
+    Called once the page says the game waits for a click (``READY_TEXT`` on the console):
+    browser_boot.py shows the overlay and listens for the click before it next yields to the
+    page.
 
     Raises:
         RuntimeError: When the overlay is not showing.
