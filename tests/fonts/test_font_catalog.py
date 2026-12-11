@@ -45,7 +45,11 @@ from glitchygames.fonts.font_licenses import (
 )
 from glitchygames.fonts.scripts import covered_scripts
 from tests.fonts.catalog_checks import file_problems, filled_engine_face_path
-from tests.fonts.font_fixtures import fixture_catalog
+from tests.fonts.font_fixtures import (
+    fixture_catalog,
+    write_pinned_artifact,
+    write_text_as_windows_does,
+)
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -1102,13 +1106,12 @@ SAMPLE_LICENSE_TEXT = 'Copyright 2020 The Sample Authors\nThe license body.\n'
 ARTIFACT_KINDS = ('license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog')
 
 
-def _artifact_lines(*, kind: str, origin: str, content: str, shown: bool = False) -> str:
-    """Build one ``[[font.required_artifacts]]`` table for the given content.
+def _artifact_lines(*, kind: str, origin: str, data: bytes, shown: bool = False) -> str:
+    """Build one ``[[font.required_artifacts]]`` table pinning the given bytes.
 
     Returns:
         str: The TOML text.
     """
-    data = content.encode('utf-8')
     return (
         '[[font.required_artifacts]]\n'
         f'kind = "{kind}"\norigin = "{origin}"\n'
@@ -1130,10 +1133,9 @@ def _artifact_catalog(
     Returns:
         FontCatalog: The catalog, whose artifacts all name LICENSE.txt.
     """
-    (directory / 'LICENSE.txt').write_text(content, encoding='utf-8')
+    data = write_pinned_artifact(path=directory / 'LICENSE.txt', text=content)
     artifacts = ''.join(
-        _artifact_lines(kind=kind, origin='LICENSE.txt', content=content, shown=shown)
-        for kind in kinds
+        _artifact_lines(kind=kind, origin='LICENSE.txt', data=data, shown=shown) for kind in kinds
     )
     text = _catalog_text().replace('spdx = "OFL-1.1"', f'spdx = "{spdx}"')
     text = text.replace('[[font.files]]', artifacts + '[[font.files]]', 1)
@@ -1265,8 +1267,8 @@ def test_a_cc0_entry_needs_only_its_license_text(tmp_path: Path):
 def test_one_changed_byte_in_a_committed_artifact_fails_offline(tmp_path: Path):
     """Planted defect: a committed artifact edited after pinning fails; no network is used."""
     catalog = _artifact_catalog(directory=tmp_path)
-    (tmp_path / 'LICENSE.txt').write_text(
-        SAMPLE_LICENSE_TEXT.replace('2020', '2021'), encoding='utf-8'
+    write_pinned_artifact(
+        path=tmp_path / 'LICENSE.txt', text=SAMPLE_LICENSE_TEXT.replace('2020', '2021')
     )
 
     problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
@@ -1335,7 +1337,7 @@ def _fetched_entry(*, root: Path, content: str | None) -> FontEntry:
     if content is not None:
         path = fetched_artifact_path(root=root, entry=entry, artifact=artifact)
         path.parent.mkdir(parents=True)
-        path.write_text(content, encoding='utf-8')
+        write_pinned_artifact(path=path, text=content)
     return entry
 
 
@@ -1383,6 +1385,22 @@ def test_missing_artifacts_without_a_cache_root_reports_every_fetched_artifact(t
 
     assert len(reasons) == 1
     assert 'absent' in reasons[0]
+
+
+def test_the_artifact_fixtures_pass_their_pins_where_text_mode_writes_crlf(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """The fixtures write the bytes they pin, so Windows' CRLF text mode cannot break a pin."""
+    write_text_as_windows_does(mocker=mocker)
+    committed_folder = tmp_path / 'committed'
+    committed_folder.mkdir()
+    catalog = _artifact_catalog(directory=committed_folder)
+    fetched_root = tmp_path / 'fetched'
+    fetched_root.mkdir()
+    entry = _fetched_entry(root=fetched_root, content=SAMPLE_LICENSE_TEXT)
+
+    assert license_problems(entry=catalog.fonts[0], catalog=catalog) == []
+    assert missing_artifacts(entry=entry, root=fetched_root) == ()
 
 
 def test_missing_artifacts_reads_committed_artifacts_from_the_catalog_folder(tmp_path: Path):
