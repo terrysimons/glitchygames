@@ -2628,8 +2628,14 @@ def test_a_failed_shuffled_run_names_its_seed_and_how_to_replay_it(mocker):
 # pre-commit's own run of a hook set in a throwaway repository: a minute is far more than it needs
 PRE_COMMIT_TIMEOUT_SECONDS = 60.0
 # The hook stages .pre-commit-config.yaml installs (default_install_hook_types): pre-push alone
-# since the owner stopped committing replay-ledger rows (2026-11-22), which was the commit stage
-HOOK_STAGES = ('pre-push',)
+# from when the owner stopped committing replay-ledger rows (2026-11-22), which was the commit
+# stage, until the large-file check (the owner, 2026-12-10) brought the commit stage back
+HOOK_STAGES = ('pre-commit', 'pre-push')
+# The one hook that sees Markdown: the large-file check (pre-commit's check-added-large-files),
+# added after plans/future-work.md grew to 247 MB (2026-12-06), at its pinned release
+LARGE_FILES_HOOK_REPOSITORY = 'https://github.com/pre-commit/pre-commit-hooks'
+LARGE_FILES_HOOK_RELEASE = 'v6.0.0'
+LARGE_FILES_HOOK_NAME = 'check for added large files'
 
 
 def run_project_hooks_on(*, tmp_path: Path, changed_paths: list[str], stage: str) -> dict[str, str]:
@@ -2637,7 +2643,8 @@ def run_project_hooks_on(*, tmp_path: Path, changed_paths: list[str], stage: str
 
     The configuration is the project's own with each hook's command swapped for one that does
     nothing (a pygrep that never matches, which pre-commit runs in its own interpreter on every
-    platform), so what is checked is pre-commit's choice of which hooks run.
+    platform), so what is checked is pre-commit's choice of which hooks run. A hook from another
+    repository (the large-file check) is made a local one with its own name, so nothing is cloned.
 
     Returns:
         Each hook's name with pre-commit's verdict for it ("Passed": it ran; "Skipped").
@@ -2647,6 +2654,12 @@ def run_project_hooks_on(*, tmp_path: Path, changed_paths: list[str], stage: str
         (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
     )
     for repository_entry in configuration['repos']:
+        if repository_entry['repo'] == LARGE_FILES_HOOK_REPOSITORY:
+            repository_entry['repo'] = 'local'
+            del repository_entry['rev']
+            for hook in repository_entry['hooks']:
+                hook['name'] = LARGE_FILES_HOOK_NAME
+                del hook['args']
         for hook in repository_entry['hooks']:
             hook['language'] = 'pygrep'
             hook['entry'] = 'a^'
@@ -2702,13 +2715,14 @@ def run_project_hooks_on(*, tmp_path: Path, changed_paths: list[str], stage: str
 
 
 @pytest.mark.parametrize('stage', HOOK_STAGES)
-def test_a_markdown_only_change_runs_no_hook(tmp_path, stage):
+def test_a_markdown_only_change_runs_no_hook_but_the_large_file_check(tmp_path, stage):
     """A commit or push that changes only Markdown files skips every check and measurement.
 
     The owner (2026-11-14): skip running checks if only markdown files change; "since we only
     have a markdown change, we don't need to run any code measurements or checks". Markdown
     anywhere: the root's (BUGS.md), the docs' and the plans'. CI still lints the docs and runs
-    the suite on every pull request.
+    the suite on every pull request. The large-file check alone still runs (the owner,
+    2026-12-10): the file it was added for was Markdown, plans/future-work.md at 247 MB.
     """
     verdicts = run_project_hooks_on(
         tmp_path=tmp_path,
@@ -2716,7 +2730,8 @@ def test_a_markdown_only_change_runs_no_hook(tmp_path, stage):
         stage=stage,
     )
 
-    assert set(verdicts.values()) == {'Skipped'}, verdicts
+    assert verdicts.pop(LARGE_FILES_HOOK_NAME) == 'Passed', verdicts
+    assert set(verdicts.values()) <= {'Skipped'}, verdicts
 
 
 @pytest.mark.parametrize('stage', HOOK_STAGES)
@@ -2753,6 +2768,82 @@ def test_the_outer_runs_skip_list_never_reaches_the_hooks_under_test(tmp_path, m
     assert set(verdicts.values()) == {'Passed'}, verdicts
 
 
+def large_files_hook_repository() -> dict[str, Any]:
+    """Return .pre-commit-config.yaml's entry for pre-commit's own hooks (the large-file check).
+
+    Returns:
+        The repository's entry.
+
+    """
+    configuration = yaml.safe_load(
+        (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
+    )
+    entries = [
+        entry for entry in configuration['repos'] if entry['repo'] == LARGE_FILES_HOOK_REPOSITORY
+    ]
+    assert len(entries) == 1
+    return entries[0]
+
+
+def test_a_commit_or_push_with_a_file_over_5_mb_is_refused():
+    """pre-commit's check-added-large-files at 5000 KB, on every staged or pushed file.
+
+    On 2026-12-06 an agent's edit grew plans/future-work.md to 247 MB (a 9-line block repeated
+    255,402 times); every local check passed and GitHub refused the push (GH001), so four
+    branches' history was rewritten. The owner, 2026-12-10: check at commit time, at 5 MB.
+    ``--enforce-all``: that file was modified, not added, and without it the hook checks only
+    added files (shown with the hook itself, 2026-12-10: a modified 7.8 MB file passed). It
+    sees Markdown (no exclude), and it is pinned to a release.
+    """
+    import noxfile
+
+    configuration = yaml.safe_load(
+        (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
+    )
+    entry = large_files_hook_repository()
+
+    assert entry['rev'] == LARGE_FILES_HOOK_RELEASE
+    assert entry['hooks'] == [
+        {
+            'id': noxfile.LARGE_FILES_HOOK,
+            'args': ['--maxkb=5000', '--enforce-all'],
+            'stages': list(HOOK_STAGES),
+        }
+    ]
+    assert configuration['default_install_hook_types'] == list(HOOK_STAGES)
+    assert 'exclude' not in configuration
+    assert 'files' not in configuration
+
+
+def test_ci_runs_the_large_file_check_on_every_change():
+    """The lint session runs it (checks-linux), and so does markdown-checks (Markdown-only).
+
+    The file it was added for was Markdown, and a Markdown-only branch runs markdown-checks
+    instead of checks-linux. pre-commit's own run of the configured hook, over every tracked file.
+    """
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+
+    noxfile._lint_large_files(session)
+
+    assert session.commands == [
+        (
+            'pre-commit',
+            'run',
+            noxfile.LARGE_FILES_HOOK,
+            '--all-files',
+            '--hook-stage',
+            'pre-commit',
+            '--color',
+            'never',
+        )
+    ]
+    assert '_lint_large_files(session)' in inspect.getsource(noxfile.lint_all)
+    assert 'nox -s lint-large-files\n' in circleci_job_texts()['markdown-checks']
+    assert 'nox-lint' in nox_steps_of(circleci_job_texts()[CHECKS_JOB])
+
+
 def test_the_pre_push_hooks_run_the_shuffled_suite():
     """Every push shuffles the suite once (the hook, not CI: CI keeps the files' order)."""
     hooks = (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
@@ -2770,9 +2861,12 @@ def test_every_hook_installs_every_extra_group_and_package():
     configuration = yaml.safe_load(
         (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
     )
+    # The local hooks' commands (another repository's hook, the large-file check, runs in the
+    # environment pre-commit makes for it)
     entries = {
         hook['id']: shlex.split(hook['entry'])
         for repository in configuration['repos']
+        if repository['repo'] == 'local'
         for hook in repository['hooks']
     }
     uv_runs = {name: words for name, words in entries.items() if words[:2] == ['uv', 'run']}

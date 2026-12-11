@@ -261,15 +261,16 @@ holding back code pull requests (the owner, 2026-11-20).
   rename) and runs `scripts/ci_change_scope.py`, which uses Python's standard library only, so
   nothing is installed first. It continues with `.circleci/continue_config.yml`, which holds every
   job, passing the `test-scope` parameter.
-- "Markdown only" is the pre-commit hooks' own definition: every changed path matches their
-  `exclude`, `\.md$` (a Markdown-only commit runs no hook). One definition:
-  `tests/test_ci_change_scope.py` holds the script's pattern to the hooks' file.
+- "Markdown only" is the pre-commit hooks' own definition: every changed path matches each
+  local hook's `exclude`, `\.md$` (a Markdown-only commit runs no hook but the large-file
+  check, below). One definition: `tests/test_ci_change_scope.py` holds the script's pattern to
+  the hooks' file.
 - `test-scope` is `markdown` for such a branch: the macOS, Linux and Windows test jobs, the
   coverage combines and `checks-linux` (whose only Markdown check is the strict docs build) are
   left out (each carries `filters: pipeline.parameters.test-scope ==
-  "all"`), and `markdown-checks` runs on one Linux machine instead: the strict docs build and the
-  tests that read Markdown (`nox -s test-markdown`). Main, a tag, any other change, or a change git
-  can't list gets `all`.
+  "all"`), and `markdown-checks` runs on one Linux machine instead: the strict docs build, the
+  large-file check (`nox -s lint-large-files`) and the tests that read Markdown
+  (`nox -s test-markdown`). Main, a tag, any other change, or a change git can't list gets `all`.
 - The tests that read Markdown are `noxfile.MARKDOWN_TEST_FILES`, which
   `tests/test_ci_config.py` holds to exactly the test files that name a Markdown file in their
   code (a string ending `.md`, or a `*.md` pattern; docstrings and comments don't count), less
@@ -282,6 +283,27 @@ holding back code pull requests (the owner, 2026-11-20).
   another way isn't detected: add it to the list by hand.
 - The workflow is still `build-and-test`, the check main's ruleset requires, so a docs-only pull
   request can still merge.
+
+## The large-file check
+
+**Intent:** a file over 5 MB never reaches a commit (the owner, 2026-12-10). On 2026-12-06 an
+agent's edit grew `plans/future-work.md` to 247 MB (one 9-line block repeated 255,402 times).
+Every local check passed, GitHub refused the push (GH001: over its 100 MB limit), and four
+branches' history had to be rewritten.
+
+- `.pre-commit-config.yaml` runs pre-commit's own `check-added-large-files` (pre-commit-hooks
+  v6.0.0) with `--maxkb=5000` at the commit and again at the push
+  (`default_install_hook_types: [pre-commit, pre-push]`; `.envrc` installs both shims).
+- `--enforce-all`: the hook checks every file the commit stages, or the push changes, not only
+  added ones. Without it a modified file is never checked, and that file was modified (a
+  modified 7.8 MB file passed the hook without the option, 2026-12-10).
+- It is the one hook that sees Markdown: the Markdown exclude is each local hook's own, not the
+  file's, because a file-wide exclude would hide Markdown from every hook.
+- CI runs it over every tracked file: `nox -s lint` (`checks-linux`) and, on a Markdown-only
+  branch, `nox -s lint-large-files` in `markdown-checks`. That catches a commit made without the
+  hooks (`--no-verify`, a clone that never installed them).
+- `tests/test_ci_config.py` holds the hook's release, its options and stages, and the CI steps.
+  The largest tracked file is 1.6 MB (`src/apps/bitmappy/src/bitmappy/resources/bitmappy.png`).
 
 ## Memory by test file
 

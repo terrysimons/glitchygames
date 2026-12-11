@@ -283,7 +283,7 @@ commands:
   nox-lint:
     steps:
       - run:
-          name: "Lint (ruff, the strict docs build, YAML, TOML, deps, dead code)"
+          name: "Lint (ruff, the strict docs build, YAML, TOML, deps, dead code, large files)"
           # The strict docs build went quiet for minutes while scripts/mkdocs_hooks.py made the
           # complexity graphs: job 5089 (#261) was killed at the default 10 minutes once #285
           # moved the docs build to Linux. Only a deploy generates them now (a placeholder here),
@@ -1012,6 +1012,14 @@ jobs:
             set -euo pipefail
             export PATH="$HOME/.local/bin:$PATH"
             nox -s lint-docs
+      # The large-file check (nox -s lint runs it in checks-linux, which this branch skips): the
+      # file it was added for was Markdown (plans/future-work.md at 247 MB, 2026-12-06)
+      - run:
+          name: "Refuse any tracked file over 5 MB (nox -s lint-large-files)"
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s lint-large-files
       - run:
           name: "Run the tests that read Markdown (nox -s test-markdown)"
           command: |

@@ -242,6 +242,28 @@ def _lint_dead_code(session: nox.Session) -> None:
     session.run('vulture', *_SOURCE_PACKAGE_DIRS, 'vulture_whitelist.py', '--min-confidence=80')
 
 
+# The commit hook's large-file check (.pre-commit-config.yaml: over 5 MB stops a commit), run by
+# CI over every tracked file: a commit made without the hooks (--no-verify, a clone that never
+# installed them) is caught before review, not only by GitHub's 100 MB refusal (GH001), which
+# forced four branches' history to be rewritten on 2026-12-06. One definition: pre-commit's own
+# run of the hook as configured (its --maxkb and --enforce-all)
+LARGE_FILES_HOOK = 'check-added-large-files'
+
+
+def _lint_large_files(session: nox.Session) -> None:
+    """Refuse a tracked file over the commit hook's size limit (pre-commit's large-file check)."""
+    session.run(
+        'pre-commit',
+        'run',
+        LARGE_FILES_HOOK,
+        '--all-files',
+        '--hook-stage',
+        'pre-commit',
+        '--color',
+        'never',
+    )
+
+
 # The Python every other session runs on (format, lint, type checks, docs, security, benchmarks,
 # builds, complexity, the timer report): 3.15, the development version (the owner, 2026-11-18:
 # "Switch the builds over to 3.15", "Only 3.15 for macos too", "pin 3.15", "Also upgrade
@@ -274,7 +296,7 @@ def format_check(session: nox.Session) -> None:
 
 @nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='lint')
 def lint_all(session: nox.Session) -> None:
-    """Run all linters (code, docs, YAML, TOML, deps, dead code)."""
+    """Run all linters (code, docs, YAML, TOML, deps, dead code, large files)."""
     _install_from_lockfile(session)
     _lint_code(session)
     _lint_docs(session)
@@ -284,6 +306,7 @@ def lint_all(session: nox.Session) -> None:
     _lint_toml(session)
     _lint_dependencies(session)
     _lint_dead_code(session)
+    _lint_large_files(session)
 
 
 # ---------------------------------------------------------------------------
@@ -746,6 +769,13 @@ def lint_dead_code(session: nox.Session) -> None:
     """Detect dead code with vulture."""
     _install_from_lockfile(session)
     _lint_dead_code(session)
+
+
+@nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='lint-large-files', default=False)
+def lint_large_files(session: nox.Session) -> None:
+    """Refuse any tracked file over 5 MB with the commit hook's own check (pre-commit)."""
+    _install_from_lockfile(session)
+    _lint_large_files(session)
 
 
 # ---------------------------------------------------------------------------
