@@ -2513,6 +2513,50 @@ def test_the_combine_session_audits_the_share_records_before_combining(monkeypat
     assert session.commands[0][0] == 'install'
 
 
+def test_the_combine_session_checks_the_measured_files_before_its_report(monkeypatch):
+    """Only the repository's files were measured, checked before ``coverage html`` reads them.
+
+    A test's planted module (its temp folder, on another machine) stopped #346's report with "No
+    source for code"; the check names the file and says where to omit it
+    (tests/coverage_measured_files.py).
+    """
+    import noxfile
+
+    monkeypatch.chdir(PROJECT_ROOT)
+    session = RecordingSession(posargs=['coverage-data/linux-test-3.15'])
+
+    noxfile.coverage_combine(session)
+
+    assert session.commands[2:5] == [
+        ('coverage', 'combine', '--keep', 'coverage-data/linux-test-3.15'),
+        ('python', '-m', 'tests.coverage_measured_files', '.coverage'),
+        ('coverage', 'html'),
+    ]
+
+
+def test_the_test_session_checks_the_measured_files_after_both_runs(tmp_path, monkeypatch):
+    """After the two pytest runs, the measured files are checked: a planted module fails locally.
+
+    The local report reads the planted file where the test left it, so it passes; only this check
+    stops it before CI's combine machine does.
+    """
+    import noxfile
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / '.coverage').write_bytes(b'')
+    installed = '.nox/test-3-15/lib/python3.15/site-packages/glitchygames'
+    session = RecordingSession(posargs=[], outputs={'python': f'{installed}\n'})
+
+    noxfile.test(session)
+
+    check = ('python', '-m', 'tests.coverage_measured_files', '.coverage')
+    pytest_runs = [
+        index for index, command in enumerate(session.commands) if command[0] == 'pytest'
+    ]
+    assert len(pytest_runs) == 2
+    assert session.commands.index(check) > pytest_runs[-1]
+
+
 @pytest.mark.parametrize(
     ('command', 'copy'),
     [

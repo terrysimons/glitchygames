@@ -1179,7 +1179,8 @@ def test(session: nox.Session) -> None:
         )
     except CommandFailed:
         failed = True
-    if failed:
+    measured_only_repository_files = _measured_only_repository_files(session)
+    if failed or not measured_only_repository_files:
         session.error(f'The tests failed. {description}')
     if not filled:
         session.error(_font_cache_fill_failure())
@@ -1230,6 +1231,29 @@ MARKDOWN_NAMED_BUT_NOT_READ_TEST_FILES = {
         'names COPYRIGHT.md as a tool-written license path; reads no repository Markdown'
     ),
 }
+
+
+def _measured_only_repository_files(session: nox.Session) -> bool:
+    """Check the test session's coverage data names only the repository's files.
+
+    A test's module planted in its temp folder passes the local report, which still finds the
+    file, and stops CI's combine machine, which does not (tests/coverage_measured_files.py).
+    No data file (a run with coverage off) has nothing to check.
+
+    Args:
+        session: The test session.
+
+    Returns:
+        False when the check named a file outside the repository.
+
+    """
+    if not Path(COVERAGE_DATA_FILE).is_file():
+        return True
+    try:
+        session.run('python', '-m', MEASURED_FILES_MODULE, COVERAGE_DATA_FILE)
+    except CommandFailed:
+        return False
+    return True
 
 
 @nox.session(python=list(TEST_PYTHONS[-1:]), reuse_venv=False, name='test-markdown', default=False)
@@ -1467,6 +1491,11 @@ COVERAGE_REQUIRED_PERCENT = 100
 # The audit of a split CI job's share records (every test file and dealt test run once), run
 # before its coverage is combined: python -m with the repository root as the working directory
 SPLIT_AUDIT_MODULE = 'tests.circleci_split_records'
+# The check that coverage measured only the repository's files (a test's planted module in its
+# temp folder fails the combine machine's report), run on the combined data after the tests, and
+# the data file pytest-cov and coverage combine write
+MEASURED_FILES_MODULE = 'tests.coverage_measured_files'
+COVERAGE_DATA_FILE = '.coverage'
 
 
 def locked_version(*, package: str, lock: str) -> str:
@@ -1509,6 +1538,7 @@ def coverage_combine(session: nox.Session) -> None:
     directory = session.posargs[0] if session.posargs else str(COVERAGE_DATA_DIRECTORY)
     session.run('python', '-m', SPLIT_AUDIT_MODULE, directory)
     session.run('coverage', 'combine', '--keep', directory)
+    session.run('python', '-m', MEASURED_FILES_MODULE, COVERAGE_DATA_FILE)
     session.run('coverage', 'html')
     session.run('coverage', 'report', f'--fail-under={COVERAGE_REQUIRED_PERCENT}')
 
