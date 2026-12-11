@@ -287,6 +287,20 @@ arc was lost. What follows is left.
 
 ## Engine context (2026-10-28, sub-plan 2)
 
+- **Process-wide pygame settings the leaked-state guard does not watch yet** (found 2026-12-10,
+  #346, when it began watching `pygame.freetype`'s default resolution). The guard is
+  `tests/leaked_state_guard.py` (`watch_process_state`, its `SETTINGS`; tested by
+  `tests/test_leaked_state_guard.py`'s `PLANTED_LEAKS`); what running an engine changes is reset by
+  `tests/engine_written_state.py` instead. Not yet watched or reset, so a test that changes one
+  passes it to every later test on its worker: `pygame.mixer.set_reserved` (`audio/voices.py`),
+  `pygame.mouse.set_visible` (Bitmappy's `animated_canvas.py`), `pygame.mouse.set_cursor` and
+  `pygame.display.set_icon` (`engine/game_engine.py`), and text input start and stop
+  (`pygame.key.start_text_input` / `stop_text_input`, `ui/text_widgets.py`). Each needs a reader, a planted-leak case, and a
+  check that no current test leaks it. pygame-ce 2.5.8 reads only the mouse's
+  (`mouse.get_visible`, `mouse.get_cursor`); text input, the icon and the reserved channel count
+  have no reader (`set_text_input_rect`, `set_icon` and `set_reserved` only), so for those the
+  guard would track its own record of the calls, or the reset would set them back each test.
+
 - **Dig into the scene manager's `options` versus `engine_options`** (the owner, 2026-10-28:
   "dig into options vs engine_options on the manager later on"). Sub-plan 2
   (`plans/2026-10-27-engine-context-2-engine-state.md`, C7) names the scene manager's copy of the
