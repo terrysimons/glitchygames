@@ -465,7 +465,9 @@ def test_add_owls_to_demo_lists_the_present_owls_in_roster_order(tmp_path, run_a
     copy_demo_owl_lists(destination=tmp_path, owls=['puca', 'byte', 'hertz', 'nixie'])
     for relative in OWL_LIST_FILES:
         copied = tmp_path / relative
-        copied.write_bytes(copied.read_bytes().replace(b'\n', line_end.encode('ascii')))
+        # LF first: a Windows checkout's copies already end lines with CRLF
+        lines = copied.read_bytes().replace(b'\r\n', b'\n')
+        copied.write_bytes(lines.replace(b'\n', line_end.encode('ascii')))
     originals = {
         relative: (tmp_path / relative).read_text(encoding='utf-8') for relative in OWL_LIST_FILES
     }
