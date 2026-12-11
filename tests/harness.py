@@ -80,6 +80,7 @@ from glitchygames.audio.voices import release_channels
 from glitchygames.audio.waves import WAVE_REGISTRY_SLOT
 from glitchygames.backgrounds import (
     DEFAULT_BACKGROUND_PATTERN,
+    clear_background_pattern_cache,
     set_active_default_background_pattern,
 )
 from glitchygames.clipboard import InProcessClipboard, install_clipboard
@@ -739,6 +740,21 @@ def empty_engine_sprite_cache():
             'A shared sprite compile was written into (its frames are shared by every sprite '
             f'loaded from the same text; write through SpriteFrame.image or .pixels): {changed}'
         )
+
+
+@pytest.fixture(autouse=True)
+def empty_background_pattern_cache():
+    """Start and end each test with an empty cache of background patterns.
+
+    Each cached pattern (glitchygames.backgrounds ``_drawn_pattern_surface``, eight kept) is a
+    whole surface at its size. A game uses one screen size; a test run cycles through many, so
+    kept for the whole run the cache held 25 MiB of surfaces on #346's Linux CI share
+    (2026-12-10), memory the Linux job's guard counts. The test canvas is drawn again at the
+    next test's setup (about 0.13 ms at 800x600; the channel 3 canvas, about 34 ms).
+    """
+    clear_background_pattern_cache()
+    yield
+    clear_background_pattern_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -1444,6 +1460,7 @@ def per_context_state_resets(
 
 @pytest.fixture
 def engine_cache_resets(
+    empty_background_pattern_cache,
     empty_engine_sound_cache,
     empty_engine_sprite_cache,
     empty_instrument_catalog_builds,
@@ -1455,6 +1472,7 @@ def engine_cache_resets(
     than the lint allows.
 
     Args:
+        empty_background_pattern_cache: Requested only to be torn down after the leak check.
         empty_engine_sound_cache: Requested only to be torn down after the leak check.
         empty_engine_sprite_cache: Requested only to be torn down after the leak check.
         empty_instrument_catalog_builds: Requested only to be torn down after the leak check.

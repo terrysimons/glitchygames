@@ -9,6 +9,7 @@ from fractions import Fraction
 import pygame
 import pytest
 
+from glitchygames import backgrounds as backgrounds_module
 from glitchygames.backgrounds import (
     BAR_BLUE,
     BAR_GREY,
@@ -28,12 +29,14 @@ from glitchygames.backgrounds import (
     paint_default_background,
     set_active_default_background_pattern,
 )
+from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.fonts import resolver as resolver_module
 from glitchygames.fonts.catalog import engine_catalog
 from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
 from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
+from tests.display_canvas import CANVAS_PATTERN
 from tests.fonts.test_font_manager import engine_catalog_with_corrupt_file, run_engine_of
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
@@ -292,6 +295,32 @@ class TestCacheAndDefault:
     def test_the_choices_are_the_option_values(self):
         """The patterns' values are the --default-background choices."""
         assert [pattern.value for pattern in BackgroundPattern] == ['test-pattern', 'channel-3']
+
+    @pytest.mark.parametrize('test_order', ['first', 'second'])
+    def test_every_test_starts_with_no_pattern_an_earlier_test_drew(self, test_order):
+        """The harness empties the pattern cache after each test: no earlier test's pattern stays.
+
+        Each cached pattern is a whole surface at its size, and a run's tests use many display
+        sizes: kept for the whole run, the cache's surfaces held 25 MiB on #346's Linux CI share
+        (2026-12-10), memory the job's guard counts. What a test may start with is the canvas
+        at the display's size, which the harness shows as each test is set up.
+        """
+        # The pattern cache (backgrounds._drawn_pattern_surface), which the harness empties
+        pattern_cache = backgrounds_module._drawn_pattern_surface
+        display_surface = required(pygame.display.get_surface(), what='the test display')
+        entries_at_start = pattern_cache.cache_info().currsize
+        hits_before = pattern_cache.cache_info().hits
+
+        background_pattern_surface(pattern=CANVAS_PATTERN, size=display_surface.get_size())
+
+        # At most one entry, and it is the canvas at this size (asking for it was a hit)
+        assert entries_at_start <= 1, test_order
+        assert pattern_cache.cache_info().currsize == 1, test_order
+        assert pattern_cache.cache_info().hits == hits_before + entries_at_start, test_order
+
+        # A pattern no harness step draws, left cached for the next test
+        background_pattern_surface(pattern=BackgroundPattern.TEST_PATTERN, size=(123, 45))
+        assert pattern_cache.cache_info().currsize == 2, test_order
 
 
 class TestEngineContextIsolation:
