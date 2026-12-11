@@ -30,7 +30,12 @@ from glitchygames.debug import DebugPanel
 from glitchygames.engine import GameEngine
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.engine_context import EngineContext
-from glitchygames.events import FPSEVENT, allow_every_event_type
+from glitchygames.events import (
+    FPSEVENT,
+    JOYBATTERYUPDATED,
+    SDL_ONLY_EVENT_TYPE_NAMES,
+    allow_every_event_type,
+)
 from glitchygames.events.sprite_spawn import SpriteSpawn, post_sprite_spawn
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.devices import (
@@ -114,6 +119,7 @@ from glitchygames.replay.driver import (
     write_bookmarked_copy,
 )
 from glitchygames.replay.input_blocking import REAL_INPUT_EVENT_TYPES, EventTypeBlock
+from glitchygames.replay.playback import PLAYBACK_HELD_EVENT_TYPES
 from glitchygames.replay.processing import machine_description
 from glitchygames.replay.rebuild import REBUILD_PROGRESS_INTERVAL_SECONDS, Rebuild, ViewerState
 from glitchygames.replay.tools.golden_traces import (
@@ -3004,6 +3010,7 @@ class TestRealInputBlocking:
             pygame.JOYDEVICEADDED,
             pygame.CONTROLLERDEVICEREMAPPED,
             pygame.CONTROLLERSENSORUPDATE,
+            JOYBATTERYUPDATED,
             pygame.AUDIODEVICEADDED,
             pygame.DROPFILE,
             pygame.WINDOWFOCUSLOST,
@@ -3011,8 +3018,13 @@ class TestRealInputBlocking:
         } <= blocked_types
         assert pygame.QUIT not in blocked_types
         assert pygame.WINDOWCLOSE not in blocked_types
+        # Every SDL type the engine names itself is blocked too (pygame-ce gives it no name)
+        assert set(SDL_ONLY_EVENT_TYPE_NAMES) <= blocked_types
         assert all(event_type < pygame.USEREVENT for event_type in blocked_types)
         assert len(blocked_types) == len(REAL_INPUT_EVENT_TYPES)
+
+    def test_the_engines_sdl_only_device_events_are_held_for_the_live_game_during_a_scope(self):
+        assert set(SDL_ONLY_EVENT_TYPE_NAMES) <= PLAYBACK_HELD_EVENT_TYPES
 
     @pytest.mark.draws_frames
     def test_real_input_is_blocked_during_the_replay(self, mocker, tmp_path):

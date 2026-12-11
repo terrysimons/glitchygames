@@ -249,7 +249,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Self
 import pygame
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from glitchygames.events import AUDIO_EVENTS, WINDOW_EVENTS
+from glitchygames.events import AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
 from glitchygames.input.state import current_input
 from glitchygames.logical_names import logical_module_name, logical_name
 from glitchygames.randomness import capture_stream_states
@@ -332,6 +332,7 @@ PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     pygame.FINGERUP,
     pygame.JOYDEVICEADDED,
     pygame.JOYDEVICEREMOVED,
+    *SDL_ONLY_EVENT_TYPE_NAMES,
     pygame.CONTROLLERDEVICEADDED,
     pygame.CONTROLLERDEVICEREMOVED,
     pygame.CONTROLLERDEVICEREMAPPED,

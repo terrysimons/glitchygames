@@ -13,7 +13,10 @@ timed per frame:
 - record_frame: the whole of ``GameplayRecorder.record_frame`` (sample, hash, write and the rest)
 
 A clone needs only the first two (and dt). With ``--clone-load NAME`` a stand-in clone
-(clone_loop) replays that recording flat out beside the game for the whole run.
+(clone_loop) replays that recording flat out beside the game for the whole run. A clone that
+ended before the live run did (its replay diverged, or it crashed) was no load for part of the
+run, so the run fails (``CloneEndedError``), naming the recording and the clone's exit status,
+with the clone's output.
 
 Usage:
     uv run python -m scripts.mirror_measurements.live_stream_cost --game mr_muncher --output DIR
@@ -30,7 +33,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TextIO
 
 from scripts.mirror_measurements.common import (
     PROJECT_ROOT,
@@ -41,6 +44,7 @@ from scripts.mirror_measurements.common import (
 )
 
 if TYPE_CHECKING:
+    import subprocess
     from collections.abc import Callable
 
     from glitchygames.audio.accounting import AudioFrameAccount
@@ -60,6 +64,80 @@ GOLDEN_SCRIPT_FRAMES = {
 NATIVE_VIDEO_DRIVERS = {'darwin': 'cocoa', 'win32': 'windows'}
 CLONE_START_SECONDS = 1.0
 FRAME_BUDGET_SECONDS = 1 / 60.01
+# How much of an ended clone's output its failure shows
+CLONE_OUTPUT_SHOWN_CHARACTERS = 4000
+
+
+class CloneEndedError(RuntimeError):
+    """The clone ended before the live run did, so the with-clone run had no clone for a while.
+
+    Attributes:
+        clone_load: The recording the clone replayed.
+        returncode: The clone's exit status.
+
+    """
+
+    def __init__(self, *, clone_load: str, returncode: int, output: str) -> None:
+        """Name the recording and the exit status, and show the end of the clone's output.
+
+        Args:
+            clone_load: The recording the clone replayed.
+            returncode: The clone's exit status.
+            output: The clone's output and errors.
+
+        """
+        super().__init__(
+            f'clone load {clone_load!r} ended (exit status {returncode}) before the live run '
+            "did, so this run's with-clone numbers are not; the clone's output:\n"
+            f'{output[-CLONE_OUTPUT_SHOWN_CHARACTERS:]}'
+        )
+        self.clone_load = clone_load
+        self.returncode = returncode
+
+
+def clone_command(*, clone_load: str) -> list[str]:
+    """The clone's command: clone_loop replaying ``clone_load`` until stopped.
+
+    Returns:
+        The command.
+
+    """
+    return [sys.executable, '-m', 'scripts.mirror_measurements.clone_loop', clone_load]
+
+
+def start_clone(*, clone_load: str, clone_output: TextIO) -> subprocess.Popen[str]:
+    """Start the clone beside the live game, its output and errors into ``clone_output``.
+
+    Returns:
+        The clone's process.
+
+    """
+    from glitchygames.process import start_command
+
+    return start_command(
+        command=clone_command(clone_load=clone_load),
+        environment=os.environ,
+        output=clone_output,
+    )
+
+
+def fail_if_the_clone_ended(
+    *, clone: subprocess.Popen[str], clone_output: TextIO, clone_load: str
+) -> None:
+    """Check the clone is still running, as the live run ends (before it is stopped).
+
+    clone_loop runs until stopped, but returns at once with a failed replay's exit code (a
+    divergence of the recording it replays included).
+
+    Raises:
+        CloneEndedError: If it has already ended.
+
+    """
+    returncode = clone.poll()
+    if returncode is None:
+        return
+    clone_output.seek(0)
+    raise CloneEndedError(clone_load=clone_load, returncode=returncode, output=clone_output.read())
 
 
 def timed[**Parameters, Result](
@@ -92,7 +170,7 @@ def run_live(*, game: str, output: Path, clone_load: str | None) -> dict[str, An
     import pygame
 
     from glitchygames import recording, tracing
-    from glitchygames.process import start_command, stop_command
+    from glitchygames.process import stop_command
     from scripts.record_scripted_session import record_golden_session
 
     frame_pieces: dict[str, float] = {}
@@ -159,16 +237,7 @@ def run_live(*, game: str, output: Path, clone_load: str | None) -> dict[str, An
             replaced(owner=recording.RecordingSources, name='end_frame', replacement=ending)
         )
         if clone_load is not None:
-            clone = start_command(
-                command=[
-                    sys.executable,
-                    '-m',
-                    'scripts.mirror_measurements.clone_loop',
-                    clone_load,
-                ],
-                environment=os.environ,
-                output=clone_output,
-            )
+            clone = start_clone(clone_load=clone_load, clone_output=clone_output)
             time.sleep(CLONE_START_SECONDS)
         try:
             record_golden_session(
@@ -177,6 +246,11 @@ def run_live(*, game: str, output: Path, clone_load: str | None) -> dict[str, An
                 path=output / f'{label_for(game=game, clone_load=clone_load)}.jsonl.gz',
                 exercise_controls=True,
             )
+            # Before stopping it: a clone that already ended was no load for part of the run
+            if clone is not None and clone_load is not None:
+                fail_if_the_clone_ended(
+                    clone=clone, clone_output=clone_output, clone_load=clone_load
+                )
         finally:
             if clone is not None:
                 stop_command(process=clone)

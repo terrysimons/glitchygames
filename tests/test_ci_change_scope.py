@@ -104,12 +104,22 @@ def test_the_definition_is_the_pre_commit_hooks_own():
 
     One definition: .pre-commit-config.yaml names the pattern, and the script decides with the
     same one, so a path the hooks treat as Markdown is the one CI treats as Markdown.
+
+    The pattern is each local hook's own ``exclude`` (the large-file check, from pre-commit's
+    own repository, sees Markdown too: the owner, 2026-12-10), so every local hook must name it.
     """
     hooks = yaml.safe_load((PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8'))
+    excludes = {
+        hook['id']: hook.get('exclude')
+        for repository in hooks['repos']
+        if repository['repo'] == 'local'
+        for hook in repository['hooks']
+    }
 
-    assert hooks['exclude'] == ci_change_scope.MARKDOWN_PATTERN
+    assert excludes
+    assert set(excludes.values()) == {ci_change_scope.MARKDOWN_PATTERN}, excludes
     for path in (*MARKDOWN_PATHS, *OTHER_PATHS):
-        hooks_skip = re.search(hooks['exclude'], path) is not None
+        hooks_skip = re.search(ci_change_scope.MARKDOWN_PATTERN, path) is not None
         assert hooks_skip == ci_change_scope.changes_only_markdown(paths=[path]), path
 
 

@@ -1,7 +1,9 @@
 """What the mirror measurements share: the recordings, a hooked headless replay, and percentiles.
 
 The replay hook follows scripts/ai_behaviour/capture.py: it wraps ``ReplaySources.end_frame`` and
-runs the game's console script in this process with ``--replay-trace PATH --headless``.
+replays the recording headless in this process (``replay_recording_in_this_process``). A replay
+that ends before its recording does (a divergence stops a headless replay) raises
+``ReplayCutShortError``, so a measurement never passes on part of a recording.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
     from glitchygames.audio.accounting import AudioFrameAccount
+    from glitchygames.exit_codes import ExitCode
     from glitchygames.scenes import Scene
     from glitchygames.supervision import ControlEvent
 
@@ -83,6 +86,31 @@ RECORDINGS: tuple[Recording, ...] = (
     ),
 )
 RECORDING_NAMES = tuple(recording.name for recording in RECORDINGS)
+
+
+class ReplayCutShortError(RuntimeError):
+    """A measured replay ended with an exit code other than SUCCESS, before its recording's end.
+
+    Attributes:
+        recording: The recording.
+        exit_code: The replay's exit code.
+
+    """
+
+    def __init__(self, *, recording: Recording, exit_code: ExitCode) -> None:
+        """Name the recording and the exit code.
+
+        Args:
+            recording: The recording.
+            exit_code: The replay's exit code.
+
+        """
+        super().__init__(
+            f'{recording.name}: the replay of {recording.path} exited {exit_code.describe()} '
+            'before its end (its report is above), so it measured only the frames before that'
+        )
+        self.recording = recording
+        self.exit_code = exit_code
 
 
 class Percentiles(BaseModel):
@@ -191,9 +219,15 @@ def replay_with_hook(
 
     ``on_frame(frame, scene, processing_seconds)`` runs before the doors end the frame; frames
     are counted from 0 as the replay runs them.
+
+    Raises:
+        ReplayCutShortError: If the replay's exit code is anything but SUCCESS (a divergence, a
+            refused recording, a crash): ``on_frame`` saw only the frames before it.
+
     """
+    from glitchygames.exit_codes import ExitCode
     from glitchygames.replay import driver
-    from glitchygames.replay.tools.children import game_entry_point
+    from glitchygames.replay.tools.children import replay_recording_in_this_process
 
     use_dummy_drivers()
     real_end = driver.ReplaySources.end_frame
@@ -223,21 +257,14 @@ def replay_with_hook(
         )
 
     driver.ReplaySources.end_frame = ending
-    saved_argv = sys.argv
-    sys.argv = [
-        recording.console_script,
-        '--replay-trace',
-        str(recording.absolute_path),
-        '--headless',
-        '--log-level',
-        'error',
-    ]
     try:
-        with contextlib.suppress(SystemExit):
-            game_entry_point(console_script=recording.console_script).load()()
+        exit_code = replay_recording_in_this_process(
+            console_script=recording.console_script, path=recording.absolute_path
+        )
     finally:
-        sys.argv = saved_argv
         driver.ReplaySources.end_frame = real_end
+    if exit_code is not ExitCode.SUCCESS:
+        raise ReplayCutShortError(recording=recording, exit_code=exit_code)
 
 
 def recorded_frame_seconds(*, path: Path) -> list[float]:
