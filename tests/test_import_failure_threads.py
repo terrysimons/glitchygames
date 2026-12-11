@@ -232,6 +232,17 @@ def section(output: str, title: str) -> str:
     return output.partition(f' {title} ')[2].partition('\n---')[0]
 
 
+def removal_block(removals: str, made_by: str) -> str:
+    """Return the newest removal entry made by a call (a patch.dict end also clears first)."""
+    starts = [
+        index
+        for index in range(len(removals))
+        if removals[index] == '#' and removals[index:].partition(' ')[2].startswith(made_by)
+    ]
+    # The report lists the newest first
+    return removals[starts[0] :].partition('\n#')[0]
+
+
 @pytest.mark.parametrize(
     ('prepare', 'remove', 'made_by'),
     [
@@ -275,13 +286,13 @@ def test_a_removal_during_another_threads_import_is_named_and_marked(
     output = result.stdout.str()
     assert "KeyError: 'pauses_mid_import'" in output
     removals = section(output, REMOVALS_SECTION_TITLE)
-    newest = removals[removals.index('#') :]
+    newest = removal_block(removals, made_by)
     assert newest.split('\n')[0].partition(' ')[2].startswith(made_by)
     assert newest.split('\n')[0].endswith('*** MAY OVERLAP AN IMPORT ***')
     assert 'pauses_mid_import' in newest.split('\n')[1]
     assert (
-        'thread: MainThread (the main thread), '
-        'during: test_probe.py::test_import_meets_a_removal' in newest
+        'thread: MainThread (ident ' in newest
+        and ', the main thread), during: test_probe.py::test_import_meets_a_removal' in newest
     )
     assert 'may overlap: pauses_mid_import (another thread)' in newest
     assert 'test_probe.py:' in newest
@@ -355,7 +366,9 @@ def test_a_recorded_removal_falls_between_the_points_of_the_import(pytester, mon
     }
     between = next(
         line
-        for line in section(output, REMOVALS_SECTION_TITLE).splitlines()
+        for line in removal_block(
+            section(output, REMOVALS_SECTION_TITLE), 'patch.dict(sys.modules) ending'
+        ).splitlines()
         if "between the load probe's events" in line
     )
     began, ended = (int(part.split(',')[0]) for part in between.split('#')[1:])
