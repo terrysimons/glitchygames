@@ -64,23 +64,20 @@ def newest_order(recorder) -> int:
     return max((removal.order for removal in recorder.removals()), default=0)
 
 
-def newest_made_by(recorder, prefix: str):
-    """The newest removal whose maker starts with a prefix (a patch.dict end also clears first)."""
-    return next(removal for removal in recorder.removals() if removal.made_by.startswith(prefix))
-
-
 def test_a_patch_dict_end_records_what_it_removed_and_where(recorder, mocker, request):
     """The entry names the call, the names, the thread, the test and the calling line."""
     mocker.patch.dict(sys.modules)
     sys.modules[STAND_IN] = types.ModuleType(STAND_IN)
     mocker.stopall()
 
-    removal = newest_made_by(recorder, 'patch.dict(sys.modules) ending')
+    removal = recorder.removals()[0]
+    assert removal.made_by.startswith('patch.dict(sys.modules) ending')
     assert STAND_IN in removal.names_removed
     assert removal.removed_count == len(removal.names_removed)
     assert removal.whole_dictionary
     assert removal.on_main_thread
     assert removal.thread_name == threading.main_thread().name
+    assert removal.thread_ident == threading.get_ident()
     assert removal.test_node_id == request.node.nodeid
     assert any(line.startswith(f'{__file__}:') for line in removal.stack)
     assert len(removal.stack) <= STACK_LINES_KEPT
@@ -96,11 +93,11 @@ def test_a_patch_dict_ending_as_a_block_or_a_decorator_is_recorded(recorder, moc
 
     with patch_dict(sys.modules):
         add_the_stand_in()
-    as_a_block = newest_made_by(recorder, 'patch.dict(sys.modules) ending')
+    as_a_block = recorder.removals()[0]
     patch_dict('sys.modules')(add_the_stand_in)()
-    as_a_decorator = newest_made_by(recorder, 'patch.dict(sys.modules) ending')
+    as_a_decorator = recorder.removals()[0]
 
-    assert as_a_decorator.order > as_a_block.order
+    assert as_a_decorator.order == as_a_block.order + 1
     for removal in (as_a_block, as_a_decorator):
         assert removal.made_by.startswith('patch.dict(sys.modules) ending')
         assert STAND_IN in removal.names_removed
@@ -116,7 +113,7 @@ def test_a_patch_dict_start_is_recorded_only_when_it_clears(recorder, mocker):
     for target in (sys.modules, 'sys.modules'):
         # The dictionary is put back at once: nothing may be imported while it is empty
         mocker.patch.dict(target, dict(sys.modules), clear=True)
-        started = newest_made_by(recorder, 'patch.dict(sys.modules, clear=True)')
+        started = recorder.removals()[0]
         mocker.stopall()
         assert started.made_by == 'patch.dict(sys.modules, clear=True) starting'
         assert started.names_removed == ()
@@ -515,7 +512,7 @@ def test_a_whole_restore_may_overlap_a_load_it_removed_nothing_of(
     finally:
         sys.modules.pop('restores_probe', None)
 
-    removal = newest_made_by(recorder, 'patch.dict(sys.modules) ending')
+    removal = recorder.removals()[0]
     assert removal.names_removed == ()
     assert removal.may_overlap == (LoadInProgress(module='restores_probe', same_thread=True),)
 
@@ -553,7 +550,7 @@ def test_a_load_that_began_during_the_call_is_listed_too(
 
 def test_every_method_is_there_to_wrap(recorder):
     """A pytest or Python that renames one fails here, and nowhere else."""
-    assert len(module_removals.wrapped_methods()) == 6
+    assert len(module_removals.wrapped_methods()) == 5
     assert recorder.not_wrapped == []
     for method in wrapped_now():
         assert vars(method)[RECORDER_ATTRIBUTE] is recorder
@@ -801,7 +798,7 @@ PATCH_DICT = type(mock.patch.dict({{}}))
 def methods():
     return [vars(PATCH_DICT)['_patch_dict'], vars(PATCH_DICT)['_unpatch_dict'],
             vars(SysModulesSnapshot)['restore'], vars(pytest.MonkeyPatch)['delitem'],
-            vars(pytest.MonkeyPatch)['undo'], threading.Thread.start, vars(mock)['_clear_dict']]
+            vars(pytest.MonkeyPatch)['undo'], threading.Thread.start]
 
 ORIGINALS = methods()
 
@@ -867,87 +864,6 @@ def test_a_removal_is_placed_among_the_load_probes_events(recorder, mocker, stan
     assert "between the load probe's events: after #41, up to #43" in ended
 
 
-CLEAR_STEP = 'unittest.mock._clear_dict(sys.modules)'
-
-
-def test_the_clear_step_of_a_patch_dict_end_is_recorded_for_sys_modules_only(recorder, mocker):
-    """Mock's ``_clear_dict`` is wrapped: it records sys.modules, and no other dict."""
-    before = newest_order(recorder)
-    other = {'key': 1}
-
-    mock_module = mocker.mock_module
-    assert mock_module._clear_dict(other) is None
-    assert other == {}
-    assert newest_order(recorder) == before
-
-    assert hasattr(mock_module._clear_dict, RECORDER_ATTRIBUTE)
-    recorded = recorder.wrapping(
-        original=mocker.Mock(return_value='what the original returned'),
-        made_by=CLEAR_STEP,
-        decide=module_removals.clear_dictionary,
-        records_end=False,
-    )
-    assert recorded(sys.modules) == 'what the original returned'
-    removal = recorder.removals()[0]
-    assert removal.made_by == CLEAR_STEP
-    assert removal.whole_dictionary
-    assert removal.end_not_recorded
-    assert removal.names_removed is None
-    assert 'its end is not recorded' in module_removals.removal_report(removal)
-
-
-def test_the_clear_step_is_called_through_exactly(recorder, mocker):
-    """The same argument goes in, the return value comes out, and what it raises propagates."""
-    original = mocker.Mock(return_value='returned')
-    errors_before = recorder.recording_errors
-    recorded = recorder.wrapping(
-        original=original,
-        made_by=CLEAR_STEP,
-        decide=module_removals.clear_dictionary,
-        records_end=False,
-    )
-    assert recorded(sys.modules) == 'returned'
-    original.assert_called_once_with(sys.modules)
-
-    original.side_effect = ValueError('clear failed')
-    with pytest.raises(ValueError, match='clear failed'):
-        recorded(sys.modules)
-    assert recorder.removals()[0].made_by == CLEAR_STEP
-    assert recorder.recording_errors == errors_before
-
-
-@pytest.mark.parametrize('by_keyword', [False, True])
-def test_the_clear_step_names_its_thread_and_carries_a_stack(recorder, mocker, by_keyword):
-    """The entry says which thread (name and ident) made the call, and from where."""
-    recorded = recorder.wrapping(
-        original=mocker.Mock(return_value=None),
-        made_by=CLEAR_STEP,
-        decide=module_removals.clear_dictionary,
-        records_end=False,
-    )
-    idents: list[int] = []
-
-    def clear_from_a_thread() -> None:
-        idents.append(threading.get_ident())
-        if by_keyword:
-            recorded(in_dict=sys.modules)
-        else:
-            recorded(sys.modules)
-
-    thread = threading.Thread(target=clear_from_a_thread, name='the-clearing-thread')
-    thread.start()
-    thread.join()
-
-    removal = recorder.removals()[0]
-    assert removal.thread_name == 'the-clearing-thread'
-    assert removal.thread_ident == idents[0]
-    assert not removal.on_main_thread
-    assert 0 < len(removal.stack) <= STACK_LINES_KEPT
-    assert removal.stack[0].endswith(' clear_from_a_thread')
-    report = module_removals.removal_report(removal)
-    assert f'the-clearing-thread (ident {idents[0]}, not the main thread)' in report
-
-
 def test_a_pytester_restore_names_its_thread_and_carries_a_stack(recorder):
     """The same for the other whole-dictionary restore, run for real on a named thread."""
     snapshot = SysModulesSnapshot()
@@ -1006,6 +922,6 @@ def test_a_restore_during_an_import_is_marked_mid_import_and_still_fails_the_imp
         assert 'MAY OVERLAP AN IMPORT' in module_removals.removal_report(removal)
     made_by = {removal.made_by.partition(' (')[0] for removal in entries}
     if restore_by == 'patch-dict-stop':
-        assert made_by == {CLEAR_STEP, 'patch.dict(sys.modules) ending'}
+        assert made_by == {'patch.dict(sys.modules) ending'}
     else:
         assert made_by == {'pytester SysModulesSnapshot.restore'}

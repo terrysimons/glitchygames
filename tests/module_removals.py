@@ -8,14 +8,10 @@ run and reports it. The calls recorded are wrapped in Python (``wrapped_methods`
 - ``unittest.mock``'s ``patch.dict(sys.modules)`` (and ``'sys.modules'``): its end, which clears
   the whole dictionary and puts its snapshot back, and its start when given ``clear=True``.
 - pytester's ``SysModulesSnapshot.restore`` (the end of every ``runpytest_inprocess``): the same.
-- ``unittest.mock._clear_dict`` (the clear step that ``patch.dict``'s end calls) when it is given
-  ``sys.modules``: its entry is made before the call and never completed, because between the
-  clear and the refill ``sys.modules`` is empty and the recording must not import anything then.
-  The entry of the ``patch.dict`` end that made the call says what stayed out. Every entry names
-  the thread (name and ident), a short stack, and the imports in progress, marked as overlapping
-  for a whole-dictionary clear.
 - ``monkeypatch.delitem(sys.modules, ...)``, and ``monkeypatch.undo`` when it changed
   ``sys.modules``.
+
+Every entry names the thread (name and ident), a short stack, and the imports in progress.
 
 ``NOT_RECORDED`` is what this cannot see. CPython's dictionary watchers would see everything, but
 must not be used: their callback runs inside the dictionary operation, between CPython finding the
@@ -54,7 +50,7 @@ from tests import import_load_probe
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from types import FrameType, ModuleType, TracebackType
+    from types import FrameType, TracebackType
 
 # What a removal (or a thread) outside any test is marked with
 OUTSIDE_ANY_TEST = 'outside any test'
@@ -120,9 +116,6 @@ class Removal(BaseModel):
     # The loads in progress (before or after the call) that it may have overlapped: those whose
     # module it removed, and every one for a whole dictionary
     may_overlap: tuple[LoadInProgress, ...] = ()
-    # True for a call whose end is never recorded (the dictionary is empty then): names_removed
-    # stays None and the report says why
-    end_not_recorded: bool = False
 
 
 def call_stack(frame: FrameType | None) -> tuple[str, ...]:
@@ -237,12 +230,7 @@ class RemovalRecorder:
         return False
 
     def begin(
-        self,
-        *,
-        made_by: str,
-        whole_dictionary: bool,
-        caller: FrameType | None,
-        end_not_recorded: bool = False,
+        self, *, made_by: str, whole_dictionary: bool, caller: FrameType | None
     ) -> tuple[Removal, set[str]] | None:
         """Keep an entry for a call about to run.
 
@@ -269,7 +257,6 @@ class RemovalRecorder:
                 loads_in_progress=loads,
                 may_overlap=loads if whole_dictionary else (),
                 load_event_before=self.load_probe.newest_order,
-                end_not_recorded=end_not_recorded,
             )
             self._slots[order % REMOVALS_KEPT] = removal
             return removal, set(sys.modules)
@@ -302,12 +289,7 @@ class RemovalRecorder:
                 self._slots[slot] = completed
 
     def wrapping(
-        self,
-        *,
-        original: Callable[..., Any],
-        made_by: str,
-        decide: Decision,
-        records_end: bool = True,
+        self, *, original: Callable[..., Any], made_by: str, decide: Decision
     ) -> Callable[..., Any]:
         """Wrap a method so the calls that change ``sys.modules`` are recorded.
 
@@ -315,7 +297,6 @@ class RemovalRecorder:
             original: The method as it was.
             made_by: What the entry says made the removal.
             decide: Given the recorder and the call's arguments, how to record it.
-            records_end: False when nothing may run after the call (``sys.modules`` is empty).
 
         Returns:
             The wrapper: it calls the original with the same arguments, and returns or raises what
@@ -339,7 +320,6 @@ class RemovalRecorder:
                         made_by=made_by,
                         whole_dictionary=recorded_as is Recorded.WHOLE_DICTIONARY,
                         caller=sys._getframe(1),
-                        end_not_recorded=not records_end,
                     )
             finally:
                 call_raised = True
@@ -347,9 +327,8 @@ class RemovalRecorder:
                     result = original(*args, **keywords)
                     call_raised = False
                 finally:
-                    if records_end:
-                        with EveryFault(self) if call_raised else self:
-                            self.complete(begun)
+                    with EveryFault(self) if call_raised else self:
+                        self.complete(begun)
             return result
 
         vars(recorded)[RECORDER_ATTRIBUTE] = self
@@ -368,10 +347,7 @@ class RemovalRecorder:
                     owner = method.find_owner()
                     original = vars(owner)[method.name]
                     wrapper = self.wrapping(
-                        original=original,
-                        made_by=method.made_by,
-                        decide=method.decide,
-                        records_end=method.records_end,
+                        original=original, made_by=method.made_by, decide=method.decide
                     )
                     setattr(owner, method.name, wrapper)
                     self._wrapped.append((owner, method.name, original, wrapper))
@@ -434,12 +410,10 @@ type Decision = Callable[[RemovalRecorder, tuple[Any, ...], Mapping[str, Any]], 
 class WrappedMethod(NamedTuple):
     """A method whose calls are recorded."""
 
-    find_owner: Callable[[], type | ModuleType]
+    find_owner: Callable[[], type]
     name: str
     made_by: str
     decide: Decision
-    # False for a call that leaves sys.modules empty: recording its end could import something
-    records_end: bool = True
 
 
 def patch_start(
@@ -512,29 +486,6 @@ def monkeypatch_undo(
     del keywords
     changed = any(recorder.is_modules(dictionary) for dictionary, _, _ in args[0]._setitem)
     return Recorded.SOME_ENTRIES if changed else Recorded.NOT
-
-
-def clear_dictionary(
-    recorder: RemovalRecorder, args: tuple[Any, ...], keywords: Mapping[str, Any]
-) -> Recorded:
-    """Decide for ``unittest.mock._clear_dict``: whole-dictionary when given ``sys.modules``.
-
-    Returns:
-        How to record the call.
-
-    """
-    dictionary = args[0] if args else keywords.get('in_dict')
-    return Recorded.WHOLE_DICTIONARY if recorder.is_modules(dictionary) else Recorded.NOT
-
-
-def mock_module() -> ModuleType:
-    """Find the module that holds ``_clear_dict``.
-
-    Returns:
-        ``unittest.mock``.
-
-    """
-    return mock
 
 
 def patch_dict_class() -> type:
@@ -610,16 +561,6 @@ def wrapped_methods() -> tuple[WrappedMethod, ...]:
             made_by='monkeypatch.undo of changes to sys.modules',
             decide=monkeypatch_undo,
         ),
-        WrappedMethod(
-            find_owner=mock_module,
-            name='_clear_dict',
-            made_by=(
-                'unittest.mock._clear_dict(sys.modules) '
-                '(the clear step of a patch.dict end: the dictionary stays empty until the refill)'
-            ),
-            decide=clear_dictionary,
-            records_end=False,
-        ),
     )
 
 
@@ -683,12 +624,7 @@ def removal_report(removal: Removal) -> str:
     """
     mark = ' *** MAY OVERLAP AN IMPORT ***' if removal.may_overlap else ''
     main = 'the main thread' if removal.on_main_thread else 'not the main thread'
-    if removal.end_not_recorded:
-        removed = (
-            'removed every name until the refill (its end is not recorded: the dictionary is '
-            'empty then; the entry of the call that made it says what stayed out)'
-        )
-    elif removal.names_removed is None:
+    if removal.names_removed is None:
         removed = 'still running when this was written'
     elif removal.removed_count:
         more = removal.removed_count - len(removal.names_removed)
