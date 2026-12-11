@@ -3606,7 +3606,7 @@
       "version": "2.22.3"
     },
     {
-      "cpe": "cpe:2.3:a:python-filelock:python-filelock:4.2.12:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:python-filelock:python-filelock:4.3.0:*:*:*:*:*:*:*",
       "licenses": [
         {
           "expression": "MIT"
@@ -3632,56 +3632,56 @@
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-filelock:python_filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python-filelock:python_filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_filelock:python-filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_filelock:python-filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_filelock:python_filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_filelock:python_filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:filelock:python-filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:filelock:python-filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:filelock:python_filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:filelock:python_filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-filelock:filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python-filelock:filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_filelock:filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_filelock:filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:python-filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:python-filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:python_filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:python_filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:filelock:filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:filelock:filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:filelock:4.2.12:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:filelock:4.3.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:location:0:path",
           "value": "/uv.lock"
         }
       ],
-      "purl": "pkg:pypi/filelock@4.2.12",
+      "purl": "pkg:pypi/filelock@4.3.0",
       "type": "library",
-      "version": "4.2.12"
+      "version": "4.3.0"
     },
     {
       "cpe": "cpe:2.3:a:python-future:python-future:1.0.0:*:*:*:*:*:*:*",
@@ -18871,7 +18871,7 @@
         "pkg:pypi/drawing-fire@1.0.0",
         "pkg:pypi/dt-demo@1.0.0",
         "pkg:pypi/fastapi@0.165.0",
-        "pkg:pypi/filelock@4.2.12",
+        "pkg:pypi/filelock@4.3.0",
         "pkg:pypi/hidapi@0.15.0",
         "pkg:pypi/httpx2@2.16.2",
         "pkg:pypi/hypothesis@6.170.17",
@@ -19143,7 +19143,7 @@
     {
       "dependsOn": [
         "pkg:pypi/distlib@0.4.4",
-        "pkg:pypi/filelock@4.2.12",
+        "pkg:pypi/filelock@4.3.0",
         "pkg:pypi/packaging@26.3",
         "pkg:pypi/platformdirs@4.14.8",
         "pkg:pypi/python-discovery@1.9.6"
@@ -19165,7 +19165,7 @@
     },
     {
       "dependsOn": [
-        "pkg:pypi/filelock@4.2.12"
+        "pkg:pypi/filelock@4.3.0"
       ]
     },
     {
