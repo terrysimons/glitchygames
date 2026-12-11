@@ -487,6 +487,10 @@ class RecordingSession:
         self.commands.append(command)
         self.environments[command] = options.get('env')
 
+    def install(self, *packages: str, **options: object) -> None:
+        """Record a package install (``session.install``) as the command ``install``."""
+        self.run_install('install', *packages, **options)
+
 
 # How the measurement sessions run the engine's ``glitchygames`` command: in the project's
 # environment, every member installed editable (noxfile._glitchygames)
@@ -2417,6 +2421,25 @@ def test_the_test_session_writes_its_order_for_the_jobs_artifacts(
     assert 'rerun=yes' in record
 
 
+def test_a_shuffled_orders_replay_names_the_split_machines_record_of_files_and_tests():
+    """A split machine shuffled only its share: the replay names its record's kept lines.
+
+    The record is the one the main run writes (tests/circleci_test_split.py's
+    ``split_record_path``), and its kept entries are files and dealt tests
+    (tests/test_circleci_test_split.py replays an order from them).
+    """
+    import noxfile
+
+    from tests.circleci_split_records import KEPT_MARK
+    from tests.circleci_test_split import split_record_path
+
+    description = noxfile.describe_suite_order(order=noxfile.SuiteOrder(seed=4242, rolled=False))
+
+    assert split_record_path(junit_report='test-results/junit.xml').as_posix() in description
+    assert f'the lines starting "{KEPT_MARK.strip()}"' in description
+    assert 'name those files and tests to replay its order' in description
+
+
 def test_a_failed_test_session_restates_its_order_and_how_to_replay_it(monkeypatch):
     """After a failure (the log's start is 26,000 tests back) the order and replay come again."""
     import noxfile
@@ -2455,6 +2478,78 @@ def test_every_ci_test_job_rolls_its_suite_order():
     }
     for name, job in jobs.items():
         assert f'      {SUITE_ORDER_VARIABLE}: "roll"\n' in job, name
+
+
+def test_the_combine_session_audits_the_share_records_before_combining(monkeypatch):
+    """Every test file and dealt test ran on exactly one machine, checked before the coverage.
+
+    The audit (tests/circleci_split_records.py) reads the machines' share records the
+    save-coverage-share-* step put beside their coverage data, with no pytest collection.
+    """
+    import noxfile
+
+    monkeypatch.chdir(PROJECT_ROOT)
+    session = RecordingSession(posargs=['coverage-data/linux-test-3.15'])
+
+    noxfile.coverage_combine(session)
+
+    assert session.commands[1:3] == [
+        ('python', '-m', 'tests.circleci_split_records', 'coverage-data/linux-test-3.15'),
+        ('coverage', 'combine', '--keep', 'coverage-data/linux-test-3.15'),
+    ]
+    assert session.commands[0][0] == 'install'
+
+
+@pytest.mark.parametrize(
+    ('command', 'copy'),
+    [
+        (
+            'save-coverage-share-posix',
+            (
+                'cp test-results/test-split-junit*.txt \\\n'
+                '              "coverage-data/<< parameters.share >>/split-records/'
+                'node-${CIRCLE_NODE_INDEX}/"\n'
+            ),
+        ),
+        (
+            'save-coverage-share-windows',
+            '$records = "$share\\split-records\\node-$env:CIRCLE_NODE_INDEX"\n',
+        ),
+    ],
+    ids=['posix', 'windows'],
+)
+def test_each_split_machine_keeps_its_share_records_beside_its_coverage(command, copy):
+    """Both runs' records (test-split-junit*.txt) go to split-records/node-<index>/ in its share.
+
+    Where the audit reads them: every name the test session's two runs give their records
+    matches the step's pattern and the audit's.
+    """
+    import fnmatch
+
+    import noxfile
+
+    from tests.circleci_split_records import RECORD_PATTERN, RECORDS_DIRECTORY_NAME
+    from tests.circleci_test_split import split_record_path
+
+    configuration = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
+    steps = configuration.split(f'\n  {command}:\n', 1)[1].split('\n\n', 1)[0]
+    addopts = tomllib.loads((PROJECT_ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['tool'][
+        'pytest'
+    ]['ini_options']['addopts']
+    reports = [
+        argument.removeprefix('--junitxml=')
+        for argument in (*shlex.split(addopts), *noxfile.WALL_CLOCK_SERIAL_PYTEST_ARGUMENTS)
+        if argument.startswith('--junitxml=')
+    ]
+    records = [split_record_path(junit_report=report).name for report in reports]
+
+    assert len(records) == 2
+    assert copy in steps
+    assert RECORDS_DIRECTORY_NAME == 'split-records'
+    assert 'test-split-junit*.txt' in steps
+    assert [name for name in records if fnmatch.fnmatch(name, 'test-split-junit*.txt')] == records
+    assert [name for name in records if fnmatch.fnmatch(name, RECORD_PATTERN)] == records
+    assert steps.index('split-records') < steps.index('persist_to_workspace')
 
 
 def test_the_combine_session_installs_the_locked_coverage():
@@ -2628,8 +2723,14 @@ def test_a_failed_shuffled_run_names_its_seed_and_how_to_replay_it(mocker):
 # pre-commit's own run of a hook set in a throwaway repository: a minute is far more than it needs
 PRE_COMMIT_TIMEOUT_SECONDS = 60.0
 # The hook stages .pre-commit-config.yaml installs (default_install_hook_types): pre-push alone
-# since the owner stopped committing replay-ledger rows (2026-11-22), which was the commit stage
-HOOK_STAGES = ('pre-push',)
+# from when the owner stopped committing replay-ledger rows (2026-11-22), which was the commit
+# stage, until the large-file check (the owner, 2026-12-10) brought the commit stage back
+HOOK_STAGES = ('pre-commit', 'pre-push')
+# The one hook that sees Markdown: the large-file check (pre-commit's check-added-large-files),
+# added after plans/future-work.md grew to 247 MB (2026-12-06), at its pinned release
+LARGE_FILES_HOOK_REPOSITORY = 'https://github.com/pre-commit/pre-commit-hooks'
+LARGE_FILES_HOOK_RELEASE = 'v6.0.0'
+LARGE_FILES_HOOK_NAME = 'check for added large files'
 
 
 def run_project_hooks_on(*, tmp_path: Path, changed_paths: list[str], stage: str) -> dict[str, str]:
@@ -2637,7 +2738,8 @@ def run_project_hooks_on(*, tmp_path: Path, changed_paths: list[str], stage: str
 
     The configuration is the project's own with each hook's command swapped for one that does
     nothing (a pygrep that never matches, which pre-commit runs in its own interpreter on every
-    platform), so what is checked is pre-commit's choice of which hooks run.
+    platform), so what is checked is pre-commit's choice of which hooks run. A hook from another
+    repository (the large-file check) is made a local one with its own name, so nothing is cloned.
 
     Returns:
         Each hook's name with pre-commit's verdict for it ("Passed": it ran; "Skipped").
@@ -2647,6 +2749,12 @@ def run_project_hooks_on(*, tmp_path: Path, changed_paths: list[str], stage: str
         (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
     )
     for repository_entry in configuration['repos']:
+        if repository_entry['repo'] == LARGE_FILES_HOOK_REPOSITORY:
+            repository_entry['repo'] = 'local'
+            del repository_entry['rev']
+            for hook in repository_entry['hooks']:
+                hook['name'] = LARGE_FILES_HOOK_NAME
+                del hook['args']
         for hook in repository_entry['hooks']:
             hook['language'] = 'pygrep'
             hook['entry'] = 'a^'
@@ -2702,13 +2810,14 @@ def run_project_hooks_on(*, tmp_path: Path, changed_paths: list[str], stage: str
 
 
 @pytest.mark.parametrize('stage', HOOK_STAGES)
-def test_a_markdown_only_change_runs_no_hook(tmp_path, stage):
+def test_a_markdown_only_change_runs_no_hook_but_the_large_file_check(tmp_path, stage):
     """A commit or push that changes only Markdown files skips every check and measurement.
 
     The owner (2026-11-14): skip running checks if only markdown files change; "since we only
     have a markdown change, we don't need to run any code measurements or checks". Markdown
     anywhere: the root's (BUGS.md), the docs' and the plans'. CI still lints the docs and runs
-    the suite on every pull request.
+    the suite on every pull request. The large-file check alone still runs (the owner,
+    2026-12-10): the file it was added for was Markdown, plans/future-work.md at 247 MB.
     """
     verdicts = run_project_hooks_on(
         tmp_path=tmp_path,
@@ -2716,7 +2825,8 @@ def test_a_markdown_only_change_runs_no_hook(tmp_path, stage):
         stage=stage,
     )
 
-    assert set(verdicts.values()) == {'Skipped'}, verdicts
+    assert verdicts.pop(LARGE_FILES_HOOK_NAME) == 'Passed', verdicts
+    assert set(verdicts.values()) <= {'Skipped'}, verdicts
 
 
 @pytest.mark.parametrize('stage', HOOK_STAGES)
@@ -2753,6 +2863,82 @@ def test_the_outer_runs_skip_list_never_reaches_the_hooks_under_test(tmp_path, m
     assert set(verdicts.values()) == {'Passed'}, verdicts
 
 
+def large_files_hook_repository() -> dict[str, Any]:
+    """Return .pre-commit-config.yaml's entry for pre-commit's own hooks (the large-file check).
+
+    Returns:
+        The repository's entry.
+
+    """
+    configuration = yaml.safe_load(
+        (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
+    )
+    entries = [
+        entry for entry in configuration['repos'] if entry['repo'] == LARGE_FILES_HOOK_REPOSITORY
+    ]
+    assert len(entries) == 1
+    return entries[0]
+
+
+def test_a_commit_or_push_with_a_file_over_5_mb_is_refused():
+    """pre-commit's check-added-large-files at 5000 KB, on every staged or pushed file.
+
+    On 2026-12-06 an agent's edit grew plans/future-work.md to 247 MB (a 9-line block repeated
+    255,402 times); every local check passed and GitHub refused the push (GH001), so four
+    branches' history was rewritten. The owner, 2026-12-10: check at commit time, at 5 MB.
+    ``--enforce-all``: that file was modified, not added, and without it the hook checks only
+    added files (shown with the hook itself, 2026-12-10: a modified 7.8 MB file passed). It
+    sees Markdown (no exclude), and it is pinned to a release.
+    """
+    import noxfile
+
+    configuration = yaml.safe_load(
+        (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
+    )
+    entry = large_files_hook_repository()
+
+    assert entry['rev'] == LARGE_FILES_HOOK_RELEASE
+    assert entry['hooks'] == [
+        {
+            'id': noxfile.LARGE_FILES_HOOK,
+            'args': ['--maxkb=5000', '--enforce-all'],
+            'stages': list(HOOK_STAGES),
+        }
+    ]
+    assert configuration['default_install_hook_types'] == list(HOOK_STAGES)
+    assert 'exclude' not in configuration
+    assert 'files' not in configuration
+
+
+def test_ci_runs_the_large_file_check_on_every_change():
+    """The lint session runs it (checks-linux), and so does markdown-checks (Markdown-only).
+
+    The file it was added for was Markdown, and a Markdown-only branch runs markdown-checks
+    instead of checks-linux. pre-commit's own run of the configured hook, over every tracked file.
+    """
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+
+    noxfile._lint_large_files(session)
+
+    assert session.commands == [
+        (
+            'pre-commit',
+            'run',
+            noxfile.LARGE_FILES_HOOK,
+            '--all-files',
+            '--hook-stage',
+            'pre-commit',
+            '--color',
+            'never',
+        )
+    ]
+    assert '_lint_large_files(session)' in inspect.getsource(noxfile.lint_all)
+    assert 'nox -s lint-large-files\n' in circleci_job_texts()['markdown-checks']
+    assert 'nox-lint' in nox_steps_of(circleci_job_texts()[CHECKS_JOB])
+
+
 def test_the_pre_push_hooks_run_the_shuffled_suite():
     """Every push shuffles the suite once (the hook, not CI: CI keeps the files' order)."""
     hooks = (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
@@ -2770,9 +2956,12 @@ def test_every_hook_installs_every_extra_group_and_package():
     configuration = yaml.safe_load(
         (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
     )
+    # The local hooks' commands (another repository's hook, the large-file check, runs in the
+    # environment pre-commit makes for it)
     entries = {
         hook['id']: shlex.split(hook['entry'])
         for repository in configuration['repos']
+        if repository['repo'] == 'local'
         for hook in repository['hooks']
     }
     uv_runs = {name: words for name, words in entries.items() if words[:2] == ['uv', 'run']}
@@ -3338,7 +3527,9 @@ def test_the_linux_and_raspberry_pi_jobs_set_the_memory_limit():
     So does the Raspberry Pi's (real hardware, 3.7 GB with its desktop): one limit for every
     Linux job (the owner, 2026-11-19). 1500 from 2026-11-23 (the owner): with every machine
     collecting the whole suite (#286), the Linux machines peaked at 1335, 1226 and 1240 MiB
-    (job 5115), too near 1400 for a slab that swings about 120 MiB a run. The macOS and Windows
+    (job 5115), too near 1400 for a slab that swings about 120 MiB a run. Since 2026-12-10 each
+    machine imports only its own test files and the dealt ones (about 320 MiB less on macOS);
+    lowering the limit again waits for CI's peaks, an owner call. The macOS and Windows
     jobs have the memory, and the plugin needs Linux's ``/proc/self/statm`` anyway. The Linux
     job's resource class and worker count stay as they were.
     """

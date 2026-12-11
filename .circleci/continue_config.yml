@@ -283,7 +283,7 @@ commands:
   nox-lint:
     steps:
       - run:
-          name: "Lint (ruff, the strict docs build, YAML, TOML, deps, dead code)"
+          name: "Lint (ruff, the strict docs build, YAML, TOML, deps, dead code, large files)"
           # The strict docs build went quiet for minutes while scripts/mkdocs_hooks.py made the
           # complexity graphs: job 5089 (#261) was killed at the default 10 minutes once #285
           # moved the docs build to Linux. Only a deploy generates them now (a placeholder here),
@@ -350,7 +350,10 @@ commands:
 
   # A split job's machine leaves its coverage data for the job that combines them
   # (tests/circleci_test_split.py): .coverage, renamed by the machine's index, in coverage-data/
-  # under the job's name. Each machine's file is its own, so the workspace never gets one path twice
+  # under the job's name, and its share records (test-results/test-split-junit*.txt: the main
+  # run's and the wall_clock run's) in split-records/node-<index>/ there, which the combine job
+  # audits (tests/circleci_split_records.py). Each machine's files are its own, so the workspace
+  # never gets one path twice
   save-coverage-share-posix:
     parameters:
       # The job's name in coverage-data/, which its combine job reads
@@ -358,11 +361,13 @@ commands:
         type: string
     steps:
       - run:
-          name: "Keep this machine's coverage data"
+          name: "Keep this machine's coverage data and share records"
           command: |
             set -euo pipefail
-            mkdir -p "coverage-data/<< parameters.share >>"
+            mkdir -p "coverage-data/<< parameters.share >>/split-records/node-${CIRCLE_NODE_INDEX}"
             mv .coverage "coverage-data/<< parameters.share >>/.coverage.node-${CIRCLE_NODE_INDEX}"
+            cp test-results/test-split-junit*.txt \
+              "coverage-data/<< parameters.share >>/split-records/node-${CIRCLE_NODE_INDEX}/"
       - persist_to_workspace:
           root: .
           paths:
@@ -375,13 +380,15 @@ commands:
         type: string
     steps:
       - run:
-          name: "Keep this machine's coverage data"
+          name: "Keep this machine's coverage data and share records"
           shell: powershell.exe
           command: |
             $ErrorActionPreference = "Stop"
             $share = "coverage-data/<< parameters.share >>"
-            New-Item -ItemType Directory -Force -Path $share | Out-Null
+            $records = "$share\split-records\node-$env:CIRCLE_NODE_INDEX"
+            New-Item -ItemType Directory -Force -Path $records | Out-Null
             Move-Item .coverage "$share\.coverage.node-$env:CIRCLE_NODE_INDEX"
+            Copy-Item test-results\test-split-junit*.txt $records
       - persist_to_workspace:
           root: .
           paths:
@@ -633,8 +640,8 @@ jobs:
     # Six machines (the owner, 2026-11-23; three from 2026-11-20). Docker is billed per CPU
     # minute, so the tests cost about what three machines' did, but each machine also pays the
     # same fixed setup before its first test (apt, hidapi's source build, uv and Python, the
-    # whole-suite collection), and six pay it twice as often: compare the job's machine-minutes
-    # with a three-machine run's, not only its wall time
+    # collection of its own files and the dealt ones), and six pay it twice as often: compare the
+    # job's machine-minutes with a three-machine run's, not only its wall time
     parallelism: 6
 
     environment:
@@ -643,8 +650,10 @@ jobs:
       PYTEST_WORKERS: "0"
       # Stop the run past 1500 MiB of the container's memory (its page cache left out), naming the
       # test (tests/memory_guard.py), before the 2 GB executor's kernel kills it with signal 9 and
-      # no test named (BUGS.md #235). The owner, 2026-11-23: back to 1500, as every machine now
-      # collects the whole suite (#286, about 180 MiB more each): the three machines peaked at
+      # no test named (BUGS.md #235). From 2026-12-10 each machine imports only its own test files
+      # and the dealt ones again (about 320 MiB less on macOS; whether to lower the limit waits for
+      # CI's peaks, an owner call). The owner, 2026-11-23: back to 1500, as every machine then
+      # collected the whole suite (#286, about 180 MiB more each): the three machines peaked at
       # 1335, 1226 and 1240 MiB (job 5115), too near 1400 for a slab that swings about 120 MiB a
       # run. The owner, 2026-11-19: tightened after #226, to 1500, then 1400 once the memory
       # follow-ups landed (#230: each machine collected only its share, the free heap is trimmed
@@ -653,8 +662,9 @@ jobs:
       # counts: memory_guard.py), against 1328 and 1283 on main (job 3945). Was 1750
       # (2026-11-17), 1600 before that (2026-10-28)
       GLITCHYGAMES_TEST_RSS_LIMIT_MB: "1500"
-      # Each machine runs its share of the suite: the heavy replays dealt out, the rest as
-      # CircleCI's splitter assigns them by past timings (tests/circleci_test_split.py). One
+      # Each machine runs its share of the suite: the files holding the heavy replays collected
+      # everywhere and their tests dealt out, every other file whole, as CircleCI's splitter
+      # assigns them by past file timings (tests/circleci_test_split.py). One
       # machine ran past CircleCI's one-hour job limit (jobs 3705, 3707; the owner, 2026-11-18:
       # two; 2026-11-20: three; 2026-11-23: six). The coverage rule is applied to the shares
       # combined, by coverage-combine-<os> after this job
@@ -1012,6 +1022,14 @@ jobs:
             set -euo pipefail
             export PATH="$HOME/.local/bin:$PATH"
             nox -s lint-docs
+      # The large-file check (nox -s lint runs it in checks-linux, which this branch skips): the
+      # file it was added for was Markdown (plans/future-work.md at 247 MB, 2026-12-06)
+      - run:
+          name: "Refuse any tracked file over 5 MB (nox -s lint-large-files)"
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s lint-large-files
       - run:
           name: "Run the tests that read Markdown (nox -s test-markdown)"
           command: |
