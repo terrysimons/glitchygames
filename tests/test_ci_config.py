@@ -4592,6 +4592,9 @@ def test_the_kept_folder_is_the_one_the_test_sessions_fill_and_the_harness_reads
     assert len(ignored.split()) == 2
 
 
+ABSOLUTE_FOLDER = Path(PROJECT_ROOT.anchor) / 'srv' / 'font-cache'
+
+
 @pytest.mark.parametrize(
     ('value', 'expected'),
     [
@@ -4601,7 +4604,8 @@ def test_the_kept_folder_is_the_one_the_test_sessions_fill_and_the_harness_reads
             '~/.cache/glitchygames-filled-font-cache',
             Path.home() / '.cache' / 'glitchygames-filled-font-cache',
         ),
-        ('/srv/font-cache', Path('/srv/font-cache')),
+        # Absolute on this OS: a rooted path without a drive is drive-relative on Windows
+        (str(ABSOLUTE_FOLDER), ABSOLUTE_FOLDER),
     ],
     ids=['unset', 'relative', 'home', 'absolute'],
 )
