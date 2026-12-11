@@ -67,6 +67,7 @@ from tests.module_copies_guard import stop_if_modules_are_loaded_twice  # isort:
 import pygame
 
 import glitchygames
+from glitchygames import backgrounds as backgrounds_module
 from glitchygames import engine_context, pixel_snap, process, randomness, sources
 from glitchygames.audio.engine import AUDIO_ENGINE_SLOT
 from glitchygames.audio.instruments import registry as instruments_registry
@@ -80,6 +81,7 @@ from glitchygames.audio.voices import release_channels
 from glitchygames.audio.waves import WAVE_REGISTRY_SLOT
 from glitchygames.backgrounds import (
     DEFAULT_BACKGROUND_PATTERN,
+    background_pattern_surface,
     clear_background_pattern_cache,
     set_active_default_background_pattern,
 )
@@ -742,19 +744,40 @@ def empty_engine_sprite_cache():
         )
 
 
+def keep_only_the_harness_canvas_cached() -> None:
+    """Empty the background pattern cache unless it holds only the harness's canvas.
+
+    The canvas is the canvas pattern at the test display's size: every test's setup shows it,
+    so keeping it spares the next setup a redraw. A lone entry is asked for once to tell whether
+    it is the canvas (a hit); when it is not, that ask draws the canvas (a miss) and both go.
+    With pygame stopped the cache is emptied without asking.
+    """
+    pattern_cache = backgrounds_module._drawn_pattern_surface
+    entries = pattern_cache.cache_info().currsize
+    if not entries:
+        return
+    if entries == 1 and pygame.get_init():
+        hits_before = pattern_cache.cache_info().hits
+        background_pattern_surface(pattern=CANVAS_PATTERN, size=TEST_DISPLAY_SIZE)
+        if pattern_cache.cache_info().hits > hits_before:
+            return
+    clear_background_pattern_cache()
+
+
 @pytest.fixture(autouse=True)
 def empty_background_pattern_cache():
-    """Start and end each test with an empty cache of background patterns.
+    """Start and end each test with no background pattern cached but the harness's canvas.
 
     Each cached pattern (glitchygames.backgrounds ``_drawn_pattern_surface``, eight kept) is a
     whole surface at its size. A game uses one screen size; a test run cycles through many, so
     kept for the whole run the cache held 25 MiB of surfaces on #346's Linux CI share
-    (2026-12-10), memory the Linux job's guard counts. The test canvas is drawn again at the
-    next test's setup (about 0.13 ms at 800x600; the channel 3 canvas, about 34 ms).
+    (2026-12-10), memory the Linux job's guard counts. The canvas stays, so the next setup does
+    not draw it again: emptied every time, the redraw cost about 1.7 ms a test on a channel 3
+    canvas (GLITCHYGAMES_TEST_CANVAS) and 0.13 ms on the test pattern (2026-12-10).
     """
-    clear_background_pattern_cache()
+    keep_only_the_harness_canvas_cached()
     yield
-    clear_background_pattern_cache()
+    keep_only_the_harness_canvas_cached()
 
 
 @pytest.fixture(autouse=True)
