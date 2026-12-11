@@ -123,6 +123,19 @@ local branches are deleted. The decisions made on the way, for the record:
   with `--axis-deadzone` as the fallback. Per-layer options (`--controller-deadzone`,
   `--joystick-deadzone`) were considered and rejected: the same stick would get two deadzones
   depending on the input mode.
+- ~~**Name event 1543: SDL's joystick battery update**~~ **Done** 2026-12-07 (the owner;
+  `fix/engine-names-joystick-battery-event`; bugs/2026-12-07-joystick-battery-event-counted-as-unhandled.md).
+  1543 is 0x607, `SDL_JOYBATTERYUPDATED`; pygame-ce 2.5.8 has no name for it and passes it with no
+  fields. It is now `events.JOYBATTERYUPDATED` (`SDL_ONLY_EVENT_TYPE_NAMES`, events/base.py),
+  handled as a no-op, recorded under its name, blocked during replays; the "Unknown" debug block
+  and `UNKNOWN_SDL2_EVENT_TYPE_1543` are gone. Still to do, only if wanted: re-read the level
+  (`Joystick.get_power_level()`, which `JoystickEventProxy` reads once at setup) through the
+  devices door and tell the scene (a feature, not built). Other SDL types pygame-ce does not
+  name that reached the engine unnamed in a real-SDL probe (pushed with `SDL_PushEvent`):
+  `SDL_DISPLAYEVENT` 0x150, `SDL_TEXTEDITING_EXT` 0x305, `SDL_SENSORUPDATE` 0x1200,
+  `SDL_DOLLARGESTURE` 0x800, `SDL_DOLLARRECORD` 0x801; each is counted as unhandled if it ever
+  arrives. Name and route them (one line each in `SDL_ONLY_EVENT_TYPE_NAMES`) when a hand test
+  shows one.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

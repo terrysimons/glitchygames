@@ -230,7 +230,6 @@ TEST_MODE = False
 
 PYGAME_MIN_MAJOR_VERSION = 2
 PYGAME_MIN_MINOR_VERSION = 2
-UNKNOWN_SDL2_EVENT_TYPE_1543 = 1543
 
 GAME_NOT_INITIALIZED_MSG = 'Game not initialized.  Pass a game class to the GameEngine constructor.'
 ASYNC_RUN_NEEDS_HOST_MSG = (
@@ -4886,6 +4885,12 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             bool: True if the event was handled, False otherwise.
 
         """
+        # SDL's battery update (pygame-ce 2.5.8 names it nothing and gives it no fields): the
+        # engine reads no battery level, so it is handled and goes nowhere (events/base.py,
+        # SDL_ONLY_EVENT_TYPE_NAMES)
+        if event.type == events.JOYBATTERYUPDATED:
+            return True
+
         # Each device's input events come from one layer only: a mapped pad's joystick-layer
         # events are dropped (handled: deliberately not dispatched), as are the events of a
         # device the game does not see (glitchygames/input/input_devices.py, rules 1 and 2)
@@ -5093,49 +5098,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """
         self._record_unhandled_event(event)
 
-        # Debug: Special handling for event type 1543
-        if event.type == UNKNOWN_SDL2_EVENT_TYPE_1543:
-            event_name = pygame.event.event_name(event.type)
-            LOG.debug(
-                'process_unimplemented_event received event type %s (%s): %s',
-                event.type,
-                event_name,
-                event,
-            )
-            LOG.debug('Event dict contents: %s', dict(event))
-            LOG.debug(
-                'Event attributes: %s',
-                [attr for attr in dir(event) if not attr.startswith('_')],
-            )
-
-            # Check if this might be a controller event by looking at controller count
-            # (through the devices door, glitchygames/input/devices.py)
-            try:
-                current_controller_count: int = active_sources().devices().controller_count()
-                LOG.debug(
-                    'Current controller count when event 1543 received: %s',
-                    current_controller_count,
-                )
-            except pygame.error:
-                LOG.debug('Controller system not initialized — skipping controller count check')
-
-            # Check if this event has any controller-related attributes
-            LOG.debug('Event has device_index: %s', hasattr(event, 'device_index'))
-            LOG.debug('Event has guid: %s', hasattr(event, 'guid'))
-            LOG.debug('Event has instance_id: %s', hasattr(event, 'instance_id'))
-
-            # Try to get the raw event object if possible
-            LOG.debug('Event type: %s', type(event))
-            LOG.debug('Event repr: %r', event)
-            LOG.debug(
-                'pygame.event.event_name(event.type): %s',
-                pygame.event.event_name(event.type),
-            )
-
         if event.type not in self.unimplemented_events:
             self.log.debug(
                 '(UNIMPLEMENTED) %s: %s',
-                pygame.event.event_name(event.type).upper(),
+                events.event_type_name(event.type).upper(),
                 event,
             )
             self.unimplemented_events.append(event.type)
@@ -5184,7 +5150,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             reverse=True,
         )
         return [
-            f'{pygame.event.event_name(event_type).upper()} ({event_type}) x{record.count}, '
+            f'{events.event_type_name(event_type).upper()} ({event_type}) x{record.count}, '
             f'first at {record.first_seen_seconds:.1f} s, '
             f'attributes: {", ".join(record.attribute_names) or "none"}'
             for event_type, record in records

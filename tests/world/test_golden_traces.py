@@ -49,10 +49,12 @@ from clockwork_keep.constants import PLAYER_HEIGHT, PLAYER_WIDTH
 from clockwork_keep.drawing import draw_tinker
 from clockwork_keep.player import Tinker
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
+from glitchygames.events import SDL_ONLY_EVENT_TYPE_NAMES
 from glitchygames.logical_names import logical_name
 from glitchygames.pixel_snap import PixelSnapMode, snap_to_pixel
 from glitchygames.replay.driver import GAME_HEADER_FIELD
 from glitchygames.replay.tools.golden_traces import (
+    ENVIRONMENT_EVENT_TYPES,
     RANDOM_SEED,
     record_trace,
     replay_golden_recording,
@@ -2208,3 +2210,10 @@ class TestWorldRules:
             current=[6293, 386, 20, 16],
         )
         assert not scarab_dropping_from_its_spawn_height(difference, frame)
+
+
+class TestEnvironmentEventTypes:
+    """The golden harness drops events the host posts, not the scripted player."""
+
+    def test_the_engines_sdl_only_device_events_are_environment_events(self):
+        assert set(SDL_ONLY_EVENT_TYPE_NAMES) <= set(ENVIRONMENT_EVENT_TYPES)
