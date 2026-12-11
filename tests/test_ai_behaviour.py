@@ -13,7 +13,6 @@ from threading import Thread
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
-from scripts.ai_behaviour import capture
 from scripts.ai_behaviour.capture import (
     FIXTURES_DIRECTORY,
     RECORDINGS_DIRECTORY,
@@ -67,6 +66,7 @@ from scripts.ai_behaviour.tools import (
 from scripts.ai_model_comparison import AskedOf
 
 from glitchygames.exit_codes import ExitCode
+from glitchygames.replay.tools import children
 from glitchygames.replay.tools.children import replay_recording_headless
 
 if TYPE_CHECKING:
@@ -1079,11 +1079,12 @@ def test_capture_says_a_recording_that_no_longer_replays_diverged(tmp_path, mock
     """A replay that stops on a divergence is named as one, with its exit code, not as too short.
 
     The replay runs in this process and ends with SystemExit; capture.py swallowed it, so a
-    diverged recording was reported as having ended before the moments' frames.
+    diverged recording was reported as having ended before the moments' frames. It runs through
+    replay_recording_in_this_process now, whose console script lookup is patched.
     """
     game = mocker.Mock()
     game.load.return_value.side_effect = SystemExit(ExitCode.REPLAY_DIVERGED)
-    mocker.patch.object(capture, 'game_entry_point', return_value=game)
+    mocker.patch.object(children, 'game_entry_point', return_value=game)
     moment = Moment(name='late', console_script='paddleslap', recording='stale.jsonl.gz', frame=50)
 
     with pytest.raises(ValueError, match=r'stale\.jsonl\.gz no longer replays: .*REPLAY_DIVERGED'):
@@ -1099,7 +1100,7 @@ def test_capture_still_says_a_recording_that_matched_ended_too_soon(tmp_path, mo
     """A replay that matched to its end before a moment's frame is a recording too short."""
     game = mocker.Mock()
     game.load.return_value.side_effect = SystemExit(ExitCode.SUCCESS)
-    mocker.patch.object(capture, 'game_entry_point', return_value=game)
+    mocker.patch.object(children, 'game_entry_point', return_value=game)
     moment = Moment(name='late', console_script='paddleslap', recording='short.jsonl.gz', frame=50)
 
     with pytest.raises(ValueError, match=r'short\.jsonl\.gz ended before frames \[50\]'):

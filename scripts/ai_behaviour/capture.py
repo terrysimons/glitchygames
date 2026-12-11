@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.ai_introspection import ReadOptions, read_object
 from glitchygames.exit_codes import ExitCode
 from glitchygames.replay import driver
-from glitchygames.replay.tools.children import game_entry_point
+from glitchygames.replay.tools.children import replay_recording_in_this_process
 from glitchygames.tracing import StableSpriteIds
 
 if TYPE_CHECKING:
@@ -264,24 +264,18 @@ def replay_and_snapshot(
 
     driver.ReplaySources.end_frame = ending
     driver.ReplaySources.pump_events = pumping
-    arguments = [console_script, '--replay-trace', recording, '--headless', '--log-level', 'error']
-    saved_argv = sys.argv
-    sys.argv = arguments
-    # The game's entry point ends with SystemExit carrying the replay's exit code
-    exit_code: object = ExitCode.SUCCESS
     try:
-        game_entry_point(console_script=console_script).load()()
-    except SystemExit as stop:
-        exit_code = ExitCode.SUCCESS if stop.code is None else stop.code
+        exit_code = replay_recording_in_this_process(
+            console_script=console_script, path=Path(recording)
+        )
     finally:
-        sys.argv = saved_argv
         driver.ReplaySources.end_frame = real_end
         driver.ReplaySources.pump_events = real_pump
-    if exit_code != ExitCode.SUCCESS:
+    if exit_code is not ExitCode.SUCCESS:
         # A headless replay stops at its first divergence (replay/driver.py, rule 8): the game
         # no longer draws what the recording holds, and every later moment would be missing
         message = (
-            f'{recording} no longer replays: the replay exited {exit_code_name(exit_code)} (its '
+            f'{recording} no longer replays: the replay exited {exit_code.describe()} (its '
             'report is above); rebaseline it (--replay-trace RECORDING --rebaseline NEW)'
         )
         raise ValueError(message)
@@ -290,18 +284,6 @@ def replay_and_snapshot(
         message = f'{recording} ended before frames {missing}'
         raise ValueError(message)
     return recorder.written
-
-
-def exit_code_name(code: object) -> str:
-    """Return a replay's exit code by its ``ExitCode`` name when it has one.
-
-    Returns:
-        ``REPLAY_DIVERGED (1)``, or the code as it is when it is no ``ExitCode``.
-
-    """
-    if isinstance(code, int) and code in ExitCode:
-        return f'{ExitCode(code).name} ({int(code)})'
-    return repr(code)
 
 
 class SnapshotRecorder:
