@@ -541,7 +541,7 @@ def test_main_reports_a_missing_file_with_a_failing_status(
 def test_main_reports_a_corrupt_font_with_a_failing_status(
     catalog_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A file FreeType cannot open is a one-line failure, not a traceback."""
+    """A file that is no font is a one-line failure, refused before FreeType opens it."""
     corrupt = catalog_path.parent / 'corrupt.ttf'
     corrupt.write_bytes(b'not a font')
 
@@ -560,7 +560,9 @@ def test_main_reports_a_corrupt_font_with_a_failing_status(
     ])  # fmt: skip
 
     assert status == ExitCode.UNUSABLE_INPUT
-    assert capsys.readouterr().err.startswith('font_catalog: ')
+    error = capsys.readouterr().err
+    assert error.startswith('font_catalog: ')
+    assert 'is not a font file' in error
     assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
 
 

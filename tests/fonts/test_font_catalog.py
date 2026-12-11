@@ -19,16 +19,19 @@ from glitchygames.fonts.catalog import (
     CORE_FACE_IDS,
     CORE_FAMILY_COUNT,
     ENGINE_CATALOG_PATH,
+    FONT_FILE_SIGNATURES,
     FontCatalog,
     FontEntry,
     FontFile,
     GithubZipSource,
     LicenseArtifact,
+    NotAFontFileError,
     UrlSource,
     download_bytes,
     download_url,
     engine_catalog,
     load_catalog,
+    require_font_file,
 )
 from glitchygames.fonts.fallback import CORE_FACE_FOR_ROLE
 from glitchygames.fonts.font_cache import FetchedContentMismatchError, FontCacheDisabledError
@@ -1725,3 +1728,41 @@ def test_every_accepted_license_but_a_custom_text_has_a_name_players_read():
     assert named <= set(LICENSE_NAMES)
     assert license_name(spdx='OFL-1.1') == 'SIL Open Font License 1.1'
     assert license_name(spdx='LicenseRef-Misaki') == 'LicenseRef-Misaki'
+
+
+@pytest.mark.parametrize('signature', sorted(FONT_FILE_SIGNATURES))
+def test_a_file_starting_with_a_font_signature_is_a_font_file(tmp_path: Path, signature: bytes):
+    """TrueType, Apple TrueType, CFF OpenType, a collection, WOFF and WOFF2 all pass."""
+    path = tmp_path / 'face.bin'
+    path.write_bytes(signature + b'rest of the file')
+
+    require_font_file(path=path)
+
+
+@pytest.mark.parametrize(
+    'content',
+    [b'not a font', b'', b'OTT', b'<!DOCTYPE html>'],
+    ids=['text', 'empty', 'short', 'html'],
+)
+def test_a_file_with_no_font_signature_is_refused(tmp_path: Path, content: bytes):
+    """Text, an empty or cut-off file, or an error page saved as a font is no font file."""
+    path = tmp_path / 'face.ttf'
+    path.write_bytes(content)
+
+    with pytest.raises(NotAFontFileError, match='is not a font file'):
+        require_font_file(path=path)
+
+
+def test_every_engine_catalog_file_has_a_font_signature():
+    """The check refuses no face the engine ships (Vera's four bundled files)."""
+    catalog = engine_catalog()
+    bundled = [
+        path
+        for entry in catalog.fonts
+        for font_file in entry.files
+        if (path := catalog.bundled_path(file=font_file)) is not None
+    ]
+
+    assert bundled
+    for path in bundled:
+        require_font_file(path=path)

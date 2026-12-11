@@ -78,6 +78,49 @@ CORE_FAMILY_COUNT: Final[int] = 12
 
 FontKind = Literal['readable', 'pixel', 'display', 'monospace']
 FontFormat = Literal['ttf', 'otf', 'woff', 'woff2']
+
+# The first four bytes of each kind of font file FreeType opens: an sfnt's version (TrueType
+# 0x00010000 or Apple's 'true', CFF OpenType 'OTTO'), a collection's 'ttcf' (the OpenType spec,
+# https://learn.microsoft.com/typography/opentype/spec/otff), and WOFF's and WOFF2's
+# signatures (https://www.w3.org/TR/WOFF/, https://www.w3.org/TR/WOFF2/)
+FONT_FILE_SIGNATURES: Final[frozenset[bytes]] = frozenset({
+    b'\x00\x01\x00\x00',
+    b'true',
+    b'OTTO',
+    b'ttcf',
+    b'wOFF',
+    b'wOF2',
+})
+FONT_FILE_SIGNATURE_BYTES: Final[int] = 4
+
+
+class NotAFontFileError(ValueError):
+    """A file given as a font starts with no font format's signature."""
+
+
+def require_font_file(*, path: Path) -> None:
+    """Refuse a file that is no font before FreeType or SDL_ttf opens it.
+
+    Their failure path for a file that is no font crashed a process natively on Windows (#346),
+    so a file from an unverified source (a tool's argument) is checked first, by its signature.
+
+    Args:
+        path: The file.
+
+    Raises:
+        NotAFontFileError: If its first bytes are no font format's signature
+            (``FONT_FILE_SIGNATURES``).
+    """
+    with path.open('rb') as font_file:
+        start = font_file.read(FONT_FILE_SIGNATURE_BYTES)
+    if start not in FONT_FILE_SIGNATURES:
+        message = (
+            f'{path} is not a font file: it starts with {start!r}, no TrueType, OpenType, '
+            'collection, WOFF or WOFF2 signature'
+        )
+        raise NotAFontFileError(message)
+
+
 # A face's id: also its folder's name in the font cache (font_cache rule 1)
 FONT_ID_PATTERN: Final[str] = r'^[a-z0-9-]+$'
 ArtifactKind = Literal['license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog']
