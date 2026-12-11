@@ -18,10 +18,13 @@ from typing import TYPE_CHECKING, Self
 
 import pygame
 
+from glitchygames.events.base import SDL_ONLY_EVENT_TYPE_NAMES
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-# Every real input, device and window event type of pygame-ce 2.5.8, blocked during a replay.
+# Every real input, device and window event type of pygame-ce 2.5.8 (and the SDL types the
+# engine names itself: events.SDL_ONLY_EVENT_TYPE_NAMES), blocked during a replay.
 # Never blocked: pygame.QUIT and pygame.WINDOWCLOSE (the user can still close the window, which
 # ends the replay), and the custom range from pygame.USEREVENT up (FPSEVENT, GAMEEVENT,
 # MENUEVENT, pygame.event.custom_type() types), so the game's own posts keep arriving. Left
@@ -61,6 +64,8 @@ REAL_INPUT_EVENT_TYPES: tuple[int, ...] = (
     pygame.JOYBUTTONUP,
     pygame.JOYDEVICEADDED,
     pygame.JOYDEVICEREMOVED,
+    # SDL's own types pygame-ce 2.5.8 does not name (JOYBATTERYUPDATED)
+    *SDL_ONLY_EVENT_TYPE_NAMES,
     # Game controllers
     pygame.CONTROLLERAXISMOTION,
     pygame.CONTROLLERBUTTONDOWN,

@@ -143,6 +143,19 @@ local branches are deleted. The decisions made on the way, for the record:
   with `--axis-deadzone` as the fallback. Per-layer options (`--controller-deadzone`,
   `--joystick-deadzone`) were considered and rejected: the same stick would get two deadzones
   depending on the input mode.
+- ~~**Name event 1543: SDL's joystick battery update**~~ **Done** 2026-12-07 (the owner;
+  `fix/engine-names-joystick-battery-event`; bugs/2026-12-07-joystick-battery-event-counted-as-unhandled.md).
+  1543 is 0x607, `SDL_JOYBATTERYUPDATED`; pygame-ce 2.5.8 has no name for it and passes it with no
+  fields. It is now `events.JOYBATTERYUPDATED` (`SDL_ONLY_EVENT_TYPE_NAMES`, events/base.py),
+  handled as a no-op, recorded under its name, blocked during replays; the "Unknown" debug block
+  and `UNKNOWN_SDL2_EVENT_TYPE_1543` are gone. Still to do, only if wanted: re-read the level
+  (`Joystick.get_power_level()`, which `JoystickEventProxy` reads once at setup) through the
+  devices door and tell the scene (a feature, not built). Other SDL types pygame-ce does not
+  name that reached the engine unnamed in a real-SDL probe (pushed with `SDL_PushEvent`):
+  `SDL_DISPLAYEVENT` 0x150, `SDL_TEXTEDITING_EXT` 0x305, `SDL_SENSORUPDATE` 0x1200,
+  `SDL_DOLLARGESTURE` 0x800, `SDL_DOLLARRECORD` 0x801; each is counted as unhandled if it ever
+  arrives. Name and route them (one line each in `SDL_ONLY_EVENT_TYPE_NAMES`) when a hand test
+  shows one.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 
@@ -499,6 +512,19 @@ Found while fixing that review (2026-10-27):
 
 - [ ] **A replay touches nothing real** (clipboard, the player's files, the sound cache): decided, not
   built: [the plan](2026-11-24-replays-touch-nothing-real.md).
+- [ ] **In-process replays: review leftovers** (fix/shared-in-process-replay-helper, 2026-12-07;
+  bugs/2026-12-07-in-process-replays-discarded-their-exit-code.md):
+  - A mirror measurement child cut short (`ReplayCutShortError`) exits Python's 1, whatever the
+    replay's code was (MISSING_INPUT reads as `failed (1)`; the name is only in the traceback
+    tail). Catch it at each `--child`/`--once` entry (`churn`, `clone_loop`, `clone_speed`,
+    `state_size`) and exit with `error.exit_code` after printing the message.
+  - `tests/replay/tools/test_children.py::test_in_process_replays_one_after_another_each_end_with_their_own_exit_code`
+    proves the third replay still matches, but asserts nothing direct about the child's state
+    after the runs (no current engine context left, signal handlers restored): add those checks
+    so a future leak is named where it happens.
+  - Not yet run by anyone: `scripts/ai_behaviour/capture.py` on a real diverging recording end
+    to end (its tests patch the entry point), and `scripts/frame_phase_probe.py` on a desktop
+    run that ends with an exit code other than SUCCESS.
 - [ ] **Every format's version number is a member of a string enumeration** (the owner, 2026-11-25: "Any
   formats we create need to have their integer based version #s in a string enumeration for
   ease-of-refactor"). Members named for what changed; files keep the same integers, so nothing committed
@@ -1870,6 +1896,17 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
     describes ("the latest main that successfully raced the docs"); the alternative is to deploy
     the newest `main` commit whose macOS job passed (ask CircleCI's API), at the cost of the docs
     lagging a merge behind.
+- **After the hybrid test split's first CI runs (2026-12-10, `ci/hybrid-test-split`), check
+  three things** (`tests/circleci_test_split.py`; the bug record's addendum,
+  `bugs/2026-11-23-heavy-tests-share-one-ci-machine.md`):
+  - The Linux machines' memory-guard peaks: about 320 MiB less a machine is expected (macOS
+    measure). Whether to lower `GLITCHYGAMES_TEST_RSS_LIMIT_MB` from 1500 is the owner's call.
+  - The six Linux and three Windows machines' test times, against each other: the balance is
+    per file now, measured only by splitting CircleCI's past per-file timings largest first.
+    A file that unbalances a machine joins `DEALT_TEST_FILES` (and needs a `heavy_replay`
+    test, or the static guard's rule widened).
+  - That `circleci tests split --timings-type=filename` finds timings for the names given (no
+    "no timing" lines in `test-results/test-split-messages-<pid>.txt`), on Linux and Windows.
 
 ## Upstream issues to file
 

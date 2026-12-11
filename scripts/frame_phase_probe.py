@@ -32,7 +32,6 @@ The report is one JSON line: ``FRAME_PHASE_REPORT {...}`` (``REPORT_MARKER``).
 from __future__ import annotations
 
 import argparse
-import contextlib
 import functools
 import gc
 import importlib
@@ -47,6 +46,7 @@ from typing import TYPE_CHECKING, Any, Final
 import pygame
 
 from glitchygames import clock
+from glitchygames.exit_codes import ExitCode
 from glitchygames.render_target import display_surface
 
 if TYPE_CHECKING:
@@ -527,7 +527,10 @@ def main(argv: list[str] | None = None) -> int:
     """Run a game on the desktop with the probe, print its report and quit.
 
     Returns:
-        0 once reported; 1 when the game ended before the probe reported.
+        0 once reported; 1 when the game ended successfully before the probe reported.
+
+    Raises:
+        SystemExit: The engine's, when the run ended with any exit code but SUCCESS.
 
     """
     parser = argparse.ArgumentParser(description="Time a game's frame phases on the desktop.")
@@ -557,9 +560,13 @@ def main(argv: list[str] | None = None) -> int:
     from glitchygames.engine import GameEngine
 
     sys.argv = [arguments.game, *arguments.game_arguments]
-    # The engine exits through SystemExit once the probe's QUIT is handled
-    with contextlib.suppress(SystemExit):
+    # The engine exits through SystemExit once the probe's QUIT is handled, with SUCCESS; any
+    # other code (a crash, a refusal, a signal) passes through as the run's, never discarded
+    try:
         GameEngine(game=game_class).start()
+    except SystemExit as stop:
+        if stop.code not in {None, ExitCode.SUCCESS}:
+            raise
     return 0 if finished.is_set() else 1
 
 

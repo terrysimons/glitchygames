@@ -19,73 +19,17 @@ another name, and ``suppress`` called through another name.
 
 from __future__ import annotations
 
-import ast
 from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.ast_scanning import PROJECT_ROOT
+from tests.ast_scanning import PROJECT_ROOT, swallowing_handlers
 from tests.workspace_sources import scanned_source_files
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
-
-
-def catches_everything(handler: ast.ExceptHandler) -> bool:
-    """Tell whether a handler catches BaseException: bare, by name, or in a tuple.
-
-    Returns:
-        True when it does.
-
-    """
-    if handler.type is None:
-        return True
-    names = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-    return any(ast.unparse(name) in {'BaseException', 'builtins.BaseException'} for name in names)
-
-
-def ends_by_raising_again(handler: ast.ExceptHandler) -> bool:
-    """Tell whether a handler's last statement is a bare ``raise`` (or raises the caught name).
-
-    Returns:
-        True when it does.
-
-    """
-    last = handler.body[-1]
-    if not isinstance(last, ast.Raise):
-        return False
-    return last.exc is None or (
-        handler.name is not None
-        and isinstance(last.exc, ast.Name)
-        and last.exc.id == handler.name
-        and last.cause is None
-    )
-
-
-def swallowing_handlers(*, source: str) -> list[int]:
-    """Return the lines of handlers and suppressions that can swallow a BaseException.
-
-    Returns:
-        Each offending ``except`` or ``suppress`` line, in order.
-
-    """
-    lines = []
-    for node in ast.walk(ast.parse(source)):
-        if (
-            isinstance(node, ast.ExceptHandler)
-            and catches_everything(node)
-            and not ends_by_raising_again(node)
-        ):
-            lines.append(node.lineno)
-        if (
-            isinstance(node, ast.Call)
-            and ast.unparse(node.func) in {'contextlib.suppress', 'suppress'}
-            and any(ast.unparse(argument) == 'BaseException' for argument in node.args)
-        ):
-            lines.append(node.lineno)
-    return sorted(lines)
 
 
 def swallowing_handlers_in(*, project_root: Path) -> list[str]:

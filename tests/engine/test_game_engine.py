@@ -17,7 +17,7 @@ Covers:
 - process_window_event: dispatch table routing
 - _build_window_event_dispatch: dispatch table construction
 - process_game_event: FPSEVENT, GAMEEVENT, MENUEVENT, ACTIVEEVENT, USEREVENT, etc.
-- process_unimplemented_event: event type 1543 handling and first-time logging
+- process_unimplemented_event: first-time logging; SDL-only event types (JOYBATTERYUPDATED)
 - process_events main loop
 - post_game_event: posting a game event
 - suppress_event: event suppression logging
@@ -35,7 +35,6 @@ Covers:
 """
 
 import argparse
-import contextlib
 import dataclasses
 import logging
 import os
@@ -43,26 +42,20 @@ import platform
 import re
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import override
 
 import pygame
-import pygame._sdl2.controller
 import pytest
 
+from glitchygames import events
+from glitchygames import screen_fit as screen_fit_module
+from glitchygames.argument_types import non_negative_int, non_negative_percent, unit_interval
 from glitchygames.backgrounds import (
     BackgroundPattern,
     active_default_background_pattern,
     background_pattern_surface,
 )
 from glitchygames.checks import required
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
-
-
-from glitchygames import events
-from glitchygames import screen_fit as screen_fit_module
-from glitchygames.argument_types import non_negative_int, non_negative_percent, unit_interval
 from glitchygames.engine import GameEngine, NoRunningEngineError, current_engine
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.engine.game_engine import (
@@ -246,6 +239,72 @@ def _make_engine(
     return PlainWindowEngine(game=game, icon=icon)
 
 
+# SDL_JOYBATTERYUPDATED, written out so the test does not read the engine's own number back
+SDL_JOYBATTERYUPDATED_VALUE = 0x607
+
+# Named SDL types the engine's handlers decline: each is counted as unhandled and the engine never
+# raises for it (docs/architecture/event_system.md, "Unhandled events"). Ignoring is right while
+# nothing could receive the event: no scene or sprite handler exists for it (a stub in
+# GameEventManager at most), so handling it would call nothing. A handler is a feature to add
+# with its first user, not a gap to hide. A named type outside this table that a handler declines
+# fails test_every_event_type_pygame_names_is_handled_or_deliberately_ignored
+DELIBERATELY_IGNORED_EVENT_TYPES = {
+    pygame.NOEVENT: 'SDL never delivers it: there is nothing to handle',
+    pygame.LOCALECHANGED: 'no game defines on_locale_changed_event; nothing could receive it',
+    pygame.CLIPBOARDUPDATE: 'no game defines on_clipboard_update_event; clipboard reads are pulled',
+    pygame.RENDER_TARGETS_RESET: 'the engine draws on surfaces, not SDL render targets',
+    pygame.RENDER_DEVICE_RESET: 'the engine draws on surfaces, not an SDL render device',
+    pygame.KEYMAPCHANGED: 'no handler exists for it; key bindings use scancodes, which it keeps',
+    pygame.MULTIGESTURE: 'no handler exists for it; touch games read FINGER* events',
+    pygame.WINDOWDISPLAYCHANGED: 'no handler exists for it; the engine reads the display on use',
+    pygame.WINDOWICCPROFCHANGED: 'no handler exists for it; the engine does no color management',
+}
+# Fields the handlers read, for the types whose handlers fail without them (a real SDL event
+# carries them; pygame-ce's own field names, from its event documentation)
+DISPATCH_FIELDS = {
+    pygame.KEYDOWN: {'key': pygame.K_a, 'mod': 0, 'unicode': 'a', 'scancode': 4},
+    pygame.KEYUP: {'key': pygame.K_a, 'mod': 0, 'unicode': 'a', 'scancode': 4},
+    pygame.MOUSEMOTION: {'pos': (1, 1), 'rel': (0, 0), 'buttons': (0, 0, 0)},
+    pygame.MOUSEBUTTONDOWN: {'pos': (1, 1), 'button': 1},
+    pygame.MOUSEBUTTONUP: {'pos': (1, 1), 'button': 1},
+    pygame.JOYDEVICEREMOVED: {'instance_id': 77},
+    pygame.CONTROLLERDEVICEADDED: {'device_index': 77},
+    pygame.CONTROLLERDEVICEREMOVED: {'instance_id': 77},
+    pygame.CONTROLLERDEVICEREMAPPED: {'instance_id': 77},
+}
+# SDL types pygame-ce 2.5.8 names nothing for, found arriving unnamed by pushing each with
+# SDL_PushEvent (bugs/2026-12-07-joystick-battery-event-counted-as-unhandled.md): the sweep's
+# uncovered list. Each is counted as unhandled if it arrives; name one in
+# events.SDL_ONLY_EVENT_TYPE_NAMES (and delete it here) when a hand test shows it
+KNOWN_UNNAMED_SDL_EVENT_TYPES = {
+    0x150: 'SDL_DISPLAYEVENT',
+    0x305: 'SDL_TEXTEDITING_EXT',
+    0x1200: 'SDL_SENSORUPDATE',
+    0x800: 'SDL_DOLLARGESTURE',
+    0x801: 'SDL_DOLLARRECORD',
+}
+# An id no SDL 2.32 event and no pygame-ce 2.5.8 name uses (SDL's own types stop below 0x7F01)
+UNUSED_SDL_TYPE = 0x7000
+
+
+def named_types_the_engine_does_not_handle(engine):
+    """Dispatch one event of every pygame-named SDL type through the engine's handler table.
+
+    Returns:
+        set[int]: The named types with no table entry, or whose handler answers False.
+
+    """
+    declined = set()
+    for event_type in range(pygame.USEREVENT):
+        if pygame.event.event_name(event_type) == 'Unknown':
+            continue
+        handler = engine.event_handlers.get(event_type)
+        event = events.HashableEvent(event_type, **DISPATCH_FIELDS.get(event_type, {}))
+        if handler is None or not handler(event):
+            declined.add(event_type)
+    return declined
+
+
 def _raw_event(event_type, **attributes):
     """Build a real raw pygame event, as the live doors read from SDL's queue.
 
@@ -267,31 +326,6 @@ def _assert_active_cursor_is(cursor: list[str]) -> None:
         tuple(cursor_data),
         tuple(cursor_mask),
     )
-
-
-@contextlib.contextmanager
-def controller_subsystem(*, initialized: bool) -> Generator[None]:
-    """Run with SDL's real game controller subsystem started or stopped, then put it back.
-
-    Args:
-        initialized: Whether the subsystem is running inside the block.
-
-    Yields:
-        None, while the subsystem is in the asked state.
-
-    """
-    was_initialized = pygame._sdl2.controller.get_init()
-    if initialized:
-        pygame._sdl2.controller.init()
-    else:
-        pygame._sdl2.controller.quit()
-    try:
-        yield
-    finally:
-        if was_initialized:
-            pygame._sdl2.controller.init()
-        else:
-            pygame._sdl2.controller.quit()
 
 
 # ---------------------------------------------------------------------------
@@ -1221,39 +1255,121 @@ class TestProcessUnimplementedEvent:
         engine.process_unimplemented_event(event)
         assert engine.unimplemented_events.count(55556) == 1
 
-    def test_event_type_1543_debug_logging(self, mocker, caplog):
-        """Event type 1543 is logged in detail: its contents, the controller count, its ids."""
+
+class TestSdlOnlyEvents:
+    """SDL event types pygame-ce 2.5.8 has no name for: the engine names and routes them.
+
+    pygame-ce passes such a type through with its SDL number and no fields (``Unknown`` from
+    ``pygame.event.event_name``). Real SDL delivered 1543, SDL_JOYBATTERYUPDATED (0x607), twice
+    on a DualSense on macOS, and it was counted as unhandled and logged as ``UNKNOWN (1543)``.
+    """
+
+    def test_the_battery_event_is_named_by_sdls_number(self):
+        assert events.JOYBATTERYUPDATED == SDL_JOYBATTERYUPDATED_VALUE
+        assert events.event_type_name(events.JOYBATTERYUPDATED) == 'JOYBATTERYUPDATED'
+        assert events.JOYBATTERYUPDATED in events.JOYSTICK_EVENTS
+
+    def test_a_type_pygame_names_keeps_pygames_name(self):
+        assert events.event_type_name(pygame.JOYAXISMOTION) == 'JoyAxisMotion'
+
+    def test_the_battery_event_is_handled_and_never_counted_as_unhandled(self, mocker):
+        """It goes through the real dispatch, is handled, and leaves no unhandled record."""
         engine = _make_engine(mocker)
-        engine.unimplemented_events.clear()
-        event = events.HashableEvent(1543, device_index=2)  # UNKNOWN_SDL2_EVENT_TYPE_1543
+        mocker.patch('pygame.event.get', return_value=[_raw_event(events.JOYBATTERYUPDATED)])
 
-        with (
-            controller_subsystem(initialized=True),
-            caplog.at_level(logging.DEBUG, logger='game.engine'),
-        ):
-            engine.process_unimplemented_event(event)
+        assert engine.process_events() is True
+        assert engine.unhandled_events == {}
+        assert engine.unimplemented_events == []
+        assert engine.unhandled_event_report() == []
 
-        assert 1543 in engine.unimplemented_events
-        assert "'device_index': 2" in caplog.text
-        assert 'Current controller count when event 1543 received: ' in caplog.text
-        assert 'Controller system not initialized' not in caplog.text
-        assert 'Event has device_index: True' in caplog.text
-        assert 'Event has guid: False' in caplog.text
+    def test_the_battery_event_reaches_no_scene_handler(self, mocker):
+        """The engine reads no battery level today: the event is a deliberate no-op."""
+        engine, scene = _engine_with_devices(mocker)
 
-    def test_event_type_1543_when_the_controller_system_cannot_answer(self, mocker, caplog):
-        """SDL cannot count controllers (subsystem not initialized): logged, never raised."""
+        assert engine.process_joystick_event(events.HashableEvent(events.JOYBATTERYUPDATED))
+        assert scene.received == []
+
+    def test_the_battery_event_does_not_raise_under_no_unhandled_events(self, mocker):
+        engine = _make_engine(mocker, '--no-unhandled-events')
+        mocker.patch('pygame.event.get', return_value=[_raw_event(events.JOYBATTERYUPDATED)] * 2)
+
+        assert engine.process_events() is True
+
+    def test_a_type_nothing_names_is_still_reported_by_its_number(self, mocker):
         engine = _make_engine(mocker)
-        engine.unimplemented_events.clear()
-        event = events.HashableEvent(1543)
+        mocker.patch('pygame.event.get', return_value=[_raw_event(UNUSED_SDL_TYPE)])
 
-        with (
-            controller_subsystem(initialized=False),
-            caplog.at_level(logging.DEBUG, logger='game.engine'),
-        ):
-            engine.process_unimplemented_event(event)
+        assert engine.process_events() is False
+        assert engine.unhandled_event_report()[0].startswith(f'UNKNOWN ({UNUSED_SDL_TYPE}) x1')
 
-        assert 'Controller system not initialized' in caplog.text
-        assert 1543 in engine.unimplemented_events
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.devices', 'Device 77 is not in the recording; using a named stand-in'
+    )
+    def test_every_event_type_pygame_names_is_handled_or_deliberately_ignored(self, mocker):
+        """Each named SDL type goes through its handler: declined exactly when listed.
+
+        A named type no handler takes (a newer pygame-ce naming one, or a handler removed) is
+        declined and not listed, which fails here; a listed type that a handler now takes is a
+        stale entry, which fails too.
+        """
+        engine, _scene = _engine_with_devices(mocker)
+
+        declined = named_types_the_engine_does_not_handle(engine)
+
+        assert declined == set(DELIBERATELY_IGNORED_EVENT_TYPES)
+        assert all(DELIBERATELY_IGNORED_EVENT_TYPES.values())
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.devices', 'Device 77 is not in the recording; using a named stand-in'
+    )
+    def test_a_newly_named_type_nothing_handles_fails_the_invariant(self, mocker):
+        """Planted: pygame-ce names an unused id after the engine built its table."""
+        engine, _scene = _engine_with_devices(mocker)
+        real_event_name = pygame.event.event_name
+        mocker.patch(
+            'pygame.event.event_name',
+            side_effect=lambda event_type: (
+                'NewSdlThing' if event_type == UNUSED_SDL_TYPE else real_event_name(event_type)
+            ),
+        )
+
+        declined = named_types_the_engine_does_not_handle(engine)
+
+        assert UNUSED_SDL_TYPE in declined
+        assert declined != set(DELIBERATELY_IGNORED_EVENT_TYPES)
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.devices', 'Device 77 is not in the recording; using a named stand-in'
+    )
+    def test_a_handler_taking_a_listed_type_makes_its_entry_stale(self, mocker):
+        engine, _scene = _engine_with_devices(mocker)
+        mocker.patch.dict(engine.event_handlers, {pygame.MULTIGESTURE: lambda _event: True})
+
+        declined = named_types_the_engine_does_not_handle(engine)
+
+        assert pygame.MULTIGESTURE not in declined
+        assert declined != set(DELIBERATELY_IGNORED_EVENT_TYPES)
+
+    def test_the_unnamed_sdl_types_found_in_the_sweep_are_still_unnamed(self):
+        """When pygame-ce or the engine names one, move it out of the list."""
+        for event_type, sdl_name in KNOWN_UNNAMED_SDL_EVENT_TYPES.items():
+            assert pygame.event.event_name(event_type) == 'Unknown', sdl_name
+            assert event_type not in events.SDL_ONLY_EVENT_TYPE_NAMES, sdl_name
+
+    def test_an_unnamed_type_in_the_sweep_is_counted_unhandled_not_raised(self, mocker):
+        engine = _make_engine(mocker, '--no-unhandled-events')
+        mocker.patch(
+            'pygame.event.get',
+            return_value=[_raw_event(event_type) for event_type in KNOWN_UNNAMED_SDL_EVENT_TYPES],
+        )
+
+        assert engine.process_events() is False
+        assert set(engine.unhandled_events) == set(KNOWN_UNNAMED_SDL_EVENT_TYPES)
+
+    def test_every_type_the_engine_names_without_pygame_is_one_pygame_does_not_name(self):
+        for event_type, name in events.SDL_ONLY_EVENT_TYPE_NAMES.items():
+            assert pygame.event.event_name(event_type) == 'Unknown', name
+            assert event_type < pygame.USEREVENT, name
 
 
 class TestUnhandledEventTracking:

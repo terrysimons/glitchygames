@@ -268,7 +268,11 @@ import numpy as np
 import pygame
 
 from glitchygames.engine_context import ContextSlot, current_context
-from glitchygames.events.base import LEGACY_CUSTOM_EVENT_TYPES, NAMED_CUSTOM_EVENT_TYPES
+from glitchygames.events.base import (
+    LEGACY_CUSTOM_EVENT_TYPES,
+    NAMED_CUSTOM_EVENT_TYPES,
+    event_type_name,
+)
 from glitchygames.fonts.fallback import recorded_font
 from glitchygames.input.state import IDLE_INPUT, snapshot_changes
 from glitchygames.recording_history import (
@@ -1053,7 +1057,7 @@ def event_to_record(*, event: pygame.event.Event, origin: str) -> dict[str, Any]
     """
     return {
         EVENT_TYPE_FIELD: event.type,
-        EVENT_NAME_FIELD: pygame.event.event_name(event.type),
+        EVENT_NAME_FIELD: event_type_name(event.type),
         EVENT_ORIGIN_FIELD: origin,
         EVENT_ATTRIBUTES_FIELD: {
             str(name): json_safe_value(value) for name, value in event.dict.items()

@@ -1,14 +1,17 @@
-# pre-commit install installs the pre-push stage (format, lint, types, security, complexity, the
-# suite, compare-drivers); .envrc runs it. No hook measures the golden replays into the repository
-# any more: the owner, 2026-11-22, stopped committing replay-ledger rows (too many files in git;
-# they move to S3, plans/future-work.md). nox -s measure-staged and measure-on-raspberry-pi
-# still measure by hand
-default_install_hook_types: [pre-push]
-# A commit or push that changes only Markdown (BUGS.md, docs, plans) runs no hook: no check and
-# no measurement (the owner, 2026-11-14). Each hook sees only the other files, so pre-commit
-# skips it when there are none; a hook with always_run would ignore this, so none has it.
-# CI still lints the docs and runs the suite on every pull request
-exclude: '\.md$'
+# pre-commit install installs the commit stage (the large-file check) and the pre-push stage
+# (format, lint, types, security, complexity, the suite, compare-drivers, the large-file check
+# again); .envrc runs it. No hook measures the golden replays into the repository any more: the
+# owner, 2026-11-22, stopped committing replay-ledger rows (too many files in git; they move to
+# S3, plans/future-work.md). nox -s measure-staged and measure-on-raspberry-pi still measure by
+# hand
+default_install_hook_types: [pre-commit, pre-push]
+# A commit or push that changes only Markdown (BUGS.md, docs, plans) runs no check and no
+# measurement (the owner, 2026-11-14): each local hook excludes Markdown (the &markdown anchor,
+# scripts/ci_change_scope.py's MARKDOWN_PATTERN), so pre-commit skips it when only Markdown
+# changed; a hook with always_run would ignore this, so none has it. The large-file check alone
+# sees Markdown, which is why the exclude is each hook's and not the file's (a file-wide exclude
+# hides those files from every hook): the file it was added for was Markdown. CI still lints the
+# docs and runs the suite on every pull request
 # Every hook runs `uv run --all-extras --all-groups --all-packages`, so whichever runs first in
 # a new worktree fills its .venv with everything uv.lock pins. basedpyright reads the
 # repository's .venv whatever environment nox gives it, so a .venv holding only the dev extra
@@ -16,10 +19,26 @@ exclude: '\.md$'
 # (bugs/2026-11-14-pre-push-fails-in-worktree-synced-with-dev-extra-only.md)
 
 repos:
+# A file over 5 MB (5000 KB) stops the commit, and the push. On 2026-12-06 an agent's edit grew
+# plans/future-work.md to 247 MB (one 9-line block repeated 255,402 times); every local check
+# passed and GitHub refused the push (GH001: over its 100 MB limit), so four branches' history
+# had to be rewritten (the owner, 2026-12-10: check at commit time). --enforce-all: every file
+# the commit stages, modified ones too (without it the hook checks only added files, and that
+# file was modified), and at the push every file the push changes. The largest tracked file is
+# 1.6 MB (src/apps/bitmappy/src/bitmappy/resources/bitmappy.png). CI runs it over every tracked
+# file in nox -s lint (lint-large-files)
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v6.0.0
+  hooks:
+    - id: check-added-large-files
+      args: [--maxkb=5000, --enforce-all]
+      stages: [pre-commit, pre-push]
+
 - repo: local
   hooks:
     - id: format
       name: format (code, toml)
+      exclude: &markdown '\.md$'
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s format
       pass_filenames: false
@@ -27,6 +46,7 @@ repos:
 
     - id: lint
       name: lint (code, docs, yaml, toml, deps, dead code)
+      exclude: *markdown
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s lint
       pass_filenames: false
@@ -34,6 +54,7 @@ repos:
 
     - id: lint-ci-config
       name: lint-ci-config (circleci)
+      exclude: *markdown
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s lint-ci-config
       pass_filenames: false
@@ -41,6 +62,7 @@ repos:
 
     - id: static-analysis
       name: static-analysis (basedpyright, ty)
+      exclude: *markdown
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s static-analysis
       pass_filenames: false
@@ -51,6 +73,7 @@ repos:
     # .envrc (Homebrew); without them the session warns and runs bandit alone
     - id: security-scan
       name: security-scan (bandit, syft SBOM, grype CVEs, licenses)
+      exclude: *markdown
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s security-scan
       pass_filenames: false
@@ -58,6 +81,7 @@ repos:
 
     - id: code-complexity
       name: code-complexity (wily diff)
+      exclude: *markdown
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s code-complexity
       pass_filenames: false
@@ -73,6 +97,7 @@ repos:
     # the command that replays it; SKIP=test-random git push ... skips it
     - id: test-random
       name: test-random (the suite, shuffled, on 3.15)
+      exclude: *markdown
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s test-random
       pass_filenames: false
@@ -85,6 +110,7 @@ repos:
     # SKIP=compare-drivers git push ... skips it
     - id: compare-drivers
       name: compare-drivers (dummy vs the native driver, each its own run)
+      exclude: *markdown
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s compare-drivers -- --drivers native --fail-on-difference --workers auto --skip-when-frames-cannot-change
       pass_filenames: false
