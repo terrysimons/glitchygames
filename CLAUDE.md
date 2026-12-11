@@ -332,9 +332,9 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
   `@pytest.mark.black_frame_expected(reason=...)`). Assert untouched pixels with
   `canvas_color_at(x=..., y=...)`, never as black.
 - Sprite-file checks: call `glitchygames.testing.sprite_files`' `check_*` functions; don't copy them.
-- `GLITCHYGAMES_TEST_SPLIT=circleci` (set by the split CI jobs, never locally: it needs
-  CircleCI's `circleci tests split` and `CIRCLE_NODE_*`) runs one machine's share of the
-  collected tests (`heavy_replay` ones dealt out), coverage off (`tests/circleci_test_split.py`).
+- `GLITCHYGAMES_TEST_SPLIT=circleci` (split CI jobs only: it needs `circleci tests split` and
+  `CIRCLE_NODE_*`) runs one machine's share: whole files by timings, the `heavy_replay` files'
+  tests dealt out, coverage off (`tests/circleci_test_split.py`; a new marked file joins its list).
 - Coverage is 100% with no configured exclusions; a deliberate defensive line carries
   `# pragma: no cover` with its reason.
 - Run the linters after modifying files.

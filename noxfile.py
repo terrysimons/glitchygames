@@ -1004,9 +1004,10 @@ def test_markdown(session: nox.Session) -> None:
 # own JUnit report. A split machine dealt none of them collects nothing: pytest's exit 5 passes.
 # The second run is given only the files that hold them (WALL_CLOCK_TEST_FILES), not the whole
 # suite to collect and then deselect (31-48 s a CI machine, nearly all collection).
-# tests/test_ci_config.py holds the list to exactly the files that use the marker. A split
-# machine's share is unchanged: the splitter (tests/circleci_test_split.py) runs after the
-# marker's deselection, so it is dealt the same wall_clock tests whatever files were collected
+# tests/test_ci_config.py holds the list to exactly the files that use the marker. On a split
+# machine (tests/circleci_test_split.py) the second run lists only these files, and the splitter
+# gives each to one machine, whole; the first run lists them with every other file, and the
+# machine given one runs its tests that are not wall_clock
 WALL_CLOCK_MARKER = 'wall_clock'
 WALL_CLOCK_TEST_FILES = (
     'tests/animation/test_animation_hardware.py',
@@ -1178,8 +1179,9 @@ def describe_suite_order(*, order: SuiteOrder) -> str:
         f'Test order: shuffled, seed {order.seed}{how}. Replay it with '
         f'{SUITE_ORDER_VARIABLE}={order.seed} nox -s test-3.15, or with pytest '
         f'{shlex.join(suite_order_pytest_arguments(order=order))} -n 0; a split CI machine '
-        f'shuffled only its share, the tests kept in test-results/test-split-junit.txt (its '
-        f'artifacts), so name those tests to replay its order'
+        f'shuffled only its share, the files and tests kept in test-results/test-split-junit.txt '
+        f'(its artifacts: the lines starting "kept"), so name those files and tests to replay its '
+        f'order'
     )
 
 
@@ -1208,6 +1210,9 @@ def write_suite_order_record(*, order: SuiteOrder, description: str) -> None:
 # the percentage the combined data must reach (pyproject.toml's addopts: --cov-fail-under=100)
 COVERAGE_DATA_DIRECTORY = Path('coverage-data')
 COVERAGE_REQUIRED_PERCENT = 100
+# The audit of a split CI job's share records (every test file and dealt test run once), run
+# before its coverage is combined: python -m with the repository root as the working directory
+SPLIT_AUDIT_MODULE = 'tests.circleci_split_records'
 
 
 def locked_version(*, package: str, lock: str) -> str:
@@ -1241,11 +1246,14 @@ def coverage_combine(session: nox.Session) -> None:
     The data is the machines' ``.coverage.*`` files in ``coverage-data/`` (or the directory
     given: ``nox -s coverage-combine -- DIRECTORY``). Only coverage is installed, at uv.lock's
     version; the report reads pyproject.toml's settings and the checkout's source, and writes
-    htmlcov/.
+    htmlcov/. First the machines' share records (``split-records/`` in the directory) are
+    audited: every test file and dealt test ran on exactly one machine
+    (tests/circleci_split_records.py, standard library only, run in this session's Python).
     """
     version = locked_version(package='coverage', lock=Path('uv.lock').read_text(encoding='utf-8'))
     session.install(f'coverage=={version}')
     directory = session.posargs[0] if session.posargs else str(COVERAGE_DATA_DIRECTORY)
+    session.run('python', '-m', SPLIT_AUDIT_MODULE, directory)
     session.run('coverage', 'combine', '--keep', directory)
     session.run('coverage', 'html')
     session.run('coverage', 'report', f'--fail-under={COVERAGE_REQUIRED_PERCENT}')

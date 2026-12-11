@@ -17,8 +17,9 @@ suite needs are declared here; the shared test harness (tests/harness.py) is one
 # or disabled logging (BUGS.md #235, #236)
 # tests.disk_sound_cache gives a test the sound cache's disk layer (the harness turns it off) and
 # fails one that never used it
-# tests.circleci_test_split keeps one CircleCI machine's share of the suite when
-# GLITCHYGAMES_TEST_SPLIT is set (the split CI jobs); unset, it does nothing
+# tests.circleci_test_split collects only one CircleCI machine's share of the suite (its own test
+# files, and its deal of the heavy files' tests) when GLITCHYGAMES_TEST_SPLIT is set (the split CI
+# jobs); unset, it does nothing
 # tests.per_test_limit stops a test's children before a per-test limit (the native run's
 # pytest-timeout, thread method) ends its worker; without that limit it does nothing
 # tests.import_failure_threads adds every live thread, the test that started it, and the recorded

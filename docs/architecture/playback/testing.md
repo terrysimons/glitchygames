@@ -159,7 +159,9 @@ test, instead of the kernel killing the job silently (`tests/memory_guard.py`;
 `tests/test_memory_guard.py`).
 
 - It is on only when `GLITCHYGAMES_TEST_RSS_LIMIT_MB` is set; CircleCI's Linux and Raspberry Pi
-  jobs set 1500 (1400 from 2026-11-19 until every machine collected the whole suite, #286).
+  jobs set 1500 (1400 from 2026-11-19 until every machine collected the whole suite, #286; each
+  machine imports only its own files again from 2026-12-10, and lowering the limit waits for
+  CI's peaks).
 - A background thread samples memory every `SAMPLE_INTERVAL_SECONDS`, and each test's start and
   end are checked too.
 - It reads the container's memory (cgroup v2) where there is one, else this process's resident
@@ -178,20 +180,45 @@ running a share (`tests/circleci_test_split.py`;
 - It is on only when `GLITCHYGAMES_TEST_SPLIT` is `circleci`; the split jobs set it, and any
   other value stops the run. It needs CircleCI's `CIRCLE_NODE_TOTAL`, `CIRCLE_NODE_INDEX` and
   `circleci` command, so it is never set locally (`nox -s test-linux-ci` leaves it out).
-- The share is chosen test by test, not file by file (the owner, 2026-11-23): whole files once
-  put all 42 heavy inner-game replay cases on one machine (#285's Windows job 5051: 1,914 s
-  against 1,312 and 1,297), concentrating the most taxing tests where load, timeouts and races
-  bite. Every machine collects the whole suite (about 150 MiB more than collecting its own files,
-  and a module-scoped fixture is set up on each machine that runs one of its tests: costs the
-  owner accepted), then keeps its share.
-- Tests marked `heavy_replay(reason=...)` are dealt first, round-robin in node-id order, so the
-  machines' counts differ by at most one from their first run. Every other test, named as its
-  JUnit report names it (`classname.name`, `junit_family=xunit1`, which the test session adds for
-  a split job), goes sorted to `circleci tests split --split-by=timings --timings-type=testname`.
-  Every collected test runs on exactly one machine. CircleCI's docs do not say which JUnit
-  attributes `testname` matches: when none match, the splitter weighs the tests by name and says
-  so in `test-results/test-split-messages-<pid>.txt`. The share is written to
-  `test-results/test-split.txt`.
+- The share is a hybrid (the owner, 2026-12-10). Ordinary test files go whole to one machine,
+  and the other machines never import them. The files that hold `heavy_replay` tests
+  (`DEALT_TEST_FILES`) are collected on every machine, and their tests are dealt out.
+  - Every test file and golden replay is listed before any is imported. Every listed file but
+    the dealt ones goes, sorted, to `circleci tests split --split-by=timings
+    --timings-type=filename`: CircleCI's per-file timings from the stored JUnit reports
+    (`junit_family=xunit1`, which the test session adds for a split job). A file it has no
+    timing for it weighs by name, and says so in `test-results/test-split-messages-<pid>.txt`.
+    A file another machine runs is skipped before import (`pytest_ignore_collect`), or, when
+    pytest was named it on its command line (the wall_clock run names its three), collected and
+    deselected.
+  - The dealt files' heavy tests, then their other tests, are dealt round-robin in node-id
+    order, so the machines' heavy counts differ by at most one from a test's first run, and so
+    do their dealt counts.
+- Why a hybrid:
+  - From #286 (2026-11-23) every machine collected the whole suite and kept its share test by
+    test, because whole files had put all 42 heavy inner-game replay cases on one machine
+    (#285's Windows job 5051: 1,914 s against 1,312 and 1,297), where load, timeouts and races
+    bite.
+  - But importing every test module cost each machine about 320 MiB (macOS, measured
+    2026-12-10); the deselected items themselves were at most 85 MiB of it. The hybrid keeps the
+    heavy tests spread and the saving: one machine's collection fell from 542-614 MiB to
+    308 MiB on macOS, coverage on.
+  - Per-file timing balance was checked against CircleCI's per-file timings (jobs 6596 on main
+    and 6648 on #346): split largest file first, with the heavy files dealt as above, six
+    machines came within 7% of each other (the spread is the dealt tests', as under the per-test
+    split), and no ordinary file is more than 38% of a machine's time,
+    `tests/test_workspace_sprite_files.py` included (421 s on #346). CircleCI's own splitter
+    must confirm it.
+- Every collected test runs on exactly one machine, checked three ways:
+  - On every machine: a test from a file the listing missed stops the run, and so do a
+    `heavy_replay` test outside `DEALT_TEST_FILES` and a file the splitter names that it was not
+    given.
+  - After the job: each machine's share record (`test-results/test-split-junit.txt`, and
+    `-junit-wall-clock.txt` for the wall_clock run: every file given to the splitter and every
+    dealt test, the kept ones marked) is saved beside its coverage data. The
+    `coverage-combine-*` job audits them before combining
+    (`tests/circleci_split_records.py`): every file and dealt test kept by exactly one machine.
+  - The unit invariant over simulated machines (`tests/test_circleci_test_split.py`).
 - No share reaches the 100% coverage rule alone, so the test session turns it off for a share;
   each machine keeps its `.coverage` in `coverage-data/<job>/`, and a `coverage-combine-*` job
   combines them on the job's Python and applies the rule (`nox -s coverage-combine-3.15`).
@@ -210,8 +237,9 @@ kept the workers and set these tests apart.
   coverage rule off), then the marked tests alone, in one process (`-n 0 -m wall_clock`), given only the files that
   hold them (`noxfile.WALL_CLOCK_TEST_FILES`, held to the files using the marker by
   `tests/test_ci_config.py`) so the suite is not collected twice, appending to the first run's coverage, so the 100% rule is applied to both, and writing
-  `test-results/junit-wall-clock.xml`. On a split CI machine each run is split on its own, and a
-  machine dealt no marked test collects nothing (exit 5, which passes). `nox -s test-random`,
+  `test-results/junit-wall-clock.xml`. On a split CI machine each run is split on its own (the
+  second gives each of its three files to one machine), and a machine given none of them runs
+  nothing (exit 5, which passes). `nox -s test-random`,
   the pre-push hook, splits its shuffled run the same way.
 
 ## The suite's order in CI
@@ -237,8 +265,10 @@ drivers, the owner's Mac). Every ordinary run keeps the files' order (`-p no:ran
   or a rerun (its workflow ID differs from its workspace ID), and again after a failure, with the
   command that replays it. The same goes to `test-results/test-order.txt` (in the job's
   artifacts, uploaded even when the tests fail). A split machine shuffled only its share: name
-  the tests kept in its `test-results/test-split.txt` to replay its order; a rerun may give a
-  machine slightly different tests if CircleCI's timings changed in between.
+  the files and tests on the lines starting `kept` in its `test-results/test-split-junit.txt` to
+  replay its order (pytest-randomly orders each item by its own name, so a share collected alone
+  shuffles as the whole suite does, filtered); a rerun may give a machine different files if
+  CircleCI's timings changed in between.
 - A shuffle only reorders (`--randomly-dont-reset-seed`, as `nox -s test-random`), so coverage,
   the driver comparison and each test's own randomness are unchanged.
 

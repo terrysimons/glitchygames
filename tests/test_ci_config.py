@@ -487,6 +487,10 @@ class RecordingSession:
         self.commands.append(command)
         self.environments[command] = options.get('env')
 
+    def install(self, *packages: str, **options: object) -> None:
+        """Record a package install (``session.install``) as the command ``install``."""
+        self.run_install('install', *packages, **options)
+
 
 # How the measurement sessions run the engine's ``glitchygames`` command: in the project's
 # environment, every member installed editable (noxfile._glitchygames)
@@ -2417,6 +2421,25 @@ def test_the_test_session_writes_its_order_for_the_jobs_artifacts(
     assert 'rerun=yes' in record
 
 
+def test_a_shuffled_orders_replay_names_the_split_machines_record_of_files_and_tests():
+    """A split machine shuffled only its share: the replay names its record's kept lines.
+
+    The record is the one the main run writes (tests/circleci_test_split.py's
+    ``split_record_path``), and its kept entries are files and dealt tests
+    (tests/test_circleci_test_split.py replays an order from them).
+    """
+    import noxfile
+
+    from tests.circleci_split_records import KEPT_MARK
+    from tests.circleci_test_split import split_record_path
+
+    description = noxfile.describe_suite_order(order=noxfile.SuiteOrder(seed=4242, rolled=False))
+
+    assert split_record_path(junit_report='test-results/junit.xml').as_posix() in description
+    assert f'the lines starting "{KEPT_MARK.strip()}"' in description
+    assert 'name those files and tests to replay its order' in description
+
+
 def test_a_failed_test_session_restates_its_order_and_how_to_replay_it(monkeypatch):
     """After a failure (the log's start is 26,000 tests back) the order and replay come again."""
     import noxfile
@@ -2455,6 +2478,78 @@ def test_every_ci_test_job_rolls_its_suite_order():
     }
     for name, job in jobs.items():
         assert f'      {SUITE_ORDER_VARIABLE}: "roll"\n' in job, name
+
+
+def test_the_combine_session_audits_the_share_records_before_combining(monkeypatch):
+    """Every test file and dealt test ran on exactly one machine, checked before the coverage.
+
+    The audit (tests/circleci_split_records.py) reads the machines' share records the
+    save-coverage-share-* step put beside their coverage data, with no pytest collection.
+    """
+    import noxfile
+
+    monkeypatch.chdir(PROJECT_ROOT)
+    session = RecordingSession(posargs=['coverage-data/linux-test-3.15'])
+
+    noxfile.coverage_combine(session)
+
+    assert session.commands[1:3] == [
+        ('python', '-m', 'tests.circleci_split_records', 'coverage-data/linux-test-3.15'),
+        ('coverage', 'combine', '--keep', 'coverage-data/linux-test-3.15'),
+    ]
+    assert session.commands[0][0] == 'install'
+
+
+@pytest.mark.parametrize(
+    ('command', 'copy'),
+    [
+        (
+            'save-coverage-share-posix',
+            (
+                'cp test-results/test-split-junit*.txt \\\n'
+                '              "coverage-data/<< parameters.share >>/split-records/'
+                'node-${CIRCLE_NODE_INDEX}/"\n'
+            ),
+        ),
+        (
+            'save-coverage-share-windows',
+            '$records = "$share\\split-records\\node-$env:CIRCLE_NODE_INDEX"\n',
+        ),
+    ],
+    ids=['posix', 'windows'],
+)
+def test_each_split_machine_keeps_its_share_records_beside_its_coverage(command, copy):
+    """Both runs' records (test-split-junit*.txt) go to split-records/node-<index>/ in its share.
+
+    Where the audit reads them: every name the test session's two runs give their records
+    matches the step's pattern and the audit's.
+    """
+    import fnmatch
+
+    import noxfile
+
+    from tests.circleci_split_records import RECORD_PATTERN, RECORDS_DIRECTORY_NAME
+    from tests.circleci_test_split import split_record_path
+
+    configuration = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
+    steps = configuration.split(f'\n  {command}:\n', 1)[1].split('\n\n', 1)[0]
+    addopts = tomllib.loads((PROJECT_ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['tool'][
+        'pytest'
+    ]['ini_options']['addopts']
+    reports = [
+        argument.removeprefix('--junitxml=')
+        for argument in (*shlex.split(addopts), *noxfile.WALL_CLOCK_SERIAL_PYTEST_ARGUMENTS)
+        if argument.startswith('--junitxml=')
+    ]
+    records = [split_record_path(junit_report=report).name for report in reports]
+
+    assert len(records) == 2
+    assert copy in steps
+    assert RECORDS_DIRECTORY_NAME == 'split-records'
+    assert 'test-split-junit*.txt' in steps
+    assert [name for name in records if fnmatch.fnmatch(name, 'test-split-junit*.txt')] == records
+    assert [name for name in records if fnmatch.fnmatch(name, RECORD_PATTERN)] == records
+    assert steps.index('split-records') < steps.index('persist_to_workspace')
 
 
 def test_the_combine_session_installs_the_locked_coverage():
@@ -3432,7 +3527,9 @@ def test_the_linux_and_raspberry_pi_jobs_set_the_memory_limit():
     So does the Raspberry Pi's (real hardware, 3.7 GB with its desktop): one limit for every
     Linux job (the owner, 2026-11-19). 1500 from 2026-11-23 (the owner): with every machine
     collecting the whole suite (#286), the Linux machines peaked at 1335, 1226 and 1240 MiB
-    (job 5115), too near 1400 for a slab that swings about 120 MiB a run. The macOS and Windows
+    (job 5115), too near 1400 for a slab that swings about 120 MiB a run. Since 2026-12-10 each
+    machine imports only its own test files and the dealt ones (about 320 MiB less on macOS);
+    lowering the limit again waits for CI's peaks, an owner call. The macOS and Windows
     jobs have the memory, and the plugin needs Linux's ``/proc/self/statm`` anyway. The Linux
     job's resource class and worker count stay as they were.
     """

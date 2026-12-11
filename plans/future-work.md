@@ -1782,6 +1782,17 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
     describes ("the latest main that successfully raced the docs"); the alternative is to deploy
     the newest `main` commit whose macOS job passed (ask CircleCI's API), at the cost of the docs
     lagging a merge behind.
+- **After the hybrid test split's first CI runs (2026-12-10, `ci/hybrid-test-split`), check
+  three things** (`tests/circleci_test_split.py`; the bug record's addendum,
+  `bugs/2026-11-23-heavy-tests-share-one-ci-machine.md`):
+  - The Linux machines' memory-guard peaks: about 320 MiB less a machine is expected (macOS
+    measure). Whether to lower `GLITCHYGAMES_TEST_RSS_LIMIT_MB` from 1500 is the owner's call.
+  - The six Linux and three Windows machines' test times, against each other: the balance is
+    per file now, measured only by splitting CircleCI's past per-file timings largest first.
+    A file that unbalances a machine joins `DEALT_TEST_FILES` (and needs a `heavy_replay`
+    test, or the static guard's rule widened).
+  - That `circleci tests split --timings-type=filename` finds timings for the names given (no
+    "no timing" lines in `test-results/test-split-messages-<pid>.txt`), on Linux and Windows.
 
 ## Upstream issues to file
 
