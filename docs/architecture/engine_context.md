@@ -177,9 +177,9 @@ goes through `events.set_event_types_allowed`, which changes nothing in an inner
 private queue is all it reads). What an inner game can still change in the process (each in
 `plans/future-work.md`): `pygame.mixer.music` (no game uses it), SDL's key repeat (the text-input
 demo's tile changes the outer game's), text input start and stop (the engine's text widgets),
-the mouse cursor's visibility (Bitmappy's canvas), pygame's default font resolution (an inner
-`FontManager` sets it from its `--font-dpi`), `SDL_MOUSE_FOCUS_CLICKTHROUGH` when unset
-(`os.environ.setdefault`). (An inner game registers nothing with `pygame.register_quit`: pygame
+the mouse cursor's visibility (Bitmappy's canvas), `SDL_MOUSE_FOCUS_CLICKTHROUGH` when unset
+(`os.environ.setdefault`). pygame's default font resolution is no longer one of them (#346): each
+font gets its context's `--font-dpi` as its own resolution. (An inner game registers nothing with `pygame.register_quit`: pygame
 can't undo it, so only the host's own engine does.) The proof is
 `tests/test_every_recording_replays_inside_an_inner_game.py`: every golden and bundled demo,
 replayed as an inner game beside another, unevenly interleaved, inside an outer window of

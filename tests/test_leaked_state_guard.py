@@ -94,6 +94,12 @@ PLANTED_LEAKS = {
         'pygame.key.get_repeat() == (0, 0)',
         'key repeat was (0, 0) and is (500, 50)',
     ),
+    # A FontManager once set it from --font-dpi: every later font then drew twice the size (#346)
+    "freetype's default resolution": (
+        'pygame.freetype.set_default_resolution(144)',
+        'pygame.freetype.get_default_resolution() == 72',
+        "pygame.freetype's default resolution changed",
+    ),
     'a thread': (
         "threading.Thread(target=END_PLANTED_THREAD.wait, name='planted', daemon=True).start()",
         'True',
@@ -219,6 +225,7 @@ from pathlib import Path
 
 import numpy as np
 import pygame
+import pygame.freetype
 
 from tests import leaked_state_guard
 from tests.leaked_state_guard import environment_holds
