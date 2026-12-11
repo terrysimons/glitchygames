@@ -1163,6 +1163,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sdl-only-event-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SDL-only event types
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#joystickevents-joystickeventstubs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3786,6 +3797,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sdl-only-event-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SDL-only event types
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#joystickevents-joystickeventstubs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4202,7 +4224,7 @@ flowchart TB
 <td><code>ControllerEventManager</code> (see below)</td>
 </tr>
 <tr>
-<td><code>JOY*</code> (axis, ball, hat, button, device)</td>
+<td><code>JOY*</code> (axis, ball, hat, button, device) and <code>JOYBATTERYUPDATED</code> (a no-op; see <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>-only event types)</td>
 <td><code>process_joystick_event()</code></td>
 <td><code>JoystickEventManager</code> (see below)</td>
 </tr>
@@ -5650,6 +5672,39 @@ Synthesis).</p>
 </span><span id="__span-31-16"><a id="__codelineno-31-16" name="__codelineno-31-16" href="#__codelineno-31-16"></a>    <span class="o">...</span>
 </span></code></pre></div>
 </details>
+<h3 id="sdl-only-event-types"><abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>-only event types<a class="headerlink" href="#sdl-only-event-types" title="Permanent link">#</a></h3>
+<p>pygame-ce 2.5.8 (<abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> 2.32) names only the <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> events it wraps. Any other <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> event it passes
+through with its <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> number and no fields, and <code>pygame.event.event_name</code> answers <code>Unknown</code>. The
+engine names such a type itself, once, in <code>src/glitchygames/events/base.py</code>
+(<code>SDL_ONLY_EVENT_TYPE_NAMES</code>, with <code>event_type_name()</code> for logs, the unhandled-events table and
+recordings) and puts it in the group it belongs to.</p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th><abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> number</th>
+<th>Group</th>
+<th>What the engine does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>JOYBATTERYUPDATED</code> (<code>SDL_JOYBATTERYUPDATED</code>: a joystick's battery changed)</td>
+<td><code>0x607</code> (1543)</td>
+<td><code>JOYSTICK_EVENTS</code></td>
+<td>Handled, a no-op: <code>process_joystick_event</code> returns before the device filter; no scene handler is called. The engine reads no battery level.</td>
+</tr>
+</tbody>
+</table>
+<p>A real DualSense on macOS posts it twice as the pad is set up. It is recorded like any other
+device event (under its name), blocked at <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> during a replay (<code>REAL_INPUT_EVENT_TYPES</code>), and
+held for the live game while a playback scope runs (<code>PLAYBACK_HELD_EVENT_TYPES</code>). A newer
+pygame-ce that names it makes <code>test_every_type_the_engine_names_without_pygame_is_one_pygame_does_not_name</code>
+fail: delete the entry then. <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> types pygame-ce does name but the engine leaves unhandled are
+listed with their reasons in <code>tests/engine/test_game_engine.py</code>
+(<code>DELIBERATELY_IGNORED_EVENT_TYPES</code>), and
+<code>test_every_event_type_pygame_names_is_handled_or_deliberately_ignored</code> fails for any other
+named type without a route.</p>
 <h3 id="joystickevents-joystickeventstubs">JoystickEvents → JoystickEventStubs<a class="headerlink" href="#joystickevents-joystickeventstubs" title="Permanent link">#</a></h3>
 <details class="note">
 <summary>Its 7 handlers: each diagram, then the handler's signature</summary>
@@ -6760,7 +6815,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 25, 2026 04:58:02 UTC">November 25, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 11, 2026 06:29:29 UTC">December 11, 2026</span>
   </span>
 
     

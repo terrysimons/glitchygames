@@ -1160,6 +1160,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-large-file-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The large-file check
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#memory-by-test-file" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3055,6 +3066,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-large-file-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The large-file check
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#memory-by-test-file" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3295,7 +3317,9 @@ test, instead of the kernel killing the job silently (<code>tests/memory_guard.p
 <code>tests/test_memory_guard.py</code>).</p>
 <ul>
 <li>It is on only when <code>GLITCHYGAMES_TEST_RSS_LIMIT_MB</code> is set; CircleCI's Linux and Raspberry Pi
-  jobs set 1500 (1400 from 2026-11-19 until every machine collected the whole suite, #286).</li>
+  jobs set 1500 (1400 from 2026-11-19 until every machine collected the whole suite, #286; each
+  machine imports only its own files again from 2026-12-10, and lowering the limit waits for
+  <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr>'s peaks).</li>
 <li>A background thread samples memory every <code>SAMPLE_INTERVAL_SECONDS</code>, and each test's start and
   end are checked too.</li>
 <li>It reads the container's memory (cgroup v2) where there is one, else this process's resident
@@ -3313,20 +3337,45 @@ running a share (<code>tests/circleci_test_split.py</code>;
 <li>It is on only when <code>GLITCHYGAMES_TEST_SPLIT</code> is <code>circleci</code>; the split jobs set it, and any
   other value stops the run. It needs CircleCI's <code>CIRCLE_NODE_TOTAL</code>, <code>CIRCLE_NODE_INDEX</code> and
   <code>circleci</code> command, so it is never set locally (<code>nox -s test-linux-ci</code> leaves it out).</li>
-<li>The share is chosen test by test, not file by file (the owner, 2026-11-23): whole files once
-  put all 42 heavy inner-game replay cases on one machine (#285's Windows job 5051: 1,914 s
-  against 1,312 and 1,297), concentrating the most taxing tests where load, timeouts and races
-  bite. Every machine collects the whole suite (about 150 MiB more than collecting its own files,
-  and a module-scoped fixture is set up on each machine that runs one of its tests: costs the
-  owner accepted), then keeps its share.</li>
-<li>Tests marked <code>heavy_replay(reason=...)</code> are dealt first, round-robin in node-id order, so the
-  machines' counts differ by at most one from their first run. Every other test, named as its
-  JUnit report names it (<code>classname.name</code>, <code>junit_family=xunit1</code>, which the test session adds for
-  a split job), goes sorted to <code>circleci tests split --split-by=timings --timings-type=testname</code>.
-  Every collected test runs on exactly one machine. CircleCI's docs do not say which JUnit
-  attributes <code>testname</code> matches: when none match, the splitter weighs the tests by name and says
-  so in <code>test-results/test-split-messages-&lt;pid&gt;.txt</code>. The share is written to
-  <code>test-results/test-split.txt</code>.</li>
+<li>The share is a hybrid (the owner, 2026-12-10). Ordinary test files go whole to one machine,
+  and the other machines never import them. The files that hold <code>heavy_replay</code> tests
+  (<code>DEALT_TEST_FILES</code>) are collected on every machine, and their tests are dealt out.</li>
+<li>Every test file and golden replay is listed before any is imported. Every listed file but
+    the dealt ones goes, sorted, to <code>circleci tests split --split-by=timings
+    --timings-type=filename</code>: CircleCI's per-file timings from the stored JUnit reports
+    (<code>junit_family=xunit1</code>, which the test session adds for a split job). A file it has no
+    timing for it weighs by name, and says so in <code>test-results/test-split-messages-&lt;pid&gt;.txt</code>.
+    A file another machine runs is skipped before import (<code>pytest_ignore_collect</code>), or, when
+    pytest was named it on its command line (the wall_clock run names its three), collected and
+    deselected.</li>
+<li>The dealt files' heavy tests, then their other tests, are dealt round-robin in node-id
+    order, so the machines' heavy counts differ by at most one from a test's first run, and so
+    do their dealt counts.</li>
+<li>Why a hybrid:</li>
+<li>From #286 (2026-11-23) every machine collected the whole suite and kept its share test by
+    test, because whole files had put all 42 heavy inner-game replay cases on one machine
+    (#285's Windows job 5051: 1,914 s against 1,312 and 1,297), where load, timeouts and races
+    bite.</li>
+<li>But importing every test module cost each machine about 320 MiB (macOS, measured
+    2026-12-10); the deselected items themselves were at most 85 MiB of it. The hybrid keeps the
+    heavy tests spread and the saving: one machine's collection fell from 542-614 MiB to
+    308 MiB on macOS, coverage on.</li>
+<li>Per-file timing balance was checked against CircleCI's per-file timings (jobs 6596 on main
+    and 6648 on #346): split largest file first, with the heavy files dealt as above, six
+    machines came within 7% of each other (the spread is the dealt tests', as under the per-test
+    split), and no ordinary file is more than 38% of a machine's time,
+    <code>tests/test_workspace_sprite_files.py</code> included (421 s on #346). CircleCI's own splitter
+    must confirm it.</li>
+<li>Every collected test runs on exactly one machine, checked three ways:</li>
+<li>On every machine: a test from a file the listing missed stops the run, and so do a
+    <code>heavy_replay</code> test outside <code>DEALT_TEST_FILES</code> and a file the splitter names that it was not
+    given.</li>
+<li>After the job: each machine's share record (<code>test-results/test-split-junit.txt</code>, and
+    <code>-junit-wall-clock.txt</code> for the wall_clock run: every file given to the splitter and every
+    dealt test, the kept ones marked) is saved beside its coverage data. The
+    <code>coverage-combine-*</code> job audits them before combining
+    (<code>tests/circleci_split_records.py</code>): every file and dealt test kept by exactly one machine.</li>
+<li>The unit invariant over simulated machines (<code>tests/test_circleci_test_split.py</code>).</li>
 <li>No share reaches the 100% coverage rule alone, so the test session turns it off for a share;
   each machine keeps its <code>.coverage</code> in <code>coverage-data/&lt;job&gt;/</code>, and a <code>coverage-combine-*</code> job
   combines them on the job's Python and applies the rule (<code>nox -s coverage-combine-3.15</code>).</li>
@@ -3344,8 +3393,9 @@ kept the workers and set these tests apart.</p>
   coverage rule off), then the marked tests alone, in one process (<code>-n 0 -m wall_clock</code>), given only the files that
   hold them (<code>noxfile.WALL_CLOCK_TEST_FILES</code>, held to the files using the marker by
   <code>tests/test_ci_config.py</code>) so the suite is not collected twice, appending to the first run's coverage, so the 100% rule is applied to both, and writing
-  <code>test-results/junit-wall-clock.xml</code>. On a split <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> machine each run is split on its own, and a
-  machine dealt no marked test collects nothing (exit 5, which passes). <code>nox -s test-random</code>,
+  <code>test-results/junit-wall-clock.xml</code>. On a split <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> machine each run is split on its own (the
+  second gives each of its three files to one machine), and a machine given none of them runs
+  nothing (exit 5, which passes). <code>nox -s test-random</code>,
   the pre-push hook, splits its shuffled run the same way.</li>
 </ul>
 <h2 id="the-suites-order-in-ci">The suite's order in <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr><a class="headerlink" href="#the-suites-order-in-ci" title="Permanent link">#</a></h2>
@@ -3370,8 +3420,10 @@ drivers, the owner's Mac). Every ordinary run keeps the files' order (<code>-p n
   or a rerun (its workflow ID differs from its workspace ID), and again after a failure, with the
   command that replays it. The same goes to <code>test-results/test-order.txt</code> (in the job's
   artifacts, uploaded even when the tests fail). A split machine shuffled only its share: name
-  the tests kept in its <code>test-results/test-split.txt</code> to replay its order; a rerun may give a
-  machine slightly different tests if CircleCI's timings changed in between.</li>
+  the files and tests on the lines starting <code>kept</code> in its <code>test-results/test-split-junit.txt</code> to
+  replay its order (pytest-randomly orders each item by its own name, so a share collected alone
+  shuffles as the whole suite does, filtered); a rerun may give a machine different files if
+  CircleCI's timings changed in between.</li>
 <li>
 <p>A shuffle only reorders (<code>--randomly-dont-reset-seed</code>, as <code>nox -s test-random</code>), so coverage,
   the driver comparison and each test's own randomness are unchanged.</p>
@@ -3396,15 +3448,16 @@ holding back code pull requests (the owner, 2026-11-20).</p>
   rename) and runs <code>scripts/ci_change_scope.py</code>, which uses Python's standard library only, so
   nothing is installed first. It continues with <code>.circleci/continue_config.yml</code>, which holds every
   job, passing the <code>test-scope</code> parameter.</li>
-<li>"Markdown only" is the pre-commit hooks' own definition: every changed path matches their
-  <code>exclude</code>, <code>\.md$</code> (a Markdown-only commit runs no hook). One definition:
-  <code>tests/test_ci_change_scope.py</code> holds the script's pattern to the hooks' file.</li>
+<li>"Markdown only" is the pre-commit hooks' own definition: every changed path matches each
+  local hook's <code>exclude</code>, <code>\.md$</code> (a Markdown-only commit runs no hook but the large-file
+  check, below). One definition: <code>tests/test_ci_change_scope.py</code> holds the script's pattern to
+  the hooks' file.</li>
 <li><code>test-scope</code> is <code>markdown</code> for such a branch: the macOS, Linux and Windows test jobs, the
   coverage combines and <code>checks-linux</code> (whose only Markdown check is the strict docs build) are
   left out (each carries <code>filters: pipeline.parameters.test-scope ==
-  "all"</code>), and <code>markdown-checks</code> runs on one Linux machine instead: the strict docs build and the
-  tests that read Markdown (<code>nox -s test-markdown</code>). Main, a tag, any other change, or a change git
-  can't list gets <code>all</code>.</li>
+  "all"</code>), and <code>markdown-checks</code> runs on one Linux machine instead: the strict docs build, the
+  large-file check (<code>nox -s lint-large-files</code>) and the tests that read Markdown
+  (<code>nox -s test-markdown</code>). Main, a tag, any other change, or a change git can't list gets <code>all</code>.</li>
 <li>The tests that read Markdown are <code>noxfile.MARKDOWN_TEST_FILES</code>, which
   <code>tests/test_ci_config.py</code> holds to exactly the test files that name a Markdown file in their
   code (a string ending <code>.md</code>, or a <code>*.md</code> pattern; docstrings and comments don't count), less
@@ -3417,6 +3470,26 @@ holding back code pull requests (the owner, 2026-11-20).</p>
   another way isn't detected: add it to the list by hand.</li>
 <li>The workflow is still <code>build-and-test</code>, the check main's ruleset requires, so a docs-only pull
   request can still merge.</li>
+</ul>
+<h2 id="the-large-file-check">The large-file check<a class="headerlink" href="#the-large-file-check" title="Permanent link">#</a></h2>
+<p><strong>Intent:</strong> a file over 5 MB never reaches a commit (the owner, 2026-12-10). On 2026-12-06 an
+agent's edit grew <code>plans/future-work.md</code> to 247 MB (one 9-line block repeated 255,402 times).
+Every local check passed, GitHub refused the push (GH001: over its 100 MB limit), and four
+branches' history had to be rewritten.</p>
+<ul>
+<li><code>.pre-commit-config.yaml</code> runs pre-commit's own <code>check-added-large-files</code> (pre-commit-hooks
+  v6.0.0) with <code>--maxkb=5000</code> at the commit and again at the push
+  (<code>default_install_hook_types: [pre-commit, pre-push]</code>; <code>.envrc</code> installs both shims).</li>
+<li><code>--enforce-all</code>: the hook checks every file the commit stages, or the push changes, not only
+  added ones. Without it a modified file is never checked, and that file was modified (a
+  modified 7.8 MB file passed the hook without the option, 2026-12-10).</li>
+<li>It is the one hook that sees Markdown: the Markdown exclude is each local hook's own, not the
+  file's, because a file-wide exclude would hide Markdown from every hook.</li>
+<li><abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> runs it over every tracked file: <code>nox -s lint</code> (<code>checks-linux</code>) and, on a Markdown-only
+  branch, <code>nox -s lint-large-files</code> in <code>markdown-checks</code>. That catches a commit made without the
+  hooks (<code>--no-verify</code>, a clone that never installed them).</li>
+<li><code>tests/test_ci_config.py</code> holds the hook's release, its options and stages, and the <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> steps.
+  The largest tracked file is 1.6 MB (<code>src/apps/bitmappy/src/bitmappy/resources/bitmappy.png</code>).</li>
 </ul>
 <h2 id="memory-by-test-file">Memory by test file<a class="headerlink" href="#memory-by-test-file" title="Permanent link">#</a></h2>
 <p><strong>Intent:</strong> when the guard stops a run, find which test files make the test process grow
@@ -3457,7 +3530,7 @@ holding back code pull requests (the owner, 2026-11-20).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 24, 2026 10:47:22 UTC">November 24, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 11, 2026 06:29:21 UTC">December 11, 2026</span>
   </span>
 
     
