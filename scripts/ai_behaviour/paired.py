@@ -24,6 +24,7 @@ Usage (the old version is HEAD and the new one the working tree, unless ``--old`
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import random
@@ -32,10 +33,16 @@ import tarfile
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Self, TextIO
+from typing import IO, TYPE_CHECKING, Any, Self
 
 from glitchygames.ai_link import service_locations
-from glitchygames.process import StartOptions, TimeoutExpired, start_command, stop_command
+from glitchygames.process import (
+    ErrorOutput,
+    StartOptions,
+    TimeoutExpired,
+    start_command,
+    stop_command,
+)
 from scripts.ai_behaviour.capture import FIXTURES_DIRECTORY
 from scripts.ai_behaviour.questions import QUESTIONS, BehaviourQuestion
 from scripts.ai_behaviour.run import DEFAULT_CONFIGURATION, DEFAULT_REPEATS, summary
@@ -139,13 +146,17 @@ def first_answers(*, seed: int, count: int) -> Iterator[tuple[str, str]]:
 class Worker:
     """One version's answering process, asked one question at a time."""
 
-    def __init__(self, *, tree: Path, target: AskedOf, log: TextIO) -> None:
+    def __init__(self, *, tree: Path, target: AskedOf, log: io.TextIOWrapper) -> None:
         """Start the worker in its tree, and tell it the server.
+
+        On the main thread only: from another thread ``start_command`` raises
+        ``StartOffTheMainThreadError`` and nothing is started.
 
         Args:
             tree: The version's tree.
             target: The server both versions ask.
-            log: Where the worker's own output goes.
+            log: Where the worker's own output goes (an open text file: its standard error,
+                where ``WORKER_PROGRAM`` sends what the version prints).
 
         """
         self.tree = tree
@@ -156,8 +167,9 @@ class Worker:
         self.process = start_command(
             command=[sys.executable, '-c', WORKER_PROGRAM],
             environment=os.environ,
-            output=log,
-            options=StartOptions(input_piped=True, output_piped=True, working_directory=tree),
+            output=None,
+            errors=ErrorOutput.TO_FILE,
+            options=StartOptions(input_piped=True, error_file=log, working_directory=tree),
         )
         self._send(target.model_dump_json())
 

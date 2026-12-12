@@ -126,8 +126,11 @@ started it, and the tests could not tell that apart from load.
   native run and image re-run), and, through the harness's refusal, every child a test starts
   its own way. `scripts/ai_behaviour/paired.py`'s workers too (2026-12-12, the owner's call):
   their raw `Popen` (since #158) was there only because `start_command` had no pipes to a
-  child's input and output, so `start_command` gained `StartOptions` (piped input, piped output
-  with standard error to the output file, a working directory) and the worker starts through it;
+  child's input and output, so each of `start_command`'s streams now names its own destination
+  (the owner, 2026-12-12): `output=None` pipes standard output, `errors` merges standard error
+  into it, pipes it, or sends it to a file of its own (`ErrorOutput.TO_FILE` with
+  `StartOptions.error_file`), and `StartOptions` pipes standard input and sets the working
+  directory. The worker starts through it;
   its launch allowance is gone (`tests/test_child_launches_go_through_process.py`), and
   `tests/test_ai_behaviour.py` checks a worker started under a launcher ignoring SIGINT and
   SIGTERM gets both at their default (it failed before the move). Already immune:

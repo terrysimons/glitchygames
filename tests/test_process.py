@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - a stand-in child raises its TimeoutExpired; Popen names the type
 import sys
@@ -39,6 +40,8 @@ CHILD_WITH_GRANDCHILD = (
     'print(grandchild.pid, flush=True)\n'
     'time.sleep(60)\n'
 )
+# A child that writes 'out' to its standard output and 'err' to its standard error
+CHILD_WRITING_BOTH_STREAMS = "import sys; print('out', flush=True); print('err', file=sys.stderr)"
 # A child that ignores SIGTERM (so only the kill ends it), then says it is ready
 CHILD_IGNORING_TERMINATE = (
     'import signal, time\n'
@@ -249,13 +252,82 @@ class TestStartCommand:
         assert child.stderr is not None
         assert child.stderr.closed
 
-    def test_a_child_with_piped_input_and_output_answers_over_them_from_its_directory(
-        self, tmp_path
-    ):
-        """``StartOptions``: a line written to its input comes back on its output.
+    def test_by_default_nothing_is_piped(self, tmp_path):
+        """No ``options``, an ``output`` file: no pipe at all; both streams land in the file."""
+        output_path = tmp_path / 'output.txt'
+        with output_path.open('w', encoding='utf-8') as output:
+            child = start_command(
+                command=[sys.executable, '-c', CHILD_WRITING_BOTH_STREAMS],
+                environment=os.environ,
+                output=output,
+            )
+            try:
+                pipes = (child.stdin, child.stdout, child.stderr)
+                child.wait(timeout=WAIT_SECONDS)
+            finally:
+                stop_command(process=child)
 
-        Its standard error goes to the output file alone, and it runs in the directory given
-        (scripts/ai_behaviour/paired.py's workers, each in its own version's tree).
+        assert pipes == (None, None, None)
+        assert sorted(output_path.read_text(encoding='utf-8').split()) == ['err', 'out']
+
+    def test_piped_input_alone_is_written_and_the_output_still_goes_to_the_file(self, tmp_path):
+        """``StartOptions(input_piped=True)``: a line written comes back in the output file."""
+        output_path = tmp_path / 'output.txt'
+        with output_path.open('w', encoding='utf-8') as output:
+            child = start_command(
+                command=[sys.executable, '-c', 'import sys; print(sys.stdin.readline().strip())'],
+                environment=os.environ,
+                output=output,
+                options=process.StartOptions(input_piped=True),
+            )
+            try:
+                assert child.stdin is not None
+                assert child.stdout is None
+                child.stdin.write('the question\n')
+                child.stdin.flush()
+                child.wait(timeout=WAIT_SECONDS)
+            finally:
+                stop_command(process=child)
+
+        assert output_path.read_text(encoding='utf-8') == 'the question\n'
+
+    def test_piped_output_alone_is_read_from_the_process(self):
+        """``output=None``: standard output is a pipe; standard input stays this process's."""
+        child = start_command(
+            command=[sys.executable, '-c', "print('out')"], environment=os.environ, output=None
+        )
+        try:
+            assert child.stdin is None
+            assert child.stdout is not None
+            written = child.stdout.read()
+            child.wait(timeout=WAIT_SECONDS)
+        finally:
+            stop_command(process=child)
+
+        assert written == 'out\n'
+
+    def test_errors_with_output_merge_into_a_piped_output(self):
+        """``WITH_OUTPUT`` follows standard output wherever it goes: here into the pipe."""
+        child = start_command(
+            command=[sys.executable, '-c', CHILD_WRITING_BOTH_STREAMS],
+            environment=os.environ,
+            output=None,
+        )
+        try:
+            assert child.stdout is not None
+            assert child.stderr is None
+            written = child.stdout.read()
+            child.wait(timeout=WAIT_SECONDS)
+        finally:
+            stop_command(process=child)
+
+        assert sorted(written.split()) == ['err', 'out']
+
+    def test_errors_to_a_file_of_their_own_with_pipes_and_a_directory(self, tmp_path):
+        """paired.py's worker: questions and answers over pipes, its prints to a log.
+
+        Standard error goes to ``options.error_file`` alone, and the child runs in the directory
+        given (each worker in its own version's tree).
         """
         source = (
             'import os, sys\n'
@@ -264,14 +336,15 @@ class TestStartCommand:
         )
         working_directory = tmp_path / 'tree'
         working_directory.mkdir()
-        output_path = tmp_path / 'errors.txt'
-        with output_path.open('w', encoding='utf-8') as output:
+        error_path = tmp_path / 'errors.txt'
+        with error_path.open('w', encoding='utf-8') as error_file:
             child = start_command(
                 command=[sys.executable, '-c', source],
                 environment=os.environ,
-                output=output,
+                output=None,
+                errors=ErrorOutput.TO_FILE,
                 options=process.StartOptions(
-                    input_piped=True, output_piped=True, working_directory=working_directory
+                    input_piped=True, error_file=error_file, working_directory=working_directory
                 ),
             )
             try:
@@ -285,22 +358,37 @@ class TestStartCommand:
                 stop_command(process=child)
 
         assert answer.split() == [str(working_directory.resolve()), 'the', 'question']
-        assert output_path.read_text(encoding='utf-8') == 'from the child\n'
+        assert error_path.read_text(encoding='utf-8') == 'from the child\n'
 
-    def test_piped_output_with_piped_errors_is_refused_before_any_start(self, tmp_path, mocker):
-        """Standard error would have nowhere to go: refused, and nothing is started."""
+    @pytest.mark.parametrize(
+        ('errors', 'with_error_file', 'refusal'),
+        [
+            (ErrorOutput.TO_FILE, False, 'needs options.error_file'),
+            (
+                ErrorOutput.WITH_OUTPUT,
+                True,
+                'only with errors=ErrorOutput.TO_FILE, not WITH_OUTPUT',
+            ),
+            (ErrorOutput.PIPED, True, 'only with errors=ErrorOutput.TO_FILE, not PIPED'),
+        ],
+        ids=['to-file-without-a-file', 'a-file-with-output', 'a-file-piped'],
+    )
+    def test_an_error_file_and_to_file_go_together_or_nothing_starts(
+        self, tmp_path, mocker, errors, with_error_file, refusal
+    ):
+        """The one pairing the types cannot rule out is refused before ``Popen``."""
         popen = mocker.spy(subprocess, 'Popen')
 
         with (
-            (tmp_path / 'output.txt').open('w', encoding='utf-8') as output,
-            pytest.raises(ValueError, match=r'errors must stay ErrorOutput\.WITH_OUTPUT'),
+            (tmp_path / 'errors.txt').open('w', encoding='utf-8') as error_file,
+            pytest.raises(ValueError, match=re.escape(refusal)),
         ):
             start_command(
                 command=[sys.executable, '-c', 'pass'],
                 environment=os.environ,
-                output=output,
-                errors=ErrorOutput.PIPED,
-                options=process.StartOptions(output_piped=True),
+                output=None,
+                errors=errors,
+                options=process.StartOptions(error_file=error_file if with_error_file else None),
             )
 
         popen.assert_not_called()

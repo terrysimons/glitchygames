@@ -10,7 +10,11 @@ Children get an argument list, never a shell, with the environment in place befo
 interpreter starts. ``run_command``'s child keeps every signal this process ignores (``nohup``);
 ``start_command``'s, in a session of its own, starts with the stop signals at their default
 (``STOP_SIGNALS``), so ``stop_command``'s first signal reaches it however this process was
-launched (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
+launched (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md). Each of a
+``start_command`` child's streams names its own destination: standard output a file or a pipe
+(``output``), standard error merged into it, a pipe or a file of its own (``errors``, with
+``StartOptions.error_file``), standard input this process's or a pipe (``StartOptions``), as
+scripts/ai_behaviour/paired.py's workers talk over pipes and log to a file.
 
 The engine's child commands are its own command line with options changed, and the helpers here
 are the one way they are changed (``without_option``, ``with_options_appended``): options are
@@ -23,6 +27,7 @@ plugin can import it at configuration time.
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
 import os
 import signal
@@ -127,17 +132,22 @@ class ErrorOutput(StrEnum):
     """Where a child ``start_command`` starts writes its standard error.
 
     Attributes:
-        WITH_OUTPUT: To the same file as its standard output.
+        WITH_OUTPUT: Merged into its standard output, wherever that goes: the ``output`` file,
+            or the output pipe when ``output`` is None.
         PIPED: To a pipe of its own, read from the process's ``stderr`` (a child whose
             standard error is a channel: Chrome prints its DevTools address there).
+        TO_FILE: To a file of its own, ``StartOptions.error_file`` (a child whose standard
+            output is a pipe of answers, its standard error a log: paired.py's workers).
 
     """
 
     WITH_OUTPUT = 'with-output'
     PIPED = 'piped'
+    TO_FILE = 'to-file'
 
 
-# The subprocess setting (stderr) that makes each ErrorOutput
+# The subprocess setting (stderr) that makes each ErrorOutput but TO_FILE (whose setting is the
+# file itself: _error_stream)
 ERROR_STREAMS: dict[ErrorOutput, int] = {
     ErrorOutput.WITH_OUTPUT: subprocess.STDOUT,
     ErrorOutput.PIPED: subprocess.PIPE,
@@ -168,24 +178,27 @@ class ChildStreams(BaseModel):
 
 
 class StartOptions(BaseModel):
-    """How ``start_command`` connects a child beyond its output file (the defaults: not at all).
+    """What else ``start_command`` sets up for a child (the defaults: nothing).
 
     For a long-lived child this process talks to (scripts/ai_behaviour/paired.py's workers).
+    Where its standard output and error go is ``start_command``'s ``output`` and ``errors``.
 
     Attributes:
         input_piped: The child's standard input is a pipe this process writes (the returned
             process's ``stdin``); False leaves it this process's.
-        output_piped: The child's standard output is a pipe this process reads (the returned
-            process's ``stdout``), and ``start_command``'s ``output`` file then takes its
-            standard error alone (``errors`` must be left at ``WITH_OUTPUT``).
+        error_file: The file the child's standard error goes to with
+            ``errors=ErrorOutput.TO_FILE``, and only then (an open text file). Here rather than
+            a parameter, to keep ``start_command`` within ruff's argument limit.
         working_directory: The child's working directory (None: this process's).
 
     """
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    # A file is no pydantic type: arbitrary types are checked with isinstance, which is why the
+    # field is the concrete class open() returns (typing.TextIO is no runtime base of it)
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
 
     input_piped: bool = False
-    output_piped: bool = False
+    error_file: io.TextIOWrapper | None = None
     working_directory: Path | None = None
 
 
@@ -527,7 +540,7 @@ def start_command(
     *,
     command: Sequence[str],
     environment: Mapping[str, str],
-    output: TextIO,
+    output: TextIO | None,
     errors: ErrorOutput = ErrorOutput.WITH_OUTPUT,
     options: StartOptions = DEFAULT_START_OPTIONS,
 ) -> subprocess.Popen[str]:
@@ -540,12 +553,13 @@ def start_command(
     Args:
         command: The program and its arguments.
         environment: The child's whole environment, in place before its interpreter starts.
-        output: Where the child's standard output goes (an open file), and its standard error
-            unless ``errors`` pipes it.
-        errors: Where the child's standard error goes: with its output, or to a pipe of its
-            own (``ErrorOutput.PIPED``: read it from the returned process's ``stderr``).
-        options: Pipes to the child's standard input and output, and its working directory
-            (``StartOptions``; by default none, and this process's directory).
+        output: Where the child's standard output goes: an open file, or None for a pipe this
+            process reads (the returned process's ``stdout``).
+        errors: Where the child's standard error goes (``ErrorOutput``): merged into its
+            standard output wherever that goes, to a pipe of its own (the returned process's
+            ``stderr``), or to ``options.error_file``.
+        options: A pipe to the child's standard input, its error file and its working
+            directory (``StartOptions``; by default none, and this process's directory).
 
     Returns:
         The running process (``wait()`` for its ``returncode``).
@@ -553,8 +567,6 @@ def start_command(
     Raises:
         StartOffTheMainThreadError: If called from a thread other than the main one (nothing is
             started).
-        ValueError: If ``options.output_piped`` is asked with ``errors=ErrorOutput.PIPED``
-            (nothing would go to ``output``; nothing is started).
 
     The child starts with the stop signals (``STOP_SIGNALS``: SIGINT, SIGTERM) at their default,
     whatever this process had, so ``stop_command``'s first signal is acted on. A run launched
@@ -570,6 +582,9 @@ def start_command(
     the handlers the reset needs, and a refusal only while a stop signal is ignored would show
     only in runs launched with ``cmd &``, which the test harness refuses.
 
+    ``errors=ErrorOutput.TO_FILE`` without ``options.error_file``, or an error file with another
+    ``errors``, raises ValueError before anything starts (``_error_stream``).
+
     """
     if threading.current_thread() is not threading.main_thread():
         message = (
@@ -578,24 +593,46 @@ def start_command(
             'their default through handlers, which only the main thread can set'
         )
         raise StartOffTheMainThreadError(message)
-    if options.output_piped and errors is ErrorOutput.PIPED:
-        message = (
-            'start_command: output_piped sends standard error to the output file, so errors '
-            'must stay ErrorOutput.WITH_OUTPUT'
-        )
-        raise ValueError(message)
+    error_stream = _error_stream(errors=errors, error_file=options.error_file)
     with _stop_signals_at_their_default():
         return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
             list(command),
             env=dict(environment),
             stdin=subprocess.PIPE if options.input_piped else None,
-            stdout=subprocess.PIPE if options.output_piped else output,
-            stderr=output if options.output_piped else ERROR_STREAMS[errors],
+            stdout=subprocess.PIPE if output is None else output,
+            stderr=error_stream,
             text=True,
             cwd=options.working_directory,
             # POSIX only (Windows ignores it): stop_command terminates a Windows child alone
             start_new_session=True,
         )
+
+
+def _error_stream(
+    *, errors: ErrorOutput, error_file: io.TextIOWrapper | None
+) -> int | io.TextIOWrapper:
+    """Return ``subprocess``'s stderr setting for ``errors``, the file itself for ``TO_FILE``.
+
+    Returns:
+        ``subprocess.STDOUT``, ``subprocess.PIPE``, or the error file.
+
+    Raises:
+        ValueError: If ``TO_FILE`` has no error file, or an error file comes with another
+            ``errors``: the one combination of the two the types cannot rule out.
+
+    """
+    if errors is ErrorOutput.TO_FILE:
+        if error_file is None:
+            message = 'start_command: errors=ErrorOutput.TO_FILE needs options.error_file'
+            raise ValueError(message)
+        return error_file
+    if error_file is not None:
+        message = (
+            f'start_command: options.error_file is used only with errors=ErrorOutput.TO_FILE, '
+            f'not {errors.name}'
+        )
+        raise ValueError(message)
+    return ERROR_STREAMS[errors]
 
 
 def _ignore_while_starting(_signal_number: int, _frame: FrameType | None) -> None:

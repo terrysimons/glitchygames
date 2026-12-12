@@ -997,6 +997,10 @@ def test_a_worker_starts_with_the_stop_signals_at_their_default(
     mocker.patch.object(paired, 'WORKER_PROGRAM', WORKER_REPORTING_IGNORED_STOP_SIGNALS)
     target = AskedOf(base_url='http://127.0.0.1:9', api_key='key', alias='bonsai-2-2b')
     terminate_handler = signal.getsignal(signal.SIGTERM)
+    if terminate_handler is None:
+        # A handler set outside Python (getsignal's None) cannot be put back from Python, so
+        # the test refuses to replace it rather than leave SIGTERM ignored for later tests
+        pytest.fail('SIGTERM has a handler set outside Python, which this test cannot restore')
 
     with (tmp_path / 'worker.log').open('w', encoding='utf-8') as log_file:
         with sigint_as_launched(ignored=launcher_ignores_sigint):
@@ -1005,8 +1009,7 @@ def test_a_worker_starts_with_the_stop_signals_at_their_default(
             try:
                 worker = Worker(tree=tmp_path, target=target, log=log_file)
             finally:
-                if terminate_handler is not None:
-                    signal.signal(signal.SIGTERM, terminate_handler)
+                signal.signal(signal.SIGTERM, terminate_handler)
         with worker:
             ignored = worker.ask(question_name='signals')
 
