@@ -36,6 +36,7 @@ from glitchygames.replay.tools.children import (
     game_entry_point,
     headless_replay_arguments,
 )
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -56,6 +57,8 @@ import logging as _logging
 import os as _os
 import sys as _sys
 
+_publisher = {{}}
+exec({publisher_source!r}, _publisher)
 _output = _os.open({output_path!r}, _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 0o644)
 _os.dup2(_output, 1)
 _os.dup2(_output, 2)
@@ -79,8 +82,9 @@ def _write_counts():
         scale = 1 if _sys.platform == 'darwin' else 1024
         peak = _resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss * scale
     records = [[name, level, count] for (name, level), count in sorted(_counts.items())]
-    with open({result_path!r}, 'w', encoding='utf-8') as result_file:
-        _json.dump({{'records': records, 'peak_resident_bytes': peak}}, result_file)
+    _publisher['publish_file'](
+        {result_path!r}, _json.dumps({{'records': records, 'peak_resident_bytes': peak}})
+    )
 
 
 _logging.setLogRecordFactory(_counted_record)
@@ -153,7 +157,11 @@ def counting_command(*, command: Sequence[str], result_path: Path, output_path: 
     if flag != CODE_FLAG:
         message = f'not a python -c command: {list(command)!r}'
         raise ValueError(message)
-    prelude = COUNTING_PRELUDE.format(output_path=str(output_path), result_path=str(result_path))
+    prelude = COUNTING_PRELUDE.format(
+        output_path=str(output_path),
+        result_path=str(result_path),
+        publisher_source=PUBLISH_FILE_SOURCE,
+    )
     return [interpreter, CODE_FLAG, f'{prelude}\n{code}', *arguments]
 
 

@@ -26,6 +26,7 @@ from glitchygames.process import start_command, stop_command
 from glitchygames.replay.tools import command
 from glitchygames.replay.tools.registry import Tool, ToolOption, run_game_flag_tool
 from glitchygames.scenes import Scene
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 if TYPE_CHECKING:
     import argparse
@@ -36,15 +37,18 @@ COMMAND_DEADLINE_SECONDS = 60.0
 # How often a deadline loop looks again
 POLL_SECONDS = 0.05
 # A game that writes its process id next to itself, then never ends on its own
-SLEEPING_GAME_SOURCE = """\
+SLEEPING_GAME_SOURCE = (
+    PUBLISH_FILE_SOURCE
+    + """\
 import os
 import pathlib
 import time
 
-pathlib.Path(__file__).with_name('child.pid').write_text(str(os.getpid()), encoding='utf-8')
+publish_file(pathlib.Path(__file__).with_name('child.pid'), str(os.getpid()))
 while True:
     time.sleep(1)
 """
+)
 # A game that kills itself with SIGKILL, as a native crash or the OOM killer would end it
 SELF_KILLING_GAME_SOURCE = """\
 import os

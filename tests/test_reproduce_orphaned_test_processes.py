@@ -24,6 +24,7 @@ from scripts.reproduce_orphaned_test_processes import (
 )
 
 from glitchygames.exit_codes import ExitCode
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -38,7 +39,7 @@ GONE_WITHIN_SECONDS = 10.0
 CHILD_STARTED_WITHIN_SECONDS = 60.0
 # A stand-in test: a child in a session of its own (naming the test's tmp_path, as a test's
 # children do), its pid written to child.pid, then a wait; its cleanup ends the child
-STAND_IN_TEST = textwrap.dedent(
+STAND_IN_TEST = PUBLISH_FILE_SOURCE + textwrap.dedent(
     """
     import subprocess
     import sys
@@ -51,7 +52,7 @@ STAND_IN_TEST = textwrap.dedent(
             start_new_session=True,
         )
         try:
-            (tmp_path / 'child.pid').write_text(str(child.pid), encoding='utf-8')
+            publish_file(tmp_path / 'child.pid', str(child.pid))
             time.sleep(120)
         finally:
             child.kill()
@@ -186,20 +187,19 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
     mocker.patch.object(reproducer, 'reach_the_moment', give_up_once_the_child_has_started)
     test_path = tmp_path / 'test_never_ready.py'
     test_path.write_text(
-        textwrap.dedent(
+        PUBLISH_FILE_SOURCE
+        + textwrap.dedent(
             f"""
             import subprocess
             import sys
             import time
-            from pathlib import Path
-
 
             def test_starts_a_child_and_never_gets_ready(tmp_path):
                 child = subprocess.Popen(
                     [sys.executable, '-c', 'import time; time.sleep(120)', str(tmp_path / 'tool')],
                     start_new_session=True,
                 )
-                Path({str(child_pid_path)!r}).write_text(str(child.pid), encoding='utf-8')
+                publish_file({str(child_pid_path)!r}, str(child.pid))
                 time.sleep(120)
             """
         ),

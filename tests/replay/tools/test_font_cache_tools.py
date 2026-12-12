@@ -59,6 +59,7 @@ from glitchygames.replay.tools.font_cache_tools import (
 )
 from glitchygames.replay.tools.registry import tool_named, tool_summary
 from glitchygames.scenes import Scene
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.fonts.catalog_checks import filled_engine_face_path, store_filled_engine_faces
 from tests.fonts.font_fixtures import write_pinned_artifact, write_text_as_windows_does
 from tests.fonts.font_hosts import GITLAB_HOST, FontHosts
@@ -415,13 +416,15 @@ def cached_faces(root: Path) -> set[str]:
 def write_game_script(directory: Path, *, name: str, printed: str, exit_code: int) -> Path:
     """A stand-in game started as a child: it records its arguments, prints a text, then exits.
 
+    The arguments file is published whole (tests/atomic_publish.py), as every stand-in's file is.
+
     Returns:
         The script.
     """
     script = directory / f'{name}.py'
     script.write_text(
-        'import json, pathlib, sys\n'
-        'pathlib.Path(sys.argv[0]).with_suffix(".json").write_text(json.dumps(sys.argv[1:]))\n'
+        PUBLISH_FILE_SOURCE + 'import json, pathlib, sys\n'
+        'publish_file(pathlib.Path(sys.argv[0]).with_suffix(".json"), json.dumps(sys.argv[1:]))\n'
         f'sys.stdout.write({printed!r})\n'
         f'sys.exit({exit_code})\n',
         encoding='utf-8',

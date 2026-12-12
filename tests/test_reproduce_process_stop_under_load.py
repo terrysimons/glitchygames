@@ -18,6 +18,7 @@ import pytest
 from scripts import reproduce_process_stop_under_load as reproducer
 
 from glitchygames.process import OutputCapture, run_command, start_command, stop_command
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOPPED
 
 if TYPE_CHECKING:
@@ -34,10 +35,9 @@ STEP_SECONDS = 0.05
 ASLEEP_SECONDS = 0.3
 # A child that ends when terminated, once it has written the file it is given
 CHILD_THAT_ENDS_WHEN_TERMINATED = (
-    'import signal, sys\n'
-    'from pathlib import Path\n'
+    PUBLISH_FILE_SOURCE + 'import signal, sys\n'
     'signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))\n'
-    'Path(sys.argv[1]).write_text("ready")\n'
+    'publish_file(sys.argv[1], "ready")\n'
 ) + WAIT_TO_BE_STOPPED
 # A parent that starts the child it is given, terminates it once its handler is in place, and
 # waits for it
