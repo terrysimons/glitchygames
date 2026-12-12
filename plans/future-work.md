@@ -906,10 +906,12 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   `wait_until` with a 60 s hang backstop failing as "hung"; the voice tests' thread waits
   (`tests/events/test_voice.py`, `tests/events/test_voice_miniaudio.py`,
   `src/apps/bitmappy/tests/test_bitmappy_voice.py`) are 60 s hang backstops. Still open, each a
-  product change and the owner's call: `AiLink` signals no event per pong, so
-  `test_a_round_trip_completes` still polls `round_trips` (under the 60 s "hung" backstop);
-  `VoiceEventManager.stop_listening` joins its thread for a literal 2.0 s and then logs a warning
-  (a wall-clock deadline in the product, which the tests wait past rather than rely on).
+  product change: `AiLink` signals no event per pong, so `test_a_round_trip_completes` still polls
+  `round_trips` under the 60 s "hung" backstop (the owner, 2026-12-12: stays as it is, no product
+  change). `VoiceEventManager.stop_listening`'s join is now `voice.STOP_JOIN_SECONDS` (2.0 s, named
+  as `ai_link.STOP_JOIN_SECONDS`); the voice tests patch it to a 60 s backstop. Other real-thread
+  waits against a deadline outside AI and voice: listed in
+  .ledger/briefs/item-ai-tests-wait-on-events-report.md (the sweep), not yet fixed.
 
 - **A game that quits during its link's launch still starts the AI service** (triage item 4.2 of
   bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md): the link checks the

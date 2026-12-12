@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from glitchygames.checks import MissingValueError
+from glitchygames.events import voice
 from glitchygames.events.voice import VoiceEventManager
 
 
@@ -29,6 +30,19 @@ TIMEOUT_2_SECONDS = 2
 # Only a hang backstop for the listening thread's own signals (it started, it was told to stop):
 # a wait that ran out would be a wall-clock deadline failing as a wrong result under load
 HANG_BACKSTOP_SECONDS = 60
+
+
+@pytest.fixture(autouse=True)
+def stop_waits_as_a_hang_backstop(monkeypatch):
+    """Make every stop_listening here wait for its thread, bounded only as a hang.
+
+    The product's STOP_JOIN_SECONDS (2 s) keeps a game's quit quick; in a test, a stop that gave
+    up after it would log "did not stop cleanly" and fail the test as an undeclared warning under
+    load: a wall-clock deadline failing as a wrong result. A test of the giving up patches it.
+    """
+    monkeypatch.setattr(voice, 'STOP_JOIN_SECONDS', HANG_BACKSTOP_SECONDS)
+
+
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
 
@@ -659,7 +673,7 @@ class TestStartStopListening:
         manager.stop_listening()
 
         assert manager.is_listening is False
-        mock_thread.join.assert_called_once_with(timeout=2.0)
+        mock_thread.join.assert_called_once_with(timeout=voice.STOP_JOIN_SECONDS)
 
     def test_stop_listening_when_not_listening(self, mocker):
         """Test stop_listening returns early when not listening."""
@@ -685,7 +699,59 @@ class TestStartStopListening:
         manager.stop_listening()
 
         assert manager.is_listening is False
-        mock_thread.join.assert_called_once_with(timeout=2.0)
+        mock_thread.join.assert_called_once_with(timeout=voice.STOP_JOIN_SECONDS)
+
+    def test_stop_listening_waits_for_a_thread_that_is_slow_to_end(self, mocker):
+        """A thread still ending when the stop is asked is waited for: no warning, no early return.
+
+        The thread is held on an Event the join's own start releases, so it is alive when the join
+        begins and ends during it, however long that takes: ordered by the thread's end, not by a
+        sleep. (Outlasting the product's 2 s would need a real 2 s wait; the fixture's backstop
+        stands in for "longer than the product's wait" by being the wait itself.)
+        """
+        mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=False)
+        manager = VoiceEventManager()
+        manager.is_listening = True
+        held = threading.Event()
+        thread = threading.Thread(target=held.wait)
+        thread.start()
+        manager.listen_thread = thread
+        real_join = thread.join
+
+        def release_then_join(timeout=None):
+            held.set()
+            real_join(timeout=timeout)
+
+        mocker.patch.object(thread, 'join', side_effect=release_then_join)
+
+        manager.stop_listening()
+
+        assert not thread.is_alive()
+        assert voice.STOP_JOIN_SECONDS == HANG_BACKSTOP_SECONDS
+
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.events.voice', 'Voice recognition thread did not stop cleanly'
+    )
+    def test_a_stop_whose_wait_ran_out_warns_and_leaves_the_thread_to_end(
+        self, mocker, monkeypatch
+    ):
+        """With the wait spent (0 s), a thread still running is warned about, then ends itself."""
+        mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=False)
+        monkeypatch.setattr(voice, 'STOP_JOIN_SECONDS', 0)
+        manager = VoiceEventManager()
+        manager.is_listening = True
+        held = threading.Event()
+        thread = threading.Thread(target=held.wait)
+        thread.start()
+        manager.listen_thread = thread
+
+        manager.stop_listening()
+
+        assert thread.is_alive()
+        assert manager.is_listening is False
+        held.set()
+        thread.join(timeout=HANG_BACKSTOP_SECONDS)
+        assert not thread.is_alive(), 'hung: the held thread never ended'
 
     def test_start_listening_runs_the_loop_in_a_thread_until_stopped(self, mocker):
         """start_listening starts a daemon thread running the loop; stop_listening ends it."""
@@ -717,8 +783,8 @@ class TestStartStopListening:
 
         assert manager.is_listening is False
         assert manager.stop_listening_event.is_set()
-        # stop_listening's own join gives up after 2 s (a product deadline, to-do); the thread's end
-        # is what is asserted, so wait for it as long as only a hang would
+        # stop_listening's own join is a hang backstop here (the autouse fixture); the thread's end
+        # is what is asserted
         assert listen_thread is not None
         listen_thread.join(timeout=HANG_BACKSTOP_SECONDS)
         assert not listen_thread.is_alive(), 'hung: the listening thread never ended'

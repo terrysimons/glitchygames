@@ -8,10 +8,22 @@ import pytest
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.editor_setup import EditorSetup
+from glitchygames.events import voice
 from glitchygames.events.voice import VoiceEventManager
 
 # Only a hang backstop: the fake listen loop ends on the stop signal, never on this deadline
 HANG_BACKSTOP_SECONDS = 60
+
+
+@pytest.fixture(autouse=True)
+def stop_waits_as_a_hang_backstop(monkeypatch):
+    """Make every stop_listening here wait for its thread, bounded only as a hang.
+
+    The product's STOP_JOIN_SECONDS (2 s) would, under load, log "did not stop cleanly" and fail a
+    test as an undeclared warning: a wall-clock deadline failing as a wrong result.
+    """
+    monkeypatch.setattr(voice, 'STOP_JOIN_SECONDS', HANG_BACKSTOP_SECONDS)
+
 
 # A description the AI panel shows (typed str, so a checker keeps no literal through a call)
 SPRITE_DESCRIPTION: str = 'A sprite description'
@@ -208,8 +220,8 @@ class TestBitmapEditorSceneVoiceIntegrationPositive:
         # The voice manager was stopped (its thread ended) before being set to None
         assert voice_manager.is_listening is False
         assert voice_manager.stop_listening_event.is_set()
-        # stop_listening's own join gives up after 2 s (a product deadline, to-do): the thread's end
-        # is what is asserted, so wait for it as long as only a hang would
+        # stop_listening's own join is a hang backstop here (the autouse fixture); the thread's end
+        # is what is asserted
         listen_thread.join(timeout=HANG_BACKSTOP_SECONDS)
         assert not listen_thread.is_alive(), 'hung: the listening thread never ended'
         assert editor_scene.voice_manager is None
