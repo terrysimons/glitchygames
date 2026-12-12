@@ -45,7 +45,9 @@
   of httpcore2 in a worker; a triage tool is in, 2026-11-20, branch
   `fix/httpcore2-import-keyerror-triage`; it records the known removals too since 2026-11-24,
   branch `triage/sys-modules-watcher`, and the points of each import, branch
-  `triage/import-probe`; none of it is a fix)
+  `triage/import-probe`; since 2026-12-10 every removal also names its thread's ident beside its
+  name, the restore wraps having already logged thread, stack and imports in progress (branch
+  `triage/sys-modules-restore-wrappers`); none of it is a fix)
 - **Priority**: Medium (a CI flake; the same class can break any import in the suite)
 - **What the error means**: importlib's `_load_unlocked` runs the module, then does
   `module = sys.modules.pop(spec.name)`. A `KeyError` there means that, for the pop, the module's
@@ -127,6 +129,7 @@
   same or another thread; a missing mark proves nothing) and `sys.modules at the import failure`
   (`tests/import_failure_state.py`: whether the failed name is present, what else is under its
   package, whether the dictionary was rebound, the garbage collector's state, and how to read it).
+  Since 2026-12-10 every entry also names its thread's ident beside its name.
   Not recorded by it: direct `del` and `pop`, third-party code's changes, importlib's failure-path
   delete. Tests:
   `tests/test_import_failure_threads.py` (a planted failure, a module that deletes its own

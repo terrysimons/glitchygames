@@ -499,7 +499,7 @@ def untranslated_text_calls(*, source: str) -> list[tuple[str, int]]:
 # launcher (``process.run_command``)
 STARTERS_BY_RECEIVER: Final[dict[str, frozenset[str]]] = {
     'threading': frozenset({'Thread', 'Timer'}),
-    '_thread': frozenset({'start_new_thread', 'start_new'}),
+    '_thread': frozenset({'start_new_thread', 'start_new', 'start_joinable_thread'}),
     'multiprocessing': frozenset({'Process', 'Pool'}),
     'futures': frozenset({'ThreadPoolExecutor', 'ProcessPoolExecutor'}),
     'subprocess': frozenset({
@@ -524,6 +524,7 @@ STARTERS_BY_BARE_NAME: Final[frozenset[str]] = frozenset({
     'ThreadPoolExecutor',
     'ProcessPoolExecutor',
     'start_new_thread',
+    'start_joinable_thread',
     'run_command',
     'start_command',
 })
