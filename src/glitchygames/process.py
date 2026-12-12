@@ -97,11 +97,13 @@ class ProcessGroupSurvivedError(RuntimeError):
     """A stopped child's process group still has processes a grace after it was killed."""
 
 
-class StopSignalIgnoredError(RuntimeError):
-    """``start_command`` was called off the main thread while this process ignores a stop signal.
+class StartOffTheMainThreadError(RuntimeError):
+    """``start_command`` was called from a thread other than the main one (it started nothing).
 
-    The child gets the signal at its default only through a handler set here for the start,
-    and only the main thread can set one (``_stop_signals_at_their_default``).
+    A child gets the stop signals at their default only through handlers set for its start, and
+    only the main thread can set one (``_stop_signals_at_their_default``). The refusal does not
+    depend on the dispositions, so the suite sees a caller off the main thread on its first run,
+    however the run was launched.
     """
 
 
@@ -519,6 +521,10 @@ def start_command(
     Returns:
         The running process (``wait()`` for its ``returncode``).
 
+    Raises:
+        StartOffTheMainThreadError: If called from a thread other than the main one (nothing is
+            started).
+
     The child starts with the stop signals (``STOP_SIGNALS``: SIGINT, SIGTERM) at their default,
     whatever this process had, so ``stop_command``'s first signal is acted on. A run launched
     with ``cmd &`` by a shell without job control starts with SIGINT ignored (POSIX), and the
@@ -526,10 +532,21 @@ def start_command(
     later ended a pytest run, its workers without their cleanup
     (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md). In its own session the
     child never gets a terminal's Ctrl-C, so an ignored SIGINT protected it from nothing. This
-    process keeps ignoring them (``_stop_signals_at_their_default``). Called off the main thread
-    while this process ignores one, it starts nothing and raises ``StopSignalIgnoredError``.
+    process keeps ignoring them (``_stop_signals_at_their_default``).
+
+    Main thread only: called from any other thread it starts nothing and raises
+    ``StartOffTheMainThreadError``, whatever this process ignores. Only the main thread can set
+    the handlers the reset needs, and a refusal only while a stop signal is ignored would show
+    only in runs launched with ``cmd &``, which the test harness refuses.
 
     """
+    if threading.current_thread() is not threading.main_thread():
+        message = (
+            f'start_command runs on the main thread only, and was called from thread '
+            f'{threading.current_thread().name!r}: it starts its child with the stop signals at '
+            'their default through handlers, which only the main thread can set'
+        )
+        raise StartOffTheMainThreadError(message)
     with _stop_signals_at_their_default():
         return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
             list(command),
@@ -556,33 +573,34 @@ def _stop_signals_at_their_default() -> Generator[None]:
     The handler does nothing, so a stop signal arriving here meanwhile is still ignored in
     effect. Not ``preexec_fn``, which runs Python in the forked child and is unsafe while other
     threads run (an xdist worker's, the engine's); and ``subprocess``'s ``restore_signals``
-    resets only SIGPIPE, SIGXFZ and SIGXFSZ.
+    resets only SIGPIPE, SIGXFZ and SIGXFSZ. Main thread only (``start_command`` checks).
 
-    Windows: a child gets no signal disposition from its parent (the C runtime starts each
-    process at the defaults), and ``stop_command`` sends it no signal; the block does the same
-    there and changes nothing in the child.
+    The window, one ``Popen`` long, is process-wide, and two things differ in it:
+    - Another thread sees the do-nothing handler, not SIG_IGN: ``signal.getsignal`` reports it,
+      and a child that thread starts meanwhile (``run_command``, a raw ``Popen``) gets the
+      signal at its default too, not ignored, breaking ``run_command``'s ``nohup`` promise for
+      that one start. No code starts children on two threads at once today.
+    - The restore: ``signal.signal`` runs pending handlers before it changes a disposition, so a
+      signal that arrived in the window is handled (by the do-nothing handler) first. One landing
+      in the few instructions between that check and the change makes CPython report an
+      unraisable "Signal N ignored due to race condition" (under the suite's warnings-as-errors,
+      a PytestUnraisableExceptionWarning). It needs a SIGINT or SIGTERM sent to a process that
+      ignores it within those instructions: left as is.
+
+    Windows: a child gets no C-runtime signal disposition from its parent (the C runtime starts
+    each process at the defaults), and ``stop_command`` sends it no signal (it terminates it), so
+    the block does the same there and changes nothing that matters in the child. Windows' own
+    console Ctrl-C flag (``SetConsoleCtrlHandler(NULL, TRUE)``, which ``CREATE_NEW_PROCESS_GROUP``
+    sets) is inherited, but nothing here sends a console control event, so it does not apply.
 
     Yields:
         Nothing.
-
-    Raises:
-        StopSignalIgnoredError: If a stop signal is ignored and this is not the main thread,
-            the only one that can set a handler.
 
     """
     ignored = [number for number in STOP_SIGNALS if signal.getsignal(number) == signal.SIG_IGN]
     if not ignored:
         yield
         return
-    if threading.current_thread() is not threading.main_thread():
-        names = ' and '.join(number.name for number in ignored)
-        message = (
-            f'{names} is ignored in this process (a run launched with "cmd &" from a shell '
-            'without job control ignores SIGINT), and start_command can start its child with it '
-            'at its default only from the main thread: start the child there, or launch the run '
-            "in the foreground or with a tool's background mode"
-        )
-        raise StopSignalIgnoredError(message)
     for number in ignored:
         signal.signal(number, _ignore_while_starting)
     try:

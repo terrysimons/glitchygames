@@ -369,57 +369,69 @@ def test_a_stop_signal_ignored_here_is_caught_while_the_child_is_created(mocker,
     assert handlers_afterwards == [signal.SIG_IGN, signal.SIG_IGN]
 
 
+# The name of the thread start_from_another_thread starts from, which the refusal names
+STARTING_THREAD_NAME = 'start-command-starter'
+
+
 def start_from_another_thread(
     *, command: list[str], output: TextIO
-) -> process.StopSignalIgnoredError | subprocess.Popen[str]:
+) -> process.StartOffTheMainThreadError | subprocess.Popen[str]:
     """Call ``start_command`` from a thread other than the main one, its output to ``output``.
 
+    A child it did start is waited for, so the test leaves nothing running.
+
     Returns:
-        The started child, or the refusal the call raised.
+        The started child (reaped), or the refusal the call raised.
+
+    Raises:
+        AssertionError: If the thread has not finished within WAIT_SECONDS.
 
     """
-    outcomes: list[process.StopSignalIgnoredError | subprocess.Popen[str]] = []
+    outcomes: list[process.StartOffTheMainThreadError | subprocess.Popen[str]] = []
 
     def start_here() -> None:
         try:
             outcomes.append(start_command(command=command, environment=os.environ, output=output))
-        except process.StopSignalIgnoredError as raised:
+        except process.StartOffTheMainThreadError as raised:
             outcomes.append(raised)
 
-    starter = threading.Thread(target=start_here)
+    starter = threading.Thread(target=start_here, name=STARTING_THREAD_NAME)
     starter.start()
     starter.join(timeout=WAIT_SECONDS)
-    return outcomes[0]
+    if starter.is_alive():
+        message = f'start_command did not return within {WAIT_SECONDS} s on another thread'
+        raise AssertionError(message)
+    (outcome,) = outcomes
+    # process.RunningProcess: the class itself, which a test's spy on subprocess.Popen replaces
+    if isinstance(outcome, process.RunningProcess):
+        outcome.wait(timeout=WAIT_SECONDS)
+    return outcome
 
 
-def test_a_start_off_the_main_thread_while_a_stop_signal_is_ignored_is_refused(
-    tmp_path, handlers_put_back
+@pytest.mark.parametrize(
+    'ignored_names', [(), ('SIGINT',), ('SIGTERM',)], ids=['none', 'sigint', 'sigterm']
+)
+def test_a_start_off_the_main_thread_is_refused_whatever_this_process_ignores(
+    tmp_path, mocker, handlers_put_back, ignored_names
 ):
-    """No handler can be set off the main thread, so the child could not get its default.
+    """``start_command`` runs on the main thread only: elsewhere it refuses, and starts nothing.
 
-    The refusal names the signal and the cause, and no child is started.
+    Whatever the stop signals' dispositions, so the suite sees a new caller off the main thread
+    on its first run: a refusal only while one is ignored would show only in a run launched with
+    ``cmd &``, which the harness refuses (tests/inherited_signals_guard.py).
     """
     del handlers_put_back
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    for name in ignored_names:
+        signal.signal(getattr(signal, name), signal.SIG_IGN)
+    popen = mocker.spy(subprocess, 'Popen')
 
     with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
         outcome = start_from_another_thread(command=[sys.executable, '-c', 'pass'], output=output)
 
-    assert isinstance(outcome, process.StopSignalIgnoredError)
-    assert 'SIGINT' in str(outcome)
+    assert isinstance(outcome, process.StartOffTheMainThreadError)
     assert 'main thread' in str(outcome)
-
-
-def test_a_start_off_the_main_thread_with_no_stop_signal_ignored_runs(tmp_path):
-    """With nothing to reset, a start from another thread runs as from the main one."""
-    with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
-        outcome = start_from_another_thread(
-            command=[sys.executable, '-c', 'import sys; sys.exit(3)'], output=output
-        )
-        assert isinstance(outcome, subprocess.Popen)
-        status = outcome.wait(timeout=WAIT_SECONDS)
-
-    assert status == 3
+    assert STARTING_THREAD_NAME in str(outcome)
+    popen.assert_not_called()
 
 
 class StandInGroup:

@@ -61,10 +61,27 @@ def test_the_message_names_the_signal_the_cause_and_the_launch_to_use():
     assert 'run_in_background' in message
 
 
+# How the end-to-end runs run their test: in one process (xdist off), or under xdist with two
+# workers, where the harness's session start must stop the run before any worker is spawned
+XDIST_MODES = pytest.mark.parametrize(
+    'xdist_arguments', [('-p', 'no:xdist'), ('-n', '2')], ids=['no-xdist', 'two-workers']
+)
+
+
 def run_one_test_through_the_harness(
-    *, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, sigint_ignored: bool
+    *,
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    sigint_ignored: bool,
+    xdist_arguments: tuple[str, ...],
 ) -> pytest.RunResult:
     """Run one empty test in a fresh pytest that loads the harness, started with SIGINT as asked.
+
+    Args:
+        pytester: Where the run's files go.
+        monkeypatch: Sets the run's environment.
+        sigint_ignored: Start the run with SIGINT ignored, as ``cmd &`` would.
+        xdist_arguments: ``-p no:xdist``, or ``-n`` and the worker count.
 
     Returns:
         The run's result.
@@ -85,8 +102,7 @@ def run_one_test_through_the_harness(
             str(pytester.path),
             '-p',
             'no:cacheprovider',
-            '-p',
-            'no:xdist',
+            *xdist_arguments,
             '-p',
             'no:randomly',
             '-o',
@@ -96,27 +112,46 @@ def run_one_test_through_the_harness(
         )
 
 
+@XDIST_MODES
 def test_a_run_started_with_sigint_ignored_stops_once_with_the_cause(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, xdist_arguments
 ) -> None:
-    """Started as ``cmd &`` starts it: no test runs, and the cause and fix are said once."""
+    """Started as ``cmd &`` starts it: no test runs, and the cause and fix are said once.
+
+    Under xdist, before any worker is spawned: none is named in the output.
+    """
     result = run_one_test_through_the_harness(
-        pytester=pytester, monkeypatch=monkeypatch, sigint_ignored=True
+        pytester=pytester,
+        monkeypatch=monkeypatch,
+        sigint_ignored=True,
+        xdist_arguments=xdist_arguments,
     )
+    output = result.stdout.str() + result.stderr.str()
 
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stdout.fnmatch_lines(['*started with SIGINT ignored*cmd &*run_in_background*'])
+    # pytest reports an Exit's reason once on each stream: one stop, said once
     assert result.stdout.str().count('started with SIGINT ignored') == 1
-    assert 'test_nothing' not in result.stdout.str()
+    assert result.stderr.str().count('started with SIGINT ignored') <= 1
+    assert 'test_nothing' not in output
+    assert 'gw0' not in output
+    assert 'workers' not in output
 
 
+@XDIST_MODES
 def test_a_run_started_with_sigint_at_its_default_runs(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, xdist_arguments
 ) -> None:
-    """The same run, started with SIGINT at its default, runs its test."""
+    """The same run, started with SIGINT at its default, runs its test (on a worker under -n)."""
     result = run_one_test_through_the_harness(
-        pytester=pytester, monkeypatch=monkeypatch, sigint_ignored=False
+        pytester=pytester,
+        monkeypatch=monkeypatch,
+        sigint_ignored=False,
+        xdist_arguments=xdist_arguments,
     )
 
     result.assert_outcomes(passed=1)
     assert 'ignored' not in result.stdout.str()
+    if '-n' in xdist_arguments:
+        # The run did go through xdist, so the ignored run's silence about workers means something
+        assert '2 workers' in result.stdout.str()

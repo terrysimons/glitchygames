@@ -189,10 +189,12 @@ bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
   failed together in every run launched that way, which was read as "under load".
 - `process.start_command` starts its child with SIGINT and SIGTERM at their default
   (`process.STOP_SIGNALS`) whatever its caller had, so the product and every test that starts a
-  child through it are immune. `run_command`'s child keeps what its caller ignores (`nohup`):
-  it shares the caller's group and terminal.
-- The harness's session start stops the run, once and before any test, when the controller
-  started with SIGINT or SIGTERM ignored, naming the signal, the usual launch and the one to use:
+  child through it are immune. It runs on the main thread only (the one thread that can set the
+  handlers this needs): from any other thread it raises `StartOffTheMainThreadError`, whatever is
+  ignored, so a new caller off the main thread fails on its first run. `run_command`'s child keeps
+  what its caller ignores (`nohup`): it shares the caller's group and terminal.
+- The harness's session start stops the run, once and before any test (under xdist, before any
+  worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the usual launch and the one to use:
   run the suite, a gate or a nox session in the foreground or with the tool's own background
   mode (Claude Code's `run_in_background`), never with `&` or `& disown`.
 - The three tests that stop a child with SIGINT (`test_command_crash_boundary.py`,

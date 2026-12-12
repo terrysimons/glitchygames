@@ -14,10 +14,12 @@ immune. This check is for the rest (a test's own ``subprocess.Popen``, a stand-i
 the next test relies on), and it names the launch mistake instead of hiding it, as resetting the
 signals here would.
 
-tests/harness.py calls ``stop_if_stop_signals_are_ignored`` at the session's start, in the
-controller only (each xdist worker inherits the controller's dispositions), so a run launched
-that way stops once, before any test, with the cause and the fix. Tests:
-tests/test_inherited_signals_guard.py.
+tests/harness.py calls ``stop_if_stop_signals_are_ignored`` at the session's start, so a run
+launched that way stops once, before any test, with the cause and the fix. Once: the harness's
+``pytest_sessionstart`` runs before xdist's (``trylast``), which spawns the workers, so under
+``-n`` the controller stops the run before any worker exists. A worker that did start with a
+stop signal ignored (the controller not) would say so too. Tests:
+tests/test_inherited_signals_guard.py (under ``-n 2`` too).
 """
 
 from __future__ import annotations
@@ -64,18 +66,8 @@ def ignored_stop_signals_message(*, names: list[str]) -> str:
     )
 
 
-def stop_if_stop_signals_are_ignored(*, config: pytest.Config) -> None:
-    """End the run before any test when it started with a stop signal ignored.
-
-    Only in the controller (or a run without xdist): a worker inherits the controller's
-    dispositions, so the run says it once.
-
-    Args:
-        config: The run's configuration (an xdist worker's has ``workerinput``).
-
-    """
-    if hasattr(config, 'workerinput'):
-        return
+def stop_if_stop_signals_are_ignored() -> None:
+    """End the run before any test when this process started with a stop signal ignored."""
     names = ignored_stop_signals()
     if names:
         pytest.exit(

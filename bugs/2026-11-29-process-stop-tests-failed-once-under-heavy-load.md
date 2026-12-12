@@ -48,6 +48,11 @@ Deterministic reproduction, no load, no xdist (`-n 0`, the three tests; the tria
 | `zsh -c "pytest ... & wait"` (SIGINT ignored) | ~10 | 3 failed, 1 passed (`[15]`), 193 s: the gate's three assertions, `returncode: 143` included |
 | the same `&`, SIGINT reset to SIG_DFL before exec | 72 | 4 passed, 4.4 s |
 
+That script is meaningful only against a tree from before the fix (9eaeab2d9 or earlier). With
+the fix, the three tests run twice each, and a run launched with `&` stops at the harness's check
+before any test, so the script's expected summaries no longer match any of its rows. Its job is
+now done by the tests' `sigint-ignored` cases.
+
 Every recorded failure was an `&` launch, and none of the non-`&` runs checked failed (launches
 read from the session transcripts):
 
@@ -85,16 +90,19 @@ started it, and the tests could not tell that apart from load.
   their default, whatever its caller had. On the main thread each one the caller ignores gets a
   do-nothing handler while `Popen` runs and is ignored again after (`_stop_signals_at_their_default`):
   exec resets a caught signal to its default, so the child starts at the default, and a Python
-  child installs KeyboardInterrupt. Off the main thread, where no handler can be set, a start
-  while one is ignored raises `StopSignalIgnoredError` and starts nothing (no caller starts off
-  the main thread today). Not `preexec_fn` (Python in the forked child, unsafe while other
+  child installs KeyboardInterrupt. `start_command` runs on the main thread only, the one thread
+  that can set a handler: from any other thread it raises `StartOffTheMainThreadError` and starts
+  nothing, whatever is ignored (the owner, 2026-12-12; a refusal only while a signal is ignored
+  would show only in runs launched with `&`, which the harness refuses, so the suite could never
+  see a new caller off the main thread). No caller starts it off the main thread today (every call
+  site in src/, scripts/ and tests/ checked). Not `preexec_fn` (Python in the forked child, unsafe while other
   threads run); `restore_signals` resets only SIGPIPE, SIGXFZ and SIGXFSZ. Windows: a child gets
   no disposition from its parent and `stop_command` sends no signal there, so nothing applies.
   A child in its own session never gets a terminal's Ctrl-C, so the ignored SIGINT protected it
   from nothing; `run_command`'s child, which shares the caller's group and terminal, still keeps
   what the caller ignores (`nohup`).
 - **Harness** (`tests/inherited_signals_guard.py`, called from `tests/harness.py`'s
-  `pytest_sessionstart`, controller only): a run started with SIGINT or SIGTERM ignored stops
+  `pytest_sessionstart`, which runs before xdist spawns its workers): a run started with SIGINT or SIGTERM ignored stops
   once, before any test, with USAGE_ERROR, naming the signal, the usual cause (`cmd &`) and the
   launch to use (foreground, or the tool's background mode). A reset there would hide the launch
   mistake.
@@ -102,15 +110,17 @@ started it, and the tests could not tell that apart from load.
   - `tests/test_process.py`: a `start_command` child started while this process ignores SIGINT
     (and SIGTERM) reports it not ignored, and a stop with that first signal ends it by that
     signal (`-2`, `-15`), where it ended by the fallback before; the handlers inside `Popen` are
-    caught, and ignored again afterwards (every platform); a start off the main thread while one
-    is ignored is refused; one with nothing ignored runs; `run_command` keeps an ignored SIGINT
-    and SIGHUP in its child.
+    caught, and ignored again afterwards (every platform); a start off the main thread is refused
+    and starts nothing, with nothing ignored as with SIGINT or SIGTERM ignored (it started a child
+    before the rule was made unconditional); `run_command` keeps an ignored SIGINT and SIGHUP in
+    its child.
   - The three tests run twice (`LAUNCHER_SIGINT`, `tests/signal_handlers.py`): with SIGINT at its
     default and with SIGINT ignored where they start their child. Before the fix the ignored
     cases failed as in the gates (`returncode: 143`; the stand-in's child left running).
   - `tests/test_inherited_signals_guard.py`: a run started with SIGINT ignored stops with
-    USAGE_ERROR and says so once, and the same run at the default passes its test; a planted
-    removal of the harness's call fails it.
+    USAGE_ERROR and says so once, and the same run at the default passes its test, each without
+    xdist and with two workers (stopped before any worker exists). A planted removal of the
+    harness's call fails it, and so does a planted check run after xdist's session start.
 - **The defect class**: a child we stop with a signal never inherits that signal ignored.
   Covered: every `start_command` child (the engine's, the scripts', the driver comparison's
   native run and image re-run), and, through the harness's refusal, every child a test starts
