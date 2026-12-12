@@ -56,7 +56,7 @@ def assert_scroll_shows_the_selected_strip(editor):
 def add_strips(editor, *, count):
     """Add ``count`` new animations at the end, as the add-animation tab does."""
     for _ in range(count):
-        editor.film_strip_coordinator._add_new_animation()
+        editor.film_strip_coordinator.add_new_animation()
 
 
 class TestFilmStripAddDeleteFunctionality:
@@ -176,7 +176,7 @@ class TestBitmapEditorFilmStripIntegration:
         """Test that adding new animation creates a new film strip incrementally."""
         existing_strip = real_editor.film_strips['strip_1']
 
-        real_editor.film_strip_coordinator._add_new_animation()
+        real_editor.film_strip_coordinator.add_new_animation()
 
         assert animation_names(real_editor) == ['strip_1', 'strip_2']
         assert set(real_editor.film_strips) == {'strip_1', 'strip_2'}
@@ -193,7 +193,7 @@ class TestBitmapEditorFilmStripIntegration:
         add_strips(real_editor, count=1)
 
         # Insert after index 0 (between strip_1 and strip_2)
-        real_editor.film_strip_coordinator._add_new_animation(insert_after_index=0)
+        real_editor.film_strip_coordinator.add_new_animation(insert_after_index=0)
 
         assert animation_names(real_editor) == ['strip_1', 'strip_3', 'strip_2']
 
@@ -201,7 +201,7 @@ class TestBitmapEditorFilmStripIntegration:
         """Test that deleting animation removes the film strip."""
         add_strips(real_editor, count=1)
 
-        real_editor.film_strip_coordinator._delete_animation('strip_1', confirmed=True)
+        real_editor.film_strip_coordinator.delete_animation('strip_1', confirmed=True)
 
         assert animation_names(real_editor) == ['strip_2']
         assert set(real_editor.film_strips) == {'strip_2'}
@@ -216,7 +216,7 @@ class TestBitmapEditorFilmStripIntegration:
         """Test that deleting the last remaining strip is prevented."""
         last_strip = real_editor.film_strips['strip_1']
 
-        real_editor.film_strip_coordinator._delete_animation('strip_1')
+        real_editor.film_strip_coordinator.delete_animation('strip_1')
 
         assert animation_names(real_editor) == ['strip_1']
         assert real_editor.film_strips == {'strip_1': last_strip}
@@ -227,7 +227,7 @@ class TestBitmapEditorFilmStripIntegration:
         """Test that a delete without confirmation opens the dialog and deletes nothing yet."""
         add_strips(real_editor, count=1)
 
-        real_editor.film_strip_coordinator._delete_animation('strip_2')
+        real_editor.film_strip_coordinator.delete_animation('strip_2')
 
         assert animation_names(real_editor) == ['strip_1', 'strip_2']
         assert isinstance(real_editor.next_scene, DeleteAnimationDialogScene)
@@ -236,7 +236,7 @@ class TestBitmapEditorFilmStripIntegration:
         """Test that deleting the middle of three strips scrolls to show the selected strip."""
         add_strips(real_editor, count=2)
 
-        real_editor.film_strip_coordinator._delete_animation('strip_2', confirmed=True)
+        real_editor.film_strip_coordinator.delete_animation('strip_2', confirmed=True)
 
         assert_scroll_shows_the_selected_strip(real_editor)
 
@@ -246,7 +246,7 @@ class TestBitmapEditorFilmStripIntegration:
         # Adding scrolled to the newest strip
         assert real_editor.film_strip_scroll_offset == 3 - real_editor.max_visible_strips
 
-        real_editor.film_strip_coordinator._delete_animation('strip_3', confirmed=True)
+        real_editor.film_strip_coordinator.delete_animation('strip_3', confirmed=True)
 
         assert_scroll_shows_the_selected_strip(real_editor)
 
@@ -254,7 +254,7 @@ class TestBitmapEditorFilmStripIntegration:
         """Test that deleting one of five strips scrolls to show the selected strip."""
         add_strips(real_editor, count=4)
 
-        real_editor.film_strip_coordinator._delete_animation('strip_3', confirmed=True)
+        real_editor.film_strip_coordinator.delete_animation('strip_3', confirmed=True)
 
         assert animation_names(real_editor) == ['strip_1', 'strip_2', 'strip_4', 'strip_5']
         assert_scroll_shows_the_selected_strip(real_editor)
@@ -264,7 +264,7 @@ class TestBitmapEditorFilmStripIntegration:
         add_strips(real_editor, count=1)
         real_editor.film_strip_scroll_offset = 0
 
-        real_editor.film_strip_coordinator._delete_animation('strip_2', confirmed=True)
+        real_editor.film_strip_coordinator.delete_animation('strip_2', confirmed=True)
 
         assert real_editor.film_strip_scroll_offset == 0
         assert real_editor.film_strip_sprites['strip_1'].visible
@@ -273,7 +273,7 @@ class TestBitmapEditorFilmStripIntegration:
         """Test that deleting animation switches to first remaining animation."""
         add_strips(real_editor, count=2)
 
-        real_editor.film_strip_coordinator._delete_animation('strip_2', confirmed=True)
+        real_editor.film_strip_coordinator.delete_animation('strip_2', confirmed=True)
 
         assert real_editor.selected_animation == 'strip_1'
         assert real_editor.selected_frame == 0
@@ -283,10 +283,10 @@ class TestBitmapEditorFilmStripIntegration:
     def test_adding_after_a_delete_does_not_replace_an_existing_animation(self, real_editor):
         """Test that a new animation added after a delete gets a name of its own."""
         add_strips(real_editor, count=2)
-        real_editor.film_strip_coordinator._delete_animation('strip_1', confirmed=True)
+        real_editor.film_strip_coordinator.delete_animation('strip_1', confirmed=True)
         strip_3_frames = list(real_editor.canvas.animated_sprite.animations['strip_3'])
 
-        real_editor.film_strip_coordinator._add_new_animation()
+        real_editor.film_strip_coordinator.add_new_animation()
 
         assert len(animation_names(real_editor)) == 3
         assert real_editor.canvas.animated_sprite.animations['strip_3'] == strip_3_frames
@@ -294,10 +294,10 @@ class TestBitmapEditorFilmStripIntegration:
     def test_inserting_after_a_delete_does_not_replace_an_existing_animation(self, real_editor):
         """Test that a strip inserted after a delete (the add tab's path) gets its own name."""
         add_strips(real_editor, count=2)
-        real_editor.film_strip_coordinator._delete_animation('strip_1', confirmed=True)
+        real_editor.film_strip_coordinator.delete_animation('strip_1', confirmed=True)
         strip_3_frames = list(real_editor.canvas.animated_sprite.animations['strip_3'])
 
-        real_editor.film_strip_coordinator._add_new_animation(insert_after_index=0)
+        real_editor.film_strip_coordinator.add_new_animation(insert_after_index=0)
 
         assert animation_names(real_editor) == ['strip_2', 'strip_4', 'strip_3']
         assert real_editor.canvas.animated_sprite.animations['strip_3'] == strip_3_frames
@@ -310,7 +310,7 @@ class TestBitmapEditorFilmStripIntegration:
         real_editor.film_strip_coordinator.on_sprite_loaded(loaded_sprite)
         loaded_frames = list(real_editor.canvas.animated_sprite.animations['strip_2'])
 
-        real_editor.film_strip_coordinator._add_new_animation()
+        real_editor.film_strip_coordinator.add_new_animation()
 
         assert animation_names(real_editor) == ['strip_2', 'strip_3']
         assert real_editor.canvas.animated_sprite.animations['strip_2'] == loaded_frames
@@ -453,7 +453,7 @@ class TestFilmStripAnimationTransitions:
         scene = self._scene_with_real_sprite(bitmap_editor, tmp_path)
         coordinator = scene.film_strip_coordinator
 
-        coordinator._delete_animation('run', confirmed=True)
+        coordinator.delete_animation('run', confirmed=True)
 
         assert 'run' not in scene.canvas.animated_sprite._animations
         assert scene.canvas.animated_sprite.transition_data == []
@@ -473,7 +473,7 @@ class TestFilmStripAnimationTransitions:
             {'from': 'jump', 'to': 'idle', 'when': 'on_ground'},
         ]
 
-        coordinator._delete_animation('run', confirmed=True)
+        coordinator.delete_animation('run', confirmed=True)
         assert list(sprite._animations) == ['idle', 'jump']
         assert sprite.animation_order == ['idle', 'jump']
         assert sprite.transition_data == transitions_without_run

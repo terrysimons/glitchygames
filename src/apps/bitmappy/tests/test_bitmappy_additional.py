@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import cast
 
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import make_sprite_of_pixel_rows
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
 from bitmappy.ai_worker import (
@@ -94,13 +95,14 @@ class TestExtractResponseContent:
     @pytest.mark.expected_log(
         'ERROR', 'test.bitmappy_additional', 'No choices in response or empty choices'
     )
-    def test_no_choices_attribute(self, logger):
-        """Test response without choices attribute."""
+    def test_choices_is_an_empty_tuple(self, logger):
+        """A response whose choices is an empty tuple (any Sequence) has no choices."""
 
-        class NoChoicesResponse:
-            pass
+        @dataclass
+        class MockResponse:
+            choices: tuple
 
-        result = _extract_response_content(NoChoicesResponse(), logger)
+        result = _extract_response_content(MockResponse(choices=()), logger)
         assert result.content is None
         assert result.error == 'No choices in response'
 
@@ -526,58 +528,28 @@ class TestGetVisibleWidth:
 
 
 class TestSpriteHasPerPixelAlpha:
-    """Tests for _sprite_has_per_pixel_alpha function."""
+    """Tests for _sprite_has_per_pixel_alpha function, on real animated sprites."""
 
-    def test_no_animations_attribute(self):
-        """Test sprite without _animations attribute."""
-
-        class FakeSprite:
-            pass
-
-        result = _sprite_has_per_pixel_alpha(FakeSprite())  # type: ignore[invalid-argument-type]
-        assert result is False
+    def test_a_sprite_with_no_animations_has_no_alpha(self):
+        """A real AnimatedSprite always has its animations: none of them, no alpha."""
+        assert _sprite_has_per_pixel_alpha(make_sprite_of_pixel_rows(animations={})) is False
 
     def test_opaque_pixels_only(self):
         """Test sprite with only opaque pixels."""
-
-        class FakeFrame:
-            def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return [(0, 0, 0, 255), (255, 255, 255, 255)]
-
-        class FakeSprite:
-            def __init__(self):
-                self._animations = {'idle': [FakeFrame()]}
-
-        result = _sprite_has_per_pixel_alpha(FakeSprite())  # type: ignore[invalid-argument-type]
-        assert result is False
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(0, 0, 0, 255), (255, 255, 255, 255)]]}
+        )
+        assert _sprite_has_per_pixel_alpha(sprite) is False
 
     def test_has_transparent_pixel(self):
         """Test sprite with a transparent pixel."""
-
-        class FakeFrame:
-            def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return [(0, 0, 0, 128)]
-
-        class FakeSprite:
-            def __init__(self):
-                self._animations = {'idle': [FakeFrame()]}
-
-        result = _sprite_has_per_pixel_alpha(FakeSprite())  # type: ignore[invalid-argument-type]
-        assert result is True
+        sprite = make_sprite_of_pixel_rows(animations={'idle': [[(0, 0, 0, 128)]]})
+        assert _sprite_has_per_pixel_alpha(sprite) is True
 
     def test_rgb_only_pixels(self):
         """Test sprite with RGB-only pixels (no alpha channel)."""
-
-        class FakeFrame:
-            def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return [(0, 0, 0), (255, 255, 255)]
-
-        class FakeSprite:
-            def __init__(self):
-                self._animations = {'idle': [FakeFrame()]}
-
-        result = _sprite_has_per_pixel_alpha(FakeSprite())  # type: ignore[invalid-argument-type]
-        assert result is False
+        sprite = make_sprite_of_pixel_rows(animations={'idle': [[(0, 0, 0), (255, 255, 255)]]})
+        assert _sprite_has_per_pixel_alpha(sprite) is False
 
 
 # ---------------------------------------------------------------------------

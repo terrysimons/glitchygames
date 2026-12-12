@@ -213,67 +213,29 @@ class FrameOperationManager:
         """Submit collected pixel changes if they're ready (single click or drag ended)."""
         # Convert dict to list format for submission (dict is used for efficient O(1) deduplication
         # during drag)
-        pixel_changes_list = []
-        if (
-            hasattr(self.editor, 'current_pixel_changes_dict')
-            and self.editor.current_pixel_changes_dict
-        ):
-            # Convert dict values to list format
-            pixel_changes_list = list(self.editor.current_pixel_changes_dict.values())
-            # Clear the dict after conversion
-            self.editor.current_pixel_changes_dict.clear()
-        elif hasattr(self.editor, 'current_pixel_changes') and self.editor.current_pixel_changes:
-            # Fallback to list if dict doesn't exist (backward compatibility)
-            pixel_changes_list = self.editor.current_pixel_changes
+        # The dict is the only collection: every painter (canvas_interfaces, the canvas's drag)
+        # fills it. The editor builds it empty before anything paints, so it is read plainly
+        pixel_changes_list = list(self.editor.current_pixel_changes_dict.values())
+        self.editor.current_pixel_changes_dict.clear()
 
-        if pixel_changes_list and hasattr(self.editor, 'canvas_operation_tracker'):
-            pixel_count = len(pixel_changes_list)
-
-            # Get current frame information for frame-specific tracking
-            current_animation = None
-            current_frame = None
-            if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                current_animation = getattr(self.editor.canvas, 'current_animation', None)
-                current_frame = getattr(self.editor.canvas, 'current_frame', None)
-
-            # Use frame-specific tracking if we have frame information
-            if current_animation is not None and current_frame is not None:
-                self.editor.canvas_operation_tracker.add_frame_pixel_changes(
-                    current_animation,
-                    current_frame,
-                    pixel_changes_list,
-                )
-                self.log.debug(
-                    'Submitted %s pixel changes for frame %s[%s] undo/redo tracking',
-                    pixel_count,
-                    current_animation,
-                    current_frame,
-                )
-            else:
-                # Fall back to global tracking
-                self.editor.canvas_operation_tracker.add_pixel_changes(pixel_changes_list)
-                self.log.debug(
-                    'Submitted %s pixel changes for global undo/redo tracking',
-                    pixel_count,
-                )
-
-            # Clear both collections after submission
-            if hasattr(self.editor, 'current_pixel_changes'):
-                self.editor.current_pixel_changes = []
-            if hasattr(self.editor, 'current_pixel_changes_dict'):
-                self.editor.current_pixel_changes_dict.clear()
+        if pixel_changes_list:
+            # The changes are the canvas frame's own: every canvas shows an animation and frame
+            canvas = self.editor.canvas
+            self.editor.canvas_operation_tracker.add_frame_pixel_changes(
+                canvas.current_animation,
+                canvas.current_frame,
+                pixel_changes_list,
+            )
+            self.log.debug(
+                'Submitted %s pixel changes for frame %s[%s] undo/redo tracking',
+                len(pixel_changes_list),
+                canvas.current_animation,
+                canvas.current_frame,
+            )
 
     def check_single_click_timer(self) -> None:
         """Check if we should submit a single click based on timer."""
-        # Check dict first (new optimized path), then fallback to list
-        pixel_count = 0
-        if (
-            hasattr(self.editor, 'current_pixel_changes_dict')
-            and self.editor.current_pixel_changes_dict
-        ):
-            pixel_count = len(self.editor.current_pixel_changes_dict)
-        elif hasattr(self.editor, 'current_pixel_changes') and self.editor.current_pixel_changes:
-            pixel_count = len(self.editor.current_pixel_changes)
+        pixel_count = len(self.editor.current_pixel_changes_dict)
 
         # When the first pixel changed (frame clock), or None; compared with 'is not None'
         # because the frame clock reads 0.0 until the first frame closes

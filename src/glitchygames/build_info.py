@@ -38,6 +38,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from glitchygames import browser_platform
 from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 
 PACKAGE_DIRECTORY = Path(__file__).resolve().parent
@@ -143,9 +144,12 @@ def _git_output(*, arguments: list[str], directory: Path) -> str | None:
         directory: The directory git runs in (``git -C``).
 
     Returns:
-        The output, or None when git is missing, fails or times out.
+        The output, or None when git is missing, fails or times out, and in a browser page,
+        which can start no program.
 
     """
+    if browser_platform.in_browser():
+        return None
     git_program = shutil.which('git')
     if git_program is None:
         return None

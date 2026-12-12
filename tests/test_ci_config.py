@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import functools
 import inspect
 import json
 import os
@@ -469,6 +470,8 @@ class RecordingSession:
         # What the session logged (``session.log``), in order
         self.logs: list[str] = []
         self.virtualenv = type('Virtualenv', (), {'location': '.nox/docs-deploy'})()
+        # The session environment's bin folders (nox's ``bin_paths``; None: no venv of its own)
+        self.bin_paths: list[str] | None = None
 
     def log(self, message: str) -> None:
         """Record a message the session logs."""
@@ -2100,6 +2103,18 @@ def suite_order_record_in_tmp_path(tmp_path, monkeypatch):
     return record
 
 
+@pytest.fixture(autouse=True)
+def suite_runs_without_caffeinate(monkeypatch):
+    """A session's commands are checked as given, on every platform: no caffeinate is found.
+
+    On a Mac each suite run is wrapped in ``caffeinate -i -s`` (noxfile._run_awake), which would
+    shift every command these tests read. The stay-awake tests point it at a stand-in.
+    """
+    import noxfile
+
+    monkeypatch.setattr(noxfile, '_STAY_AWAKE_PROGRAM', 'caffeinate-is-not-found-in-these-tests')
+
+
 def test_the_suite_order_is_fixed_unless_a_run_asks_for_another():
     """Unset or ``fixed``: the files' own order, nothing rolled, pytest-randomly left blocked."""
     import noxfile
@@ -3003,6 +3018,362 @@ def test_the_pre_push_hooks_run_the_shuffled_suite():
     hooks = (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
 
     assert 'entry: uv run --all-extras --all-groups --all-packages nox -s test-random' in hooks
+
+
+def executable_stand_in(*, directory: Path, name: str) -> str:
+    """Write an executable stand-in that ``shutil.which`` finds on this OS (nothing runs it).
+
+    On Windows ``shutil.which`` finds a file only by a PATHEXT extension, so the stand-in is
+    ``<name>.bat`` there; elsewhere it is ``name`` with its executable bit set.
+
+    Returns:
+        Its path, as ``shutil.which`` returns it.
+
+    Raises:
+        AssertionError: When ``shutil.which`` does not find it (the test could prove nothing).
+
+    """
+    if sys.platform == 'win32':
+        program = directory / f'{name}.bat'
+        program.write_text('@echo off\r\n%*\r\n', encoding='utf-8')
+    else:
+        program = directory / name
+        program.write_text('#!/bin/sh\nexec "$@"\n', encoding='utf-8')
+        program.chmod(0o755)
+    found = shutil.which(str(program))
+    if found is None:
+        message = f'shutil.which does not find the stand-in {program}'
+        raise AssertionError(message)
+    return found
+
+
+@pytest.fixture
+def stand_in_caffeinate(tmp_path, monkeypatch) -> str:
+    """Point the stay-awake at an executable stand-in for caffeinate.
+
+    Returns:
+        The stand-in's path, as ``shutil.which`` finds it.
+
+    """
+    import noxfile
+
+    program = executable_stand_in(directory=tmp_path, name='caffeinate')
+    monkeypatch.setattr(noxfile, '_STAY_AWAKE_PROGRAM', program)
+    return program
+
+
+@pytest.fixture
+def session_environment(tmp_path) -> Path:
+    """A session environment's bin folder holding a stand-in pytest.
+
+    Returns:
+        The folder.
+
+    """
+    bin_path = tmp_path / 'session-environment' / 'bin'
+    bin_path.mkdir(parents=True)
+    executable_stand_in(directory=bin_path, name='pytest')
+    return bin_path
+
+
+def awake_prefix(*, caffeinate: str) -> tuple[str, ...]:
+    """Return what a command run awake on a Mac starts with (noxfile._STAY_AWAKE_SCRIPT).
+
+    Returns:
+        The words before the command.
+
+    """
+    import noxfile
+
+    return ('sh', '-c', noxfile._STAY_AWAKE_SCRIPT, 'sh', caffeinate)
+
+
+def test_the_awake_script_execs_the_command_with_caffeinate_waiting_on_it():
+    """The shell starts caffeinate -i -s on its own pid, then becomes the command (exec)."""
+    import noxfile
+
+    assert noxfile._STAY_AWAKE_SCRIPT == '"$1" -i -s -w "$$" & shift; exec "$@"'
+
+
+def test_a_suite_run_on_a_mac_runs_under_caffeinate(stand_in_caffeinate, session_environment):
+    """On macOS: the venv's own pytest, by its path, through the awake script; options kept."""
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    session.bin_paths = [str(session_environment)]
+    noxfile._run_awake(
+        session,  # ty: ignore[invalid-argument-type]
+        'pytest',
+        '-x',
+        env={'SDL_VIDEODRIVER': 'dummy'},
+        success_codes=[0, 5],
+        platform='darwin',
+    )
+
+    (command,) = session.commands
+    venv_pytest = shutil.which('pytest', path=str(session_environment))
+    assert command == (*awake_prefix(caffeinate=stand_in_caffeinate), venv_pytest, '-x')
+    assert session.options[command] == {
+        'env': {'SDL_VIDEODRIVER': 'dummy'},
+        'success_codes': [0, 5],
+        'external': True,
+    }
+
+
+def test_a_mac_session_whose_environment_lacks_pytest_fails(stand_in_caffeinate, tmp_path):
+    """Under caffeinate a venv session never falls back to another pytest on PATH: it fails."""
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    session.bin_paths = [str(tmp_path / 'empty-environment' / 'bin')]
+
+    with pytest.raises(RuntimeError, match="pytest is not installed in the session's environment"):
+        noxfile._run_awake(
+            session,  # ty: ignore[invalid-argument-type]
+            'pytest',
+            '-x',
+            platform='darwin',
+        )
+    assert session.commands == []
+
+
+def test_an_external_command_on_a_mac_is_left_to_path(stand_in_caffeinate, session_environment):
+    """An external command (``uv``, ``docker``) is found on PATH by the shell, as nox does."""
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    session.bin_paths = [str(session_environment)]
+    noxfile._run_awake(
+        session,  # ty: ignore[invalid-argument-type]
+        'uv',
+        'run',
+        'pytest',
+        external=True,
+        platform='darwin',
+    )
+
+    assert session.commands == [
+        (*awake_prefix(caffeinate=stand_in_caffeinate), 'uv', 'run', 'pytest')
+    ]
+
+
+@pytest.mark.parametrize('platform', ['linux', 'win32'])
+def test_a_suite_run_elsewhere_is_run_as_given(stand_in_caffeinate, platform):
+    """Off macOS (even with a program named caffeinate on PATH): the command, unchanged.
+
+    It must be the session environment's own: nox's ``external='error'`` refuses one found only
+    on PATH (nox's default, False, would only warn and run it).
+    """
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    noxfile._run_awake(
+        session,  # ty: ignore[invalid-argument-type]
+        'pytest',
+        '-x',
+        platform=platform,
+        success_codes=[0, 5],
+    )
+
+    assert session.commands == [('pytest', '-x')]
+    assert session.options['pytest', '-x'] == {
+        'env': None,
+        'success_codes': [0, 5],
+        'external': 'error',
+    }
+
+
+@pytest.mark.parametrize('platform', ['linux', 'win32', 'darwin'])
+def test_an_external_command_elsewhere_stays_external(platform):
+    """``uv`` and ``docker`` (``external=True``) are never held to the session's environment."""
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    noxfile._run_awake(
+        session,  # ty: ignore[invalid-argument-type]
+        'uv',
+        'run',
+        'pytest',
+        external=True,
+        platform=platform,
+    )
+
+    assert session.commands == [('uv', 'run', 'pytest')]
+    assert session.options['uv', 'run', 'pytest']['external'] is True
+
+
+def test_a_mac_without_caffeinate_runs_the_suite_as_given():
+    """On macOS with no caffeinate on PATH (the autouse fixture's name is found nowhere)."""
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    noxfile._run_awake(session, 'pytest', platform='darwin')  # ty: ignore[invalid-argument-type]
+
+    assert session.commands == [('pytest',)]
+    assert session.options['pytest',] == {'env': None, 'success_codes': None, 'external': 'error'}
+
+
+def suite_runs_on_a_mac(session: RecordingSession) -> list[tuple[str, ...]]:
+    """Return a session's recorded commands that run pytest.
+
+    Returns:
+        The commands.
+
+    """
+    return [command for command in session.commands if any('pytest' in word for word in command)]
+
+
+def test_every_suite_session_stays_awake_on_a_mac(
+    stand_in_caffeinate, session_environment, monkeypatch
+):
+    """On a Mac every suite session runs each pytest command through the awake script.
+
+    test, test-random (a pre-push hook), performance-test, test-markdown, and compare-drivers'
+    runs (the other pre-push hook).
+    """
+    import noxfile
+
+    # As on a Mac, wherever this runs (the platform default is bound when noxfile is imported)
+    monkeypatch.setattr(
+        noxfile, '_run_awake', functools.partial(noxfile._run_awake, platform='darwin')
+    )
+    monkeypatch.setenv('PYTEST_WORKERS', '4')
+    monkeypatch.delenv('GLITCHYGAMES_TEST_SPLIT', raising=False)
+    installed = '.nox/test-3-15/lib/python3.15/site-packages/glitchygames'
+    prefix = awake_prefix(caffeinate=stand_in_caffeinate)
+    sessions: dict[str, RecordingSession] = {}
+    for name, session_function in {
+        'test': noxfile.test,
+        'test-random': noxfile.test_random,
+        'performance-test': noxfile.performance_test,
+        'test-markdown': noxfile.test_markdown,
+    }.items():
+        session = RecordingSession(posargs=['12345'], outputs={'python': f'{installed}\n'})
+        session.bin_paths = [str(session_environment)]
+        session_function(session)
+        sessions[name] = session
+    comparison = RecordingSession(posargs=[])
+    noxfile._run_fingerprinted_tests(
+        comparison,  # ty: ignore[invalid-argument-type]
+        configuration={'name': 'dummy', 'environment': {}, 'runs_in_linux_container': False},
+        directory=Path('runs/dummy-1'),
+        arguments=[],
+        settings=noxfile._RunSettings(workers='4'),
+    )
+    sessions['compare-drivers'] = comparison
+
+    for name, session in sessions.items():
+        runs = suite_runs_on_a_mac(session)
+        assert runs, name
+        assert all(command[: len(prefix)] == prefix for command in runs), name
+
+
+# Each pytest run in noxfile.py that is not the suite's, with why it need not stay awake
+PYTEST_RUNS_LEFT_TO_SLEEP = {
+    'infra_test': "the website's own project's tests (seconds), not the suite",
+}
+
+
+def names_holding_pytest(function: ast.FunctionDef) -> set[str]:
+    """Return the names a function assigns a value whose code holds the string ``pytest``.
+
+    Returns:
+        The names (``shuffled``, in test-random).
+
+    """
+    return {
+        target.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(inner, ast.Constant) and inner.value == 'pytest'
+            for inner in ast.walk(node.value)
+        )
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+
+def direct_suite_runs(*, source: str) -> tuple[list[str], set[str]]:
+    """Find the ``session.run`` calls that run pytest without ``_run_awake``.
+
+    A call runs pytest when an argument is the string ``pytest`` or a starred name the function
+    assigned a value holding it.
+
+    Returns:
+        Each such call as "function:line", and the functions that call ``_run_awake``.
+
+    """
+    direct_runs: list[str] = []
+    awake_functions: set[str] = set()
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        suite_names = names_holding_pytest(function)
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Call):
+                continue
+            names_the_suite = any(
+                (isinstance(argument, ast.Constant) and argument.value == 'pytest')
+                or (
+                    isinstance(argument, ast.Starred)
+                    and isinstance(argument.value, ast.Name)
+                    and argument.value.id in suite_names
+                )
+                for argument in node.args
+            )
+            if isinstance(node.func, ast.Name) and node.func.id == '_run_awake':
+                awake_functions.add(function.name)
+            elif (
+                names_the_suite
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == 'run'
+                and function.name not in PYTEST_RUNS_LEFT_TO_SLEEP
+            ):
+                direct_runs.append(f'{function.name}:{node.lineno}')
+    return direct_runs, awake_functions
+
+
+def test_the_suite_run_scan_sees_a_command_built_under_any_name():
+    """A pytest command built in a tuple of any name, then run directly, is found."""
+    source = (
+        'def session_one(session):\n'
+        "    whatever_it_is_called = ('uv', 'run', 'pytest', '-x')\n"
+        '    session.run(*whatever_it_is_called, external=True)\n'
+        'def session_two(session):\n'
+        "    session.run('pytest')\n"
+        'def session_three(session):\n'
+        "    _run_awake(session, 'pytest')\n"
+    )
+
+    assert direct_suite_runs(source=source) == (
+        ['session_one:3', 'session_two:5'],
+        {'session_three'},
+    )
+
+
+def test_every_pytest_run_in_the_noxfile_stays_awake():
+    """No ``session.run`` runs pytest: each goes through ``_run_awake``, but those listed.
+
+    A session added later that runs the suite directly would run it unguarded on a Mac
+    (bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md). The pytest runs of test,
+    test-random, compare-drivers, performance-test, test-markdown, test-linux-x11 and
+    test-linux-ci are each a ``_run_awake`` call.
+    """
+    direct_runs, awake_functions = direct_suite_runs(
+        source=(PROJECT_ROOT / 'noxfile.py').read_text(encoding='utf-8')
+    )
+
+    assert direct_runs == []
+    assert {
+        'test',
+        'test_random',
+        'test_markdown',
+        'performance_test',
+        '_run_fingerprinted_tests',
+        '_run_in_linux_x11_container',
+        'test_linux_ci',
+    } <= awake_functions
 
 
 def test_every_hook_installs_every_extra_group_and_package():

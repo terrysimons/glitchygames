@@ -114,7 +114,7 @@ def _frame_rebuilt_from(frame_data: Mapping[str, Any]) -> SpriteFrame:
 
     from glitchygames.sprites.animated import SpriteFrame
 
-    # SRCALPHA like the editor's own frames (FilmStripCoordinator._create_blank_frame), so
+    # SRCALPHA like the editor's own frames (FilmStripCoordinator.create_blank_frame), so
     # restored pixels keep their alpha
     surface = pygame.Surface((frame_data['width'], frame_data['height']), pygame.SRCALPHA)
     # Only an explicit frame hitbox is recorded; None keeps the hitbox fallback
@@ -549,12 +549,9 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
         self._frame.duration = duration
 
         # Update the canvas pixels if this is the currently displayed frame
-        if (self.editor.selected_animation, self.editor.selected_frame) == place and hasattr(
-            self.editor.canvas, 'pixels'
-        ):
+        if (self.editor.selected_animation, self.editor.selected_frame) == place:
             self.editor.canvas.pixels = pixels.copy()
-            if hasattr(self.editor.canvas, 'dirty'):
-                self.editor.canvas.dirty = 1
+            self.editor.canvas.dirty = 1
 
         LOG.debug('Applied frame paste to %s[%s]', *place)
         return True
@@ -884,7 +881,7 @@ class FrameReorderCommand:
         frames.insert(destination, frame)
 
         # Refresh the film strip widget
-        if hasattr(self.editor, 'film_strip_widget') and self.editor.film_strip_widget:
+        if self.editor.film_strip_widget is not None:
             self.editor.film_strip_widget.refresh()
 
         LOG.debug("Reordered frame %s -> %s in '%s'", source, destination, self.animation_name)
@@ -903,17 +900,13 @@ def _refresh_film_strip_widgets(editor: EditorContext) -> None:
         editor: The editor context.
 
     """
-    if hasattr(editor, 'film_strip_widget') and editor.film_strip_widget:
+    if editor.film_strip_widget is not None:
         editor.film_strip_widget.refresh()
 
-    if hasattr(editor, 'film_strip_sprites') and editor.film_strip_sprites:
-        for film_strip_sprite in editor.film_strip_sprites.values():
-            if (
-                hasattr(film_strip_sprite, 'film_strip_widget')
-                and film_strip_sprite.film_strip_widget
-            ):
-                film_strip_sprite.film_strip_widget.refresh()
-                film_strip_sprite.dirty = 1
+    for film_strip_sprite in editor.film_strip_sprites.values():
+        if film_strip_sprite.film_strip_widget is not None:
+            film_strip_sprite.film_strip_widget.refresh()
+            film_strip_sprite.dirty = 1
 
 
 class AnimationAddCommand:
@@ -1265,10 +1258,9 @@ class ControllerPositionCommand(_ApplyingUndoRedoGuard):
         """
         self.editor.mode_switcher.save_controller_position(self.controller_id, position)
 
-        if hasattr(self.editor, 'controller_handler'):
-            self.editor.controller_handler.update_controller_canvas_visual_indicator(
-                self.controller_id,
-            )
+        self.editor.controller_handler.update_controller_canvas_visual_indicator(
+            self.controller_id,
+        )
 
         LOG.debug('Applied controller position: %s -> %s', self.controller_id, position)
         return True
@@ -1362,11 +1354,10 @@ class ControllerModeCommand(_ApplyingUndoRedoGuard):
             current_time,
         )
 
-        if hasattr(self.editor, 'controller_handler'):
-            self.editor.controller_handler.update_controller_visual_indicator_for_mode(
-                self.controller_id,
-                controller_mode,
-            )
+        self.editor.controller_handler.update_controller_visual_indicator_for_mode(
+            self.controller_id,
+            controller_mode,
+        )
 
         LOG.debug('Applied controller mode: %s -> %s', self.controller_id, mode)
         return True
@@ -1390,10 +1381,7 @@ def _stop_animation_and_adjust_frame_before_deletion(
         frame_index: Index of the frame about to be deleted.
 
     """
-    if not (
-        hasattr(editor.canvas.animated_sprite, 'frame_manager')
-        and editor.canvas.animated_sprite.frame_manager.current_animation == animation_name
-    ):
+    if editor.canvas.animated_sprite.frame_manager.current_animation != animation_name:
         return
 
     # pause(), not stop(): stop() would also reset the frame this function adjusts below

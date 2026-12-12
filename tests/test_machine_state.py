@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import os
 import platform
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
 from glitchygames import machine_state as machine_state_module
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.machine_state import (
     MachineState,
     PowerSource,
@@ -130,6 +132,27 @@ class TestThisMachine:
         assert (state.cpu_model, state.memory_bytes) == ('Apple M4 Max', 137438953472)
         assert state.power_source is PowerSource.MAINS
         assert state.thermal_report is not None
+
+    def test_a_browser_page_starts_no_tool(self, mocker, monkeypatch):
+        """A page can start no program: every tool reading is unknown and none is started."""
+        mocker.patch.object(machine_state_module.shutil, 'which', return_value='/usr/bin/tool')
+        run_command = mocker.patch.object(machine_state_module, 'run_command')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        state = machine_state(system='Darwin', environment=NOT_IN_CI)
+
+        assert (state.cpu_model, state.memory_bytes, state.power_source) == (None, None, None)
+        run_command.assert_not_called()
+
+    def test_a_browser_page_never_asks_the_platform_for_the_processor(self, mocker, monkeypatch):
+        """platform.processor() runs ``uname -p`` in a child; on a page the CPU is unknown."""
+        processor = mocker.patch.object(platform, 'processor', return_value='wasm32')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        state = machine_state(system='Emscripten', environment=NOT_IN_CI)
+
+        assert state.cpu_model is None
+        processor.assert_not_called()
 
     def test_a_tool_that_fails_is_unknown(self, mocker):
         mocker.patch.object(machine_state_module.shutil, 'which', return_value='/usr/bin/false')

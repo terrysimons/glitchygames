@@ -567,3 +567,73 @@ def _frame_of(manager: UndoRedoManager) -> object:
 
     """
     return manager._frame_key('idle', 0)
+
+
+class TestForgettingEditorSteps:
+    """``forget_editor_steps`` drops chosen editor steps and keeps the one history in order.
+
+    Used when a controller's slot is freed (the owner, 2026-12-07): the departed pad's steps go,
+    and every other step, editor or frame, is undone and redone in the order it was done.
+    """
+
+    @staticmethod
+    def _interleaved(log: list[str]) -> UndoRedoManager:
+        """Paint, editor step A, editor step B, paint, editor step C, in that order.
+
+        Returns:
+            UndoRedoManager: The manager holding the five steps.
+
+        """
+        manager = _following({'idle': [_Frame()]})
+        manager.push_frame_command('idle', 0, _Recorded('first paint', log))
+        manager.push_command(_Recorded('step a', log))
+        manager.push_command(_Recorded('step b', log))
+        manager.push_frame_command('idle', 0, _Recorded('second paint', log))
+        manager.push_command(_Recorded('step c', log))
+        return manager
+
+    def test_undo_skips_only_the_forgotten_steps(self):
+        log: list[str] = []
+        manager = self._interleaved(log)
+
+        dropped = manager.forget_editor_steps(matching=lambda step: step.description == 'step b')
+        while manager.undo_latest_step():
+            pass
+
+        assert dropped == 1
+        assert log == ['undo step c', 'undo second paint', 'undo step a', 'undo first paint']
+
+    def test_redo_skips_the_forgotten_steps_undone_before(self):
+        log: list[str] = []
+        manager = self._interleaved(log)
+        while manager.undo_latest_step():
+            pass
+        log.clear()
+
+        dropped = manager.forget_editor_steps(
+            matching=lambda step: step.description in {'step a', 'step c'}
+        )
+        while manager.redo_latest_step():
+            pass
+
+        assert dropped == 2
+        assert log == ['redo first paint', 'redo step b', 'redo second paint']
+        assert manager.at_head_of_history is True
+
+    @pytest.mark.parametrize('undone', [0, 1, 2, 3, 4, 5])
+    @pytest.mark.parametrize('forgotten', [set(), {'step a'}, {'step b', 'step c'}])
+    def test_each_timeline_names_one_editor_entry_per_editor_step(self, undone, forgotten):
+        """The invariant: a timeline's editor entries count its stack's steps, at every point."""
+        from bitmappy.history.undo_redo import EDITOR_STACK
+
+        log: list[str] = []
+        manager = self._interleaved(log)
+        for _ in range(undone):
+            manager.undo_latest_step()
+
+        manager.forget_editor_steps(matching=lambda step: step.description in forgotten)
+
+        assert manager.undo_timeline.count(EDITOR_STACK) == len(manager.undo_stack)
+        assert manager.redo_timeline.count(EDITOR_STACK) == len(manager.redo_stack)
+        remaining = {step.description for step in [*manager.undo_stack, *manager.redo_stack]}
+        assert remaining == {'step a', 'step b', 'step c'} - forgotten

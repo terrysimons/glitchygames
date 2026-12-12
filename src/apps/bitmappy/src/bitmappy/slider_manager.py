@@ -39,9 +39,6 @@ if TYPE_CHECKING:
 # The A R G B letters' size at the default --font-size: the sliders' rows are 13 pixels apart, and
 # the default 14 left their letters touching the rows above and below
 SLIDER_LABEL_FONT_SIZE = 11
-# The editor attributes holding the four channel sliders, in R, G, B, A order: every loop
-# over the sliders (text format, click-away commits, typed keys) goes through this tuple
-CHANNEL_SLIDER_ATTRIBUTES = ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider')
 
 
 # Module-level, so its handler is added once: added in __init__, each instance added another
@@ -78,6 +75,10 @@ class SliderManager:
         self.red_slider_bbox: BitmappySprite | None = None
         self.green_slider_bbox: BitmappySprite | None = None
         self.blue_slider_bbox: BitmappySprite | None = None
+
+        # The slider text boxes showing the white hover border now (update_slider_hover_effects
+        # adds and removes them): kept here, as the engine's TextSprite has no such field
+        self.text_boxes_with_hover_border: set[TextSprite] = set()
 
     # ──────────────────────────────────────────────────────────────────────
     # Setup
@@ -433,52 +434,67 @@ class SliderManager:
         """Return the editor's channel sliders that exist, in R, G, B, A order.
 
         Returns:
-            tuple[SliderSprite, ...]: The sliders (none before setup_sliders_and_color_well).
+            tuple[SliderSprite, ...]: The four sliders (setup_sliders_and_color_well made them
+                during the editor's __init__).
 
         """
-        return tuple(
-            slider
-            for slider_attribute in CHANNEL_SLIDER_ATTRIBUTES
-            if (slider := getattr(self.editor, slider_attribute, None)) is not None
+        return (
+            self.editor.red_slider,
+            self.editor.green_slider,
+            self.editor.blue_slider,
+            self.editor.alpha_slider,
         )
+
+    def slider_for_channel(self, channel: ColorChannel) -> SliderSprite:
+        """Return the editor's slider for a color channel.
+
+        Args:
+            channel: The channel (R, G, B or A).
+
+        Returns:
+            SliderSprite: That channel's slider.
+
+        """
+        return {
+            ColorChannel.RED: self.editor.red_slider,
+            ColorChannel.GREEN: self.editor.green_slider,
+            ColorChannel.BLUE: self.editor.blue_slider,
+            ColorChannel.ALPHA: self.editor.alpha_slider,
+        }[channel]
 
     # ──────────────────────────────────────────────────────────────────────
     # Hover effects
     # ──────────────────────────────────────────────────────────────────────
 
-    def _is_slider_hovered(self, slider_name: str, mouse_pos: tuple[int, int]) -> bool:
+    @staticmethod
+    def _is_slider_hovered(slider: SliderSprite, mouse_pos: tuple[int, int]) -> bool:
         """Check if the mouse is hovering over a slider.
 
         Args:
-            slider_name: The slider attribute name (e.g., "alpha_slider")
+            slider: The slider.
             mouse_pos: The current mouse position (x, y)
 
         Returns:
             True if the mouse is hovering over the slider.
 
         """
-        return hasattr(self.editor, slider_name) and getattr(
-            self.editor,
-            slider_name,
-        ).rect.collidepoint(mouse_pos)
+        return bool(slider.rect.collidepoint(mouse_pos))
 
-    def _is_slider_text_hovered(self, slider_name: str, mouse_pos: tuple[int, int]) -> bool:
+    @staticmethod
+    def _is_slider_text_hovered(slider: SliderSprite, mouse_pos: tuple[int, int]) -> bool:
         """Check if the mouse is hovering over a slider's text sprite.
 
         Uses absolute coordinates for text sprites.
 
         Args:
-            slider_name: The slider attribute name (e.g., "alpha_slider")
+            slider: The slider, whose text sprite SliderSprite always makes.
             mouse_pos: The current mouse position (x, y)
 
         Returns:
             True if the mouse is hovering over the slider's text sprite.
 
         """
-        if not hasattr(self.editor, slider_name):
-            return False
-        slider = getattr(self.editor, slider_name)
-        return hasattr(slider, 'text_sprite') and slider.text_sprite.rect.collidepoint(mouse_pos)
+        return bool(slider.text_sprite.rect.collidepoint(mouse_pos))
 
     def _draw_alpha_slider_gradient_border(self, bbox: BitmappySprite) -> None:
         """Draw a gradient border on the alpha slider bounding box.
@@ -517,9 +533,9 @@ class SliderManager:
         bbox.visible = True
         bbox.dirty = 1
 
+    @staticmethod
     def _update_slider_bbox_hover(
-        self,
-        bbox_attr: str,
+        bbox: BitmappySprite | None,
         *,
         is_hovered: bool,
         border_color: tuple[int, int, int],
@@ -527,14 +543,13 @@ class SliderManager:
         """Update a slider bounding box border based on hover state.
 
         Args:
-            bbox_attr: The bounding box attribute name (e.g., "red_slider_bbox")
+            bbox: The bounding box (e.g. self.red_slider_bbox), None before setup.
             is_hovered: Whether the mouse is currently hovering over the slider
             border_color: The RGB color for the border
 
         """
         # __init__ sets every bounding box to None until setup_sliders_and_color_well runs, so
         # check for None, as the alpha path does (BUGS.md #100)
-        bbox = getattr(self, bbox_attr, None)
         if bbox is None:
             return
 
@@ -553,24 +568,20 @@ class SliderManager:
             bbox.visible = False
             bbox.dirty = 1
 
-    def _update_slider_text_hover_border(self, slider_name: str, *, is_text_hovered: bool) -> None:
+    def _update_slider_text_hover_border(
+        self, slider: SliderSprite, *, is_text_hovered: bool
+    ) -> None:
         """Update a slider text sprite's white hover border.
 
         Args:
-            slider_name: The slider attribute name (e.g., "red_slider")
+            slider: The slider whose text sprite is hovered or left.
             is_text_hovered: Whether the mouse is hovering over the text sprite
 
         """
-        if not (
-            hasattr(self.editor, slider_name)
-            and hasattr(getattr(self.editor, slider_name), 'text_sprite')
-        ):
-            return
-
-        text_sprite = getattr(self.editor, slider_name).text_sprite
+        text_sprite = slider.text_sprite
         if is_text_hovered:
             # Add white border to text sprite
-            if not hasattr(text_sprite, 'hover_border_added'):
+            if text_sprite not in self.text_boxes_with_hover_border:
                 # Create a white border by drawing on the text sprite's image
                 pygame.draw.rect(
                     text_sprite.image,
@@ -578,13 +589,13 @@ class SliderManager:
                     (0, 0, text_sprite.rect.width, text_sprite.rect.height),
                     2,
                 )
-                text_sprite.hover_border_added = True
+                self.text_boxes_with_hover_border.add(text_sprite)
                 text_sprite.dirty = 1
         # Remove white border
-        elif hasattr(text_sprite, 'hover_border_added') and text_sprite.hover_border_added:
+        elif text_sprite in self.text_boxes_with_hover_border:
             # Force text sprite to redraw without border
             text_sprite.update_text(text_sprite.text)
-            text_sprite.hover_border_added = False
+            self.text_boxes_with_hover_border.discard(text_sprite)
             text_sprite.dirty = 1
 
     def update_slider_hover_effects(self, mouse_pos: tuple[int, int]) -> None:
@@ -595,10 +606,10 @@ class SliderManager:
 
         """
         # Check if mouse is hovering over any slider
-        alpha_hover = self._is_slider_hovered('alpha_slider', mouse_pos)
-        red_hover = self._is_slider_hovered('red_slider', mouse_pos)
-        green_hover = self._is_slider_hovered('green_slider', mouse_pos)
-        blue_hover = self._is_slider_hovered('blue_slider', mouse_pos)
+        alpha_hover = self._is_slider_hovered(self.editor.alpha_slider, mouse_pos)
+        red_hover = self._is_slider_hovered(self.editor.red_slider, mouse_pos)
+        green_hover = self._is_slider_hovered(self.editor.green_slider, mouse_pos)
+        blue_hover = self._is_slider_hovered(self.editor.blue_slider, mouse_pos)
 
         # Update alpha slider border (uses gradient, not solid border); the boxes exist from setup
         alpha_bbox = required(self.alpha_slider_bbox, what="the alpha slider's box")
@@ -612,26 +623,26 @@ class SliderManager:
 
         # Update colored slider borders
         self._update_slider_bbox_hover(
-            'red_slider_bbox',
+            self.red_slider_bbox,
             is_hovered=red_hover,
             border_color=(255, 0, 0),
         )
         self._update_slider_bbox_hover(
-            'green_slider_bbox',
+            self.green_slider_bbox,
             is_hovered=green_hover,
             border_color=(0, 255, 0),
         )
         self._update_slider_bbox_hover(
-            'blue_slider_bbox',
+            self.blue_slider_bbox,
             is_hovered=blue_hover,
             border_color=(0, 0, 255),
         )
 
         # Update text box hover effects (white borders)
         # Check if mouse is hovering over any slider text boxes (use absolute coordinates)
-        for slider_name in CHANNEL_SLIDER_ATTRIBUTES:
-            text_hovered = self._is_slider_text_hovered(slider_name, mouse_pos)
-            self._update_slider_text_hover_border(slider_name, is_text_hovered=text_hovered)
+        for slider in self.channel_sliders():
+            text_hovered = self._is_slider_text_hovered(slider, mouse_pos)
+            self._update_slider_text_hover_border(slider, is_text_hovered=text_hovered)
 
     # ──────────────────────────────────────────────────────────────────────
     # Events
@@ -761,33 +772,18 @@ class SliderManager:
             tuple: The current (red, green, blue, alpha) color.
 
         """
-        # Get color from sliders if available
-        if (
-            hasattr(self.editor, 'red_slider')
-            and hasattr(self.editor, 'green_slider')
-            and hasattr(self.editor, 'blue_slider')
-            and hasattr(self.editor, 'alpha_slider')
-        ):
-            try:
-                red = int(self.editor.red_slider.value)
-                green = int(self.editor.green_slider.value)
-                blue = int(self.editor.blue_slider.value)
-                alpha = int(self.editor.alpha_slider.value)
-                self.log.debug(
-                    'get_current_color() returning color from sliders: (%s, %s, %s, %s)',
-                    red,
-                    green,
-                    blue,
-                    alpha,
-                )
-            except (ValueError, AttributeError) as e:
-                self.log.debug('get_current_color() could not read a slider value: %s', e)
-            else:
-                return (red, green, blue, alpha)
-
-        # Default to opaque white if sliders not available
-        self.log.debug('get_current_color() has no sliders yet, returning white')
-        return (255, 255, 255, 255)
+        red = int(self.editor.red_slider.value)
+        green = int(self.editor.green_slider.value)
+        blue = int(self.editor.blue_slider.value)
+        alpha = int(self.editor.alpha_slider.value)
+        self.log.debug(
+            'get_current_color() returning color from sliders: (%s, %s, %s, %s)',
+            red,
+            green,
+            blue,
+            alpha,
+        )
+        return (red, green, blue, alpha)
 
     def apply_color(self, *, red: int, green: int, blue: int, alpha: int) -> None:
         """Set the editor's color: the one way to change it.
@@ -816,12 +812,10 @@ class SliderManager:
         self.log.debug('Color set to R:%s, G:%s, B:%s, A:%s', *color)
 
         self.editor.color_well.active_color = color
-        # The canvas exists before the sliders in the editor; editors without one (tests)
-        # have only the color well
-        if getattr(self.editor, 'canvas', None) is not None:
-            self.editor.canvas.active_color = color
-            # Picking a color means painting with it
-            self.editor.canvas.erasing = False
+        # The canvas exists before the sliders (editor __init__ runs setup_canvas first)
+        self.editor.canvas.active_color = color
+        # Picking a color means painting with it
+        self.editor.canvas.erasing = False
 
     def set_erasing(self, *, erasing: bool) -> None:
         """Turn the canvas's eraser on or off, and show it in the color well.
@@ -892,9 +886,6 @@ class SliderManager:
             True if at least one controller is in a slider mode.
 
         """
-        if not hasattr(self.editor, 'mode_switcher'):
-            return False
-
         for controller_id in self.editor.mode_switcher.controller_modes:
             controller_mode = self.editor.mode_switcher.get_controller_mode(controller_id)
             if controller_mode and controller_mode.value in SLIDER_MODE_VALUES:

@@ -60,6 +60,7 @@ from glitchygames.checks import required
 from glitchygames.engine import GameEngine, RunningGame
 from glitchygames.engine_context import current_context
 from glitchygames.events import AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
+from glitchygames.input.input_devices import InputMode
 from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_registry
 from glitchygames.logical_names import logical_name
 from glitchygames.recording import discard_events_left_at_the_runs_end
@@ -598,6 +599,8 @@ def _start_game(
     scene_class: type[Scene],
     random_seed: int | None,
     extra_arguments: list[str] | None = None,
+    input_mode: InputMode = InputMode.JOYSTICK,
+    stand_in_devices: Sequence[DeviceDescriptor] | None = None,
 ) -> GoldenTraceSceneManager:
     """Construct the game engine and install the game's scene.
 
@@ -605,6 +608,8 @@ def _start_game(
         scene_class: The game's scene class.
         random_seed: The run's master seed (``--random-seed``), or None (``seed_arguments``).
         extra_arguments: More command-line arguments (``--replay-trace PATH``).
+        input_mode: The run's ``--input-mode`` (``golden_game``).
+        stand_in_devices: The run's stand-in devices, or None for none (``golden_game``).
 
     Returns:
         The scene manager with the game scene active.
@@ -621,11 +626,11 @@ def _start_game(
         '--log-level',
         'warning',
         '--input-mode',
-        'joystick',
+        input_mode.value,
         *seed_arguments(random_seed=random_seed),
         *(extra_arguments or []),
     ]):
-        engine = GoldenTraceEngine(game=scene_class)
+        engine = GoldenTraceEngine(game=scene_class, stand_in_devices=stand_in_devices)
     if engine.scene_manager is not manager:
         message = "The golden game's engine did not install the harness's scene manager"
         raise GoldenTraceSceneManagerError(message)
@@ -639,8 +644,15 @@ def golden_game(
     scene_class: type[Scene],
     random_seed: int | None,
     extra_arguments: list[str] | None = None,
+    input_mode: InputMode = InputMode.JOYSTICK,
+    stand_in_devices: Sequence[DeviceDescriptor] | None = None,
 ) -> Generator[GoldenTraceSceneManager]:
     """Start a game in the harness with temporary saves; tear it all down afterwards.
+
+    By default the game runs in ``--input-mode joystick`` with no devices, as every golden was
+    recorded (their recorded options say so; changing the default would change what a golden's
+    run is). A game's own tests that drive pads through the engine pass ``input_mode`` (auto,
+    so a mapped pad dispatches on the controller layer) and ``stand_in_devices``.
 
     The teardown ends the game's audio (``GoldenTraceSceneManager.end_game_audio``), so a test
     that runs two games in one process never has the first game's audio play on into the
@@ -650,6 +662,9 @@ def golden_game(
         scene_class: The game's scene class.
         random_seed: The run's master seed (``--random-seed``), or None (``seed_arguments``).
         extra_arguments: More command-line arguments (``--replay-trace PATH``).
+        input_mode: The run's ``--input-mode`` (default joystick, as the goldens were recorded).
+        stand_in_devices: Devices that exist only in this run, plugged in from its start
+            (``GoldenTraceEngine``), or None for none.
 
     Yields:
         The scene manager with the game scene active.
@@ -660,7 +675,11 @@ def golden_game(
         deterministic_environment(save_root=Path(save_directory)),
     ):
         manager = _start_game(
-            scene_class=scene_class, random_seed=random_seed, extra_arguments=extra_arguments
+            scene_class=scene_class,
+            random_seed=random_seed,
+            extra_arguments=extra_arguments,
+            input_mode=input_mode,
+            stand_in_devices=stand_in_devices,
         )
         try:
             yield manager

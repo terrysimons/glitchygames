@@ -38,13 +38,38 @@ if TYPE_CHECKING:
     from bitmappy.history.undo_redo import UndoRedoManager
     from bitmappy.indicators.collision import VisualCollisionManager
     from bitmappy.scroll_arrow import ScrollArrowSprite
+    from bitmappy.slider_manager import SliderManager
     from glitchygames.events import DropFileEvent, HashableEvent
+    from glitchygames.input.input_devices import InputDevices
     from glitchygames.sprites import AnimatedSprite
     from glitchygames.sprites.frame import SpriteFrame
     from glitchygames.ui import ColorWellSprite, SliderSprite, TabControlSprite
 
 
-class EditorContext(Protocol):
+class CanvasEditorServices(Protocol):
+    """What the canvas asks of its editor when it loads a sprite or records a stroke.
+
+    Part of EditorContext (which the canvas holds its editor as), kept apart by subject.
+    """
+
+    def start_new_undo_history(self) -> None:
+        """Forget the undo/redo history (the canvas got another sprite)."""
+        ...
+
+    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
+        """Convert a PNG to our sprite format; the converted file's path, or None."""
+        ...
+
+    def submit_pixel_changes_if_ready(self) -> None:
+        """Submit the pending pixel changes as one undo step, if any are pending."""
+        ...
+
+    def update_ai_sprite_position(self) -> None:
+        """Place the AI panel again after the canvas changed size."""
+        ...
+
+
+class EditorContext(CanvasEditorServices, Protocol):
     """Protocol defining what extracted subsystem managers need from the editor.
 
     This protocol captures the public API surface that ControllerEventHandler,
@@ -67,12 +92,21 @@ class EditorContext(Protocol):
     controller_handler: Any  # ControllerEventHandler (avoids circular import)
     film_strip_coordinator: FilmStripCoordinator
 
+    @property
+    def slider_manager(self) -> SliderManager:
+        """The color sliders' manager (the film strip sprite samples a color through it)."""
+        ...
+
+    @property
+    def input_devices(self) -> InputDevices:
+        """The devices the game sees (``Scene.input_devices``): the controllers come from these."""
+        ...
+
     # ── State collections ────────────────────────────────────────────────
 
     controller_selections: dict[int, ControllerSelection]
     film_strips: dict[str, FilmStripWidget]
     film_strip_sprites: dict[str, FilmStripSprite]
-    current_pixel_changes: list[Any]
     current_pixel_changes_dict: dict[Any, Any]
 
     # ── Canvas & sprites ─────────────────────────────────────────────────
@@ -198,6 +232,10 @@ class EditorContext(Protocol):
         """Handle a frame selection event from a film strip widget."""
         ...
 
+    def on_animation_rename(self, old_name: str, new_name: str) -> None:
+        """Rename an animation, as a film strip's rename editing asks."""
+        ...
+
     def update_film_strip_selection_state(self) -> None:
         """Synchronize film strip selection highlights with current state."""
         ...
@@ -252,6 +290,11 @@ class AICanvas(Protocol):
         """The canvas's height in pixels."""
         ...
 
+    @property
+    def current_animation(self) -> str:
+        """The animation the canvas shows ('' when none)."""
+        ...
+
     def on_load_file_event(self, event: HashableEvent | str) -> None:
         """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
         ...
@@ -278,8 +321,8 @@ class AIEditorContext(Protocol):
         ...
 
     @property
-    def all_sprites(self) -> Iterable[Any]:
-        """The scene's sprites (marked to redraw after a sprite loads)."""
+    def all_sprites(self) -> Iterable[pygame.sprite.DirtySprite]:
+        """The scene's sprites, all dirty sprites (marked to redraw after a sprite loads)."""
         ...
 
 
@@ -448,23 +491,22 @@ class LoadingCanvas(Protocol):
         ...
 
 
+class FileIOCanvas(DropCanvas, LoadingCanvas, Protocol):
+    """The editor's canvas as FileIOManager uses it: a drop target and what loads the file."""
+
+
 class FileIOEditorContext(Protocol):
-    """What FileIOManager needs from the editor: its canvas, its film strips and its sprites.
+    """What FileIOManager needs from the editor: its canvas and its film strips.
 
     The canvas may be absent while the editor is being built.
     """
 
     @property
-    def canvas(self) -> DropCanvas | None:
+    def canvas(self) -> FileIOCanvas | None:
         """The canvas, or None before it exists."""
         ...
 
     @property
     def film_strip_sprites(self) -> Mapping[str, DropTarget]:
         """The film strips, by animation name (each may take a dropped file)."""
-        ...
-
-    @property
-    def all_sprites(self) -> Iterable[Any]:
-        """The scene's sprites (the one that loads files is the canvas sprite)."""
         ...

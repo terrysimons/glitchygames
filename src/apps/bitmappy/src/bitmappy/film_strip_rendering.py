@@ -202,9 +202,7 @@ class FilmStripRendering:
         # Get total frames for current animation
         total_frames = 1  # Default fallback
         if (
-            hasattr(self.widget, 'animated_sprite')
-            and self.widget.animated_sprite
-            and hasattr(self.widget, 'current_animation')
+            self.widget.animated_sprite
             and self.widget.current_animation
             and self.widget.current_animation in self.widget.animated_sprite.animations
         ):
@@ -696,8 +694,7 @@ class FilmStripRendering:
         self.render_preview(surface)
 
         # Reset the force redraw flag after all frames have been rendered
-        if hasattr(self.widget, 'force_redraw') and self.widget.force_redraw:
-            self.widget.force_redraw = False
+        self.widget.force_redraw = False
 
         # Draw film strip sprockets after everything else
         self.draw_film_sprockets(surface)
@@ -722,12 +719,7 @@ class FilmStripRendering:
         # Get keyboard selection info
         keyboard_animation = ''
         keyboard_frame = -1
-        if (
-            hasattr(self.widget, 'parent_scene')
-            and self.widget.parent_scene
-            and hasattr(self.widget.parent_scene, 'selected_animation')
-            and hasattr(self.widget.parent_scene, 'selected_frame')
-        ):
+        if self.widget.parent_scene is not None:
             keyboard_animation = self.widget.parent_scene.selected_animation
             keyboard_frame = self.widget.parent_scene.selected_frame
 
@@ -735,11 +727,7 @@ class FilmStripRendering:
         # dict keyed by controller id, already filtered to controllers in film strip mode
         # with a real colour (VisualIndicators._update_film_strip_controller_selections)
         controller_selections: list[dict[str, Any]] = []
-        if (
-            hasattr(self.widget, 'parent_scene')
-            and self.widget.parent_scene
-            and hasattr(self.widget.parent_scene, 'controller_handler')
-        ):
+        if self.widget.parent_scene is not None:
             selections_by_animation = (
                 self.widget.parent_scene.controller_handler.film_strip_controller_selections
             )
@@ -931,11 +919,7 @@ class FilmStripRendering:
 
         # Get total frames for this animation
         total_frames = 1  # Default fallback
-        if (
-            hasattr(self.widget, 'animated_sprite')
-            and self.widget.animated_sprite
-            and anim_name in self.widget.animated_sprite.animations
-        ):
+        if self.widget.animated_sprite and anim_name in self.widget.animated_sprite.animations:
             total_frames = len(self.widget.animated_sprite.animations[anim_name])
 
         font = _counter_font(14)  # Slightly larger than frame numbers
@@ -1090,10 +1074,7 @@ class FilmStripRendering:
             frame_idx: Frame index
 
         """
-        if (
-            not hasattr(self.widget, 'removal_button_layouts')
-            or not self.widget.removal_button_layouts
-        ):
+        if not self.widget.removal_button_layouts:
             LOG.debug(
                 'FilmStripWidget: No removal button layouts for %s[%s]',
                 anim_name,

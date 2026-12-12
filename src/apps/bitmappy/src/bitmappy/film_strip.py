@@ -19,6 +19,8 @@ import pygame
 
 if TYPE_CHECKING:
     from bitmappy.editor import AnimatedCanvasSprite
+    from bitmappy.film_strip_sprite import FilmStripSprite
+    from bitmappy.protocols import EditorContext
     from glitchygames.events.base import KeyEvent
     from glitchygames.sprites import AnimatedSprite, SpriteFrame
 
@@ -157,10 +159,11 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         self.preview_frame_durations: dict[str, list[float]] = {}
         self.removal_button_layouts: dict[tuple[str, int], pygame.Rect] = {}
 
-        # External references (initialized by layout delegate)
-        self.parent_canvas: Any = None
-        self.parent_scene: Any = None
-        self.film_strip_sprite: Any = None
+        # External references: None until the film strip coordinator connects the strip
+        # (set_parent_canvas, parent_scene, film_strip_sprite); a standalone strip has none
+        self.parent_canvas: AnimatedCanvasSprite | None = None
+        self.parent_scene: EditorContext | None = None
+        self.film_strip_sprite: FilmStripSprite | None = None
 
         # Create composition delegates
         self.layout = FilmStripLayout(widget=self)
@@ -250,10 +253,7 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         # Mark as dirty since we've set up animations to play
         self.mark_dirty()
         LOG.debug('FilmStripWidget: Marked as dirty after setting up animations')
-        LOG.debug(
-            'FilmStripWidget: _force_redraw after mark_dirty: %s',
-            getattr(self, 'force_redraw', False),
-        )
+        LOG.debug('FilmStripWidget: force_redraw after mark_dirty: %s', self.force_redraw)
 
         self.layout.calculate_layout()
         self.layout.update_height()
@@ -271,7 +271,7 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         """
         self.force_redraw = True
 
-        if hasattr(self, 'film_strip_sprite') and self.film_strip_sprite:
+        if self.film_strip_sprite is not None:
             self.film_strip_sprite.dirty = 1
 
     def refresh(self) -> None:

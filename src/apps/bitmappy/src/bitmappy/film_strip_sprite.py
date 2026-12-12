@@ -16,8 +16,7 @@ from .constants import LOG
 from .history.commands import FramePasteCommand
 
 if TYPE_CHECKING:
-    from bitmappy.editor import BitmapEditorScene
-    from bitmappy.protocols import FrameCanvas
+    from bitmappy.protocols import EditorContext, FrameCanvas
     from glitchygames import events
     from glitchygames.sprites.animated import SpriteFrame
 
@@ -66,7 +65,8 @@ class FilmStripSprite(BitmappySprite):
         """Initialize the film strip sprite."""
         super().__init__(x=x, y=y, width=width, height=height, groups=groups)  # type: ignore[arg-type]
         self.film_strip_widget: FilmStripWidget | None = film_strip_widget
-        self.parent_scene: BitmapEditorScene | None = None
+        # The editor, as every Bitmappy subsystem holds it, once the coordinator connects the strip
+        self.parent_scene: EditorContext | None = None
         # The canvas a frame click shows its frame on, once the editor sets it
         self.parent_canvas: FrameCanvas | None = None
         self.name = 'Film Strip'
@@ -88,9 +88,8 @@ class FilmStripSprite(BitmappySprite):
         sprite surface when the dirty flag has been set.
         """
         # Check if this sprite has been killed - if so, don't update
-        if not hasattr(self, 'groups') or not self.groups() or len(self.groups()) == 0:
-            if hasattr(self, 'film_strip_widget'):
-                self.film_strip_widget = None
+        if not self.groups():
+            self.film_strip_widget = None
             return
 
         if self.dirty and self.film_strip_widget:
@@ -109,8 +108,7 @@ class FilmStripSprite(BitmappySprite):
     def kill(self) -> None:
         """Kill the sprite and clean up the widget reference."""
         # Clear the widget reference to prevent any lingering updates
-        if hasattr(self, 'film_strip_widget'):
-            self.film_strip_widget = None
+        self.film_strip_widget = None
         # Call the parent kill method
         super().kill()
 
@@ -153,7 +151,7 @@ class FilmStripSprite(BitmappySprite):
                     self.parent_canvas.show_frame(animation, frame_idx)
 
                 # Notify the parent scene about the selection change
-                if hasattr(self, 'parent_scene') and self.parent_scene:
+                if self.parent_scene is not None:
                     self.parent_scene.on_film_strip_frame_selected(
                         self.film_strip_widget,
                         animation,
@@ -203,8 +201,8 @@ class FilmStripSprite(BitmappySprite):
                     LOG.info(
                         'FilmStripSprite: Shift-right-click detected - sampling screen directly',
                     )
-                    if hasattr(self, 'parent_scene') and self.parent_scene:
-                        self.parent_scene._slider_manager.sample_color_from_screen(event.pos)  # type: ignore[reportPrivateUsage]
+                    if self.parent_scene is not None:
+                        self.parent_scene.slider_manager.sample_color_from_screen(event.pos)
                 else:
                     # Regular right-click: sample from sprite frame pixel data (RGBA)
                     self._sample_color_from_frame(animation, frame_idx, film_x, film_y)
@@ -252,14 +250,7 @@ class FilmStripSprite(BitmappySprite):
 
         frame = frames[frame_idx]
 
-        if hasattr(frame, 'get_pixel_data'):
-            pixel_data = frame.get_pixel_data()
-        elif hasattr(frame, 'pixels'):
-            pixel_data = frame.pixels
-        else:
-            LOG.debug('FilmStripSprite: Frame has no pixel data available')
-            return None
-
+        pixel_data = frame.get_pixel_data()
         if not pixel_data:
             LOG.debug('FilmStripSprite: Frame pixel data is empty')
             return None
@@ -276,14 +267,7 @@ class FilmStripSprite(BitmappySprite):
             Tuple of (width, height).
 
         """
-        if hasattr(frame, 'image') and frame.image:
-            return frame.image.get_size()
-
-        film_strip_widget = required(self.film_strip_widget, what='the film strip widget')
-        parent_canvas = film_strip_widget.parent_canvas
-        width = parent_canvas.pixels_across if parent_canvas else 32
-        height = parent_canvas.pixels_tall if parent_canvas else 32
-        return width, height
+        return frame.image.get_size()
 
     def _find_frame_layout(self, animation: str, frame_idx: int) -> pygame.Rect | None:
         """Find the screen layout rectangle for a specific animation frame.
@@ -356,7 +340,7 @@ class FilmStripSprite(BitmappySprite):
             alpha: Alpha channel value.
 
         """
-        if not (hasattr(self, 'parent_scene') and self.parent_scene):
+        if self.parent_scene is None:
             return
 
         self.parent_scene.apply_color(red=red, green=green, blue=blue, alpha=alpha)
@@ -629,11 +613,7 @@ class FilmStripSprite(BitmappySprite):
         """
         if self.parent_canvas is not None:
             return self.parent_canvas.pixels_across, self.parent_canvas.pixels_tall
-        if (
-            hasattr(self, 'parent_scene')
-            and self.parent_scene
-            and hasattr(self.parent_scene, 'canvas')
-        ):
+        if self.parent_scene is not None:
             return self.parent_scene.canvas.pixels_across, self.parent_scene.canvas.pixels_tall
         return 32, 32  # Default fallback
 
