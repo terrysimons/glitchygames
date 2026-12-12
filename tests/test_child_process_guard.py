@@ -13,7 +13,6 @@ import re
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - the guard records real children; these start them
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,12 +30,10 @@ from tests.child_process_guard import (
     processes_to_sweep,
     sweep_processes_naming,
 )
+from tests.wait_for_work import wait_until
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
-# How long a test waits for a child to write its line, or for a stopped process to be gone
-WAIT_SECONDS = 10.0
-POLL_SECONDS = 0.05
 OWN_PID = 1000
 OWN_GROUP = 900
 # A child in a session of its own that starts a grandchild (in its group), prints the
@@ -184,18 +181,11 @@ def first_line(*, path: Path) -> str:
     Returns:
         The line, without its newline.
 
-    Raises:
-        AssertionError: If no whole line arrives within WAIT_SECONDS.
-
     """
-    deadline = time.monotonic() + WAIT_SECONDS
-    while time.monotonic() < deadline:
-        text = path.read_text(encoding='utf-8')
-        if '\n' in text:
-            return text.split('\n', 1)[0]
-        time.sleep(POLL_SECONDS)
-    message = f'{path}: no line within {WAIT_SECONDS} s'
-    raise AssertionError(message)
+    wait_until(
+        lambda: '\n' in path.read_text(encoding='utf-8'), what=f'{path} to hold a whole line'
+    )
+    return path.read_text(encoding='utf-8').split('\n', 1)[0]
 
 
 def process_exists(*, pid: int) -> bool:
@@ -283,10 +273,9 @@ class TestChildProcessGuard:
 
         assert sorted(process.pid for process in leftovers) == sorted([child.pid, grandchild_pid])
         assert child.returncode == -signal.SIGKILL
-        deadline = time.monotonic() + WAIT_SECONDS
-        while process_exists(pid=grandchild_pid) and time.monotonic() < deadline:
-            time.sleep(POLL_SECONDS)
-        assert not process_exists(pid=grandchild_pid)
+        wait_until(
+            lambda: not process_exists(pid=grandchild_pid), what='the stopped grandchild to be gone'
+        )
 
     def test_children_that_all_ended_leave_nothing_and_list_no_processes(self, mocker):
         """A test whose children ran in this group and ended pays for no ``ps``."""
@@ -437,7 +426,7 @@ class TestSweepingARunsTemporaryDirectory:
             try:
                 swept = sweep_processes_naming(directory=run_temporary)
 
-                left_behind.wait(timeout=WAIT_SECONDS)
+                wait_until(lambda: left_behind.poll() is not None, what='the swept process to end')
                 assert [process.pid for process in swept] == [left_behind.pid]
                 assert str(run_temporary) in swept[0].command
                 assert left_behind.returncode == -signal.SIGKILL
@@ -481,7 +470,7 @@ class TestTheControllersSweep:
             try:
                 lines = controller_sweep_lines(config=self.run_configuration(basetemp=tmp_path))
 
-                left_behind.wait(timeout=WAIT_SECONDS)
+                wait_until(lambda: left_behind.poll() is not None, what='the swept process to end')
             finally:
                 if left_behind.poll() is None:
                     left_behind.kill()

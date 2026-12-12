@@ -45,7 +45,11 @@ CRASH_DEADLINE_SECONDS = 60.0
 FAULTHANDLER_SEGFAULT_LINE = 'Fatal Python error: Segmentation fault'
 
 # The crash: a thread that has released the GIL (sleeping, as SDL's threads never hold it) is
-# sent SIGSEGV, so the handler runs on it, as on the audio thread that crashed
+# sent SIGSEGV, so the handler runs on it, as on the audio thread that crashed. The sender holds
+# the GIL, so the target cannot be holding it when the signal arrives, whether it is yet in its
+# sleep or not: the signal is sent once the thread has started (its Event), with no sleep to
+# "let it get there". Planting the defect (the engine's handler not installed) still hangs the
+# child, which shows the order holds.
 CRASH_A_THREAD_WITHOUT_THE_GIL = textwrap.dedent(
     """
     import signal
@@ -61,7 +65,6 @@ CRASH_A_THREAD_WITHOUT_THE_GIL = textwrap.dedent(
     crashing = threading.Thread(target=wait_without_the_gil, daemon=True)
     crashing.start()
     started.wait()
-    time.sleep(0.2)
     signal.pthread_kill(crashing.ident, signal.SIGSEGV)
     crashing.join()
     print('the process outlived its crash')

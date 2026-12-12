@@ -33,9 +33,11 @@ from scripts.patch_pre_push_hook import (
     run,
 )
 
+from glitchygames.checks import required
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command, start_command, stop_command
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
+from tests.wait_for_work import WAIT_SECONDS, wait_until
 
 if TYPE_CHECKING:
     from typing import TextIO
@@ -47,7 +49,6 @@ BURST_BYTES = 512 * 1024
 READ_CHUNK_BYTES = 4096
 READ_PAUSE_SECONDS = 0.001
 GIT_TIMEOUT_SECONDS = 60.0
-HOOK_TIMEOUT_SECONDS = 120.0
 
 
 def clean_environment() -> dict[str, str]:
@@ -254,7 +255,9 @@ def run_hook_into_a_slow_nonblocking_pipe(
         with os.fdopen(write_end, 'w') as write_file:
             finished = run_hook_on(hook=hook, environment=environment, output=write_file)
     finally:
-        reader_thread.join(timeout=60)
+        reader_thread.join(timeout=WAIT_SECONDS)
+    # The hook's end closed the pipe, so the reader ends at its end of file
+    assert not reader_thread.is_alive(), 'hung: the slow reader never reached the pipe end'
     recorded = result_file.read_text(encoding='utf-8') if result_file.exists() else ''
     return finished, received, recorded
 
@@ -265,7 +268,8 @@ def run_hook_on(*, hook: Path, environment: dict[str, str], output: TextIO) -> i
         command=['bash', str(hook), 'origin', 'url'], environment=environment, output=output
     )
     try:
-        return process.wait(timeout=HOOK_TIMEOUT_SECONDS)
+        wait_until(lambda: process.poll() is not None, what='the hook to end')
+        return required(process.returncode, what="the hook's exit status")
     finally:
         stop_command(process=process)
 
@@ -432,7 +436,8 @@ class TestTheStepNeverFailsTheHook:
                 environment=clean_environment(),
                 output=target,
             )
-            on_a_file = process.wait(timeout=HOOK_TIMEOUT_SECONDS)
+            wait_until(lambda: process.poll() is not None, what='the hook to end')
+            on_a_file = process.returncode
 
         assert on_a_pipe.returncode == 0
         assert not on_a_pipe.stdout

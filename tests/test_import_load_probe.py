@@ -49,6 +49,7 @@ from tests.import_load_probe import (
     load_probe_report,
     verdict_of,
 )
+from tests.wait_for_work import WAIT_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -212,8 +213,8 @@ def paused_import(probe: LoadProbe, module, *, while_paused) -> KeyError:
         'import sys\n'
         f"meeting = sys.modules['{PACKAGE}_meeting']\n"
         'meeting.ENTERED.set()\n'
-        'if not meeting.GO_ON.wait(timeout=30):\n'
-        "    raise RuntimeError('never told to go on')\n"
+        f'if not meeting.GO_ON.wait(timeout={WAIT_SECONDS}):\n'
+        "    raise RuntimeError('hung: never told to go on')\n"
     )
     meeting = types.ModuleType(f'{PACKAGE}_meeting')
     entered, go_on = threading.Event(), threading.Event()
@@ -230,7 +231,7 @@ def paused_import(probe: LoadProbe, module, *, while_paused) -> KeyError:
     thread = threading.Thread(target=import_it, name='importer')
     thread.start()
     try:
-        assert entered.wait(timeout=30)
+        assert entered.wait(timeout=WAIT_SECONDS), 'hung: the import never began'
         while_paused(name)
     finally:
         go_on.set()
@@ -279,12 +280,12 @@ def test_a_thread_threading_does_not_know_is_named_by_ident(probe, module):
         ended.set()
 
     ident = _thread.start_new_thread(wait, ())
-    assert started.wait(timeout=30)
+    assert started.wait(timeout=WAIT_SECONDS), 'hung: the thread never started'
     try:
         report = report_of(probe, failed_import(module(DELETE_ITSELF)))
     finally:
         release.release()
-        assert ended.wait(timeout=30)
+        assert ended.wait(timeout=WAIT_SECONDS), 'hung: the thread never ended'
 
     here = import_load_probe.without_home(__file__)
     assert f'alive as the pop raised: ident {ident} in {here}:' in report

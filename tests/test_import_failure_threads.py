@@ -24,6 +24,7 @@ from tests.import_failure_threads import (
     unknown_thread_report,
 )
 from tests.module_removals import NOT_RECORDED
+from tests.wait_for_work import WAIT_SECONDS
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -191,8 +192,8 @@ def test_an_ordinary_failure_and_a_pass_report_no_threads(pytester, monkeypatch)
 # A module that stops while it executes until told to go on
 PAUSING_MODULE = (
     'import test_probe\ntest_probe.ENTERED.set()\n'
-    'if not test_probe.GO_ON.wait(timeout=30):\n'
-    "    raise RuntimeError('never told to go on')\n"
+    f'if not test_probe.GO_ON.wait(timeout={WAIT_SECONDS}):\n'
+    "    raise RuntimeError('hung: never told to go on')\n"
 )
 
 # A child test: a thread is executing the pausing module while the main thread runs REMOVE; the
@@ -219,8 +220,8 @@ def test_import_meets_a_removal(tmp_path, monkeypatch, mocker):
     thread = threading.Thread(target=import_it, name='importer')
     {prepare}
     thread.start()
-    if not ENTERED.wait(timeout=30):
-        pytest.fail('the import never began')
+    if not ENTERED.wait(timeout={wait_seconds}):
+        pytest.fail('hung: the import never began')
     try:
         {remove}
     finally:
@@ -272,7 +273,9 @@ def test_a_removal_during_another_threads_import_is_named_and_marked(
     result = run_child_pytest(
         pytester,
         monkeypatch,
-        PAUSED_IMPORT_TEST.format(source=PAUSING_MODULE, prepare=prepare, remove=remove),
+        PAUSED_IMPORT_TEST.format(
+            source=PAUSING_MODULE, prepare=prepare, remove=remove, wait_seconds=WAIT_SECONDS
+        ),
     )
 
     result.assert_outcomes(failed=1)
@@ -300,7 +303,10 @@ def test_a_direct_delete_during_an_import_is_said_not_to_be_recorded(pytester, m
         pytester,
         monkeypatch,
         PAUSED_IMPORT_TEST.format(
-            source=PAUSING_MODULE, prepare='pass', remove="del sys.modules['pauses_mid_import']"
+            source=PAUSING_MODULE,
+            prepare='pass',
+            remove="del sys.modules['pauses_mid_import']",
+            wait_seconds=WAIT_SECONDS,
         ),
     )
 
@@ -347,6 +353,7 @@ def test_a_recorded_removal_falls_between_the_points_of_the_import(pytester, mon
             source=PAUSING_MODULE,
             prepare='mocker.patch.dict(sys.modules)',
             remove='mocker.stopall()',
+            wait_seconds=WAIT_SECONDS,
         ),
     )
 

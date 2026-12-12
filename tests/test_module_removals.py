@@ -25,6 +25,7 @@ from tests.module_removals import (
     STACK_LINES_KEPT,
     LoadInProgress,
 )
+from tests.wait_for_work import WAIT_SECONDS
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -299,7 +300,7 @@ def test_removals_on_several_threads_are_all_recorded(recorder):
     before = newest_order(recorder)
 
     def record() -> None:
-        barrier.wait(timeout=30)
+        barrier.wait(timeout=WAIT_SECONDS)
         for _ in range(each):
             recorder.complete(recorder.begin(made_by='t', whole_dictionary=False, caller=None))
 
