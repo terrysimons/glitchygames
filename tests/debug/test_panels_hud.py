@@ -1,6 +1,8 @@
 """Tests for the debug overlay camera, performance, mode line, hooks and drawing."""
 
+import dataclasses
 import types
+from typing import override
 
 import pygame
 import pytest
@@ -117,15 +119,16 @@ def build_frame_info(**overrides):
         A DebugFrameInfo.
 
     """
-    arguments = {
-        'target_fps': 60.0,
-        'audio': None,
-        'rumble_levels': (0.0, 0.0),
-        'screen_shake_offset': (0.0, 0.0),
-        'mouse_position': None,
-    }
-    arguments.update(overrides)
-    return DebugFrameInfo(**arguments)
+    return dataclasses.replace(
+        DebugFrameInfo(
+            target_fps=60.0,
+            audio=None,
+            rumble_levels=(0.0, 0.0),
+            screen_shake_offset=(0.0, 0.0),
+            mouse_position=None,
+        ),
+        **overrides,
+    )
 
 
 def audio_snapshot(*, live):
@@ -535,6 +538,22 @@ class HookScene:
         self.debug_calls.append((surface, camera))
 
 
+class RaisingHookScene(HookScene):
+    """A scene whose debug hook records the call and fails."""
+
+    @override
+    def debug_draw(self, surface, camera):
+        """Record the call and fail.
+
+        Raises:
+            RuntimeError: Always.
+
+        """
+        self.debug_calls.append((surface, camera))
+        message = 'scene hook failure'
+        raise RuntimeError(message)
+
+
 class HookSprite:
     """A sprite with a debug hook."""
 
@@ -554,6 +573,18 @@ class PlainSprite:
     def __init__(self):
         """Initialize the test double."""
         self.rect = pygame.Rect(30, 30, 10, 10)
+
+
+class PhysicsPlainSprite(PlainSprite):
+    """A plain sprite in the world with a physics body, drawn or not (``dirty``)."""
+
+    def __init__(self, *, world_x: float, world_y: float, physics: object, dirty: int) -> None:
+        """Place it with its body."""
+        super().__init__()
+        self.world_x = world_x
+        self.world_y = world_y
+        self.physics = physics
+        self.dirty = dirty
 
 
 class RaisingSprite(HookSprite):
@@ -633,14 +664,7 @@ class TestOverlayDraw:
     def test_raising_scene_hook_is_disabled_too(self, surface, camera, mocker):
         """A scene whose own hook raises is logged once and not called again."""
         mock_log = mocker.patch.object(overlay_module, 'log')
-        scene = HookScene(camera=camera)
-
-        def raising_hook(hook_surface, hook_camera):
-            scene.debug_calls.append((hook_surface, hook_camera))
-            message = 'scene hook failure'
-            raise RuntimeError(message)
-
-        scene.debug_draw = raising_hook
+        scene = RaisingHookScene(camera=camera)
         overlay = DebugOverlay(visible=True)
         draw_overlay(overlay=overlay, surface=surface, scene=scene)
         draw_overlay(overlay=overlay, surface=surface, scene=scene)
@@ -669,11 +693,7 @@ class TestOverlayDraw:
         body = types.SimpleNamespace(
             velocity_x=50.0, velocity_y=-10.0, world_x=5.0, world_y=6.0, on_ground=True
         )
-        sprite = PlainSprite()
-        sprite.world_x = 5.0
-        sprite.world_y = 6.0
-        sprite.physics = body
-        sprite.dirty = 0
+        sprite = PhysicsPlainSprite(world_x=5.0, world_y=6.0, physics=body, dirty=0)
         camera.world_x = 12.0
         scene = HookScene(camera=camera, sprites=[sprite])
         before = (

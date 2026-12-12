@@ -24,6 +24,8 @@ from tests.workspace_goldens import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # A recording that is read, never replayed
 STAND_IN_RECORDING_FRAMES = 3
 

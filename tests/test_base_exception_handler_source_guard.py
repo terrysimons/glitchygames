@@ -21,11 +21,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests.ast_scanning import PROJECT_ROOT, swallowing_handlers
 from tests.workspace_sources import scanned_source_files
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 
 def swallowing_handlers_in(*, project_root: Path) -> list[str]:

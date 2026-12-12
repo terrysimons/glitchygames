@@ -33,6 +33,8 @@ from glitchygames.exit_codes import ExitCode
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 COREAUDIO_FAILURE = 'pygame.error: CoreAudio error (AudioQueueStart): -66681'
 
 

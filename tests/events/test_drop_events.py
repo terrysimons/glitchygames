@@ -9,8 +9,11 @@ import pygame
 import pytest
 
 from glitchygames.events import (
+    DropEvent,
     DropEvents,
     DropEventStubs,
+    DropFileEvent,
+    DropTextEvent,
     HashableEvent,
     UnhandledEventError,
 )
@@ -83,7 +86,7 @@ class TestDropEvents:
         self._give_stub_strict_options(stub)
 
         # Test method calls
-        event = HashableEvent(pygame.DROPBEGIN)
+        event = DropEvent(pygame.DROPBEGIN)
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -96,7 +99,7 @@ class TestDropEvents:
         scene, manager = drop_scene_and_manager()
 
         # Test drop begin
-        event = HashableEvent(pygame.DROPBEGIN)
+        event = DropEvent(pygame.DROPBEGIN)
         manager.on_drop_begin_event(event)
 
         assert len(scene.drop_events_received) == 1
@@ -107,7 +110,7 @@ class TestDropEvents:
         scene, manager = drop_scene_and_manager()
 
         # Test drop file
-        event = HashableEvent(pygame.DROPFILE, file='/path/to/file.txt')
+        event = DropFileEvent(pygame.DROPFILE, file='/path/to/file.txt')
         manager.on_drop_file_event(event)
 
         assert len(scene.drop_events_received) == 1
@@ -119,7 +122,7 @@ class TestDropEvents:
         scene, manager = drop_scene_and_manager()
 
         # Test drop text
-        event = HashableEvent(pygame.DROPTEXT, text='Hello World')
+        event = DropTextEvent(pygame.DROPTEXT, text='Hello World')
         manager.on_drop_text_event(event)
 
         assert len(scene.drop_events_received) == 1
@@ -131,7 +134,7 @@ class TestDropEvents:
         scene, manager = drop_scene_and_manager()
 
         # Test drop complete
-        event = HashableEvent(pygame.DROPCOMPLETE)
+        event = DropEvent(pygame.DROPCOMPLETE)
         manager.on_drop_complete_event(event)
 
         assert len(scene.drop_events_received) == 1
@@ -151,7 +154,7 @@ class TestDropEvents:
         ]
 
         for file_path in file_paths:
-            event = HashableEvent(pygame.DROPFILE, file=file_path)
+            event = DropFileEvent(pygame.DROPFILE, file=file_path)
             manager.on_drop_file_event(event)
 
         # All events should be handled successfully
@@ -174,7 +177,7 @@ class TestDropEvents:
         ]
 
         for text in text_contents:
-            event = HashableEvent(pygame.DROPTEXT, text=text)
+            event = DropTextEvent(pygame.DROPTEXT, text=text)
             manager.on_drop_text_event(event)
 
         # All events should be handled successfully
@@ -188,19 +191,19 @@ class TestDropEvents:
         scene, manager = drop_scene_and_manager()
 
         # Test drop begin with position
-        event = HashableEvent(pygame.DROPBEGIN, x=100, y=100)
+        event = DropEvent(pygame.DROPBEGIN, x=100, y=100)
         manager.on_drop_begin_event(event)
 
         # Test drop file with position
-        event = HashableEvent(pygame.DROPFILE, file='/path/to/file.txt', x=150, y=150)
+        event = DropFileEvent(pygame.DROPFILE, file='/path/to/file.txt', x=150, y=150)
         manager.on_drop_file_event(event)
 
         # Test drop text with position
-        event = HashableEvent(pygame.DROPTEXT, text='Hello', x=200, y=200)
+        event = DropTextEvent(pygame.DROPTEXT, text='Hello', x=200, y=200)
         manager.on_drop_text_event(event)
 
         # Test drop complete with position
-        event = HashableEvent(pygame.DROPCOMPLETE, x=250, y=250)
+        event = DropEvent(pygame.DROPCOMPLETE, x=250, y=250)
         manager.on_drop_complete_event(event)
 
         # All events should be handled successfully
@@ -226,7 +229,7 @@ class TestDropEvents:
         ]
 
         for file_path in file_types:
-            event = HashableEvent(pygame.DROPFILE, file=file_path)
+            event = DropFileEvent(pygame.DROPFILE, file=file_path)
             manager.on_drop_file_event(event)
 
         # All events should be handled successfully
@@ -251,7 +254,7 @@ class TestDropEvents:
         ]
 
         for file_path in special_file_paths:
-            event = HashableEvent(pygame.DROPFILE, file=file_path)
+            event = DropFileEvent(pygame.DROPFILE, file=file_path)
             manager.on_drop_file_event(event)
 
         # Test text with special characters
@@ -269,7 +272,7 @@ class TestDropEvents:
         ]
 
         for text in special_texts:
-            event = HashableEvent(pygame.DROPTEXT, text=text)
+            event = DropTextEvent(pygame.DROPTEXT, text=text)
             manager.on_drop_text_event(event)
 
         # All events should be handled successfully
@@ -328,7 +331,7 @@ class TestDropEventManagerCoverage:
         scene, manager = drop_scene_and_manager()
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.DROPBEGIN)
+        event = DropEvent(pygame.DROPBEGIN)
         proxy.on_drop_begin_event(event)
         assert scene.drop_events_received == [event]
 
@@ -337,7 +340,7 @@ class TestDropEventManagerCoverage:
         scene, manager = drop_scene_and_manager()
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.DROPCOMPLETE)
+        event = DropEvent(pygame.DROPCOMPLETE)
         proxy.on_drop_complete_event(event)
         assert scene.drop_events_received == [event]
 
@@ -346,7 +349,7 @@ class TestDropEventManagerCoverage:
         scene, manager = drop_scene_and_manager()
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.DROPFILE, file='/path/to/file.txt')
+        event = DropFileEvent(pygame.DROPFILE, file='/path/to/file.txt')
         proxy.on_drop_file_event(event)
         assert scene.drop_events_received == [event]
 
@@ -355,7 +358,7 @@ class TestDropEventManagerCoverage:
         scene, manager = drop_scene_and_manager()
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.DROPTEXT, text='dropped text')
+        event = DropTextEvent(pygame.DROPTEXT, text='dropped text')
         proxy.on_drop_text_event(event)
         assert scene.drop_events_received == [event]
 

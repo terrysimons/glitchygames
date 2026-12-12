@@ -111,17 +111,9 @@ class TestFrameCopyPaste:
         assert scene._frame_operations._frame_clipboard['animation'] == 'test_anim'
         assert scene._frame_operations._frame_clipboard['frame'] == 0
 
-    def test_copy_frame_no_canvas(self):
-        """Test copy frame when no canvas is available."""
-        scene = self.create_mock_scene()
-        scene.canvas = None
-
-        # Should not raise exception, just log warning
-        scene._frame_operations.handle_copy_frame()
-
-        # Clipboard should remain None
-        assert scene._frame_operations._frame_clipboard is None
-
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.frame_operations', 'not found for copying'
+    )
     def test_copy_frame_no_selection(self):
         """Test copy frame when no frame is selected."""
         scene = self.create_mock_scene()
@@ -178,6 +170,11 @@ class TestFrameCopyPaste:
         # Verify undo/redo command was pushed
         scene.undo_redo_manager.push_frame_command.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        'Cannot paste frame: dimension mismatch (clipboard: 8x8, target: 16x16)',
+    )
     def test_paste_frame_dimension_mismatch(self):
         """Test paste frame with dimension mismatch."""
         scene = self.create_mock_scene()
@@ -409,8 +406,11 @@ class TestFrameCopyPaste:
         assert tuple(target_frame.image.get_at((3, 3)))[:3] == (255, 0, 0)
         assert math.isclose(target_frame.duration, 1.0)
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'The pasted-into frame is no longer in the sprite'
+    )
     def test_frame_paste_command_invalid_animation(self):
-        """Test FramePasteCommand with invalid animation."""
+        """A paste into a frame whose animation was deleted since fails."""
         from bitmappy.history.commands import FramePasteCommand
 
         scene = self.create_mock_scene()
@@ -418,9 +418,9 @@ class TestFrameCopyPaste:
         # Set up scene state
         scene.canvas = self._mocker.Mock()
         scene.canvas.animated_sprite = AnimatedSprite()
-        scene.canvas.animated_sprite.animation_data = {}
+        scene.canvas.animated_sprite.animation_data = {'nonexistent_anim': [self._mocker.Mock()]}
 
-        # Test executing a paste command to non-existent animation
+        # A paste made into the animation's frame, which is then deleted with its animation
         command = FramePasteCommand(
             editor=scene,
             animation='nonexistent_anim',
@@ -430,13 +430,17 @@ class TestFrameCopyPaste:
             new_pixels=[(255, 0, 0)] * 64,
             new_duration=1.0,
         )
+        scene.canvas.animated_sprite.animation_data = {}
         result = command.execute()
 
         # Verify failure
         assert result is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'The pasted-into frame is no longer in the sprite'
+    )
     def test_frame_paste_command_invalid_frame(self):
-        """Test FramePasteCommand with invalid frame index."""
+        """A paste into a frame deleted since fails."""
         from bitmappy.history.commands import FramePasteCommand
 
         scene = self.create_mock_scene()
@@ -444,11 +448,9 @@ class TestFrameCopyPaste:
         # Set up scene state
         scene.canvas = self._mocker.Mock()
         scene.canvas.animated_sprite = AnimatedSprite()
-        scene.canvas.animated_sprite.animation_data = {
-            'test_anim': [],  # Empty frames list
-        }
+        scene.canvas.animated_sprite.animation_data = {'test_anim': [self._mocker.Mock()]}
 
-        # Test executing a paste command to non-existent frame
+        # A paste made into frame 0, which is then deleted
         command = FramePasteCommand(
             editor=scene,
             animation='test_anim',
@@ -458,6 +460,7 @@ class TestFrameCopyPaste:
             new_pixels=[(255, 0, 0)] * 64,
             new_duration=1.0,
         )
+        scene.canvas.animated_sprite.animation_data['test_anim'].pop(0)
         result = command.execute()
 
         # Verify failure

@@ -64,10 +64,6 @@ class FrameOperationManager:
 
         """
         canvas = self.editor.canvas
-        if not canvas:
-            self.log.warning('No canvas available for panning')
-            return
-
         session = canvas.pan_session
         if session is not None and not session.is_for(
             animation=canvas.current_animation,
@@ -84,11 +80,7 @@ class FrameOperationManager:
         only pushes the undo command. A gesture that left the frame as it was records
         nothing.
         """
-        canvas = self.editor.canvas
-        if not canvas:
-            return
-
-        session = canvas.end_panning()
+        session = self.editor.canvas.end_panning()
         if session is None or not session.changed_the_frame:
             return
 
@@ -112,29 +104,8 @@ class FrameOperationManager:
 
     def handle_copy_frame(self) -> None:
         """Handle copying the current frame to clipboard."""
-        if not hasattr(self.editor, 'canvas') or not self.editor.canvas:
-            self.log.warning('No canvas available for frame copying')
-            return
-
-        if not hasattr(self.editor, 'selected_animation') or not hasattr(
-            self.editor, 'selected_frame'
-        ):
-            self.log.warning('No frame selected for copying')
-            return
-
         animation = self.editor.selected_animation
         frame = self.editor.selected_frame
-
-        if animation is None or frame is None:
-            self.log.warning('No animation or frame selected for copying')
-            return
-
-        if (
-            not hasattr(self.editor.canvas, 'animated_sprite')
-            or not self.editor.canvas.animated_sprite
-        ):
-            self.log.warning('No animated sprite available for frame copying')
-            return
 
         # Get the frame data
         if animation not in self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
@@ -171,35 +142,15 @@ class FrameOperationManager:
 
         self.log.debug("Copied frame %s from animation '%s' to clipboard", frame, animation)
 
-    def handle_paste_frame(self) -> None:  # ruff: ignore[too-many-return-statements]
+    def handle_paste_frame(self) -> None:
         """Handle pasting a frame from clipboard to the current frame."""
-        if not hasattr(self.editor, 'canvas') or not self.editor.canvas:
-            self.log.warning('No canvas available for frame pasting')
-            return
-
-        if not hasattr(self.editor, 'selected_animation') or not hasattr(
-            self.editor, 'selected_frame'
-        ):
-            self.log.warning('No frame selected for pasting')
-            return
-
         if not self._frame_clipboard:
-            self.log.warning('No frame data in clipboard to paste')
+            # Ctrl+V with nothing copied is a normal key press, not a problem
+            self.log.debug('No frame data in clipboard to paste')
             return
 
         animation = self.editor.selected_animation
         frame = self.editor.selected_frame
-
-        if animation is None or frame is None:
-            self.log.warning('No animation or frame selected for pasting')
-            return
-
-        if (
-            not hasattr(self.editor.canvas, 'animated_sprite')
-            or not self.editor.canvas.animated_sprite
-        ):
-            self.log.warning('No animated sprite available for frame pasting')
-            return
 
         # Get the target frame
         if animation not in self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
@@ -250,8 +201,7 @@ class FrameOperationManager:
         self.editor.undo_redo_manager.push_frame_command(animation, frame, paste_command)
 
         # Update canvas display
-        if hasattr(self.editor.canvas, 'force_redraw'):
-            self.editor.canvas.force_redraw()
+        self.editor.canvas.request_redraw()
 
         self.log.debug('Pasted frame from clipboard to %s[%s]', animation, frame)
 

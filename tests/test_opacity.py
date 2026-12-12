@@ -7,6 +7,7 @@ so the rules are tested on the dummy video driver too, whose display has no alph
 from __future__ import annotations
 
 import pygame
+import pytest
 
 from glitchygames.opacity import (
     OPAQUE,
@@ -15,6 +16,8 @@ from glitchygames.opacity import (
     make_opaque,
     shown_rgb_bytes,
 )
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 SURFACE_SIZE = (4, 3)
 NO_ALPHA_MASKS = (0xFF0000, 0x00FF00, 0x0000FF, 0)

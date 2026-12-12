@@ -14,6 +14,8 @@ from tests.hidden_test_windows import (
     hides_test_windows,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 @pytest.mark.parametrize(
     ('environment', 'hidden'),

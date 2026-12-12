@@ -84,7 +84,12 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
   - **Vertical fill direction**: Jump (or, with A, paint) 8 pixels down
 
 ### **Fill Direction**
-- Each controller's fill direction is HORIZONTAL by default (`ControllerSelection.set_fill_direction`); no button toggles it yet
+- Each controller's fill direction is HORIZONTAL by default; clicking the **left stick (L3)** switches it between horizontal and vertical (`ControllerSelection.toggle_fill_direction`)
+
+### **Eraser**
+- Clicking the **right stick (R3)** turns the eraser on or off (the same as the **E** key): while it is on, painting leaves transparent pixels, and the color well shows the transparency checkerboard. Picking a color turns it off
+- Transparent pixels show as a gray checkerboard on the canvas, in the film strip and in the color well, and translucent pixels show their color blended over it; opaque magenta is a color like any other
+- The color well is split: its left half shows the brush color opaque, whatever its alpha, and its right half shows it as painting it looks, blended over the checkerboard (over magenta while **M** is held)
 
 ### **Visual Indicators**
 - 50% transparent colored squares show controller positions on canvas
@@ -132,7 +137,20 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **Ctrl+Shift+Z** or **Ctrl+Y**: Redo operation
 - **Ctrl+C / Ctrl+V**: Copy / paste the selected frame
 - **Ctrl+Shift+Arrow Keys**: Pan the canvas
-- **O**: Toggle global onion skinning on/off
+- **O**: Toggle onion skinning on/off. It starts off (at launch and for every opened or new
+  sprite), so the first O always shows it. Turning it on with no frame of the current animation
+  marked by hand marks three frames holding the current one, in place of the marks O made before
+  (the current and next two on the first frame, the one before and after in the middle, the two
+  before on the last); fewer than three frames marks them all. With frames marked by hand, O only
+  shows or hides them. Marked frames show a yellow dot on their thumbnail while onion skinning is
+  on. Marks stay on their frames when frames are added, deleted or moved
+- **Shift+click** a film strip frame: mark or unmark it as an onion layer by hand, which O keeps
+  (Y in Film Strip Mode does the same for the selected frame; opening or dropping a sprite and a
+  new canvas mark none). Right-click picks up the
+  frame's color instead
+- **E**: Toggle the eraser (painting leaves transparent pixels)
+- **M** (hold): Show transparent pixels as magenta instead of the checkerboard while held, on the
+  canvas, the color well and the film strips (display only)
 - **Space**: Toggle animation play/pause
 
 ### **Navigation Controls**
@@ -223,7 +241,7 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 
 ### **System Requirements**
 - **Controllers**: Up to 4 simultaneous controllers
-- **Input Support**: D-pad, analog sticks, triggers, face buttons, shoulder buttons
+- **Input Support**: D-pad, triggers, face buttons, shoulder buttons and the left stick's click (L3); stick motion is ignored
 - **Visual System**: Triangles (film strip), 50% transparent squares (canvas) and circles (sliders), with collision avoidance
 - **Undo/Redo**: Comprehensive operation tracking and history management
 

@@ -14,8 +14,10 @@ import pytest
 from glitchygames.events import (
     HashableEvent,
     UnhandledEventError,
+    WindowEvent,
     WindowEvents,
     WindowEventStubs,
+    WindowGeometryEvent,
 )
 from glitchygames.events.window import WindowEventManager
 from glitchygames.scenes import Scene
@@ -121,112 +123,112 @@ class TestWindowEventProxy:
 
     def test_on_window_close_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWCLOSE)
+        event = WindowEvent(pygame.WINDOWCLOSE)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_close_event(event)
         assert game.window_events_received == [('window_close', event)]
 
     def test_on_window_enter_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWENTER)
+        event = WindowEvent(pygame.WINDOWENTER)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_enter_event(event)
         assert game.window_events_received == [('window_enter', event)]
 
     def test_on_window_exposed_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWEXPOSED)
+        event = WindowEvent(pygame.WINDOWEXPOSED)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_exposed_event(event)
         assert game.window_events_received == [('window_exposed', event)]
 
     def test_on_window_focus_gained_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWFOCUSGAINED)
+        event = WindowEvent(pygame.WINDOWFOCUSGAINED)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_focus_gained_event(event)
         assert game.window_events_received == [('window_focus_gained', event)]
 
     def test_on_window_focus_lost_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWFOCUSLOST)
+        event = WindowEvent(pygame.WINDOWFOCUSLOST)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_focus_lost_event(event)
         assert game.window_events_received == [('window_focus_lost', event)]
 
     def test_on_window_hidden_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWHIDDEN)
+        event = WindowEvent(pygame.WINDOWHIDDEN)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_hidden_event(event)
         assert game.window_events_received == [('window_hidden', event)]
 
     def test_on_window_hit_test_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWHITTEST)
+        event = WindowEvent(pygame.WINDOWHITTEST)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_hit_test_event(event)
         assert game.window_events_received == [('window_hit_test', event)]
 
     def test_on_window_leave_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWLEAVE)
+        event = WindowEvent(pygame.WINDOWLEAVE)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_leave_event(event)
         assert game.window_events_received == [('window_leave', event)]
 
     def test_on_window_maximized_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWMAXIMIZED)
+        event = WindowEvent(pygame.WINDOWMAXIMIZED)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_maximized_event(event)
         assert game.window_events_received == [('window_maximized', event)]
 
     def test_on_window_minimized_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWMINIMIZED)
+        event = WindowEvent(pygame.WINDOWMINIMIZED)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_minimized_event(event)
         assert game.window_events_received == [('window_minimized', event)]
 
     def test_on_window_moved_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWMOVED)
+        event = WindowGeometryEvent(pygame.WINDOWMOVED)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_moved_event(event)
         assert game.window_events_received == [('window_moved', event)]
 
     def test_on_window_resized_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWRESIZED)
+        event = WindowGeometryEvent(pygame.WINDOWRESIZED)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_resized_event(event)
         assert game.window_events_received == [('window_resized', event)]
 
     def test_on_window_restored_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWRESTORED)
+        event = WindowEvent(pygame.WINDOWRESTORED)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_restored_event(event)
         assert game.window_events_received == [('window_restored', event)]
 
     def test_on_window_shown_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWSHOWN)
+        event = WindowEvent(pygame.WINDOWSHOWN)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_shown_event(event)
         assert game.window_events_received == [('window_shown', event)]
 
     def test_on_window_size_changed_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWSIZECHANGED)
+        event = WindowGeometryEvent(pygame.WINDOWSIZECHANGED)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_size_changed_event(event)
         assert game.window_events_received == [('window_size_changed', event)]
 
     def test_on_window_take_focus_event(self):
         game = WindowRecordingScene()
-        event = HashableEvent(pygame.WINDOWTAKEFOCUS)
+        event = WindowEvent(pygame.WINDOWTAKEFOCUS)
         proxy = WindowEventManager.WindowEventProxy(game=game)
         proxy.on_window_take_focus_event(event)
         assert game.window_events_received == [('window_take_focus', event)]
@@ -259,7 +261,7 @@ class TestWindowEventProxyForwarding:
         """Window hidden event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWHIDDEN)
+        event = WindowEvent(pygame.WINDOWHIDDEN)
         manager.on_window_hidden_event(event)
 
         assert scene.window_events_received == [('window_hidden', event)]
@@ -268,7 +270,7 @@ class TestWindowEventProxyForwarding:
         """Window hit test event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWHITTEST)
+        event = WindowEvent(pygame.WINDOWHITTEST)
         manager.on_window_hit_test_event(event)
 
         assert scene.window_events_received == [('window_hit_test', event)]
@@ -277,7 +279,7 @@ class TestWindowEventProxyForwarding:
         """Window maximized event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWMAXIMIZED)
+        event = WindowEvent(pygame.WINDOWMAXIMIZED)
         manager.on_window_maximized_event(event)
 
         assert scene.window_events_received == [('window_maximized', event)]
@@ -286,7 +288,7 @@ class TestWindowEventProxyForwarding:
         """Window minimized event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWMINIMIZED)
+        event = WindowEvent(pygame.WINDOWMINIMIZED)
         manager.on_window_minimized_event(event)
 
         assert scene.window_events_received == [('window_minimized', event)]
@@ -295,7 +297,7 @@ class TestWindowEventProxyForwarding:
         """Window moved event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWMOVED, x=100, y=200)
+        event = WindowGeometryEvent(pygame.WINDOWMOVED, x=100, y=200)
         manager.on_window_moved_event(event)
 
         assert scene.window_events_received == [('window_moved', event)]
@@ -304,7 +306,7 @@ class TestWindowEventProxyForwarding:
         """Window resized event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWRESIZED, x=1024, y=768)
+        event = WindowGeometryEvent(pygame.WINDOWRESIZED, x=1024, y=768)
         manager.on_window_resized_event(event)
 
         assert scene.window_events_received == [('window_resized', event)]
@@ -313,7 +315,7 @@ class TestWindowEventProxyForwarding:
         """Window restored event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWRESTORED)
+        event = WindowEvent(pygame.WINDOWRESTORED)
         manager.on_window_restored_event(event)
 
         assert scene.window_events_received == [('window_restored', event)]
@@ -322,7 +324,7 @@ class TestWindowEventProxyForwarding:
         """Window shown event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWSHOWN)
+        event = WindowEvent(pygame.WINDOWSHOWN)
         manager.on_window_shown_event(event)
 
         assert scene.window_events_received == [('window_shown', event)]
@@ -331,7 +333,7 @@ class TestWindowEventProxyForwarding:
         """Window size changed event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWSIZECHANGED, x=800, y=600)
+        event = WindowGeometryEvent(pygame.WINDOWSIZECHANGED, x=800, y=600)
         manager.on_window_size_changed_event(event)
 
         assert scene.window_events_received == [('window_size_changed', event)]
@@ -340,7 +342,7 @@ class TestWindowEventProxyForwarding:
         """Window take focus event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWTAKEFOCUS)
+        event = WindowEvent(pygame.WINDOWTAKEFOCUS)
         manager.on_window_take_focus_event(event)
 
         assert scene.window_events_received == [('window_take_focus', event)]
@@ -349,7 +351,7 @@ class TestWindowEventProxyForwarding:
         """Window exposed event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWEXPOSED)
+        event = WindowEvent(pygame.WINDOWEXPOSED)
         manager.on_window_exposed_event(event)
 
         assert scene.window_events_received == [('window_exposed', event)]
@@ -358,7 +360,7 @@ class TestWindowEventProxyForwarding:
         """Window leave event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWLEAVE)
+        event = WindowEvent(pygame.WINDOWLEAVE)
         manager.on_window_leave_event(event)
 
         assert scene.window_events_received == [('window_leave', event)]
@@ -367,7 +369,7 @@ class TestWindowEventProxyForwarding:
         """Window focus lost event should forward to game."""
         scene, manager = window_scene_and_manager()
 
-        event = HashableEvent(pygame.WINDOWFOCUSLOST)
+        event = WindowEvent(pygame.WINDOWFOCUSLOST)
         manager.on_window_focus_lost_event(event)
 
         assert scene.window_events_received == [('window_focus_lost', event)]
@@ -422,7 +424,7 @@ class TestWindowEvents:
         self._give_stub_strict_options(stub)
 
         # Test method calls
-        event = HashableEvent(pygame.WINDOWCLOSE)
+        event = WindowEvent(pygame.WINDOWCLOSE)
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -433,7 +435,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window close
-        event = HashableEvent(pygame.WINDOWCLOSE)
+        event = WindowEvent(pygame.WINDOWCLOSE)
         manager.on_window_close_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -445,7 +447,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window enter
-        event = HashableEvent(pygame.WINDOWENTER)
+        event = WindowEvent(pygame.WINDOWENTER)
         manager.on_window_enter_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -457,7 +459,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window leave
-        event = HashableEvent(pygame.WINDOWLEAVE)
+        event = WindowEvent(pygame.WINDOWLEAVE)
         manager.on_window_leave_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -469,7 +471,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window focus gained
-        event = HashableEvent(pygame.WINDOWFOCUSGAINED)
+        event = WindowEvent(pygame.WINDOWFOCUSGAINED)
         manager.on_window_focus_gained_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -481,7 +483,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window focus lost
-        event = HashableEvent(pygame.WINDOWFOCUSLOST)
+        event = WindowEvent(pygame.WINDOWFOCUSLOST)
         manager.on_window_focus_lost_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -493,7 +495,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window resized
-        event = HashableEvent(pygame.WINDOWRESIZED, x=800, y=600)
+        event = WindowGeometryEvent(pygame.WINDOWRESIZED, x=800, y=600)
         manager.on_window_resized_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -507,7 +509,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window moved
-        event = HashableEvent(pygame.WINDOWMOVED, x=100, y=100)
+        event = WindowGeometryEvent(pygame.WINDOWMOVED, x=100, y=100)
         manager.on_window_moved_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -521,7 +523,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window minimized
-        event = HashableEvent(pygame.WINDOWMINIMIZED)
+        event = WindowEvent(pygame.WINDOWMINIMIZED)
         manager.on_window_minimized_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -533,7 +535,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window maximized
-        event = HashableEvent(pygame.WINDOWMAXIMIZED)
+        event = WindowEvent(pygame.WINDOWMAXIMIZED)
         manager.on_window_maximized_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -545,7 +547,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window restored
-        event = HashableEvent(pygame.WINDOWRESTORED)
+        event = WindowEvent(pygame.WINDOWRESTORED)
         manager.on_window_restored_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -557,7 +559,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window shown
-        event = HashableEvent(pygame.WINDOWSHOWN)
+        event = WindowEvent(pygame.WINDOWSHOWN)
         manager.on_window_shown_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -569,7 +571,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window hidden
-        event = HashableEvent(pygame.WINDOWHIDDEN)
+        event = WindowEvent(pygame.WINDOWHIDDEN)
         manager.on_window_hidden_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -581,7 +583,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window exposed
-        event = HashableEvent(pygame.WINDOWEXPOSED)
+        event = WindowEvent(pygame.WINDOWEXPOSED)
         manager.on_window_exposed_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -593,7 +595,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window take focus
-        event = HashableEvent(pygame.WINDOWTAKEFOCUS)
+        event = WindowEvent(pygame.WINDOWTAKEFOCUS)
         manager.on_window_take_focus_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -605,7 +607,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window size changed
-        event = HashableEvent(pygame.WINDOWSIZECHANGED, x=1024, y=768)
+        event = WindowGeometryEvent(pygame.WINDOWSIZECHANGED, x=1024, y=768)
         manager.on_window_size_changed_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -619,7 +621,7 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window hit test
-        event = HashableEvent(pygame.WINDOWHITTEST)
+        event = WindowEvent(pygame.WINDOWHITTEST)
         manager.on_window_hit_test_event(event)
 
         assert len(scene.window_events_received) == 1
@@ -639,15 +641,15 @@ class TestWindowEvents:
         scene, manager = window_scene_and_manager()
 
         # Test window close
-        close_event = HashableEvent(pygame.WINDOWCLOSE)
+        close_event = WindowEvent(pygame.WINDOWCLOSE)
         manager.on_window_close_event(close_event)
 
         # Test window enter
-        enter_event = HashableEvent(pygame.WINDOWENTER)
+        enter_event = WindowEvent(pygame.WINDOWENTER)
         manager.on_window_enter_event(enter_event)
 
         # Test window focus gained
-        focus_event = HashableEvent(pygame.WINDOWFOCUSGAINED)
+        focus_event = WindowEvent(pygame.WINDOWFOCUSGAINED)
         manager.on_window_focus_gained_event(focus_event)
 
         assert scene.window_events_received == [

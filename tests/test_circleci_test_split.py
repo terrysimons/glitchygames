@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
@@ -62,6 +62,9 @@ if TYPE_CHECKING:
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # The audit's own run in a child Python: a second is plenty, a minute is far more than it needs
 AUDIT_TIMEOUT_SECONDS = 60.0
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 INNER_RUN_ARGUMENTS = ('-p', 'tests.circleci_test_split', '-p', 'no:randomly', '--assert=plain')
 # Two inner test files; the stand-in splitters below keep test_kept.py
 INNER_TESTS = {
@@ -1064,15 +1067,18 @@ def machine_records(*, total: int) -> list[MachineRecord]:
     ]
 
 
-def keep(record: MachineRecord, *, kind: str, name: str, kept: bool) -> MachineRecord:
+def keep(
+    record: MachineRecord, *, kind: Literal['files', 'tests'], name: str, kept: bool
+) -> MachineRecord:
     """Return a record with one file's or test's mark changed.
 
     Returns:
         The changed record.
 
     """
-    entries = dict(getattr(record, kind)) | {name: kept}
-    return record._replace(**{kind: entries})
+    if kind == 'files':
+        return record._replace(files=record.files | {name: kept})
+    return record._replace(tests=record.tests | {name: kept})
 
 
 @pytest.mark.parametrize('total', [1, 2, 3, 6])

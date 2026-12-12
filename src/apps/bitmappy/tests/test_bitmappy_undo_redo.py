@@ -40,46 +40,6 @@ class TestCanvasOperationTracker:
         self.manager = UndoRedoManager()
         self.tracker = CanvasOperationTracker(self.manager, editor=bitmap_editor)
 
-    def test_start_brush_stroke(self):
-        """Test starting a brush stroke."""
-        self.tracker.start_brush_stroke()
-
-        assert len(self.tracker._current_brush_pixels) == 0
-
-    def test_add_pixel_change(self):
-        """Test adding pixel changes to a stroke."""
-        self.tracker.start_brush_stroke()
-        self.tracker.add_pixel_change(10, 20, (255, 0, 0), (0, 255, 0))
-
-        assert len(self.tracker._current_brush_pixels) == 1
-        pixel = self.tracker._current_brush_pixels[0]
-        assert pixel == (10, 20, (255, 0, 0), (0, 255, 0))
-
-    def test_end_brush_stroke(self):
-        """Test ending a brush stroke."""
-        self.tracker.start_brush_stroke()
-        self.tracker.add_pixel_change(5, 10, (0, 0, 0), (255, 255, 255))
-        self.tracker.add_pixel_change(6, 10, (0, 0, 0), (255, 255, 255))
-
-        self.tracker.end_brush_stroke()
-
-        assert len(self.tracker._current_brush_pixels) == 0
-        assert len(self.manager.undo_stack) == 1
-
-        operation = self.manager.undo_stack[0]
-        assert operation.operation_type == OperationType.CANVAS_BRUSH_STROKE
-        assert 'Brush stroke' in operation.description
-
-    def test_end_brush_stroke_no_pixels(self):
-        """Test ending a brush stroke with no pixel changes."""
-        self.tracker.start_brush_stroke()
-        # Don't add any pixels
-
-        self.tracker.end_brush_stroke()
-
-        assert len(self.tracker._current_brush_pixels) == 0
-        assert len(self.manager.undo_stack) == 0  # No operation should be created
-
     def test_add_single_pixel_change(self):
         """Test adding a single pixel change operation."""
         self.tracker.add_single_pixel_change(15, 25, (100, 100, 100), (200, 200, 200))
@@ -90,17 +50,6 @@ class TestCanvasOperationTracker:
             operation.operation_type == OperationType.CANVAS_BRUSH_STROKE
         )  # Single pixel uses brush stroke type
         assert 'Pixel change at (15, 25)' in operation.description
-
-    def test_add_flood_fill(self):
-        """Test adding a flood fill operation."""
-        affected_pixels = [(10, 10), (11, 10), (10, 11), (11, 11)]
-        self.tracker.add_flood_fill(10, 10, (0, 0, 0), (255, 255, 255), affected_pixels)
-
-        assert len(self.manager.undo_stack) == 1
-        operation = self.manager.undo_stack[0]
-        assert operation.operation_type == OperationType.CANVAS_FLOOD_FILL
-        assert 'Flood fill at (10, 10)' in operation.description
-        assert '4 pixels' in operation.description
 
 
 class TestFilmStripOperationTracker:
@@ -143,7 +92,8 @@ class TestFilmStripOperationTracker:
 
     def test_add_animation_added(self):
         """Test tracking animation addition."""
-        animation_data = {'frames': 5, 'duration': 1000}
+        # The recorded shape: one dict per frame (FilmStripCoordinator's capture)
+        animation_data = {'frames': [{'width': 2, 'height': 2, 'duration': 1.0}] * 5}
         self.tracker.add_animation_added('new_animation', animation_data)
 
         assert len(self.manager.undo_stack) == 1
@@ -153,7 +103,8 @@ class TestFilmStripOperationTracker:
 
     def test_add_animation_deleted(self):
         """Test tracking animation deletion."""
-        animation_data = {'frames': 3, 'duration': 500}
+        # The recorded shape: one dict per frame (FilmStripCoordinator's capture)
+        animation_data = {'frames': [{'width': 2, 'height': 2, 'duration': 0.5}] * 3}
         self.tracker.add_animation_deleted('old_animation', animation_data)
 
         assert len(self.manager.undo_stack) == 1

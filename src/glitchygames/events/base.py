@@ -368,12 +368,7 @@ def unhandled_event(
         UnhandledEventError: If no_unhandled_events is enabled and the event is not handled.
 
     """
-    raw_options = getattr(game, 'options', None)
-    if not isinstance(raw_options, dict):
-        # No options available (standalone stub without game context) — silently skip
-        return
-
-    options: dict[str, Any] = cast('dict[str, Any]', raw_options)
+    options = game.options
     no_unhandled_events: bool | None = options.get('no_unhandled_events')
 
     # Always raise if configured to treat unhandled events as errors
@@ -544,14 +539,22 @@ class ResourceManager:
         self.proxies: list[Any] = []
 
     @classmethod
-    def release_shared_instances(cls) -> None:
+    def release_shared_instances(cls, *, keeping: Iterable[ResourceManager] = ()) -> None:
         """Forget this context's shared instances, so each class's next construction is new.
 
         ``GameEngine`` calls it before it makes its event managers: a new engine run builds
         managers of its own (opening devices through its own doors), not the earlier run's. It
         releases this context's only: a game in another engine context keeps its managers.
+
+        Args:
+            keeping: Managers this run already made, kept as their classes' shared instances
+                (the input device managers a live run opens before the game is built,
+                ``GameEngine.open_input_devices_before_the_game``).
         """
-        current_context().value(slot=SHARED_INSTANCES_SLOT).clear()
+        shared_instances = current_context().value(slot=SHARED_INSTANCES_SLOT)
+        shared_instances.clear()
+        for manager in keeping:
+            shared_instances[type(manager)] = manager
 
     @classmethod
     def release_shared_instance(cls) -> None:

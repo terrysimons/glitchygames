@@ -21,6 +21,18 @@ from glitchygames.ai.sprite_generator import (
     pixel_row_problems,
     validate_ai_response,
 )
+from glitchygames.checks import required
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
+from glitchygames.sprites.sprite_text import (
+    pixel_row_repairs_of_text,
+    sprite_from_text,
+    sprite_to_text,
+)
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, TRANSPARENCY_KEY_ENTRY
+from glitchygames.testing import sprite_files
+
+# The transparency key's entry, declared in every file the writer writes
+KEY_ENTRY = dict(TRANSPARENCY_KEY_ENTRY)
 
 
 class TestSpriteGenerationMessages:
@@ -172,7 +184,8 @@ class TestTrainingExampleFormatting:
         result = format_training_example(example, include_raw=False)
 
         assert result.count('[[animation.frame]]') == 2
-        assert 'pixels = "BA"' in result
+        # The engine writer writes every pixels value as a block of rows
+        assert 'pixels = """\nBA\n"""' in result
 
     def test_alpha_sprite_formatting(self):
         """Test formatting includes alpha flag."""
@@ -216,20 +229,20 @@ class TestResponseCleaning:
         """Test removal of markdown code blocks."""
         content = '```toml\n[sprite]\nname = "test"\n```'
 
-        result = clean_ai_response(content)
+        result = required(clean_ai_response(content), what='the cleaned response')
 
-        assert '```' not in result  # type: ignore[unsupported-operator]
-        assert '[sprite]' in result  # type: ignore[unsupported-operator]
-        assert 'name = "test"' in result  # type: ignore[unsupported-operator]
+        assert '```' not in result
+        assert '[sprite]' in result
+        assert 'name = "test"' in result
 
     def test_remove_backticks_only(self):
         """Test removal of code fences."""
         content = '```\n[sprite]\nname = "test"\n```'
 
-        result = clean_ai_response(content)
+        result = required(clean_ai_response(content), what='the cleaned response')
 
-        assert '```' not in result  # type: ignore[unsupported-operator]
-        assert '[sprite]' in result  # type: ignore[unsupported-operator]
+        assert '```' not in result
+        assert '[sprite]' in result
 
     def test_remove_leading_text(self):
         """Test removal of leading explanatory text."""
@@ -239,7 +252,7 @@ class TestResponseCleaning:
 
         assert result is not None
         assert result.startswith('[sprite]')
-        assert "Here's your sprite" not in result  # type: ignore[unsupported-operator]
+        assert "Here's your sprite" not in result
 
     def test_preserve_valid_toml(self):
         """Test that valid TOML is preserved."""
@@ -705,6 +718,11 @@ class TestFormatTrainingExample:
         result = format_training_example(example, include_raw=False)
         assert 'test' in result
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.ai.sprite_generator',
+        'Error formatting training example: Cannot write the sprite document: sprite.pixe',
+    )
     def test_example_whose_data_cannot_be_formatted_becomes_a_formatting_error_comment(self):
         """Pixels that are not text make the rebuild fail; the example is named, not raised."""
         example = {'name': 'broken_pixels', 'pixels': 5, 'colors': {}}
@@ -763,7 +781,8 @@ class TestReconstructStaticSprite:
         result = _reconstruct_static_sprite(example)
 
         assert '[colors."A"]' in result
-        assert 'red =' not in result
+        # The entry has no channel lines (the key declared after it has its own)
+        assert 'red =' not in result.split('[colors."A"]')[1].split('[colors.')[0]
 
     def test_with_alpha(self):
         example = {
@@ -785,7 +804,7 @@ class TestReconstructStaticSprite:
             reparsed = tomllib.loads(_reconstruct_static_sprite(example))
             assert reparsed['sprite']['pixels'].removesuffix('\n') == pixels
             assert reparsed['sprite']['name'] == 'a "b"'
-            assert reparsed['colors'] == colors
+            assert reparsed['colors'] == {**colors, '█': KEY_ENTRY}
 
         animated_example = {
             'name': 'x',
@@ -796,7 +815,7 @@ class TestReconstructStaticSprite:
         }
         reparsed = tomllib.loads(_reconstruct_animated_sprite(animated_example))
         assert reparsed['animation'][0]['frame'][0]['pixels'].removesuffix('\n') == '\\"\n"\\'
-        assert reparsed['colors'] == colors
+        assert reparsed['colors'] == {**colors, '█': KEY_ENTRY}
 
 
 class TestReconstructAnimatedSprite:
@@ -865,7 +884,8 @@ class TestReconstructAnimatedSprite:
         result = _reconstruct_animated_sprite(example)
 
         assert '[colors."A"]' in result
-        assert 'red =' not in result
+        # The entry has no channel lines (the key declared after it has its own)
+        assert 'red =' not in result.split('[colors."A"]')[1].split('[colors.')[0]
 
     def test_skips_non_dict_frames(self):
         example = {
@@ -1031,9 +1051,9 @@ class TestCleanAiResponse:
 
     def test_remove_code_fences(self):
         content = '```toml\n[sprite]\nname = "test"\n```'
-        result = clean_ai_response(content)
-        assert '```' not in result  # type: ignore[unsupported-operator]
-        assert '[sprite]' in result  # type: ignore[unsupported-operator]
+        result = required(clean_ai_response(content), what='the cleaned response')
+        assert '```' not in result
+        assert '[sprite]' in result
 
     def test_remove_leading_text(self):
         content = 'Here is your sprite:\n[sprite]\nname = "test"'
@@ -1173,18 +1193,80 @@ RAGGED_ANIMATED_RESPONSE = (
 class TestValidateAiResponsePixelRows:
     """validate_ai_response's strict pixel-row check (normalize_pixel_rows)."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: walk frame 0: row widths differ (1, 2); short',
+    )
     def test_ragged_rows_fail_validation(self):
         """A frame whose rows differ in width fails, naming the frame."""
         is_valid, message = validate_ai_response(RAGGED_ANIMATED_RESPONSE)
         assert is_valid is False
         assert message.startswith(f'{PIXEL_ROWS_ERROR_PREFIX}: walk frame 0: row widths differ')
 
-    def test_unparseable_response_skips_the_row_check(self):
-        """A response that isn't valid TOML is left to the other checks and the loader."""
+    @pytest.mark.parametrize('check_pixel_rows', [True, False], ids=['rows checked', 'rows not'])
+    def test_a_reply_that_is_not_toml_is_refused_quoting_the_parsers_error(self, check_pixel_rows):
+        """Nothing parses text that is not TOML now: the reply is refused, the error quoted.
+
+        The retry prompt quotes the message (build_retry_prompt), so the model sees the line.
+        """
         content = RAGGED_ANIMATED_RESPONSE + 'broken = = 1\n'
-        assert validate_ai_response(content) == validate_ai_response(
-            content, check_pixel_rows=False
+
+        is_valid, message = validate_ai_response(content, check_pixel_rows=check_pixel_rows)
+
+        assert is_valid is False
+        assert message.startswith('the response is not valid TOML: ')
+        assert f'line {content.count(chr(10))}' in message
+
+    def test_a_reply_with_a_key_given_twice_is_not_refused(self):
+        """The loader keeps the last of a key given twice, and reports it: no retry for that."""
+        content = (
+            '[sprite]\nname = "a"\nname = "b"\npixels = """\nA\n"""\n\n'
+            '[colors."A"]\nred = 1\ngreen = 2\nblue = 3\n'
         )
+
+        assert validate_ai_response(content, check_pixel_rows=False) == (True, '')
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        "the response: pixel rows repaired: text: [sprite]: 'name' was given twice; kept the last",
+    )
+    def test_with_rows_checked_a_key_given_twice_is_quoted_as_the_loader_reports_it(self):
+        """The loader repairs it and says so; that report goes back, as a ragged row's does."""
+        content = (
+            '[sprite]\nname = "a"\nname = "b"\npixels = """\nA\n"""\n\n'
+            '[colors."A"]\nred = 1\ngreen = 2\nblue = 3\n'
+        )
+
+        assert validate_ai_response(content) == (
+            False,
+            f"{PIXEL_ROWS_ERROR_PREFIX}: text: [sprite]: 'name' was given twice; kept the last",
+        )
+
+    def test_a_header_the_engine_cannot_read_fails_validation_naming_what_to_do(self):
+        """A response of another kind, or from a newer format, is refused before it loads."""
+        body = (
+            '[sprite]\nname = "x"\npixels = """\nA\n"""\n\n'
+            '[colors."A"]\nred = 1\ngreen = 2\nblue = 3\n'
+        )
+        future = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 3\n\n' + body)
+        sounds = validate_ai_response('[glitchygames]\nkind = "sounds"\nversion = 1\n\n' + body)
+        # An older reply's version 1 form is upgraded by the loader
+        current = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + body)
+
+        assert future[0] is False
+        assert 'version 3 is newer than this engine reads' in future[1]
+        assert sounds[0] is False
+        assert "kind must be 'sprite'" in sounds[1]
+        assert current == (True, '')
+
+    def test_the_prompt_and_the_reconstructed_examples_carry_the_header(self):
+        """The prompt asks for the current version; examples are the writer's, at that version."""
+        current = f'[glitchygames]\nkind = "sprite"\nversion = {CURRENT_SPRITE_FORMAT_VERSION}\n'
+        assert SpriteGenerationPrompt.FORMAT_SPEC.count(current) == 2
+        assert _reconstruct_static_sprite({'name': 'a'}).startswith(current)
+        assert _reconstruct_animated_sprite({'name': 'a'}).startswith(current)
 
     def test_space_pyramid_passes(self):
         """Spaces are transparent pixels: a pyramid drawn with them needs no repair."""
@@ -1196,8 +1278,8 @@ class TestValidateAiResponsePixelRows:
 
     def test_frame_without_pixels_has_nothing_to_check(self):
         """A frame with no pixels key is left to the loader, which skips it."""
-        data = {'animation': [{'namespace': 'walk', 'frame': [{'frame_index': 0}]}]}
-        assert not pixel_row_problems(data)
+        content = '[[animation]]\nnamespace = "walk"\n\n[[animation.frame]]\nframe_index = 0\n'
+        assert not pixel_row_problems(content)
 
     @pytest.mark.parametrize(
         'content',
@@ -1221,8 +1303,203 @@ class TestValidateAiResponsePixelRows:
     )
     def test_wrong_shaped_toml_is_left_to_the_other_checks(self, content):
         """Tables where arrays belong (and the reverse) don't crash the row check."""
-        assert not pixel_row_problems(tomllib.loads(content))
+        assert not pixel_row_problems(content)
 
     def test_row_check_can_be_turned_off(self):
         """Bitmappy runs the row check itself, on what it loads."""
         assert validate_ai_response(RAGGED_ANIMATED_RESPONSE, check_pixel_rows=False) == (True, '')
+
+
+# One loader for every sprite text (plans/2026-11-25-sprite-cleanup.md, Task 5b step 3): an AI
+# reply is read by the loader, which repairs and reports; the AI path keeps no rules of its own
+RAGGED_REPLY = (
+    '[sprite]\nname = "ball"\npixels = """\nab\na\n"""\n\n'
+    '[colors."a"]\nred = 200\ngreen = 0\nblue = 0\n\n'
+    '[colors."b"]\nred = 0\ngreen = 0\nblue = 200\n'
+)
+DOT_KEY_REPLY = (
+    '[sprite]\nname = "dot"\npixels = """\n.a\n"""\n\n'
+    '[colors."."]\nred = 255\ngreen = 0\nblue = 255\n\n'
+    '[colors."a"]\nred = 200\ngreen = 0\nblue = 0\n'
+)
+
+
+def test_a_reply_without_a_header_reads_its_opaque_magenta_dot_as_the_key():
+    """No header is version 0, where opaque magenta on any glyph is the transparency key."""
+    sprite = sprite_from_text(text=DOT_KEY_REPLY, source_name='the response')
+
+    assert next(iter(sprite.animations.values()))[0].get_pixel_data()[0] == TRANSPARENCY_KEY_COLOR
+
+
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: sprite: row widths differ (1, 2); short rows padded wit',
+)
+def test_a_ragged_reply_is_reported_from_the_loaders_own_repairs():
+    """The repairs the AI path quotes are the loader's: the same list, labelled the same way."""
+    repairs = pixel_row_repairs_of_text(text=RAGGED_REPLY, source_name='the response')
+
+    assert repairs == (
+        'sprite: row widths differ (1, 2); short rows padded with transparent pixels to 2',
+    )
+    assert pixel_row_problems(RAGGED_REPLY) == f'{PIXEL_ROWS_ERROR_PREFIX}: {repairs[0]}'
+
+
+def test_the_same_ragged_text_in_the_repository_fails_the_sprite_checks(tmp_path):
+    """A repaired reply never lets a ragged file into the repository: the check names the repair."""
+    sprite_file = tmp_path / 'ball.toml'
+    sprite_file.write_text(RAGGED_REPLY, encoding='utf-8')
+
+    with pytest.raises(AssertionError, match='row widths differ'):
+        sprite_files.check_rows_have_equal_lengths(sprite_file=sprite_file)
+
+
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: sprite: row widths differ (1, 2); short rows padded wit',
+)
+def test_a_repaired_reply_saves_clean():
+    """Conservative in what we send: the writer writes full rows, so the saved text needs none."""
+    sprite = sprite_from_text(text=RAGGED_REPLY, source_name='the response')
+
+    saved = sprite_to_text(sprite=sprite)
+
+    assert pixel_row_repairs_of_text(text=saved, source_name='saved') == ()
+
+
+# A version 2 reply as the prompt asks for it: █ is the key, M opaque magenta (a visible color)
+VERSION_TWO_REPLY_BODY = (
+    '[sprite]\nname = "gem"\npixels = """\n█aM\n"""\n\n'
+    '[colors."a"]\nred = 10\ngreen = 20\nblue = 30\n\n'
+    '[colors."M"]\nred = 255\ngreen = 0\nblue = 255\n'
+)
+VERSION_TWO_HEADER = '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+KEY_TEXT = '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n'
+
+
+def drawn_row(text):
+    """Return the drawn colors of a one-row sprite text's pixels.
+
+    Returns:
+        list[tuple[int, ...]]: One color per pixel, as the frame holds it.
+
+    """
+    sprite = sprite_from_text(text=text, source_name='the response')
+    return next(iter(sprite.animations.values()))[0].get_pixel_data()
+
+
+def test_the_prompt_asks_for_version_two_with_the_key_declared():
+    """Both prompt examples carry the version 2 header and declare █ at alpha 0, never version 1."""
+    spec = SpriteGenerationPrompt.FORMAT_SPEC
+
+    assert spec.count(VERSION_TWO_HEADER.removesuffix('\n')) == 2
+    assert 'version = 1' not in spec
+    assert spec.count(KEY_TEXT) >= 2
+    assert 'magenta under any other glyph is a visible color' in spec
+
+
+def test_the_prompts_static_example_loads_as_written():
+    """The prompt's own static example needs no repair: what it teaches is what loads clean."""
+    spec = SpriteGenerationPrompt.FORMAT_SPEC
+    start = spec.index('[glitchygames]')
+    static_example = spec[start : spec.index('ANIMATED SPRITE')]
+
+    assert pixel_row_repairs_of_text(text=static_example, source_name='the prompt') == ()
+
+
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: palette: no [colors."█"]: declared the transparency key',
+)
+def test_a_version_two_reply_missing_its_key_loads_with_the_repair_reported():
+    """Liberal in what we accept: the key is declared for it, and the loader says so."""
+    reply = VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY
+
+    repairs = pixel_row_repairs_of_text(text=reply, source_name='the response')
+
+    assert repairs == ('palette: no [colors."█"]: declared the transparency key',)
+    assert drawn_row(reply) == [TRANSPARENCY_KEY_COLOR, (10, 20, 30, 255), (255, 0, 255, 255)]
+
+
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: palette: colors.█ was (255, 0, 255): made it the transp',
+)
+def test_a_version_two_reply_with_the_block_as_opaque_magenta_loads_with_the_key():
+    """The version 1 habit (█ opaque magenta) in a version 2 reply is repaired to the key."""
+    block_as_magenta = '\n[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n'
+    reply = VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY + block_as_magenta
+
+    (repair,) = pixel_row_repairs_of_text(text=reply, source_name='the response')
+
+    assert repair.startswith('palette: colors.█ was ')
+    assert drawn_row(reply)[0] == TRANSPARENCY_KEY_COLOR
+
+
+def test_opaque_magenta_under_another_glyph_in_a_version_two_reply_stays_visible():
+    """In version 2 only the key hides: M draws opaque magenta, with nothing to repair."""
+    reply = VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY + '\n' + KEY_TEXT
+
+    assert pixel_row_repairs_of_text(text=reply, source_name='the response') == ()
+    assert drawn_row(reply)[2] == (255, 0, 255, 255)
+    assert validate_ai_response(reply) == (True, '')
+
+
+def test_a_version_one_reply_still_loads_through_the_migration():
+    """An older reply's opaque magenta is version 1's key: the migration makes it transparent."""
+    reply = '[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + VERSION_TWO_REPLY_BODY
+
+    assert drawn_row(reply)[2] == TRANSPARENCY_KEY_COLOR
+    assert validate_ai_response(reply) == (True, '')
+
+
+def test_a_reconstructed_example_keeps_opaque_magenta_visible():
+    """Library examples are version 2 data: the writer must not migrate M into the key."""
+    example = {
+        'name': 'gem',
+        'pixels': '█aM',
+        'colors': {
+            'a': {'red': 10, 'green': 20, 'blue': 30},
+            'M': {'red': 255, 'green': 0, 'blue': 255},
+            '█': KEY_ENTRY,
+        },
+    }
+
+    for text in (
+        _reconstruct_static_sprite(example),
+        _reconstruct_animated_sprite({
+            **example,
+            'animations': [{'namespace': 'idle', 'frame': [{'frame_index': 0, 'pixels': '█aM'}]}],
+        }),
+    ):
+        assert tomllib.loads(text)['colors']['M'] == {'red': 255, 'green': 0, 'blue': 255}
+
+
+def test_the_same_reply_missing_its_key_in_the_repository_fails_the_sprite_checks(tmp_path):
+    """A repaired reply never lets a file without its key into the repository."""
+    sprite_file = tmp_path / 'gem.toml'
+    sprite_file.write_text(VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY, encoding='utf-8')
+
+    with pytest.raises(AssertionError, match=r'no \[colors\."█"\]'):
+        sprite_files.check_values_match_the_schema(sprite_file=sprite_file)
+
+
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: palette: no [colors."█"]: declared the transparency key',
+)
+def test_a_reply_repaired_for_its_key_saves_clean():
+    """Conservative in what we send: the saved text declares the key and needs no repair."""
+    sprite = sprite_from_text(
+        text=VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY, source_name='the response'
+    )
+
+    saved = sprite_to_text(sprite=sprite)
+
+    assert pixel_row_repairs_of_text(text=saved, source_name='saved') == ()
+    assert KEY_TEXT in saved

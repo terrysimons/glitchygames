@@ -9,6 +9,8 @@ from scripts.reproduce_import_keyerror import MODES, forget, import_outcome, mai
 
 from glitchygames.exit_codes import ExitCode
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # A module that removes its own sys.modules entry while it runs: always the CI KeyError
 SELF_REMOVING_MODULE = 'import sys\ndel sys.modules[__name__]\n'
 

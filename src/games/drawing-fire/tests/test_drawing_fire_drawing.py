@@ -53,10 +53,12 @@ PAPER = (251, 248, 239)
 SCREEN_SIZE = (800, 480)
 GROUND_Y = 400.0
 SOLDIER_X = 200
-# The helmet's middle in the sprite (16 wide, 22 tall): column 8, row 5
-HELMET_COLUMN = 8
-HELMET_ROW = 5
-SPRITE_ROWS = 22
+# The helmet's base-color pixel in the sprite (32 wide, 44 tall): column 16, row 10. The
+# 2026-11-23 rework to 8-bit+ doubled the sprite from 16x22 (helmet at column 8, row 5)
+SPRITE_COLUMNS = 32
+SPRITE_ROWS = 44
+HELMET_COLUMN = 16
+HELMET_ROW = 10
 # How far from its exact spot a hand-drawn line may stray (px), with a pixel of line width
 WOBBLE_TOLERANCE = math.ceil(WOBBLE_PIXELS) + 1
 
@@ -187,15 +189,22 @@ def test_the_armies_wear_pencil_yellow_and_graphite_grey():
 
 
 def test_the_sprite_file_wears_the_platoons_own_livery():
-    """The raw file is in the Platoon's colours, shades at 2/3, all distinct from one another."""
+    """The raw file is in the Platoon's colors; each part is a ramp of multiples of its base."""
     livery = load_swatch_sets(path=SOLDIER_PATH)['livery']
     parts = {part.name: part for part in livery.parts}
     helmet, uniform = parts['helmet'].colors, parts['uniform'].colors
     assert helmet[0] == ARMY_COLORS[Side.PLATOON]
     assert uniform[0] == ARMY_LIVERIES[Side.PLATOON].secondary
+    # 2026-11-23 rework to 8-bit+: a part is a ramp (it was base plus one shade at 2/3). Each shade
+    # is a per-channel multiple of the base (one ratio, to rounding), which is what shade_map
+    # assumes when it recolors the ramp
     for part_colors in (helmet, uniform):
-        base, shade = part_colors
-        assert shade == tuple(round(channel * 2 / 3) for channel in base)
+        base, *shades = part_colors
+        assert shades
+        for shade in shades:
+            ratio = shade[0] / base[0]
+            for shade_channel, base_channel in zip(shade, base, strict=True):
+                assert abs(shade_channel - min(255, base_channel * ratio)) <= 1.5
     swatched = [*helmet, *uniform]
     assert len(set(swatched)) == len(swatched)
     # Replacement is by exact RGB, so no two palette colours may be the same RGB
@@ -229,7 +238,7 @@ def test_wobble_is_deterministic_and_bounded():
 def test_each_army_wears_its_own_colour(paper, battle, frames):
     """The same sprite, two liveries: a helmet pixel is pencil yellow or graphite grey."""
     helmet_offset = (
-        (HELMET_COLUMN - 8) * SPRITE_SCALE,
+        (HELMET_COLUMN - SPRITE_COLUMNS // 2) * SPRITE_SCALE,
         (HELMET_ROW - SPRITE_ROWS) * SPRITE_SCALE,
     )
     platoon = place(battle, soldier_index=0, x=SOLDIER_X)
@@ -266,7 +275,10 @@ def test_the_scaled_frames_are_built_once(frames):
     scheme = ARMY_LIVERIES[Side.PLATOON]
     first = frames.frames_for(scheme)
     assert frames.frames_for(scheme) is first
-    assert first['stand'][0].get_size() == (16 * SPRITE_SCALE, 22 * SPRITE_SCALE)
+    assert first['stand'][0].get_size() == (
+        SPRITE_COLUMNS * SPRITE_SCALE,
+        SPRITE_ROWS * SPRITE_SCALE,
+    )
     assert len(first['walk']) == 2
 
 
@@ -437,8 +449,23 @@ def test_the_hud_counts_the_living(paper, battle):
     assert pygame.image.tobytes(paper, 'RGB') != before
 
 
+@pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+def test_the_penciled_text_follows_the_font_system(font_system):
+    """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+    FontManager.set_font_system(font_system=font_system)
+    text_surface.cache_clear()
+
+    text = text_surface('Pencil Platoon', size=14)
+
+    assert drawing_module._font(size=14).is_freetype is (font_system == 'freetype')
+    assert PENCIL_COLOR in pixels_in(text, text.get_rect())
+
+
 def test_the_hud_font_and_text_are_made_once(paper, battle, mocker):
-    """The HUD builds its two fonts once (through pygame.font.Font) and renders each text once."""
+    """The HUD builds its two fonts once and renders each text once.
+
+    The default `auto` font system builds them with pygame.font.Font, which the spy counts.
+    """
     mocker.patch.dict(FontManager._font_cache, clear=True)
     text_surface.cache_clear()
     font_constructor = mocker.spy(pygame.font, 'Font')
@@ -494,7 +521,10 @@ def test_a_two_line_banner_letters_its_second_line_under_the_first(paper):
 
 
 def test_the_banner_font_and_lettering_are_made_once(paper, mocker):
-    """The banner builds its font once (through pygame.font.Font) and letters each message once."""
+    """The banner builds its font once and letters each message once.
+
+    The default `auto` font system builds it with pygame.font.Font, which the spy counts.
+    """
     mocker.patch.dict(FontManager._font_cache, clear=True)
     _banner_surface.cache_clear()
     font_constructor = mocker.spy(pygame.font, 'Font')
@@ -574,4 +604,4 @@ def test_the_brigade_faces_left_from_the_start(paper, battle, frames):
     assert math.cos(brigade.aim_angle) < 0
     draw_soldier(paper, brigade, frames=frames, marked=None)
     left_facing = frames.frames_for(ARMY_LIVERIES[Side.BRIGADE])['stand' + FACING_LEFT_SUFFIX][0]
-    assert left_facing.get_size() == (16 * SPRITE_SCALE, 22 * SPRITE_SCALE)
+    assert left_facing.get_size() == (SPRITE_COLUMNS * SPRITE_SCALE, SPRITE_ROWS * SPRITE_SCALE)

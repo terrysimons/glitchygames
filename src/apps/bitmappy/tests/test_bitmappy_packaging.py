@@ -9,6 +9,7 @@ import pytest
 
 import bitmappy
 from bitmappy import SPRITE_CONFIG_DIR
+from tests.fonts.catalog_checks import SHIPPED_ENGINE_FONT_FILES, font_files
 
 # src/apps/bitmappy/tests/ -> the repository root, which holds bitmappy.spec and the paths it names
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -58,7 +59,7 @@ def _spec_hidden_imports() -> list[str]:
     for node in ast.walk(spec_tree):
         if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'Analysis':
             for keyword in node.keywords:
-                if keyword.arg == 'hiddenimports':
+                if keyword.arg == 'hiddenimports' and isinstance(keyword.value, ast.List):
                     return [ast.literal_eval(element) for element in keyword.value.elts]
     pytest.fail('bitmappy.spec has no Analysis(hiddenimports=[...])')
     return []
@@ -86,14 +87,26 @@ def test_every_spec_hidden_import_exists(module_name):
     assert importlib.util.find_spec(module_name) is not None, module_name
 
 
+def _missing_sources(*, sources: list[str]) -> list[str]:
+    """Return the datas sources that are neither a file nor a directory (PyInstaller takes both)."""
+    return [source for source in sources if not (PROJECT_ROOT / source).exists()]
+
+
+def test_a_missing_data_source_is_reported():
+    """The check fails for a source that exists as neither a file nor a directory."""
+    assert _missing_sources(sources=['pyproject.toml', 'src', 'no/such/source']) == [
+        'no/such/source'
+    ]
+
+
 def test_spec_script_and_data_sources_exist():
-    """The Analysis script and every datas source directory exist."""
+    """The Analysis script exists, and every datas source exists as a file or a directory."""
     scripts = ast.literal_eval(_spec_analysis_call().args[0])
     data_sources = [source for source, _destination in _spec_datas()]
 
     assert all((PROJECT_ROOT / script).is_file() for script in scripts), scripts
     assert data_sources
-    assert all((PROJECT_ROOT / source).is_dir() for source in data_sources), data_sources
+    assert not _missing_sources(sources=data_sources)
 
 
 def test_the_spec_bundles_the_resources_where_bitmappy_reads_them():
@@ -142,3 +155,167 @@ def test_spec_names_only_hook_directories_that_exist():
     )
 
     assert all((PROJECT_ROOT / hook_path).is_dir() for hook_path in hook_paths)
+
+
+def _bundled_files(*, datas: list[tuple[str, str]]) -> dict[PurePosixPath, Path]:
+    """Expand datas pairs into the files the bundle holds, as PyInstaller copies them.
+
+    A directory source puts each file under it at destination/<path under the source>; a file
+    source puts the file at destination/<its name>.
+
+    Returns:
+        dict[PurePosixPath, Path]: Each path in the bundle to its source file, resolved.
+
+    """
+    bundled: dict[PurePosixPath, Path] = {}
+    for source, destination in datas:
+        source_path = PROJECT_ROOT / source
+        if source_path.is_dir():
+            for file in source_path.rglob('*'):
+                if file.is_file():
+                    bundle_path = (
+                        PurePosixPath(destination) / file.relative_to(source_path).as_posix()
+                    )
+                    bundled[bundle_path] = file.resolve()
+        else:
+            bundled[PurePosixPath(destination) / source_path.name] = source_path.resolve()
+    return bundled
+
+
+# Engine data files the frozen Bitmappy does not bundle, each with why (read 2026-12-06 by
+# grepping src/glitchygames, src/apps and src/games for readers). A name ending in '/' is a
+# folder, any other is one file: matched exactly. A new non-Python file under src/glitchygames
+# fails the sweep until it is bundled in bitmappy.spec or named here with its reason; an entry
+# matching no file fails it too.
+NO_READER = 'no run-time reader found (2026-12-06); cleanup candidate for the owner'
+UNBUNDLED_ENGINE_DATA = {
+    'py.typed': 'PEP 561 typing marker for installed wheels; not run-time data',
+    '_git_archival.txt': (
+        'read by build_info.archive_revision, but a checkout holds unexpanded placeholders, so it '
+        'says nothing; the frozen app has no revision source (plans/future-work.md)'
+    ),
+    'ai/INTEGRATION.md': 'documentation; not run-time data',
+    'ai/README.md': 'documentation; not run-time data',
+    'color/resources/README.md': 'documentation beside the palettes; not run-time data',
+    'templates/': (
+        'read by templates/game.py (get_templates, build): a library API with no Bitmappy '
+        'caller, needing the cookiecutter extra'
+    ),
+    'resources/sounds/sfx_sounds_impact5.wav': NO_READER,
+    'resources/sounds/sfx_sounds_impact8.wav': NO_READER,
+}
+
+
+def _engine_data_files() -> list[Path]:
+    """Return every non-Python file in the engine package, resolved.
+
+    Returns:
+        list[Path]: The files, sorted.
+
+    """
+    engine_root = (PROJECT_ROOT / 'src' / 'glitchygames').resolve()
+    return sorted(
+        file.resolve()
+        for file in engine_root.rglob('*')
+        if file.is_file()
+        and file.suffix not in {'.py', '.pyc'}
+        and '__pycache__' not in file.parts
+        and file.name != '.DS_Store'
+        and not _is_generated_build_stamp(file=file)
+    )
+
+
+def _is_generated_build_stamp(*, file: Path) -> bool:
+    """Return whether a file is the gitignored build stamp (written only around a build).
+
+    Returns:
+        bool: True for glitchygames/_build_info.json.
+
+    """
+    return file.name == '_build_info.json'
+
+
+def _is_named_unbundled(*, relative: str, name: str) -> bool:
+    """Return whether an UNBUNDLED_ENGINE_DATA name covers a path (a folder or exactly one file).
+
+    Returns:
+        bool: True when it does.
+
+    """
+    return relative.startswith(name) if name.endswith('/') else relative == name
+
+
+def _unaccounted_engine_data(
+    *, datas: list[tuple[str, str]], unbundled: dict[str, str]
+) -> list[str]:
+    """Return the engine data files neither bundled where the frozen engine reads them nor named.
+
+    A bundled glitchygames module's __file__ is under _MEIPASS at glitchygames/, so a file at
+    src/glitchygames/<rest> is read from <_MEIPASS>/glitchygames/<rest>.
+
+    Returns:
+        list[str]: The files, as paths under glitchygames/.
+
+    """
+    source_root = (PROJECT_ROOT / 'src').resolve()
+    engine_root = source_root / 'glitchygames'
+    bundled = _bundled_files(datas=datas)
+    unaccounted: list[str] = []
+    for file in _engine_data_files():
+        bundle_path = PurePosixPath(file.relative_to(source_root).as_posix())
+        relative = file.relative_to(engine_root).as_posix()
+        if bundled.get(bundle_path) == file:
+            continue
+        if any(_is_named_unbundled(relative=relative, name=name) for name in unbundled):
+            continue
+        unaccounted.append(bundle_path.as_posix())
+    return unaccounted
+
+
+def test_an_unbundled_engine_data_file_is_reported():
+    """The sweep names a data folder the spec leaves out, and accepts it once bundled."""
+    tunes = ('src/glitchygames/audio/listening/tunes', 'glitchygames/audio/listening/tunes')
+    other_datas = [pair for pair in _spec_datas() if pair[0] != tunes[0]]
+
+    missing = _unaccounted_engine_data(datas=other_datas, unbundled=UNBUNDLED_ENGINE_DATA)
+
+    assert 'glitchygames/audio/listening/tunes/index.json' in missing
+    assert (
+        _unaccounted_engine_data(datas=[*other_datas, tunes], unbundled=UNBUNDLED_ENGINE_DATA) == []
+    )
+
+
+def test_every_engine_data_file_is_bundled_or_named_as_unread():
+    """Every engine data file the frozen app can read is in bitmappy.spec's datas.
+
+    One comparison covers the fonts (probe, catalogs, licenses, Vera), palettes,
+    assets and the listening tunes (pipe_tunes.TUNES_DIRECTORY, read by --listening-pipes, a flag
+    on every game including Bitmappy): the tunes were missing because only fonts were checked.
+    """
+    assert _unaccounted_engine_data(datas=_spec_datas(), unbundled=UNBUNDLED_ENGINE_DATA) == []
+
+
+def test_the_binary_bundles_vera_as_its_only_font_family():
+    """Decision 12: the frozen app's font files are Vera's and the capability probe's alone.
+
+    Every other face, the engine's core faces included, downloads on demand into the font cache.
+    """
+    bundled = [path.as_posix() for path in _bundled_files(datas=_spec_datas())]
+
+    assert font_files(paths=bundled) == sorted(SHIPPED_ENGINE_FONT_FILES)
+
+
+def test_the_unbundled_list_names_only_files_that_exist():
+    """An entry matching no file is stale (the file moved or went) and must be removed."""
+    relatives = [
+        file.relative_to((PROJECT_ROOT / 'src' / 'glitchygames').resolve()).as_posix()
+        for file in _engine_data_files()
+    ]
+
+    stale = [
+        name
+        for name in UNBUNDLED_ENGINE_DATA
+        if not any(_is_named_unbundled(relative=relative, name=name) for relative in relatives)
+    ]
+
+    assert stale == []

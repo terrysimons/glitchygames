@@ -18,10 +18,13 @@ src/
   games/<game>/        one member per game: every game (mr-muncher, clockwork-keep,
                        brave-adventurer, paddleslap, drawing-fire,
                        zombies-aint-my-neighbors)
-  demos/<demo>/        one member per demo (dt-demo, joystick-demo, sound-board-demo,
-                       text-input-demo): a small
+  demos/<demo>/        one member per demo (dt-demo, joystick-demo, mascot-demo,
+                       sound-board-demo, text-input-demo): a small
                        program that shows one engine feature (console scripts `dt-demo`,
-                       `joystick-demo`, `sound-board-demo`, `text-input-demo`; no browser build)
+                       `joystick-demo`, `mascot-demo`, `sound-board-demo`, `text-input-demo`; no browser
+                       build); and mascot-demo-art, the code that draws the Mascot Demo's owls and
+                       its tools (no console script: they run as `python -m mascot_demo_art.<tool>`,
+                       since a member's console script is a game the engine's tools start)
   apps/<app>/          one member per application (Bitmappy)
 tests/                 the engine's own tests
 scripts/               tools

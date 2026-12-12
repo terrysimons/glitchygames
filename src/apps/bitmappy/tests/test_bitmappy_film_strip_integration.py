@@ -28,14 +28,14 @@ from glitchygames.sprites import AnimatedSprite
 THUMBNAIL_BASE_COLOR = (200, 40, 10)
 
 
-def left_click_event(*, position: tuple[int, int]) -> events.HashableEvent:
+def left_click_event(*, position: tuple[int, int]) -> events.MouseButtonEvent:
     """Build a real left MOUSEBUTTONDOWN event.
 
     Returns:
         The event.
 
     """
-    return events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
+    return events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
 def screen_center_of_frame(*, film_strip_sprite, animation_name, frame_index):

@@ -1,0 +1,897 @@
+# The engine's font catalog: every font the engine knows, its license and where each file
+# comes from. scripts/font_catalog.py writes this file; edit through that tool.
+
+[[font]]
+id = "vera"
+family = "Bitstream Vera Sans"
+designer = "Jim Lyles (Bitstream)"
+description = "The engine's built-in face: a clean, open sans-serif with large lowercase letters, hinted to stay crisp on screen at small sizes."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "c4c45690b345435b2cba52ecabe275f05e49b389b39fe68ad03afbb551288d3d"
+bytes = 65932
+
+[[font.files.sources]]
+kind = "bundled"
+path = "bitstream_vera/Vera.ttf"
+
+[[font]]
+id = "verabd"
+family = "Bitstream Vera Sans"
+designer = "Jim Lyles (Bitstream)"
+description = "The bold weight of Bitstream Vera Sans: the same clean, open sans-serif with heavier strokes, for headings and emphasis."
+weight = 700
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "cc037385e4d55bfde89b13e03091ee93bf40c0c52ddd391ff031ab276f13b8e9"
+bytes = 58716
+
+[[font.files.sources]]
+kind = "bundled"
+path = "bitstream_vera/VeraBd.ttf"
+
+[[font]]
+id = "verait"
+family = "Bitstream Vera Sans"
+designer = "Jim Lyles (Bitstream)"
+description = "The oblique style of Bitstream Vera Sans: the same clean letters slanted to the right, for emphasis within running text."
+weight = 400
+italic = true
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "2adc684d518f45232c4ad1f56522f5a82a6904c31940373e1b7030beee20fb3a"
+bytes = 63684
+
+[[font.files.sources]]
+kind = "bundled"
+path = "bitstream_vera/VeraIt.ttf"
+
+[[font]]
+id = "verabi"
+family = "Bitstream Vera Sans"
+designer = "Jim Lyles (Bitstream)"
+description = "The bold oblique style of Bitstream Vera Sans: heavy, right-slanted strokes for strong emphasis."
+weight = 700
+italic = true
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "fca0d4eeac1ced7e75e1b2274c869a351d2d83b5ed1f61d249e7bcc477c33ebe"
+bytes = 63208
+
+[[font.files.sources]]
+kind = "bundled"
+path = "bitstream_vera/VeraBI.ttf"
+
+[[font]]
+id = "noto-sans-regular"
+family = "Noto Sans"
+designer = "Monotype Design Team"
+description = "A plain, even sans-serif from Google's Noto collection, which aims to cover every language; a neutral, readable choice for menus, dialogue and long text."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Cyrl", "Deva", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans/COPYRIGHT.txt"
+sha256 = "3efef4aa53b2e885be69f5332faba1dce24e51284373c1064e1dc76feda5b998"
+bytes = 92
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5"
+bytes = 825628
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd13935d6ceead9fd47043e435612dccb7efa/fonts/NotoSans/full/ttf/NotoSans-Regular.ttf"
+
+[[font]]
+id = "noto-sans-bold"
+family = "Noto Sans"
+designer = "Monotype Design Team"
+description = "The bold weight of Noto Sans: the same plain, even sans-serif with heavier strokes, for headings, buttons and emphasis."
+weight = 700
+italic = false
+kinds = ["readable"]
+scripts = ["Cyrl", "Deva", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans/COPYRIGHT.txt"
+sha256 = "3efef4aa53b2e885be69f5332faba1dce24e51284373c1064e1dc76feda5b998"
+bytes = 92
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "3a08a47daa00cade516425c15c57615aef2fd418ec9811a7b9f465088f92cc05"
+bytes = 838072
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd13935d6ceead9fd47043e435612dccb7efa/fonts/NotoSans/full/ttf/NotoSans-Bold.ttf"
+
+[[font]]
+id = "atkinson-hyperlegible-next-regular"
+family = "Atkinson Hyperlegible Next"
+designer = "Elliott Scott, Megan Eiswerth, Linus Boman, Theodore Petrosky, Letters from Sweden"
+description = "A sans-serif from the Braille Institute, designed for readers with low vision, with unambiguous, distinctive letter shapes that make each character easy to recognize."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/atkinson-hyperlegible-next/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/atkinson-hyperlegible-next/OFL.txt"
+sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
+bytes = 4524
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/atkinson-hyperlegible-next/COPYRIGHT.txt"
+sha256 = "0e8094467345d8a1be4d4b7fdf467d382e8ed500fccd3f7c62d21ccdab1c2c7c"
+bytes = 127
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "88ed5c31a71584c7772963b02d04bef1eb7e3d2e9c8b9cb204339b1f82cf432c"
+bytes = 65068
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/googlefonts/atkinson-hyperlegible-next/7925f50f649b3813257faf2f4c0b381011f434f1/fonts/ttf/AtkinsonHyperlegibleNext-Regular.ttf"
+
+[[font]]
+id = "atkinson-hyperlegible-next-bold"
+family = "Atkinson Hyperlegible Next"
+designer = "Elliott Scott, Megan Eiswerth, Linus Boman, Theodore Petrosky, Letters from Sweden"
+description = "The bold weight of Atkinson Hyperlegible Next: the same distinctive, low-vision-friendly letter shapes with heavier strokes, for headings and emphasis."
+weight = 700
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/atkinson-hyperlegible-next/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/atkinson-hyperlegible-next/OFL.txt"
+sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
+bytes = 4524
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/atkinson-hyperlegible-next/COPYRIGHT.txt"
+sha256 = "0e8094467345d8a1be4d4b7fdf467d382e8ed500fccd3f7c62d21ccdab1c2c7c"
+bytes = 127
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "994414047df66bb4998d01c1cb1eeb4a2ddc4622d1aa56bbb8adbeca7645b041"
+bytes = 66792
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/googlefonts/atkinson-hyperlegible-next/7925f50f649b3813257faf2f4c0b381011f434f1/fonts/ttf/AtkinsonHyperlegibleNext-Bold.ttf"
+
+[[font]]
+id = "lexend-regular"
+family = "Lexend"
+designer = "Bonnie Shaver-Troup, Thomas Jockin"
+description = "A wide, openly spaced sans-serif created to reduce visual stress and make reading easier, first designed with dyslexic and struggling readers in mind."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/lexend/OFL.txt"
+reserved_font_name = "RevReading Lexend"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/lexend/OFL.txt"
+sha256 = "2350f3ac22769acdacf2ffa1d7e30e35131b75ff6a45e459b21a27edde058294"
+bytes = 4529
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/lexend/OFL.txt"
+sha256 = "2350f3ac22769acdacf2ffa1d7e30e35131b75ff6a45e459b21a27edde058294"
+bytes = 4529
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "e2082c28389e9871d5d77ae9163d5c0c1c259fe39bdac91f73d56a600b61f60f"
+bytes = 100264
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/googlefonts/lexend/7894f02b2e7eabc48595f1d4eff3b17b48c6e651/fonts/lexend/ttf/Lexend-Regular.ttf"
+
+[[font]]
+id = "jetbrains-mono-regular"
+family = "JetBrains Mono"
+designer = "Philipp Nurullin, Konstantin Bulenkov"
+description = "A monospaced face made for programmers, every character the same width, with tall lowercase letters; suits code, consoles, scores and tables."
+weight = 400
+italic = false
+kinds = ["monospace"]
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/jetbrains-mono/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/jetbrains-mono/OFL.txt"
+sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
+bytes = 4492
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/jetbrains-mono/COPYRIGHT.txt"
+sha256 = "a23c7537b5b8940f9ae554a6aa22e04cf1d42b50f9a903becda889d37106bed9"
+bytes = 95
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f"
+bytes = 273900
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9/fonts/ttf/JetBrainsMono-Regular.ttf"
+
+[[font]]
+id = "jetbrains-mono-bold"
+family = "JetBrains Mono"
+designer = "Philipp Nurullin, Konstantin Bulenkov"
+description = "The bold weight of JetBrains Mono: the same fixed-width letters with heavier strokes, for highlighted code and console headings."
+weight = 700
+italic = false
+kinds = ["monospace"]
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/jetbrains-mono/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/jetbrains-mono/OFL.txt"
+sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
+bytes = 4492
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/jetbrains-mono/COPYRIGHT.txt"
+sha256 = "a23c7537b5b8940f9ae554a6aa22e04cf1d42b50f9a903becda889d37106bed9"
+bytes = 95
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb"
+bytes = 277828
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9/fonts/ttf/JetBrainsMono-Bold.ttf"
+
+[[font]]
+id = "noto-sans-mono-regular"
+family = "Noto Sans Mono"
+designer = "Monotype Design Team"
+description = "A monospaced sans-serif from Google's Noto collection, every character the same width; suits code, consoles, logs and aligned columns of numbers."
+weight = 400
+italic = false
+kinds = ["monospace"]
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-mono/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-mono/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-mono/COPYRIGHT.txt"
+sha256 = "3efef4aa53b2e885be69f5332faba1dce24e51284373c1064e1dc76feda5b998"
+bytes = 92
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "65b5e2b2c4a1fba9ae8be1f026cb35b03dcb8886d9b2a4147054fde12f7e767d"
+bytes = 596428
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd13935d6ceead9fd47043e435612dccb7efa/fonts/NotoSansMono/hinted/ttf/NotoSansMono-Regular.ttf"
+
+[[font]]
+id = "press-start-2p-regular"
+family = "Press Start 2P"
+designer = "CodeMan38"
+description = "A pixel font based on the lettering of 1980s Namco arcade games, drawn on an 8-pixel grid; crisp at 8, 16 and other multiples of 8 pixels, for retro titles and HUDs."
+weight = 400
+italic = false
+kinds = ["pixel"]
+grid = 8
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/press-start-2p/OFL.txt"
+reserved_font_name = "Press Start 2P"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/press-start-2p/OFL.txt"
+sha256 = "3d8c34c1211e8f9b231de41a87f3bae476174cd3d5d3e0f09b109213b0828b45"
+bytes = 4508
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/press-start-2p/OFL.txt"
+sha256 = "3d8c34c1211e8f9b231de41a87f3bae476174cd3d5d3e0f09b109213b0828b45"
+bytes = 4508
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "fontlog"
+origin = "licenses/press-start-2p/FONTLOG.txt"
+sha256 = "0dadb567c03f885bf44fbd2d71102021afce9490dc4a921c42c6d3b3734c858d"
+bytes = 3091
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "034c77f1f05ec89421e4a63f0e3a4ca1ecf852cc6d2bf611f126f275728e017d"
+bytes = 118204
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/pressstart2p/PressStart2P-Regular.ttf"
+
+[[font]]
+id = "monogram-regular"
+family = "Monogram"
+designer = "Vinicius Menezio"
+description = "A compact, monospaced bitmap font made for games, legible at small and large sizes, with the blocky look of classic pixel art."
+weight = 400
+italic = false
+kinds = ["pixel"]
+grid = 16
+scripts = ["Grek", "Latn"]
+
+[font.license]
+spdx = "CC0-1.0"
+text = "licenses/monogram/LICENSE.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/monogram/LICENSE.txt"
+sha256 = "860d7a0d17d78cafa6259868eddc9d267f644f5e5572b8b23f6f274cd31784cb"
+bytes = 7420
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/monogram/COPYRIGHT.txt"
+sha256 = "17a957ef3d9b84bb485265e4cb7dd19d8d41234609dcf1e46eed1fce1288d932"
+bytes = 32
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "0a9b4ec97046e0297bc9f40a12338bfaac0695c95349b6a15514f86618ef8e0a"
+bytes = 55364
+
+[[font.files.sources]]
+kind = "url"
+url = "https://gitlab.com/datagoblin/monogram/-/raw/19fde16e15d229f69e55520bec093d05aee5eca7/source/itch/html-tester/monogram-extended.ttf"
+
+[[font]]
+id = "pixelify-sans-regular"
+family = "Pixelify Sans"
+designer = "Stefie Justprince"
+description = "A pixel-style sans-serif whose letters are built from square pixels, in the spirit of 1980s computer graphics and video game type."
+weight = 400
+italic = false
+kinds = ["pixel"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/pixelify-sans/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/pixelify-sans/OFL.txt"
+sha256 = "34b5d28aebcb26adae3e1fb74842b5c6a3915fb721036ea2b3444f18954331dd"
+bytes = 4488
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/pixelify-sans/COPYRIGHT.txt"
+sha256 = "46b294b9bdf0ec80fed83c1b226b69f0d38552d2b47be2cf7b418f6e3bc8490c"
+bytes = 91
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "5436d485d1713afa376e1744911cbbcc0849eae1eb55ec9bc34c0753993ffef9"
+bytes = 93780
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/eifetx/Pixelify-Sans/39df74aba80df8157546034b878e8be1eb565ced/fonts/ttf/PixelifySans-Regular.ttf"
+
+[[font]]
+id = "silkscreen-regular"
+family = "Silkscreen"
+designer = "Jason Kottke"
+description = "A capitals-only pixel typeface designed for crisp type at small sizes on screen, with a chunky retro-computing look that also holds up large."
+weight = 400
+italic = false
+kinds = ["pixel"]
+grid = 8
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/silkscreen/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/silkscreen/OFL.txt"
+sha256 = "b841352f14bfc3e79b872ede3c05aa49ba816218a53cb2a07c6624ccf38a2ea1"
+bytes = 4487
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/silkscreen/COPYRIGHT.txt"
+sha256 = "3edbb5895c888be288227847bdd65a4e5b51b912146a1967c1af1815a222bdac"
+bytes = 90
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "c845473330b94c2079ce9af01c51ac8ba2d99c24f4d14c039843bbb8e642ebd8"
+bytes = 32220
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/googlefonts/silkscreen/48cdb7d5f6c18e0e14b3c325c942f57afcb370bb/fonts/ttf/Silkscreen-Regular.ttf"
+
+[[font]]
+id = "bungee-regular"
+family = "Bungee"
+designer = "David Jonathan Ross"
+description = "A heavy, blocky capitals-only display face inspired by vertical urban signage, for titles, signs and short, punchy labels."
+weight = 400
+italic = false
+kinds = ["display"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/bungee/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/bungee/OFL.txt"
+sha256 = "d5787a50dde5be6c6daecab9ed459939b1bc37cff0d0e00257eaf1ec2cf4c16c"
+bytes = 4473
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/bungee/COPYRIGHT.txt"
+sha256 = "51a4efac0111122f135ee87247ec6171099e06b85d34723ad2f78621a11337bf"
+bytes = 76
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "authors"
+origin = "licenses/bungee/AUTHORS.txt"
+sha256 = "36e0167ccf981745f85099fddbe717672c271a1dca91d2db6fc48adaaed0733e"
+bytes = 289
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "c4f5361ce120af3e6b9156d0bf379fa19cda2ea0cd18ac01fd99596c6bf66e3f"
+bytes = 118996
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/bungee/Bungee-Regular.ttf"
+
+[[font]]
+id = "russo-one-regular"
+family = "Russo One"
+designer = "Jovanny Lemonad"
+description = "A heavy display sans with squarish, rounded letters, designed for headlines and logotypes: simple, stylish and casual."
+weight = 400
+italic = false
+kinds = ["display"]
+scripts = ["Cyrl", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/russo-one/OFL.txt"
+reserved_font_name = "Russo"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/russo-one/OFL.txt"
+sha256 = "03c7ab438ff03031e2298851bc3aa9d6c3818469774a5a08d95b51f6d7ca04b6"
+bytes = 4484
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/russo-one/OFL.txt"
+sha256 = "03c7ab438ff03031e2298851bc3aa9d6c3818469774a5a08d95b51f6d7ca04b6"
+bytes = 4484
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "fontlog"
+origin = "licenses/russo-one/FONTLOG.txt"
+sha256 = "9e60016bc61e7679a47f7341664c59e43039bc58c9bf402a867c601e8659bcb9"
+bytes = 1425
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "bc0abcc660bd8b7ad3000ecb2898a27c58a29a50f7ec81652fa12e75148d09df"
+bytes = 39124
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/russoone/RussoOne-Regular.ttf"
+
+[[font]]
+id = "orbitron-regular"
+family = "Orbitron"
+designer = "Matt McInerney"
+description = "A geometric display sans in the style of science-fiction lettering, for futuristic titles, spaceship signage and HUDs."
+weight = 400
+italic = false
+kinds = ["display"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/orbitron/OFL.txt"
+reserved_font_name = "Orbitron"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/orbitron/OFL.txt"
+sha256 = "8eac52bc8ada70d211e0cada8332542248af55a12e7ec9b32fbf9eba10ba4819"
+bytes = 4520
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/orbitron/OFL.txt"
+sha256 = "8eac52bc8ada70d211e0cada8332542248af55a12e7ec9b32fbf9eba10ba4819"
+bytes = 4520
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "f42db2dd16e642258e35782916eceb1dcdbea06fb958d77ad71dc5963587e8fd"
+bytes = 38576
+
+[[font.files.sources]]
+kind = "url"
+url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/orbitron/Orbitron%5Bwght%5D.ttf"
+
+[[font]]
+id = "noto-sans-arabic-regular"
+family = "Noto Sans Arabic"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Arabic sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Arabic menus, dialogue and running text."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Arab"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-arabic/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-arabic/LICENSE"
+sha256 = "91053c23e8a0fe5fc9b5fdbe5ff74ceffd66f6f996c123f1a6ca4c23487c1fff"
+bytes = 4380
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-arabic/COPYRIGHT.txt"
+sha256 = "27a1c0397b085de6cb1f949f8f3f10d2ab60efd99631133199373ab007e45f07"
+bytes = 78
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "40b54820d53b3c2e40e437cc47afe084a8a8997a90656a593f16982a030dace2"
+bytes = 151388
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-arabic"
+version = "5.3.0"
+subset = "arabic"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-hebrew-regular"
+family = "Noto Sans Hebrew"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Hebrew sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Hebrew menus, dialogue and running text."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Hebr"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-hebrew/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-hebrew/LICENSE"
+sha256 = "7387750a626d005e86adc8b9321567f001fc2f6ef5c8f275261c454fe86981d4"
+bytes = 4380
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-hebrew/COPYRIGHT.txt"
+sha256 = "69bc7c94e52f5a1bd763f857102f2c2274b7704e604ff79c0a843d5310b3baab"
+bytes = 78
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "47202b2373dbd7f2aa17958ff4585ade5020eda652016fcb9425356534894e10"
+bytes = 17220
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-hebrew"
+version = "5.3.0"
+subset = "hebrew"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-devanagari-regular"
+family = "Noto Sans Devanagari"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Devanagari sans-serif from Google's Noto collection, for Hindi, Marathi, Nepali and other languages written in Devanagari."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Deva"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-devanagari/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-devanagari/LICENSE"
+sha256 = "79c44862256af9a67fc23df7c45ae289e730c7f6d4f8fb8ef593bd3c314b6d6d"
+bytes = 4384
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-devanagari/COPYRIGHT.txt"
+sha256 = "4b01753e038e0b4e22448b7607e8a0b2382346065749dd688d6d390afed21cbe"
+bytes = 82
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "de3b255978ea080faf14c20966d421200d45a90b6d91adc47d83d030d8061df9"
+bytes = 189564
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-devanagari"
+version = "5.3.0"
+subset = "devanagari"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-thai-regular"
+family = "Noto Sans Thai"
+designer = "Monotype Design Team"
+description = "A modern, loopless Thai sans-serif from Google's Noto collection, the clean style seen in headlines and signage; for Thai menus and dialogue."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Thai"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-thai/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-thai/LICENSE"
+sha256 = "bd85ada3eef71267263e0fd24a40ae20380015c7cf1afa0c27a4340b03431320"
+bytes = 4378
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-thai/COPYRIGHT.txt"
+sha256 = "c66f7479bb965cf9a2f401497b084a1c3d85e1ade9c96611106c2ee913bafa83"
+bytes = 76
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "701ae675851cf42d80a822a583b99811be33987cde095a3d9dc10f72fc9d535a"
+bytes = 20488
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-thai"
+version = "5.3.0"
+subset = "thai"
+weight = 400
+style = "normal"

@@ -7,6 +7,8 @@ from glitchygames.camera import Camera2D
 from glitchygames.display_mode import set_display_mode
 from glitchygames.effects.shake import Shake, ShakeAxis, ShakeStyle
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class TestCamera2DApply:
     """World-to-screen coordinate conversion."""

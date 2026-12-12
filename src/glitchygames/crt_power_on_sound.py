@@ -126,7 +126,8 @@ FLYBACK_WHINE_FADE_OUT_SECONDS: Final[float] = 0.25
 FLYBACK_WHINE_VOLUME: Final[float] = 0.05
 # The static: white noise band-passed by two FIR filters (high-pass, then low-pass), at full
 # level as the picture opens, decaying to a quarter by the warm-up, then thinning out to nothing
-# as the picture settles
+# as the picture settles. Normalized: filtered noise overshoots by an amount that depends on the
+# mixer's rate (peaks 1.19 at 22,050 Hz and 1.09 at 32,000 Hz before, 2026-11-29)
 STATIC_LOWEST_HZ: Final[float] = 400.0
 STATIC_HIGHEST_HZ: Final[float] = 7000.0
 STATIC_ATTACK_SECONDS: Final[float] = 0.005
@@ -235,6 +236,7 @@ STATIC_SOUND: Final[CrtSound] = CrtSound(
             )
         },
         filter=Filter('low_pass', STATIC_HIGHEST_HZ),
+        normalize=True,
         envelope=EnvelopeSpec(
             attack=STATIC_ATTACK_SECONDS,
             decay=STATIC_OPENING_SECONDS - STATIC_ATTACK_SECONDS,

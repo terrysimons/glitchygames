@@ -17,9 +17,7 @@ from typing import TYPE_CHECKING
 import pygame
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.color import RGBA_COMPONENT_COUNT
-
-from .constants import MAGENTA_TRANSPARENT
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -178,22 +176,21 @@ def can_pan_to(*, offset_x: int, offset_y: int) -> bool:
 
 
 def transparent_pixel_for(pixels: Sequence[Pixel]) -> Pixel:
-    """Return the transparent (magenta) pixel in the form the pixel data uses.
+    """Return the transparent pixel for the pixel data: the transparency key.
 
-    Pixel data that holds any RGBA pixel is RGBA data, whose magenta is opaque
-    (255, 0, 255, 255), as the editor's own RGBA canvases are filled; all-RGB data gets
-    RGB magenta.
+    The key is magenta at alpha 0 (``TRANSPARENCY_KEY_COLOR``), the only transparent form, as
+    the editor's own canvases are filled; a pan of RGB data then holds RGBA pixels too, as a
+    loaded frame with a transparent pixel does.
 
     Args:
-        pixels: The pixel data.
+        pixels: The pixel data (any form: the key is the same for every one).
 
     Returns:
         The transparent pixel.
 
     """
-    if any(len(pixel) == RGBA_COMPONENT_COUNT for pixel in pixels):
-        return (*MAGENTA_TRANSPARENT, 255)
-    return MAGENTA_TRANSPARENT
+    del pixels  # one key for every pixel data
+    return TRANSPARENCY_KEY_COLOR
 
 
 def shift_pixels(

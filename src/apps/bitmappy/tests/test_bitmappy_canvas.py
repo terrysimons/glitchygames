@@ -10,6 +10,7 @@ from bitmappy.canvas_interfaces import (
     AnimatedCanvasInterface,
     StaticCanvasInterface,
 )
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
@@ -141,15 +142,6 @@ class TestCanvasInterfaces:
         assert callable(interface.set_pixel_data)
         assert callable(interface.get_dimensions)
 
-    def test_static_sprite_serializer(self):
-        """Test static sprite serializer functionality."""
-        # Test StaticSpriteSerializer initialization - takes no arguments
-        serializer = canvas_interfaces.StaticSpriteSerializer()
-
-        # Test basic properties - StaticSpriteSerializer doesn't have canvas_sprite attribute
-        # It's an abstract base class, so we just verify it can be instantiated
-        assert serializer is not None
-
 
 class TestAnimatedCanvasInterfaceGetPixelAtWithAnimatedSprite:
     """Test AnimatedCanvasInterface.get_pixel_at with actual animated sprite data."""
@@ -187,7 +179,7 @@ class TestAnimatedCanvasInterfaceGetPixelAtWithAnimatedSprite:
 
         interface = AnimatedCanvasInterface(canvas_sprite)
         result = interface.get_pixel_at(100, 100)
-        assert result == MAGENTA
+        assert result == TRANSPARENCY_KEY_COLOR
 
     def test_get_pixel_at_rgb_pixel_converts_to_rgba(self, mocker):
         """Test get_pixel_at converts RGB pixel to RGBA."""
@@ -252,8 +244,8 @@ class TestAnimatedCanvasInterfaceSetPixelAtFullPath:
         frame.set_pixel_data(magenta_pixels)
         animated_sprite.add_animation('idle', [frame])
         animated_sprite.set_animation('idle')
-        # Pre-populate cache
-        animated_sprite._surface_cache['idle_0'] = surface
+        # Pre-populate cache (keyed by the frame)
+        animated_sprite._surface_cache[frame] = surface
 
         canvas_sprite.animated_sprite = animated_sprite
         canvas_sprite.current_animation = 'idle'
@@ -265,7 +257,7 @@ class TestAnimatedCanvasInterfaceSetPixelAtFullPath:
         interface.set_pixel_at(0, 0, RED)
 
         # Cache should be cleared for this frame
-        assert 'idle_0' not in animated_sprite._surface_cache
+        assert frame not in animated_sprite._surface_cache
 
     def test_set_pixel_at_triggers_pixel_update_event(self, mocker):
         """Test set_pixel_at triggers on_pixel_update_event if available."""
@@ -464,26 +456,20 @@ class TestStaticCanvasInterfaceSetPixelAtDeeper:
 class TestAnimatedCanvasInterfaceControllerDragActiveDeeper:
     """Test _is_controller_drag_active with multiple controllers."""
 
-    def test_multiple_controllers_one_active(self, mocker):
-        """Test returns True when one of multiple controllers has active drag."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.controller_drags = {
+    def test_multiple_controllers_one_active(self, bitmap_editor):
+        """One of several controllers dragging (on the editor's handler) is a drag active."""
+        bitmap_editor.controller_handler.controller_drags.update({
             0: {'active': False, 'pixels_drawn': []},
             1: {'active': True, 'pixels_drawn': [(1, 2, RED, GREEN)]},
-        }
-        del canvas_sprite.animated_sprite
+        })
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert interface._is_controller_drag_active() is True
+        assert bitmap_editor.canvas.canvas_interface._is_controller_drag_active() is True
 
-    def test_all_controllers_inactive(self, mocker):
-        """Test returns False when all controllers are inactive."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.controller_drags = {
+    def test_all_controllers_inactive(self, bitmap_editor):
+        """Drags that have all ended are no drag active."""
+        bitmap_editor.controller_handler.controller_drags.update({
             0: {'active': False, 'pixels_drawn': []},
             1: {'active': False, 'pixels_drawn': []},
-        }
-        del canvas_sprite.animated_sprite
+        })
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert interface._is_controller_drag_active() is False
+        assert bitmap_editor.canvas.canvas_interface._is_controller_drag_active() is False

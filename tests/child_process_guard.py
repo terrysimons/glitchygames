@@ -433,4 +433,6 @@ def install_popen_recorder() -> None:
         for guard in RECORDING_GUARDS:
             guard.record(process=self, leads_group=leads_group)
 
-    subprocess.Popen.__init__ = recording_init  # type: ignore[method-assign]
+    # The only way to see every Popen made (audit events carry no Popen object or pid): a ty
+    # suppression, the owner's yes, 2026-11-29
+    subprocess.Popen.__init__ = recording_init  # ty: ignore[invalid-assignment]

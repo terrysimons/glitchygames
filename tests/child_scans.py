@@ -27,16 +27,19 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 from glitchygames.process import OutputCapture, run_command
 from tests.ast_scanning import PROJECT_ROOT, module_name_of
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
 # The JSON values a scan takes and returns
-type JsonValue = bool | int | float | str | list[JsonValue] | dict[str, JsonValue] | None
+# What a scan is given: JSON only read here (serialized for the child), so any sequence or mapping
+type JsonArgument = (
+    bool | int | float | str | Sequence[JsonArgument] | Mapping[str, JsonArgument] | None
+)
 
 # The slowest scan (every tracked file's lines) takes a few seconds; far past it, a child that
 # hangs is killed and the test fails
@@ -49,7 +52,18 @@ class ChildScanError(RuntimeError):
     """A scan's child process failed: its exit status and standard error say why."""
 
 
-def scan_module_name(*, scan: Callable[..., object]) -> str:
+class ModuleLevelScan[ResultT_co](Protocol):
+    """A scan: a function, named by its module and name so a child can import it."""
+
+    __name__: str
+    __qualname__: str
+
+    def __call__(self, *arguments: Any, **options: Any) -> ResultT_co:
+        """Run the scan."""
+        ...
+
+
+def scan_module_name(*, scan: ModuleLevelScan[object]) -> str:
     """Return the module a scan is imported from in the child, from the file that defines it.
 
     The file decides, not ``scan.__module__``: pytest imports a test file under a name of its own
@@ -78,7 +92,7 @@ def scan_module_name(*, scan: Callable[..., object]) -> str:
 
 
 def scan_in_child[ResultT](
-    *, scan: Callable[..., ResultT], arguments: Mapping[str, JsonValue] | None = None
+    *, scan: ModuleLevelScan[ResultT], arguments: Mapping[str, JsonArgument] | None = None
 ) -> ResultT:
     """Run ``scan(**arguments)`` in a child process and return its result.
 

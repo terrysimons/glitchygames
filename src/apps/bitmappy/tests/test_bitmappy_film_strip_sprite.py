@@ -8,10 +8,12 @@ from src.apps.bitmappy.tests.film_strip_support import (
     frame_color_for_index,
     make_real_animated_sprite,
 )
+from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy import film_strip
 from bitmappy.film_strip_sprite import FilmStripSprite
 from glitchygames import events
+from glitchygames.checks import MissingValueError
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -29,14 +31,14 @@ STRIP_WIDTH = 400
 STRIP_HEIGHT = 120
 
 
-def left_click_event(position: tuple[int, int]) -> events.HashableEvent:
+def left_click_event(position: tuple[int, int]) -> events.MouseButtonEvent:
     """Build a real left MOUSEBUTTONDOWN event.
 
     Returns:
         The event.
 
     """
-    return events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
+    return events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
 def make_strip_sprite(*, with_animation: bool = True) -> FilmStripSprite:
@@ -71,7 +73,7 @@ def screen_center_of_frame(sprite: FilmStripSprite, frame_index: int) -> tuple[i
     """
     assert sprite.film_strip_widget is not None
     frame_rect = sprite.film_strip_widget.frame_layouts['idle', frame_index]
-    return (sprite.rect.x + frame_rect.centerx, sprite.rect.y + frame_rect.centery)
+    return (int(sprite.rect.x + frame_rect.centerx), int(sprite.rect.y + frame_rect.centery))
 
 
 def drawn_thumbnail_color(sprite: FilmStripSprite, frame_index: int) -> tuple[int, int, int]:
@@ -83,7 +85,8 @@ def drawn_thumbnail_color(sprite: FilmStripSprite, frame_index: int) -> tuple[in
     """
     assert sprite.film_strip_widget is not None
     frame_rect = sprite.film_strip_widget.frame_layouts['idle', frame_index]
-    return tuple(sprite.image.get_at(frame_rect.center))[:3]
+    red, green, blue, _alpha = sprite.image.get_at(frame_rect.center)
+    return (red, green, blue)
 
 
 class TestFilmStripSprite:
@@ -155,7 +158,7 @@ class TestFilmStripSprite:
         widget = sprite.film_strip_widget
         assert widget is not None
         canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
 
         sprite.on_left_mouse_button_down_event(left_click_event((500, 500)))
 
@@ -199,7 +202,7 @@ class TestFilmStripSprite:
         sprite = FilmStripSprite(film_strip_widget)
         canvas = RecordingCanvas()
 
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
 
         assert sprite.parent_canvas is canvas
 
@@ -207,7 +210,7 @@ class TestFilmStripSprite:
         """Test that clicking a frame shows it on the parent canvas."""
         sprite = make_strip_sprite()
         canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
 
         sprite.on_left_mouse_button_down_event(left_click_event(screen_center_of_frame(sprite, 0)))
 
@@ -222,13 +225,13 @@ class TestFilmStripSprite:
         widget = sprite.film_strip_widget
         assert widget is not None
         canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
         label_rect = widget.animation_layouts['idle']
 
         sprite.on_left_mouse_button_down_event(
             left_click_event((
-                sprite.rect.x + label_rect.centerx,
-                sprite.rect.y + label_rect.centery,
+                int(sprite.rect.x + label_rect.centerx),
+                int(sprite.rect.y + label_rect.centery),
             )),
         )
 
@@ -261,7 +264,7 @@ class TestFilmStripSprite:
         """
         sprite = make_strip_sprite()
         canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
 
         sprite.on_left_mouse_button_down_event(left_click_event(screen_center_of_frame(sprite, 2)))
 
@@ -559,6 +562,9 @@ class TestFilmStripSpriteColorSampling:
 
         assert parent_scene.slider_values == {}
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Error sampling color from frame'
+    )
     def test_malformed_pixel_is_logged_not_raised(self, real_film_strip_sprite, caplog):
         """A pixel that is not RGB or RGBA is logged and the sliders are left alone."""
         sprite = real_film_strip_sprite
@@ -658,15 +664,17 @@ class TestFilmStripSpriteCanvasDimensions:
     def test_parent_scene_canvas_size_is_used_without_a_parent_canvas(
         self,
         real_film_strip_sprite,
+        bitmap_editor,
     ):
-        """Without a parent canvas, the parent scene's canvas size is used."""
+        """Without a parent canvas, the parent scene's (the real editor's) canvas size is used."""
         sprite = real_film_strip_sprite
-        sprite.parent_canvas = None  # type: ignore[assignment]
-        parent_scene = RecordingParentScene()
-        parent_scene.canvas = RecordingCanvas(pixels_across=7, pixels_tall=8)  # type: ignore[attr-defined]
-        sprite.parent_scene = parent_scene  # type: ignore[assignment]
+        sprite.parent_canvas = None
+        sprite.parent_scene = bitmap_editor
 
-        assert sprite._get_canvas_dimensions() == (7, 8)
+        assert sprite._get_canvas_dimensions() == (
+            bitmap_editor.canvas.pixels_across,
+            bitmap_editor.canvas.pixels_tall,
+        )
 
     def test_default_size_is_32_by_32(self, real_film_strip_sprite):
         """With no canvas anywhere, the size is 32x32."""
@@ -678,6 +686,9 @@ class TestFilmStripSpriteCanvasDimensions:
 class TestFilmStripSpriteImageDrops:
     """Test replacing and inserting frames from dropped image files."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
+    )
     def test_unreadable_file_converts_to_nothing(self, real_film_strip_sprite, tmp_path):
         """A file that is not an image gives no frame."""
         sprite = real_film_strip_sprite
@@ -725,25 +736,27 @@ class TestFilmStripSpriteImageDrops:
             (0, 0, 255, 255),
         ]
 
-    def test_dropped_png_replaces_the_frame(self, real_film_strip_sprite, tmp_path):
+    @pytest.mark.draws_frames
+    def test_dropped_png_replaces_the_frame(self, tmp_path):
         """A real dropped PNG (no mocked conversion) replaces the frame it was dropped on."""
-        sprite = real_film_strip_sprite
-        widget = sprite.film_strip_widget
-        assert widget is not None
-        assert widget.animated_sprite is not None
-        sprite.parent_canvas = RecordingCanvas(pixels_across=2, pixels_tall=2)  # type: ignore[assignment]
-        image_path = write_png(
-            path=tmp_path / 'green.png',
-            size=(2, 2),
-            color=(0, 255, 0),
-            alpha=False,
-        )
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            image_path = editor.write_picture(tmp_path / 'green.png', color=(0, 255, 0))
+            canvas = editor.scene.canvas
 
-        assert sprite._replace_frame_with_image(image_path, 'idle', 0) is True
-        assert (
-            widget.animated_sprite.animations['idle'][0].get_pixel_data() == [(0, 255, 0, 255)] * 4
-        )
+            replaced = editor.strip_sprite('strip_1')._replace_frame_with_image(
+                str(image_path), 'strip_1', 0
+            )
 
+            assert replaced is True
+            assert canvas.animated_sprite.animations['strip_1'][0].get_pixel_data() == [
+                (0, 255, 0, 255)
+            ] * (canvas.pixels_across * canvas.pixels_tall)
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
+    )
     def test_replace_fails_when_the_image_cannot_be_converted(
         self,
         real_film_strip_sprite,
@@ -761,6 +774,9 @@ class TestFilmStripSpriteImageDrops:
         assert sprite._replace_frame_with_image(str(broken_path), 'idle', 0) is False
         assert widget.animated_sprite.animations['idle'][0] is original_frame
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: No animated sprite available'
+    )
     def test_replace_fails_without_an_animated_sprite(self, real_film_strip_sprite, tmp_path):
         """A widget with no sprite cannot have a frame replaced."""
         sprite = real_film_strip_sprite
@@ -770,6 +786,9 @@ class TestFilmStripSpriteImageDrops:
 
         assert sprite._replace_frame_with_image(image_path, 'idle', 0) is False
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Frame index 5 out of range'
+    )
     def test_replace_fails_for_a_frame_that_does_not_exist(self, real_film_strip_sprite, tmp_path):
         """A frame index past the animation's end is refused."""
         sprite = real_film_strip_sprite
@@ -781,37 +800,30 @@ class TestFilmStripSpriteImageDrops:
         assert sprite._replace_frame_with_image(image_path, 'idle', 5) is False
         assert sprite.film_strip_widget.animated_sprite.animations['idle'] == frames_before
 
-    def test_replacing_the_selected_frame_shows_it_on_the_canvas(
-        self,
-        real_film_strip_sprite,
-        tmp_path,
-    ):
-        """Replacing the frame the scene has selected shows the new frame on the canvas."""
+    @pytest.mark.draws_frames
+    def test_replacing_the_selected_frame_shows_it_on_the_canvas(self, tmp_path):
+        """Replacing the frame the editor has selected shows the new pixels on the screen."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            image_path = editor.write_picture(tmp_path / 'blue.png', color=BLUE)
+
+            editor.strip_sprite('strip_1')._replace_frame_with_image(str(image_path), 'strip_1', 0)
+            editor.settle()
+
+            assert editor.canvas_screen_rgb(x=1, y=1) == BLUE
+
+    def test_a_replace_needs_the_editor(self, real_film_strip_sprite, tmp_path):
+        """A strip with no editor has no undo history to put the replace on: it is refused."""
         sprite = real_film_strip_sprite
-        widget = sprite.film_strip_widget
-        assert widget is not None
-        assert widget.animated_sprite is not None
         image_path = write_png(path=tmp_path / 'blue.png', size=(2, 2), color=BLUE, alpha=False)
-        parent_scene = RecordingParentScene()
-        parent_scene.selected_animation = 'idle'  # type: ignore[attr-defined]
-        parent_scene.selected_frame = 1  # type: ignore[attr-defined]
-        canvas = RecordingCanvas()
-        parent_scene.canvas = canvas  # type: ignore[attr-defined]
-        sprite.parent_scene = parent_scene  # type: ignore[assignment]
 
-        assert sprite._replace_frame_with_image(image_path, 'idle', 1) is True
-        new_frame = widget.animated_sprite.animations['idle'][1]
-        # The image is scaled to the scene canvas's 4x3 pixels
-        assert new_frame.get_size() == (4, 3)
-        assert set(new_frame.get_pixel_data()) == {(*BLUE, 255)}
-        assert canvas.shown_frames == [('idle', 1)]
+        with pytest.raises(MissingValueError, match='parent scene'):
+            sprite._replace_frame_with_image(image_path, 'idle', 0)
 
-    def test_canvas_is_not_updated_without_a_parent_scene(self, real_film_strip_sprite):
-        """Without a parent scene there is no canvas to update."""
-        sprite = real_film_strip_sprite
-
-        assert sprite._should_update_canvas_frame('idle', 0) is False
-
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
+    )
     def test_insert_fails_when_the_image_cannot_be_converted(
         self, real_film_strip_sprite, tmp_path
     ):
@@ -825,6 +837,9 @@ class TestFilmStripSpriteImageDrops:
         assert sprite.film_strip_widget.animated_sprite is not None
         assert len(sprite.film_strip_widget.animated_sprite.animations['idle']) == 2
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: No current animation selected'
+    )
     def test_insert_fails_without_a_current_animation(self, real_film_strip_sprite, tmp_path):
         """A widget with no current animation cannot take a new frame."""
         sprite = real_film_strip_sprite
@@ -836,19 +851,21 @@ class TestFilmStripSpriteImageDrops:
         assert sprite.film_strip_widget.animated_sprite is not None
         assert len(sprite.film_strip_widget.animated_sprite.animations['idle']) == 2
 
-    def test_insert_appends_the_frame_and_tells_the_scene(self, real_film_strip_sprite, tmp_path):
-        """An inserted frame goes at the end, is selected, and the scene is told."""
-        sprite = real_film_strip_sprite
-        widget = sprite.film_strip_widget
-        assert widget is not None
-        assert widget.animated_sprite is not None
-        sprite.parent_canvas = RecordingCanvas(pixels_across=2, pixels_tall=2)  # type: ignore[assignment]
-        image_path = write_png(path=tmp_path / 'blue.png', size=(2, 2), color=BLUE, alpha=False)
-        parent_scene = RecordingParentScene()
-        sprite.parent_scene = parent_scene  # type: ignore[assignment]
+    @pytest.mark.draws_frames
+    def test_insert_appends_the_frame_and_tells_the_scene(self, tmp_path):
+        """An inserted frame goes at the end and is selected, in the strip and the editor."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            image_path = editor.write_picture(tmp_path / 'blue.png', color=BLUE)
+            strip = editor.strip_sprite('strip_1')
+            canvas = editor.scene.canvas
 
-        assert sprite._insert_image_as_new_frame(image_path, 0, 0) is True
-        assert len(widget.animated_sprite.animations['idle']) == 3
-        assert widget.animated_sprite.animations['idle'][2].get_pixel_data() == [(*BLUE, 255)] * 4
-        assert parent_scene.inserted_frames == [('idle', 2)]
-        assert widget.selected_frame == 2
+            assert strip._insert_image_as_new_frame(str(image_path), 0, 0) is True
+            frames = canvas.animated_sprite.animations['strip_1']
+            assert len(frames) == 2
+            assert frames[1].get_pixel_data() == [(*BLUE, 255)] * (
+                canvas.pixels_across * canvas.pixels_tall
+            )
+            assert strip.film_strip_widget.selected_frame == 1
+            assert (editor.scene.selected_animation, editor.scene.selected_frame) == ('strip_1', 1)

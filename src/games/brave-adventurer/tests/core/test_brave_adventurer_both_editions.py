@@ -28,7 +28,9 @@ from brave_adventurer_core.constants import (
     GAME_OVER_RUMBLE_HIGH,
     GAME_OVER_RUMBLE_LOW,
     GROUND_Y,
+    HUD_TEXT_COLOR,
     LAYER_HUD,
+    PIT_DEATH_THRESHOLD,
     PIT_EDGE_COLOR,
     PIT_FLOOR_COLOR,
     PIT_WALL_COLOR,
@@ -36,6 +38,7 @@ from brave_adventurer_core.constants import (
     SCREEN_WIDTH,
     STONE_WALL_WIDTH,
 )
+from brave_adventurer_core.fonts import game_font
 from brave_adventurer_core.levels import LEVEL_1, ScreenData
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
 from brave_adventurer_papyrus import game as papyrus_game
@@ -46,8 +49,13 @@ from brave_adventurer_papyrus.levels import PapyrusLevelManager
 from glitchygames.camera import FollowAxes
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
+from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
+from glitchygames.engine_context import current_context
+from glitchygames.events import JoyAxisEvent, KeyEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import render_line
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
@@ -57,7 +65,7 @@ from glitchygames.replay.tools.golden_traces import (
     release,
 )
 from glitchygames.scenes import SceneManager
-from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite, GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.sprites.hud_label import HudLabel
@@ -67,6 +75,8 @@ from glitchygames.world import position_world_sprites
 from tests.display_canvas import show_canvas_on_new_display
 
 FRAME_SECONDS = 1 / 60
+# Frames a screen runs before a test reads its pixels
+IDLE_FRAMES = 30
 # The member's golden replays: golden-classic.jsonl.gz, golden-papyrus.jsonl.gz
 REPLAY_FIXTURES_DIRECTORY = Path(__file__).parents[1] / 'fixtures' / 'replays'
 SCREEN_SIZE = (800, 480)
@@ -503,7 +513,7 @@ class TestOneDeathPerHit:
 
 def _press_key(scene, key):
     scene.on_key_down_event(
-        HashableEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+        KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
     )
 
 
@@ -739,14 +749,14 @@ class TestPitGapsMatchTheGround:
         assert pit_fill_rect[0] + pit_fill_rect[2] == right_segment.rect.left
 
 
-def key_at(*, key: int, scancode: int) -> HashableEvent:
+def key_at(*, key: int, scancode: int) -> KeyEvent:
     """Return a key press reporting ``key`` at physical position ``scancode`` (another layout).
 
     Returns:
         The KEYDOWN event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
+    return KeyEvent(pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
 
 
 class TestPositionalKeys:
@@ -939,6 +949,7 @@ class TestFlatGroundWithoutSegments:
 class TestPitWalls:
     """In a pit, the next segment's edge is a wall the player cannot walk through."""
 
+    PIT_LEFT = 300
     PIT_RIGHT = 400
 
     def test_walking_right_in_a_pit_stops_flush_with_the_far_edge(self, real_scene):
@@ -960,6 +971,90 @@ class TestPitWalls:
 
         assert not player.on_ground
         assert _player_hitbox(scene).right == self.PIT_RIGHT
+
+    def test_walking_left_in_a_pit_stops_flush_with_the_near_edge(self, real_scene):
+        scene = real_scene
+        scene.ground_sprites[:] = [
+            types.SimpleNamespace(world_x=0.0, segment_width=self.PIT_LEFT),
+            types.SimpleNamespace(world_x=float(self.PIT_RIGHT), segment_width=400),
+        ]
+        scene.wall_sprites[:] = []
+        player = _drawn_player(scene)
+        player.world_y = float(GROUND_Y + 10)  # down in the pit
+        player.velocity_y = 0.0
+        player.velocity_x = -200.0
+        offset_x, _ = collision_rect_offset(player)
+        player.world_x = float(self.PIT_LEFT - offset_x - 3)  # 3 px into the near edge
+
+        scene._resolve_player_ground_collision()
+
+        assert not player.on_ground
+        assert _player_hitbox(scene).left == self.PIT_LEFT
+
+
+class TestFallingIntoAPit:
+    """Falling far enough below the screen costs a life, unless the player is respawning."""
+
+    def _fall_below_the_screen(self, scene):
+        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=5000.0, segment_width=400)]
+        scene.wall_sprites[:] = []
+        scene.enemy_sprites[:] = []
+        player = _drawn_player(scene)
+        player.on_ground = False
+        player.world_y = float(scene.screen_height + PIT_DEATH_THRESHOLD + 50)
+        return player
+
+    def test_falling_past_the_threshold_costs_a_life(self, real_scene):
+        player = self._fall_below_the_screen(real_scene)
+        lives_before = player.lives
+
+        real_scene.dt_tick(FRAME_SECONDS)
+
+        assert player.lives == lives_before - 1
+
+    def test_a_respawning_player_below_the_screen_does_not_die_again(self, real_scene):
+        player = self._fall_below_the_screen(real_scene)
+        player.is_respawning = True
+        lives_before = player.lives
+
+        real_scene.dt_tick(FRAME_SECONDS)
+
+        assert player.lives == lives_before
+
+
+class TestScarabsTurnAtWalls:
+    """A scarab rolling into a stone wall stops flush with it and rolls back the other way."""
+
+    WALL_X = 600.0
+
+    @pytest.mark.parametrize('rolling_right', [True, False], ids=['rolling-right', 'rolling-left'])
+    def test_a_scarab_stops_flush_with_the_wall_and_turns(self, real_scene, rolling_right):
+        scene = real_scene
+        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=2000)]
+        scene.wall_sprites[:] = [
+            types.SimpleNamespace(world_x=self.WALL_X, world_y=GROUND_Y - 64.0, wall_height=64)
+        ]
+        scarab = _make_scarab(scene)
+        offset_x, _ = collision_rect_offset(scarab)
+        width = get_sprite_collision_rect(scarab).width
+        wall_right = self.WALL_X + STONE_WALL_WIDTH
+        if rolling_right:
+            scarab.world_x = self.WALL_X - width - offset_x + 3  # 3 px into the wall's left face
+            scarab.roll_speed = abs(scarab.roll_speed)
+        else:
+            scarab.world_x = wall_right - offset_x - 3  # 3 px into its right face
+            scarab.roll_speed = -abs(scarab.roll_speed)
+        speed_before = scarab.roll_speed
+        scene.enemy_sprites[:] = [scarab]
+
+        scene._resolve_enemy_terrain_collisions()
+
+        hitbox = get_sprite_collision_rect(scarab)
+        if rolling_right:
+            assert hitbox.right == self.WALL_X
+        else:
+            assert hitbox.left == wall_right
+        assert scarab.roll_speed == -speed_before
 
 
 class TestHighScores:
@@ -1140,7 +1235,7 @@ class TestButtonsAndAxesHoldMovement:
     def test_a_joystick_axis_moves_nothing(self, real_scene):
         """No action is bound to an axis: tilting the stick holds no action."""
         real_scene.on_joy_axis_motion_event(
-            HashableEvent(pygame.JOYAXISMOTION, joy=0, instance_id=0, axis=0, value=1.0)
+            JoyAxisEvent(pygame.JOYAXISMOTION, joy=0, instance_id=0, axis=0, value=1.0)
         )
 
         for action in ('move_right', 'move_left', 'jump'):
@@ -1155,22 +1250,112 @@ class TestHud:
         assert real_scene.lives_label is None
         assert not [sprite for sprite in real_scene.all_sprites if isinstance(sprite, HudLabel)]
 
-    def test_every_label_is_in_the_bundled_vera_bold_at_16(self, real_scene):
-        """A font with its own hinting measures the same on every platform (PR #328).
+    def test_both_editions_declare_tiny5_and_vera(self, real_scene):
+        """The game's font goes through the font path: declared, so cached, pinned and credited.
 
-        pygame's default font has none, so Windows laid it out a pixel narrower than macOS and
-        Linux, and the recordings' HUD sprites differed there.
+        Its fallback (Press Start 2P, from the pixel role's chain) is not declared: never required.
+        """
+        assert type(real_scene).FONTS == ('tiny5-regular', 'vera')
+
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES)
+    def test_a_scene_built_with_no_engine_draws_tiny5(self, scene_class):
+        """The game names its catalog to the font lookup, so no running engine is needed.
+
+        A tool or a test that builds a scene on its own (a screenshot, a thumbnail) draws the
+        game's face, not pygame's default font for an unknown system font.
+        """
+        _start_display()
+        assert current_context().value(slot=CURRENT_ENGINE_SLOT).engine is None
+        scene = scene_class(options={'input_mode': 'joystick'})
+        scene.setup()
+
+        labels = [sprite for sprite in scene.all_sprites if isinstance(sprite, HudLabel)]
+        assert labels
+        for label in labels:
+            assert (label.style.font.font.name, label.style.font.point_size) == ('Tiny5', 16)
+
+    def test_every_label_is_in_tiny5_at_16(self, real_scene):
+        """The declared pixel face, at a multiple of its 8-pixel grid (the owner, 2026-12-07).
+
+        A face drawn from a font file measures the same on every platform (PR #328: pygame's
+        default font laid out a pixel narrower on Windows).
         """
         real_scene.setup()
         labels = [sprite for sprite in real_scene.all_sprites if isinstance(sprite, HudLabel)]
         assert labels
         for label in labels:
             font = label.style.font
-            assert (font.name, font.style_name, font.point_size) == (
-                'Bitstream Vera Sans',
-                'Bold',
-                16,
-            )
+            # The game's font, scaled by --font-size too (relative): one cached TextFont
+            assert font is game_font(size=16)
+            assert (font.font.name, font.point_size) == ('Tiny5', 16)
+            assert font.point_size % 8 == 0
+
+    @pytest.mark.parametrize(
+        ('score', 'lives'), [(0, 3), (999_999, 99)], ids=['start', 'longest-likely']
+    )
+    def test_the_labels_fit_on_the_screen_and_never_meet(self, real_scene, score, lives):
+        """Invariant: whatever the face measures, the labels stay whole and apart."""
+        real_scene.setup()
+        real_scene.player.score = score
+        real_scene.player.lives = lives
+        real_scene.render(_filled_surface())
+        assert real_scene.score_label is not None
+        assert real_scene.lives_label is not None
+        screen_rect = pygame.Rect((0, 0), SCREEN_SIZE)
+        score_rects = [sprite.rect for sprite in real_scene.score_label.sprites_in_draw_order]
+        lives_rects = [sprite.rect for sprite in real_scene.lives_label.sprites_in_draw_order]
+        for rect in (*score_rects, *lives_rects):
+            assert screen_rect.contains(rect), rect
+        assert (
+            not score_rects[0]
+            .unionall(score_rects)
+            .colliderect(lives_rects[0].unionall(lives_rects))
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES)
+    def test_the_screen_shows_the_hud_in_tiny5(self, scene_class):
+        """By screen pixels after idle frames: each label is Tiny5's own render at 16.
+
+        Each label measures what Tiny5 at 16 measures for its text, and every white pixel of the
+        HUD's band lies on a label, so nothing is clipped or misplaced.
+        """
+        with golden_game(scene_class=scene_class, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, scene_class)
+            for _ in range(IDLE_FRAMES):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            screen = pygame.display.get_surface()
+            assert scene.score_label is not None
+            assert scene.lives_label is not None
+            labels = (scene.score_label, scene.lives_label)
+            band = pygame.Rect(0, 0, SCREEN_SIZE[0], max(label.rect.bottom for label in labels))
+            white_pixels = {
+                (x, y)
+                for y in range(band.top, band.bottom)
+                for x in range(band.left, band.right)
+                if screen.get_at((x, y))[:3] == HUD_TEXT_COLOR
+            }
+            assert white_pixels
+            for label in labels:
+                drawn = render_line(font=game_font(size=16), text=label.text, color=HUD_TEXT_COLOR)
+                assert label.rect.size == drawn.get_size()
+                on_label = {pixel for pixel in white_pixels if label.rect.collidepoint(pixel)}
+                assert on_label, label.text
+                white_pixels -= on_label
+            assert not white_pixels
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_the_labels_follow_the_font_system(self, real_scene, font_system):
+        """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+        FontManager.set_font_system(font_system=font_system)
+        real_scene.setup()
+        labels = [sprite for sprite in real_scene.all_sprites if isinstance(sprite, HudLabel)]
+        assert labels
+        for label in labels:
+            assert label.style.font.is_freetype is (font_system == 'freetype')
+            assert label.image.get_bounding_rect().width > 0
 
     def test_after_setup_the_labels_show_the_score_and_lives_on_the_top_layer(self, real_scene):
         real_scene.setup()
@@ -1268,6 +1453,95 @@ class TestHud:
         assert real_scene.score_label is not None
         assert pit.top == GROUND_Y
         assert pit.top > real_scene.score_label.shadow.rect.bottom
+
+
+def _opaque_pixels_of(*, surface, color, offset=(0, 0)):
+    """Return where a surface shows exactly a color, fully opaque, moved by ``offset``.
+
+    Returns:
+        The (x, y) of each such pixel.
+
+    """
+    width, height = surface.get_size()
+    return {
+        (x + offset[0], y + offset[1])
+        for y in range(height)
+        for x in range(width)
+        if tuple(surface.get_at((x, y))) == (*color, 255)
+    }
+
+
+def _run_idle_frames(manager):
+    for _ in range(IDLE_FRAMES):
+        manager.dt = FRAME_SECONDS
+        manager.run_frame()
+
+
+class TestTheEngineScreens:
+    """The engine's pause and game-over screens draw in the game's face (the owner, 2026-12-07)."""
+
+    def test_both_editions_name_tiny5_as_their_screen_font(self, real_scene):
+        assert type(real_scene).SCREEN_FONT == 'tiny5-regular'
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES)
+    def test_the_pause_screen_shows_paused_in_tiny5(self, scene_class):
+        """By screen pixels: PAUSED at 48 (45 to the grid's nearest multiple), centered, whole."""
+        with golden_game(scene_class=scene_class, random_seed=1) as manager:
+            _run_idle_frames(manager)
+            manager.active_scene.pause()
+            _run_idle_frames(manager)
+            assert isinstance(manager.active_scene, PauseScene)
+            screen = pygame.display.get_surface()
+            message = render_line(font=game_font(size=48), text='PAUSED', color=(255, 255, 255))
+            rect = message.get_rect(center=(SCREEN_SIZE[0] // 2, SCREEN_SIZE[1] // 2))
+
+            ink = _opaque_pixels_of(surface=message, color=(255, 255, 255), offset=rect.topleft)
+            on_screen = _opaque_pixels_of(surface=screen, color=(255, 255, 255))
+
+            assert ink
+            assert on_screen == ink
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES)
+    def test_the_game_over_screen_draws_every_line_in_tiny5(self, scene_class):
+        """Each line is the face's own render at a multiple of 8, on screen, whole and apart.
+
+        The screen's sizes (30, 19, 17, 14, 14) round to the grid's nearest multiple, ties up:
+        32 and 16. Rounded down, the last two lines were 8 (capitals 5 pixels tall: unreadable).
+        """
+        with golden_game(scene_class=scene_class, random_seed=1) as manager:
+            _run_idle_frames(manager)
+            scene = manager.active_scene
+            scene.player.lives = 1
+            scene._player_die()
+            _run_idle_frames(manager)
+            game_over = manager.active_scene
+            assert isinstance(game_over, GameOverScene)
+            screen = pygame.display.get_surface()
+            score = game_over.final_score
+            lines = [s for s in game_over.all_sprites if isinstance(s, CenteredLineSprite)]
+            expected = [
+                ('GAME OVER', (255, 0, 0), 32),
+                (f'Score: {score}', (255, 255, 100), 16),
+                ('HIGH SCORES', (200, 200, 200), 16),
+                (f'1. {score}', (180, 180, 180), 16),
+                ('Press SPACE or START to restart, ESC or BACK to quit', (255, 255, 255), 16),
+            ]
+            assert len(lines) == len(expected)
+            screen_rect = screen.get_rect()
+            for index, (line, (text, color, size)) in enumerate(zip(lines, expected, strict=True)):
+                drawn = render_line(font=game_font(size=size), text=text, color=color)
+                assert pygame.image.tobytes(line.image, 'RGBA') == pygame.image.tobytes(
+                    drawn, 'RGBA'
+                ), text
+                assert screen_rect.contains(line.rect), text
+                assert line.rect.collidelist([other.rect for other in lines[index + 1 :]]) == -1
+                ink = _opaque_pixels_of(surface=drawn, color=color, offset=line.rect.topleft)
+                on_screen = _opaque_pixels_of(
+                    surface=screen.subsurface(line.rect), color=color, offset=line.rect.topleft
+                )
+                assert on_screen == ink, text
 
 
 class TestMain:

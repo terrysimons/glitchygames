@@ -313,7 +313,8 @@ class TestLoadSpriteParsesOnce:
         sprite_file = tmp_path / 'square.toml'
         sprite_file.write_text(ANIMATED_SPRITE_TOML, encoding='utf-8')
         factory_parses = mocker.spy(factory_module, 'parse_sprite_toml')
-        loader_parses = mocker.spy(sprite_toml_module, 'parse_sprite_toml')
+        # The loader parses with its repairs (sprite_toml.parse_sprite_toml_with_repairs)
+        loader_parses = mocker.spy(sprite_toml_module, 'parse_sprite_toml_with_repairs')
 
         SpriteFactory.load_sprite(filename=str(sprite_file))
         SpriteFactory.load_sprite(filename=str(sprite_file))
@@ -323,7 +324,8 @@ class TestLoadSpriteParsesOnce:
     def test_text_loads_parse_once_too(self, mocker):
         """load_sprite_from_text checks on the same one parse."""
         factory_parses = mocker.spy(factory_module, 'parse_sprite_toml')
-        loader_parses = mocker.spy(sprite_toml_module, 'parse_sprite_toml')
+        # The loader parses with its repairs (sprite_toml.parse_sprite_toml_with_repairs)
+        loader_parses = mocker.spy(sprite_toml_module, 'parse_sprite_toml_with_repairs')
 
         SpriteFactory.load_sprite_from_text(text=ANIMATED_SPRITE_TOML, source_name='square')
         SpriteFactory.load_sprite_from_text(text=ANIMATED_SPRITE_TOML, source_name='square')

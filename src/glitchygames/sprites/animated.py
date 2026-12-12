@@ -11,31 +11,35 @@ import copy
 import hashlib
 import logging
 import operator
+from collections import Counter
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, TYPE_CHECKING, Any, Self, cast, override
+from typing import IO, TYPE_CHECKING, Any, Final, NamedTuple, Self, cast, override
 
 import pygame
 
 from glitchygames.animation import AnimationStateMachine
 from glitchygames.collision.bounds import trims_transparent_hitbox
-
-# YAML support removed - TOML only
-# Import constants
 from glitchygames.color import (
     MAGENTA_TRANSPARENCY_KEY,
     MAX_COLOR_CHANNEL_VALUE,
     MAX_PER_PIXEL_ALPHA,
     RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
 )
+from glitchygames.dirty_marks import mark_dirty_for_redraw
+from glitchygames.file_header import HEADER_TABLE, make_header
 from glitchygames.output_files import write_text_whole
+from glitchygames.removed_names import RemovedName
 
 from . import sprite_toml
 from .animated_interface import AnimatedSpriteInterface
-from .constants import DEFAULT_FILE_FORMAT, SPRITE_GLYPHS
+from .constants import DEFAULT_FILE_FORMAT
 from .file_format import detect_file_format
-from .frame import FrameManager, SpriteFrame
+from .frame import FrameManager, SharedFrameSurfaces, SpriteFrame
+from .frame_surface import build_frame_surface
+from .glyphs import sprite_glyphs
 from .pixel_utils import (
     PADDING_GLYPH,
     NormalizedPixelRows,
@@ -44,23 +48,28 @@ from .pixel_utils import (
     create_alpha_surface,
     create_indexed_surface,
     extract_pixel_colors,
-    is_color_transparent,
+    is_transparency_key_form,
     lookup_pixel_char,
     needs_alpha_channel,
     normalize_pixel_for_color_map,
     normalize_pixel_rows,
-    opaque_surface,
     palette_key_problems,
+    writes_as_transparency_key,
 )
 from .root_sprite import RootSprite
 from .sprite_file_schema import validate_sprite_file
-from .sprite_toml import write_sprite_toml
+from .sprite_toml import (
+    CURRENT_SPRITE_FORMAT_VERSION,
+    SPRITE_FILE_KIND,
+    write_sprite_toml,
+)
 from .tags import TAGS_KEY, normalize_sprite_tags
+from .tint import Tint, tinted
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
-
-    from glitchygames.sprites.compiled_sprites import CompiledSprite
+    from glitchygames.lighting.pipeline import LightingStages
+    from glitchygames.lighting.scene import SpriteLighting
+    from glitchygames.sprites.compiled_sprites import CompiledSprite, SpriteKey
 
 # The toml_* writers live in sprite_toml; they stay importable from here for existing importers
 toml_basic_string = sprite_toml.toml_basic_string
@@ -79,8 +88,8 @@ def _as_written_rgba(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
     """Give a pixel the one RGBA form for every way a frame may hold the same written pixel.
 
     A frame's pixels are RGB or RGBA (an editor may hold a loaded RGB pixel as RGBA); an RGB
-    pixel is opaque. Magenta is the transparency key whatever its alpha: a save writes it with the
-    key's glyph either way.
+    pixel is opaque. The key (``writes_as_transparency_key``) is written with the key's glyph;
+    opaque magenta is a color of its own.
 
     Args:
         pixel: An RGB or RGBA pixel.
@@ -89,9 +98,9 @@ def _as_written_rgba(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
         The pixel as (red, green, blue, alpha).
 
     """
+    if writes_as_transparency_key(pixel):
+        return TRANSPARENCY_KEY_COLOR
     red, green, blue = pixel[:3]
-    if (red, green, blue) == MAGENTA_TRANSPARENCY_KEY:
-        return (red, green, blue, MAX_COLOR_CHANNEL_VALUE)
     alpha = pixel[3] if len(pixel) == RGBA_COMPONENT_COUNT else MAX_COLOR_CHANNEL_VALUE
     return (red, green, blue, alpha)
 
@@ -199,6 +208,8 @@ LOG = logging.getLogger('game.sprites.animated')
 
 # Error message templates
 ERR_ANIMATION_NOT_FOUND = "Animation '{}' not found"
+# The second part of a mirrored frame's cache key: (frame, MIRRORED_CACHE_KEY)
+MIRRORED_CACHE_KEY: Final = 'mirrored'
 ERR_ANIMATION_NAME_EXISTS = "Animation '{}' already exists"
 ERR_ANIMATION_NOT_FOUND_AVAILABLE = "Animation '{}' not found. Available animations: {}"
 ERR_NO_ANIMATION_SET = 'No animation is currently set'
@@ -208,12 +219,42 @@ ERR_UNSUPPORTED_FORMAT = 'Unsupported format: {}. Only TOML is currently support
 ERR_SPRITE_FILE_NOT_FOUND = 'Sprite file not found: {}'
 ERR_TOML_LOAD_FAILED = 'Error loading TOML file {}: {}'
 ERR_TOO_MANY_COLORS = 'Too many colors (max {})'
-# The glyph a save gives the transparency key (magenta) when the palette has no magenta glyph of
-# its own; it is outside SPRITE_GLYPHS
-TRANSPARENCY_KEY_GLYPH = '\u2588'
+# The glyph a save gives the transparency key (TRANSPARENCY_KEY_COLOR, magenta at alpha 0) when
+# the palette has no key glyph of its own; it is outside SPRITE_GLYPHS. Defined once, in
+# sprite_toml (the writer's version 2 conversion needs it too)
+TRANSPARENCY_KEY_GLYPH = sprite_toml.TRANSPARENCY_KEY_GLYPH
 
-# How a transparent pixel is stored in a per-pixel alpha sprite image: the magenta key at alpha 0
-TRANSPARENT_MAGENTA = (*MAGENTA_TRANSPARENCY_KEY, 0)
+# What reading or setting the old hitbox_flip_x says (AnimatedSprite.hitbox_flip_x)
+_HITBOX_FLIP_X_RENAMED = (
+    'AnimatedSprite.hitbox_flip_x is now AnimatedSprite.mirrored: the engine draws the mirror '
+    'itself (the image, the hitbox and the lighting follow it), so set mirrored instead of '
+    'flipping image'
+)
+# What reading the old surface names says: their meaning changed (lit when bound) when lighting
+# became one step before the repaint, so a caller must choose the unlit or the lit one
+_DRAWN_FRAME_SURFACE_RENAMED = (
+    'AnimatedSprite.drawn_frame_surface is now unlit_frame_surface (always unlit); the lit frame '
+    'is lit_frame_surface'
+)
+_DRAWN_FRAME_WITH_LOOK_RENAMED = (
+    'AnimatedSprite.drawn_frame_with_look is now unlit_frame_with_look (always unlit); the lit '
+    'frame with the look is lit_frame_with_look'
+)
+
+# The fewest bytes per pixel a frame needs to be lit (lighting.pipeline lights 24- and 32-bit)
+_LIT_FRAME_MINIMUM_BYTES_PER_PIXEL = 3
+
+
+class _LitImageInputs(NamedTuple):
+    """What a lit image was built from (AnimatedSprite.apply_lighting), to tell if it is current.
+
+    ``frame_and_look`` is the animation, frame index, mirror, tint and alpha; ``change_key`` the
+    binding's lighting change key for that frame (``SpriteLighting.change_key``).
+    """
+
+    lighting: SpriteLighting
+    frame_and_look: tuple[object, ...]
+    change_key: tuple[object, ...]
 
 
 class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-many-public-methods]
@@ -292,9 +333,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """The effective hitbox for the current frame.
 
         Hitboxes are in native (TOML) pixels and are multiplied by scale, offset
-        and size, for sprites drawn scaled up (Papyrus draws at 2x). When hitbox_flip_x is
-        True (the game draws the image mirrored, e.g. facing left) the result is mirrored
-        within the drawn frame width: x = drawn_width - (x + width).
+        and size, for sprites drawn scaled up (Papyrus draws at 2x). When ``mirrored`` is True
+        (the engine draws the image mirrored, e.g. facing left) the result is mirrored within
+        the drawn frame width: x = drawn_width - (x + width).
 
         Resolution order:
         1. Current frame's explicit hitbox (per-frame override)
@@ -385,7 +426,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         )
         drawn_offset_x = doubled_offset_x * self._scale // 2
         drawn_offset_y = doubled_offset_y * self._scale // 2
-        if self.hitbox_flip_x and horizontal_edge is not None:
+        if self._mirrored and horizontal_edge is not None:
             # Mirrored with the image. Each frame flips within its own width, so mirror the
             # anchored point against one common axis (the widest frame): frames narrower than
             # it are moved right by the difference, which is exact for differing widths
@@ -404,7 +445,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         With a frame_anchor other than NONE, each frame is moved so the anchor point of its
         hitbox (see FrameAnchor) lands on the same point of the reference hitbox, in drawn
-        pixels (times scale; computed in authored space and, when hitbox_flip_x,
+        pixels (times scale; computed in authored space and, when ``mirrored``,
         mirrored with the image about the widest frame's width, so frames of differing widths
         stay exact). The engine adds it when placing a world-space sprite's rect
         (glitchygames.world.screen_position_for); a screen-space game adds it itself. hitbox
@@ -443,7 +484,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """Return the horizontal hitbox span shared by every animation frame.
 
         The intersection of all frames' hitbox x-ranges (drawn pixels, after scale and
-        hitbox_flip_x), relative to the sprite's position. Unlike ``hitbox`` it does not
+        ``mirrored``), relative to the sprite's position. Unlike ``hitbox`` it does not
         change from frame to frame, so games use it for support (standing on ledges and wall
         tops): a wider falling frame then cannot catch a player that just walked off an edge
         with a narrower idle frame, which would make it land, fall and land again forever.
@@ -479,7 +520,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def _native_frame_hitbox(self: Self, frame: SpriteFrame) -> pygame.Rect:
         """Return a frame's hitbox in native, unflipped pixels (resolution order of hitbox).
 
-        The visible-pixel fallback is measured on the unflipped frame image; hitbox_flip_x
+        The visible-pixel fallback is measured on the unflipped frame image; ``mirrored``
         mirrors it (and the TOML hitboxes) afterwards in _drawn_hitbox.
 
         Returns:
@@ -509,7 +550,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         drawn_x = native_hitbox.x * self._scale
         drawn_width = native_hitbox.width * self._scale
-        if self.hitbox_flip_x:
+        if self._mirrored:
             drawn_x = native_frame_width * self._scale - (drawn_x + drawn_width)
         return pygame.Rect(
             drawn_x,
@@ -568,6 +609,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # The document's top-level tables and values the engine doesn't own (a game's own, such
         # as Drawing Fire's [swatches]), as loaded: a save writes them back unchanged
         self._game_tables: dict[str, Any] = {}
+        # The text the last load read (None for a sprite never loaded), one string shared with
+        # every sprite of its compile: a save to a new file keeps its comments
+        self._loaded_text: str | None = None
         # The [[transition]] tables as loaded (keys and values verbatim, in file order), so a
         # save writes the animation state machine back; transitions games add in code are not
         # part of it
@@ -578,6 +622,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.pixel_row_repairs: list[str] = []
         # Names the source in the repair warnings: the file being loaded
         self._pixel_rows_source = '<data>'
+        # The file the last load read, resolved once as it was read; None for a load from text
+        self._source_path: str | None = None
         self._is_playing: bool = False
         self._is_looping: bool = False
         self._frame_timer: float = 0.0
@@ -598,11 +644,37 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         # Dirty sprite properties
         self.dirty = 1  # Start dirty to ensure initial render
-        # The (animation, frame index) the image was last drawn from; None forces a redraw.
-        # Both parts matter: an animation change resets the frame index to 0, so comparing
-        # the index alone would keep the old animation's frame 0 image
-        self._last_drawn_frame: tuple[str, int] | None = None
-        self._surface_cache: dict[str, pygame.Surface] = {}
+        # The frame the image was last drawn from (the frame itself, not its place: a frame put
+        # in or taken out before it changes what is at the place); None forces a redraw
+        self._last_drawn_frame: SpriteFrame | None = None
+        # Unlit frames as drawn (at scale), by the frame itself (a mirror by (frame, 'mirrored'),
+        # a frameless sprite's default surface by 'default_surface'): a surface is its frame's
+        # wherever the frame moves, never the frame's once at its place
+        self._surface_cache: dict[object, pygame.Surface] = {}
+        # The scene's lighting for this sprite, set by the scene's lighting step (set_lighting);
+        # None draws the unlit frames, exactly as before lighting existed
+        self._lighting: SpriteLighting | None = None
+        # The image the lighting step last set (apply_lighting) and what it was built from: the
+        # binding, the frame, the look and the lighting change key. None while image is unlit
+        self._lit_image: pygame.Surface | None = None
+        self._lit_image_inputs: _LitImageInputs | None = None
+        # Lit frames as drawn (at scale), by (frame, SpriteLighting.draw_key), for one lighting
+        # change key only (the key they were lit for, emptied on a new one)
+        self._lit_surface_cache: dict[tuple[object, ...], pygame.Surface] = {}
+        self._lit_surface_cache_key: tuple[object, ...] | None = None
+        # Lookups in that store since the sprite was made: found, and lit afresh (the scene's
+        # lighting step reads them for the debug overlay's Lighting panel)
+        self._lit_surface_cache_hits = 0
+        self._lit_surface_cache_misses = 0
+        # The image a frame or look change built without its tint while the sprite was lit
+        # (_frame_logic_image), else None
+        self._untinted_logic_image: pygame.Surface | None = None
+        # Tinted frames for one tint (the last one drawn), by (frame, mirrored, lit), each with
+        # the surface it was tinted from (reused only while that is the same one)
+        self._tinted_surface_cache: dict[
+            tuple[object, ...], tuple[pygame.Surface, pygame.Surface]
+        ] = {}
+        self._tinted_surface_cache_tint: Tint | None = None
 
         # Initialize with default surface
         self._gg_image = pygame.Surface((32, 32))
@@ -614,16 +686,20 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Integer multiplier from native TOML pixels to drawn pixels (see the scale property):
         # frame surfaces, rect, hitboxes and draw_offset all follow it
         self._scale: int = 1
-        # True while the game draws this sprite mirrored horizontally (see hitbox)
-        self.hitbox_flip_x: bool = False
+        # The look the engine gives image after lighting (see mirrored, tint and alpha):
+        # mirrored left to right (the hitbox, draw_offset and the lighting follow it), a tint
+        # toward one color (a hit flash), and a whole-sprite fade; None draws the frame as it is
+        self._mirrored: bool = False
+        self._tint: Tint | None = None
+        self._alpha: int | None = None
         # How frames of different shapes line up when drawn (see draw_offset); NONE draws
         # each frame as authored. When set, rect must include draw_offset: the engine adds it
         # for world sprites, a game placing rect itself must (see FrameAnchor's contract)
         self.frame_anchor: FrameAnchor = FrameAnchor.NONE
-        # The optional [sprite] profile and color_space strings, carried untouched so a save writes
-        # them back (their values are part 2 of plans/2026-11-17-sprite-color-profiles.md)
-        self.profile: str | None = None
-        self.color_space: str | None = None
+        # The [sprite] color keys (plans/2026-11-25-sprite-cleanup.md, 3b): how many colors one
+        # sprite may use and the palette it picks from, kept as read; a save always writes both
+        self.color_budget: str | None = None
+        self.color_palette: str | None = None
         # (frames it was built from, union of their hitboxes); see _frame_anchor_reference
         self._frame_anchor_reference_cache: tuple[tuple[SpriteFrame, ...], pygame.Rect] | None = (
             None
@@ -651,8 +727,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return self.frame_manager.get_frame_data()
 
     # Sprite properties - return current frame's surface information
-    def _get_current_surface(self: Self) -> pygame.Surface:
-        """Get the current frame's surface with caching.
+    def _get_current_surface(self: Self, *, mirrored: bool = False) -> pygame.Surface:
+        """Get the current frame's unlit surface at the sprite's scale, with caching.
+
+        Args:
+            mirrored: Return the frame mirrored left to right. At scale 1 a frame still
+                sharing a compile's pixels draws the compile's mirror, made once for every
+                sprite (``SharedFrameSurfaces.mirrored_drawn_surface``); otherwise the sprite
+                mirrors its own and keeps it in its surface cache.
 
         Returns:
             pygame.Surface: The current surface.
@@ -670,10 +752,21 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             self._surface_cache[cache_key] = surface
             return surface
 
-        # Use cached surface if available
-        cache_key = f'{self.frame_manager.current_animation}_{self.frame_manager.current_frame}'
+        # Use cached surface if available: the frame's own, wherever it is in its animation
+        cache_key: object = (frame, MIRRORED_CACHE_KEY) if mirrored else frame
         if cache_key in self._surface_cache:
             return self._surface_cache[cache_key]
+
+        if mirrored:
+            shared = frame.shared_surfaces if self._scale == 1 else None
+            shared_mirror = None if shared is None else shared.mirrored_drawn_surface()
+            surface = (
+                shared_mirror
+                if shared_mirror is not None
+                else pygame.transform.flip(self._get_current_surface(), flip_x=True, flip_y=False)
+            )
+            self._surface_cache[cache_key] = surface
+            return surface
 
         # Create and cache surface if not available, drawn at the sprite's scale: a frame still
         # sharing a compile's pixels draws the compile's surface, made once for every sprite
@@ -687,13 +780,25 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._surface_cache[cache_key] = surface
         return surface
 
-    def drawn_frame_surface(self: Self) -> pygame.Surface:
-        """Return the current frame's surface as drawn (at scale), before any game effects.
+    def unlit_frame_surface(self: Self) -> pygame.Surface:
+        """Return the current frame's surface as drawn (at scale), unlit, before its look.
 
-        The surface is the sprite's cached one: never change it in place. image is only redrawn
-        when the frame changes, so a game that flips image each tick starts from this again
-        (``pygame.transform.flip`` returns a new surface, leaving it untouched), and one that
-        changes image in place (``set_alpha``) copies it first.
+        The surface is the sprite's cached one: never change it in place. What image holds
+        depends on when it is read (the frame order: docs/architecture/playback/how-a-frame-
+        runs.md):
+
+        - During frame logic (``dt_tick``, event handlers, ``update()``), image is
+          ``unlit_frame_with_look()``: this frame with the sprite's look (``mirrored``, ``tint``,
+          ``alpha``), unlit, rebuilt by the engine whenever the frame or the look changes (a lit
+          sprite's leaves out the tint, which never changes alpha; the step adds it). Hitboxes
+          and collision never need the lit image: lighting changes only a pixel's color, never its
+          alpha.
+        - After the scene's lighting step (``Scene.light_sprites()``, run by the engine after
+          ``Scene.update()`` and before the repaint), a sprite its scene lights shows
+          ``lit_frame_with_look()``: the lit frame with the same look.
+
+        So a game sets the look rather than flipping, tinting or fading image itself; colors a
+        game reads from image or from this surface during frame logic are unlit.
 
         Returns:
             pygame.Surface: The cached surface for the current frame.
@@ -701,13 +806,482 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         return self._get_current_surface()
 
+    def unlit_frame_with_look(self: Self) -> pygame.Surface:
+        """Return the current frame unlit with its look: mirrored, tinted, then faded.
+
+        What image is during frame logic (see ``unlit_frame_surface``). With no look this is
+        ``unlit_frame_surface()`` itself. A mirrored frame is a cached surface, shared by every
+        sprite of the compile at scale 1. A tinted or faded frame is a fresh surface on each
+        call. Never change the result in place.
+
+        Returns:
+            pygame.Surface: The surface image shows during frame logic.
+
+        """
+        return self._with_tint_and_alpha(
+            self._get_current_surface(mirrored=self._mirrored), lit=False
+        )
+
+    def lit_frame_surface(self: Self) -> pygame.Surface:
+        """Return the current frame lit (at scale) before its look; unlit when not lit.
+
+        A sprite its scene lights (``lighting``, glitchygames/lighting/scene.py) gets its lit
+        frame: lit at native size, then scaled as the unlit frame is. A ``mirrored`` sprite's
+        frame is lit with its lights mirrored about the frame's center line (exactly its normals
+        flipped), so once the look mirrors it, light falls on the side the light is on. A sprite
+        without lighting gets exactly ``unlit_frame_surface()``. Lit frames are cached for the
+        current light; never change the result in place.
+
+        Returns:
+            pygame.Surface: The lit (or unlit) frame.
+
+        """
+        return self._frame_surface(mirrored=False)
+
+    def lit_frame_with_look(self: Self) -> pygame.Surface:
+        """Return the current frame lit, then mirrored, tinted and faded: image after lighting.
+
+        What the lighting step (``apply_lighting``) shows for a lit sprite; for a sprite with no
+        lighting, ``unlit_frame_with_look()``. The look applies after lighting, so a tint (a hit
+        flash) composes on the lit colors. Never change the result in place.
+
+        Returns:
+            pygame.Surface: The surface image shows after the lighting step.
+
+        """
+        return self._with_tint_and_alpha(
+            self._frame_surface(mirrored=self._mirrored), lit=self._lighting is not None
+        )
+
+    def _with_tint_and_alpha(
+        self: Self, surface: pygame.Surface, *, lit: bool, apply_tint: bool = True
+    ) -> pygame.Surface:
+        """Return a (mirrored) frame with the rest of the look: the tint, then the fade.
+
+        A tinted frame is cached per (animation, frame, mirror, lit or not) with the surface it
+        was tinted from, and reused while that surface is the same object (a new light or a
+        cleared cache gives a new one); the cache holds the last tint drawn only.
+
+        Args:
+            surface: The (lit or unlit, mirrored when the look says so) frame.
+            lit: Whether surface is the lit frame.
+            apply_tint: False to leave out the tint (see _frame_logic_image).
+
+        Returns:
+            pygame.Surface: The surface itself with neither, else a tinted or faded surface.
+
+        """
+        if self._tint is not None and apply_tint:
+            surface = self._tinted(surface=surface, tint=self._tint, lit=lit)
+        if self._alpha is not None:
+            surface = surface.copy()
+            surface.set_alpha(self._alpha)
+        return surface
+
+    def _tinted(self: Self, *, surface: pygame.Surface, tint: Tint, lit: bool) -> pygame.Surface:
+        """Return surface tinted, from the tinted cache when it was tinted from this surface.
+
+        Returns:
+            pygame.Surface: The cached tinted surface: never change it in place.
+
+        """
+        key = (self.get_current_frame(), self._mirrored, lit)
+        if tint != self._tinted_surface_cache_tint:
+            # Kept for the last tint only, so a tweened tint never piles up; a flash switched off
+            # and on again (tint None between) finds its frames still there
+            self._tinted_surface_cache.clear()
+            self._tinted_surface_cache_tint = tint
+        cached = self._tinted_surface_cache.get(key)
+        if cached is not None and cached[0] is surface:
+            return cached[1]
+        tinted_surface = tinted(surface=surface, tint=tint)
+        self._tinted_surface_cache[key] = (surface, tinted_surface)
+        return tinted_surface
+
+    def _frame_surface(self: Self, *, mirrored: bool) -> pygame.Surface:
+        """Return the current frame, lit when bound, mirrored when asked.
+
+        Returns:
+            pygame.Surface: The cached surface.
+
+        """
+        if self._lighting is None:
+            return self._get_current_surface(mirrored=mirrored)
+        return self._lit_frame_surface(lighting=self._lighting, mirrored=mirrored)
+
+    def _lit_frame_surface(
+        self: Self, *, lighting: SpriteLighting, mirrored: bool
+    ) -> pygame.Surface:
+        """Return the current frame lit (see lit_frame_surface), cached per frame and light.
+
+        The lit frame, and its mirror when asked for, are kept in the lit cache, which holds the
+        current light key's frames only (``apply_lighting`` empties it on a new key or an
+        unbind).
+        A frame with no current frame, or one under 24 bits per pixel (the pipeline lights only
+        24- and 32-bit frames; every loaded frame is 32-bit), draws unlit.
+
+        Args:
+            lighting: The sprite's binding.
+            mirrored: Return the lit frame mirrored left to right.
+
+        Returns:
+            pygame.Surface: The lit frame at the sprite's scale.
+
+        """
+        frame = self.get_current_frame()
+        if not frame:
+            return self._get_current_surface()
+        native_size = frame.read_only_image.get_size()
+        # A mirrored sprite is lit with its lights mirrored (lit_frame_surface's docstring)
+        flipped = self._mirrored
+        cache_key = (frame, *lighting.draw_key(sprite_size=native_size, flipped=flipped))
+        mirror_key = (*cache_key, MIRRORED_CACHE_KEY)
+        if mirrored and mirror_key in self._lit_surface_cache:
+            self._lit_surface_cache_hits += 1
+            return self._lit_surface_cache[mirror_key]
+        surface = self._lit_surface_cache.get(cache_key)
+        if surface is None:
+            frame_to_light = self._frame_to_light(frame=frame)
+            if frame_to_light is None:
+                return self._get_current_surface(mirrored=mirrored)
+            self._lit_surface_cache_misses += 1
+            native, fingerprint = frame_to_light
+            surface = lighting.lit_surface(
+                frame_surface=native, frame_fingerprint=fingerprint, flipped=flipped
+            )
+            if self._scale > 1:
+                surface = pygame.transform.scale(
+                    surface,
+                    (surface.get_width() * self._scale, surface.get_height() * self._scale),
+                )
+            self._lit_surface_cache[cache_key] = surface
+        else:
+            self._lit_surface_cache_hits += 1
+        if not mirrored:
+            return surface
+        mirrored_surface = pygame.transform.flip(surface, flip_x=True, flip_y=False)
+        self._lit_surface_cache[mirror_key] = mirrored_surface
+        return mirrored_surface
+
+    def _frame_to_light(self: Self, *, frame: SpriteFrame) -> tuple[pygame.Surface, str] | None:
+        """Return the current frame at native size and its fingerprint, as lighting reads it.
+
+        Args:
+            frame: The current frame.
+
+        Returns:
+            The native frame and a digest standing for its pixels, or None when the frame has
+                under 24 bits per pixel (the pipeline lights only 24- and 32-bit frames).
+
+        """
+        # At scale 1 the unlit frame is the native one; at a larger scale, the unscaled frame
+        native = (
+            self._get_current_surface()
+            if self._scale == 1
+            else frame.shared_drawn_surface or self._create_optimized_surface(frame)
+        )
+        if native.get_bytesize() < _LIT_FRAME_MINIMUM_BYTES_PER_PIXEL:
+            return None
+        # The compile names a shared frame; a frame of the sprite's own is read per relight
+        shared = frame.shared_surfaces
+        fingerprint = None if shared is None else shared.fingerprint
+        if fingerprint is None:
+            fingerprint = hashlib.sha256(pygame.image.tobytes(native, 'RGBA')).hexdigest()
+        return native, fingerprint
+
+    def lighting_stages(self: Self) -> LightingStages | None:
+        """Return every stage map of the current frame as the sprite is lit (the debug panel's).
+
+        The native frame lit with the sprite's own lights, mirrored when the sprite is
+        (``SpriteLighting.stages``), so the stages' lit frame scaled up is
+        ``lit_frame_surface()``. It costs a moved light's relight (the materials and every
+        light's share are recomputed), so ask for it for the one sprite a panel shows.
+
+        Returns:
+            The stages, or None for a sprite that is not lit (or has no frame it can light).
+
+        """
+        lighting = self._lighting
+        frame = self.get_current_frame()
+        if lighting is None or frame is None:
+            return None
+        frame_to_light = self._frame_to_light(frame=frame)
+        if frame_to_light is None:
+            return None
+        native, fingerprint = frame_to_light
+        return lighting.stages(
+            frame_surface=native, frame_fingerprint=fingerprint, flipped=self._mirrored
+        )
+
+    @property
+    def lit_surface_store_traffic(self: Self) -> tuple[int, int]:
+        """The lookups in the sprite's store of lit frames as drawn: (hits, misses) so far.
+
+        A miss lights the frame (from the process caches when it can); the scene's lighting
+        step subtracts two readings to report each frame's.
+        """
+        return (self._lit_surface_cache_hits, self._lit_surface_cache_misses)
+
+    @property
+    def lit_surface_store_size(self: Self) -> tuple[int, int]:
+        """The sprite's store of lit frames as drawn: (entries, pixel bytes), for the debug panel.
+
+        It holds the current lighting change key's frames only, each at the sprite's scale, and
+        their mirrors when drawn mirrored.
+        """
+        surfaces = self._lit_surface_cache.values()
+        return (
+            len(self._lit_surface_cache),
+            sum(
+                surface.get_width() * surface.get_height() * surface.get_bytesize()
+                for surface in surfaces
+            ),
+        )
+
+    @property
+    def mirrored(self: Self) -> bool:
+        """Whether the engine draws the sprite mirrored left to right (facing left, say).
+
+        Part of the sprite's look, applied to image after lighting; the hitbox, draw_offset and
+        the lighting's normals follow it, so a game sets this one value instead of flipping
+        image. Setting a new value rebuilds image once (unlit; the lighting step relights a lit
+        sprite) and marks the sprite dirty; rect is never changed by it.
+        """
+        return self._mirrored
+
+    @mirrored.setter
+    def mirrored(self: Self, value: bool) -> None:
+        """Set the mirror, rebuilding image once when it changes (checked by set_look)."""
+        self.set_look(mirrored=value, tint=self._tint, alpha=self._alpha)
+
+    # Removed names, each a signpost raising on read and write with the new name; a signpost is
+    # not state, so the AI's introspection leaves them out (glitchygames.removed_names). Setting
+    # hitbox_flip_x is refused loudly, so a game setting it never silently draws unmirrored
+    hitbox_flip_x = RemovedName(new_name='mirrored', message=_HITBOX_FLIP_X_RENAMED)
+    # The frame is always unlit now (lighting is a later step)
+    drawn_frame_surface = RemovedName(
+        new_name='unlit_frame_surface', message=_DRAWN_FRAME_SURFACE_RENAMED
+    )
+    # image during frame logic, always unlit
+    drawn_frame_with_look = RemovedName(
+        new_name='unlit_frame_with_look', message=_DRAWN_FRAME_WITH_LOOK_RENAMED
+    )
+
+    @property
+    def alpha(self: Self) -> int | None:
+        """The whole sprite's opacity, 0 (invisible) to 255, or None: drawn as the frame is.
+
+        Part of the sprite's look, applied to image after lighting, the mirror and the tint (a
+        copy of the frame with that surface alpha, as ``Surface.set_alpha`` draws it). Setting a
+        new value rebuilds image once and marks the sprite dirty; it never changes rect or
+        visible.
+        """
+        return self._alpha
+
+    @alpha.setter
+    def alpha(self: Self, value: int | None) -> None:
+        """Set the fade, rebuilding image once when it changes (checked by set_look)."""
+        self.set_look(mirrored=self._mirrored, tint=self._tint, alpha=value)
+
+    @property
+    def tint(self: Self) -> Tint | None:
+        """A color every visible pixel moves toward (``Tint``: a hit flash, a glow), or None.
+
+        Part of the sprite's look, applied to image after lighting and the mirror, before the
+        fade (glitchygames/sprites/tint.py): a lit sprite is tinted from its lit colors. It
+        changes only colors, never alpha, so the hitbox stays the frame's. Setting a new value
+        rebuilds image once and marks the sprite dirty; it never changes rect or visible.
+        """
+        return self._tint
+
+    @tint.setter
+    def tint(self: Self, value: Tint | None) -> None:
+        """Set the tint, rebuilding image once when it changes (checked by set_look)."""
+        self.set_look(mirrored=self._mirrored, tint=value, alpha=self._alpha)
+
+    def set_look(self: Self, *, mirrored: bool, tint: Tint | None, alpha: int | None) -> None:
+        """Set the whole look at once, rebuilding image once when any part changes.
+
+        What ``mirrored``, ``tint`` and ``alpha`` set one at a time (each setter calls this), so a
+        game changing several in one frame (a flash ending as a fade starts) rebuilds once.
+        Every value is checked before any is set.
+
+        Args:
+            mirrored: Draw the frame mirrored left to right.
+            tint: The tint (a hit flash), or None.
+            alpha: The fade, 0 to 255, or None.
+
+        Raises:
+            TypeError: If mirrored is not a bool, or tint is not None or a Tint.
+            ValueError: If alpha is not None or an int from 0 to 255.
+
+        """
+        if type(mirrored) is not bool:
+            message = f'AnimatedSprite.mirrored must be a bool, not {mirrored!r}'
+            raise TypeError(message)
+        # Checked at run time: a game may pass a bare color tuple, which must not draw untinted
+        if tint is not None and not isinstance(cast('object', tint), Tint):
+            message = f'AnimatedSprite.tint must be None or a Tint, not {tint!r}'
+            raise TypeError(message)
+        if alpha is not None and (
+            type(alpha) is not int or not 0 <= alpha <= MAX_COLOR_CHANNEL_VALUE
+        ):
+            message = f'AnimatedSprite.alpha must be None or an int from 0 to 255, not {alpha!r}'
+            raise ValueError(message)
+        if (mirrored, tint, alpha) == (self._mirrored, self._tint, self._alpha):
+            return
+        self._mirrored = mirrored
+        self._tint = tint
+        self._alpha = alpha
+        self._apply_look()
+
+    def _apply_look(self: Self) -> None:
+        """Rebuild image unlit from the current frame with the new look and mark it dirty.
+
+        The scene's lighting step relights a lit sprite before the repaint (``apply_lighting``).
+        A sprite with no current frame keeps its image. rect is left alone: a look never changes
+        the frame's size.
+        """
+        if self.get_current_frame() is None:
+            return
+        self.image = self._frame_logic_image()
+        # A sprite pinned at dirty 2 stays pinned
+        mark_dirty_for_redraw(self)
+
+    def _frame_logic_image(self: Self) -> pygame.Surface:
+        """Return the image a frame or look change shows during frame logic.
+
+        ``unlit_frame_with_look()``, except that a sprite its scene lights skips the tint: the
+        lighting step replaces this image with the lit, tinted one before the repaint, and a tint
+        changes only colors, so the visible pixels (alpha, hence hitboxes and masks) are the same
+        with or without it.
+
+        Returns:
+            pygame.Surface: The image.
+
+        """
+        surface = self._get_current_surface(mirrored=self._mirrored)
+        skip_tint = self._lighting is not None and self._tint is not None
+        image = self._with_tint_and_alpha(surface, lit=False, apply_tint=not skip_tint)
+        # Remembered, so a sprite unbound before the step gets its tint back (_show_unlit_image)
+        self._untinted_logic_image = image if skip_tint else None
+        return image
+
+    @property
+    def lighting(self: Self) -> SpriteLighting | None:
+        """The scene's lighting for this sprite (set by the lighting step), or None: unlit."""
+        return self._lighting
+
+    def set_lighting(self: Self, *, lighting: SpriteLighting | None) -> None:
+        """Take the scene's lighting for this sprite (None: unlit); image is left alone.
+
+        ``apply_lighting``, the next part of the scene's lighting step, shows it.
+
+        Args:
+            lighting: The binding, or None to draw unlit.
+
+        """
+        self._lighting = lighting
+
+    def apply_lighting(self: Self) -> bool:
+        """Show the sprite's lighting in image, once per change: the scene's lighting step.
+
+        Called by ``SceneLighting.light_sprites`` after all of the frame's logic and movement,
+        just before the repaint. A bound sprite whose binding, frame, look and image are those
+        it was last lit with does no work at all. Otherwise its lighting change key (the
+        quantized light key and settings, ``SpriteLighting.change_key``) decides: unchanged, with
+        image still the lit one, only the new binding is noted (a light moving within its
+        bands); else image becomes ``lit_frame_with_look()``, computed once, and the sprite is
+        marked dirty (a sprite at dirty 2 stays at 2). A sprite whose lighting was taken away
+        while image was lit gets its unlit image back. rect and visible are never written.
+
+        Returns:
+            bool: True when image was rebuilt.
+
+        """
+        frame = self.get_current_frame()
+        lighting = self._lighting
+        if lighting is None or frame is None:
+            return self._show_unlit_image()
+        frame_and_look = (
+            self.frame_manager.current_animation,
+            self.frame_manager.current_frame,
+            self._mirrored,
+            self._tint,
+            self._alpha,
+        )
+        last = self._lit_image_inputs
+        unchanged_lit_image = (
+            last is not None
+            and self._lit_image is not None
+            and self.image is self._lit_image
+            and last.frame_and_look == frame_and_look
+        )
+        if unchanged_lit_image and last is not None and last.lighting is lighting:
+            return False
+        change_key = lighting.change_key(sprite_size=frame.read_only_image.get_size())
+        inputs = _LitImageInputs(
+            lighting=lighting, frame_and_look=frame_and_look, change_key=change_key
+        )
+        if unchanged_lit_image and last is not None and last.change_key == change_key:
+            # A new binding lit alike (a light moving within its bands): image stays
+            self._lit_image_inputs = inputs
+            return False
+        if change_key != self._lit_surface_cache_key:
+            self._lit_surface_cache.clear()
+            self._lit_surface_cache_key = change_key
+        image = self.lit_frame_with_look()
+        self.image = image
+        self._lit_image = image
+        self._lit_image_inputs = inputs
+        self._mark_dirty_for_redraw()
+        return True
+
+    def _show_unlit_image(self: Self) -> bool:
+        """Put the unlit image back when image is the lit one, or one built without its tint.
+
+        Forgets the lit frames.
+
+        Returns:
+            bool: True when image was rebuilt.
+
+        """
+        untinted = (
+            self._untinted_logic_image is not None and self.image is self._untinted_logic_image
+        )
+        self._untinted_logic_image = None
+        if self._lit_image is None and not untinted:
+            return False
+        rebuilt = (
+            untinted or self.image is self._lit_image
+        ) and self.get_current_frame() is not None
+        if rebuilt:
+            self.image = self.unlit_frame_with_look()
+            self._mark_dirty_for_redraw()
+        self._lit_image = None
+        self._lit_image_inputs = None
+        self._lit_surface_cache.clear()
+        self._lit_surface_cache_key = None
+        return rebuilt
+
+    def _mark_dirty_for_redraw(self: Self) -> None:
+        """Mark a shown sprite for the group to redraw, keeping one pinned at dirty 2 there.
+
+        A hidden sprite is left unmarked: a hidden sprite at dirty 1 costs one needless repaint
+        of its area (the group clears a 1 whether or not the sprite is shown); only one at dirty
+        2 repaints every frame. Showing it again (pygame's visible setter) marks it.
+        """
+        if self.visible:
+            mark_dirty_for_redraw(self)
+
     @staticmethod
     def _create_optimized_surface(frame: SpriteFrame) -> pygame.Surface:
         """Create the sprite image for a frame (cached per frame by _get_current_surface).
 
         A frame with a pixels list (every TOML frame) is drawn from its pixels, which may be
-        ahead of the frame's image while Bitmappy edits it (see SpriteFrame._image_stale), in
-        a format that draws its transparency (see _create_surface_from_toml_pixels). A frame
+        ahead of the frame's image while a Bitmappy drag paints it (its picture is rebuilt once
+        a frame, AnimatedCanvasSprite.rebuild_frame_painted_by_drag), in a format that draws its
+        transparency (see frame_surface.build_frame_surface). A frame
         without pixels (built in code) is drawn as a copy of its own image.
 
         Returns:
@@ -716,12 +1290,29 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         if frame.read_only_pixels:
             width, height = frame.read_only_image.get_size()
-            return AnimatedSprite._create_surface_from_toml_pixels(
-                width, height, frame.read_only_pixels
-            )
+            return build_frame_surface(width=width, height=height, pixels=frame.read_only_pixels)
 
         # Fallback to frame's existing surface
         return frame.read_only_image.copy()
+
+    @property
+    def source_name(self: Self) -> str:
+        """What the sprite's text was loaded from, as the load was given it (its file name).
+
+        The name its compile was keyed by (``compiled_sprites.sprite_key``), so lighting keys a
+        game's glow by it; ``'<data>'`` for a sprite never loaded from text.
+        """
+        return self._pixel_rows_source
+
+    @property
+    def source_path(self: Self) -> str | None:
+        """The file the sprite was loaded from: its resolved absolute path, in forward slashes.
+
+        Taken once, as the load read the file, so every spelling of one file's path gives the
+        same value; None for a sprite loaded from text (``load_text``: the console, a spawned
+        sprite) or never loaded. ``source_name`` stays the name the load was given.
+        """
+        return self._source_path
 
     # Animation state properties (read-only)
     @property
@@ -859,9 +1450,19 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     # Animation control methods
     @override
     def play(self: Self, animation_name: str | None = None) -> None:
-        """Start playing the specified animation (or current if None)."""
+        """Start an animation from its first frame, or resume the current one.
+
+        Args:
+            animation_name: The animation to start from its first frame, even when it is the one
+                already showing (so a finished one-shot plays again). None resumes the current
+                animation on the frame it was paused or stopped on.
+
+        """
         if animation_name:
             self.set_animation(animation_name)
+            # set_animation rewinds only when the name changes; replaying the same name rewinds too
+            self.frame_manager.current_frame = 0
+            self._update_surface_and_mark_dirty()
         self._is_playing = True
         self._frame_timer = 0.0
 
@@ -997,12 +1598,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             )
         self.rename_animation_in_transitions(old_name=old_name, new_name=new_name)
 
-        # Surfaces are cached as '<animation>_<frame>'; a stale entry for new_name would
-        # show another animation's frame. The prefix can also match another animation whose
-        # name starts with '<name>_'; dropping its entries only costs a re-render
-        for cache_key in list(self._surface_cache):
-            if cache_key.startswith((f'{old_name}_', f'{new_name}_')):
-                del self._surface_cache[cache_key]
+        # Cached surfaces are keyed by frame, not by animation name: a rename keeps them
 
         if self.frame_manager.current_animation == old_name:
             current_frame = self.frame_manager.current_frame
@@ -1018,11 +1614,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                     transition[end_key] = new_name
 
     def remove_transitions_for_animation(self: Self, animation_name: str) -> None:
-        """Drop the transitions from or to a deleted animation, logging a warning for each."""
+        """Drop the transitions from or to a deleted animation, logging each (undo restores)."""
         kept_transitions: list[dict[str, Any]] = []
         for transition in self.transition_data:
             if animation_name in {transition.get('from'), transition.get('to')}:
-                self.log.warning(
+                self.log.info(
                     "Dropping transition %s: animation '%s' was removed", transition, animation_name
                 )
             else:
@@ -1130,10 +1726,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def copy_sprite_metadata_from(self: Self, source: AnimatedSprite) -> None:
         """Copy every sprite-level field the TOML writers save from another sprite.
 
-        name, description, tags, frame_anchor, profile, color_space, the sprite-level default
+        name, description, tags, frame_anchor, color_budget, color_palette, the sprite-level default
         hitbox, the transitions, the game's own top-level tables (Drawing Fire's ``[swatches]``),
-        and the loaded color glyphs and their order (so a save reuses the source file's
-        characters).
+        the loaded text (a save to a new file keeps its comments), and the loaded color glyphs
+        and their order (so a save reuses the source file's characters).
         Bitmappy uses it when it builds a new sprite to save from a loaded one.
 
         Args:
@@ -1144,13 +1740,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.description = source.description
         self.tags = list(source.tags)
         self.frame_anchor = source.frame_anchor
-        self.profile = source.profile
-        self.color_space = source.color_space
+        self.color_budget = source.color_budget
+        self.color_palette = source.color_palette
         self.default_hitbox = (
             None if source.default_hitbox is None else source.default_hitbox.copy()
         )
         self.copy_transitions_from(source)
         self._game_tables = copy.deepcopy(source._game_tables)
+        self._loaded_text = source._loaded_text
         self._color_map = dict(source._color_map)
         # A source never loaded has no color order: the copy gets an empty one
         self._color_order = list(source._color_order) if source._color_order is not None else []
@@ -1221,7 +1818,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 ERR_FRAME_INDEX_OUT_OF_RANGE.format(frame_index, animation_name),
             )
 
-        frames.pop(frame_index)
+        # Its cached surfaces go with it (keyed by the frame, they would never be drawn)
+        self.forget_frame_surfaces(frames.pop(frame_index))
 
         # Adjust current frame if needed
         if (
@@ -1345,6 +1943,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.load_text(
             text=text, source_name=filename, require_sprite_content=require_sprite_content
         )
+        # After load_text, which clears it: the file this text was read from
+        self._source_path = Path(filename).resolve().as_posix()
 
     def load_text(
         self: Self, *, text: str, source_name: str, require_sprite_content: bool = False
@@ -1375,6 +1975,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 sprite and animations both.
 
         """
+        # A load from text came from no file; _load_toml sets the file's path after this returns
+        self._source_path = None
         # Imported here: compiled_sprites imports this module (its compile runs this loader)
         from glitchygames.sprites.compiled_sprites import (
             ENGINE_SPRITE_CACHE,
@@ -1397,7 +1999,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         elif require_sprite_content and not compiled.is_one_sprite:
             raise ValueError(sprite_toml.INVALID_SPRITE_FILE_ERROR)
         # Even the sprite that compiled takes sharing frames: the templates stay the cache's
-        self._apply_compiled_sprite(compiled)
+        self._apply_compiled_sprite(compiled, key=key)
 
     def compile_text_by_loading(
         self: Self, *, text: str, source_name: str, require_sprite_content: bool = False
@@ -1449,14 +2051,15 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             tags=tuple(self.tags),
             default_hitbox=self._default_hitbox,
             frame_anchor=self.frame_anchor,
-            profile=self.profile,
-            color_space=self.color_space,
+            color_budget=self.color_budget,
+            color_palette=self.color_palette,
             animations=MappingProxyType(animations),
             animation_order=tuple(self._animation_order or ()),
             animation_frame_intervals=MappingProxyType(dict(self._animation_frame_intervals)),
             loop_flags=MappingProxyType(dict(self._loop_flags)),
             animations_without_frame_index=frozenset(self._animations_without_frame_index),
             game_tables=MappingProxyType(self._game_tables),
+            loaded_text=self._loaded_text,
             transition_data=tuple(self.transition_data),
             pixel_row_repairs=tuple(self.pixel_row_repairs),
             pixel_rows_source=self._pixel_rows_source,
@@ -1464,11 +2067,21 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             color_order=tuple(self._color_order or ()),
             drawn_surfaces=MappingProxyType(drawn_surfaces),
             is_one_sprite=is_one_sprite,
-            byte_count=compiled_sprite_bytes(animations=animations, drawn_surfaces=drawn_surfaces),
+            byte_count=compiled_sprite_bytes(
+                animations=animations,
+                drawn_surfaces=drawn_surfaces,
+                text=self._loaded_text or '',
+            ),
         )
 
-    def _apply_compiled_sprite(self: Self, compiled: CompiledSprite) -> None:
-        """Take what a compile holds: frames of this sprite's own sharing it, copies of the rest."""
+    def _apply_compiled_sprite(self: Self, compiled: CompiledSprite, *, key: SpriteKey) -> None:
+        """Take what a compile holds: frames of this sprite's own sharing it, copies of the rest.
+
+        Each frame is named by the compile's key with its animation and index
+        (``SpriteFrame.shared_surfaces``), so lighting never reads a shared frame's pixels.
+        """
+        # One digest per load; each frame's fingerprint adds its animation and index
+        compile_digest = hashlib.sha256(repr(key).encode('utf-8')).hexdigest()
         self.name = compiled.name
         self.description = compiled.description
         self.tags = list(compiled.tags)
@@ -1476,22 +2089,35 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             None if compiled.default_hitbox is None else compiled.default_hitbox.copy()
         )
         self.frame_anchor = compiled.frame_anchor
-        self.profile = compiled.profile
-        self.color_space = compiled.color_space
-        self._animations = {
-            name: [
-                SpriteFrame.sharing(
-                    template, drawn_surface=compiled.drawn_surfaces.get((name, index))
+        self.color_budget = compiled.color_budget
+        self.color_palette = compiled.color_palette
+        self._animations = {}
+        for name, templates in compiled.animations.items():
+            frames: list[SpriteFrame] = []
+            for index, template in enumerate(templates):
+                drawn_surface = compiled.drawn_surfaces.get((name, index))
+                # The compile's one shared object per frame, made by the first load to share it
+                shared = compiled.shared_frame_surfaces.get((name, index))
+                if shared is None:
+                    shared = compiled.shared_frame_surfaces.setdefault(
+                        (name, index),
+                        SharedFrameSurfaces(
+                            drawn_surface=drawn_surface,
+                            fingerprint=f'{compile_digest}:{index}:{name}',
+                        ),
+                    )
+                frames.append(
+                    SpriteFrame.sharing(
+                        template, drawn_surface=drawn_surface, shared_surfaces=shared
+                    )
                 )
-                for index, template in enumerate(templates)
-            ]
-            for name, templates in compiled.animations.items()
-        }
+            self._animations[name] = frames
         self._animation_order = list(compiled.animation_order)
         self._animation_frame_intervals = dict(compiled.animation_frame_intervals)
         self._loop_flags = dict(compiled.loop_flags)
         self._animations_without_frame_index = set(compiled.animations_without_frame_index)
         self._game_tables = copy.deepcopy(dict(compiled.game_tables))
+        self._loaded_text = compiled.loaded_text
         self.transition_data = [dict(transition) for transition in compiled.transition_data]
         self.pixel_row_repairs = list(compiled.pixel_row_repairs)
         self._pixel_rows_source = compiled.pixel_rows_source
@@ -1523,15 +2149,27 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             ValueError: If require_sprite_content and the text is not one sprite.
 
         """
-        data = sprite_toml.parse_sprite_toml(text=text, source_name=source_name)
-        # Checked first, as SpriteFactory always checked before loading
-        is_one_sprite = sprite_toml.is_one_sprite(sprite_toml.analyze_sprite_content(data))
+        # A key given twice and a color written as one string or list are repaired and reported,
+        # as pixel rows are (liberal in what we accept); a shipped file needing either is refused
+        # by the repository's strict checks
+        data, text_repairs, color_repairs = sprite_toml.parse_sprite_toml_with_repairs(
+            text=text, source_name=source_name
+        )
+        # Checked first, as SpriteFactory always checked before loading; the empty sprite (what
+        # the writer writes for no frames) is one sprite too
+        is_one_sprite = sprite_toml.is_one_sprite(
+            sprite_toml.analyze_sprite_content(data)
+        ) or sprite_toml.is_empty_sprite(data)
         if require_sprite_content and not is_one_sprite:
             raise ValueError(sprite_toml.INVALID_SPRITE_FILE_ERROR)
+        # A missing or wrong transparency key is repaired and reported, as pixel rows are
+        # (liberal in what we accept); the repository's checks refuse a shipped file needing it
+        data, key_repairs = sprite_toml.transparency_key_repairs(document=data)
         # Every value checked once, here, so a bad one fails at load, naming the source and field
         # (sprite_file_schema.py), never later in update: a file's text and any other text alike
         validate_sprite_file(data=data, source_name=source_name)
 
+        self._loaded_text = text
         self.name = data.get('sprite', {}).get('name', 'animated_sprite')
         self.description = data.get('sprite', {}).get('description', '')
         # Optional [sprite] tags = ["item", ...], each in its one spelling (sprites/tags.py)
@@ -1545,9 +2183,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.frame_anchor = AnimatedSprite._parse_frame_anchor(
             data.get('sprite', {}).get('frame_anchor')
         )
-        # Optional [sprite] profile and color_space: kept as read, so a save writes them back
-        self.profile = data.get('sprite', {}).get('profile')
-        self.color_space = data.get('sprite', {}).get('color_space')
+        # The [sprite] color keys, kept as read (a missing one is written as its default)
+        self.color_budget = data.get('sprite', {}).get('color_budget')
+        self.color_palette = data.get('sprite', {}).get('color_palette')
 
         self._animations = {}
         self._animation_order = []
@@ -1565,7 +2203,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         # The translucent colors' alpha is in color_map too (their colors are RGBA)
         color_map, color_order, _colors_with_per_pixel_alpha = self.build_color_map(data)
-        self._record_pixel_row_repairs('palette', palette_key_problems(data.get('colors', {})))
+        self._record_pixel_row_repairs('text', text_repairs)
+        self._record_pixel_row_repairs(
+            'palette', color_repairs + key_repairs + palette_key_problems(data.get('colors', {}))
+        )
         self._color_map = color_map  # Store color map for later use
         self._color_order = color_order  # Store color order for preserving file format
         animations = data.get('animation', [])
@@ -1606,6 +2247,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Log if no animations found
         if log_missing_animations and not self._animations:
             self.log.info('NO ANIMATIONS FOUND IN FILE')
+        if not self._animations:
+            # Nothing to draw (the empty sprite): 0x0, never the constructor's black 32x32
+            self.image = pygame.Surface((0, 0), pygame.SRCALPHA)
+            self.rect = self.image.get_rect(topleft=self.rect.topleft)
 
         self._set_initial_animation()
         self._log_toml_load_results()
@@ -1678,18 +2323,16 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         pixel_rows = normalized.rows
         width, height = normalized.width, normalized.height
 
-        # The frame's own surface, in the opaque frame format on every display (BUGS.md #253: a
-        # bare pygame.Surface took the display's, and its convert() result was discarded)
-        surface = opaque_surface(width, height)
+        # The frame's colors, once: they decide the surface type and are the frame's pixel data
+        raw_pixels = extract_pixel_colors(list(pixel_rows), width, height, color_map)
+        needs_alpha = needs_alpha_channel(raw_pixels)
 
-        # Convert character pixels to actual colors
-        for y, row in enumerate(pixel_rows):
-            for x, char in enumerate(row):
-                if char in color_map:
-                    surface.set_at((x, y), color_map[char])
-                else:
-                    # Default to magenta for unknown characters
-                    surface.set_at((x, y), (255, 0, 255))
+        # The frame's own surface, built as an animation frame's is (_create_toml_frame), so its
+        # key pixels are transparent and the default hitbox fits the visible pixels (sprite
+        # clean-up Task 5b, the owner's yes of 2026-11-26)
+        surface = AnimatedSprite._create_toml_surface(
+            width, height, list(pixel_rows), color_map, needs_alpha=needs_alpha
+        )
 
         # Parse hitbox for static sprite from [sprite.hitbox]
         static_hitbox = AnimatedSprite._parse_hitbox_data(sprite_data.get('hitbox'))
@@ -1699,21 +2342,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         frame.pixels = []
         frame.loaded_pixel_rows = AnimatedSprite._rows_to_keep(normalized=normalized)
 
-        # Build raw pixel data from the character grid using the color map
-        raw_pixels: list[tuple[int, ...]] = []
-        for y in range(height):
-            for x in range(width):
-                char = pixel_rows[y][x]
-                if char in color_map:
-                    raw_pixels.append(color_map[char])
-                else:
-                    # Default to magenta for unknown characters
-                    raw_pixels.append((255, 0, 255))
-
-        # Normalize pixel format to prevent mixed RGB/RGBA tuples.
-        # If the TOML defines any colors with per-pixel alpha (alpha 0-254),
-        # normalize all pixels to RGBA. Otherwise keep RGB (indexed color mode).
-        if any(len(color) == RGBA_COMPONENT_COUNT for color in color_map.values()):
+        # One tuple shape per frame, as an animation frame stores it (_create_toml_frame): RGBA
+        # when a pixel has an alpha below 255 (the key's alpha 0 included), else RGB
+        if needs_alpha:
             frame.pixels = convert_pixels_to_rgba_if_needed(raw_pixels)
         else:
             frame.pixels = convert_pixels_to_rgb_if_possible(raw_pixels)
@@ -1773,6 +2404,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             else:
                 # No alpha field in original - use RGB (indexed color)
                 color_map[char] = (r, g, b)
+            # Opaque magenta is a color like any other: an older file's opaque magenta glyphs
+            # were moved onto the key by the version 1 to 2 migration before this
+            # (sprite_toml.version_one_to_two), and the key is (255, 0, 255, 0) on the block glyph
             color_order.append(char)  # Preserve order
         return color_map, color_order, original_alpha_values
 
@@ -2005,8 +2639,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             self.log.debug('TOML load complete: No animations loaded')
 
     @override
-    def save(self: Self, filename: str, file_format: str = DEFAULT_FILE_FORMAT) -> None:
-        """Save animated sprite to a file.
+    def save(
+        self: Self,
+        filename: str,
+        file_format: str = DEFAULT_FILE_FORMAT,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
+        """Save animated sprite to a file, in the current format version or in ``version``.
 
         Currently only supports TOML format. To add new formats:
         1. Add format detection in glitchygames.sprites.file_format.detect_file_format()
@@ -2014,6 +2654,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         3. Add load methods in load()
         4. Update tests
         See LOADER_README.md for detailed implementation guide.
+
+        An existing file is saved over (its comments, blank lines and order kept); one the save
+        cannot edit without losing comments is refused with ``sprite_toml.SaveOverRefusedError``
+        (a ValueError) naming it, and left as it was. A new file keeps the comments of the text
+        the sprite was loaded from (the owner, 2026-11-25); when that text cannot be edited
+        without losing them, the new file is written without them and a warning says so (the
+        source file still has them, and a new file is the way out of a refused save).
 
         Raises:
             ValueError: If the file format is not supported.
@@ -2023,9 +2670,43 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             raise ValueError(ERR_UNSUPPORTED_FORMAT.format(file_format))
         if self._is_single_frame_sprite():
             self.log.info('Detected single-frame sprite, saving in static sprite format')
+        # A save over an existing file edits its text, so its comments survive (the owner,
+        # 2026-11-25: "We should retain comments in our writes")
+        destination = Path(filename)
+        text_saved_over = sprite_toml.text_to_save_over(path=destination)
+        if text_saved_over is None:
+            text = self._new_file_text_with_loaded_comments(filename=filename, version=version)
+        else:
+            text = self.to_text(
+                original_text=text_saved_over, original_name=filename, version=version
+            )
         # Whole or nothing: a stopped save leaves the earlier file
         # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
-        write_text_whole(destination=Path(filename), text=self.to_text())
+        write_text_whole(destination=destination, text=text)
+
+    def _new_file_text_with_loaded_comments(
+        self: Self, *, filename: str, version: int = CURRENT_SPRITE_FORMAT_VERSION
+    ) -> str:
+        """Return the text of a new file: the loaded text's, changed only where the sprite differs.
+
+        Args:
+            filename: The new file, named in the warning when the comments cannot be kept.
+            version: The format version written.
+
+        Returns:
+            The text; a sprite never loaded, or whose text the save cannot edit, gets the
+            engine's layout.
+
+        """
+        try:
+            return self.to_text(
+                original_text=self._loaded_text,
+                original_name='the text the sprite was loaded from',
+                version=version,
+            )
+        except sprite_toml.SaveOverRefusedError as error:
+            self.log.warning('%s: comments were not carried over: %s', filename, error)
+            return self.to_text(version=version)
 
     def get_total_frame_count(self: Self) -> int:
         """Get the total number of frames across all animations.
@@ -2067,18 +2748,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
     def _get_effective_static_hitbox(
         self: Self,
-        frame: SpriteFrame,
+        frame: SpriteFrame | None,
     ) -> dict[str, int] | None:
         """Get the effective hitbox dict for a static (single-frame) sprite save.
 
         For static sprites, uses the sprite-level default hitbox, or promotes
-        the frame's explicit hitbox if no default is set.
+        the frame's explicit hitbox if no default is set (no frame: the empty sprite).
 
         Returns:
             A hitbox dict with offset_x, offset_y, width, height, or None.
         """
         effective_hitbox = self._default_hitbox
-        if effective_hitbox is None and frame.has_explicit_hitbox:
+        if effective_hitbox is None and frame is not None and frame.has_explicit_hitbox:
             effective_hitbox = frame.hitbox
         if effective_hitbox is None:
             return None
@@ -2089,7 +2770,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             'height': effective_hitbox.height,
         }
 
-    def to_text(self: Self) -> str:
+    def to_text(
+        self: Self,
+        *,
+        original_text: str | None = None,
+        original_name: str = 'the original sprite text',
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> str:
         """Write the sprite as the text of a sprite file.
 
         The one path a sprite is written by, as ``load_text`` is the one it loads by: ``save``
@@ -2099,6 +2786,16 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         its ``[[animation]]`` tables. Either way the transitions follow, and then the game's own
         top-level tables the sprite was loaded with (Drawing Fire's ``[swatches]``), unchanged.
 
+        Args:
+            original_text: The text of the file this text replaces (``save`` passes the file's
+                when it exists): the sprite is saved over it, keeping its comments, blank lines
+                and order (``sprite_toml.write_sprite_toml``). None writes a new file.
+            original_name: The file ``original_text`` came from, named if the save over it is
+                refused (``sprite_toml.SaveOverRefusedError``: it would lose its comments).
+            version: The format version to write: only the current one (version 2: the key
+                declared at alpha 0, a visible opaque magenta with its own glyph, and always
+                ``color_budget`` and ``color_palette``).
+
         Returns:
             The sprite file's TOML text.
 
@@ -2106,19 +2803,42 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Which frames keep their loaded rows is decided once per save: the color map and the
         # rows both follow it
         kept_rows = self._kept_rows_by_frame()
-        if self._is_single_frame_sprite():
+        # No frames at all is the empty sprite, written in the static layout with empty pixels
+        if self._is_single_frame_sprite() or not self._animations:
             data = self._static_document(kept_rows=kept_rows)
         else:
             data = self._animated_document(kept_rows=kept_rows)
         if self.transition_data:
             data['transition'] = self.transition_data
         data.update(self._game_tables)
-        return write_sprite_toml(data=data)
+        # The document is in the current version's terms already: the writer takes it as written
+        current_header = make_header(kind=SPRITE_FILE_KIND, version=CURRENT_SPRITE_FORMAT_VERSION)
+        data = {HEADER_TABLE: current_header, **data}
+        return write_sprite_toml(
+            data=data, original_text=original_text, original_name=original_name, version=version
+        )
+
+    def _color_keys_section(self: Self) -> dict[str, str]:
+        """Return the [sprite] color keys a save writes: always both.
+
+        A missing one is written as what an unmarked sprite means (``"Modern"``,
+        ``"32-bit RGBA"``; plans/2026-11-25-sprite-cleanup.md, 3b).
+
+        Returns:
+            The keys and values, in the order they are written.
+
+        """
+        return {
+            'color_budget': self.color_budget or sprite_toml.DEFAULT_COLOR_BUDGET,
+            'color_palette': self.color_palette or sprite_toml.DEFAULT_COLOR_PALETTE,
+        }
 
     def _static_document(
-        self: Self, *, kept_rows: dict[SpriteFrame, tuple[str, ...]]
+        self: Self,
+        *,
+        kept_rows: dict[SpriteFrame, tuple[str, ...]],
     ) -> dict[str, Any]:
-        """Build the single frame's document in the static layout.
+        """Build the single frame's document in the static layout (no frame: empty pixels).
 
         Args:
             kept_rows: The frames that keep their loaded rows (_kept_rows_by_frame).
@@ -2127,16 +2847,19 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             The document's ``[sprite]`` (pixels in it) and ``[colors]``.
 
         """
-        # Get the single frame from the single animation
-        animation_name = next(iter(self._animations.keys()))
-        frame = self._animations[animation_name][0]
+        # The single frame of the single animation, or none: the empty sprite
+        frame = next(iter(self._animations.values()))[0] if self._animations else None
 
         # Build color map for the single frame
         color_map = self._build_toml_color_map(kept_rows=kept_rows)
 
         # The same rows an animated save writes for a frame: its loaded rows while unchanged,
         # else each pixel by its color
-        pixel_rows = self._frame_pixel_rows(frame=frame, color_map=color_map, kept_rows=kept_rows)
+        pixel_rows = (
+            []
+            if frame is None
+            else self._frame_pixel_rows(frame=frame, color_map=color_map, kept_rows=kept_rows)
+        )
 
         sprite_section: dict[str, Any] = {'name': self.name}
         if self.description:
@@ -2145,10 +2868,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             sprite_section[TAGS_KEY] = list(self.tags)
         if self.frame_anchor is not FrameAnchor.NONE:
             sprite_section['frame_anchor'] = self.frame_anchor.value
-        if self.profile is not None:
-            sprite_section['profile'] = self.profile
-        if self.color_space is not None:
-            sprite_section['color_space'] = self.color_space
+        sprite_section.update(self._color_keys_section())
         # Every row ends in a line break, as a loaded sprite's pixels do (toml_pixel_block writes
         # the text as given)
         sprite_section['pixels'] = '\n'.join(pixel_rows) + '\n'
@@ -2179,7 +2899,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return ordered
 
     def _animated_document(
-        self: Self, *, kept_rows: dict[SpriteFrame, tuple[str, ...]]
+        self: Self,
+        *,
+        kept_rows: dict[SpriteFrame, tuple[str, ...]],
     ) -> dict[str, Any]:
         """Build the animated sprite's document.
 
@@ -2201,7 +2923,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return self._build_toml_data_structure(color_map, kept_rows=kept_rows)
 
     def _build_toml_color_map(
-        self: Self, *, kept_rows: dict[SpriteFrame, tuple[str, ...]]
+        self: Self,
+        *,
+        kept_rows: dict[SpriteFrame, tuple[str, ...]],
     ) -> dict[tuple[int, ...], str]:
         """Build color map for TOML format.
 
@@ -2232,98 +2956,58 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             for frame in frames
             if frame not in kept_rows
         ]
-        universal_chars = SPRITE_GLYPHS
+        universal_chars = sprite_glyphs()
         char_index = 0
 
         # If we have an original color map from loading, build reverse mapping (color -> char)
         original_color_to_char, used_chars = self._build_reverse_color_map()
 
-        # Check if the sprite uses per-pixel alpha mode.
-        # This determines whether magenta is stored as RGBA (255,0,255,255)
-        # or stays as RGB (255,0,255) for indexed color mode.
+        # Whether a color other than the key has an alpha below 255: then every color is
+        # looked up as RGBA, else as RGB
         sprite_needs_alpha = self._sprite_uses_per_pixel_alpha()
-        has_magenta = AnimatedSprite._any_pixel_is_magenta(frames=frames_written_by_color)
 
-        if has_magenta:
-            # Reserve character for magenta transparency key
-            if sprite_needs_alpha:
-                magenta_key: tuple[int, ...] = (255, 0, 255, 255)
-            else:
-                magenta_key = (255, 0, 255)
-            key_glyph = AnimatedSprite._transparency_key_glyph(
-                original_color_to_char=original_color_to_char, used_chars=used_chars
-            )
-            color_map[magenta_key] = key_glyph
-            # New colors never take the key's glyph
-            used_chars.add(key_glyph)
-            universal_chars = [c for c in universal_chars if c != TRANSPARENCY_KEY_GLYPH]
+        # The key (writes_as_transparency_key) takes the block glyph, declared whether or not a
+        # pixel uses it; new colors never take it (it is outside SPRITE_GLYPHS too). No loaded
+        # palette gives the block glyph to another color: the loader moves such a color to a free
+        # glyph, and the schema refuses a file where it cannot
+        key_glyph = TRANSPARENCY_KEY_GLYPH
+        color_map[TRANSPARENCY_KEY_COLOR] = key_glyph
+        used_chars.add(key_glyph)
 
-        # Only frames written by color need glyphs: an unchanged frame keeps its loaded rows
-        for frame in frames_written_by_color:
-            pixels = frame.get_pixel_data()
-            needs_alpha = sprite_needs_alpha
+        # Only frames written by color need glyphs: an unchanged frame keeps its loaded rows.
+        # A color the palette already has keeps its glyph; a new color takes the first unused
+        # glyph in list order, the most-used new colors first (ties in first-seen order), so the
+        # busiest parts of a new sprite get the most readable glyphs.
+        pixel_counts: Counter[tuple[int, ...]] = Counter(
+            normalize_pixel_for_color_map(pixel, needs_alpha=sprite_needs_alpha)
+            for frame in frames_written_by_color
+            for pixel in frame.get_pixel_data()
+        )
+        for color_tuple, _count in pixel_counts.most_common():
+            if color_tuple in color_map:
+                continue
 
-            for pixel in pixels:
-                color_tuple = normalize_pixel_for_color_map(pixel, needs_alpha=needs_alpha)
+            # First try to use original character assignment
+            if color_tuple in original_color_to_char:
+                color_map[color_tuple] = original_color_to_char[color_tuple]
+                continue
 
-                if color_tuple in color_map:
-                    continue
-
-                # First try to use original character assignment
-                if color_tuple in original_color_to_char:
-                    color_map[color_tuple] = original_color_to_char[color_tuple]
-                    continue
-
-                # New color - assign next available character
-                # Skip characters already used in original map
-                while (
-                    char_index < len(universal_chars) and universal_chars[char_index] in used_chars
-                ):
-                    char_index += 1
-                if char_index >= len(universal_chars):
-                    raise ValueError(ERR_TOO_MANY_COLORS.format(len(universal_chars)))
-                char = universal_chars[char_index]
-                color_map[color_tuple] = char
-                used_chars.add(char)
+            # New color - assign next available character
+            # Skip characters already used in original map
+            while char_index < len(universal_chars) and universal_chars[char_index] in used_chars:
                 char_index += 1
+            if char_index >= len(universal_chars):
+                raise ValueError(ERR_TOO_MANY_COLORS.format(len(universal_chars)))
+            char = universal_chars[char_index]
+            color_map[color_tuple] = char
+            used_chars.add(char)
+            char_index += 1
 
         return color_map
 
-    @staticmethod
-    def _transparency_key_glyph(
-        *,
-        original_color_to_char: dict[tuple[int, ...], str],
-        used_chars: set[str],
-    ) -> str:
-        """Choose the glyph the transparency key (magenta) is written with.
-
-        The palette's own magenta glyph when it has one; else ``TRANSPARENCY_KEY_GLYPH`` unless
-        the palette gives that glyph to another color, in which case the first glyph of the set
-        nobody uses (writing the key as that other color's glyph would load its pixels as that
-        color).
-
-        Args:
-            original_color_to_char: The remembered palette, color to its first glyph.
-            used_chars: Every glyph the remembered palette defines.
-
-        Returns:
-            The key's glyph.
-
-        Raises:
-            ValueError: If every glyph is taken.
-
-        """
-        remembered_glyph = original_color_to_char.get(MAGENTA_TRANSPARENCY_KEY)
-        if remembered_glyph is not None:
-            return remembered_glyph
-        if TRANSPARENCY_KEY_GLYPH not in used_chars:
-            return TRANSPARENCY_KEY_GLYPH
-        for glyph in SPRITE_GLYPHS:
-            if glyph not in used_chars:
-                return glyph
-        raise ValueError(ERR_TOO_MANY_COLORS.format(len(SPRITE_GLYPHS)))
-
-    def _kept_rows_by_frame(self: Self) -> dict[SpriteFrame, tuple[str, ...]]:
+    def _kept_rows_by_frame(
+        self: Self,
+    ) -> dict[SpriteFrame, tuple[str, ...]]:
         """Return the frames whose loaded rows a save writes back, each with its rows.
 
         Returns:
@@ -2339,7 +3023,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                     kept_rows[frame] = rows
         return kept_rows
 
-    def _build_reverse_color_map(self: Self) -> tuple[dict[tuple[int, ...], str], set[str]]:
+    def _build_reverse_color_map(
+        self: Self,
+    ) -> tuple[dict[tuple[int, ...], str], set[str]]:
         """Build reverse mapping from colors to characters using original color map.
 
         Returns:
@@ -2355,20 +3041,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # takes the first in file order, so setdefault never lets a later glyph replace it
         for char, color in self._color_map.items():
             used_chars.add(char)
-            # Normalize color to match how we'll look it up.
-            # Map magenta to both RGB and RGBA keys so either mode can find it.
-            if len(color) == RGBA_COMPONENT_COUNT:
+            # Normalize color to match how we'll look it up (normalize_pixel_for_color_map)
+            if writes_as_transparency_key(color):
+                # The key (build_color_map loads every opaque magenta entry as it)
+                original_color_to_char.setdefault(TRANSPARENCY_KEY_COLOR, char)
+            elif len(color) == RGBA_COMPONENT_COUNT:
                 # A loaded RGBA color is translucent (build_color_map makes alpha = 255 a plain
-                # RGB color, BUGS.md #200 item 4): only its own key, but for magenta, which is
-                # the transparency key whatever its alpha
-                if color[:3] == MAGENTA_TRANSPARENCY_KEY:
-                    original_color_to_char.setdefault((255, 0, 255, 255), char)
-                    original_color_to_char.setdefault((255, 0, 255), char)
-                else:
-                    original_color_to_char.setdefault(color, char)
-            elif color == MAGENTA_TRANSPARENCY_KEY:
-                original_color_to_char.setdefault((255, 0, 255), char)
-                original_color_to_char.setdefault((255, 0, 255, 255), char)
+                # RGB color, BUGS.md #200 item 4), translucent magenta too: only its own key
+                original_color_to_char.setdefault(color, char)
             else:
                 original_color_to_char.setdefault(color, char)
                 # Also allow RGBA version with alpha=255
@@ -2376,41 +3056,25 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         return original_color_to_char, used_chars
 
-    @staticmethod
-    def _any_pixel_is_magenta(*, frames: Iterable[SpriteFrame]) -> bool:
-        """Check if any pixel of the given frames is magenta.
-
-        Args:
-            frames: The frames to look at (a save passes those it writes by color).
-
-        Returns:
-            True if any pixel is the magenta transparency key.
-
-        """
-        for frame in frames:
-            for pixel in frame.get_pixel_data():
-                if pixel[:3] == MAGENTA_TRANSPARENCY_KEY:
-                    return True
-        return False
-
-    def _sprite_uses_per_pixel_alpha(self: Self) -> bool:
+    def _sprite_uses_per_pixel_alpha(
+        self: Self,
+    ) -> bool:
         """Check if any pixel in the sprite has actual per-pixel alpha (alpha < 255).
 
-        This excludes magenta transparency which is handled by indexed color mode.
-        Used to decide whether the save pipeline should use RGBA or RGB format.
+        The transparency key is not counted: every form of it takes the key's glyph whatever the
+        mode. Used to decide whether the save pipeline looks colors up as RGBA or RGB.
 
         Returns:
-            True if any pixel has alpha in the range 0-254.
+            True if any pixel but the key has alpha in the range 0-254.
         """
-        for frames in self._animations.values():
-            for frame in frames:
-                pixels = frame.get_pixel_data()
-                for pixel in pixels:
-                    if len(pixel) == RGBA_COMPONENT_COUNT:
-                        _r, _g, _b, a = pixel
-                        if a != MAX_COLOR_CHANNEL_VALUE:
-                            return True
-        return False
+        return any(
+            len(pixel) == RGBA_COMPONENT_COUNT
+            and pixel[3] != MAX_COLOR_CHANNEL_VALUE
+            and not writes_as_transparency_key(pixel)
+            for frames in self._animations.values()
+            for frame in frames
+            for pixel in frame.get_pixel_data()
+        )
 
     def _saved_color_definitions(
         self: Self,
@@ -2423,6 +3087,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         not; a glyph ``color_map`` gave a color the palette doesn't have follows. A sprite
         built in code has no remembered palette: its colors are ``color_map``'s alone.
 
+        In version 2 the key is ``TRANSPARENCY_KEY_GLYPH`` alone (declared whether or not a pixel
+        uses it): a remembered palette glyph that loaded as the key (an old file's ``.``) is not
+        written, and the frames that used it are written by color (``_rows_kept_from_load``).
+
         Args:
             color_map: The colors the frames written by color use, each with its glyph.
 
@@ -2433,6 +3101,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         definitions = {
             glyph: AnimatedSprite._color_definition(color=color)
             for glyph, color in self._color_map.items()
+            if not (color == TRANSPARENCY_KEY_COLOR and glyph != TRANSPARENCY_KEY_GLYPH)
         }
         for color, glyph in color_map.items():
             definitions.setdefault(glyph, AnimatedSprite._color_definition(color=color))
@@ -2457,10 +3126,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             sprite_section[TAGS_KEY] = list(self.tags)
         if self.frame_anchor is not FrameAnchor.NONE:
             sprite_section['frame_anchor'] = self.frame_anchor.value
-        if self.profile is not None:
-            sprite_section['profile'] = self.profile
-        if self.color_space is not None:
-            sprite_section['color_space'] = self.color_space
+        sprite_section.update(self._color_keys_section())
 
         # Write the sprite-level hitbox only when one was defined (loaded or set); without
         # one, collision uses the visible pixels, which a written hitbox would freeze
@@ -2651,7 +3317,15 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         loaded_rows = frame.loaded_pixel_rows
         if loaded_rows is None:
             return None
-        if not set(''.join(loaded_rows)) <= self._color_map.keys():
+        glyphs = set(''.join(loaded_rows))
+        if not glyphs <= self._color_map.keys():
+            return None
+        # Version 2 writes the key with the block glyph alone: rows using another glyph that
+        # loaded as the key (an old file's '.') are written by color
+        if any(
+            self._color_map[glyph] == TRANSPARENCY_KEY_COLOR and glyph != TRANSPARENCY_KEY_GLYPH
+            for glyph in glyphs
+        ):
             return None
         width, height = frame.get_size()
         if (len(loaded_rows[0]), len(loaded_rows)) != (width, height):
@@ -2702,7 +3376,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         ``alpha`` is written only for a translucent color (0-254): an opaque color is red,
         green and blue alone, so a sprite saves the same with one frame or many (BUGS.md #200
-        item 4).
+        item 4). Version 2 writes the key with ``alpha = 0``, and a visible opaque magenta with
+        ``alpha = 255``, so nobody reading the file takes it for the key.
 
         Args:
             color: The color, RGB or RGBA.
@@ -2711,6 +3386,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             The entry: red, green and blue, and alpha when translucent.
 
         """
+        if tuple(color) == TRANSPARENCY_KEY_COLOR:
+            return dict(sprite_toml.TRANSPARENCY_KEY_ENTRY)
+        if is_transparency_key_form(color):
+            # Opaque magenta is a visible color: written with alpha = 255, so nobody reading the
+            # file takes it for the key
+            red, green, blue = MAGENTA_TRANSPARENCY_KEY
+            return {'red': red, 'green': green, 'blue': blue, 'alpha': MAX_COLOR_CHANNEL_VALUE}
         if len(color) == RGBA_COMPONENT_COUNT and color[3] != MAX_COLOR_CHANNEL_VALUE:
             red, green, blue, alpha = color
             return {'red': red, 'green': green, 'blue': blue, 'alpha': alpha}
@@ -2875,28 +3557,26 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if self.frame_manager.current_frame >= len(frames):
             return
 
-        # Check if the animation or frame actually changed
-        current_frame_key = (
-            self.frame_manager.current_animation,
-            self.frame_manager.current_frame,
-        )
-        if self._last_drawn_frame == current_frame_key:
+        # Check if the frame shown actually changed
+        current_frame = frames[self.frame_manager.current_frame]
+        if self._last_drawn_frame is current_frame:
             return  # No change needed
 
-        # Update the sprite's image and rect
-        new_surface = self._get_current_surface()
+        # Update the sprite's image: the unlit frame with the sprite's look (mirrored, tinted,
+        # faded). A lit sprite is relit once, by the scene's lighting step before the repaint
+        new_surface = self._frame_logic_image()
         self.image = new_surface
 
-        # Preserve the current position when updating rect
+        # A new frame may differ in size: preserve the current position when updating rect
         old_center = self.rect.center
         self.rect = new_surface.get_rect()
         self.rect.center = old_center
 
         # Update frame tracking
-        self._last_drawn_frame = current_frame_key
+        self._last_drawn_frame = current_frame
 
-        # Mark as dirty for pygame's dirty sprite system
-        self.dirty = 1
+        # Mark as dirty for pygame's dirty sprite system; a sprite pinned at dirty 2 stays pinned
+        mark_dirty_for_redraw(self)
 
         # Runs on every frame change of every playing sprite: read the arguments only for DEBUG
         if self.log.isEnabledFor(logging.DEBUG):
@@ -2906,63 +3586,39 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 self.frame_manager.current_animation,
             )
 
-    @staticmethod
-    def _create_surface_from_toml_pixels(
-        width: int,
-        height: int,
-        pixels: Sequence[tuple[int, ...]],
-    ) -> pygame.Surface:
-        """Create a drawable pygame surface from TOML RGB or RGBA pixel data.
-
-        Transparency follows the TOML rules (see pixel_utils.is_color_transparent): magenta
-        (255, 0, 255) is the transparency key, also when stored as opaque RGBA (the loader
-        stores every frame that has magenta as RGBA), and alpha 0 is transparent.
-
-        A frame with translucent pixels (alpha 1-254) gives a per-pixel alpha surface that
-        keeps each pixel's alpha, its transparent pixels at alpha 0. Any other frame gives a
-        plain surface with magenta as its colorkey, in one 32-bit RGB format whatever the
-        display's (``OPAQUE_FRAME_MASKS``: a faded blit then draws the same pixels on every
-        driver, BUGS.md #254): it blits faster than per-pixel alpha, and
-        its keyed pixels are never written, whatever the destination's alpha (a per-pixel
-        alpha source over a destination pixel of alpha 0 copies its color instead of
-        blending, as on a display with an alpha channel). Pixels past width * height are
-        ignored.
-
-        Returns:
-            pygame.Surface: The result.
-
-        """
-        pixels_to_draw = pixels[: width * height]
-        has_translucent_pixels = any(
-            len(pixel) == RGBA_COMPONENT_COUNT and 0 < pixel[3] < MAX_COLOR_CHANNEL_VALUE
-            for pixel in pixels_to_draw
-        )
-        if has_translucent_pixels:
-            surface = pygame.Surface((width, height), pygame.SRCALPHA)
-            transparent_color = TRANSPARENT_MAGENTA
-        else:
-            surface = opaque_surface(width, height)
-            surface.set_colorkey(MAGENTA_TRANSPARENCY_KEY)
-            transparent_color = MAGENTA_TRANSPARENCY_KEY
-
-        # Set each pixel on the surface from the pixel data
-        for pixel_index, pixel in enumerate(pixels_to_draw):
-            position = (pixel_index % width, pixel_index // width)
-            if is_color_transparent(pixel):
-                surface.set_at(position, transparent_color)
-            else:
-                surface.set_at(position, pixel)
-
-        return surface
-
     @override
     def update_nested_sprites(self: Self) -> None:
         """Update nested sprites (required by SpriteInterface)."""
         # AnimatedSprite doesn't have nested sprites, so this is a no-op
 
+    def forget_frame_surfaces(self: Self, frame: SpriteFrame) -> None:
+        """Drop one frame's cached surfaces (unlit, lit, tinted, mirrored), so it is drawn anew.
+
+        For a frame whose pixels changed in place, or one taken out of the sprite.
+
+        Args:
+            frame: The frame.
+
+        """
+        # Unlit: the frame, or (frame, MIRRORED_CACHE_KEY); lit and tinted: (frame, ...)
+        unlit_keys: list[object] = [
+            key
+            for key in self._surface_cache
+            if key is frame
+            or (isinstance(key, tuple) and cast('tuple[object, ...]', key)[0] is frame)
+        ]
+        for unlit_key in unlit_keys:
+            del self._surface_cache[unlit_key]
+        for lit_key in [key for key in self._lit_surface_cache if key[0] is frame]:
+            del self._lit_surface_cache[lit_key]
+        for tinted_key in [key for key in self._tinted_surface_cache if key[0] is frame]:
+            del self._tinted_surface_cache[tinted_key]
+
     def clear_surface_cache(self: Self) -> None:
-        """Clear the surface cache to free memory."""
+        """Clear the surface cache (unlit, lit and tinted frames, and mirrors) to free memory."""
         self._surface_cache.clear()
+        self._lit_surface_cache.clear()
+        self._tinted_surface_cache.clear()
         self.log.debug('Surface cache cleared')
 
     def _get_animation_data(self: Self) -> dict[str, dict[str, object]]:

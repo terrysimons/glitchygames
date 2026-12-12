@@ -5,19 +5,28 @@ pipeline on real PNG files written to tmp_path, TOML validation, and loading a c
 first frame into the canvas.
 """
 
+from __future__ import annotations
+
 import logging
 import tomllib
 from pathlib import Path
-from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
 
 from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
+from glitchygames import events
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.frame import SpriteFrame
 from tests.interrupted_writes import cut_writes_short
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from bitmappy.protocols import DropCanvas, DropTarget
 
 # A minimal valid converted sprite, as the PNG conversion writes it
 CONVERTED_TOML = (
@@ -43,14 +52,91 @@ def _write_png(*, path: Path, size: tuple[int, int], fill: tuple[int, ...]) -> P
     return path
 
 
-def _drop_event(*, file_path: Path | str) -> SimpleNamespace:
-    """Build a drop event carrying a file path.
+def _drawn_colors(*, sprite_text: str) -> list[tuple[int, int, int, int]]:
+    """Return every pixel's color as the sprite text declares it, alpha 255 when unwritten.
 
     Returns:
-        An object with the ``file`` attribute of a DROPFILE event.
+        The pixels' (red, green, blue, alpha) colors, row by row.
 
     """
-    return SimpleNamespace(file=str(file_path))
+    document = tomllib.loads(sprite_text)
+    colors = {
+        glyph: (color['red'], color['green'], color['blue'], color.get('alpha', 255))
+        for glyph, color in document['colors'].items()
+    }
+    return [colors[glyph] for glyph in document['sprite']['pixels'].replace('\n', '')]
+
+
+def _drop_event(*, file_path: Path | str) -> events.DropFileEvent:
+    """Build the DROPFILE event pygame posts for a dropped file.
+
+    Returns:
+        The event.
+
+    """
+    return events.DropFileEvent(pygame.DROPFILE, file=str(file_path))
+
+
+class StandInCanvas:
+    """The editor's canvas as FileIOManager reads it (``protocols.DropCanvas``)."""
+
+    def __init__(
+        self,
+        *,
+        rect: pygame.Rect | None = None,
+        pixels_across: int = 32,
+        pixels_tall: int = 32,
+    ) -> None:
+        """Hold where the canvas is and its size in pixels."""
+        self.rect = rect
+        self.pixels_across = pixels_across
+        self.pixels_tall = pixels_tall
+
+
+class StandInStrip:
+    """A film strip that answers a drop with its handler (``protocols.DropTarget``)."""
+
+    def __init__(self, *, handler: Callable[[events.DropFileEvent], bool]) -> None:
+        """Hold the handler the drop is given to."""
+        self.handler = handler
+
+    def on_drop_file_event(self, event: events.DropFileEvent) -> bool:
+        """Give the drop to the handler.
+
+        Returns:
+            What the handler returns: True when it took the drop.
+
+        """
+        return self.handler(event)
+
+
+class StandInEditor:
+    """An editor with only what FileIOManager reads (``protocols.FileIOEditorContext``).
+
+    No canvas is None, as an editor still being built has none.
+    """
+
+    def __init__(
+        self,
+        *,
+        canvas: DropCanvas | None = None,
+        film_strip_sprites: dict[str, DropTarget] | None = None,
+        all_sprites: list[object] | None = None,
+    ) -> None:
+        """Hold the canvas, the film strips and the scene's sprites."""
+        self.canvas = canvas
+        self.film_strip_sprites: dict[str, DropTarget] = film_strip_sprites or {}
+        self.all_sprites: list[object] = all_sprites or []
+
+
+def _declines(event: events.DropFileEvent) -> bool:
+    """A strip's handler that does not take the drop.
+
+    Returns:
+        False.
+
+    """
+    return False
 
 
 def _set_mouse_position(*, position: tuple[int, int]) -> None:
@@ -87,6 +173,11 @@ class FakeAnimatedSprite:
         """Hold the animations by name."""
         self._animations = animations
 
+    @property
+    def animations(self) -> dict[str, list[SpriteFrame]]:
+        """Each animation's frames, by name (AnimatedSprite.animations)."""
+        return self._animations
+
 
 class FakeCanvasSprite:
     """A canvas sprite that loads a fixed animated sprite on on_load_file_event."""
@@ -107,18 +198,19 @@ class FakeCanvasSprite:
         self.redraw_count = 0
         self.border_updates = 0
 
-    def on_load_file_event(self, event: object) -> None:
-        """Load the configured sprite, remembering the requested path."""
-        self.loaded_paths.append(event.text)  # type: ignore[attr-defined]
+    def on_load_file_event(self, event: events.HashableEvent | str) -> None:
+        """Load the configured sprite, remembering the requested file."""
+        self.loaded_paths.append(str(event))
         self.animated_sprite = self._sprite_to_load
 
     def _update_border_thickness(self) -> None:
         """Count border updates."""
         self.border_updates += 1
 
-    def force_redraw(self) -> None:
-        """Count redraws."""
+    def request_redraw(self) -> None:
+        """Count repaint requests and mark the canvas, as the real canvas's request does."""
         self.redraw_count += 1
+        self.dirty = 1
 
 
 def _two_by_one_frame() -> SpriteFrame:
@@ -132,53 +224,6 @@ def _two_by_one_frame() -> SpriteFrame:
     surface.set_at((0, 0), (255, 0, 255, 0))
     surface.set_at((1, 0), (255, 0, 0, 255))
     return SpriteFrame(surface)
-
-
-class RgbColor(tuple):
-    """A three-component color with r, g and b attributes, like an RGB surface's colors."""
-
-    __slots__ = ()
-
-    @property
-    def r(self) -> int:
-        """Red component."""
-        return self[0]
-
-    @property
-    def g(self) -> int:
-        """Green component."""
-        return self[1]
-
-    @property
-    def b(self) -> int:
-        """Blue component."""
-        return self[2]
-
-
-class RgbSurface:
-    """A one-pixel surface whose get_at returns a three-component color."""
-
-    def __init__(self, *, color: RgbColor) -> None:
-        """Hold the single pixel's color."""
-        self.color = color
-
-    def get_size(self) -> tuple[int, int]:
-        """Return the one-pixel size.
-
-        Returns:
-            (1, 1).
-
-        """
-        return (1, 1)
-
-    def get_at(self, position: tuple[int, int]) -> RgbColor:
-        """Return the pixel's color.
-
-        Returns:
-            The color.
-
-        """
-        return self.color
 
 
 @pytest.fixture
@@ -201,10 +246,16 @@ def restore_onion_skinning():
 class TestOnDropFileEvent:
     """Test on_drop_file_event routing."""
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy.file_io', 'Could not get file size')
     def test_missing_file_is_ignored(self, tmp_path):
         """A path that cannot be stat'ed stops the drop before any handler runs."""
-        film_strip = SimpleNamespace(on_drop_file_event=pytest.fail)
-        editor = SimpleNamespace(film_strip_sprites={'strip': film_strip})
+
+        def must_not_be_asked(event: events.DropFileEvent) -> bool:
+            pytest.fail('the film strip was asked about a file that does not exist')
+
+        editor = StandInEditor(
+            film_strip_sprites={'strip': StandInStrip(handler=must_not_be_asked)}
+        )
 
         FileIOManager(editor).on_drop_file_event(_drop_event(file_path=tmp_path / 'missing.png'))
 
@@ -214,17 +265,15 @@ class TestOnDropFileEvent:
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
         handled_events: list[object] = []
 
-        def handle(event: object) -> bool:
+        def handle(event: events.DropFileEvent) -> bool:
             handled_events.append(event)
             return True
 
-        editor = SimpleNamespace(
+        editor = StandInEditor(
             film_strip_sprites={
-                'no handler': object(),
-                'declines': SimpleNamespace(on_drop_file_event=lambda event: False),
-                'handles': SimpleNamespace(on_drop_file_event=handle),
+                'declines': StandInStrip(handler=_declines),
+                'handles': StandInStrip(handler=handle),
             },
-            canvas=None,
         )
         event = _drop_event(file_path=dropped_file)
 
@@ -232,24 +281,27 @@ class TestOnDropFileEvent:
 
         assert handled_events == [event]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error in film strip drop handler'
+    )
     def test_film_strip_error_moves_on_to_the_next_strip(self, tmp_path):
         """A film strip that raises is logged and the next strip still gets the drop."""
         dropped_file = tmp_path / 'sprite.toml'
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
         handled_events: list[object] = []
 
-        def broken(event: object) -> bool:
+        def broken(event: events.DropFileEvent) -> bool:
             msg = 'broken strip'
             raise ValueError(msg)
 
-        def handle(event: object) -> bool:
+        def handle(event: events.DropFileEvent) -> bool:
             handled_events.append(event)
             return True
 
-        editor = SimpleNamespace(
+        editor = StandInEditor(
             film_strip_sprites={
-                'broken': SimpleNamespace(on_drop_file_event=broken),
-                'handles': SimpleNamespace(on_drop_file_event=handle),
+                'broken': StandInStrip(handler=broken),
+                'handles': StandInStrip(handler=handle),
             },
         )
 
@@ -258,9 +310,7 @@ class TestOnDropFileEvent:
 
     def test_no_film_strip_handles_it_returns_false(self):
         """With every strip declining, the film strip pass reports the drop unhandled."""
-        editor = SimpleNamespace(
-            film_strip_sprites={'declines': SimpleNamespace(on_drop_file_event=lambda e: False)},
-        )
+        editor = StandInEditor(film_strip_sprites={'declines': StandInStrip(handler=_declines)})
 
         assert FileIOManager(editor)._try_film_strip_drop(_drop_event(file_path='x')) is False
 
@@ -269,9 +319,8 @@ class TestOnDropFileEvent:
         dropped_file = tmp_path / 'sprite.toml'
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
         canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = SimpleNamespace(
-            film_strip_sprites={},
-            canvas=SimpleNamespace(rect=pygame.Rect(0, 0, 100, 100)),
+        editor = StandInEditor(
+            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100)),
             all_sprites=[object(), canvas_sprite],
         )
         _set_mouse_position(position=(10, 10))
@@ -285,8 +334,8 @@ class TestOnDropFileEvent:
         dropped_file = tmp_path / 'sprite.toml'
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
         canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = SimpleNamespace(
-            canvas=SimpleNamespace(rect=pygame.Rect(0, 0, 100, 100)),
+        editor = StandInEditor(
+            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100)),
             all_sprites=[canvas_sprite],
         )
         _set_mouse_position(position=(500, 500))
@@ -299,10 +348,8 @@ class TestOnDropFileEvent:
         """A PNG over the canvas is converted to a TOML next to it, which is then loaded."""
         png_path = _write_png(path=tmp_path / 'block.png', size=(2, 2), fill=(10, 20, 30))
         canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = SimpleNamespace(
-            canvas=SimpleNamespace(
-                rect=pygame.Rect(0, 0, 100, 100), pixels_across=2, pixels_tall=2
-            ),
+        editor = StandInEditor(
+            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100), pixels_across=2, pixels_tall=2),
             all_sprites=[canvas_sprite],
         )
         _set_mouse_position(position=(1, 1))
@@ -313,15 +360,22 @@ class TestOnDropFileEvent:
         assert canvas_sprite.loaded_paths == [str(converted_path)]
         assert tomllib.loads(converted_path.read_text(encoding='utf-8'))['colors'] == {
             '.': {'red': 10, 'green': 20, 'blue': 30},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Failed to convert PNG to bitmappy format'
+    )
     def test_png_that_fails_to_convert_loads_nothing(self, tmp_path):
         """A file named .png that is not an image is reported and not loaded."""
         broken_png = tmp_path / 'broken.png'
         broken_png.write_text('not a png', encoding='utf-8')
         canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = SimpleNamespace(
-            canvas=SimpleNamespace(rect=pygame.Rect(0, 0, 100, 100)),
+        editor = StandInEditor(
+            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100)),
             all_sprites=[canvas_sprite],
         )
         _set_mouse_position(position=(1, 1))
@@ -336,8 +390,8 @@ class TestOnDropFileEvent:
         text_file = tmp_path / 'notes.txt'
         text_file.write_text('hello', encoding='utf-8')
         canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = SimpleNamespace(
-            canvas=SimpleNamespace(rect=pygame.Rect(0, 0, 100, 100)),
+        editor = StandInEditor(
+            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100)),
             all_sprites=[canvas_sprite],
         )
         _set_mouse_position(position=(1, 1))
@@ -357,7 +411,7 @@ class TestConvertPngToBitmappy:
         surface.set_at((0, 0), (0, 0, 0))
         surface.set_at((1, 0), (255, 255, 255))
         pygame.image.save(surface, str(png_path))
-        editor = SimpleNamespace(canvas=SimpleNamespace(pixels_across=2, pixels_tall=1))
+        editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
         output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
 
@@ -367,6 +421,7 @@ class TestConvertPngToBitmappy:
         assert data['sprite']['pixels'] == '.a\n'
         assert data['colors'] == {
             '.': {'red': 0, 'green': 0, 'blue': 0},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
             'a': {'red': 255, 'green': 255, 'blue': 255},
         }
 
@@ -374,7 +429,7 @@ class TestConvertPngToBitmappy:
         """Without a canvas the image is scaled to 32x32."""
         png_path = _write_png(path=tmp_path / 'small.png', size=(4, 4), fill=(1, 2, 3))
 
-        output_path = FileIOManager(SimpleNamespace())._convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(StandInEditor())._convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
         pixels = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))['sprite']['pixels']
@@ -382,14 +437,14 @@ class TestConvertPngToBitmappy:
         assert len(rows) == 32
         assert all(row == '.' * 32 for row in rows)
 
-    def test_transparent_pixels_map_to_the_magenta_transparency_key(self, tmp_path, caplog):
-        """A transparent pixel becomes magenta, not the white the image is flattened onto (#92)."""
+    def test_transparent_pixels_map_to_the_transparency_key(self, tmp_path, caplog):
+        """An alpha-0 pixel becomes the key, never an opaque color (#92), and is counted."""
         png_path = tmp_path / 'alpha.png'
         surface = pygame.Surface((2, 1), pygame.SRCALPHA)
         surface.set_at((0, 0), (0, 0, 0, 0))
         surface.set_at((1, 0), (0, 0, 0, 255))
         pygame.image.save(surface, str(png_path))
-        editor = SimpleNamespace(canvas=SimpleNamespace(pixels_across=2, pixels_tall=1))
+        editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
         caplog.set_level(logging.INFO, logger='game')
 
         output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
@@ -398,19 +453,19 @@ class TestConvertPngToBitmappy:
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
         assert data['sprite']['pixels'] == '█.\n'
         assert data['colors'] == {
-            '█': {'red': 255, 'green': 0, 'blue': 255},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
             '.': {'red': 0, 'green': 0, 'blue': 0},
         }
-        assert 'Found 1 transparent pixels, mapped to magenta' in caplog.text
+        assert 'Found 1 transparent pixels (alpha 0), mapped to the transparency key' in caplog.text
 
     def test_opaque_white_next_to_a_transparent_pixel_stays_white(self, tmp_path):
-        """Transparent pixels flatten to white, but opaque white pixels keep their color."""
+        """An opaque white pixel next to a transparent one keeps its color."""
         png_path = tmp_path / 'white.png'
         surface = pygame.Surface((2, 1), pygame.SRCALPHA)
         surface.set_at((0, 0), (255, 255, 255, 255))
         surface.set_at((1, 0), (0, 0, 0, 0))
         pygame.image.save(surface, str(png_path))
-        editor = SimpleNamespace(canvas=SimpleNamespace(pixels_across=2, pixels_tall=1))
+        editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
         output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
 
@@ -426,7 +481,7 @@ class TestConvertPngToBitmappy:
         surface.fill((0, 0, 0, 255))
         surface.fill((0, 0, 0, 0), pygame.Rect(0, 0, 2, 2))
         pygame.image.save(surface, str(png_path))
-        editor = SimpleNamespace(canvas=SimpleNamespace(pixels_across=2, pixels_tall=1))
+        editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
         output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
 
@@ -437,118 +492,53 @@ class TestConvertPngToBitmappy:
     def test_opaque_pixels_of_an_alpha_png_keep_their_color(self, tmp_path):
         """An alpha PNG whose pixels are all opaque converts without magenta."""
         png_path = _write_png(path=tmp_path / 'opaque.png', size=(1, 1), fill=(9, 8, 7, 255))
-        editor = SimpleNamespace(canvas=SimpleNamespace(pixels_across=1, pixels_tall=1))
+        editor = StandInEditor(canvas=StandInCanvas(pixels_across=1, pixels_tall=1))
 
         output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
-        assert data['colors'] == {'.': {'red': 9, 'green': 8, 'blue': 7}}
+        assert data['colors'] == {
+            '.': {'red': 9, 'green': 8, 'blue': 7},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
 
+    def test_only_alpha_zero_becomes_the_key_and_every_other_pixel_keeps_its_color(self, tmp_path):
+        """Opaque magenta stays a visible color, alpha 0 is the key, partial alpha is kept.
+
+        Sprite format version 2: only alpha 0 hides. The import used to flatten the image onto
+        white and key colors by red, green and blue alone, so opaque magenta became the key and
+        a half-transparent pixel became an opaque, whitened color.
+        """
+        png_path = tmp_path / 'four.png'
+        source_colors = [(255, 0, 255, 255), (0, 0, 0, 0), (200, 10, 10, 255), (10, 200, 10, 128)]
+        surface = pygame.Surface((4, 1), pygame.SRCALPHA)
+        for x, color in enumerate(source_colors):
+            surface.set_at((x, 0), color)
+        pygame.image.save(surface, str(png_path))
+        editor = StandInEditor(canvas=StandInCanvas(pixels_across=4, pixels_tall=1))
+
+        output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
+
+        assert output_path is not None
+        sprite_text = Path(output_path).read_text(encoding='utf-8')
+        assert _drawn_colors(sprite_text=sprite_text) == [
+            (255, 0, 255, 255),
+            TRANSPARENCY_KEY_COLOR,
+            (200, 10, 10, 255),
+            (10, 200, 10, 128),
+        ]
+        assert tomllib.loads(sprite_text)['sprite']['pixels'][1] == '█'
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
     def test_unreadable_png_returns_none(self, tmp_path):
         """A file that pygame cannot load converts to nothing."""
         broken_png = tmp_path / 'broken.png'
         broken_png.write_bytes(b'\x00\x01')
 
-        assert FileIOManager(SimpleNamespace())._convert_png_to_bitmappy(str(broken_png)) is None
-
-
-class TestDetectPngTransparency:
-    """Test _detect_png_transparency."""
-
-    def test_flattened_image_of_an_alpha_file_has_transparency(self, tmp_path):
-        """The flattened (opaque) image of an alpha file is transparent: the file decides (#92)."""
-        png_path = _write_png(path=tmp_path / 'alpha.png', size=(1, 1), fill=(5, 5, 5, 0))
-
-        has_transparency, original_image = FileIOManager(
-            SimpleNamespace()
-        )._detect_png_transparency(pygame.Surface((1, 1)), str(png_path))
-
-        assert has_transparency is True
-        assert original_image is not None
-        assert original_image.get_at((0, 0)).a == 0
-
-    def test_original_image_is_scaled_to_the_converted_size(self, tmp_path):
-        """The alpha image returned lines up with the resized image's pixels."""
-        png_path = _write_png(path=tmp_path / 'alpha.png', size=(4, 4), fill=(5, 5, 5, 0))
-
-        _, original_image = FileIOManager(SimpleNamespace())._detect_png_transparency(
-            pygame.Surface((2, 3)),
-            str(png_path),
-        )
-
-        assert original_image is not None
-        assert original_image.get_size() == (2, 3)
-
-    def test_opaque_file_has_no_transparency(self, tmp_path):
-        """A file without an alpha channel is not transparent."""
-        png_path = _write_png(path=tmp_path / 'opaque.png', size=(1, 1), fill=(5, 5, 5))
-
-        result = FileIOManager(SimpleNamespace())._detect_png_transparency(
-            pygame.Surface((1, 1)),
-            str(png_path),
-        )
-
-        assert result == (False, None)
-
-    def test_alpha_channel_with_only_opaque_pixels_has_no_transparency(self, tmp_path):
-        """An alpha channel alone is not transparency: no pixel is below the threshold.
-
-        Paint programs often export RGBA files whose pixels are all opaque, and a pygame
-        Surface takes the display's format, which has alpha on real video drivers (cocoa).
-        """
-        png_path = _write_png(path=tmp_path / 'opaque-rgba.png', size=(2, 2), fill=(5, 5, 5, 255))
-
-        result = FileIOManager(SimpleNamespace())._detect_png_transparency(
-            pygame.Surface((2, 2)),
-            str(png_path),
-        )
-
-        assert result == (False, None)
-
-
-class TestSamplePngColors:
-    """Test _sample_png_colors."""
-
-    def test_transparent_pixels_are_counted_and_replaced_by_magenta(self):
-        """With an alpha original, transparent pixels count and their color becomes magenta."""
-        image = pygame.Surface((2, 1))
-        image.set_at((0, 0), (255, 255, 255))
-        image.set_at((1, 0), (0, 0, 0))
-        original_image = pygame.Surface((2, 1), pygame.SRCALPHA)
-        original_image.set_at((0, 0), (255, 255, 255, 0))
-        original_image.set_at((1, 0), (0, 0, 0, 255))
-        pixel_array = pygame.surfarray.array3d(image)
-
-        unique_colors, sample_count, transparent_pixels = FileIOManager(
-            SimpleNamespace()
-        )._sample_png_colors(
-            pixel_array,
-            2,
-            1,
-            has_transparency=True,
-            original_image=original_image,
-        )
-
-        assert unique_colors == {(255, 0, 255), (0, 0, 0)}
-        assert sample_count == 2
-        assert transparent_pixels == 1
-
-    def test_large_images_are_sampled_sparsely(self):
-        """An image over 10k pixels is sampled with a step above one."""
-        image = pygame.Surface((200, 200))
-        pixel_array = pygame.surfarray.array3d(image)
-
-        _, sample_count, _ = FileIOManager(SimpleNamespace())._sample_png_colors(
-            pixel_array,
-            200,
-            200,
-            has_transparency=False,
-            original_image=None,
-        )
-
-        # step = 40000 // 10000 = 4, so 50 x 50 samples
-        assert sample_count == 2500
+        assert FileIOManager(StandInEditor())._convert_png_to_bitmappy(str(broken_png)) is None
 
 
 class TestValidateTomlContent:
@@ -560,21 +550,39 @@ class TestValidateTomlContent:
         toml_path = tmp_path / 'ok.toml'
         toml_path.write_bytes(CONVERTED_TOML.replace('\n', line_end).encode('utf-8'))
 
-        FileIOManager(SimpleNamespace())._validate_toml_content(toml_path)
+        FileIOManager(StandInEditor())._validate_toml_content(toml_path)
 
     def test_valid_content_passes(self, tmp_path):
         """A file with sprite, colors and a color definition validates."""
         toml_path = tmp_path / 'ok.toml'
         toml_path.write_text(CONVERTED_TOML, encoding='utf-8')
 
-        FileIOManager(SimpleNamespace())._validate_toml_content(toml_path)
+        FileIOManager(StandInEditor())._validate_toml_content(toml_path)
 
     @pytest.mark.parametrize(
         ('content', 'message'),
         [
-            ('[colors]\n[colors."#"]\n', 'no \\[sprite\\] section'),
-            ('[sprite]\n', 'no \\[colors\\] section'),
-            ('[sprite]\n[colors]\n', 'no color definitions'),
+            pytest.param(
+                '[colors]\n[colors."#"]\n',
+                'no \\[sprite\\] section',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'game.tools.bitmappy.file_io', 'TOML file missing [sprite] section'
+                ),
+            ),
+            pytest.param(
+                '[sprite]\n',
+                'no \\[colors\\] section',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'game.tools.bitmappy.file_io', 'TOML file missing [colors] section'
+                ),
+            ),
+            pytest.param(
+                '[sprite]\n[colors]\n',
+                'no color definitions',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'game.tools.bitmappy.file_io', 'TOML file has no color definitions'
+                ),
+            ),
         ],
     )
     def test_incomplete_content_raises_value_error(self, tmp_path, content, message):
@@ -583,7 +591,7 @@ class TestValidateTomlContent:
         toml_path.write_text(content, encoding='utf-8')
 
         with pytest.raises(ValueError, match=message):
-            FileIOManager(SimpleNamespace())._validate_toml_content(toml_path)
+            FileIOManager(StandInEditor())._validate_toml_content(toml_path)
 
 
 class TestLoadConvertedSprite:
@@ -596,11 +604,12 @@ class TestLoadConvertedSprite:
             animated_sprite=FakeAnimatedSprite({'idle': [_two_by_one_frame()]}),
             mini_view=mini_view,
         )
-        editor = SimpleNamespace(all_sprites=[canvas_sprite])
+        editor = StandInEditor(all_sprites=[canvas_sprite])
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
-        expected_pixels = [(255, 0, 255, 255), (255, 0, 0, 255)]
+        # The transparent pixel stays the key, magenta at alpha 0, on the canvas
+        expected_pixels = [TRANSPARENCY_KEY_COLOR, (255, 0, 0, 255)]
         assert canvas_sprite.loaded_paths == ['sprite.toml']
         assert canvas_sprite.pixels == expected_pixels
         assert canvas_sprite.border_updates == 1
@@ -610,29 +619,14 @@ class TestLoadConvertedSprite:
         assert mini_view.dirty == 1
         assert mini_view.redraw_count == 1
 
-    def test_onion_skinning_is_set_for_every_frame_but_the_first(self, restore_onion_skinning):
-        """Loading enables onion skinning on frames after the first and globally."""
-        restore_onion_skinning.global_onion_skinning_enabled = False
-        restore_onion_skinning.set_animation_onion_state('walk', {5: True})
-        canvas_sprite = FakeCanvasSprite(
-            animated_sprite=FakeAnimatedSprite({
-                'walk': [_two_by_one_frame(), _two_by_one_frame(), _two_by_one_frame()],
-            }),
-        )
-        editor = SimpleNamespace(all_sprites=[canvas_sprite])
-
-        FileIOManager(editor)._load_converted_sprite('walk.toml')
-
-        assert restore_onion_skinning.get_animation_onion_state('walk') == {
-            0: False,
-            1: True,
-            2: True,
-        }
-        assert restore_onion_skinning.is_global_onion_skinning_enabled() is True
-
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.file_io',
+        'Could not find canvas sprite to load converted file',
+    )
     def test_no_canvas_sprite_loads_nothing(self):
         """Without a sprite that loads files, nothing happens."""
-        editor = SimpleNamespace(all_sprites=[object()])
+        editor = StandInEditor(all_sprites=[object()])
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
@@ -640,7 +634,7 @@ class TestLoadConvertedSprite:
         """A loaded sprite with no animations transfers no pixels."""
         canvas_sprite = FakeCanvasSprite(animated_sprite=FakeAnimatedSprite({}))
         canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = SimpleNamespace(all_sprites=[canvas_sprite])
+        editor = StandInEditor(all_sprites=[canvas_sprite])
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
@@ -651,7 +645,7 @@ class TestLoadConvertedSprite:
         """An animation with no frames transfers no pixels."""
         canvas_sprite = FakeCanvasSprite(animated_sprite=FakeAnimatedSprite({'idle': []}))
         canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = SimpleNamespace(all_sprites=[canvas_sprite])
+        editor = StandInEditor(all_sprites=[canvas_sprite])
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
@@ -661,84 +655,30 @@ class TestLoadConvertedSprite:
         """A canvas whose load produced no animated sprite keeps its pixels."""
         canvas_sprite = FakeCanvasSprite(animated_sprite=None)
         canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = SimpleNamespace(all_sprites=[canvas_sprite])
+        editor = StandInEditor(all_sprites=[canvas_sprite])
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
 
-    def test_animated_sprite_without_animations_attribute_transfers_nothing(self):
-        """A loaded object with no _animations attribute is not an animation source."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        canvas_sprite.animated_sprite = SimpleNamespace()  # type: ignore[assignment]
-        canvas_sprite.pixels = [(1, 2, 3, 255)]
-
-        FileIOManager(SimpleNamespace())._transfer_loaded_sprite_pixels(canvas_sprite)  # type: ignore[arg-type]
-
-        assert canvas_sprite.pixels == [(1, 2, 3, 255)]
-
-    def test_canvas_without_an_animated_sprite_attribute_transfers_nothing(self):
-        """A canvas sprite with no animated_sprite attribute has nothing to transfer."""
-        canvas_sprite = SimpleNamespace(pixels=[(1, 2, 3, 255)])
-
-        FileIOManager(SimpleNamespace())._transfer_loaded_sprite_pixels(canvas_sprite)  # type: ignore[arg-type]
-
-        assert canvas_sprite.pixels == [(1, 2, 3, 255)]
-
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error loading converted sprite into editor'
+    )
     def test_load_error_is_logged_not_raised(self, caplog):
         """An error inside the canvas load is caught and logged."""
 
         class BrokenCanvasSprite(FakeCanvasSprite):
-            def on_load_file_event(self, event: object) -> None:
+            def on_load_file_event(self, event: events.HashableEvent | str) -> None:
                 msg = 'cannot read'
                 raise OSError(msg)
 
-        editor = SimpleNamespace(all_sprites=[BrokenCanvasSprite(animated_sprite=None)])
+        editor = StandInEditor(all_sprites=[BrokenCanvasSprite(animated_sprite=None)])
 
         with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.file_io'):
             FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
         assert any('Error loading converted sprite' in message for message in caplog.messages)
-
-
-class TestApplyFramePixelsToCanvas:
-    """Test _apply_frame_pixels_to_canvas."""
-
-    def test_frame_without_an_image_changes_nothing(self):
-        """A frame with no image has no pixels to transfer."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-
-        FileIOManager(SimpleNamespace())._apply_frame_pixels_to_canvas(
-            canvas_sprite,  # type: ignore[arg-type]
-            SimpleNamespace(image=None),  # type: ignore[arg-type]
-        )
-
-        assert canvas_sprite.pixels == []
-
-    def test_three_component_colors_become_opaque_rgba(self):
-        """A surface whose colors have no alpha component yields opaque RGBA pixels."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-
-        FileIOManager(SimpleNamespace())._apply_frame_pixels_to_canvas(
-            canvas_sprite,  # type: ignore[arg-type]
-            SimpleNamespace(image=RgbSurface(color=RgbColor((7, 8, 9)))),  # type: ignore[arg-type]
-        )
-
-        assert canvas_sprite.pixels == [(7, 8, 9, 255)]
-
-
-class TestInitializeOnionSkinningErrors:
-    """Errors while setting up onion skinning are logged, not raised."""
-
-    def test_bad_frame_list_is_logged(self, caplog, restore_onion_skinning):
-        """An animation whose frames have no length cannot be initialized."""
-        loaded_sprite = SimpleNamespace(_animations={'idle': 5})
-
-        with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.file_io'):
-            FileIOManager(SimpleNamespace())._initialize_onion_skinning_for_sprite(loaded_sprite)  # type: ignore[arg-type]
-
-        assert any('Failed to initialize onion skinning' in m for m in caplog.messages)
 
 
 class TestPngConversionSaveIsWholeOrNothing:
@@ -756,7 +696,7 @@ class TestPngConversionSaveIsWholeOrNothing:
             cut_writes_short(mocker=mocker, characters=10),
             pytest.raises(KeyboardInterrupt),
         ):
-            FileIOManager(SimpleNamespace())._save_and_validate_toml(
+            FileIOManager(StandInEditor())._save_and_validate_toml(
                 str(png_path), '[sprite]\nname = "two"\n'
             )
 

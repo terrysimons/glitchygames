@@ -27,6 +27,13 @@ def _shaker(**kwargs):
     return ScreenShake(random_source=random.Random(SEED), **kwargs)
 
 
+@pytest.mark.parametrize('model', [Shake, RumbleSettings], ids=['shake', 'rumble'])
+def test_the_settings_are_frozen_models_refusing_unknown_fields(model):
+    """Settings are frozen pydantic models (the project's data classes) that refuse extra fields."""
+    assert model.model_config.get('frozen') is True
+    assert model.model_config.get('extra') == 'forbid'
+
+
 class TestShakeValidation:
     """Constructor validation for shake settings."""
 
@@ -35,10 +42,10 @@ class TestShakeValidation:
         [('strength', -1.0), ('duration', 0.0), ('duration', -0.1), ('frequency', 0.0)],
     )
     def test_invalid_values_raise(self, field, value):
-        settings = {'style': ShakeStyle.NOISE, 'strength': 5.0, 'duration': 0.5, 'frequency': 10.0}
-        settings[field] = value
+        valid = Shake(style=ShakeStyle.NOISE, strength=5.0, duration=0.5, frequency=10.0)
+        # model_validate builds a new Shake, so its checks run on the changed field
         with pytest.raises(ValueError, match=field):
-            Shake(**settings)
+            Shake.model_validate(valid.model_dump() | {field: value})
 
     @pytest.mark.parametrize('value', [-0.01, 1.01])
     def test_rumble_settings_range(self, value):
@@ -313,16 +320,18 @@ class TestRumbleStrengthScaling:
     @staticmethod
     def _levels(*, strength, scale_with_strength=None):
         shaker = _shaker(maximum_offset=32.0)
-        rumble_arguments = {'low_frequency': 1.0, 'high_frequency': 0.5}
+        rumble = RumbleSettings(low_frequency=1.0, high_frequency=0.5)
         if scale_with_strength is not None:
-            rumble_arguments['scale_with_strength'] = scale_with_strength
+            rumble = RumbleSettings.model_validate(
+                rumble.model_dump() | {'scale_with_strength': scale_with_strength}
+            )
         shaker.add(
             Shake(
                 style=ShakeStyle.JITTER,
                 strength=strength,
                 duration=1.0,
                 frequency=5.0,
-                rumble=RumbleSettings(**rumble_arguments),
+                rumble=rumble,
             )
         )
         shaker.update(0.5)  # Decay 0.5

@@ -31,6 +31,8 @@ from glitchygames.tracing import write_trace
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 STEADY_SECONDS = 1 / 60
 # Pacing catching up after a slow frame 0: frame 1's dt is frame 0's duration
 SLOW_START_FRAME_SECONDS = (0.0, 0.050, 0.005, 0.005, *([STEADY_SECONDS] * 4))

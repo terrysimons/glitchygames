@@ -1,5 +1,7 @@
 """Tests for the sound cache: modes, compile counts, memory limit, eviction and recompiles."""
 
+import sys
+
 import numpy as np
 import pygame
 import pytest
@@ -8,8 +10,10 @@ from glitchygames.audio.disk_cache import DiskSoundCache
 from glitchygames.audio.instrument import Instrument
 from glitchygames.audio.library import CacheMode, CacheStatistics
 from glitchygames.audio.pitch import Tuning
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from tests.audio.library_support import (
     FIXTURE_SOUNDS,
+    PULSE_CHORD_INSTRUMENT,
     PULSE_INSTRUMENT,
     make_library,
     start_mixer,
@@ -347,18 +351,34 @@ def test_a_disk_library_prunes_its_folder_when_made(tmp_path):
     assert not list(tmp_path.rglob('*.wav'))
 
 
-def test_the_engines_own_sounds_go_through_the_disk_layer(tmp_path):
-    """A new process (an empty process-wide cache) reads the engine's sounds from disk."""
+def test_the_engines_own_sounds_go_through_the_engine_disk_layer(tmp_path):
+    """A new process (an empty process-wide cache) reads the engine's sounds from its layer."""
     from glitchygames.audio.library import ENGINE_SOUND_CACHE
 
-    first, _ = make_library(CacheMode.DISK, disk=_disk(tmp_path))
+    layers = {'disk': _disk(tmp_path / 'game'), 'engine_disk': _disk(tmp_path / 'engine')}
+    first, _ = make_library(CacheMode.DISK, **layers)
     first.engine_sound(PULSE_INSTRUMENT, pitch='C5', length=0.1)
     ENGINE_SOUND_CACHE.clear()
-    second, _ = make_library(CacheMode.DISK, disk=_disk(tmp_path))
+    second, _ = make_library(CacheMode.DISK, **layers)
     second.engine_sound(PULSE_INSTRUMENT, pitch='C5', length=0.1)
 
     assert first.statistics().disk_writes == 1
     assert (second.statistics().compiles, second.statistics().disk_hits) == (0, 1)
+    assert not (tmp_path / 'game').exists()
+
+
+def test_without_an_engine_layer_an_engine_sound_never_reaches_the_games(tmp_path):
+    """A library with only a game layer compiles an engine sound in memory, writing nothing."""
+    from glitchygames.audio.library import ENGINE_SOUND_CACHE
+
+    ENGINE_SOUND_CACHE.clear()
+    library, _ = make_library(CacheMode.DISK, disk=_disk(tmp_path))
+
+    sound = library.engine_sound(PULSE_INSTRUMENT, pitch='C5', length=0.1)
+
+    assert sound.samples_int16 is not None
+    assert library.statistics().disk_writes == 0
+    assert list(tmp_path.rglob('*.wav')) == []
 
 
 def test_eviction_stops_at_the_last_idle_sound_even_when_still_over_the_limit():
@@ -505,7 +525,7 @@ NOISE_INSTRUMENT = Instrument(noise='white', envelope='pluck')
         {'source': PULSE_INSTRUMENT, 'pitch': 'C5'},
         {'source': PULSE_INSTRUMENT, 'pitch': 'C5', 'length': 0.123457},
         {'source': PULSE_INSTRUMENT, 'notes': 'C5:0.0731 E5:0.1179 G5:0.0013'},
-        {'source': PULSE_INSTRUMENT, 'chord': ['C4', 'E4', 'G4'], 'length': 0.3001},
+        {'source': PULSE_CHORD_INSTRUMENT, 'chord': ['C4', 'E4', 'G4'], 'length': 0.3001},
         {'source': NOISE_INSTRUMENT},
         {'source': 'coin'},
         {'source': 'chord_stab'},
@@ -667,7 +687,7 @@ def test_metadata_read_after_a_play_reuses_that_plays_compile(arguments):
     'arguments',
     [
         {'source': PULSE_INSTRUMENT, 'pitch': 'C5'},
-        {'source': PULSE_INSTRUMENT, 'chord': ['C4', 'E4', 'G4'], 'length': 0.3},
+        {'source': PULSE_CHORD_INSTRUMENT, 'chord': ['C4', 'E4', 'G4'], 'length': 0.3},
         {'source': 'coin'},
         {'source': 'crunch_one'},
     ],
@@ -838,6 +858,9 @@ def test_a_lock_another_process_holds_past_the_timeout_means_compile_without_wri
     assert not path.exists()
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.audio.disk_cache', 'was not written to the disk cache: in use'
+)
 def test_a_write_the_system_refuses_is_logged_and_the_sound_still_plays(tmp_path, mocker, caplog):
     """Windows will not replace a file another process has open: logged, never raised."""
     import logging
@@ -852,3 +875,234 @@ def test_a_write_the_system_refuses_is_logged_and_the_sound_still_plays(tmp_path
     assert sound.is_compiled
     assert library.statistics().disk_writes == 0
     assert 'was not written to the disk cache' in caplog.text
+
+
+# The engine's own sounds, kept once for every game (plans/2026-12-03-engine-sound-cache.md)
+
+
+def _engine_audio(root, *, game='paddleslap'):
+    """An audio engine with no channels for one game, its disk layer under ``root``.
+
+    Returns:
+        The engine.
+    """
+    from glitchygames.audio.engine import AudioEngine
+    from glitchygames.audio.voices import ChannelPartition
+
+    return AudioEngine(
+        partition=ChannelPartition(live=(), library=(), legacy_count=0),
+        cache=CacheMode.DISK,
+        game_name=game,
+        disk_root=root,
+    )
+
+
+def _engine_sound(audio):
+    """Request the first engine-owned sound through ``engine_sound``.
+
+    Returns:
+        The sound.
+    """
+    from glitchygames.audio.engine_sounds import engine_sound_requests
+
+    request = engine_sound_requests()[0]
+    return audio.engine_sound(request.instrument, pitch=request.pitch, length=request.length)
+
+
+def _engine_file(root, sound):
+    """Return where an engine sound's file lives in the engine folder.
+
+    Returns:
+        The path.
+    """
+    from glitchygames.audio.disk_cache import engine_sounds_directory
+    from glitchygames.audio.spec import AUDIO_RENDER_VERSION
+
+    folder = engine_sounds_directory(root=root, render_version=AUDIO_RENDER_VERSION)
+    return _disk(folder).path_for(identity_key=sound.identity_key)
+
+
+def _game_sound_files(root, *, game='paddleslap'):
+    """Return every sound file in a game's folder.
+
+    Returns:
+        The paths.
+    """
+    return sorted((root / game).rglob('*.wav'))
+
+
+def test_an_engine_sound_is_written_to_the_engine_folder_not_the_games(tmp_path):
+    """The first launch writes an engine sound once, in the engine folder."""
+    _new_process()
+    sound = _engine_sound(_engine_audio(tmp_path))
+
+    assert _engine_file(tmp_path, sound).is_file()
+    assert _game_sound_files(tmp_path) == []
+
+
+def test_another_game_reads_the_engine_sound_back(tmp_path):
+    """Another game's launch reads it from the engine folder: no compile, the same samples."""
+    _new_process()
+    written = _engine_sound(_engine_audio(tmp_path, game='paddleslap'))
+    written_samples = np.array(written.samples_int16)
+    _new_process()
+    audio = _engine_audio(tmp_path, game='mr_muncher')
+
+    read = _engine_sound(audio)
+
+    statistics = audio.sounds.statistics()
+    assert (statistics.compiles, statistics.disk_hits) == (0, 1)
+    np.testing.assert_array_equal(read.samples_int16, written_samples)
+    assert read.peak == written.peak
+
+
+def test_a_games_prune_leaves_the_engine_folder(tmp_path):
+    """A game's prune, even to nothing, never reaches the engine's files."""
+    from glitchygames.audio.disk_cache import sounds_directory
+    from glitchygames.audio.spec import AUDIO_RENDER_VERSION
+
+    _new_process()
+    sound = _engine_sound(_engine_audio(tmp_path))
+    game_folder = sounds_directory(
+        root=tmp_path, game='paddleslap', render_version=AUDIO_RENDER_VERSION
+    )
+
+    DiskSoundCache(directory=game_folder, limit_bytes=0).prune()
+
+    assert _engine_file(tmp_path, sound).is_file()
+
+
+def test_the_engine_prune_touches_only_engine_files(tmp_path):
+    """The engine folder at its limit prunes its own files, never a game's."""
+    from glitchygames.audio.disk_cache import engine_sounds_directory
+    from glitchygames.audio.spec import AUDIO_RENDER_VERSION
+
+    _new_process()
+    audio = _engine_audio(tmp_path)
+    engine_sound = _engine_sound(audio)
+    game_sound = _request(audio.sounds)
+
+    engine_folder = engine_sounds_directory(root=tmp_path, render_version=AUDIO_RENDER_VERSION)
+    DiskSoundCache(directory=engine_folder, limit_bytes=0).prune()
+
+    assert not _engine_file(tmp_path, engine_sound).exists()
+    assert game_sound.identity_key in {path.stem for path in _game_sound_files(tmp_path)}
+
+
+def test_two_mixer_rates_write_two_engine_files(mocker, tmp_path):
+    """The rate is in each sound's key: games at two mixer rates keep two engine files."""
+    files = set()
+    for rate in (22050, 44100):
+        mocker.patch('glitchygames.audio.library.mixer_sample_rate', return_value=rate)
+        _new_process()
+        files.add(_engine_file(tmp_path, _engine_sound(_engine_audio(tmp_path))))
+
+    assert len(files) == 2
+    assert all(path.is_file() for path in files)
+
+
+def test_a_damaged_engine_file_is_compiled_again_and_replaced(tmp_path):
+    """A damaged engine file is never trusted: compiled again, and the file replaced."""
+    from glitchygames.audio.disk_cache import file_problem
+
+    _new_process()
+    path = _engine_file(tmp_path, _engine_sound(_engine_audio(tmp_path)))
+    path.write_bytes(b'not a wav')
+    _new_process()
+    audio = _engine_audio(tmp_path, game='mr_muncher')
+
+    _engine_sound(audio)
+
+    assert audio.sounds.statistics().compiles == 1
+    assert file_problem(path.read_bytes()) is None
+
+
+def test_without_a_cache_root_engine_sounds_compile_in_memory_only(monkeypatch):
+    """No cache root (the harness's empty setting): no disk layer, engine sounds still compile."""
+    from glitchygames.audio.disk_cache import SOUND_CACHE_ROOT_VARIABLE
+
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, '')
+    _new_process()
+    audio = _engine_audio(None)
+
+    sound = _engine_sound(audio)
+
+    assert audio.cache_mode is CacheMode.RAM
+    assert sound.samples_int16 is not None
+    assert audio.sounds.statistics().disk_writes == 0
+
+
+def test_the_browser_builds_and_uses_the_engine_cache(mocker, tmp_path):
+    """In the browser the engine folder is built and used by the same code (disk_cache rule 7)."""
+    mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
+    _new_process()
+
+    sound = _engine_sound(_engine_audio(tmp_path))
+
+    assert _engine_file(tmp_path, sound).is_file()
+
+
+def test_a_launch_keeps_the_engine_folders_two_newest_versions(tmp_path):
+    """A launch keeps its own render version and the newest other one, removing the rest."""
+    from glitchygames.audio.disk_cache import engine_sounds_directory
+    from glitchygames.audio.spec import AUDIO_RENDER_VERSION
+
+    others = [AUDIO_RENDER_VERSION + 1, AUDIO_RENDER_VERSION + 2]
+    for version in others:
+        folder = engine_sounds_directory(root=tmp_path, render_version=version)
+        _disk(folder).write(
+            identity_key='ab' + 'c' * 30,
+            samples_int16=np.zeros(10, dtype=np.int16),
+            peak=0.1,
+            sample_rate=44100,
+        )
+
+    _engine_audio(tmp_path)
+
+    assert not engine_sounds_directory(root=tmp_path, render_version=others[0]).exists()
+    assert engine_sounds_directory(root=tmp_path, render_version=others[1]).is_dir()
+
+
+def test_a_second_writer_of_an_engine_sound_logs_no_warning(mocker, tmp_path, caplog):
+    """Another process holding the engine file's lock: compiled without writing, no warning."""
+    from filelock import FileLock
+
+    from glitchygames.audio import disk_cache
+
+    mocker.patch.object(disk_cache, 'WRITE_LOCK_TIMEOUT_SECONDS', 0.05)
+    _new_process()
+    audio = _engine_audio(tmp_path)
+    request_sound = _engine_sound(_engine_audio(tmp_path / 'probe'))
+    path = _engine_file(tmp_path, request_sound)
+    path.parent.mkdir(parents=True)
+    held = FileLock(f'{path}{disk_cache.LOCK_SUFFIX}')
+    held.acquire()
+    _new_process()
+    try:
+        with caplog.at_level('INFO', logger='game.audio'):
+            sound = _engine_sound(audio)
+    finally:
+        held.release()
+
+    assert sound.samples_int16 is not None
+    assert not path.exists()
+    assert [record for record in caplog.records if record.levelname == 'WARNING'] == []
+
+
+def test_a_game_named_engine_is_refused_before_it_sweeps_anything(tmp_path):
+    """The name is refused first: a game named engine never runs a sweep of the engine folder."""
+    from glitchygames.audio.disk_cache import engine_sounds_directory
+    from glitchygames.audio.spec import AUDIO_RENDER_VERSION
+
+    stale = engine_sounds_directory(root=tmp_path, render_version=AUDIO_RENDER_VERSION - 1)
+    _disk(stale).write(
+        identity_key='ab' + 'c' * 30,
+        samples_int16=np.zeros(10, dtype=np.int16),
+        peak=0.1,
+        sample_rate=44100,
+    )
+
+    with pytest.raises(ValueError, match='engine'):
+        _engine_audio(tmp_path, game='engine')
+
+    assert list(stale.rglob('*.wav'))

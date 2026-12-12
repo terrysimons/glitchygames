@@ -1,0 +1,25 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "legacy_two_keys"
+pixels = """
+.a█
+█a.
+"""
+
+[colors."."]
+red = 255
+green = 0
+blue = 255
+
+[colors."a"]
+red = 20
+green = 90
+blue = 160
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255

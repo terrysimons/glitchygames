@@ -12,10 +12,14 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from glitchygames import ai_link
 from glitchygames.ai_link import ServiceLocations, service_locations
 from glitchygames.process import OutputCapture, run_command
 from tests.leaked_state_guard import environment_holds
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 NOWHERE = Path('/nonexistent/glitchygames-ai-service')

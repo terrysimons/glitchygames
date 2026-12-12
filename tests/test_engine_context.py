@@ -10,6 +10,7 @@ import ast
 import asyncio
 import collections
 import contextvars
+import hashlib
 import importlib.util
 import random
 import re
@@ -20,6 +21,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
 import pygame
+import pygame.freetype
 import pytest
 from pydantic import BaseModel, ConfigDict
 
@@ -48,6 +50,7 @@ from glitchygames.backgrounds import (
     active_default_background_pattern,
     set_active_default_background_pattern,
 )
+from glitchygames.checks import required
 from glitchygames.engine.game_engine import (
     CURRENT_ENGINE_SLOT,
     NoRunningEngineError,
@@ -62,14 +65,41 @@ from glitchygames.engine_context import (
     declared_context_slots,
     default_context,
 )
-from glitchygames.events import HashableEvent, ResourceManager, unhandled_event
+from glitchygames.events import (
+    KeyEvent,
+    MouseMotionEvent,
+    ResourceManager,
+    unhandled_event,
+)
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
-from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
+from glitchygames.fonts import FontManager, GameFont, resolver
+from glitchygames.fonts.catalog import FontEntry, FontFile, FontsourceSource, engine_catalog
+from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT, fallback_path
+from glitchygames.fonts.font_manager import (
+    FONT_OPTIONS_SLOT,
+    INK_EXTENTS_SLOT,
+    RESOLVED_FONT_PATHS_SLOT,
+    SYSTEM_FONT_FALLBACKS_SLOT,
+    bundled_font_path,
+    ink_extent_key,
+    ink_extent_with_shaped_lines,
+)
+from glitchygames.fonts.resolver import (
+    PINNED_FONTS_SLOT,
+    UNREADABLE_GAME_CATALOGS_SLOT,
+    FontRecord,
+    catalog_faces,
+    pin_fonts,
+    resolve_font_file,
+)
+from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT, shaped_font
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.state import IDLE_INPUT, current_input, set_current_input
+from glitchygames.lighting.ambient import ambient_declarations, set_ambient
+from glitchygames.lighting.lights import AmbientLight
+from glitchygames.lighting.materials import glow_declarations, set_emissive
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.pixel_snap import (
@@ -125,10 +155,11 @@ from glitchygames.sources import (
     stop_observing_save_store_openings,
     without_discarded_scope_posts,
 )
-from glitchygames.sprites import Singleton, Sprite
+from glitchygames.sprites import AnimatedSprite, Singleton, Sprite
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
+from tests import harness
 from tests.ast_scanning import PROJECT_ROOT
 from tests.engine_source import ENGINE_DIRECTORY
 from tests.input.test_input_state import snapshot_with
@@ -137,7 +168,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from glitchygames.engine import GameEngine
-    from glitchygames.input.devices import DeviceDescriptor
+    from glitchygames.input.devices import DeviceDescriptor, MidiPortDescriptor
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # A slot of this test module's own (declared once, as the module is imported, like every slot)
 COUNTER_SLOT_NAME = 'tests.engine_context.counter'
@@ -172,6 +205,7 @@ PROCESS_STATE_AUTOUSE_FIXTURES = {
     'ensure_pygame_graceful_quit': 'pygame, the display and the mixer are one per process',
     'inner_runs_keep_their_order': 'PYTEST_ADDOPTS is the process environment, read by inner runs',
     'faulthandler_stays_on': 'faulthandler is one per process',
+    'front_end_probe_is_warm': 'the font front-end probe is one answer per process (R9)',
     'no_child_process_left_running': 'child processes belong to the process, never a context',
 }
 
@@ -699,7 +733,7 @@ class HeardObserver:
         self.heard_namespaces.append(namespace)
 
     def on_device_answer(
-        self, *, answer: EnumerationAnswer, opened: DeviceDescriptor | None
+        self, *, answer: EnumerationAnswer, opened: DeviceDescriptor | MidiPortDescriptor | None
     ) -> None:
         """Keep an answer given.
 
@@ -1112,9 +1146,171 @@ def check_font_options(*, first: EngineContext, second: EngineContext) -> None:
         first_system = FontManager.get_font_system()
 
     assert first_system == 'freetype'
-    assert first.value(slot=FONT_OPTIONS_SLOT) == {'use_freetype': True}
-    assert second.value(slot=FONT_OPTIONS_SLOT) == {'use_freetype': False}
+    assert first.value(slot=FONT_OPTIONS_SLOT) == {'font_system': 'freetype'}
+    assert second.value(slot=FONT_OPTIONS_SLOT) == {'font_system': 'pygame'}
     assert default_context().value(slot=FONT_OPTIONS_SLOT) == default_options
+
+
+def check_resolved_font_paths(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context memoizes its own resolved font paths, and the default context its own."""
+    default_entries = dict(default_context().value(slot=RESOLVED_FONT_PATHS_SLOT))
+    with first.active():
+        bundled_font_path(font_name='Vera')
+    with second.active():
+        bundled_font_path(font_name='no-such-font')
+
+    assert set(first.value(slot=RESOLVED_FONT_PATHS_SLOT)) == {('vera', None)}
+    assert set(second.value(slot=RESOLVED_FONT_PATHS_SLOT)) == {('no-such-font', None)}
+    assert default_context().value(slot=RESOLVED_FONT_PATHS_SLOT) == default_entries
+
+
+def no_system_font(*_arguments: object, **_keywords: object) -> pygame.font.Font:
+    """Stand in for pygame.font.SysFont where it fails (a PyInstaller build).
+
+    Raises:
+        FileNotFoundError: Always, as SysFont does there.
+    """
+    message = 'no system font'
+    raise FileNotFoundError(message)
+
+
+def check_system_font_fallbacks(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context remembers its own failed system fonts, and the default context its own."""
+    default_entries = set(default_context().value(slot=SYSTEM_FONT_FALLBACKS_SLOT))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pygame.font, 'SysFont', no_system_font)
+        with first.active():
+            FontManager.pygame_font({'font_name': 'NoSuchFace', 'font_size': 13})
+
+    assert len(first.value(slot=SYSTEM_FONT_FALLBACKS_SLOT)) == 1
+    assert next(iter(first.value(slot=SYSTEM_FONT_FALLBACKS_SLOT))).startswith(
+        'pygame_NoSuchFace_13_'
+    )
+    assert second.value(slot=SYSTEM_FONT_FALLBACKS_SLOT) == set()
+    assert default_context().value(slot=SYSTEM_FONT_FALLBACKS_SLOT) == default_entries
+
+
+def check_shaped_fonts(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context opens its own shaped font for the same file, size and text (the default too)."""
+    default_entries = dict(default_context().value(slot=SHAPED_FONTS_SLOT))
+    key = (None, 12, None, pygame.DIRECTION_LTR)
+    with first.active():
+        first_font = shaped_font(font_file=None, point_size=12, script=None, direction=key[3])
+    with second.active():
+        second_font = shaped_font(font_file=None, point_size=12, script=None, direction=key[3])
+
+    assert first_font is not second_font
+    assert set(first.value(slot=SHAPED_FONTS_SLOT)) == {key}
+    assert set(second.value(slot=SHAPED_FONTS_SLOT)) == {key}
+    assert default_context().value(slot=SHAPED_FONTS_SLOT) == default_entries
+
+
+def check_ink_extents(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps its own measured ink extents for the same font (the default too)."""
+    default_entries = dict(default_context().value(slot=INK_EXTENTS_SLOT))
+    vera = required(bundled_font_path(font_name='Vera'), what='Vera')
+    with first.active():
+        first_font = pygame.freetype.Font(vera, 13)
+        first_extent = ink_extent_with_shaped_lines(font=cast('GameFont', first_font))
+        key = ink_extent_key(font=cast('GameFont', first_font))
+    assert key is not None
+    assert list(first.value(slot=INK_EXTENTS_SLOT).items()) == [(key, first_extent)]
+    assert second.value(slot=INK_EXTENTS_SLOT) == {}
+    with second.active():
+        ink_extent_with_shaped_lines(font=cast('GameFont', pygame.freetype.Font(vera, 13)))
+
+    assert list(second.value(slot=INK_EXTENTS_SLOT)) == [key]
+    assert default_context().value(slot=INK_EXTENTS_SLOT) == default_entries
+
+
+# A face the fallback chain answers for: Vera's license, a downloadable file never on disk
+UNAVAILABLE_FACE_ID = 'standin-unavailable'
+
+
+def unavailable_face() -> FontEntry:
+    """Return a readable Latin face whose only file is downloadable and never stored."""
+    vera = required(engine_catalog().entry(font_id='vera'), what='Vera')
+    remote_file = FontFile(
+        format='ttf',
+        sha256=hashlib.sha256(UNAVAILABLE_FACE_ID.encode()).hexdigest(),
+        bytes=len(UNAVAILABLE_FACE_ID),
+        sources=(
+            FontsourceSource(
+                kind='fontsource',
+                font_id=UNAVAILABLE_FACE_ID,
+                version='1.0.0',
+                subset='latin',
+                weight=400,
+                style='normal',
+            ),
+        ),
+    )
+    return vera.model_copy(update={'id': UNAVAILABLE_FACE_ID, 'files': (remote_file,)})
+
+
+def check_fallback_answers(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context remembers its own fallback answers, and the default context its own."""
+    default_entries = dict(default_context().value(slot=FALLBACK_ANSWERS_SLOT))
+    face = unavailable_face()
+    with first.active():
+        fallback_path(entry=face, game_package=None, reason='not on disk')
+    assert second.value(slot=FALLBACK_ANSWERS_SLOT) == {}
+    with second.active():
+        fallback_path(entry=face, game_package='standin_other_game', reason='not on disk')
+
+    assert set(first.value(slot=FALLBACK_ANSWERS_SLOT)) == {(UNAVAILABLE_FACE_ID, None)}
+    assert set(second.value(slot=FALLBACK_ANSWERS_SLOT)) == {
+        (UNAVAILABLE_FACE_ID, 'standin_other_game')
+    }
+    assert default_context().value(slot=FALLBACK_ANSWERS_SLOT) == default_entries
+
+
+# A stand-in game package whose font catalog cannot be read (the check patches the read)
+UNREADABLE_CATALOG_PACKAGE = 'standin_unreadable_catalog'
+
+
+def unreadable_game_catalog(*, game_package: str | None) -> None:
+    """Stand in for ``resolver.game_catalog`` with a catalog that is not valid.
+
+    Raises:
+        ValueError: Always, as an invalid catalog does.
+    """
+    message = f'{game_package}: not a catalog'
+    raise ValueError(message)
+
+
+def check_unreadable_game_catalogs(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context warns once about an unreadable game catalog, and the default context its own."""
+    default_entries = set(default_context().value(slot=UNREADABLE_GAME_CATALOGS_SLOT))
+    catalog_name = f'{UNREADABLE_CATALOG_PACKAGE}/{resolver.GAME_FONT_CATALOG}'
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(resolver, 'game_catalog', unreadable_game_catalog)
+        with first.active():
+            catalog_faces(game_package=UNREADABLE_CATALOG_PACKAGE)
+            catalog_faces(game_package=UNREADABLE_CATALOG_PACKAGE)
+        assert second.value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == set()
+        with second.active():
+            catalog_faces(game_package=UNREADABLE_CATALOG_PACKAGE)
+
+    assert first.value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == {catalog_name}
+    assert second.value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == {catalog_name}
+    assert default_context().value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == default_entries
+
+
+def check_pinned_fonts(*, first: EngineContext, second: EngineContext) -> None:
+    """A replay's pins answer in its own context only, and the default context keeps its own."""
+    default_pins = dict(default_context().value(slot=PINNED_FONTS_SLOT))
+    vera_file = resolve_font_file(font_name='vera', game_package=None)
+    with first.active():
+        pin_fonts(records=[FontRecord(font_id='verabd', sha256=None, fallback_id='vera')])
+        assert resolve_font_file(font_name='verabd', game_package=None) == vera_file
+    assert second.value(slot=PINNED_FONTS_SLOT) == {}
+    with second.active():
+        # The other game draws its own face: the first one's pin never answers here
+        assert resolve_font_file(font_name='verabd', game_package=None) != vera_file
+
+    assert set(first.value(slot=PINNED_FONTS_SLOT)) == {'verabd'}
+    assert default_context().value(slot=PINNED_FONTS_SLOT) == default_pins
 
 
 def check_singletons(*, first: EngineContext, second: EngineContext) -> None:
@@ -1151,9 +1347,9 @@ def check_unhandled_event_types(*, first: EngineContext, second: EngineContext) 
     """Each context keeps its own logged unhandled event types, the default context none (C17)."""
     game = StandInDebugEventsGame()
     with first.active():
-        unhandled_event(game, HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE))
+        unhandled_event(game, KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE))
     with second.active():
-        unhandled_event(game, HashableEvent(pygame.MOUSEMOTION, pos=(0, 0)))
+        unhandled_event(game, MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 0)))
 
     assert first.value(slot=UNHANDLED_EVENT_TYPES_SLOT) == {pygame.KEYDOWN}
     assert second.value(slot=UNHANDLED_EVENT_TYPES_SLOT) == {pygame.MOUSEMOTION}
@@ -1263,6 +1459,54 @@ def check_inner_channels(*, first: EngineContext, second: EngineContext) -> None
         release_inner_context_channels()
 
 
+def check_glow_declarations(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps the glow its game declared, the default context none."""
+
+    class Glowing(AnimatedSprite):
+        """The sprite class both contexts declare glow for."""
+
+    with first.active():
+        set_emissive(sprite_class=Glowing, source_name='glowing.toml', colors=[(250, 210, 40)])
+    with second.active():
+        set_emissive(sprite_class=Glowing, source_name='glowing.toml', colors=[(30, 90, 250)])
+    with first.active():
+        first_colors = [declaration.colors for declaration in glow_declarations()]
+    with second.active():
+        second_colors = [declaration.colors for declaration in glow_declarations()]
+
+    assert first_colors == [((250, 210, 40),)]
+    assert second_colors == [((30, 90, 250),)]
+    assert glow_declarations() == ()
+
+
+def check_ambient_declarations(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps the ambient its game declared, the default context none."""
+
+    class Painted(AnimatedSprite):
+        """The sprite class both contexts declare an ambient for."""
+
+    with first.active():
+        set_ambient(
+            sprite_class=Painted, source_name='painted.toml', ambient=AmbientLight(intensity=1.0)
+        )
+    with second.active():
+        set_ambient(
+            sprite_class=Painted, source_name='painted.toml', ambient=AmbientLight(intensity=0.5)
+        )
+    with first.active():
+        first_intensities = [
+            declaration.ambient.intensity for declaration in ambient_declarations()
+        ]
+    with second.active():
+        second_intensities = [
+            declaration.ambient.intensity for declaration in ambient_declarations()
+        ]
+
+    assert first_intensities == [1.0]
+    assert second_intensities == [0.5]
+    assert ambient_declarations() == ()
+
+
 def check_flag_options(*, first: EngineContext, second: EngineContext) -> None:
     """Each context answers as its own engine was asked; the default context was asked nothing."""
     with first.active():
@@ -1308,6 +1552,23 @@ def check_live_streams(*, first: EngineContext, second: EngineContext) -> None:
 
 # Every engine slot, with the check that proves its values never leak between contexts. Each
 # check takes keyword-only first= and second= contexts, which Callable[..., None] cannot spell
+def check_transparency_backdrop(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps its own transparency backdrop (held M); the default context its own."""
+    from glitchygames.ui.checkerboard import (
+        show_transparency_as_magenta,
+        transparency_shows_as_magenta,
+    )
+
+    default_magenta = transparency_shows_as_magenta()
+    with first.active():
+        show_transparency_as_magenta(magenta=True)
+    with second.active():
+        assert transparency_shows_as_magenta() is False
+    with first.active():
+        assert transparency_shows_as_magenta() is True
+    assert transparency_shows_as_magenta() is default_magenta
+
+
 ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.pixel_snap.default_mode': check_default_snap_mode,
     'glitchygames.backgrounds.default_pattern': check_default_background,
@@ -1323,6 +1584,13 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.performance.adaptive_clamping.managers': check_performance_managers,
     'glitchygames.events.base.shared_instances': check_shared_instances,
     'glitchygames.fonts.font_manager.options': check_font_options,
+    'glitchygames.fonts.font_manager.resolved_paths': check_resolved_font_paths,
+    'glitchygames.fonts.font_manager.system_font_fallbacks': check_system_font_fallbacks,
+    'glitchygames.fonts.shaping.fonts': check_shaped_fonts,
+    'glitchygames.fonts.font_manager.ink_extents': check_ink_extents,
+    'glitchygames.fonts.fallback.answers': check_fallback_answers,
+    'glitchygames.fonts.resolver.unreadable_game_catalogs': check_unreadable_game_catalogs,
+    'glitchygames.fonts.resolver.pinned_fonts': check_pinned_fonts,
     'glitchygames.sprites.bitmappy_sprite.singletons': check_singletons,
     'glitchygames.events.base.unhandled_event_types': check_unhandled_event_types,
     'glitchygames.sprites.sprite.counters': check_sprite_counters,
@@ -1330,12 +1598,39 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.recording.private_event_queue': check_private_event_queue,
     'glitchygames.audio.route.audio_route': check_audio_route,
     'glitchygames.audio.voices.inner_channels': check_inner_channels,
+    'glitchygames.lighting.materials.glow_declarations': check_glow_declarations,
+    'glitchygames.lighting.ambient.ambient_declarations': check_ambient_declarations,
     'glitchygames.feature_flags.options': check_flag_options,
     'glitchygames.audio.live.live_streams': check_live_streams,
+    'glitchygames.ui.checkerboard.transparency_backdrop': check_transparency_backdrop,
 }
 
 
-@pytest.mark.parametrize('slot_name', sorted(ISOLATION_CHECKS))
+# The warnings a slot's check logs on purpose
+ISOLATION_CHECK_WARNINGS: dict[str, pytest.MarkDecorator] = {
+    # Its check posts a key and a mouse motion no scene handles, to see where each is counted
+    'glitchygames.events.base.unhandled_event_types': pytest.mark.expected_log(
+        'WARNING', 'game.events', 'Unhandled Event', count=2
+    ),
+    # Its check asks for a face that is not on disk in each context: one substitution in each
+    'glitchygames.fonts.fallback.answers': pytest.mark.expected_log(
+        'WARNING', 'game.fonts', f'{UNAVAILABLE_FACE_ID!r} is unavailable', count=2
+    ),
+    # Its check reads one unreadable game catalog three times, twice in the first context: one
+    # line in each context
+    'glitchygames.fonts.resolver.unreadable_game_catalogs': pytest.mark.expected_log(
+        'WARNING', 'game.fonts', f'Font catalog {UNREADABLE_CATALOG_PACKAGE}/', count=2
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    'slot_name',
+    [
+        pytest.param(slot_name, marks=ISOLATION_CHECK_WARNINGS.get(slot_name, ()))
+        for slot_name in sorted(ISOLATION_CHECKS)
+    ],
+)
 def test_no_slot_value_leaks_between_two_contexts(slot_name):
     """Two contexts beside the default one: each keeps its own value of the slot."""
     ISOLATION_CHECKS[slot_name](
@@ -1444,3 +1739,14 @@ def test_two_contexts_hold_two_games_worth_of_state_without_leaking():
     assert frame_clock_seconds() == default_clock
     assert engine_random_seed() == default_seed
     assert current_input() is IDLE_INPUT
+
+
+def test_the_game_frames_one_test_counts_are_not_counted_in_the_next_test():
+    """The harness starts each test before any game frame (glitchygames.game_frames)."""
+    game_frame_clock().begin_frame(logic_scene=None)
+    assert game_frame_clock().game_frames_begun == 1
+
+    harness._reset_all_singleton_instances()
+
+    assert game_frame_clock().game_frames_begun == 0
+    assert game_frame_clock().shown_game_frame is None

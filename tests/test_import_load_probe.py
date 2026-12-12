@@ -6,16 +6,20 @@ import _thread
 import dis
 import gc
 import importlib
+import importlib.abc
 import importlib.machinery
+import importlib.util
 import inspect
 import os
 import sys
 import threading
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
+from glitchygames.checks import required
 from tests import import_load_probe
 from tests.import_load_probe import (
     ABSENT,
@@ -46,6 +50,11 @@ from tests.import_load_probe import (
     verdict_of,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 PACKAGE = 'import_load_probe_stand_in'
@@ -62,7 +71,7 @@ def probe():
         It, installed.
 
     """
-    own = LoadProbe(code=load_code())
+    own = LoadProbe(code=_load_code())
     own.install()
     assert own.not_recorded is None
     yield own
@@ -334,7 +343,43 @@ def test_an_inner_failure_names_what_it_was_loading_inside(probe, module):
     assert probe._stacks == {}
 
 
-class ProbeLoader:
+def _load_code() -> types.CodeType:
+    """``_load_unlocked``'s code: this Python has it, or these tests could not run.
+
+    Returns:
+        The code object.
+    """
+    return required(load_code(), what="importlib's _load_unlocked code")
+
+
+def _load_unlocked(spec: importlib.machinery.ModuleSpec | None) -> types.ModuleType:
+    """Run importlib's private ``_load_unlocked`` (no stub declares it), reached as the probe does.
+
+    Returns:
+        The loaded module.
+    """
+    return _load_unlocked_function()(spec)
+
+
+def _load_unlocked_function() -> Callable[..., types.ModuleType]:
+    """Importlib's private ``_load_unlocked`` itself, the function the probe watches.
+
+    Returns:
+        The function.
+    """
+    # CPython has it; the type stubs leave out its private functions (a ty suppression, the
+    # owner's yes, 2026-11-29). The probe triages
+    # bugs/2026-11-20-httpcore2-import-keyerror-on-windows.md
+    return importlib._bootstrap._load_unlocked  # ty: ignore[missing-attribute]
+
+
+class InstallerModule(types.ModuleType):
+    """A module whose ``install`` the test sets: a module holds any attribute, declared here."""
+
+    install: Callable[[], None]
+
+
+class ProbeLoader(importlib.abc.Loader):
     """A loader that runs a function as the module's code."""
 
     def __init__(self, execute=lambda module: None):
@@ -359,7 +404,7 @@ def test_a_name_that_is_not_exactly_a_str_is_not_looked_up(probe, name):
     """Its hash and comparison are its own code: shown as its type, and not read."""
     spec = importlib.machinery.ModuleSpec(name, ProbeLoader(lambda _: sys.modules.pop(name)))
     with pytest.raises(KeyError) as excinfo:
-        importlib._bootstrap._load_unlocked(spec)
+        _load_unlocked(spec)
 
     shown = '<a name that is not a str>'
     assert found_at(probe, shown) == dict.fromkeys(
@@ -398,7 +443,7 @@ def reading_name_at_pop(act):
 def load_with_spec(spec) -> KeyError:
     """Load a spec whose pop must fail."""
     with pytest.raises(KeyError) as excinfo:
-        importlib._bootstrap._load_unlocked(spec)
+        _load_unlocked(spec)
     sys.modules.pop(PACKAGE, None)
     return excinfo.value
 
@@ -449,7 +494,7 @@ def test_a_dictionary_that_is_not_plain_is_not_read(probe, module, monkeypatch):
     modules_class = types.new_class('Modules', (dict,), exec_body=lambda body: body.update(pop=pop))
     name = module('')
     monkeypatch.setattr(sys, 'modules', modules_class(sys.modules))
-    importlib._bootstrap._load_unlocked(importlib.util.find_spec(name))
+    _load_unlocked(importlib.util.find_spec(name))
     monkeypatch.undo()
 
     assert found_at(probe, PACKAGE)[STORED] == NOT_READ
@@ -462,7 +507,7 @@ def test_a_pop_on_a_rebound_dictionary_reads_the_one_popped(probe, monkeypatch):
     original = dict(sys.modules)
     spec = importlib.machinery.ModuleSpec(PACKAGE, loader)
     with pytest.raises(KeyError) as excinfo:
-        importlib._bootstrap._load_unlocked(spec)
+        _load_unlocked(spec)
     monkeypatch.undo()
 
     assert found_at(probe, PACKAGE)[STORED] == PRESENT
@@ -533,8 +578,8 @@ def test_a_collection_is_kept_with_nothing_loading(probe):
 
 def test_a_failed_pop_of_a_load_that_began_before_the_probe_is_not_kept(module):
     """The raise is seen, but there is no load to put it in."""
-    own = LoadProbe(code=load_code())
-    installer = types.ModuleType(f'{PACKAGE}_installer')
+    own = LoadProbe(code=_load_code())
+    installer = InstallerModule(f'{PACKAGE}_installer')
     installer.install = own.install
     sys.modules[installer.__name__] = installer
     try:
@@ -548,7 +593,7 @@ def test_a_failed_pop_of_a_load_that_began_before_the_probe_is_not_kept(module):
 @pytest.fixture
 def bootstrap_source():
     """The source of this Python's _load_unlocked."""
-    return inspect.getsource(importlib._bootstrap._load_unlocked)
+    return inspect.getsource(_load_unlocked_function())
 
 
 def compiled(source: str) -> types.CodeType:
@@ -638,7 +683,7 @@ def drive_load(probe: LoadProbe, *, spec, execute=lambda: None, dictionary=None)
     Coverage cannot see a callback the interpreter calls (monitoring is off inside one).
     """
     module = types.ModuleType('driven')
-    points, code = probe.points, load_code()
+    points, code = probe.points, _load_code()
     modules = sys.modules if dictionary is None else dictionary
     call = (code, points.pop_call_offset, dict.pop, modules)
     error = None
@@ -660,9 +705,33 @@ def drive_load(probe: LoadProbe, *, spec, execute=lambda: None, dictionary=None)
     return error
 
 
-def spec_named(name: object) -> importlib.machinery.ModuleSpec:
-    """A spec with nothing to load."""
+def spec_named(name: str) -> importlib.machinery.ModuleSpec:
+    """A spec with nothing to load.
+
+    Returns:
+        The spec.
+    """
     return importlib.machinery.ModuleSpec(name, None)
+
+
+# Typed code cannot name a module with anything but a str, but any code can put another key in
+# sys.modules, and the probe reads import state that is already broken: these two make and clear
+# such a load, each with a ty suppression (the owner's yes, 2026-11-29)
+NAME_THAT_IS_NOT_A_STR = 3
+
+
+def spec_named_with_a_number() -> importlib.machinery.ModuleSpec:
+    """A spec with nothing to load, named with a number.
+
+    Returns:
+        The spec.
+    """
+    return importlib.machinery.ModuleSpec(NAME_THAT_IS_NOT_A_STR, None)  # ty: ignore[invalid-argument-type]
+
+
+def drop_the_module_named_with_a_number() -> None:
+    """Take the entry such a load left in sys.modules."""
+    sys.modules.pop(NAME_THAT_IS_NOT_A_STR)  # ty: ignore[invalid-argument-type]
 
 
 def test_driven_by_hand_the_callbacks_read_what_the_interpreters_do(probe, module):
@@ -673,9 +742,8 @@ def test_driven_by_hand_the_callbacks_read_what_the_interpreters_do(probe, modul
 
     assert drive_load(probe, spec=spec_named(f'{PACKAGE}_c')) is None
     gone = f'{PACKAGE}_d'
-    assert drive_load(probe, spec=spec_named(gone), execute=lambda: sys.modules.pop(gone)).args == (
-        gone,
-    )
+    error = drive_load(probe, spec=spec_named(gone), execute=lambda: sys.modules.pop(gone))
+    assert required(error, what="the failed pop's error").args == (gone,)
 
     assert [found_at(probe, f'{PACKAGE}_{letter}') for letter in 'cd'] == real
     assert probe.failed_pops[-1].load.name == gone
@@ -709,8 +777,10 @@ def test_driven_by_hand_what_cannot_be_read_is_not(probe, mocker):
     """A name not a str, with a load inside it; a dictionary of another type; a renamed spec."""
     mocker.patch.object(probe, 'code', drive_load.__code__)
     inner = spec_named(f'{PACKAGE}_inner')
-    drive_load(probe, spec=spec_named(3), execute=lambda: drive_load(probe, spec=inner))
-    sys.modules.pop(3)
+    drive_load(
+        probe, spec=spec_named_with_a_number(), execute=lambda: drive_load(probe, spec=inner)
+    )
+    drop_the_module_named_with_a_number()
     assert set(found_at(probe, '<a name that is not a str>').values()) == {NOT_READ}
     # Nor is it ever said to be missing
     gone = f'{PACKAGE}_gone'
@@ -718,8 +788,8 @@ def test_driven_by_hand_what_cannot_be_read_is_not(probe, mocker):
         probe,
         spec=spec_named(gone),
         execute=lambda: (
-            drive_load(probe, spec=spec_named(3)),
-            sys.modules.pop(3),
+            drive_load(probe, spec=spec_named_with_a_number()),
+            drop_the_module_named_with_a_number(),
             sys.modules.pop(gone),
         ),
     )
@@ -750,7 +820,7 @@ def test_driven_by_hand_every_callbacks_fault_is_counted(probe, mocker):
 
 def test_driven_by_hand_events_of_no_load_or_no_interest_are_dropped(probe):
     """A pop and its outcome with no store seen, another call's, and an end with no pop."""
-    spec, module, code = spec_named(PACKAGE), None, load_code()
+    spec, module, code = spec_named(PACKAGE), None, _load_code()
     for offset in (probe.points.pop_call_offset, -1):
         for callback in (probe.on_call, probe.on_c_return, probe.on_c_raise):
             callback(code, offset, dict.pop, sys.modules)
@@ -828,7 +898,7 @@ def test_no_free_tool_id_is_reported_not_recorded():
     for tool_id in taken:
         sys.monitoring.use_tool_id(tool_id, 'another tool')
     try:
-        report = not_recorded(LoadProbe(code=load_code()))
+        report = not_recorded(LoadProbe(code=_load_code()))
         owners = [sys.monitoring.get_tool(tool_id) for tool_id in taken]
     finally:
         for tool_id in taken:
@@ -852,7 +922,7 @@ def test_the_named_tools_ids_are_never_tried():
 
 def monitoring_state() -> tuple:
     """Every tool, its events on the load's code, its global events, and the collector's hooks."""
-    code = load_code()
+    code = _load_code()
     return (
         [
             (tool, sys.monitoring.get_tool(tool), sys.monitoring.get_events(tool),
@@ -867,11 +937,11 @@ def monitoring_state() -> tuple:
 def test_installing_changes_only_the_probes_own_tool_and_uninstalling_restores():
     """Coverage's tool, events and everyone else's are the same throughout."""
     before = monitoring_state()
-    original = importlib._bootstrap._load_unlocked
-    own = LoadProbe(code=load_code())
+    original = _load_unlocked_function()
+    own = LoadProbe(code=_load_code())
     own.install()
     during_tools, _ = monitoring_state()
-    tool_id = own.tool_id
+    tool_id = required(own.tool_id, what="the installed probe's tool id")
     # No global event: no other code in the process runs slower
     assert sys.monitoring.get_events(tool_id) == 0
     own.uninstall()
@@ -879,10 +949,10 @@ def test_installing_changes_only_the_probes_own_tool_and_uninstalling_restores()
     assert [tool for tool in during_tools if tool[0] != tool_id] == before[0]
     assert monitoring_state() == before
     assert sys.monitoring.get_tool(tool_id) is None
-    assert importlib._bootstrap._load_unlocked is original
+    assert _load_unlocked_function() is original
     sys.monitoring.use_tool_id(tool_id, 'another tool')
     try:
-        assert sys.monitoring.get_local_events(tool_id, load_code()) == 0
+        assert sys.monitoring.get_local_events(tool_id, _load_code()) == 0
         for event in own._callbacks():
             assert sys.monitoring.register_callback(tool_id, event, None) is None
     finally:
@@ -923,7 +993,7 @@ def test_a_signal_handlers_exception_is_not_the_probes_to_swallow(probe, mocker)
     for raised in (KeyboardInterrupt, TimeoutError):
         mocker.patch.object(probe, '_record', side_effect=raised)
         with pytest.raises(raised):
-            probe.on_line(load_code(), probe.points.pop_line)
+            probe.on_line(_load_code(), probe.points.pop_line)
         mocker.stopall()
 
     assert probe.faults == 0
@@ -1008,7 +1078,7 @@ def test_a_fault_installing_is_not_recorded_and_undone(mocker, owner, name, faul
     """Nothing escapes to the run, and nothing is left behind."""
     before = monitoring_state()
     mocker.patch.object(owner, name, side_effect=fault('planted'))
-    own = LoadProbe(code=load_code())
+    own = LoadProbe(code=_load_code())
     own.install()
     mocker.stopall()
 
@@ -1055,7 +1125,7 @@ def test_a_reason_that_cannot_be_printed_is_still_a_reason(mocker):
             raise self
 
     mocker.patch.object(import_load_probe, 'find_load_points', side_effect=UnprintableError)
-    own = LoadProbe(code=load_code())
+    own = LoadProbe(code=_load_code())
     own.install()
     mocker.stopall()
 
@@ -1066,16 +1136,17 @@ def test_an_interrupt_installing_goes_on(mocker):
     """Ctrl-C still stops the run."""
     mocker.patch.object(import_load_probe, 'find_load_points', side_effect=KeyboardInterrupt)
     with pytest.raises(KeyboardInterrupt):
-        LoadProbe(code=load_code()).install()
+        LoadProbe(code=_load_code()).install()
 
 
 @pytest.mark.parametrize('hindered', ['hooks cleared', 'id freed', 'id taken', 'cannot free'])
 def test_each_step_of_uninstalling_is_tried_whatever_became_of_the_others(mocker, hindered):
     """The rest is taken away, and another tool that has the id now keeps it and its events."""
     callbacks = list(gc.callbacks)
-    own = LoadProbe(code=load_code())
+    own = LoadProbe(code=_load_code())
     own.install()
-    tool_id, line = own.tool_id, sys.monitoring.events.LINE
+    tool_id = required(own.tool_id, what="the installed probe's tool id")
+    line = sys.monitoring.events.LINE
     code = compiled('def f():\n    pass\n')
     if hindered == 'hooks cleared':
         gc.callbacks[:] = callbacks
@@ -1110,7 +1181,7 @@ def test_a_failed_pop_is_not_reported_for_a_later_error_of_the_same_name(probe):
 
     loader.execute = fail
     with pytest.raises(ValueError, match=PACKAGE) as excinfo:
-        importlib._bootstrap._load_unlocked(spec)
+        _load_unlocked(spec)
 
     assert len(probe.failed_pops) == 1
     assert 'pop raised' not in report_of(probe, excinfo.value)

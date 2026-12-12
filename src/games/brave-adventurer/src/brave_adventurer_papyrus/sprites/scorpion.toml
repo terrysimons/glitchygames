@@ -1,22 +1,19 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "scorpion"
-description = "Patrolling scorpion enemy"
+description = """Patrolling scorpion enemy, 8-bit+ art drawn for 1x"""
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
 offset_y = 0
-width = 14
-height = 10
+width = 28
+height = 20
 
-
-[colors]
-"█" = { red = 255, green = 0, blue = 255 }
-"R" = { red = 100, green = 60, blue = 30 }
-"r" = { red = 120, green = 70, blue = 35 }
-"T" = { red = 140, green = 80, blue = 40 }
-"P" = { red = 180, green = 50, blue = 50 }
-
-# Walk animation - legs cycle
 [[animation]]
 namespace = "walk"
 frame_interval = 0.15
@@ -25,86 +22,266 @@ loop = true
 [[animation.frame]]
 namespace = "walk"
 pixels = """
-████████████rr
-███████████rr█
-██████████rr██
-█████████Pr███
-██RRRRRRRR████
-█RRRRRRRRRR███
-██RRRRRRRR████
-█R██R██R██R███
-R████████████R
-██████████████
+█████████████████████████ABC
+███████████████████████AAADC
+███████████████████████BACC█
+█████████████████████ABAC███
+█████████████████████BACC███
+████████████████████BAC█████
+███████████████████EACC█████
+██████████████████EFC███████
+█████GHIIIJIIIIJGGIK████████
+███HLLMNHHGOHHHGOIGJC███████
+██INNGHIIIJIIGGPGJPPQC██████
+██KKJRGSSSQJSSSTPQQTCC██████
+████CQRRRQUQQQQUTTUC████████
+█████CKSSSTCCRRTPCC█████████
+██VWC██CWWC██CWWC██CWC██████
+█VXC████CC████CC████CC██████
+VXC███████████████████████WC
+YC████████████████████████CC
+████████████████████████████
+████████████████████████████
 """
 
 [animation.frame.hitbox]
 offset_x = 0
 offset_y = 0
-width = 14
-height = 9
-
+width = 28
+height = 18
 
 [[animation.frame]]
 namespace = "walk"
 pixels = """
-████████████rr
-███████████rr█
-██████████rr██
-█████████Pr███
-██RRRRRRRR████
-█RRRRRRRRRR███
-██RRRRRRRR████
-██R██R██R██R██
-██████████████
-██████████████
+█████████████████████████ABC
+███████████████████████AAADC
+███████████████████████BACC█
+█████████████████████ABAC███
+█████████████████████BACC███
+████████████████████BAC█████
+███████████████████EACC█████
+██████████████████EFC███████
+█████GHIIIJIIIIJGGIZ████████
+███HLLMNHHGOHHHGOIGGC███████
+██INNGHIIIJIIGGPGJJPQC██████
+██KGJRGSSSQJSSSTPRQTUC██████
+███CPQRRQQUQQQQUTTTCC███████
+████SRJCCSTPRCCTPRC█████████
+████aWC██CWWC██CWWC███WC████
+████CC████CC████CC████CC████
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 1
+offset_x = 2
 offset_y = 0
-width = 13
-height = 8
-
+width = 26
+height = 16
 
 [[animation.frame]]
 namespace = "walk"
 pixels = """
-████████████rr
-███████████rr█
-██████████rr██
-█████████Pr███
-██RRRRRRRR████
-█RRRRRRRRRR███
-██RRRRRRRR████
-█R██R██R██R███
-██████████████
-R████████████R
+█████████████████████████ABC
+███████████████████████AAADC
+███████████████████████BACC█
+█████████████████████ABAC███
+█████████████████████BACC███
+████████████████████BAC█████
+███████████████████EACC█████
+██████████████████EFC███████
+█████GHIIIJIIIIJGGIK████████
+███HLLMNHHGOHHHGOIGJC███████
+██INNGHIIIJIIGGPGJPPQC██████
+██KKJRGSSSQJSSSTPQQTCC██████
+████CQRRRQUQQQQUTTUC████████
+█████CKSSSTCCRRTPCC█████████
+██WWC██CWWC██CWWC██CWC██████
+██CC████CC████CC████CC██████
+████████████████████████████
+████████████████████████████
+WC████████████████████████WC
+CC████████████████████████CC
 """
 
 [animation.frame.hitbox]
 offset_x = 0
 offset_y = 0
-width = 14
-height = 10
-
+width = 28
+height = 20
 
 [[animation.frame]]
 namespace = "walk"
 pixels = """
-████████████rr
-███████████rr█
-██████████rr██
-█████████Pr███
-██RRRRRRRR████
-█RRRRRRRRRR███
-██RRRRRRRR████
-██R██R██R██R██
-██████████████
-██████████████
+█████████████████████████ABC
+███████████████████████AAADC
+███████████████████████BACC█
+█████████████████████ABAC███
+█████████████████████BACC███
+████████████████████BAC█████
+███████████████████EACC█████
+██████████████████EFC███████
+█████GHIIIJIIIIJGGIZ████████
+███HLLMNHHGOHHHGOIGGC███████
+██INNGHIIIJIIGGPGJJPQC██████
+██KGJRGSSSQJSSSTPRQTUC██████
+███CPQRRQQUQQQQUTTTCC███████
+████SRJCCSTPRCCTPRC█████████
+████aWC██CWWC██CWWC███WC████
+████CC████CC████CC████CC████
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 1
+offset_x = 2
 offset_y = 0
-width = 13
-height = 8
+width = 26
+height = 16
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."A"]
+red = 218
+green = 167
+blue = 99
+
+[colors."B"]
+red = 204
+green = 148
+blue = 82
+
+[colors."C"]
+red = 40
+green = 16
+blue = 30
+
+[colors."D"]
+red = 112
+green = 67
+blue = 34
+
+[colors."E"]
+red = 137
+green = 31
+blue = 35
+
+[colors."F"]
+red = 170
+green = 40
+blue = 40
+
+[colors."G"]
+red = 157
+green = 100
+blue = 52
+
+[colors."H"]
+red = 192
+green = 134
+blue = 75
+
+[colors."I"]
+red = 176
+green = 116
+blue = 60
+
+[colors."J"]
+red = 138
+green = 85
+blue = 45
+
+[colors."K"]
+red = 104
+green = 51
+blue = 54
+
+[colors."L"]
+red = 255
+green = 226
+blue = 120
+
+[colors."M"]
+red = 238
+green = 190
+blue = 120
+
+[colors."N"]
+red = 207
+green = 153
+blue = 90
+
+[colors."O"]
+red = 222
+green = 172
+blue = 105
+
+[colors."P"]
+red = 119
+green = 70
+blue = 38
+
+[colors."Q"]
+red = 68
+green = 35
+blue = 23
+
+[colors."R"]
+red = 84
+green = 44
+blue = 26
+
+[colors."S"]
+red = 100
+green = 54
+blue = 30
+
+[colors."T"]
+red = 52
+green = 26
+blue = 20
+
+[colors."U"]
+red = 36
+green = 16
+blue = 16
+
+[colors."V"]
+red = 67
+green = 36
+blue = 23
+
+[colors."W"]
+red = 54
+green = 28
+blue = 20
+
+[colors."X"]
+red = 80
+green = 44
+blue = 26
+
+[colors."Y"]
+red = 72
+green = 34
+blue = 42
+
+[colors."Z"]
+red = 138
+green = 74
+blue = 66
+
+[colors."a"]
+red = 28
+green = 12
+blue = 14
+

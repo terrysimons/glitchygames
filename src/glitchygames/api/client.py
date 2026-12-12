@@ -27,7 +27,6 @@ import base64
 import io
 import logging
 import sys
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +39,7 @@ from glitchygames.api import sprite_requests
 from glitchygames.api.models import SpriteGenerationRequest
 from glitchygames.exit_codes import ExitCode
 from glitchygames.services import AIProviderError, RendererService, SpriteGenerationService
+from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from glitchygames.tools.ascii_renderer import ASCIIRenderer
 
 LOG = logging.getLogger('glitchygames.api.client')
@@ -262,7 +262,7 @@ def _sprite_ascii_preview_lines(*, toml_content: str) -> list[str]:
         The preview's lines: each animation's frames, or the static sprite.
 
     """
-    sprite_data = tomllib.loads(toml_content)
+    sprite_data = parse_sprite_toml(text=toml_content, source_name='the sprite preview')
     renderer = ASCIIRenderer()
     colors = renderer.extract_colors_from_toml(sprite_data)
     lines: list[str] = []

@@ -80,8 +80,8 @@ exit the screens blank, because pymasterhub restores hardware mode.
   - `update()` hands it the canvas each frame: `canvas.pixels` (a flat RGBA list),
     `pixels_across`, `pixels_tall`.
   - It snapshots the pixels and does nothing when they are unchanged.
-- **Picture:** a Pillow RGBA image, with magenta (`MAGENTA_TRANSPARENT`, 255,0,255) made
-  transparent and composited on black by `prepare_image`.
+- **Picture:** a Pillow RGBA image, with every alpha-0 pixel (the transparency key,
+  `TRANSPARENCY_KEY_COLOR`) transparent and composited on black by `prepare_image`.
 - **Writes stay off the frame loop.** `write_image` blocks on HID I/O, and one update is 16
   transfers, so a desktop-only writer thread holds only the newest frame: while you paint, frames
   in between are dropped. The writer thread owns the modules, polls them (their queues are bounded

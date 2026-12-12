@@ -29,11 +29,13 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 OWN_PACKAGES = frozenset({'glitchygames', 'bitmappy'})
 
 
-def library(name: str, *licenses: dict[str, Any], version: str = '1.0') -> dict[str, Any]:
-    """Return a CycloneDX library component with these license entries.
+def library(name: str, *licenses: object, version: str = '1.0') -> dict[str, Any]:
+    """Return a CycloneDX library component with these license entries (any JSON, as SBOMs hold).
 
     Returns:
         The component.

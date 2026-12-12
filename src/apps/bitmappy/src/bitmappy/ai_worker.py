@@ -18,10 +18,10 @@ from glitchygames.ai import get_sprite_size_hint
 from glitchygames.ai.sprite_generator import PIXEL_ROWS_ERROR_PREFIX
 from glitchygames.checks import required
 from glitchygames.sprites.pixel_utils import normalize_pixel_rows
+from glitchygames.sprites.sprite_toml import NOT_VALID_TOML
 
 from .constants import (
     AI_BASE_DELAY,
-    AI_CAPABILITY_RESPONSE_FIELD_COUNT,
     AI_MAX_CONTEXT_SIZE,
     AI_MAX_DELAY,
     AI_MAX_INPUT_TOKENS,
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 
     import tenacity
 
+    from bitmappy.protocols import QueueReader, QueueWriter
     from glitchygames.ai.local_service import ChatClient, ChatResponse
 
 
@@ -83,145 +84,11 @@ def _initialize_ai_client(log: logging.Logger) -> ChatClient | None:
     try:
         client = create_chat_client(timeout_seconds=AI_TIMEOUT)
     except LocalAIServiceNotInstalledError:
-        log.exception('AI features disabled')
+        # Lucid Circuit's local service is an optional install: without it AI is simply off
+        log.info('AI features disabled: the local AI service is not installed')
         return None
     log.info('AI client initialized')
     return client
-
-
-def _log_capabilities_dump(log: logging.Logger, **fields: object) -> None:
-    """Log a formatted model capabilities dump block.
-
-    Args:
-        log: Logger instance.
-        **fields: Key-value pairs to include in the dump.
-
-    """
-    log.debug('\n%s', '=' * 60)
-    log.debug('MODEL CAPABILITIES DUMP')
-    log.debug('=' * 60)
-    log.debug('Model: %s', AI_MODEL)
-    for key, value in fields.items():
-        log.debug('%s: %s', key, value)
-    log.debug('%s\n', '=' * 60)
-
-
-def _parse_capabilities_response(log: logging.Logger, content: str) -> dict[str, Any]:
-    """Parse model capabilities from response content.
-
-    Args:
-        log: Logger instance.
-        content: The model's response content string.
-
-    Returns:
-        Dictionary of capabilities.
-
-    """
-    # Either "context_size,output_limit" or a single max token count; anything else (a part
-    # that is not a number, more parts) cannot be parsed
-    try:
-        numbers = [int(part.strip()) for part in content.strip().split(',')]
-    except ValueError:
-        numbers = []
-
-    if len(numbers) == AI_CAPABILITY_RESPONSE_FIELD_COUNT:
-        context_size, output_limit = numbers
-        log.info('Detected context size: %s, output limit: %s', context_size, output_limit)
-        _log_capabilities_dump(
-            log,
-            **{
-                'Context Size': context_size,
-                'Max Output Tokens': output_limit,
-                'Model Response': content,
-            },
-        )
-        return {
-            'max_tokens': output_limit,
-            'context_size': context_size,
-            'output_limit': output_limit,
-        }
-
-    if len(numbers) == 1:
-        [max_tokens] = numbers
-        log.info('Detected max tokens: %s', max_tokens)
-        _log_capabilities_dump(log, **{'Max Output Tokens': max_tokens, 'Model Response': content})
-        return {'max_tokens': max_tokens}
-
-    log.warning('Could not parse max tokens from response: %s', content)
-    _log_capabilities_dump(
-        log,
-        **{'Max Output Tokens': 'Could not parse', 'Model Response': content},
-    )
-    return {'max_tokens': None, 'raw_response': content}
-
-
-def _query_model_capabilities(log: logging.Logger, client: ChatClient) -> dict[str, Any]:
-    """Send a test request to query model capabilities.
-
-    Args:
-        log: Logger instance.
-        client: The AI client.
-
-    Returns:
-        Dictionary of capabilities.
-
-    """
-    test_messages = [
-        {
-            'role': 'user',
-            'content': (
-                'Please tell me your capabilities:\n'
-                '1. What is your maximum context window size (input tokens)?\n'
-                '2. What is your maximum output token limit for a single response?\n'
-                'Please respond with just two numbers separated by a comma, like: '
-                'context_size,output_limit'
-            ),
-        },
-    ]
-
-    log.info('Querying model capabilities...')
-
-    start_time = clock.measured_seconds()
-    response = client.chat.completions.create(
-        model=AI_MODEL,
-        messages=test_messages,
-        max_tokens=256,
-    )
-    duration = clock.measured_seconds() - start_time
-
-    log.info('Model capability query completed in %.2f seconds', duration)
-
-    if hasattr(response, 'choices') and response.choices:
-        content = response.choices[0].message.content
-        log.info('Model response about capabilities: %s', content)
-        # A message with no content (None) is no answer, like a response with no choices
-        if content is not None:
-            return _parse_capabilities_response(log, content)
-
-    _log_capabilities_dump(log, **{'Max Tokens': 'Unknown (no response)'})
-    return {'max_tokens': None}
-
-
-def _get_model_capabilities(log: logging.Logger) -> dict[str, Any]:  # type: ignore[reportUnusedFunction]
-    """Query the model's capabilities including max tokens.
-
-    Returns:
-        dict: The model capabilities.
-
-    """
-    try:
-        client = _initialize_ai_client(log)
-
-        if client is None:
-            log.warning('AI client not available, using default capabilities')
-            return {'max_tokens': 8192, 'num_ctx': 65536}
-
-        return _query_model_capabilities(log, client)
-
-    except (ValueError, ConnectionError, TimeoutError) as e:
-        log.exception('Failed to query model capabilities')
-        _log_capabilities_dump(log, **{'Max Tokens': 'Unknown (query failed)', 'Error': str(e)})
-        return {'max_tokens': None}
 
 
 def _is_non_retryable_ai_error(error: BaseException) -> bool:
@@ -605,45 +472,6 @@ def _pixel_grid_size(pixels: str) -> tuple[int, int] | None:
     return (normalized.width, normalized.height)
 
 
-# The repair kinds normalize_pixel_rows and palette_key_problems report, each with its
-# correction for the retry prompt
-PIXEL_ROWS_CORRECTIONS = (
-    (
-        'row widths differ',
-        (
-            'CRITICAL: every row of a frame must have the same number of characters, one '
-            'palette glyph per pixel. Count each row.'
-        ),
-    ),
-    (
-        'blank line between rows',
-        'CRITICAL: no blank lines inside a frame; every line between the quotes is a row.',
-    ),
-    (
-        'glyphs not in the palette',
-        'CRITICAL: define every glyph you use in [colors], including the transparent one.',
-    ),
-    (
-        'palette keys that are not one code point',
-        'CRITICAL: every [colors] key must be exactly one character.',
-    ),
-)
-
-
-def _pixel_rows_corrections(error_lower: str) -> str:
-    """Return one correction per kind of pixel-row repair named in the error.
-
-    Returns:
-        str: The corrections, one per line.
-
-    """
-    return '\n'.join(
-        correction
-        for repair_kind, correction in PIXEL_ROWS_CORRECTIONS
-        if repair_kind in error_lower
-    )
-
-
 def build_retry_prompt(original_prompt: str, validation_error: str) -> str:
     """Build a targeted retry prompt based on validation error.
 
@@ -662,7 +490,21 @@ def build_retry_prompt(original_prompt: str, validation_error: str) -> str:
     error_lower = validation_error.lower()
 
     if PIXEL_ROWS_ERROR_PREFIX.lower() in error_lower:
-        retry_prompt += _pixel_rows_corrections(error_lower)
+        # The loader's own repair messages, quoted as they are: the AI path keeps no repair
+        # rules of its own (sprite clean-up Task 5b step 3)
+        retry_prompt += (
+            'CRITICAL: the sprite loader had to repair your sprite. Fix exactly these, so every '
+            'row of a frame has one palette glyph per pixel and [colors."\u2588"] is the '
+            f'transparency key (red 255, green 0, blue 255, alpha 0):\n{validation_error}'
+        )
+    elif NOT_VALID_TOML.lower() in error_lower:
+        # The parser's error, quoted as it is (validate_ai_response): nothing reads a reply that
+        # is not TOML, so the model must fix the line it names. Checked before the word rules
+        # below, which a parser's message can happen to contain
+        retry_prompt += (
+            'CRITICAL: your previous answer is not valid TOML, so nothing could read it. Fix '
+            f'exactly this error and answer with the whole sprite again:\n{validation_error}'
+        )
     elif 'missing [sprite] section' in error_lower:
         retry_prompt += 'CRITICAL: You must include a [sprite] section at the beginning.'
     elif 'missing [colors] section' in error_lower:
@@ -747,8 +589,8 @@ def run_ai_worker_process(
 
 def _serve_ai_requests(
     *,
-    request_queue: multiprocessing.Queue[AIRequest | None],
-    response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
+    request_queue: QueueReader[AIRequest | None],
+    response_queue: QueueWriter[tuple[str, AIResponse]],
     client: ChatClient | None,
     log: logging.Logger,
 ) -> None:
@@ -793,7 +635,7 @@ def _serve_ai_requests(
 def _answer_ai_request(
     *,
     request: AIRequest,
-    response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
+    response_queue: QueueWriter[tuple[str, AIResponse]],
     client: ChatClient | None,
     log: logging.Logger,
 ) -> None:
@@ -813,8 +655,8 @@ def _answer_ai_request(
 
 
 def run_ai_worker(
-    request_queue: multiprocessing.Queue[AIRequest | None],
-    response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
+    request_queue: QueueReader[AIRequest | None],
+    response_queue: QueueWriter[tuple[str, AIResponse]],
 ) -> None:
     """Worker process for handling AI requests.
 

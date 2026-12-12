@@ -23,6 +23,8 @@ from tests.display_canvas import (
 )
 from tests.harness import _fail_on_entirely_black_frame
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 BLACK_RGB = (0, 0, 0)
 # A colour dim enough that a few pixels of it average down to black
 DIM_GREY = (1, 1, 1)

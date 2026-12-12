@@ -16,6 +16,7 @@ from glitchygames.audio.library import ENGINE_SOUND_CACHE, CacheMode
 from glitchygames.audio.mix import Mix, MixPart
 from glitchygames.audio.render import render_sound
 from glitchygames.audio.synth import to_pcm16
+from glitchygames.checks import required
 from tests.audio.library_support import PULSE_INSTRUMENT, float_render, make_library
 
 SINE_INSTRUMENT = Instrument(wave='sine', envelope='pad')
@@ -69,7 +70,9 @@ def test_each_part_is_its_instrument_playing_its_notes():
 
     assert sound.mix is not None
     first_part = render_sound(sound.mix.parts[0].spec)
-    assert len(first_part.samples) == len(alone.samples_int16)
+    assert len(first_part.samples) == len(
+        required(alone.samples_int16, what='the compiled samples')
+    )
 
 
 def test_a_looping_mix_is_exactly_its_loop_long():
@@ -203,24 +206,23 @@ def test_a_live_instrument_cannot_be_mixed():
         _request(library, live)
 
 
+TUNE_PARTS = (MixPart(instrument=PULSE_INSTRUMENT, notes='A4:1'),)
+
+
 @pytest.mark.parametrize(
-    'arguments',
+    'make_mix',
     [
-        pytest.param({'parts': ()}, id='no-parts'),
-        pytest.param({'loop_seconds': 0.0}, id='an-empty-loop'),
-        pytest.param({'name': ''}, id='no-name'),
+        pytest.param(lambda: Mix(name='tune', parts=()), id='no-parts'),
+        pytest.param(
+            lambda: Mix(name='tune', parts=TUNE_PARTS, loop_seconds=0.0), id='an-empty-loop'
+        ),
+        pytest.param(lambda: Mix(name='', parts=TUNE_PARTS), id='no-name'),
     ],
 )
-def test_a_mix_that_cannot_sound_is_refused(arguments):
+def test_a_mix_that_cannot_sound_is_refused(make_mix):
     """Refused when made, not when compiled."""
-    values = {
-        'name': 'tune',
-        'parts': (MixPart(instrument=PULSE_INSTRUMENT, notes='A4:1'),),
-        **arguments,
-    }
-
     with pytest.raises(ValidationError):
-        Mix(**values)
+        make_mix()
 
 
 @pytest.mark.parametrize('volume', [-0.1, 1.1])

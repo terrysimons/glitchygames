@@ -564,7 +564,7 @@ New bugs go in `bugs/`, one file each, named `YYYY-MM-DD-short-slug.md` (the dat
 
 ### 243. Bitmappy's AI Clean-Up Turns a `\` Glyph Followed by an `n` Glyph Into a Line Break
 - **Description**: `_normalize_escaped_newlines` (`src/apps/bitmappy/src/bitmappy/toml_processing.py`, used by the alpha path and `ai_manager`) replaces the two characters `\n` with a line break, so a row containing a backslash glyph followed by an `n` glyph is split in two.
-- **Status**: Won't fix (2026-11-01, bug sweep, the owner: in the AI's pixel text `\n` is always a line break; the sprite's width and height come from the rows it gives)
+- **Status**: Resolved (2026-11-28, the owner: "Refuse to use \ as a character"). Earlier won't fix (2026-11-01: in the AI's pixel text `\n` is always a line break). The backslash is never a glyph (`sprite_file_schema` rule 6), so `\n` in pixel text is always a row break and nothing can be split; the repair moved from Bitmappy into the engine's reader for every load (`sprite_toml.escaped_newline_repairs`), and QuickLook's `rows-edge-cases.toml` frame 4 dropped its backslash glyph
 - **Priority**: Low (needs both glyphs, adjacent)
 - **Reporter**: Found by the pixel-rows adversarial review
 - **Date Reported**: 2026-10-30

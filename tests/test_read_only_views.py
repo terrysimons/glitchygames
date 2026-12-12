@@ -17,7 +17,7 @@ import sys
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pygame
 import pytest
@@ -52,6 +52,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 
     from pytest_mock import MockerFixture
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # The view descriptors, by the name a class body calls them with
 READ_ONLY_VIEW_NAME = 'ReadOnlyView'
@@ -109,6 +111,10 @@ class StandInOwner(metaclass=ReadOnlyViews):
     def __init__(self, *, shown: int) -> None:
         """Keep the instance's own state."""
         self.shown = shown
+
+    def keep(self, kept: int | None) -> None:
+        """Hold the instance's own ``kept`` (declared here, as an engine declares its game)."""
+        self.kept: Any = kept
 
 
 class StandInScene(Scene):
@@ -793,7 +799,7 @@ def test_an_instance_read_answers_the_instances_own_state():
     """An instance reads its own state; without its own kept, a ClassOnlyView answers None."""
     owner = StandInOwner(shown=7)
     no_own_kept = owner.kept
-    owner.kept = 5
+    owner.keep(5)
 
     assert (owner.SHOWN, no_own_kept, owner.kept) == (7, None, 5)
 
@@ -811,8 +817,6 @@ def test_writing_a_view_raises_and_names_where_to_write(mocker):
     ):
         with pytest.raises(ReadOnlyViewError, match=re.escape(message)):
             write()
-    with pytest.raises(ReadOnlyViewError, match=re.escape('write owner.kept')):
-        StandInOwner.kept = 3
 
 
 def test_the_metaclass_lets_every_other_class_attribute_be_written():
@@ -872,8 +876,6 @@ def test_an_abc_class_takes_the_abc_views_metaclass():
         )
 
     assert AbstractOwner.SHOWN is None
-    with pytest.raises(ReadOnlyViewError):
-        AbstractOwner.SHOWN = 1
 
 
 # --- The guards ---

@@ -1,13 +1,11 @@
 """Tests for bitmappy.film_strip_animation: preview timing and frame images."""
 
 import logging
-from types import SimpleNamespace
 
 import pygame
 import pytest
 
 from bitmappy.film_strip import FilmStripWidget
-from bitmappy.film_strip_animation import FilmStripAnimation
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 FRAME_SIZE = 2
@@ -45,34 +43,6 @@ class TestUpdateAnimations:
         film_strip.animation.update_animations(0.25)
 
         assert film_strip.preview_animation_times['idle'] == pytest.approx(3.25)
-
-
-class TestGetStaleFrameSurface:
-    """Test FilmStripAnimation.get_stale_frame_surface."""
-
-    def test_pixels_beyond_the_image_size_are_ignored(self):
-        """Pixel data longer than width x height draws only the pixels that fit."""
-        frame = SpriteFrame(pygame.Surface((FRAME_SIZE, FRAME_SIZE), pygame.SRCALPHA))
-        frame.pixels = [(255, 0, 0, 255)] * (FRAME_SIZE * FRAME_SIZE) + [(0, 255, 0, 255)] * 3
-        frame._image_stale = True  # pyright: ignore[reportPrivateUsage]
-
-        stale_surface = FilmStripAnimation.get_stale_frame_surface(frame)
-
-        assert stale_surface is not None
-        assert stale_surface.get_size() == (FRAME_SIZE, FRAME_SIZE)
-        for pixel_y in range(FRAME_SIZE):
-            for pixel_x in range(FRAME_SIZE):
-                assert tuple(stale_surface.get_at((pixel_x, pixel_y))) == (255, 0, 0, 255)
-
-
-class TestGetFrameImage:
-    """Test FilmStripAnimation.get_frame_image."""
-
-    def test_frame_without_image_or_pixel_data_has_no_image(self):
-        """A frame with no image whose pixel data is empty yields None."""
-        frame = SimpleNamespace(image=None, get_pixel_data=list)
-
-        assert FilmStripAnimation.get_frame_image(frame) is None  # type: ignore[arg-type]
 
 
 class TestDumpAnimatedSpriteDebug:

@@ -1,0 +1,44 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "fern"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+pixels = """
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
+█████████a█a█a██████████
+████████ddaaaadd████████
+█████a██addaadda█a█a████
+███a█a█aaadaadaa█a█a█a██
+██ddddddaadddd█addddddd█
+█dd█a█aadd█dd█ddaaaa██d█
+█████a█aadddddd██a██████
+█████████a█████aa███████
+███████addd██ddd████████
+███████dda███aadaa██████
+███████daa███aa█d███████
+██████dda███████dd██████
+"""
+
+[colors]
+[colors."a"]
+red = 0
+green = 168
+blue = 0
+
+[colors."d"]
+red = 0
+green = 120
+blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+

@@ -272,6 +272,14 @@ class TestControllerPositionUndoRedo:
         assert operation.old_mode == old_mode
         assert operation.new_mode == new_mode
 
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.commands', 'Error applying controller position'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'bitmappy.history.undo_redo',
+        'Failed to undo: Controller 0 moved from (5, 5) to (10, 10)',
+    )
     def test_controller_position_undo_with_callback_error(self, mock_scene):
         """Test controller position undo when the editor raises an error."""
         controller_id = 0

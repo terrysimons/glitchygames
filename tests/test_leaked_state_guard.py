@@ -45,6 +45,8 @@ from tests.test_engine_written_state import PLANTED as PLANTED_ENGINE_STATE
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0
 # An assertion of a text that is no Python on its own: one that names environ, not subscripted
@@ -55,8 +57,12 @@ PLANTED_VALUE = 'planted-secret-value'
 # A variable set before the test that leaks, and its value
 EXISTING_VARIABLE = 'GLITCHYGAMES_PLANTED_BEFORE'
 EXISTING_VALUE = 'planted-secret-before'
-# No engine state to reset, for a watch of a test's own
-NOTHING_TO_RESET = list
+
+
+def nothing_to_reset() -> None:
+    """Reset no engine state: a watch of a test's own has none."""
+
+
 # The time given to a planted thread that never ends
 SHORT_GRACE_SECONDS = 0.05
 
@@ -87,6 +93,12 @@ PLANTED_LEAKS = {
         'pygame.key.set_repeat(500, 50)',
         'pygame.key.get_repeat() == (0, 0)',
         'key repeat was (0, 0) and is (500, 50)',
+    ),
+    # A FontManager once set it from --font-dpi: every later font then drew twice the size (#346)
+    "freetype's default resolution": (
+        'pygame.freetype.set_default_resolution(144)',
+        'pygame.freetype.get_default_resolution() == 72',
+        "pygame.freetype's default resolution changed",
     ),
     'a thread': (
         "threading.Thread(target=END_PLANTED_THREAD.wait, name='planted', daemon=True).start()",
@@ -213,6 +225,7 @@ from pathlib import Path
 
 import numpy as np
 import pygame
+import pygame.freetype
 
 from tests import leaked_state_guard
 from tests.leaked_state_guard import environment_holds
@@ -451,7 +464,7 @@ def test_the_watch_changes_nothing():
     """Watching and checking, twice, find and change nothing."""
     before = state_of_every_kind()
 
-    check = watch_process_state(random_reseeded_for_each_test=False, reset=NOTHING_TO_RESET)
+    check = watch_process_state(random_reseeded_for_each_test=False, reset=nothing_to_reset)
 
     assert check() == []
     assert check() == []

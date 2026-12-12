@@ -2,28 +2,40 @@
 
 The ControllerEventHandler routes controller and joystick events to the mode strategies,
 switches modes from the triggers, and delegates to its canvas, slider, indicator and film
-strip helpers. These tests drive a real handler over a stand-in editor with a real
-ModeSwitcher and MultiControllerManager, and the frame's input snapshot.
+strip helpers. These tests drive the real editor's handler, with its own ModeSwitcher,
+MultiControllerManager and undo history, and the frame's input snapshot.
 """
 
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
 
-from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.controllers.manager import (
     ControllerInfo,
     ControllerStatus,
     MultiControllerManager,
 )
-from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
+from bitmappy.controllers.modes import ControllerMode
 from bitmappy.controllers.selection import ControllerSelection
-from glitchygames.events import HashableEvent
+from bitmappy.editor import BitmapEditorScene
+from bitmappy.history.commands import ControllerModeCommand
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    JoyAxisEvent,
+    JoyBallEvent,
+    JoyButtonEvent,
+    JoyHatEvent,
+)
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sources import advance_frame_clock
+
+if TYPE_CHECKING:
+    from bitmappy.controllers.event_handler import ControllerEventHandler
 
 CONTROLLER_ID = 0
 INSTANCE_ID = 12
@@ -36,53 +48,36 @@ def fresh_controller_manager(mocker):
     mocker.patch.object(MultiControllerManager, '_instance', None)
 
 
-class FakeModeChangeTracker:
-    """Records the controller mode changes submitted for undo."""
-
-    def __init__(self) -> None:
-        """Start with nothing submitted."""
-        self.mode_changes: list[tuple[int, str, str]] = []
-
-    def add_controller_mode_change(self, controller_id: int, old_mode: str, new_mode: str) -> None:
-        """Record one mode change."""
-        self.mode_changes.append((controller_id, old_mode, new_mode))
-
-
-class FakeEditor:
-    """The parts of the editor the controller event handler reaches."""
-
-    def __init__(self) -> None:
-        """Make an editor with a mode switcher, a controller manager and no selections."""
-        self.mode_switcher = ModeSwitcher()
-        self.multi_controller_manager = MultiControllerManager()
-        # A scan just happened, so scan_for_controllers() reuses the known controllers
-        # instead of enumerating real devices
-        self.multi_controller_manager.last_scan_time = 0.0
-        self.controller_selections: dict[int, ControllerSelection] = {}
-        self.controller_position_operation_tracker = FakeModeChangeTracker()
-        self.selected_frame_visible = True
-        self.undo_count = 0
-
-    def handle_undo(self) -> None:
-        """Count undo requests."""
-        self.undo_count += 1
-
-
-def _make_handler() -> tuple[ControllerEventHandler, FakeEditor]:
-    """Build a handler over a FakeEditor whose mode switcher hands out strategies.
+def _make_handler() -> tuple[ControllerEventHandler, BitmapEditorScene]:
+    """Build a real editor and return its controller handler with it.
 
     Returns:
         The (handler, editor) pair.
 
     """
-    editor = FakeEditor()
-    handler = ControllerEventHandler(editor=editor)  # type: ignore[arg-type]
-    editor.mode_switcher.set_handler(handler)
-    return handler, editor
+    editor = BitmapEditorScene(options={})
+    # A scan just happened, so scan_for_controllers() reuses the known controllers instead of
+    # enumerating real devices
+    editor.multi_controller_manager.last_scan_time = 0.0
+    return editor.controller_handler, editor
+
+
+def _mode_changes(editor: BitmapEditorScene) -> list[tuple[int, str, str]]:
+    """Return the controller mode changes in the editor's undo history, oldest first.
+
+    Returns:
+        (controller id, old mode, new mode) for each.
+
+    """
+    return [
+        (command.controller_id, command.old_mode, command.new_mode)
+        for command in editor.undo_redo_manager.undo_stack
+        if isinstance(command, ControllerModeCommand)
+    ]
 
 
 def _connect_controller(
-    editor: FakeEditor,
+    editor: BitmapEditorScene,
     *,
     status: ControllerStatus = ControllerStatus.CONNECTED,
     assigned: bool = False,
@@ -252,20 +247,21 @@ class TestOnControllerButtonDownEvent:
         handler, editor = _make_handler()
 
         handler.on_controller_button_down_event(
-            HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=99, button=0),
+            ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=99, button=0),
         )
 
         assert editor.controller_selections == {}
         assert editor.multi_controller_manager.assigned_controllers == {}
 
-    def test_the_first_press_assigns_and_reaches_the_strategy(self):
+    def test_the_first_press_assigns_and_reaches_the_strategy(self, mocker):
         """A connected controller is assigned on its first press and the press is handled."""
         handler, editor = _make_handler()
+        handle_undo = mocker.spy(editor, 'handle_undo')
         controller_info = _connect_controller(editor)
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -275,11 +271,12 @@ class TestOnControllerButtonDownEvent:
         assert editor.multi_controller_manager.assigned_controllers == {INSTANCE_ID: CONTROLLER_ID}
         assert controller_info.status == ControllerStatus.ASSIGNED
         assert editor.controller_selections[CONTROLLER_ID].instance_id == INSTANCE_ID
-        assert editor.undo_count == 1
+        assert handle_undo.call_count == 1
 
-    def test_an_existing_selection_is_kept(self):
+    def test_an_existing_selection_is_kept(self, mocker):
         """An assigned controller keeps its selection and its activity is updated."""
         handler, editor = _make_handler()
+        handle_undo = mocker.spy(editor, 'handle_undo')
         _connect_controller(editor, status=ControllerStatus.ACTIVE, assigned=True)
         existing_selection = ControllerSelection(
             controller_id=CONTROLLER_ID,
@@ -290,7 +287,7 @@ class TestOnControllerButtonDownEvent:
         advance_frame_clock(seconds=0.5)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -299,7 +296,7 @@ class TestOnControllerButtonDownEvent:
 
         assert editor.controller_selections[CONTROLLER_ID] is existing_selection
         assert existing_selection.state.last_update_time == pytest.approx(0.5)
-        assert editor.undo_count == 1
+        assert handle_undo.call_count == 1
 
     def test_an_assigned_controller_without_a_selection_gets_one(self):
         """An assigned controller that lost its selection gets a new one."""
@@ -308,7 +305,7 @@ class TestOnControllerButtonDownEvent:
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -317,14 +314,15 @@ class TestOnControllerButtonDownEvent:
 
         assert editor.controller_selections[CONTROLLER_ID].controller_id == CONTROLLER_ID
 
-    def test_a_known_but_unassigned_controller_is_ignored(self):
+    def test_a_known_but_unassigned_controller_is_ignored(self, mocker):
         """A controller that is neither connected-and-new nor assigned does nothing."""
         handler, editor = _make_handler()
+        handle_undo = mocker.spy(editor, 'handle_undo')
         _connect_controller(editor, status=ControllerStatus.ACTIVE)
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -332,15 +330,16 @@ class TestOnControllerButtonDownEvent:
         )
 
         assert editor.controller_selections == {}
-        assert editor.undo_count == 0
+        assert handle_undo.call_count == 0
 
-    def test_a_controller_without_a_mode_skips_the_press(self):
+    def test_a_controller_without_a_mode_skips_the_press(self, mocker):
         """No mode registered means no strategy, so the press is skipped."""
         handler, editor = _make_handler()
+        handle_undo = mocker.spy(editor, 'handle_undo')
         _connect_controller(editor)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -348,7 +347,7 @@ class TestOnControllerButtonDownEvent:
         )
 
         assert CONTROLLER_ID in editor.controller_selections
-        assert editor.undo_count == 0
+        assert handle_undo.call_count == 0
 
 
 class TestOnControllerButtonUpEvent:
@@ -361,7 +360,7 @@ class TestOnControllerButtonUpEvent:
         stop = mocker.patch.object(handler, 'stop_canvas_continuous_movement')
 
         handler.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
@@ -377,7 +376,7 @@ class TestOnControllerButtonUpEvent:
         handler.canvas_continuous_movements[CONTROLLER_ID] = {'start_x': 0, 'start_y': 0}
 
         handler.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
@@ -392,10 +391,9 @@ class TestOnControllerButtonUpEvent:
         _connect_controller(editor, assigned=True)
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.CANVAS)
         handler.canvas_continuous_movements[CONTROLLER_ID] = {'start_x': 0, 'start_y': 0}
-        del editor.controller_position_operation_tracker
 
         handler.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
@@ -414,7 +412,7 @@ class TestJoystickEvents:
         select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
 
         handler.on_joy_button_down_event(
-            HashableEvent(pygame.JOYBUTTONDOWN, instance_id=INSTANCE_ID, button=0),
+            JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=INSTANCE_ID, button=0),
         )
 
         select.assert_called_once_with(INSTANCE_ID)
@@ -424,7 +422,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
         select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
 
-        handler.on_joy_button_down_event(HashableEvent(pygame.JOYBUTTONDOWN, button=0))
+        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=0))
 
         select.assert_called_once_with(0)
 
@@ -433,7 +431,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
         cancel = mocker.patch.object(handler.film_strip, 'controller_cancel')
 
-        handler.on_joy_button_down_event(HashableEvent(pygame.JOYBUTTONDOWN, button=1))
+        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=1))
 
         cancel.assert_called_once_with()
 
@@ -444,8 +442,8 @@ class TestJoystickEvents:
         select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
         cancel = mocker.patch.object(handler.film_strip, 'controller_cancel')
 
-        handler.on_joy_button_down_event(HashableEvent(pygame.JOYBUTTONDOWN, button=button))
-        handler.on_joy_button_up_event(HashableEvent(pygame.JOYBUTTONUP, button=button))
+        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=button))
+        handler.on_joy_button_up_event(JoyButtonEvent(pygame.JOYBUTTONUP, button=button))
 
         select.assert_not_called()
         cancel.assert_not_called()
@@ -456,7 +454,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
 
         handler.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, hat=0, value=(0, 0)),
+            JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(0, 0)),
         )
 
         assert 'DEBUG: Joystick hat motion below threshold, ignoring' in _debug_messages(caplog)
@@ -475,7 +473,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
 
         handler.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, hat=0, value=hat_value),
+            JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=hat_value),
         )
 
         assert (
@@ -489,7 +487,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
 
         handler.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, hat=0, value=(1, 1)),
+            JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(1, 1)),
         )
 
         assert not any('DISABLED' in message for message in _debug_messages(caplog))
@@ -499,9 +497,9 @@ class TestJoystickEvents:
         """Joystick stick axes and balls change no mode."""
         handler, editor = _make_handler()
 
-        handler.on_joy_axis_motion_event(HashableEvent(pygame.JOYAXISMOTION, axis=0, value=1.0))
+        handler.on_joy_axis_motion_event(JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=1.0))
         handler.on_joy_ball_motion_event(
-            HashableEvent(pygame.JOYBALLMOTION, ball=0, rel=(1, 1)),
+            JoyBallEvent(pygame.JOYBALLMOTION, ball=0, rel=(1, 1)),
         )
 
         assert editor.mode_switcher.controller_modes == {}
@@ -517,7 +515,7 @@ class TestJoystickEvents:
         _snapshot_with_axes({3: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
 
         handler.on_joy_axis_motion_event(
-            HashableEvent(pygame.JOYAXISMOTION, joy=3, axis=4, value=1.0),
+            JoyAxisEvent(pygame.JOYAXISMOTION, joy=3, axis=4, value=1.0),
         )
 
         assert editor.mode_switcher.get_controller_mode(3) == ControllerMode.CANVAS
@@ -539,7 +537,7 @@ class TestControllerTriggerAxisMotion:
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
@@ -556,7 +554,7 @@ class TestControllerTriggerAxisMotion:
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
@@ -564,7 +562,7 @@ class TestControllerTriggerAxisMotion:
             ),
         )
 
-        assert editor.controller_position_operation_tracker.mode_changes == [
+        assert _mode_changes(editor) == [
             (CONTROLLER_ID, 'film_strip', 'canvas'),
         ]
 
@@ -576,7 +574,7 @@ class TestControllerTriggerAxisMotion:
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, -1.0, -1.0)})
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT,
@@ -585,7 +583,7 @@ class TestControllerTriggerAxisMotion:
         )
 
         assert editor.mode_switcher.get_controller_mode(CONTROLLER_ID) == ControllerMode.CANVAS
-        assert editor.controller_position_operation_tracker.mode_changes == []
+        assert _mode_changes(editor) == []
 
     def test_an_unassigned_controller_switches_nothing(self):
         """A trigger from an unassigned instance has no controller id, so nothing changes."""
@@ -593,7 +591,7 @@ class TestControllerTriggerAxisMotion:
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
@@ -609,7 +607,7 @@ class TestControllerTriggerAxisMotion:
         _connect_controller(editor, assigned=True)
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_LEFTX,
@@ -619,27 +617,18 @@ class TestControllerTriggerAxisMotion:
 
         assert editor.mode_switcher.controller_modes == {}
 
-    def test_controller_triggers_read_zero_without_a_manager(self):
-        """An editor without a controller manager reads both triggers as released."""
-        handler, editor = _make_handler()
-        del editor.multi_controller_manager
-        _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, 1.0)})
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
-
-        assert handler._read_controller_trigger_values(event, CONTROLLER_ID) == (0.0, 0.0)
-
     def test_controller_triggers_read_zero_for_an_unknown_instance(self):
         """An instance the manager does not know reads both triggers as released."""
         handler, _editor = _make_handler()
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, 1.0)})
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
 
         assert handler._read_controller_trigger_values(event, CONTROLLER_ID) == (0.0, 0.0)
 
     def test_a_none_instance_id_falls_back_to_the_joystick_index(self):
         """An event whose instance id is None is identified by its ``joy`` index."""
         handler, _editor = _make_handler()
-        event = HashableEvent(pygame.JOYAXISMOTION, instance_id=None, joy=2, axis=4)
+        event = JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=None, joy=2, axis=4)
 
         assert handler._get_controller_id_from_event(event) == 2
 
@@ -654,7 +643,7 @@ class TestTrackControllerModeChange:
 
         handler._track_controller_mode_change(CONTROLLER_ID, ControllerMode.CANVAS)
 
-        assert editor.controller_position_operation_tracker.mode_changes == [
+        assert _mode_changes(editor) == [
             (CONTROLLER_ID, 'film_strip', 'canvas'),
         ]
 
@@ -667,18 +656,7 @@ class TestTrackControllerModeChange:
 
         handler._track_controller_mode_change(CONTROLLER_ID, ControllerMode.CANVAS)
 
-        assert editor.controller_position_operation_tracker.mode_changes == []
-
-    def test_nothing_is_recorded_without_a_tracker(self):
-        """An editor without a position tracker records nothing."""
-        handler, editor = _make_handler()
-        tracker = editor.controller_position_operation_tracker
-        del editor.controller_position_operation_tracker
-        editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
-
-        handler._track_controller_mode_change(CONTROLLER_ID, ControllerMode.CANVAS)
-
-        assert tracker.mode_changes == []
+        assert _mode_changes(editor) == []
 
     def test_nothing_is_recorded_for_an_unregistered_controller(self):
         """A controller without a mode has no old mode to record."""
@@ -686,96 +664,7 @@ class TestTrackControllerModeChange:
 
         handler._track_controller_mode_change(CONTROLLER_ID, ControllerMode.CANVAS)
 
-        assert editor.controller_position_operation_tracker.mode_changes == []
-
-
-class TestStickAxisMotion:
-    """The (currently disabled) left stick handling: deadzone, cooldown and direction."""
-
-    @staticmethod
-    def _axis_event(*, axis: int, value: int) -> HashableEvent:
-        """Return a controller axis event.
-
-        Returns:
-            The event.
-
-        """
-        return HashableEvent(
-            pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=axis, value=value
-        )
-
-    def test_ignored_while_controller_selection_is_inactive(self):
-        """Without an active controller selection the stick changes no axis state."""
-        handler, _editor = _make_handler()
-
-        handler._handle_stick_axis_motion(
-            self._axis_event(axis=pygame.CONTROLLER_AXIS_LEFTX, value=500),
-        )
-
-        assert handler._controller_axis_last_values == {}
-
-    @pytest.mark.parametrize('axis', [pygame.CONTROLLER_AXIS_LEFTX, pygame.CONTROLLER_AXIS_LEFTY])
-    def test_a_value_at_the_threshold_is_remembered(self, axis):
-        """A value exactly at the threshold passes the deadzone and is remembered."""
-        handler, _editor = _make_handler()
-        handler.controller_selection_active = True  # type: ignore[attr-defined]
-
-        handler._handle_stick_axis_motion(self._axis_event(axis=axis, value=500))
-
-        assert handler._controller_axis_last_values[axis] == 500  # type: ignore[index]
-
-    @pytest.mark.parametrize('axis', [pygame.CONTROLLER_AXIS_LEFTX, pygame.CONTROLLER_AXIS_LEFTY])
-    @pytest.mark.parametrize('value', [-20000, 20000])
-    def test_a_full_push_is_disabled(self, axis, value):
-        """A full push in either direction is left to the multi-controller system."""
-        handler, _editor = _make_handler()
-        handler.controller_selection_active = True  # type: ignore[attr-defined]
-
-        handler._handle_stick_axis_motion(self._axis_event(axis=axis, value=value))
-
-        assert axis not in handler._controller_axis_last_values
-
-    def test_the_deadzone_resets_the_axis(self):
-        """A value inside the deadzone clears the axis's last value and cooldown."""
-        handler, _editor = _make_handler()
-        handler.controller_selection_active = True  # type: ignore[attr-defined]
-        axis = pygame.CONTROLLER_AXIS_LEFTX
-        handler._controller_axis_last_values[axis] = 500  # type: ignore[index]
-
-        handler._handle_stick_axis_motion(self._axis_event(axis=axis, value=100))
-
-        assert handler._controller_axis_last_values[axis] == 0  # type: ignore[index]
-        assert handler._controller_axis_cooldown[axis] == float('-inf')  # type: ignore[index]
-
-    def test_a_direction_change_starts_a_cooldown(self):
-        """Reversing direction starts a cooldown, and the axis ignores input until it ends."""
-        handler, _editor = _make_handler()
-        handler.controller_selection_active = True  # type: ignore[attr-defined]
-        axis = pygame.CONTROLLER_AXIS_LEFTY
-        handler._controller_axis_last_values[axis] = 500  # type: ignore[index]
-
-        handler._handle_stick_axis_motion(self._axis_event(axis=axis, value=-500))
-        assert handler._controller_axis_cooldown[axis] == 0.0  # type: ignore[index]
-        assert handler._controller_axis_last_values[axis] == -500  # type: ignore[index]
-
-        handler._handle_stick_axis_motion(self._axis_event(axis=axis, value=500))
-        assert handler._controller_axis_last_values[axis] == -500  # type: ignore[index]
-
-        advance_frame_clock(seconds=0.25)
-        handler._handle_stick_axis_motion(self._axis_event(axis=axis, value=500))
-        assert handler._controller_axis_last_values[axis] == 500  # type: ignore[index]
-        assert handler._controller_axis_cooldown[axis] == pytest.approx(0.25)  # type: ignore[index]
-
-    def test_other_axes_are_ignored(self):
-        """The right stick changes no axis state."""
-        handler, _editor = _make_handler()
-        handler.controller_selection_active = True  # type: ignore[attr-defined]
-
-        handler._handle_stick_axis_motion(
-            self._axis_event(axis=pygame.CONTROLLER_AXIS_RIGHTX, value=500),
-        )
-
-        assert handler._controller_axis_last_values == {}
+        assert _mode_changes(editor) == []
 
 
 class TestControllerLookup:
@@ -788,11 +677,3 @@ class TestControllerLookup:
 
         assert handler.find_controller_info(CONTROLLER_ID) is controller_info
         assert handler.find_controller_info(3) is None
-
-    def test_find_controller_info_without_a_manager(self):
-        """An editor without a controller manager finds nothing."""
-        handler, editor = _make_handler()
-        del editor.multi_controller_manager
-
-        assert handler.find_controller_info(CONTROLLER_ID) is None
-        assert handler.is_controller_button_held(CONTROLLER_ID, 0) is False

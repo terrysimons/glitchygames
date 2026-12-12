@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import pygame
 import pytest
@@ -29,15 +29,21 @@ from glitchygames.ai_link import (
 )
 from glitchygames.feature_flags import flag_state, take_flag_options
 from glitchygames.host import HostSources
+from glitchygames.live_sources import LiveSources
 from tests.ai_service_stand_in import SERVICE_KEY, install
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
+    from glitchygames.input.state import InputSnapshot
+
 # Every install here runs its control script, on Windows too (tests/ai_service_stand_in.py)
-pytestmark = pytest.mark.usefixtures('stand_in_ai_control_scripts')
+pytestmark = pytest.mark.usefixtures('declared_warnings_only', 'stand_in_ai_control_scripts')
 
 WAIT_SECONDS = 10.0
+REFUSED_PROPOSAL = pytest.mark.expected_log(
+    'WARNING', 'game.ai_host', 'Refusing an invalid input proposal from the AI service'
+)
 KEY_PRESS = {
     'type': 'input_event',
     'event_type': pygame.KEYDOWN,
@@ -226,6 +232,7 @@ def test_the_control_script_gets_the_folders_and_the_user_bus_and_nothing_else(
     assert 'GLITCHYGAMES_UNRELATED_SETTING' not in environment
 
 
+@pytest.mark.expected_log('WARNING', 'game.ai_link', 'No AI this run: the service would not start')
 def test_start_returns_before_the_service_does(tmp_path):
     """The frame loop never waits: a script that takes a while doesn't hold up start()."""
     release = tmp_path / 'release'
@@ -254,6 +261,9 @@ def test_a_round_trip_completes(service, started_link, mocker):
     assert fake.heard[1]['type'] == 'ping'
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.ai_link', 'No AI this run: not enough free memory for a local model'
+)
 def test_too_little_memory_means_no_ai_and_no_retry(started_link, tmp_path):
     """Not enough memory ends the attempt: nothing retries during play."""
     link = started_link(session_url='ws://127.0.0.1:9/v1/session', exit_code=EXIT_NOT_ENOUGH_MEMORY)
@@ -262,6 +272,7 @@ def test_too_little_memory_means_no_ai_and_no_retry(started_link, tmp_path):
     assert (tmp_path / 'control-calls').read_text(encoding='utf-8').strip() == 'start'
 
 
+@pytest.mark.expected_log('WARNING', 'game.ai_link', 'No AI this run: the service would not start')
 def test_a_service_that_will_not_start_is_reported(started_link):
     """Any other failure means no AI this run too."""
     link = started_link(session_url='ws://127.0.0.1:9/v1/session', exit_code=1)
@@ -269,6 +280,7 @@ def test_a_service_that_will_not_start_is_reported(started_link):
     assert wait_until(lambda: link.state is LinkState.UNAVAILABLE)
 
 
+@pytest.mark.expected_log('ERROR', 'game.ai_link', 'The AI link stopped')
 def test_a_missing_key_does_not_escape_the_thread(tmp_path):
     """AI failing must never disturb the game: the error stays on the link."""
     install(root=tmp_path)
@@ -284,6 +296,9 @@ def test_a_missing_key_does_not_escape_the_thread(tmp_path):
     link.stop()
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.ai_link', 'No AI this run: the service refused this game: protocol_version'
+)
 def test_a_refusal_stops_the_link_for_good(service, started_link):
     """A service on another protocol version refuses, and isn't asked again."""
     fake, url = service
@@ -437,7 +452,24 @@ def test_messages_for_the_game_reach_the_inbox_in_order(service, started_link):
     assert link.take_messages() == []
 
 
-@pytest.mark.parametrize('bad_message', ['not json', '[1, 2]', '{"no": "type"}'])
+@pytest.mark.parametrize(
+    'bad_message',
+    [
+        pytest.param(
+            'not json',
+            marks=pytest.mark.expected_log(
+                'WARNING', 'game.ai_link', 'The AI service sent something other than JSON'
+            ),
+        ),
+        pytest.param(
+            '[1, 2]',
+            marks=pytest.mark.expected_log(
+                'WARNING', 'game.ai_link', 'The AI service sent something other than a message'
+            ),
+        ),
+        '{"no": "type"}',
+    ],
+)
 def test_a_bad_message_is_dropped_and_the_link_goes_on(service, started_link, bad_message):
     """Nothing the service sends can end the link or reach the game."""
     fake, url = service
@@ -566,6 +598,7 @@ def test_a_platform_without_the_service_says_so(mocker, no_location_variables, c
     assert caplog.messages == ['Lucid Circuit is off: no AI service on the platform win32']
 
 
+@pytest.mark.expected_log('WARNING', 'game.ai_link', 'Lucid Circuit is off: the AI service at')
 def test_an_install_without_a_key_says_so(tmp_path, monkeypatch, caplog):
     """A damaged install is a warning."""
     install(root=tmp_path)
@@ -600,6 +633,7 @@ def test_a_machine_without_the_service_gets_no_link():
     assert create_link(options={'lucid_circuit': True}) is None
 
 
+@pytest.mark.expected_log('WARNING', 'game.ai_link', 'Lucid Circuit is off: the AI service at')
 def test_an_install_without_a_key_gets_no_link(tmp_path, monkeypatch):
     """A damaged install is no AI, not a crash."""
     install(root=tmp_path)
@@ -629,18 +663,34 @@ def test_a_run_without_ai_never_imports_websockets_or_the_ai_layer():
     assert not [line for line in top_level if 'websockets' in line or 'ai_host' in line]
 
 
-class FakeInnerSources:
-    """The few door members the AI's subclass reaches through."""
+class FakeInnerSources(LiveSources):
+    """Live doors answering a scripted batch, and scripted polled input when given."""
 
-    random_seed = 1
-
-    def __init__(self, *, events: list[pygame.event.Event]) -> None:
-        """Hold the batch to answer with."""
+    def __init__(
+        self, *, events: list[pygame.event.Event], polled: InputSnapshot | None = None
+    ) -> None:
+        """Hold the batch to answer with, and the polled input if any."""
+        super().__init__(random_seed=1)
         self.events = events
+        self.polled = polled
 
+    @override
     def pump_events(self) -> list[pygame.event.Event]:
-        """Return the batch."""
+        """Return the batch.
+
+        Returns:
+            The batch.
+        """
         return self.events
+
+    @override
+    def input_snapshot(self) -> InputSnapshot:
+        """Return the scripted polled input, else the live one.
+
+        Returns:
+            The snapshot.
+        """
+        return self.polled if self.polled is not None else super().input_snapshot()
 
 
 def test_the_ai_doors_are_host_doors(tmp_path):
@@ -689,13 +739,18 @@ def test_an_input_proposal_becomes_a_complete_key_event():
 @pytest.mark.parametrize(
     'message',
     [
-        {'type': 'something_else'},
-        {'type': 'input_event'},
-        {**KEY_PRESS, 'event_type': pygame.QUIT},
-        {**KEY_PRESS, 'event_type': pygame.USEREVENT},
-        {**KEY_PRESS, 'key': 'a'},
-        {**KEY_PRESS, 'key': True},
-        {**KEY_PRESS, 'scancode': None},
+        {'type': 'something_else'},  # not a proposal: passed on, never refused
+        *(
+            pytest.param(message, marks=REFUSED_PROPOSAL)
+            for message in (
+                {'type': 'input_event'},
+                {**KEY_PRESS, 'event_type': pygame.QUIT},
+                {**KEY_PRESS, 'event_type': pygame.USEREVENT},
+                {**KEY_PRESS, 'key': 'a'},
+                {**KEY_PRESS, 'key': True},
+                {**KEY_PRESS, 'scancode': None},
+            )
+        ),
     ],
     ids=['other-kind', 'empty', 'quit', 'user-event', 'text-key', 'bool-key', 'no-scancode'],
 )
@@ -704,6 +759,9 @@ def test_anything_but_a_valid_key_proposal_is_refused(message):
     assert input_event_from(message=message) is None
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.ai_host', 'Refusing an invalid input proposal from the AI service'
+)
 def test_refused_proposals_never_reach_the_batch(tmp_path):
     """The check is applied on the way in."""
     link = AiLink(locations=ServiceLocations.in_one_folder(root=tmp_path))
@@ -842,6 +900,9 @@ def test_another_platform_has_no_locations_and_no_link(platform, no_location_var
     assert create_link(options={'lucid_circuit': True}) is None
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.ai_link', 'Lucid Circuit is off: the AI service at', count=2
+)
 def test_create_link_needs_the_control_script_and_the_key_in_their_own_roots(tmp_path, monkeypatch):
     """The script is under the program root only, the key under the user root only."""
     programs = tmp_path / 'programs'

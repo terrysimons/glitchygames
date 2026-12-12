@@ -27,6 +27,9 @@ of the ``time`` module (and of ``datetime``'s now) in the package:
 - ``raw_sleep(seconds)``: ``time.sleep``. Pacing's coarse sleep, the replay viewer's wait,
   the power-on sequence's frames, retries and polls that wait for the real world (a window
   manager, a microphone, a controller's speaker, an AI service).
+- ``raw_ticks_milliseconds()`` / ``raw_delay(milliseconds)``: pygame's clock
+  (``pygame.time.get_ticks()`` / ``pygame.time.delay()``), whole milliseconds. The legacy pacing
+  backend (``PygameTimer``, ``--timer-backend pygame``) reads and sleeps on it.
 - ``raw_wall_clock_time()``: now, timezone-aware UTC (``datetime.now(tz=UTC)``). The live doors'
   wall clock (glitchygames/live_sources.py, which ``wall_clock_time()`` reads live), and a
   recording's own stamps (its ``recorded_at``, the replay wall clock's origin, and each run's
@@ -170,6 +173,30 @@ def raw_sleep(seconds: float) -> None:
 
     """
     time.sleep(seconds)
+
+
+def raw_ticks_milliseconds() -> int:
+    """Read pygame's clock for real (never replayed): the legacy pacing backend's.
+
+    Returns:
+        int: The milliseconds since pygame was initialized (``pygame.time.get_ticks()``).
+
+    """
+    import pygame  # local import to avoid hard dependency at import-time
+
+    return pygame.time.get_ticks()
+
+
+def raw_delay(milliseconds: int) -> None:
+    """Sleep whole milliseconds on pygame's clock for real (never replayed): legacy pacing's sleep.
+
+    Args:
+        milliseconds: How long to sleep (``pygame.time.delay``).
+
+    """
+    import pygame  # local import to avoid hard dependency at import-time
+
+    pygame.time.delay(milliseconds)
 
 
 def raw_wall_clock_time() -> datetime:

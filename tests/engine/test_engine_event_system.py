@@ -16,7 +16,7 @@ import pytest
 from glitchygames import events
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import EngineContext
-from glitchygames.events import HashableEvent
+from glitchygames.events import HashableEvent, KeyEvent
 from glitchygames.input.devices import (
     JOYSTICK_KIND,
     MIDI_READ_BATCH,
@@ -32,7 +32,7 @@ from glitchygames.sources import active_sources
 from tests.input.stand_in_devices import install_stand_in_devices
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
 # GameEngine parses sys.argv when it is constructed: a small window (the conftest puts the
 # 800x600 test display back after the test), no frame pacing, quiet logs
@@ -171,7 +171,7 @@ class MidiRecordingScene(RecordingScene):
 
 def constructed_engine(
     *, mocker, game: type[Scene], arguments: tuple[str, ...] = ()
-) -> Iterator[GoldenTraceEngine]:
+) -> Generator[GoldenTraceEngine]:
     """Construct a real engine for a game; afterwards put pygame's blocked types back.
 
     The engine is GoldenTraceEngine (glitchygames/replay/tools/golden_traces.py): GameEngine
@@ -361,7 +361,7 @@ class TestEngineEventSystem:
 
     def test_game_engine_quit_key_handling(self, engine, scene):
         """Q with no focused sprite asks the scene manager to stop, through handle_event."""
-        engine.handle_event(HashableEvent(type=pygame.KEYDOWN, key=pygame.K_q, mod=0))
+        engine.handle_event(KeyEvent(type=pygame.KEYDOWN, key=pygame.K_q, mod=0))
 
         assert engine.scene_manager.quit_requested is True
         assert scene.received == []
@@ -592,6 +592,9 @@ class TestMidiInputInTheFrame:
         assert [event.timestamp for _, event in scene.received] == list(range(count))
         assert scene.received_handler_names() == ['on_midi_in_event'] * count
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.input.devices', 'MIDI input port 0 (Keys) failed and is no longer read'
+    )
     def test_a_failing_midi_port_is_dropped_and_the_others_still_read(self, midi_engine, caplog):
         """A port raising a plain Exception (PortMidi's way) is logged once and then not read."""
         scene, devices = self.start_scene(midi_engine, port_count=2)
@@ -625,7 +628,9 @@ class TestNativeWindowMessages:
             assert pygame.event.get_blocked(pygame.SYSWMEVENT) is True
             process_posted(engine, [pygame.event.Event(pygame.SYSWMEVENT, msg='dropped')])
 
-            assert engine.scene_manager.active_scene.received == []
+            scene = engine.scene_manager.active_scene
+            assert isinstance(scene, RecordingScene)
+            assert scene.received == []
             # Every other type stays allowed
             assert pygame.event.get_blocked(pygame.ACTIVEEVENT) is False
         finally:
@@ -717,6 +722,21 @@ class TestMidiPortOptions:
         answers = active_sources().devices().take_enumeration_answers()
         assert [answer.call for answer in answers if 'midi' in answer.call] == []
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording; answering 2',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(1) is not in the recording',
+    )
     def test_the_named_ports_open_through_the_engines_doors(self, mocker):
         """--midi-input Keys --midi-output Synth: one proxy each, answers recorded."""
         synth = MidiPortInfo(interface='CoreMIDI', name='Synth', is_input=False, is_output=True)
@@ -739,6 +759,19 @@ class TestMidiPortOptions:
         finally:
             engine_construction.close()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording; answering 1',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.midi', "MIDI midi_input port 'Nope' is not present: skipped"
+    )
     def test_a_port_that_is_not_there_does_not_stop_the_run(self, mocker, caplog):
         """A named port that is absent is logged and the engine still installs its game."""
         engine_construction = constructed_engine(
@@ -765,6 +798,7 @@ class TestMidiPortOptions:
 
         close.assert_called_once_with()
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Closing the MIDI ports failed')
     def test_a_failing_close_does_not_stop_the_teardown(self, mocker, midi_engine, caplog):
         """A close that raises is logged, and pygame still shuts down."""
         mocker.patch.object(

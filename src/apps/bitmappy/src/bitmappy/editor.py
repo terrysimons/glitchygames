@@ -16,11 +16,14 @@ from glitchygames.checks import required
 from glitchygames.color import (
     BLACK,
     RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
 )
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine.game_engine import exit_on_signal
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
+from glitchygames.ui.checkerboard import show_transparency_as_magenta
 from glitchygames.ui.dialogs import (
     LoadDialogScene,
     NewCanvasDialogScene,
@@ -32,15 +35,15 @@ from .ai_manager import AIManager, shut_down_running_ai_workers
 from .animated_canvas import AnimatedCanvasSprite  # ruff: ignore[typing-only-first-party-import] - re-exported for test imports
 from .constants import (
     LOG,
-    MIN_FILM_STRIPS_FOR_PANEL_POSITIONING,
     SPRITE_FILE_EXTENSIONS,
 )
 from .controllers.event_handler import ControllerEventHandler
 from .controllers.manager import MultiControllerManager
-from .editor_setup import EditorSetup
+from .editor_setup import AI_LABEL_HEIGHT, EditorSetup, editor_ai_panel_rect
 from .file_io import FileIOManager
 from .film_strip_coordinator import FilmStripCoordinator
 from .frame_operations import FrameOperationManager
+from .history.commands import SelectionRestoringCommand
 from .indicators.collision import VisualCollisionManager
 from .masterhub import installed_masterhub
 from .panning import PAN_GESTURE_KEYS
@@ -49,10 +52,11 @@ from .sprite_inspection import load_ai_training_data
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Generator, Mapping, Sequence
 
     from glitchygames import events
     from glitchygames.events.voice import VoiceEventManager
-    from glitchygames.sprites.animated import AnimatedSprite
+    from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
     from glitchygames.ui import (
         ColorWellSprite,
         MenuBar,
@@ -110,6 +114,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     _is_drag_operation: bool
     pixel_change_timer: float | None
     applying_undo_redo: bool
+    # See selection_not_recorded
+    selection_recording_paused: bool
     _initialized: bool
 
     # The MasterHUB display mirror (browser only): wired lazily on the first frame, then fed the
@@ -126,69 +132,15 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if not hasattr(self, 'ai_label') or not hasattr(self, 'debug_text'):
             return  # AI sprites not initialized yet
 
-        # Calculate new position using same logic as EditorSetup.setup_debug_text_box
-        debug_height = 186  # Fixed height for AI chat box
-
-        # Calculate film strip left x position (should be less than color well's right x - 1)
-        if hasattr(self, 'color_well') and self.color_well:
-            film_strip_left_x = (
-                self.color_well.rect.right + 1
-            )  # Film strip left x = color well right x + 1
-        else:
-            # Fallback if color well not available
-            film_strip_left_x = self.screen_width - 200
-
-        # AI sprite box should be clamped to right side of screen and grow left
-        # but not grow left more than the film strip left x
-        debug_x = film_strip_left_x  # Start from film strip left x
-        debug_width = self.screen_width - debug_x  # Extend to right edge of screen
-
-        # Position below the 2nd film strip if it exists, otherwise clamp to bottom of screen
-        if (
-            hasattr(self, 'film_strips')
-            and self.film_strips
-            and len(self.film_strips) >= MIN_FILM_STRIPS_FOR_PANEL_POSITIONING
-        ):
-            # Find the bottom of the 2nd film strip
-            second_strip_bottom = 0
-            # Safely get the second film strip to handle race conditions during sprite loading
-            try:
-                # Convert to list to safely access by index
-                film_strip_list = list(self.film_strips.values())
-                if len(film_strip_list) >= MIN_FILM_STRIPS_FOR_PANEL_POSITIONING and hasattr(
-                    film_strip_list[1],
-                    'rect',
-                ):
-                    second_strip_bottom = film_strip_list[1].rect.bottom
-            except IndexError, KeyError, AttributeError:
-                # Handle race condition where film strips are in transition
-                second_strip_bottom = 0
-            debug_y = second_strip_bottom + 30  # 30 pixels below the 2nd strip
-            # Ensure it doesn't go above the bottom of the screen
-            debug_y = min(debug_y, self.screen_height - debug_height)
-        else:
-            # Fallback: clamp to bottom of screen
-            debug_y = self.screen_height - debug_height
-
-        # Update AI label position
-        self.ai_label.rect.x = debug_x
-        self.ai_label.rect.y = debug_y - 20  # Position above the text box
-        self.ai_label.rect.width = debug_width
-        self.ai_label.rect.height = 20
-
-        # Update debug text position
-        self.debug_text.rect.x = debug_x
-        self.debug_text.rect.y = debug_y
-        self.debug_text.rect.width = debug_width
-        self.debug_text.rect.height = debug_height
+        # The one placement rule (editor_setup.ai_panel_rect), as at setup
+        panel = editor_ai_panel_rect(self)
+        self.ai_label.rect.update(panel.x, panel.y - AI_LABEL_HEIGHT, panel.width, AI_LABEL_HEIGHT)
+        self.debug_text.rect.update(panel)
 
     def clear_ai_sprite_box(self) -> None:
         """Clear the AI sprite text box."""
-        if hasattr(self, 'debug_text') and self.debug_text:
-            self.debug_text.text = ''
-            self.log.info('AI sprite box cleared via voice command')
-        else:
-            self.log.warning('Cannot clear AI sprite box - debug_text not available')
+        self.debug_text.text = ''
+        self.log.info('AI sprite box cleared via voice command')
 
     def __init__(
         self,
@@ -202,9 +154,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             groups: Optional pygame sprite groups for sprite management.
 
         """
-        if options is None:  # type: ignore[reportUnnecessaryComparison]
-            options = {}
-
         # Set default size if not provided
         if 'size' not in options:
             options['size'] = '32x32'  # Default canvas size
@@ -242,8 +191,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.scroll_up_arrow: ScrollArrowSprite | None = None
 
         # Initialize selection state for multi-selection system
-        self.selected_animation: str | None = ''
-        self.selected_frame: int | None = 0
+        self.selected_animation: str = ''
+        self.selected_frame: int = 0
 
         # OLD SYSTEM REMOVED - Using new multi-controller system instead
 
@@ -288,12 +237,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Set up film strips after canvas is ready
         self.film_strip_coordinator.setup_film_strips()
 
-        # Set up callback for when sprites are loaded
-        if hasattr(self, 'canvas') and self.canvas:
-            # Set up the callback on the canvas to call the main scene
-            self.canvas.on_sprite_loaded = self.film_strip_coordinator.on_sprite_loaded  # type: ignore[attr-defined] # ty: ignore[invalid-assignment]
-            self.log.debug('Set up on_sprite_loaded callback for canvas')
-            LOG.debug('DEBUG: Set up on_sprite_loaded callback for canvas')
+        # Set up callback for when sprites are loaded (setup_canvas always made the canvas)
+        self.canvas.on_sprite_loaded = self.film_strip_coordinator.on_sprite_loaded
+        self.log.debug('Set up on_sprite_loaded callback for canvas')
 
         # Controller selection will be initialized when START button is pressed
 
@@ -348,7 +294,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.canvas.pixel_width = pixel_size
         self.canvas.pixel_height = pixel_size
 
-        self.canvas.pixels = [(255, 0, 255, 255)] * (width * height)
+        self.canvas.pixels = [TRANSPARENCY_KEY_COLOR] * (width * height)
 
         # A pan gesture of the old canvas must not carry over to the new one
         self.canvas.end_panning()
@@ -368,18 +314,33 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_sprite.name = 'new_canvas'
         fresh_sprite.description = 'New canvas sprite'
 
-        fresh_frame = SpriteFrame(surface=pygame.Surface((width, height)))
-        fresh_frame.set_pixel_data([(255, 0, 255)] * (width * height))
+        # Per-pixel alpha, so the frame's image keeps the key transparent (an opaque surface
+        # would draw it as magenta, a visible color since sprite format version 2)
+        fresh_frame = SpriteFrame(surface=pygame.Surface((width, height), pygame.SRCALPHA))
+        fresh_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
 
         fresh_sprite._animations['default'] = [fresh_frame]  # type: ignore[reportPrivateUsage]
         fresh_sprite.frame_manager.current_animation = 'default'
         fresh_sprite.frame_manager.current_frame = 0
 
         self.canvas.animated_sprite = fresh_sprite
+        # The new sprite's onion skinning, never the previous sprite's marks
+        self.canvas.reset_onion_skinning()
         self.canvas.image = pygame.Surface((width * pixel_size, height * pixel_size))
         self.canvas.rect = self.canvas.image.get_rect(x=0, y=24)
         self.canvas._update_border_thickness()  # type: ignore[reportPrivateUsage]
-        self.canvas.force_redraw()
+        self.canvas.request_redraw()
+
+    def _show_new_canvas_message(self: Self, message: str) -> None:
+        """Tell the user why the New dialog's size was refused, in the debug text box.
+
+        It is where a load reports too (``AnimatedCanvasSprite._show_load_message``).
+
+        Args:
+            message: The message to show.
+
+        """
+        self.debug_text.text = message
 
     def on_new_file_event(self: Self, dimensions: str) -> None:
         """Handle the new file event.
@@ -393,9 +354,13 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         try:
             width, height = self._parse_canvas_dimensions(dimensions)
         except ValueError:
-            # One log.exception: two printed the same traceback twice
-            self.log.exception(
+            # A typo in the New dialog is the user's input, not a failure: a warning without a
+            # traceback, and the user is told the format the dialog wants
+            self.log.warning(
                 "Invalid dimensions format '%s': expected WxH (e.g., '32x32')", dimensions
+            )
+            self._show_new_canvas_message(
+                f"Can't make a canvas of '{dimensions}': type width x height, e.g. 32x32"
             )
         else:
             self.log.info('Parsed dimensions: %sx%s', width, height)
@@ -412,8 +377,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             # canvas that can't be seen or drawn on, so it is refused and the canvas kept
             # (BUGS.md #176)
             if new_pixel_size < 1:
-                self.log.error(
+                self.log.warning(
                     "Invalid dimensions '%s': too large to fit the canvas area", dimensions
+                )
+                self._show_new_canvas_message(
+                    f"Can't make a canvas of '{dimensions}': too large to fit; try a smaller"
+                    ' size, e.g. 32x32'
                 )
                 self.dirty = 1
                 return
@@ -865,6 +834,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Set up the bitmap editor scene."""
         super().setup()
         self._ai_integration.setup()
+        # --file: open the file as Load does (the same call, so a bad path is reported in the
+        # editor rather than stopping it)
+        file_to_open = self.options.get('file')
+        if file_to_open:
+            self.canvas.on_load_file_event(file_to_open)
 
     def _update_animated_canvas(self) -> None:
         """Update the animated canvas with delta time, film strips, and frame transitions."""
@@ -938,6 +912,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             and hasattr(self.canvas, 'animated_sprite')
             and self.canvas.animated_sprite
         ):
+            # A frame a drag painted is rebuilt once, before anything draws it this frame
+            self.canvas.rebuild_frame_painted_by_drag()
             self._update_animated_canvas()
             self._mirror_canvas_to_masterhub()  # browser only: push the canvas to the hub
 
@@ -954,6 +930,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # Check for AI responses
         self._ai_integration.check_responses()
+
+        # A canvas change asked for after the canvas updated (the steps above) is repainted
+        # now, before the frame is drawn, so it shows in its own frame
+        self.canvas.repaint_if_requested()
 
     def _cleanup_voice_recognition(self) -> None:
         """Clean up voice recognition resources.
@@ -1012,8 +992,17 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.log.debug('Pan key released - finishing the pan')
             self._frame_operations.finish_canvas_panning()
 
+        if event.key == pygame.K_m:
+            self.show_transparency_as_magenta(magenta=False)
+
         # Call parent class handler
         super().on_key_up_event(event)
+
+    @override
+    def on_window_focus_lost_event(self, event: events.WindowEvent) -> None:
+        """Show transparency as the checkerboard again: a key held now never sends its key-up."""
+        self.show_transparency_as_magenta(magenta=False)
+        super().on_window_focus_lost_event(event)
 
     def _handle_film_strip_text_input(self, event: events.KeyEvent) -> bool | None:
         """Handle text input for film strips in text editing mode.
@@ -1178,20 +1167,15 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         # Handle onion skinning keyboard shortcuts
         if event.key == pygame.K_o:
-            self.log.debug('O key pressed - toggling global onion skinning')
-            from .onion_skinning import get_onion_skinning_manager
-
-            onion_manager = get_onion_skinning_manager()
-            new_state = onion_manager.toggle_global_onion_skinning()
-            self.log.debug('Onion skinning %s', 'enabled' if new_state else 'disabled')
-            # Force canvas redraw to show/hide onion skinning
-            if hasattr(self, 'canvas') and self.canvas:
-                self.canvas.force_redraw()
+            self._toggle_onion_skinning_from_keyboard()
             return
 
         # Handle undo/redo and Ctrl-based keyboard shortcuts
         mod = getattr(event, 'mod', 0)
         if self._handle_ctrl_key_shortcuts(event, mod):
+            return
+
+        if self._handle_eraser_and_backdrop_keys(event):
             return
 
         # Handle slider mode navigation with arrow keys
@@ -1211,6 +1195,51 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Route to canvas or parent (only if not in slider mode)
         if not self._slider_manager.is_any_controller_in_slider_mode():
             self._route_to_canvas_or_parent(event)
+
+    def _toggle_onion_skinning_from_keyboard(self) -> None:
+        """Turn onion skinning on or off (the O key) and redraw the canvas and the film strips.
+
+        Turning it on with no frame of the current animation marked marks three frames around
+        the current one. The film strips draw again too: their thumbnails show the onion
+        indicator on marked frames only while onion skinning is on.
+        """
+        self.log.debug('O key pressed - toggling global onion skinning')
+        from .onion_skinning import get_onion_skinning_manager
+
+        onion_manager = get_onion_skinning_manager()
+        canvas = getattr(self, 'canvas', None)
+        if not canvas:
+            onion_manager.toggle_global_onion_skinning()
+            return
+        new_state = onion_manager.toggle_global_onion_skinning_at_frame(
+            animation=canvas.current_animation,
+            current_frame=canvas.current_frame,
+            frame_count=len(canvas.animated_sprite.animations.get(canvas.current_animation, [])),
+        )
+        self.log.debug('Onion skinning %s', 'enabled' if new_state else 'disabled')
+        # Repainted once this frame, before the canvas is drawn, to show or hide the layers
+        canvas.request_redraw()
+        self._redraw_film_strips()
+
+    def _handle_eraser_and_backdrop_keys(self, event: events.KeyEvent) -> bool:
+        """Toggle the eraser (E), or show transparency as magenta while M is held.
+
+        Args:
+            event: The key down event.
+
+        Returns:
+            bool: True when the key was one of them.
+
+        """
+        if event.key == pygame.K_e:
+            self.log.debug('E key pressed - toggling the eraser')
+            self.toggle_eraser()
+            return True
+        if event.key == pygame.K_m:
+            # Held: transparency shows as magenta until M's key-up (a repeat changes nothing)
+            self.show_transparency_as_magenta(magenta=True)
+            return True
+        return False
 
     def start_new_undo_history(self) -> None:
         """Forget the undo/redo history and any paint not yet recorded in it.
@@ -1238,59 +1267,94 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if canvas and canvas.pan_session is not None:
             self._frame_operations.finish_canvas_panning()
 
-    def handle_undo(self) -> None:
-        """Handle undo operation."""
-        if not hasattr(self, 'undo_redo_manager'):
-            self.log.warning('Undo/redo manager not initialized')
-            return
+    @contextlib.contextmanager
+    def selection_not_recorded(self) -> Generator[None]:
+        """Pause recording frame selections as undo steps for the length of a ``with`` block.
 
+        An action that selects a frame as part of itself (adding or deleting an animation, adding
+        a frame, the first selection at start-up) is one undo step, not that step plus a
+        selection: one Ctrl+Z takes the editor back to where it was before the action
+        (bugs/2026-11-26-adding-an-animation-took-two-undos.md). The canvas reads
+        ``selection_recording_paused`` before recording a selection. Blocks nest.
+
+        Yields:
+            None: Inside the block, selections are not recorded.
+
+        """
+        paused_before = self.selection_recording_paused
+        # An editor built without undo history (some tests) records no steps to wrap
+        steps_before = (
+            len(self.undo_redo_manager.undo_stack) if hasattr(self, 'undo_redo_manager') else 0
+        )
+        selection_before = self._selection()
+        self.selection_recording_paused = True
+        try:
+            yield
+        finally:
+            self.selection_recording_paused = paused_before
+        # The outermost block is the action: its step remembers the selections around it
+        if not paused_before and not self.applying_undo_redo:
+            self._remember_the_selections_around_the_action(
+                steps_before=steps_before, selection_before=selection_before
+            )
+
+    def frames_by_animation(self) -> Mapping[str, Sequence[SpriteFrame]]:
+        """The edited sprite's frames by animation, as they are now (the live lists).
+
+        What follows a frame wherever it moves reads this: a frame's own undo history and each
+        controller's selection.
+
+        Returns:
+            Mapping[str, Sequence[SpriteFrame]]: Each animation's frames, in order.
+
+        """
+        return self.canvas.animated_sprite.animation_data
+
+    def _selection(self) -> tuple[str, int]:
+        """The editor's selected (animation, frame).
+
+        Returns:
+            tuple[str, int]: The selected animation and frame.
+
+        """
+        return (self.selected_animation, self.selected_frame)
+
+    def _remember_the_selections_around_the_action(
+        self, *, steps_before: int, selection_before: tuple[str, int]
+    ) -> None:
+        """Wrap the step an action pushed so undo and redo also restore the selection.
+
+        Only when the action pushed exactly one step to the global stack.
+        """
+        if not hasattr(self, 'undo_redo_manager'):
+            return
+        undo_stack = self.undo_redo_manager.undo_stack
+        selection_after = self._selection()
+        if len(undo_stack) != steps_before + 1:
+            return
+        undo_stack[-1] = SelectionRestoringCommand(
+            action=undo_stack[-1],
+            editor=self,
+            selection_before=selection_before,
+            selection_after=selection_after,
+        )
+
+    def handle_undo(self) -> None:
+        """Handle undo: the latest step, whichever frame or editor stack holds it.
+
+        One timeline (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md):
+        a frame's own steps (its paints, pans and pastes) and the editor's (film strip actions,
+        selections) are undone in the order they were done, never the canvas frame's own first.
+        """
         self._finish_pan_gesture_in_progress()
 
-        # Get current frame information
-        current_animation = None
-        current_frame = None
-        if hasattr(self, 'canvas') and self.canvas:
-            current_animation = getattr(self.canvas, 'current_animation', None)
-            current_frame = getattr(self.canvas, 'current_frame', None)
-
-        # Try frame-specific undo first if we have a current frame
-        if current_animation is not None and current_frame is not None:
-            if self.undo_redo_manager.can_undo_frame(current_animation, current_frame):
-                success = self.undo_redo_manager.undo_frame(current_animation, current_frame)
-                if success:
-                    self.log.info(
-                        'Frame-specific undo successful for %s[%s]',
-                        current_animation,
-                        current_frame,
-                    )
-                    # Force canvas redraw to show the undone changes (a current frame
-                    # was read from the canvas above, so there is one)
-                    self.canvas.force_redraw()
-                    return
-                self.log.warning(
-                    'Frame-specific undo failed for %s[%s]',
-                    current_animation,
-                    current_frame,
-                )
-            else:
-                self.log.warning('No frame-specific undo operations available')
-
-        # Fall back to global undo for film strip operations
-        if self.undo_redo_manager.can_undo():
-            success = self.undo_redo_manager.undo()
-            if success:
-                self.log.info('Global undo successful')
-
-                # CRITICAL: Ensure canvas state is valid after film strip operations
-                self._synchronize_canvas_state_after_undo()
-
-                # Force canvas redraw to show the undone changes
-                if hasattr(self, 'canvas') and self.canvas:
-                    self.canvas.force_redraw()
-            else:
-                self.log.warning('Global undo failed')
+        if self.undo_redo_manager.undo_latest_step():
+            self.log.info('Undo successful')
+            # A film strip step may have removed the frame or animation the canvas showed
+            self._synchronize_canvas_state_after_undo()
+            self.canvas.request_redraw()
         else:
-            self.log.debug('No operations available to undo')
+            self.log.debug('Nothing to undo, or the undo failed')
 
     def _synchronize_canvas_state_after_undo(self) -> None:
         """Synchronize canvas state after undo operations to prevent invalid states.
@@ -1300,14 +1364,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         2. The canvas is pointing to a valid frame index
         3. The canvas state is consistent with the current animation structure
         """
-        if not hasattr(self, 'canvas') or not self.canvas:
-            self.log.warning('No canvas available for state synchronization')
-            return
-
-        if not hasattr(self.canvas, 'animated_sprite') or not self.canvas.animated_sprite:
-            self.log.warning('No animated sprite available for state synchronization')
-            return
-
         animations = self.canvas.animated_sprite._animations  # type: ignore[reportPrivateUsage]
         current_animation = getattr(self.canvas, 'current_animation', None)
         current_frame = getattr(self.canvas, 'current_frame', None)
@@ -1357,7 +1413,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         )
 
         # Force a complete canvas refresh to ensure everything is in sync
-        self.canvas.force_redraw()
+        self.canvas.request_redraw()
 
         # Update film strips to reflect the current state. Only the coordinator has this
         # method; the old hasattr(self, ...) guard was always False (BUGS.md #98)
@@ -1367,58 +1423,21 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         )
 
     def handle_redo(self) -> None:
-        """Handle redo operation."""
-        if not hasattr(self, 'undo_redo_manager'):
-            self.log.warning('Undo/redo manager not initialized')
-            return
+        """Handle redo: the step undone last, whichever frame or editor stack holds it.
 
+        One timeline (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md):
+        a frame's own steps (its paints, pans and pastes) and the editor's (film strip actions,
+        selections) are redone in the order they were done, never the canvas frame's own first.
+        """
         self._finish_pan_gesture_in_progress()
 
-        # Get current frame information
-        current_animation = None
-        current_frame = None
-        if hasattr(self, 'canvas') and self.canvas:
-            current_animation = getattr(self.canvas, 'current_animation', None)
-            current_frame = getattr(self.canvas, 'current_frame', None)
-
-        # Try frame-specific redo first if we have a current frame
-        if current_animation is not None and current_frame is not None:
-            if self.undo_redo_manager.can_redo_frame(current_animation, current_frame):
-                success = self.undo_redo_manager.redo_frame(current_animation, current_frame)
-                if success:
-                    self.log.info(
-                        'Frame-specific redo successful for %s[%s]',
-                        current_animation,
-                        current_frame,
-                    )
-                    # Force canvas redraw to show the redone changes (a current frame
-                    # was read from the canvas above, so there is one)
-                    self.canvas.force_redraw()
-                    return
-                self.log.warning(
-                    'Frame-specific redo failed for %s[%s]',
-                    current_animation,
-                    current_frame,
-                )
-            else:
-                self.log.warning('No frame-specific redo operations available')
-
-        # Fall back to global redo for film strip operations
-        if self.undo_redo_manager.can_redo():
-            success = self.undo_redo_manager.redo()
-            if success:
-                self.log.info('Global redo successful')
-
-                # CRITICAL: Ensure canvas state is valid after film strip operations
-                self._synchronize_canvas_state_after_undo()
-
-                # Force canvas redraw to show the redone changes
-                if hasattr(self, 'canvas') and self.canvas:
-                    self.canvas.force_redraw()
-            else:
-                self.log.warning('Global redo failed')
+        if self.undo_redo_manager.redo_latest_step():
+            self.log.info('Redo successful')
+            # A film strip step may have removed the frame or animation the canvas showed
+            self._synchronize_canvas_state_after_undo()
+            self.canvas.request_redraw()
         else:
-            self.log.debug('No operations available to redo')
+            self.log.debug('Nothing to redo, or the redo failed')
 
     @classmethod
     def args(cls, parser: argparse.ArgumentParser) -> None:
@@ -1441,6 +1460,14 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             '--size',
             default='32x32',
             help='the canvas size in pixels, WIDTHxHEIGHT (default: 32x32)',
+        )
+        parser.add_argument(
+            '--file',
+            default=None,
+            help=(
+                'a sprite file (our sprite format or a PNG) to open when the editor starts, as '
+                'Load opens it (default: a new, blank sprite)'
+            ),
         )
 
     @override
@@ -1557,11 +1584,43 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Set the editor's color (sliders, color well and canvas) via SliderManager."""
         self._slider_manager.apply_color(red=red, green=green, blue=blue, alpha=alpha)
 
+    def toggle_eraser(self) -> None:
+        """Turn the eraser on or off (the E key, a controller's right stick click).
+
+        While it is on, the mouse and every controller paint the transparency key (alpha 0)
+        and the color well shows the checkerboard; picking a color turns it off.
+        """
+        self._slider_manager.set_erasing(erasing=not self.canvas.erasing)
+
+    def show_transparency_as_magenta(self, *, magenta: bool) -> None:
+        """Show transparency as magenta (while M is held) or as the checkerboard, and redraw.
+
+        Display only: no pixel changes. When what shows changes, everything that shows
+        transparency draws again over the new backdrop: the canvas, the color well and the film
+        strips (their thumbnails and animation preview).
+
+        Args:
+            magenta: Whether transparency shows as magenta.
+
+        """
+        if not show_transparency_as_magenta(magenta=magenta):
+            return
+        self.log.debug('Transparency shows as %s', 'magenta' if magenta else 'the checkerboard')
+        self.canvas.request_redraw()
+        mark_dirty_for_redraw(self.color_well)
+        self._redraw_film_strips()
+
+    def _redraw_film_strips(self) -> None:
+        """Mark each animation's film strip to draw again (a strip being removed has none)."""
+        widgets = (sprite.film_strip_widget for sprite in self.film_strip_sprites.values())
+        for widget in filter(None, widgets):
+            widget.mark_dirty()
+
     def set_onion_skin_transparency(self, transparency: float) -> None:
         """Set the global onion-skin translucency (0.0 transparent .. 1.0 opaque) and redraw.
 
-        A MasterHUB fader drives this. It redraws the canvas so the new translucency shows at once,
-        the way the 'O' toggle does.
+        A MasterHUB fader drives this. It asks for the canvas to be repainted, so the new
+        translucency shows in this frame, the way the 'O' toggle does (once, however many moves).
 
         Args:
             transparency: The onion-skin translucency, 0.0 (transparent) to 1.0 (opaque).
@@ -1570,7 +1629,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         from .onion_skinning import get_onion_skinning_manager
 
         get_onion_skinning_manager().set_transparency(transparency)
-        self.canvas.force_redraw()
+        self.canvas.request_redraw()
 
     # ──────────────────────────────────────────────────────────────────────
     # Controller event delegation (methods extracted to controllers/event_handler.py)

@@ -8,11 +8,22 @@ and navigation, on real surfaces with the real (FontManager) font and real event
 import logging
 
 import pygame
+import pygame.freetype
 import pytest
 
 from glitchygames import clock
+from glitchygames.fonts import FontManager
+from glitchygames.fonts import font_manager as font_manager_module
+from glitchygames.fonts.font_manager import ink_extent
+from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import MultiLineTextBox
+from tests.fonts.font_fixtures import (
+    fixture_font_path,
+    font_manager_pygame_font,
+    patch_shaping_capabilities,
+    surface_pixels,
+)
 
 # Test constants
 # The cursor's height before it followed the font's line height
@@ -453,6 +464,19 @@ def _has_text_pixels(surface, *, top, bottom):
     return found
 
 
+def _text_rows(surface):
+    """Return the rows (x 5..59, rows 2 to height - 2, inside the border) holding bright text.
+
+    Returns:
+        list[int]: The rows, top to bottom.
+    """
+    red_values = pygame.surfarray.pixels_red(surface)
+    inside_the_border = range(2, surface.get_height() - 2)
+    rows = [int(row) for row in inside_the_border if (red_values[5:60, row] > 128).any()]
+    del red_values
+    return rows
+
+
 def _rgb_at(surface, position):
     """Return the RGB colour of one pixel (the alpha is not the point here).
 
@@ -480,6 +504,42 @@ class TestMultiLineTextBoxRealRendering:
         textbox.update()
 
         assert _has_text_pixels(textbox.image, top=5, bottom=5 + textbox._get_line_height())
+
+    def test_lines_are_spaced_to_fit_the_fonts_real_ink(self):
+        """The default Vera 14 needs 17 px: 'A-grave' rises 14 above the baseline, 'J' drops 3.
+
+        Not its point size (14) nor its stated line height (16), which let accented capitals
+        reach into the line above (2026-12-05).
+        """
+        textbox = _real_textbox(text='A')
+
+        assert textbox._get_line_height() == 17
+        assert textbox.visible_lines == (TEST_TEXTBOX_HEIGHT - 10) // 17
+
+    def test_accented_capitals_never_share_a_row_with_the_line_above(self):
+        """Two lines of the tallest and deepest glyphs: line two's ink starts below line one's."""
+        tallest_and_deepest = 'ÀÅÃĨJĢ_gjy'
+        single = _real_textbox(text=tallest_and_deepest)
+        single.update()
+        double = _real_textbox(text=f'{tallest_and_deepest}\n{tallest_and_deepest}')
+        double.update()
+        line_one_rows = _text_rows(single.image)
+        both_rows = _text_rows(double.image)
+        line_two_rows = [row for row in both_rows if row not in line_one_rows]
+
+        assert line_two_rows
+        assert min(line_two_rows) > max(line_one_rows)
+        # The same ink, one line further down
+        assert line_two_rows == [row + double._get_line_height() for row in line_one_rows]
+
+    def test_lines_without_capitals_share_the_baseline(self):
+        """'ace' sits on the same baseline as 'Ace' (a render is cropped to its ink)."""
+        lower = _real_textbox(text='ace')
+        lower.update()
+        capital = _real_textbox(text='Ace')
+        capital.update()
+
+        assert max(_text_rows(lower.image)) == max(_text_rows(capital.image))
 
     def test_a_blank_line_is_skipped_but_keeps_its_height(self):
         textbox = _real_textbox(text='A\n\nB')
@@ -610,3 +670,247 @@ class TestMultiLineTextBoxRealEvents:
 
         assert textbox.scroll_offset == 3
         assert textbox.scrollbar.scroll_offset == 3
+
+
+ARABIC_WORD = 'سلام'
+# A name in a sentence: drawn whole by the shaping path, left to right
+MIXED_LINE = 'Hi سلام'
+SHAPED_POINT_SIZE = 32
+# The text box's background, as update() fills it
+TEXT_BOX_BACKGROUND = (32, 32, 32, 200)
+# The text box's padding: a line starts this far right of (and the first this far below) its edge
+TEXT_BOX_PADDING = 5
+# The text area compared: inside the one-pixel border, left of where a scrollbar would be drawn
+COMPARED_AREA = pygame.Rect(1, 1, 200, TEST_TEXTBOX_HEIGHT - 2)
+
+
+def _arabic_font(*, font_kind, mocker):
+    """Return the fixture Arabic face (a script subset: no Latin glyphs) in a font system.
+
+    Returns:
+        The font: pygame.freetype's, or FontManager's pygame.font font (it knows the file).
+    """
+    font_path = fixture_font_path(font_id='noto-sans-arabic-regular')
+    if font_kind == 'freetype':
+        return pygame.freetype.Font(font_path, SHAPED_POINT_SIZE)
+    return font_manager_pygame_font(mocker=mocker, font_path=font_path, size=SHAPED_POINT_SIZE)
+
+
+def _text_box_drawn_in(*, font, text):
+    """Draw a text box holding one line in a font.
+
+    Returns:
+        MultiLineTextBox: The box, after one update().
+    """
+    text_box = _create_multiline_textbox()
+    text_box.font = font
+    text_box.text = text
+    text_box.update()
+    return text_box
+
+
+def _expected_shaped_text_box(*, font, text):
+    """Draw what the box should show: the shaped line, its baseline on the font's rise.
+
+    The box puts every line's baseline its rise below the line's top: the higher of the font's
+    rise (ink_extent) and the shaped pygame.font font's ascent, as the build shapes and the face
+    has Arabic glyphs; the shaped line's baseline is at that font's ascent.
+
+    Returns:
+        pygame.Surface: The box's background with the shaped line on it.
+    """
+    font_path = fixture_font_path(font_id='noto-sans-arabic-regular')
+    shaped = render_shaped_line(
+        font_file=font_path,
+        point_size=SHAPED_POINT_SIZE,
+        text=text,
+        color=(255, 255, 255),
+        antialias=FontManager.antialias(),
+    ).surface
+    shaped_ascent = pygame.font.Font(font_path, SHAPED_POINT_SIZE).get_ascent()
+    expected = pygame.Surface((TEST_TEXTBOX_WIDTH, TEST_TEXTBOX_HEIGHT), pygame.SRCALPHA)
+    expected.fill(TEXT_BOX_BACKGROUND)
+    box_rise = max(ink_extent(font=font).rise, shaped_ascent)
+    line_top = TEXT_BOX_PADDING + box_rise - shaped_ascent
+    expected.blit(shaped, (TEXT_BOX_PADDING, line_top))
+    return expected
+
+
+class TestMultiLineTextBoxAsksTheShapingHelperFirst:
+    """A text box line that needs shaping is the shaping helper's render, on the line's baseline."""
+
+    @pytest.mark.parametrize('text', [ARABIC_WORD, MIXED_LINE])
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    def test_a_line_that_needs_shaping_is_the_shaped_render_on_the_baseline(
+        self, mocker, text, font_kind
+    ):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font = _arabic_font(font_kind=font_kind, mocker=mocker)
+
+        text_box = _text_box_drawn_in(font=font, text=text)
+
+        expected = _expected_shaped_text_box(font=font, text=text)
+        assert surface_pixels(surface=text_box.image, area=COMPARED_AREA) == surface_pixels(
+            surface=expected, area=COMPARED_AREA
+        )
+
+    def test_without_shaping_arabic_draws_through_the_boxs_own_render(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+        font = _arabic_font(font_kind='freetype', mocker=mocker)
+
+        text_box = _text_box_drawn_in(font=font, text=ARABIC_WORD)
+
+        expected = _expected_shaped_text_box(font=font, text=ARABIC_WORD)
+        drawn = surface_pixels(surface=text_box.image, area=COMPARED_AREA)
+        background_only = pygame.Surface(COMPARED_AREA.size, pygame.SRCALPHA)
+        background_only.fill(TEXT_BOX_BACKGROUND)
+        assert drawn != surface_pixels(surface=background_only)
+        assert drawn != surface_pixels(surface=expected, area=COMPARED_AREA)
+
+    def test_a_latin_text_is_drawn_as_before(self, mocker):
+        """Latin never reaches the shaping helper and its pixels are the box's own render."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
+        text_box = _create_multiline_textbox()
+        text_box.text = 'Line 1\nagyp ÀÉÇ'
+
+        text_box.update()
+        drawn = surface_pixels(surface=text_box.image)
+        mocker.patch.object(font_manager_module, 'needs_shaping', return_value=False)
+        text_box.update()
+
+        assert shaping_render.call_count == 0
+        assert drawn == surface_pixels(surface=text_box.image)
+
+
+# The tallest and deepest Thai text: ฏ and ญ reach below the line, ิ and ์ stack above ฏ, ู hangs
+# below ญ
+THAI_STACKED_MARKS = 'ปฏิ์ญู'
+
+# Devanagari reaching above and below: a reph, the vowel sign i and a candrabindu over ka, the
+# vowel sign vocalic r under ka, and the vowel sign u under the conjunct hra
+DEVANAGARI_STACKED_MARKS = 'र्किँकृह्रु'
+
+
+def _thai_font(*, font_kind, mocker, point_size):
+    """Return the fixture Thai face (a script subset: no Latin glyphs) in a font system.
+
+    Returns:
+        The font: pygame.freetype's, or FontManager's pygame.font font (it knows the file).
+    """
+    return _script_font(
+        font_id='noto-sans-thai-regular', font_kind=font_kind, mocker=mocker, point_size=point_size
+    )
+
+
+def _script_font(*, font_id, font_kind, mocker, point_size):
+    """Return a fixture script face (a script subset: no Latin glyphs) in a font system.
+
+    Returns:
+        The font: pygame.freetype's, or FontManager's pygame.font font (it knows the file).
+    """
+    font_path = fixture_font_path(font_id=font_id)
+    if font_kind == 'freetype':
+        return pygame.freetype.Font(font_path, point_size)
+    return font_manager_pygame_font(mocker=mocker, font_path=font_path, size=point_size)
+
+
+def _ink_rows(surface):
+    """Return the rows inside the text area (COMPARED_AREA) holding any pixel but the background.
+
+    Returns:
+        list[int]: The rows, top to bottom.
+    """
+    rgb_pixels = pygame.surfarray.pixels3d(surface)
+    area = rgb_pixels[
+        COMPARED_AREA.left : COMPARED_AREA.right, COMPARED_AREA.top : COMPARED_AREA.bottom
+    ]
+    differs = (area != BACKGROUND_RGB).any(axis=2).any(axis=0)
+    rows = [COMPARED_AREA.top + int(row) for row, inked in enumerate(differs) if inked]
+    del area, rgb_pixels
+    return rows
+
+
+class TestTextBoxesShareMeasuredInk:
+    """The ink extent is measured once per font file, size and style in an engine context."""
+
+    def test_two_text_boxes_in_the_same_font_measure_once(self, mocker):
+        """Two boxes, each with its own font object of the same file and size: one measurement."""
+        vera = font_manager_module.bundled_font_path(font_name='Vera')
+        measuring = mocker.spy(font_manager_module, 'ink_extent')
+
+        first = _text_box_drawn_in(font=pygame.freetype.Font(vera, 14), text='Hello')
+        second = _text_box_drawn_in(font=pygame.freetype.Font(vera, 14), text='World')
+
+        assert measuring.call_count == 1
+        assert first._get_line_height() == second._get_line_height()
+
+    def test_another_size_is_measured_again(self, mocker):
+        """The size is part of what identifies the measurement."""
+        vera = font_manager_module.bundled_font_path(font_name='Vera')
+        measuring = mocker.spy(font_manager_module, 'ink_extent')
+
+        _text_box_drawn_in(font=pygame.freetype.Font(vera, 14), text='Hello')
+        _text_box_drawn_in(font=pygame.freetype.Font(vera, 24), text='Hello')
+
+        assert measuring.call_count == 2
+
+
+class TestMultiLineTextBoxStacksMarksWithoutTouching:
+    """Thai and Devanagari marks above and below the line: two lines never share an ink row."""
+
+    @pytest.mark.parametrize('point_size', [14, 32])
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    @pytest.mark.parametrize(
+        ('font_id', 'text'),
+        [
+            ('noto-sans-thai-regular', THAI_STACKED_MARKS),
+            ('noto-sans-devanagari-regular', DEVANAGARI_STACKED_MARKS),
+        ],
+    )
+    def test_two_lines_of_stacked_marks_share_no_ink_row(
+        self, mocker, font_id, text, font_kind, point_size
+    ):
+        """The drawn pixels: line one's lowest ink row is above line two's highest."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font = _script_font(
+            font_id=font_id, font_kind=font_kind, mocker=mocker, point_size=point_size
+        )
+
+        line_one_rows = _ink_rows(_text_box_drawn_in(font=font, text=text).image)
+        # The first line blank (a blank line is skipped, keeping its height): only line two drawn
+        line_two_rows = _ink_rows(_text_box_drawn_in(font=font, text=f'\n{text}').image)
+
+        assert line_one_rows
+        assert line_two_rows
+        assert max(line_one_rows) < min(line_two_rows)
+
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    def test_the_line_height_does_not_change_when_thai_is_typed(self, mocker, font_kind):
+        """A face that has Thai spaces every line for shaped lines, so typing never moves lines."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font = _thai_font(font_kind=font_kind, mocker=mocker, point_size=SHAPED_POINT_SIZE)
+        latin_only = _text_box_drawn_in(font=font, text='abc')
+
+        thai = _text_box_drawn_in(font=font, text=THAI_STACKED_MARKS)
+
+        assert thai._get_line_height() == latin_only._get_line_height()
+
+    def test_without_shaping_a_thai_face_is_spaced_by_its_own_ink(self, mocker):
+        """No shaping: the box's own render draws every line, so the font's extent is the line."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+        font = _thai_font(font_kind='freetype', mocker=mocker, point_size=SHAPED_POINT_SIZE)
+
+        text_box = _text_box_drawn_in(font=font, text=THAI_STACKED_MARKS)
+
+        assert text_box._get_line_height() == ink_extent(font=font).height
+
+    @pytest.mark.parametrize('shapes_text', [True, False])
+    def test_a_latin_face_keeps_its_line_height_when_thai_is_typed(self, mocker, shapes_text):
+        """Vera has no Thai: its box stays 17 px (Latin layouts and goldens are unchanged)."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=shapes_text)
+
+        text_box = _real_textbox(text=THAI_STACKED_MARKS)
+        text_box.update()
+
+        assert text_box._get_line_height() == 17

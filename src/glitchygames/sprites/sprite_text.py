@@ -16,8 +16,9 @@ import pygame
 from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 
 from .animated import AnimatedSprite
-from .constants import SPRITE_GLYPHS
 from .frame import SpriteFrame
+from .glyphs import sprite_glyphs
+from .sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -84,7 +85,29 @@ def sprite_from_text(
     return sprite
 
 
-def sprite_to_text(*, sprite: AnimatedSprite) -> str:
+def pixel_row_repairs_of_text(*, text: str, source_name: str) -> tuple[str, ...]:
+    """Return what the one loader repairs loading a sprite's text, each named by its block.
+
+    The loader repairs and reports (liberal in what it accepts, plans/2026-11-25-sprite-cleanup.md):
+    ragged or blank-separated pixel rows, glyphs missing from the palette, palette keys that are
+    not one code point. This is that list for a text, from the loader itself, so a caller (the
+    AI path, which quotes it in a retry) never walks pixel rows on its own.
+
+    Args:
+        text: The sprite text.
+        source_name: The text's name, used in the loader's errors and warnings.
+
+    A text the loader cannot load at all raises what ``sprite_from_text`` raises.
+
+    Returns:
+        One entry per repair (``'walk frame 0: row widths differ ...'``); empty when the text
+        loads as written.
+
+    """
+    return tuple(sprite_from_text(text=text, source_name=source_name).pixel_row_repairs)
+
+
+def sprite_to_text(*, sprite: AnimatedSprite, version: int = CURRENT_SPRITE_FORMAT_VERSION) -> str:
     """Write a sprite as the text of a sprite file.
 
     This is the text ``AnimatedSprite.save`` writes to its file: a single animation with one
@@ -93,12 +116,14 @@ def sprite_to_text(*, sprite: AnimatedSprite) -> str:
 
     Args:
         sprite: The sprite to write.
+        version: The sprite format version written (the current one unless asked for version 2,
+            sprite clean-up Task 5b step 3).
 
     Returns:
         The sprite file's TOML text; ``sprite_from_text`` loads it back to the same sprite.
 
     """
-    return sprite.to_text()
+    return sprite.to_text(version=version)
 
 
 def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int, int]]:
@@ -126,8 +151,9 @@ def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int,
     return pixels
 
 
-# The two colors the sprite format writes with its transparency key's own glyph
-_KEY_GLYPH_COLORS = frozenset({(*MAGENTA_TRANSPARENCY_KEY, 0), (*MAGENTA_TRANSPARENCY_KEY, 255)})
+# The one color the sprite format writes with its transparency key's own glyph (version 2: an
+# opaque magenta is a visible color with a glyph of its own)
+_KEY_COLOR = (*MAGENTA_TRANSPARENCY_KEY, 0)
 
 
 def _canonical_pixel(*, pixel: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
@@ -141,7 +167,7 @@ def _canonical_pixel(*, pixel: tuple[int, int, int, int]) -> tuple[int, int, int
 
     """
     if pixel[3] == 0:
-        return (*MAGENTA_TRANSPARENCY_KEY, 0)
+        return _KEY_COLOR
     return pixel
 
 
@@ -155,11 +181,10 @@ def sprite_text_from_frames(
 
     The frames become one animation named ``name``, each with its own interval; a single frame
     is written in the static layout. Pixels, including partial alpha, are kept exactly, with
-    two exceptions that come from the format's transparency key (magenta, 255, 0, 255):
-
-    - Every fully transparent pixel (alpha 0) is written as the key, whatever its RGB.
-    - An opaque magenta pixel is written as the key too, and loads and draws as transparent:
-      the format cannot tell the two apart. The color is lost, not changed to another.
+    one exception that comes from the format's transparency key (magenta at alpha 0, the glyph
+    ``█``): every fully transparent pixel (alpha 0) is written as the key, whatever its RGB. An
+    opaque magenta pixel is a visible color like any other (sprite format version 2), with a
+    glyph of its own.
 
     This touches no files: the caller decodes the image and passes the surfaces.
 
@@ -200,13 +225,11 @@ def sprite_text_from_frames(
         [_canonical_pixel(pixel=pixel) for pixel in surface_rgba_pixels(surface=surface)]
         for surface in frames
     ]
-    # The transparency key's glyph is outside the glyph set, so the key (what a transparent pixel
-    # becomes) and an opaque magenta pixel (which the format cannot tell from it) take none
-    distinct_colors = {
-        pixel for pixels in frame_pixels for pixel in pixels if pixel not in _KEY_GLYPH_COLORS
-    }
-    if len(distinct_colors) > len(SPRITE_GLYPHS):
-        raise SpriteColorLimitError(color_count=len(distinct_colors), limit=len(SPRITE_GLYPHS))
+    # The transparency key's glyph is outside the glyph set, so the key (what every transparent
+    # pixel becomes) takes none of it; every other color, opaque magenta too, takes a glyph
+    distinct_colors = {pixel for pixels in frame_pixels for pixel in pixels if pixel != _KEY_COLOR}
+    if len(distinct_colors) > len(sprite_glyphs()):
+        raise SpriteColorLimitError(color_count=len(distinct_colors), limit=len(sprite_glyphs()))
 
     sprite = AnimatedSprite(groups=None)
     sprite.name = name

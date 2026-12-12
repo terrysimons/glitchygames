@@ -13,6 +13,8 @@ import pytest
 
 from tests.interrupted_writes import cut_writes_short
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The inner run's arguments: the test-order plugin off, plain asserts, no outer options
 INNER_RUN_ARGUMENTS = ('-p', 'no:randomly', '--assert=plain')
 

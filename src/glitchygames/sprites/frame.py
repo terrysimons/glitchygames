@@ -13,9 +13,8 @@ import pygame
 
 # Imported under another name so it does not shadow SpriteFrame.opaque_bounds in reading
 from glitchygames.collision.bounds import opaque_bounds as measure_opaque_bounds
-from glitchygames.color import (
-    RGBA_COMPONENT_COUNT,
-)
+
+from .frame_surface import build_frame_surface, filled_with_transparency
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -147,13 +146,6 @@ class SpriteFrame:
     never copy, so a sprite that is only played keeps sharing (``is_sharing``).
     """
 
-    # Presence-based "image is stale" flag used by an editor canvas's drag fast path (Bitmappy's
-    # animated canvas sets it while pixels are edited). It is intentionally declared without a
-    # value: the attribute only exists while ``pixels`` has been edited ahead of ``_image``,
-    # and callers test for it with ``hasattr`` and clear it with ``del``. Leaving it
-    # uninitialized is therefore deliberate.
-    _image_stale: bool  # pyright: ignore[reportUninitializedInstanceVariable]
-
     def __init__(
         self,
         surface: pygame.Surface,
@@ -179,6 +171,10 @@ class SpriteFrame:
         self._pixels_are_shared = False
         # The compile's drawn surface of these pixels at scale 1, for a frame made by sharing
         self._shared_drawn_surface: pygame.Surface | None = None
+        # What every frame sharing one compile frame shares beyond its pixels (its fingerprint,
+        # its mirror): one object per compile frame, kept on it (see shared_surfaces); None for a
+        # frame of its own
+        self._shared_surfaces: SharedFrameSurfaces | None = None
         # The pixel rows this frame was loaded from, glyph for glyph, or None for a frame built
         # in code or whose rows the load had to repair. A save writes them back while the
         # frame's pixels still match them (AnimatedSprite._rows_kept_from_load), so two glyphs
@@ -190,7 +186,11 @@ class SpriteFrame:
 
     @classmethod
     def sharing(
-        cls, template: SpriteFrame, *, drawn_surface: pygame.Surface | None = None
+        cls,
+        template: SpriteFrame,
+        *,
+        drawn_surface: pygame.Surface | None = None,
+        shared_surfaces: SharedFrameSurfaces | None = None,
     ) -> SpriteFrame:
         """Return a new frame pointing at template's surface and pixels, copied on first read.
 
@@ -201,6 +201,10 @@ class SpriteFrame:
             template: A compiled sprite's frame.
             drawn_surface: The compile's drawn surface of template at scale 1, shared while the
                 pixels are (``shared_drawn_surface``).
+            shared_surfaces: What every sprite sharing template shares beyond its pixels (its
+                fingerprint and mirror), kept while the pixels are shared: the compile's one
+                object for template (``CompiledSprite.shared_frame_surfaces``). None makes one
+                of the frame's own from drawn_surface, with no fingerprint.
 
         Returns:
             SpriteFrame: The new frame, sharing.
@@ -213,6 +217,11 @@ class SpriteFrame:
         frame._pixels = template._pixels
         frame._pixels_are_shared = True
         frame._shared_drawn_surface = drawn_surface
+        frame._shared_surfaces = (
+            shared_surfaces
+            if shared_surfaces is not None
+            else SharedFrameSurfaces(drawn_surface=drawn_surface, fingerprint=None)
+        )
         frame.loaded_pixel_rows = template.loaded_pixel_rows
         # Measured from the same surface, so still true of it (opaque_bounds copies its rect)
         frame._opaque_bounds_cache = template._opaque_bounds_cache
@@ -266,9 +275,17 @@ class SpriteFrame:
         """The compile's drawn surface at scale 1 while the pixels are still shared, else None.
 
         Shared by every sprite drawing this frame: never change it in place (as for
-        AnimatedSprite.drawn_frame_surface).
+        AnimatedSprite.unlit_frame_surface).
         """
         return self._shared_drawn_surface if self._pixels_are_shared else None
+
+    @property
+    def shared_surfaces(self) -> SharedFrameSurfaces | None:
+        """What this frame shares with every sprite of its compile, while its pixels are shared.
+
+        None for a frame whose pixels were written since, or one built in code.
+        """
+        return self._shared_surfaces if self._pixels_are_shared else None
 
     @property
     def read_only_pixels(self) -> Sequence[tuple[int, ...]]:
@@ -311,8 +328,8 @@ class SpriteFrame:
         Animation frame images are treated as immutable, so the bounds are cached. The
         cached value is tied to the surface it was measured from: assigning a new ``image``
         (as Papyrus's prepare_papyrus_sprite does after loading) measures the new surface.
-        Drawing into a frame's surface in place is not detected (Bitmappy's editing fast path
-        does that, but never uses hitboxes).
+        Drawing into a frame's surface in place is not detected: change a frame's pixels with
+        ``set_pixel_data``, which gives it a new surface.
 
         Returns:
             pygame.Rect: A new rect (see glitchygames.collision.bounds.opaque_bounds).
@@ -395,21 +412,19 @@ class SpriteFrame:
         lists of fixed-arity tuples such as ``list[tuple[int, int, int, int]]``;
         ``list`` is invariant, so those would not match ``list[tuple[int, ...]]``.
         The input is always copied into a new list.
+
+        The frame's image becomes a new surface of the same size, built from the pixels the way
+        a loaded frame's is (``frame_surface.build_frame_surface``), so it draws exactly them:
+        only alpha 0 hides, a translucent pixel keeps its alpha, opaque magenta is visible.
+        Written into the old surface in place, a surface without per-pixel alpha drew the key
+        as opaque magenta and translucent pixels opaque, a keyed one hid any pixel of its
+        colorkey's color, and the visible bounds stayed measured from the old pixels. Pixels
+        past width * height are ignored; positions past the last pixel given draw nothing.
         """
         self.pixels = list(pixels)
-        # Update the surface with the new pixel data (image: a shared surface is copied first)
-        image = self.image
-        width, height = image.get_size()
-        for i, pixel in enumerate(pixels):
-            if i < width * height:
-                x = i % width
-                y = i // width
-                if len(pixel) == RGBA_COMPONENT_COUNT:
-                    # RGBA pixel
-                    image.set_at((x, y), pixel)
-                else:
-                    # RGB pixel
-                    image.set_at((x, y), pixel)
+        width, height = self._image.get_size()
+        drawn = filled_with_transparency(pixels=self._pixels, count=width * height)
+        self.image = build_frame_surface(width=width, height=height, pixels=drawn)
 
     @override
     def __repr__(self) -> str:
@@ -421,3 +436,79 @@ class SpriteFrame:
         """
         hitbox_info = f', hitbox={self._hitbox}' if self._hitbox is not None else ''
         return f'SpriteFrame(size={self._image.get_size()}, duration={self.duration}{hitbox_info})'
+
+
+class SharedFrameSurfaces:
+    """What every sprite sharing one compile frame shares beyond its pixels.
+
+    One per compile frame, kept by the compile (``CompiledSprite.shared_frame_surfaces``) and
+    handed to every frame sharing it (``SpriteFrame.sharing``), so it lives in
+    ``ENGINE_SPRITE_CACHE`` with the compile (the harness empties the cache around every test):
+
+    - ``drawn_surface``: the frame drawn at scale 1 (``SpriteFrame.shared_drawn_surface``);
+    - ``fingerprint``: what names the frame's pixels among every compile's frames: a digest of the
+      compile's key (its text's digest, source and loading class) with the frame's index and
+      animation (``AnimatedSprite._apply_compiled_sprite``), so lighting keys a frame's cached
+      stages without reading its pixels;
+    - ``mirrored_drawn_surface()``: the drawn surface mirrored left to right, made on the first
+      call by any sprite, so every sprite drawing the frame mirrored shares one mirror: four kids
+      facing right flip each frame once between them.
+
+    Never change a surface it holds in place. The cache covers the mirror as it covers the
+    frames: ``changed_entries`` reports a mirror that no longer matches a fresh flip of its drawn
+    surface (``mirror_is_unchanged``), and a built mirror counts against the cache's byte limit
+    (``mirror_byte_count``).
+    """
+
+    def __init__(self, *, drawn_surface: pygame.Surface | None, fingerprint: str | None) -> None:
+        """Hold the frame's drawn surface and fingerprint; the mirror is made on first use.
+
+        Args:
+            drawn_surface: The frame drawn at scale 1, or None.
+            fingerprint: What names the frame's pixels, or None.
+
+        """
+        self.drawn_surface = drawn_surface
+        self.fingerprint = fingerprint
+        self._mirrored_drawn_surface: pygame.Surface | None = None
+
+    def mirrored_drawn_surface(self) -> pygame.Surface | None:
+        """Return the drawn surface mirrored left to right, made once, or None without one.
+
+        Returns:
+            pygame.Surface | None: The shared mirror.
+
+        """
+        if self.drawn_surface is None:
+            return None
+        if self._mirrored_drawn_surface is None:
+            self._mirrored_drawn_surface = pygame.transform.flip(
+                self.drawn_surface, flip_x=True, flip_y=False
+            )
+        return self._mirrored_drawn_surface
+
+    @property
+    def mirror_byte_count(self) -> int:
+        """The bytes of the built mirror's pixels; 0 before it is built."""
+        mirrored = self._mirrored_drawn_surface
+        if mirrored is None:
+            return 0
+        return mirrored.get_width() * mirrored.get_height() * mirrored.get_bytesize()
+
+    def mirror_is_unchanged(self) -> bool:
+        """Say whether the built mirror still matches a fresh flip of the drawn surface.
+
+        Its pixels, colorkey and surface alpha are compared; a mirror not built yet is unchanged.
+
+        Returns:
+            bool: False when something wrote into the shared mirror.
+
+        """
+        mirrored = self._mirrored_drawn_surface
+        if mirrored is None or self.drawn_surface is None:
+            return True
+        fresh = pygame.transform.flip(self.drawn_surface, flip_x=True, flip_y=False)
+        return pygame.image.tobytes(mirrored, 'RGBA') == pygame.image.tobytes(fresh, 'RGBA') and (
+            mirrored.get_colorkey(),
+            mirrored.get_alpha(),
+        ) == (fresh.get_colorkey(), fresh.get_alpha())

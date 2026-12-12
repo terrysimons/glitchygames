@@ -145,3 +145,18 @@ class TestTheReport:
         assert tuple(measurement.text for measurement in printed.fonts[0].texts) == (
             text_metrics.HUD_TEXTS
         )
+
+
+class TestMeasuredFontOpen:
+    """A measured font opens through the engine catalog."""
+
+    def test_a_catalog_id_opens_its_file(self):
+        measured = text_metrics.MeasuredFont(name='Vera', bundled_font_name='vera', point_size=20)
+
+        assert measured.open().size('Glitchy')[0] > 0
+
+    def test_an_id_the_catalog_lacks_is_refused(self):
+        measured = text_metrics.MeasuredFont(name='x', bundled_font_name='no-such-id', point_size=9)
+
+        with pytest.raises(ValueError, match='no-such-id'):
+            measured.open()

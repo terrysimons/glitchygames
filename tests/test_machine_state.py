@@ -32,6 +32,8 @@ from glitchygames.recording_history import MeasurementRun, latest_measurement_ru
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PMSET_BATTERY_ON_MAINS = (
     "Now drawing from 'AC Power'\n"
     ' -InternalBattery-0 (id=23265379)\t100%; charged; 0:00 remaining present: true\n'

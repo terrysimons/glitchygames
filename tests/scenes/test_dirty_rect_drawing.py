@@ -42,7 +42,8 @@ def test_pygame_switches_a_slow_group_to_full_screen_drawing():
 
     _draw_twice(group)
 
-    assert group._use_update is False
+    # vars(): pygame's own state, which its stubs do not declare
+    assert vars(group)['_use_update'] is False
 
 
 @pytest.mark.usefixtures('slow_draws')
@@ -53,7 +54,7 @@ def test_a_pinned_group_keeps_dirty_rect_drawing_after_slow_draws():
 
     _draw_twice(group)
 
-    assert group._use_update is True
+    assert vars(group)['_use_update'] is True
 
 
 def test_a_scenes_groups_are_pinned_however_they_are_given():
@@ -65,7 +66,7 @@ def test_a_scenes_groups_are_pinned_however_they_are_given():
     given_scene.all_sprites = later_group
 
     for group in (default_scene.all_sprites, given_group, later_group):
-        assert group._time_threshold == math.inf
+        assert vars(group)['_time_threshold'] == math.inf
     assert given_scene.all_sprites is later_group
 
 

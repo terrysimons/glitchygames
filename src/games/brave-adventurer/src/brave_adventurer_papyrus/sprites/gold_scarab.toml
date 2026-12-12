@@ -1,22 +1,19 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "gold_scarab"
-description = "Collectible gold scarab with shimmer animation"
+description = """Collectible gold scarab with shimmer animation, 8-bit+ art drawn for 1x"""
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
-offset_x = 1
+offset_x = 2
 offset_y = 0
-width = 8
-height = 8
+width = 16
+height = 16
 
-
-[colors]
-"█" = { red = 255, green = 0, blue = 255 }
-"O" = { red = 220, green = 190, blue = 50 }
-"o" = { red = 255, green = 220, blue = 100 }
-"G" = { red = 180, green = 150, blue = 30 }
-"g" = { red = 200, green = 170, blue = 40 }
-
-# Shimmer animation - highlight shifts across the body
 [[animation]]
 namespace = "shimmer"
 frame_interval = 0.2
@@ -25,44 +22,192 @@ loop = true
 [[animation.frame]]
 namespace = "shimmer"
 pixels = """
-████OO████
-██OOOOOO██
-█OoOOOOOO█
-█OoOGOOOO█
-█OOOGOGOO█
-█OOOOGOOO█
-██OOOOOO██
-████OO████
-██████████
-██████████
+█████████AB█████████
+███████AACDEF███████
+█████AADGDHGIIJ█████
+███EEEEECIGEAEAKJ███
+███EDDEELEEEMNNLO███
+██HEDDEEEPHKNNLPKO██
+██NEDDEEPPHNLLPKQO██
+██IEDDEEPPHLLQMKQO██
+██EEEEEEPPILPPKQRO██
+██NEEEEMPPIPPPKRSO██
+██OIENQLLPPPPKRSTO██
+███MNQLMMRPPQRSRO███
+███UOMMMPRNQRTROO███
+█████OOSKRMRTOO█████
+███████OORKOO███████
+█████████OO█████████
+████████████████████
+████████████████████
+████████████████████
+████████████████████
 """
 
 [[animation.frame]]
 namespace = "shimmer"
 pixels = """
-████OO████
-██OOOOOO██
-█OOOoOOOO█
-█OOOGoOOO█
-█OOOGOGOO█
-█OOOOGOOO█
-██OOOOOO██
-████OO████
-██████████
-██████████
+█████████AB█████████
+███████AACDEF███████
+█████AADGDHGIIJ█████
+███AADDEEEEEAEAKJ███
+███AAGAEDDEELNNLO███
+██HHGAIEDDDEEELPKO██
+██NGAIMENDDDEEPKQO██
+██IAHLEEMEDDEMMKQO██
+██EHLENNQMEELKKQRO██
+██NNIENKPQEKKQKRSO██
+██OIENQLLPPPPKRSTO██
+███MNQLMMRPPQRSRO███
+███UOMMMPRNQRTROO███
+█████OOSKRMRTOO█████
+███████OORKOO███████
+█████████OO█████████
+████████████████████
+████████████████████
+████████████████████
+████████████████████
 """
 
 [[animation.frame]]
 namespace = "shimmer"
 pixels = """
-████OO████
-██OOOOOO██
-█OOOOOOOO█
-█OOOGOoOO█
-█OOOGOGoO█
-█OOOOGOoO█
-██OOOOOO██
-████OO████
-██████████
-██████████
+█████████AB█████████
+███████AACDEF███████
+█████AADGDHGIIJ█████
+███AADDACIGEAEAKJ███
+███AAGAHLEEEMNNLO███
+██HHGAILEPHMEEEQKO██
+██NGAIMEPPHEDDNNKO██
+██IAHLENPPHEDDDEMO██
+██EHLENNPPIENDDEQO██
+██NNIENKPPIQEEDDNU██
+██OIENQLLPPPQEDDNJ██
+███MNQLMMRPPQPDDV███
+███UOMMMPRNQRPQJJ███
+█████OOSKRMRTOU█████
+███████OORKOO███████
+█████████OO█████████
+████████████████████
+████████████████████
+████████████████████
+████████████████████
 """
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."A"]
+red = 235
+green = 202
+blue = 89
+
+[colors."B"]
+red = 250
+green = 170
+blue = 90
+
+[colors."C"]
+red = 248
+green = 227
+blue = 130
+
+[colors."D"]
+red = 255
+green = 240
+blue = 150
+
+[colors."E"]
+red = 208
+green = 160
+blue = 43
+
+[colors."F"]
+red = 230
+green = 147
+blue = 73
+
+[colors."G"]
+red = 242
+green = 214
+blue = 109
+
+[colors."H"]
+red = 229
+green = 189
+blue = 68
+
+[colors."I"]
+red = 222
+green = 176
+blue = 48
+
+[colors."J"]
+red = 157
+green = 80
+blue = 33
+
+[colors."K"]
+red = 150
+green = 96
+blue = 22
+
+[colors."L"]
+red = 179
+green = 128
+blue = 32
+
+[colors."M"]
+red = 164
+green = 112
+blue = 27
+
+[colors."N"]
+red = 193
+green = 144
+blue = 38
+
+[colors."O"]
+red = 90
+green = 40
+blue = 20
+
+[colors."P"]
+red = 118
+green = 74
+blue = 20
+
+[colors."Q"]
+red = 134
+green = 85
+blue = 21
+
+[colors."R"]
+red = 70
+green = 40
+blue = 18
+
+[colors."S"]
+red = 102
+green = 62
+blue = 20
+
+[colors."T"]
+red = 86
+green = 51
+blue = 19
+
+[colors."U"]
+red = 123
+green = 60
+blue = 27
+
+[colors."V"]
+red = 210
+green = 123
+blue = 57
+

@@ -12,7 +12,7 @@ import asyncio
 import itertools
 import math
 import sys
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypedDict, Unpack, override
 
 import numpy as np
 import pygame
@@ -22,8 +22,9 @@ from glitchygames import crt_power_on, crt_power_on_sound, randomness
 from glitchygames.audio import OfflineEvent, render_to_file
 from glitchygames.audio.engine import SYSTEM_OWNER, AudioEngine, discard_audio_engine
 from glitchygames.audio.library import CacheMode
-from glitchygames.audio.voices import ChannelPartition, VoiceTable, reserve_channels
+from glitchygames.audio.voices import ChannelPartition, SoundHandle, VoiceTable, reserve_channels
 from glitchygames.backgrounds import BackgroundPattern
+from glitchygames.checks import required
 from glitchygames.crt_power_on import (
     DOT_STAGE_START,
     FRAME_SECONDS,
@@ -51,7 +52,7 @@ from glitchygames.engine_context import EngineContext
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene
 from tests import demo_runs
-from tests.audio.library_support import float_render, make_library, start_mixer, stop_mixer
+from tests.audio.library_support import float_render, start_mixer, stop_mixer
 from tests.audio.voice_support import (
     LEGACY_CHANNELS,
     LIBRARY_CHANNELS,
@@ -63,9 +64,13 @@ from tests.audio.voice_support import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
+    from glitchygames.audio.engine import AudioFrameAccount
     from glitchygames.audio.library import Sound
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # 60 frames a second over the 1.2 s sequence: the progress each frame draws
 SIXTY_FRAMES_A_SECOND = 73
@@ -110,80 +115,77 @@ def _own_context_and_mixer_stopped_afterwards():
     stop_mixer()
 
 
-class RecordedHandle:
-    """A recorded play's handle: it records the fades asked of it."""
+class _Playback(TypedDict):
+    """``AudioEngine._play_sound``'s playback arguments (impl spec 8)."""
 
-    def __init__(self) -> None:
-        """Start with no fade asked."""
-        self.fades: list[float] = []
-
-    def stop(self, *, fade: float) -> bool:
-        """Record the fade.
-
-        Returns:
-            True: the stand-in voice was playing.
-        """
-        self.fades.append(fade)
-        return True
+    volume: float | None
+    pan: float | None
+    bus: str | None
+    priority: int | None
+    loop: bool | None
+    at_frame: int | None
+    persist: bool
+    position: tuple[float, float] | None
 
 
-class RecordingAudioEngine:
-    """Stands in for ``AudioEngine``: real compiled sounds, recorded plays, updates and fades.
+class RecordingAudioEngine(AudioEngine):
+    """A real audio engine with no channels that records its plays, updates and fades.
 
-    ``progress`` is set by the test before each cue, so each play records the progress it
-    started at.
+    Its sounds are compiled and played for real (silently: it has no channels). ``progress`` is set
+    by the test before each cue, so each play records the progress it started at.
     """
 
     def __init__(self) -> None:
-        """Start with a library over the current context and nothing recorded."""
-        self.library, _accountant = make_library()
+        """A real engine over the current context, nothing recorded."""
+        super().__init__(partition=ChannelPartition(live=(), library=(), legacy_count=0))
         self.progress = 0.0
         self.plays: list[dict[str, Any]] = []
         self.updates: list[dict[str, Any]] = []
         self.frame_accounts_taken = 0
-        self.fades_at_next_update: list[tuple[RecordedHandle, float]] = []
+        self.fades_at_next_update: list[tuple[SoundHandle, float]] = []
 
-    def sound(self, source, *, pitch=None, length=None) -> Sound:
-        """Compile the sound for real; its plays come here.
-
-        Returns:
-            The sound.
-        """
-        sound = self.library.sound(source, scene_sound_directory=None, pitch=pitch, length=length)
-        sound.attach_player(self._play)
-        return sound
-
-    def engine_sound(self, instrument, *, pitch=None, length=None) -> Sound:
-        """Get one of the engine's own sounds for real (the process cache); its plays come here.
-
-        Returns:
-            The sound.
-        """
-        sound = self.library.engine_sound(instrument, pitch=pitch, length=length)
-        sound.attach_player(self._play)
-        return sound
-
-    def _play(self, sound, **playback) -> RecordedHandle:
-        handle = RecordedHandle()
-        self.plays.append({
-            'sound': sound,
-            'progress': self.progress,
-            'handle': handle,
-            **playback,
-        })
+    @override
+    def _play_sound(self, sound: Sound, **playback: Unpack[_Playback]) -> SoundHandle:
+        handle = super()._play_sound(sound, **playback)
+        self.plays.append({'sound': sound, 'progress': self.progress, 'handle': handle, **playback})
         return handle
 
-    def update(self, **arguments) -> None:
-        """Record an update."""
+    @override
+    def update(
+        self,
+        *,
+        dt: float,
+        active_scene: object | None,
+        previous_scene: object | None,
+        active_transitions: Sequence[object | None],
+        paused_owners: Sequence[object] = (),
+    ) -> None:
+        """Record the update, then make it."""
+        arguments = {
+            'dt': dt,
+            'active_scene': active_scene,
+            'previous_scene': previous_scene,
+            'active_transitions': active_transitions,
+            'paused_owners': paused_owners,
+        }
         self.updates.append(arguments)
+        super().update(**arguments)
 
-    def take_frame_account(self, **_arguments) -> None:
-        """Count the frame accounts taken."""
+    @override
+    def take_frame_account(self, *, processing_seconds: float | None = None) -> AudioFrameAccount:
+        """Count the frame account, then take it.
+
+        Returns:
+            The account.
+        """
         self.frame_accounts_taken += 1
+        return super().take_frame_account(processing_seconds=processing_seconds)
 
-    def fade_out_at_next_update(self, handle, *, fade: float) -> None:
-        """Record the pending fade."""
+    @override
+    def fade_out_at_next_update(self, handle: SoundHandle, *, fade: float) -> None:
+        """Record the pending fade, then queue it."""
         self.fades_at_next_update.append((handle, fade))
+        super().fade_out_at_next_update(handle, fade=fade)
 
     def started_names(self, cues: CrtPowerOnSound) -> list[str]:
         """The names of the sounds played, in order (each sound is the cues' by identity).
@@ -193,6 +195,15 @@ class RecordingAudioEngine:
         """
         names = {id(sound): name for name, sound in cues.sounds.items()}
         return [names[id(play['sound'])] for play in self.plays]
+
+
+def fades_asked_of(handle: SoundHandle, *, stops) -> list[float]:
+    """The fades asked of one voice, from a spy on ``SoundHandle.stop``.
+
+    Returns:
+        The fades in seconds, in order.
+    """
+    return [call.kwargs['fade'] for call in stops.call_args_list if call.args[0] is handle]
 
 
 def recording_audio_engine() -> RecordingAudioEngine:
@@ -476,7 +487,9 @@ def test_the_static_never_draws_from_engine_random_streams(mocker):
         again = CrtPowerOnSound(
             audio=recording_audio_engine(), background=BackgroundPattern.TEST_PATTERN
         )
-        assert np.array_equal(again.sounds[STATIC].samples_int16, first_static)
+        assert np.array_equal(
+            required(again.sounds[STATIC].samples_int16, what="the static's samples"), first_static
+        )
 
 
 # --- AUD-CRT-001: the offline render ---
@@ -508,8 +521,9 @@ def test_offline_render_of_the_sequence_puts_onsets_within_10_ms_of_their_cues(t
 # --- AUD-CRT-003: a skip ---
 
 
-def test_a_skip_fades_every_voice_over_20_ms_and_cues_nothing_more():
+def test_a_skip_fades_every_voice_over_20_ms_and_cues_nothing_more(mocker):
     """Each started voice is asked for a 20 ms fade; later cues and the tail's carry do nothing."""
+    stops = mocker.spy(SoundHandle, 'stop')
     audio = recording_audio_engine()
     cues = CrtPowerOnSound(audio=audio, background=BackgroundPattern.TEST_PATTERN)
     drive(cues, audio, progresses=[0.0, 0.1, 0.2])
@@ -519,7 +533,7 @@ def test_a_skip_fades_every_voice_over_20_ms_and_cues_nothing_more():
     cues.carry_tail_into_the_game()
 
     assert SKIP_FADE_MILLISECONDS == 20
-    assert [play['handle'].fades for play in audio.plays] == [[0.02]] * 3
+    assert [fades_asked_of(play['handle'], stops=stops) for play in audio.plays] == [[0.02]] * 3
     assert audio.started_names(cues) == [POWER_CLICK, DEGAUSS, FLYBACK_WHINE]
     # Nothing is left to carry into the game
     assert audio.fades_at_next_update == []
@@ -570,18 +584,21 @@ def skip_phases(*, skip_frame: int) -> list[int]:
     return [skip_frame + MIXER_CHUNK_FRAMES * phase // 8 for phase in range(8)]
 
 
-def test_a_skip_ends_every_crt_voice_within_20_ms_and_one_mixer_chunk(tmp_path):
+def test_a_skip_ends_every_crt_voice_within_20_ms_and_one_mixer_chunk(tmp_path, mocker):
     """AUD-CRT-003's ending, on the device's real fade (modelled).
 
     A key at 0.4 s silences the CRT within 20 ms plus one mixer chunk (SDL_mixer halts a faded
     channel at its first chunk past the fade), wherever in a chunk the key falls.
     """
+    stops = mocker.spy(SoundHandle, 'stop')
     audio = recording_audio_engine()
     cues = CrtPowerOnSound(audio=audio, background=BackgroundPattern.TEST_PATTERN)
     frame_times = np.arange(0.0, SKIP_SECONDS, FRAME_SECONDS)
     drive(cues, audio, progresses=frame_times / SEQUENCE_SECONDS)
     cues.skip()
-    (fade_seconds,) = {fade for play in audio.plays for fade in play['handle'].fades}
+    (fade_seconds,) = {
+        fade for play in audio.plays for fade in fades_asked_of(play['handle'], stops=stops)
+    }
     silence = silent_sound(audio)
     mix = rendered_mix(audio.plays, tmp_path / 'skipped.wav', silence=silence)
     rate = silence.sample_rate
@@ -826,8 +843,11 @@ def someone_is_watching(mocker) -> None:
     """
     real_should_play = crt_power_on.should_play
 
-    def should_play_on_a_watched_window(**arguments):
-        return real_should_play(**{**arguments, 'video_driver': 'cocoa'})
+    def should_play_on_a_watched_window(
+        *, mode: crt_power_on.CrtPowerOnMode, video_driver: str, options: Mapping[str, Any]
+    ) -> bool:
+        del video_driver
+        return real_should_play(mode=mode, video_driver='cocoa', options=options)
 
     mocker.patch.object(
         game_engine_module, 'should_play', side_effect=should_play_on_a_watched_window

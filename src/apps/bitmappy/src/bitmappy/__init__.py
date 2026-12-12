@@ -20,13 +20,11 @@ from .canvas_interfaces import (
     MockPixelEvent,
     MockTrigger,
     StaticCanvasInterface,
-    StaticSpriteSerializer,
 )
 
 # Constants, models, and utilities
 from .constants import (
     AI_BASE_DELAY,
-    AI_CAPABILITY_RESPONSE_FIELD_COUNT,
     AI_MAX_CONTEXT_SIZE,
     AI_MAX_DELAY,
     AI_MAX_INPUT_TOKENS,
@@ -53,13 +51,10 @@ from .constants import (
     JOYSTICK_HAT_UP,
     JOYSTICK_LEFT_SHOULDER_BUTTON,
     LARGE_SPRITE_DIMENSION,
-    MAGENTA_TRANSPARENT,
     MAX_COLOR_VALUE,
     MAX_COLORS_FOR_AI_TRAINING,
     MAX_PIXELS_ACROSS,
     MAX_PIXELS_TALL,
-    MIN_COLOR_FIELD_VALUES_FOR_BLUE,
-    MIN_COLOR_FIELD_VALUES_FOR_GREEN,
     MIN_COLOR_VALUE,
     MIN_FILM_STRIPS_FOR_PANEL_POSITIONING,
     MIN_PIXEL_DISPLAY_SIZE,
@@ -71,28 +66,14 @@ from .constants import (
     TRANSPARENT_GLYPH,
 )
 from .controllers import (
-    MAX_CONTROLLER_ACTION_HISTORY,
-    BitmappyMultiControllerEnhancements,
-    CachedPositionManager,
     ControllerInfo,
     ControllerMode,
     ControllerModeState,
     ControllerSelection,
     ControllerStatus,
-    ErrorInfo,
-    ErrorSeverity,
-    MemoryManager,
     ModePosition,
     ModeSwitcher,
-    MultiControllerConfig,
-    MultiControllerErrorHandler,
-    MultiControllerLogger,
     MultiControllerManager,
-    MultiControllerPerformanceOptimizer,
-    MultiControllerValidator,
-    OptimizedVisualCollisionManager,
-    PerformanceMetrics,
-    PerformanceMonitor,
     TriggerDetector,
 )
 from .controllers.event_handler import ControllerEventHandler
@@ -130,8 +111,6 @@ from .models import (
     AIRequest,
     AIRequestState,
     AIResponse,
-    GGUnhandledMenuItemError,
-    MockEvent,
 )
 from .onion_skinning import OnionSkinningManager, get_onion_skinning_manager
 from .pixel_sprite import BitmapPixelSprite
@@ -139,13 +118,11 @@ from .protocols import EditorContext
 from .scroll_arrow import ScrollArrowSprite
 from .slider_manager import SliderManager
 from .sprite_inspection import load_ai_training_data
-from .toml_processing import parse_toml_robustly
 from .training_library import ai_training_library
 from .utils import SPRITE_CONFIG_DIR
 
 __all__ = [
     'AI_BASE_DELAY',
-    'AI_CAPABILITY_RESPONSE_FIELD_COUNT',
     'AI_MAX_CONTEXT_SIZE',
     'AI_MAX_DELAY',
     'AI_MAX_INPUT_TOKENS',
@@ -173,14 +150,10 @@ __all__ = [
     'JOYSTICK_HAT_UP',
     'JOYSTICK_LEFT_SHOULDER_BUTTON',
     'LARGE_SPRITE_DIMENSION',
-    'MAGENTA_TRANSPARENT',
     'MAX_COLORS_FOR_AI_TRAINING',
     'MAX_COLOR_VALUE',
-    'MAX_CONTROLLER_ACTION_HISTORY',
     'MAX_PIXELS_ACROSS',
     'MAX_PIXELS_TALL',
-    'MIN_COLOR_FIELD_VALUES_FOR_BLUE',
-    'MIN_COLOR_FIELD_VALUES_FOR_GREEN',
     'MIN_COLOR_VALUE',
     'MIN_FILM_STRIPS_FOR_PANEL_POSITIONING',
     'MIN_PIXELS_ACROSS',
@@ -201,8 +174,6 @@ __all__ = [
     'AnimatedSpriteSerializer',
     'BitmapEditorScene',
     'BitmapPixelSprite',
-    'BitmappyMultiControllerEnhancements',
-    'CachedPositionManager',
     'CanvasOperationTracker',
     'ControllerEventHandler',
     'ControllerInfo',
@@ -212,8 +183,6 @@ __all__ = [
     'ControllerSelection',
     'ControllerStatus',
     'EditorContext',
-    'ErrorInfo',
-    'ErrorSeverity',
     'FileIOManager',
     'FilmStripDeleteTab',
     'FilmStripOperationTracker',
@@ -222,31 +191,19 @@ __all__ = [
     'FilmStripWidget',
     'FilmTabWidget',
     'FrameOperationManager',
-    'GGUnhandledMenuItemError',
     'IndicatorShape',
     'LocationType',
-    'MemoryManager',
-    'MockEvent',
     'MockPixelEvent',
     'MockTrigger',
     'ModePosition',
     'ModeSwitcher',
-    'MultiControllerConfig',
-    'MultiControllerErrorHandler',
-    'MultiControllerLogger',
     'MultiControllerManager',
-    'MultiControllerPerformanceOptimizer',
-    'MultiControllerValidator',
     'OnionSkinningManager',
     'OperationType',
-    'OptimizedVisualCollisionManager',
-    'PerformanceMetrics',
-    'PerformanceMonitor',
     'PixelChange',
     'ScrollArrowSprite',
     'SliderManager',
     'StaticCanvasInterface',
-    'StaticSpriteSerializer',
     'TriggerDetector',
     'UndoRedoManager',
     'VisualCollisionManager',
@@ -256,6 +213,5 @@ __all__ = [
     'get_onion_skinning_manager',
     'load_ai_training_data',
     'main',
-    'parse_toml_robustly',
     'run_ai_worker',
 ]

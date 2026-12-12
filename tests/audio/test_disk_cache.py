@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import struct
+import sys
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -16,6 +17,7 @@ import pytest
 
 from glitchygames.audio import disk_cache
 from glitchygames.audio.disk_cache import DiskSoundCache
+from glitchygames.browser_platform import BROWSER_PLATFORM
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -222,14 +224,30 @@ def test_reading_a_file_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_pruning_removes_temporary_files_a_killed_writer_left(tmp_path: Path) -> None:
-    """A killed writer's temporary file never stays."""
+    """A killed writer's temporary file, older than any write takes, never stays."""
     (tmp_path / KEY[:2]).mkdir(parents=True)
     leftover = tmp_path / KEY[:2] / f'{KEY}.wav.writing-12345'
     leftover.write_bytes(b'half a sound')
+    os.utime(leftover, (1_000_000, 1_000_000))
 
     make_cache(tmp_path).prune()
 
     assert not leftover.exists()
+
+
+def test_pruning_spares_a_temporary_file_another_writer_is_still_writing(tmp_path: Path) -> None:
+    """A fresh temporary file is another process's write in progress, so it stays.
+
+    The engine folder is shared by every game: a game starting must not delete a write another
+    game is making.
+    """
+    (tmp_path / KEY[:2]).mkdir(parents=True)
+    in_progress = tmp_path / KEY[:2] / f'{KEY}.wav.writing-12345'
+    in_progress.write_bytes(b'half a sound')
+
+    make_cache(tmp_path).prune()
+
+    assert in_progress.exists()
 
 
 def test_pruning_an_absent_folder_does_nothing(tmp_path: Path) -> None:
@@ -260,11 +278,11 @@ def test_each_written_size_matches_its_layout(size: int, layout: str) -> None:
 
 def test_an_unset_root_is_the_platform_cache_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without GLITCHYGAMES_SOUND_CACHE_ROOT, sounds go in the platform's cache folder."""
-    from glitchygames.state.paths import get_cache_directory
+    from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
     monkeypatch.delenv(disk_cache.SOUND_CACHE_ROOT_VARIABLE, raising=False)
 
-    assert disk_cache.sound_cache_root() == get_cache_directory(disk_cache.CACHE_APP_NAME)
+    assert disk_cache.sound_cache_root() == get_cache_directory(CACHE_APP_NAME)
 
 
 def test_a_root_set_to_a_path_is_that_folder(
@@ -321,7 +339,7 @@ def test_in_the_browser_a_write_lock_takes_no_lock_and_needs_no_filelock(
 
     The browser bundle does not install filelock, so an import of it there stops the page.
     """
-    mocker.patch.object(disk_cache, 'sys', mocker.Mock(platform=disk_cache.BROWSER_PLATFORM))
+    mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
     file_lock = mocker.patch('filelock.FileLock')
     cache = make_cache(tmp_path)
 
@@ -334,7 +352,7 @@ def test_in_the_browser_a_write_lock_takes_no_lock_and_needs_no_filelock(
 
 def test_a_sound_written_in_the_browser_reads_back(tmp_path: Path, mocker: MockerFixture) -> None:
     """Locking nothing changes nothing else: the write under it reads back exactly."""
-    mocker.patch.object(disk_cache, 'sys', mocker.Mock(platform=disk_cache.BROWSER_PLATFORM))
+    mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
     cache = make_cache(tmp_path)
     written = samples()
 
@@ -368,6 +386,9 @@ def test_a_written_sound_is_told_to_each_observer_once_it_is_in_place(tmp_path: 
     assert told == [(cache.path_for(identity_key=KEY), True)]
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.audio.disk_cache', 'was not written to the disk cache: in use'
+)
 def test_a_refused_write_is_told_to_no_observer(tmp_path: Path, mocker: MockerFixture) -> None:
     """Nothing new to keep: a write the system refused flushes nothing."""
     cache = make_cache(tmp_path)
@@ -401,3 +422,16 @@ def test_an_observer_that_stopped_is_told_nothing_more(tmp_path: Path) -> None:
     disk_cache.stop_observing_sound_writes(observer=observer)
 
     assert told == [cache.path_for(identity_key=KEY)]
+
+
+def test_the_engine_folder_sits_beside_the_games(tmp_path):
+    """The engine's sounds have one folder, beside the games'."""
+    assert disk_cache.engine_sounds_directory(root=tmp_path, render_version=3) == (
+        tmp_path / 'engine' / 'sounds' / '3'
+    )
+
+
+def test_no_game_may_be_named_engine(tmp_path):
+    """A game named engine would share the engine's folder: refused."""
+    with pytest.raises(ValueError, match='engine'):
+        disk_cache.sounds_directory(root=tmp_path, game='engine', render_version=1)

@@ -114,8 +114,9 @@ class ProjectSettings(BaseModel):
         measured_paths: The git pathspecs a code tree holds.
         unmeasured_paths: The git pathspecs left out of them.
         recording_renames: Recordings that moved, old repository path -> new.
-        game_timeout_seconds: How long ``verify`` and ``measure`` wait for each game they start
-            before stopping it (a finite number above 0).
+        game_timeout_seconds: How long ``verify`` and ``measure`` wait for each game they start,
+            and a game's ``--font-cache-clear`` for each other game it asks for its declared
+            fonts, before stopping it (a finite number above 0).
 
     """
 

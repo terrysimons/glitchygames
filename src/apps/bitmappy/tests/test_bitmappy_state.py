@@ -3,16 +3,20 @@
 import logging
 
 import pytest
-from src.apps.bitmappy.tests.training_library_support import use_training_library
+from src.apps.bitmappy.tests.training_library_support import (
+    HAS_ALPHA_STATIC,
+    OPAQUE_MAGENTA_COLOR,
+    use_training_library,
+)
 
 from bitmappy.ai_worker import (
     _create_ai_retry_decorator,
     _initialize_ai_client,
-    _log_capabilities_dump,
     _process_ai_request,
     _setup_ai_worker_logging,
     select_relevant_training_examples,
 )
+from bitmappy.alpha import parse_toml_sprite_data
 from bitmappy.constants import AI_TIMEOUT
 from bitmappy.models import AIRequest, AIResponse
 from bitmappy.sprite_inspection import load_ai_training_data
@@ -79,6 +83,9 @@ class TestInitializeAIClient:
 class TestProcessAIRequest:
     """Test _process_ai_request function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', 'AI client not available, returning empty response'
+    )
     def test_returns_unavailable_when_client_is_none(self):
         """Test returns 'AI features not available' when client is None."""
         log = logging.getLogger('test')
@@ -114,23 +121,6 @@ class TestCreateAIRetryDecorator:
         assert callable(my_function)
 
 
-class TestLogCapabilitiesDump:
-    """Test _log_capabilities_dump function."""
-
-    def test_logs_without_error(self):
-        """Test that capabilities dump logs without raising errors."""
-        log = logging.getLogger('test')
-        _log_capabilities_dump(
-            log,
-            **{'Context Size': 65536, 'Max Output Tokens': 8192},
-        )
-
-    def test_logs_with_empty_fields(self):
-        """Test logging with no extra fields."""
-        log = logging.getLogger('test')
-        _log_capabilities_dump(log)
-
-
 class TestSelectRelevantTrainingExamples:
     """Test select_relevant_training_examples function."""
 
@@ -158,6 +148,29 @@ class TestSelectRelevantTrainingExamples:
         result = select_relevant_training_examples('create a sprite', max_examples=3)
         assert len(result) == 3
 
+    def test_a_request_for_transparency_prefers_a_translucent_example(self, mocker, tmp_path):
+        """Examples read from files: only the translucent one has alpha, so it is chosen first.
+
+        Every sprite declares the transparency key since version 2; the key alone is not alpha.
+        """
+        texts = {
+            'opaque.toml': HAS_ALPHA_STATIC.format(colors=''),
+            'magenta.toml': HAS_ALPHA_STATIC.format(colors=OPAQUE_MAGENTA_COLOR),
+            'translucent.toml': HAS_ALPHA_STATIC.format(
+                colors='[colors."a"]\nred = 10\nalpha = 128\n'
+            ),
+        }
+        examples = []
+        for file_name, text in texts.items():
+            path = tmp_path / file_name
+            path.write_text(text.replace('"example"', f'"{path.stem}"'), encoding='utf-8')
+            examples.append(parse_toml_sprite_data(path)[1])
+        use_training_library(mocker, examples=examples)
+
+        (chosen,) = select_relevant_training_examples('a transparent thing', max_examples=1)
+
+        assert chosen['name'] == 'translucent'
+
     def test_empty_training_data(self, mocker):
         """Test with empty training data."""
         use_training_library(mocker, examples=[])
@@ -182,5 +195,7 @@ class TestAITrainingLibraryState:
             encoding='utf-8',
         )
         mocker.patch('bitmappy.sprite_inspection.SPRITE_CONFIG_DIR', tmp_path)
-        mocker.patch('bitmappy.sprite_inspection.SpriteFactory.load_sprite', side_effect=ValueError)
+        # The colorized log output is skipped to keep the test light (it is only a log)
+        mocker.patch('bitmappy.sprite_inspection.SpriteFactory.load_sprite')
+        mocker.patch('bitmappy.sprite_inspection._log_colorized_sprite_output')
         assert [example['name'] for example in load_ai_training_data().examples] == ['left_behind']

@@ -218,6 +218,7 @@ blue = 0
         # all_frames_png_base64 populated only when frame_count > 1
         assert result.png_base64 is not None
 
+    @pytest.mark.expected_log('WARNING', 'glitchygames.services.renderer', 'is not valid TOML')
     def test_render_from_toml_invalid(self):
         """Test rendering with invalid TOML."""
         service = RendererService()
@@ -511,6 +512,11 @@ class TestRenderAllFrames:
 
         assert len(frames_base64) == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.services.renderer',
+        "Could not get surface for frame 0 of animation 'idle'",
+    )
     def test_frames_without_a_surface_are_skipped(self, renderer, caplog):
         """A frame with no image and no frame manager is skipped with a warning."""
         sprite = types.SimpleNamespace(
@@ -568,6 +574,9 @@ class TestRenderAllFrames:
 class TestRenderFromTomlFailures:
     """render_from_toml reports file and render failures as unsuccessful results."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.services.renderer', 'Failed to create temporary file'
+    )
     def test_temporary_file_failure(self, renderer, mocker):
         """No temporary file: an error result."""
         mocker.patch(

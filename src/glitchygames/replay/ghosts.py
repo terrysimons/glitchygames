@@ -69,6 +69,7 @@ import pygame
 from pydantic import BaseModel, ConfigDict, field_serializer, field_validator, model_validator
 
 from glitchygames.checks import required
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.scenes import SceneManager
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import frozen_json_value, thawed_json_value
@@ -221,7 +222,7 @@ def default_appearance(sprite: object) -> dict[str, Any]:
 
     Returns:
         For an ``AnimatedSprite``: its ``animation`` name, ``frame`` index, ``flip_x``
-        (``hitbox_flip_x``, set by games that draw it facing left) and ``draw_offset`` (its
+        (``mirrored``: the engine draws it mirrored, facing left) and ``draw_offset`` (its
         frame anchor's offset, as a list). For any other sprite: ``{}``.
 
     """
@@ -231,7 +232,7 @@ def default_appearance(sprite: object) -> dict[str, Any]:
     return {
         'animation': sprite.current_animation,
         'frame': sprite.current_frame,
-        'flip_x': bool(sprite.hitbox_flip_x),
+        'flip_x': sprite.mirrored,
         'draw_offset': [draw_offset_x, draw_offset_y],
     }
 
@@ -240,8 +241,9 @@ def images_from_animated_sprite(source: AnimatedSprite) -> Callable[[GhostSample
     """Return an ``image_for`` that draws a sample with an animated sprite's frames.
 
     The image is the frame the sample names (``default_appearance``'s ``animation`` and
-    ``frame``), flipped horizontally when its ``flip_x`` is true. It is the frame as authored:
-    a game that draws its sprite scaled or recoloured passes its own ``image_for``.
+    ``frame``), flipped horizontally when its ``flip_x`` is true. It is the frame as authored
+    (unlit, without the sprite's ``tint`` or ``alpha``: a ghost is appearance, translucent
+    already): a game that draws its sprite scaled or recolored passes its own ``image_for``.
 
     Args:
         source: A sprite with the recorded sprite's animations (the same TOML, say).
@@ -445,8 +447,7 @@ class GhostSprite(pygame.sprite.DirtySprite):
         # The size follows the image; the engine owns the position (rect.topleft)
         rect = required(self.rect, what="the ghost's rect")
         rect.size = image.get_size()
-        if self.dirty == 0:
-            self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @property
     def world_x(self: Self) -> float:

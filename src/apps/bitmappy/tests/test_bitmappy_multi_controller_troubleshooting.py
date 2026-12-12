@@ -134,53 +134,6 @@ class TestButtonMappingIssues:
 class TestSelectionBoxRegression:
     """Test the selection box regression that was fixed."""
 
-    def test_selection_box_drawing_for_controllers(self):
-        """Test that selection boxes are drawn for controller selections."""
-        # Mock controller selection
-        controller_selection = {
-            'controller_id': 0,
-            'animation': 'test_animation',
-            'frame': 2,
-            'color': (255, 0, 0),  # Red
-        }
-
-        # Mock frame selection
-        frame_selection = {'animation': 'test_animation', 'frame': 2}
-
-        # Should draw selection box for controller
-        should_draw_box = (
-            controller_selection['animation'] == frame_selection['animation']
-            and controller_selection['frame'] == frame_selection['frame']
-        )
-
-        assert should_draw_box is True
-
-    def test_selection_box_color_matching(self):
-        """Test that selection box color matches indicator color."""
-        # Mock selections with different colors
-        selections = [
-            {
-                'type': 'keyboard',
-                'color': (255, 255, 255),  # White
-                'frame': 0,
-            },
-            {
-                'type': 'controller_0',
-                'color': (255, 0, 0),  # Red
-                'frame': 0,
-            },
-            {
-                'type': 'controller_1',
-                'color': (0, 255, 0),  # Green
-                'frame': 0,
-            },
-        ]
-
-        # Each selection box should match its indicator color
-        for selection in selections:
-            expected_box_color = selection['color']
-            assert selection['color'] == expected_box_color
-
 
 class TestFilmStripDirtyMarking:
     """Test that film strips are marked dirty when colors change."""

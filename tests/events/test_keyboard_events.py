@@ -11,9 +11,9 @@ import pygame
 import pytest
 
 from glitchygames.events import (
-    HashableEvent,
     KeyboardEvents,
     KeyboardEventStubs,
+    KeyEvent,
     ResourceManager,
     UnhandledEventError,
 )
@@ -95,31 +95,31 @@ class TestKeyboardEventProxy:
 
     def test_on_key_down_event(self, keyboard_scene):
         proxy = KeyboardEventManager.KeyboardEventProxy(game=keyboard_scene)
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=30)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=30)
         proxy.on_key_down_event(event)
         assert keyboard_scene.received_tags() == ['down', 'chord_down']
         assert keyboard_scene.keyboard_events_received[0] == ('down', event)
 
     def test_on_key_up_event(self, keyboard_scene):
         proxy = KeyboardEventManager.KeyboardEventProxy(game=keyboard_scene)
-        event = HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0, scancode=30)
+        event = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0, scancode=30)
         proxy.on_key_up_event(event)
         assert keyboard_scene.received_tags() == ['up', 'chord_up']
         assert keyboard_scene.keyboard_events_received[0] == ('up', event)
 
     def test_on_key_chord_down_event_tracks_keys(self, keyboard_scene):
         proxy = KeyboardEventManager.KeyboardEventProxy(game=keyboard_scene)
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=30)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=30)
         proxy.on_key_down_event(event)
         # The key's latest event, keyed by its key code
         assert proxy.keys == {pygame.K_a: event}
 
     def test_on_key_chord_up_event_after_down(self, keyboard_scene):
         proxy = KeyboardEventManager.KeyboardEventProxy(game=keyboard_scene)
-        down_event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=30)
+        down_event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=30)
         proxy.on_key_down_event(down_event)
 
-        up_event = HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0, scancode=30)
+        up_event = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0, scancode=30)
         proxy.on_key_up_event(up_event)
         assert len(keyboard_scene.received_with_tag('chord_up')) == 1
 
@@ -192,7 +192,7 @@ class TestKeyboardEventProxyForwarding:
         manager = KeyboardEventManager(game=keyboard_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
         proxy.on_key_down_event(event)
 
         assert keyboard_scene.received_with_tag('down') == [('down', event)]
@@ -202,7 +202,7 @@ class TestKeyboardEventProxyForwarding:
         manager = KeyboardEventManager(game=keyboard_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
         proxy.on_key_down_event(event)
 
         assert list(proxy.keys.values()) == [event]
@@ -212,7 +212,7 @@ class TestKeyboardEventProxyForwarding:
         manager = KeyboardEventManager(game=keyboard_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
         proxy.on_key_up_event(event)
 
         assert keyboard_scene.received_with_tag('up') == [('up', event)]
@@ -222,7 +222,7 @@ class TestKeyboardEventProxyForwarding:
         manager = KeyboardEventManager(game=keyboard_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
         proxy.on_key_up_event(event)
 
         assert list(proxy.keys.values()) == [event]
@@ -237,7 +237,7 @@ class TestKeyboardEventProxyChords:
         proxy = manager.proxies[0]
 
         # Press first key
-        event_ctrl = HashableEvent(
+        event_ctrl = KeyEvent(
             pygame.KEYDOWN,
             key=pygame.K_LCTRL,
             mod=pygame.KMOD_CTRL,
@@ -256,7 +256,7 @@ class TestKeyboardEventProxyChords:
         proxy = manager.proxies[0]
 
         # Press CTRL
-        event_ctrl = HashableEvent(
+        event_ctrl = KeyEvent(
             pygame.KEYDOWN,
             key=pygame.K_LCTRL,
             mod=pygame.KMOD_CTRL,
@@ -265,7 +265,7 @@ class TestKeyboardEventProxyChords:
         proxy.on_key_down_event(event_ctrl)
 
         # Press 'a' while CTRL is held
-        event_a = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=pygame.KMOD_CTRL, unicode='a')
+        event_a = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=pygame.KMOD_CTRL, unicode='a')
         proxy.on_key_down_event(event_a)
 
         # Both key presses should trigger chord events
@@ -278,9 +278,9 @@ class TestKeyboardEventProxyChords:
     def test_a_released_key_is_not_in_a_later_chord(self, keyboard_scene):
         """Press and release A, then press B: only B is down."""
         proxy = KeyboardEventManager(game=keyboard_scene).proxies[0]
-        proxy.on_key_down_event(HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a'))
-        proxy.on_key_up_event(HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0))
-        event_b = HashableEvent(pygame.KEYDOWN, key=pygame.K_b, mod=0, unicode='b')
+        proxy.on_key_down_event(KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a'))
+        proxy.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0))
+        event_b = KeyEvent(pygame.KEYDOWN, key=pygame.K_b, mod=0, unicode='b')
 
         proxy.on_key_down_event(event_b)
 
@@ -293,8 +293,8 @@ class TestKeyboardEventProxyChords:
     def test_a_released_key_is_not_down_in_its_own_chord_up(self, keyboard_scene):
         """Releasing the only key held leaves no keys down."""
         proxy = KeyboardEventManager(game=keyboard_scene).proxies[0]
-        proxy.on_key_down_event(HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a'))
-        event_up = HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
+        proxy.on_key_down_event(KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a'))
+        event_up = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
 
         proxy.on_key_up_event(event_up)
 
@@ -303,11 +303,11 @@ class TestKeyboardEventProxyChords:
     def test_a_key_pressed_again_is_last_in_the_chord(self, keyboard_scene):
         """Keys down are in the order they were (last) pressed."""
         proxy = KeyboardEventManager(game=keyboard_scene).proxies[0]
-        proxy.on_key_down_event(HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a'))
-        proxy.on_key_up_event(HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0))
-        event_b = HashableEvent(pygame.KEYDOWN, key=pygame.K_b, mod=0, unicode='b')
+        proxy.on_key_down_event(KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a'))
+        proxy.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0))
+        event_b = KeyEvent(pygame.KEYDOWN, key=pygame.K_b, mod=0, unicode='b')
         proxy.on_key_down_event(event_b)
-        event_a_again = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
+        event_a_again = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
 
         proxy.on_key_down_event(event_a_again)
 
@@ -319,11 +319,11 @@ class TestKeyboardEventProxyChords:
         proxy = manager.proxies[0]
 
         # Press a key
-        event_down = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
+        event_down = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
         proxy.on_key_down_event(event_down)
 
         # Release the key
-        event_up = HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
+        event_up = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
         proxy.on_key_up_event(event_up)
 
         chords_up = keyboard_scene.received_with_tag('chord_up')
@@ -336,7 +336,7 @@ class TestKeyboardEventProxyChords:
         proxy = manager.proxies[0]
 
         # Press CTRL
-        event_ctrl_down = HashableEvent(
+        event_ctrl_down = KeyEvent(
             pygame.KEYDOWN,
             key=pygame.K_LCTRL,
             mod=pygame.KMOD_CTRL,
@@ -345,7 +345,7 @@ class TestKeyboardEventProxyChords:
         proxy.on_key_down_event(event_ctrl_down)
 
         # Press 'c'
-        event_c_down = HashableEvent(
+        event_c_down = KeyEvent(
             pygame.KEYDOWN,
             key=pygame.K_c,
             mod=pygame.KMOD_CTRL,
@@ -354,7 +354,7 @@ class TestKeyboardEventProxyChords:
         proxy.on_key_down_event(event_c_down)
 
         # Release 'c' - CTRL is still down
-        event_c_up = HashableEvent(pygame.KEYUP, key=pygame.K_c, mod=pygame.KMOD_CTRL)
+        event_c_up = KeyEvent(pygame.KEYUP, key=pygame.K_c, mod=pygame.KMOD_CTRL)
         proxy.on_key_up_event(event_c_up)
 
         # The chord up event should have been called with CTRL still down
@@ -367,7 +367,7 @@ class TestKeyboardEventProxyChords:
         manager = KeyboardEventManager(game=keyboard_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
         proxy.on_key_down_event(event)
 
         assert not event.has_key('keys_down')
@@ -416,7 +416,7 @@ class TestKeyboardEvents:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test method calls
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -428,7 +428,7 @@ class TestKeyboardEvents:
         """A key down given to the manager reaches the scene's key down handler."""
         manager = KeyboardEventManager(game=keyboard_scene)
 
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0, unicode=' ')
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0, unicode=' ')
         manager.on_key_down_event(event)
 
         assert keyboard_scene.received_with_tag('down') == [('down', event)]
@@ -438,7 +438,7 @@ class TestKeyboardEvents:
         """A key up given to the manager reaches the scene's key up handler."""
         manager = KeyboardEventManager(game=keyboard_scene)
 
-        event = HashableEvent(pygame.KEYUP, key=pygame.K_SPACE, mod=0)
+        event = KeyEvent(pygame.KEYUP, key=pygame.K_SPACE, mod=0)
         manager.on_key_up_event(event)
 
         assert keyboard_scene.received_with_tag('up') == [('up', event)]
@@ -448,10 +448,10 @@ class TestKeyboardEvents:
         """Holding Ctrl and pressing C gives the scene a chord down with both keys."""
         manager = KeyboardEventManager(game=keyboard_scene)
 
-        control_down = HashableEvent(
+        control_down = KeyEvent(
             pygame.KEYDOWN, key=pygame.K_LCTRL, mod=pygame.KMOD_CTRL, unicode=''
         )
-        c_down = HashableEvent(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL, unicode='c')
+        c_down = KeyEvent(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL, unicode='c')
         manager.on_key_down_event(control_down)
         manager.on_key_down_event(c_down)
 
@@ -464,11 +464,11 @@ class TestKeyboardEvents:
         """Releasing C while Ctrl is held gives a chord up for C with the keys still down."""
         manager = KeyboardEventManager(game=keyboard_scene)
 
-        control_down = HashableEvent(
+        control_down = KeyEvent(
             pygame.KEYDOWN, key=pygame.K_LCTRL, mod=pygame.KMOD_CTRL, unicode=''
         )
-        c_down = HashableEvent(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL, unicode='c')
-        c_up = HashableEvent(pygame.KEYUP, key=pygame.K_c, mod=pygame.KMOD_CTRL)
+        c_down = KeyEvent(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL, unicode='c')
+        c_up = KeyEvent(pygame.KEYUP, key=pygame.K_c, mod=pygame.KMOD_CTRL)
         manager.on_key_down_event(control_down)
         manager.on_key_down_event(c_down)
         manager.on_key_up_event(c_up)
@@ -498,8 +498,8 @@ class TestKeyboardEvents:
         ]
 
         for key in test_keys:
-            manager.on_key_down_event(HashableEvent(pygame.KEYDOWN, key=key, mod=0, unicode=''))
-            manager.on_key_up_event(HashableEvent(pygame.KEYUP, key=key, mod=0))
+            manager.on_key_down_event(KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode=''))
+            manager.on_key_up_event(KeyEvent(pygame.KEYUP, key=key, mod=0))
 
         # Verify all events were received, in order
         received_downs = keyboard_scene.received_with_tag('down')
@@ -525,9 +525,9 @@ class TestKeyboardEvents:
 
         for key in modifier_keys:
             manager.on_key_down_event(
-                HashableEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode='')
+                KeyEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode='')
             )
-            manager.on_key_up_event(HashableEvent(pygame.KEYUP, key=key, mod=pygame.KMOD_NONE))
+            manager.on_key_up_event(KeyEvent(pygame.KEYUP, key=key, mod=pygame.KMOD_NONE))
 
         # Verify all events were received (8 keys * 2 events each)
         assert len(keyboard_scene.received_with_tag('down')) == 8
@@ -553,12 +553,12 @@ class TestKeyboardEvents:
             scene = KeyboardRecordingScene()
             manager = KeyboardEventManager(game=scene)
             manager.on_key_down_event(
-                HashableEvent(pygame.KEYDOWN, key=modifier_key, mod=pygame.KMOD_CTRL, unicode='')
+                KeyEvent(pygame.KEYDOWN, key=modifier_key, mod=pygame.KMOD_CTRL, unicode='')
             )
             manager.on_key_down_event(
-                HashableEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_CTRL, unicode='')
+                KeyEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_CTRL, unicode='')
             )
-            manager.on_key_up_event(HashableEvent(pygame.KEYUP, key=key, mod=pygame.KMOD_CTRL))
+            manager.on_key_up_event(KeyEvent(pygame.KEYUP, key=key, mod=pygame.KMOD_CTRL))
 
             chord_down = scene.received_with_tag('chord_down')[-1]
             (chord_up,) = scene.received_with_tag('chord_up')
@@ -573,7 +573,7 @@ class TestKeyboardEvents:
         modifiers = [pygame.KMOD_SHIFT, pygame.KMOD_CTRL, pygame.KMOD_ALT]
         for modifier in modifiers:
             manager.on_key_down_event(
-                HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=modifier, unicode='a')
+                KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=modifier, unicode='a')
             )
 
         # Verify all events were received with their modifiers
@@ -597,11 +597,11 @@ class TestKeyboardManager:
         manager = KeyboardEventManager(game=keyboard_scene)
 
         # Test key down
-        down_event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0, unicode=' ')
+        down_event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0, unicode=' ')
         manager.on_key_down_event(down_event)
 
         # Test key up
-        up_event = HashableEvent(pygame.KEYUP, key=pygame.K_SPACE, mod=0)
+        up_event = KeyEvent(pygame.KEYUP, key=pygame.K_SPACE, mod=0)
         manager.on_key_up_event(up_event)
 
         assert keyboard_scene.received_tags() == ['down', 'chord_down', 'up', 'chord_up']

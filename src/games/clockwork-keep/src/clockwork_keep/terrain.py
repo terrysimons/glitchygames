@@ -13,7 +13,7 @@ from clockwork_keep.constants import (
     LAYER_TERRAIN,
     PLATFORM_HEIGHT,
 )
-from clockwork_keep.drawing import draw_elevator, draw_platform
+from clockwork_keep.drawing import draw_elevator, draw_moving_gear, draw_platform
 from glitchygames.sprites import Sprite
 from glitchygames.world import CoordinateSpace
 
@@ -25,8 +25,7 @@ class Platform(Sprite):
         world_x: X position in world space.
         world_y: Y position in world space.
         width: Platform width in pixels.
-        platform_color: Main body color.
-        top_color: Highlighted top edge color.
+        theme: The floor theme's platform sprite: 'boiler', 'gear' or 'clock'.
         groups: Sprite group to add to.
 
     """
@@ -34,13 +33,12 @@ class Platform(Sprite):
     # A world sprite: the engine places it from the camera
     COORDINATE_SPACE = CoordinateSpace.WORLD
 
-    def __init__(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
+    def __init__(
         self,
         world_x: float,
         world_y: float,
         width: int,
-        platform_color: tuple[int, int, int],
-        top_color: tuple[int, int, int],
+        theme: str,
         groups: pygame.sprite.LayeredDirty[Any],
     ) -> None:
         """Initialize the platform."""
@@ -56,7 +54,7 @@ class Platform(Sprite):
         self.world_x = world_x
         self.world_y = world_y
         self.image = pygame.Surface((width, PLATFORM_HEIGHT), pygame.SRCALPHA)
-        draw_platform(self.image, platform_color, top_color)
+        draw_platform(self.image, theme)
         self.dirty = 1
 
 
@@ -154,10 +152,7 @@ class MovingGear(Sprite):
         self.moved_y: float = 0.0
 
         self.image = pygame.Surface((size, size // 4), pygame.SRCALPHA)
-        self.image.fill((140, 130, 110))
-        # Gear teeth along edges
-        for tooth_x in range(0, size, 8):
-            pygame.draw.rect(self.image, (120, 110, 90), (tooth_x, 0, 4, 2))
+        draw_moving_gear(self.image)
         self.dirty = 2  # Always redraw (moving)
 
     @override

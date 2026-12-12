@@ -58,7 +58,7 @@ def unexpected_writes(*, module: str, source: str) -> list[str]:
 
 def test_the_bitmappy_modules_are_found():
     """An empty scan would pass for any code: the package's saving modules are all there."""
-    assert {'file_io.py', 'ai_manager.py', 'controllers/error_handling.py'} <= set(BITMAPPY_MODULES)
+    assert {'file_io.py', 'ai_manager.py'} <= set(BITMAPPY_MODULES)
 
 
 @pytest.mark.parametrize('module', BITMAPPY_MODULES)

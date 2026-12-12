@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import argparse
 import logging
-import operator
-from typing import Any, cast
+from types import MappingProxyType
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from glitchygames import feature_flags
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.feature_flags import (
@@ -40,8 +41,11 @@ from glitchygames.scenes import Scene
 from tests import demo_runs, harness
 from tests.replay.replay_helpers import replay_through_engine, rewrite_recording
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 LUCID_CIRCUIT = 'lucid-circuit'
-BROWSER = 'emscripten'
+FONT_DOWNLOADS = 'font-downloads'
+BROWSER = BROWSER_PLATFORM
 ENGINE_ARGUMENTS = ('--headless', '--resolution', '320x240', '--log-level', 'warning')
 MISSING_PART = 'the part is missing here'
 
@@ -105,11 +109,9 @@ def test_lucid_circuit_is_declared_on_by_default_and_local_to_the_run():
 
 
 def test_the_declared_flags_are_read_only():
-    """Neither the mapping nor a declaration in it can be changed."""
-    with pytest.raises(TypeError):
-        operator.setitem(cast('Any', FEATURE_FLAGS), 'another', flag('another'))
-    with pytest.raises(ValidationError):
-        FEATURE_FLAGS[LUCID_CIRCUIT].default = False
+    """Neither the mapping nor a declaration in it can be changed: both are declared so."""
+    assert isinstance(FEATURE_FLAGS, MappingProxyType)
+    assert FeatureFlag.model_config.get('frozen') is True
 
 
 def test_lucid_circuit_is_unavailable_in_the_browser_whatever_was_asked(monkeypatch):
@@ -316,11 +318,8 @@ def test_a_declarations_values_are_their_own_types(field, value):
 
 
 def test_a_state_is_frozen():
-    """A state read is never changed."""
-    answer = FlagState(on=True)
-
-    with pytest.raises(ValidationError):
-        answer.on = False
+    """A state read is never changed: the model is declared frozen."""
+    assert FlagState.model_config.get('frozen') is True
 
 
 # --- What a context was asked ---
@@ -449,6 +448,16 @@ def test_the_engine_has_an_option_for_each_flag(arguments, expected):
     assert engine_options(*arguments)['lucid_circuit'] is expected
 
 
+@pytest.mark.parametrize('name', [LUCID_CIRCUIT, FONT_DOWNLOADS])
+def test_each_flags_option_pair_is_on_every_games_command_line(name):
+    """``--NAME`` and ``--no-NAME`` parse as a real game's command line is parsed."""
+    option = option_name(flag_name=name)
+
+    assert engine_options(f'--{name}')[option] is True
+    assert engine_options(f'--no-{name}')[option] is False
+    assert engine_options()[option] is None
+
+
 @pytest.mark.parametrize('removed', ['--ai', '--no-ai', '--ai=1'])
 @pytest.mark.parametrize('others', [(), ('--verify',), ('--replay-trace', 'run.jsonl.gz')])
 def test_the_removed_switch_is_an_unknown_argument(capsys, removed, others):
@@ -476,10 +485,13 @@ def test_the_help_lists_each_flag_in_its_group_with_its_summary_and_default():
     """Generated from the declaration."""
     parser = GameEngine.args(argparse.ArgumentParser(prog='game'))
     (group,) = [group for group in parser._action_groups if group.title == FEATURE_FLAG_GROUP_TITLE]
-    (action,) = group._group_actions
+    actions = {action.option_strings[0]: action for action in group._group_actions}
 
-    assert action.option_strings == ['--lucid-circuit', '--no-lucid-circuit']
-    assert action.help == f'{FEATURE_FLAGS[LUCID_CIRCUIT].summary} (default: on)'
+    assert sorted(actions) == ['--font-downloads', '--lucid-circuit']
+    for name in (LUCID_CIRCUIT, FONT_DOWNLOADS):
+        action = actions[f'--{name}']
+        assert action.option_strings == [f'--{name}', f'--no-{name}']
+        assert action.help == f'{FEATURE_FLAGS[name].summary} (default: on)'
 
 
 def test_a_summary_with_a_percent_sign_prints_as_written():
@@ -567,6 +579,7 @@ def test_a_games_flags_are_its_command_lines():
     assert flag_state(name=LUCID_CIRCUIT).on
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
 @pytest.mark.usefixtures('engine_run_environment')
 @pytest.mark.parametrize(('earlier', 'failed'), [('--no-', '--'), ('--', '--no-')])
 def test_an_engine_that_fails_to_build_leaves_the_earlier_flags(tmp_path, earlier, failed):
@@ -591,6 +604,7 @@ def test_an_engine_that_fails_to_build_leaves_the_earlier_flags(tmp_path, earlie
     assert before.on is (earlier == '--')
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
 @pytest.mark.usefixtures('engine_run_environment')
 def test_a_first_engine_that_fails_to_build_leaves_nothing_asked(tmp_path):
     """The context answers the default again."""
@@ -671,7 +685,7 @@ def test_a_start_logs_each_flag_once_with_the_options_block(quick_game, caplog, 
     lines = [text.strip() for text in record.getMessage().splitlines()]
     assert record.levelno == logging.CRITICAL
     assert lines[0] == 'Options for Quick Game (secrets redacted):'
-    assert lines[-2:] == ['Feature flags:', line]
+    assert lines[-3:] == ['Feature flags:', 'font-downloads = on', line]
     (option_line,) = [text for text in lines if text.startswith('lucid_circuit ')]
     assert option_line.endswith(f'= {not arguments}')
 

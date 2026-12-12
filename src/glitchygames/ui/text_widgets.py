@@ -6,7 +6,7 @@ This module contains TextSprite, TextBoxSprite, Scrollbar, and MultiLineTextBox 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
 import pygame
 from pygame import Rect
@@ -14,7 +14,18 @@ from pygame import Rect
 from glitchygames import clock
 from glitchygames.clipboard import ClipboardUnavailableError, system_clipboard
 from glitchygames.color import WHITE
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts import FontManager, GameFont
+from glitchygames.fonts.font_manager import (
+    InkExtent,
+    TextFont,
+    ink_extent_with_shaped_lines,
+    level_on_line_box,
+    pad_to_line_height,
+    relative_font,
+    render_shaped_label,
+    shaped_line,
+)
 from glitchygames.input.state import current_input
 from glitchygames.sprites import (
     BitmappySprite,
@@ -70,6 +81,7 @@ class TextSprite(BitmappySprite):
         text_color: tuple[int, ...] = WHITE,
         alpha: int = 0,
         text: str = 'Text',
+        font_size: int | None = None,
         parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
     ) -> None:
@@ -85,6 +97,8 @@ class TextSprite(BitmappySprite):
             text_color: Text color tuple
             alpha: Alpha value
             text: Text content
+            font_size: The size of the text at the default --font-size (None: the default font);
+                --font-size and --font-dpi scale it
             parent: Parent object
             groups: Sprite groups
 
@@ -109,6 +123,7 @@ class TextSprite(BitmappySprite):
         self.text_color: tuple[int, ...] = text_color
 
         self.alpha: int = alpha
+        self.font_size: int | None = font_size
         self._text: str = text
         self.parent: object | None = parent
         self.all_sprites: pygame.sprite.LayeredDirty[Any] = groups
@@ -206,7 +221,9 @@ class TextSprite(BitmappySprite):
         else:
             self.image.fill(fill_color)
 
-        font: GameFont = FontManager.get_font()
+        font: GameFont = (
+            FontManager.get_font() if self.font_size is None else relative_font(size=self.font_size)
+        )
         current_text_color: tuple[int, ...] = self.text_color  # Use original text color
 
         text_surface, text_rect = self._render_text_with_font(
@@ -243,16 +260,22 @@ class TextSprite(BitmappySprite):
         """Render text using the appropriate font system.
 
         Handles both pygame.freetype.Font and pygame.font.Font. background_color is the color
-        the text is rendered on (the sprite's background_color when None).
+        the text is rendered on (the sprite's background_color when None). A line that needs
+        shaping is render_label's shaped label (transparent behind: the sprite's image is
+        already filled with the color it would be rendered on).
 
         Returns:
             Tuple of (text_surface, text_rect). text_rect may be None.
 
         """
+        shaped_label = render_shaped_label(font=font, text=text, color=text_color)
+        if shaped_label is not None:
+            return shaped_label, shaped_label.get_rect()
         text_rect = None
 
         if hasattr(font, 'render_to'):
             # This is a pygame.freetype.Font
+            fill_color = None if is_transparent else background_color
             try:
                 text_surface, text_rect = self._render_with_freetype_font(
                     font,
@@ -267,12 +290,17 @@ class TextSprite(BitmappySprite):
                 # fall back to pygame.font's (text, antialias, color) call, which freetype reads
                 # as (text, fgcolor, bgcolor): the antialias flag as the text color, and the
                 # text color as the background
+                fill_color = None
                 text_surface, text_rect = self._render_with_freetype_font(
                     font,
                     text,
                     text_color,
                     is_transparent=True,
                 )
+            text_surface = level_on_line_box(
+                font=font, text=text, ink_surface=text_surface, fill_color=fill_color
+            )
+            text_rect = text_surface.get_rect()
         else:
             text_surface = self._render_with_pygame_font(
                 font,
@@ -338,7 +366,9 @@ class TextSprite(BitmappySprite):
         render_result = font.render(str(text), FontManager.antialias(), text_color)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
         if isinstance(render_result, tuple):
             return render_result[0]
-        return render_result
+        # Padded to the font's line: SDL_ttf crops a render's height to its glyphs ("Sale" is a
+        # pixel shorter than "Sgyp"), which moved a centered label's baseline
+        return pad_to_line_height(font=cast('pygame.font.Font', font), text_surface=render_result)
 
     def _draw_cursor(self, text_rect: pygame.Rect, _font: GameFont) -> None:
         """Draw a blinking cursor at the end of the text."""
@@ -367,6 +397,92 @@ class TextSprite(BitmappySprite):
     def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
         """Handle mouse motion events for hover effects (disabled)."""
         # Hover effects disabled for TextSprite
+
+
+class TextLine(TextSprite):
+    """One line of text in a given font, drawn from its top-left corner, sized to its text.
+
+    TextSprite draws the engine's default font centered in a box of fixed size. A TextLine
+    draws the font it is given, starting at its top-left corner, and its rect is exactly as big
+    as its text, so a replay comparing the rect follows the text. A subclass naming
+    ``WIDEST_TEXT`` (a readout whose text changes every frame, such as a measured frame rate)
+    is instead sized once for that text and keeps that rect whatever it shows, the text drawn
+    at its left.
+    """
+
+    # The widest text the line can show, for a line of a fixed size; None for a line exactly as
+    # big as its text
+    WIDEST_TEXT: ClassVar[str | None] = None
+
+    def __init__(
+        self: Self,
+        *,
+        font: TextFont,
+        text: str,
+        color: tuple[int, ...] = WHITE,
+        name: str,
+        groups: pygame.sprite.LayeredDirty[Any],
+        topleft: tuple[int, int] = (0, 0),
+    ) -> None:
+        """Show a line of text with its top-left corner at ``topleft`` (or move it with ``place``).
+
+        Args:
+            font: The font to draw the text in.
+            text: The text; it may be empty (the sprite is then made a pixel wide).
+            color: The text's color.
+            name: The sprite's name.
+            groups: The sprite group to add it to.
+            topleft: Where the text starts on the screen.
+
+        """
+        # Set before TextSprite's __init__, which draws the text (update_text)
+        self.line_font = font
+        self.fixed_size: tuple[int, int] | None = (
+            None if self.WIDEST_TEXT is None else font.size(self.WIDEST_TEXT)
+        )
+        width, height = font.size(text) if self.fixed_size is None else self.fixed_size
+        super().__init__(
+            x=topleft[0],
+            y=topleft[1],
+            # A sprite is made at least a pixel wide; the drawn text then sets its size
+            width=max(width, 1),
+            height=height,
+            name=name,
+            text_color=color,
+            text=text,
+            groups=groups,
+        )
+
+    @override
+    def update_text(self: Self, text: str) -> None:
+        """Draw the text in the line's font: the sprite takes the text's size, or keeps its own.
+
+        Args:
+            text: The text.
+
+        """
+        rendered_text = self.line_font.render(
+            text, antialias=FontManager.antialias(), color=self.text_color
+        )
+        if self.fixed_size is None:
+            self.image = rendered_text
+            self.rect.size = self.image.get_size()
+            return
+        # A transparent surface of the line's fixed size, the text copied in at its left: the
+        # maximum of each channel against all zeroes is the text's own pixels, alpha included,
+        # so the line looks exactly as the rendered text does, and its rect never changes
+        self.image = pygame.Surface(self.fixed_size, pygame.SRCALPHA)
+        self.image.blit(rendered_text, (0, 0), special_flags=pygame.BLEND_RGBA_MAX)
+
+    def place(self: Self, *, topleft: tuple[int, int]) -> None:
+        """Move the line's top-left corner to ``topleft`` (redrawn only when it moves).
+
+        Args:
+            topleft: Where the text starts on the screen.
+
+        """
+        if (self.x, self.y) != topleft:
+            self.x, self.y = topleft
 
 
 class TextBoxSprite(BitmappySprite):
@@ -444,11 +560,10 @@ class TextBoxSprite(BitmappySprite):
     @override
     def update(self: Self) -> None:
         """Update the text box sprite."""
-        if self.text_box:
-            self.text_box.background_color = self.background_color
-            # At (0, 0) on the box's own image, not at (self.x, self.y), its position on the
-            # screen (BUGS.md #164)
-            self.image.blit(self.text_box.image, (0, 0))
+        self.text_box.background_color = self.background_color
+        # At (0, 0) on the box's own image, not at (self.x, self.y), its position on the
+        # screen (BUGS.md #164)
+        self.image.blit(self.text_box.image, (0, 0))
 
         # Border drawn with fixed color; hover/click visual feedback not yet implemented
         if self.border_width:
@@ -468,7 +583,7 @@ class TextBoxSprite(BitmappySprite):
 
         """
         self.background_color = (128, 128, 128)
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @override
     def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
@@ -479,7 +594,7 @@ class TextBoxSprite(BitmappySprite):
 
         """
         self.background_color = (0, 0, 0)
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
 
 class Scrollbar:
@@ -767,14 +882,10 @@ class MultiLineTextBox(BitmappySprite):
 
         # Add scroll tracking
         self.scroll_offset: int = 0
-        # Calculate line height - handle both pygame.font and pygame.freetype
-        if hasattr(self.font, 'get_linesize'):
-            line_height: int = self.font.get_linesize()
-        else:
-            # For freetype fonts, use the size attribute (it's a float, not a tuple)
-            line_height = int(getattr(self.font, 'size', 24))
+        # The font the ink extent was measured for, and the extent (see _ink_extent)
+        self._measured_ink_extent: tuple[GameFont, InkExtent] | None = None
         # Account for top/bottom padding (5px each = 10px total)
-        self.visible_lines: int = int((self.height - 10) // line_height)
+        self.visible_lines: int = int((self.height - 10) // self._get_line_height())
 
         # Create scrollbar component
         scrollbar_width = 8
@@ -1044,17 +1155,34 @@ class MultiLineTextBox(BitmappySprite):
 
             self.dirty = 2
 
+    def _ink_extent(self) -> InkExtent:
+        """Return the current font's ink extent, with room for shaped lines, measured once per font.
+
+        A line needing shaping is drawn by pygame.font (``ink_extent_with_shaped_lines``: the
+        extent covers it for a face that has such a script, whatever the text, so lines never move
+        while one is typed). Measuring renders the font's glyphs (tens of milliseconds), so the
+        engine context keeps one measurement per font file, size and style (``INK_EXTENTS_SLOT``:
+        every box in the same font shares it), and update() runs every frame, so the box also
+        keeps the extent with the font object it was asked for.
+
+        Returns:
+            The rise and drop of the current font's ink and its shaped lines' ink.
+
+        """
+        measured = self._measured_ink_extent
+        if measured is None or measured[0] is not self.font:
+            measured = (self.font, ink_extent_with_shaped_lines(font=self.font))
+            self._measured_ink_extent = measured
+        return measured[1]
+
     def _get_line_height(self) -> int:
-        """Get the line height for the current font.
+        """Get the line height for the current font: no glyph reaches into the next line.
 
         Returns:
             Line height in pixels.
 
         """
-        if hasattr(self.font, 'get_linesize'):
-            return self.font.get_linesize()
-        # For freetype fonts, use the size attribute (it's a float, not a tuple)
-        return int(self.font.size) if hasattr(self.font, 'size') else 24  # type: ignore[arg-type]
+        return self._ink_extent().height
 
     def _get_border_color(self) -> tuple[int, int, int]:
         """Get the border color based on active/hover state.
@@ -1090,19 +1218,36 @@ class MultiLineTextBox(BitmappySprite):
         end_idx = int(self.scroll_offset + self.visible_lines)
         visible_lines = lines[start_idx:end_idx]
 
+        # Every line's baseline sits the font's rise below the line's top
+        rise = self._ink_extent().rise
         y_offset = 5
         for line in visible_lines:
             if line:  # Only render non-empty lines
-                if hasattr(self.font, 'get_rect'):
+                shaped = shaped_line(
+                    font=self.font, text=line, color=text_color, antialias=FontManager.antialias()
+                )
+                if shaped is not None:
+                    # The shaped line's baseline (its ascent) goes where every line's is
+                    text_surface = shaped.surface
+                    line_top = y_offset + rise - shaped.ascent
+                elif hasattr(self.font, 'get_rect'):
                     render_result = self.font.render(line, text_color)
                     if isinstance(render_result, tuple):
-                        text_surface = render_result[0]
+                        # A freetype render is cropped to its ink, whose top is ink.y above the
+                        # baseline: lowered by the rest of the rise, 'ace' shares 'Ace's baseline
+                        text_surface, ink = render_result
+                        line_top = y_offset + rise - ink.y
                     else:  # pragma: no cover - a freetype font's render returns (surface, rect)
                         text_surface = render_result
+                        line_top = y_offset
                 else:
-                    font_result = self.font.render(line, FontManager.antialias(), text_color)  # type: ignore[arg-type]
+                    # pygame.font renders the whole line box, its baseline at the ascent (the rise)
+                    font_result = self.font.render(
+                        line, antialias=FontManager.antialias(), color=text_color
+                    )
                     text_surface = font_result[0] if isinstance(font_result, tuple) else font_result
-                self.image.blit(text_surface, (5, y_offset))
+                    line_top = y_offset
+                self.image.blit(text_surface, (5, line_top))
             y_offset += line_height
 
     def _update_cursor_blink(self, current_time: int, line_height: int) -> None:

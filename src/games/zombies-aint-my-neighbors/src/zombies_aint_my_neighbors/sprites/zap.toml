@@ -1,34 +1,20 @@
-# Written by zombies_aint_my_neighbors.art.build from the weapons' rig: edit the rig
-# and rebuild, never this file (plans/2026-11-14-zombies-aint-my-neighbors-props-bom.md)
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "zap"
-description = "A zap of TV static, fired by the Channel Changer (props BOM)"
+description = """A zap of TV static, fired by the Channel Changer (props BOM)"""
 tags = ["prop", "projectile"]
 frame_anchor = "bottom"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 2
 offset_y = 2
 width = 8
 height = 8
-
-[colors]
-"." = { red = 255, green = 0, blue = 255 }
-"O" = { red = 24, green = 16, blue = 32 }
-"a" = { red = 92, green = 92, blue = 106 }
-"b" = { red = 56, green = 56, blue = 68 }
-"c" = { red = 32, green = 32, blue = 40 }
-"h" = { red = 44, green = 44, blue = 52 }
-"g" = { red = 214, green = 218, blue = 222 }
-"G" = { red = 160, green = 166, blue = 174 }
-"d" = { red = 104, green = 110, blue = 120 }
-"D" = { red = 58, green = 62, blue = 70 }
-"j" = { red = 196, green = 255, blue = 186 }
-"J" = { red = 86, green = 236, blue = 96 }
-"k" = { red = 34, green = 150, blue = 64 }
-"r" = { red = 224, green = 44, blue = 52 }
-"w" = { red = 244, green = 244, blue = 236 }
-"m" = { red = 120, green = 124, blue = 146 }
 
 [[animation]]
 namespace = "fly"
@@ -39,54 +25,54 @@ loop = true
 namespace = "fly"
 frame_index = 0
 pixels = """
-.....OO.....
-...OOdgOO...
-..ODGdGDGO..
-.OggGGGgDGO.
-.OddOOOOGdO.
-ODdGOJJOgDgO
-OdddOJJOdDdO
-.OgGOOOOggO.
-.ODgDDdgGgO.
-..OgdddggO..
-...OOdGOO...
-.....OO.....
+█████gg█████
+███ggBAgg███
+██gcbBbcbg██
+█gaABbBACBg█
+█gBBFFFFbBF█
+gCcBFeeFAcbg
+gcccFeeFBccF
+█gABFFFFaAF█
+█gcACCBaAAF█
+██gAcccAAF██
+███gFcBFF███
+█████gF█████
 """
 
 [[animation.frame]]
 namespace = "fly"
 frame_index = 1
 pixels = """
-.....OO.....
-...OOGGOO...
-..ODddgGgO..
-.OdGDddgGDO.
-.ODDOOOOgDO.
-OGGGOwwOggGO
-ODDGOwwOGGGO
-.OGDOOOOgGO.
-.OgGDGDgDgO.
-..OGddDGDO..
-...OODgOO...
-.....OO.....
+█████gg█████
+███ggAbgg███
+██gCcBAbAg██
+█gcBdccAbCg█
+█gcCFFFFAcF█
+gbBBFEfFaAbg
+gCCBFffFAbbF
+█gBCFFFFabF█
+█gABCBcAcbF█
+██gbccCBCF██
+███gFCbFF███
+█████gF█████
 """
 
 [[animation.frame]]
 namespace = "fly"
 frame_index = 2
 pixels = """
-.....OO.....
-...OOGgOO...
-..OGGGddGO..
-.OdDggdddDO.
-.OgDOOOODGO.
-OGdGOjjOGGGO
-OgGgOjjOgggO
-.OGGOOOOgdO.
-.OGddggGddO.
-..OGdDDgGO..
-...OODdOO...
-.....OO.....
+█████gg█████
+███ggAAgg███
+██gbbbBcBg██
+█gBcbAcccCg█
+█gACFFFFCBF█
+gABbFDDFbbbg
+gAbAFDDFaAAF
+█gbbFFFFABF█
+█gbBcAAbBcF█
+██gBcCCbBF██
+███gFdCFF███
+█████gF█████
 """
 
 [[animation]]
@@ -98,34 +84,127 @@ loop = false
 namespace = "fizzle"
 frame_index = 0
 pixels = """
-......O.....
-...O.OwO....
-..OJOwOOO...
-...O.OOJgO..
-..O....OO...
-.OJO........
-..O.........
-.......O....
-......OJO...
-.......O....
-............
-............
+██████i█████
+███h█ifi████
+██hehfHGg███
+███h█iGeag██
+██h████hF███
+█heh████████
+██h█████████
+███████h████
+██████heh███
+███████h████
+████████████
+████████████
 """
 
 [[animation.frame]]
 namespace = "fizzle"
 frame_index = 1
 pixels = """
-............
-............
-............
-............
-............
-.........O..
-........OwO.
-.........O..
-....O.......
-...OwO......
-....OwO.....
-.....O......
+████████████
+████████████
+████████████
+████████████
+████████████
+█████████i██
+████████ifi█
+█████████i██
+████i███████
+███ifi██████
+████ifi█████
+█████i██████
 """
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."a"]
+red = 214
+green = 218
+blue = 222
+
+[colors."A"]
+red = 187
+green = 192
+blue = 198
+
+[colors."b"]
+red = 160
+green = 166
+blue = 174
+
+[colors."B"]
+red = 132
+green = 138
+blue = 147
+
+[colors."c"]
+red = 104
+green = 110
+blue = 120
+
+[colors."C"]
+red = 81
+green = 86
+blue = 95
+
+[colors."d"]
+red = 58
+green = 62
+blue = 70
+
+[colors."D"]
+red = 196
+green = 255
+blue = 186
+
+[colors."e"]
+red = 86
+green = 236
+blue = 96
+
+[colors."E"]
+red = 246
+green = 244
+blue = 230
+
+[colors."f"]
+red = 244
+green = 244
+blue = 236
+
+[colors."F"]
+red = 31
+green = 25
+blue = 40
+
+[colors."g"]
+red = 39
+green = 37
+blue = 49
+
+[colors."G"]
+red = 26
+green = 43
+blue = 38
+
+[colors."h"]
+red = 28
+green = 76
+blue = 46
+
+[colors."H"]
+red = 68
+green = 62
+blue = 73
+
+[colors."i"]
+red = 123
+green = 119
+blue = 124
+

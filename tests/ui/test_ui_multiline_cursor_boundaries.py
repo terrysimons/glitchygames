@@ -11,6 +11,7 @@ import pygame
 import pytest
 
 from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import ink_extent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import MultiLineTextBox
 
@@ -906,7 +907,7 @@ class TestMultiLineTextBoxWithThePygameFontSystem:
     """The same cursor rules with FontManager's pygame.font font (it has get_linesize/size)."""
 
     def test_wrapping_and_clicks_use_the_pygame_font_metrics(self, mocker):
-        mocker.patch.dict(FontManager.OPTIONS, {'use_freetype': False})
+        mocker.patch.dict(FontManager.OPTIONS, {'font_system': 'pygame'})
         textbox = MultiLineTextBox(
             x=TEST_TEXTBOX_X,
             y=TEST_TEXTBOX_Y,
@@ -919,7 +920,7 @@ class TestMultiLineTextBoxWithThePygameFontSystem:
         textbox.is_active = True
 
         line_height = textbox._get_line_height()
-        assert line_height == textbox.font.get_linesize()
+        assert line_height == ink_extent(font=textbox.font).height
         wrapped_lines = textbox._text.split('\n')
         assert len(wrapped_lines) > 1
         assert all(

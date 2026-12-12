@@ -14,7 +14,7 @@ import pygame
 
 from bitmappy.controllers.modes import SLIDER_MODE_VALUES
 from glitchygames.checks import required
-from glitchygames.color import RGBA_COMPONENT_COUNT
+from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import (
     BitmappySprite,
 )
@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 
     from .protocols import EditorContext
 
+# The A R G B letters' size at the default --font-size: the sliders' rows are 13 pixels apart, and
+# the default 14 left their letters touching the rows above and below
+SLIDER_LABEL_FONT_SIZE = 11
 # The editor attributes holding the four channel sliders, in R, G, B, A order: every loop
 # over the sliders (text format, click-away commits, typed keys) goes through this tuple
 CHANNEL_SLIDER_ATTRIBUTES = ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider')
@@ -169,12 +172,6 @@ class SliderManager:
         label_width = 16  # Width for text labels
         label_height = 16  # Height for text labels
 
-        from glitchygames.fonts import FontManager
-        from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
-
-        # The bundled Vera rather than the system's Courier (no system font scan: BUGS.md #156)
-        label_font_config = {'font_name': DEFAULT_FONT_NAME, 'font_size': 14}
-
         # Alpha slider label
         self.alpha_label = TextSprite(
             text=ColorChannel.ALPHA,
@@ -182,13 +179,12 @@ class SliderManager:
             y=slider_y_positions[ColorChannel.ALPHA] + (slider_height - label_height) // 2,
             width=label_width,
             height=label_height,
+            font_size=SLIDER_LABEL_FONT_SIZE,
             background_color=(0, 0, 0, 0),  # Transparent background
             text_color=(255, 255, 255),  # White text
             alpha=0,  # Transparent
             groups=self.editor.all_sprites,
         )
-        # Set monospaced font for the label
-        self.alpha_label.font = FontManager.get_font(font_config=label_font_config)
 
         # Red slider label
         self.red_label = TextSprite(
@@ -197,13 +193,12 @@ class SliderManager:
             y=slider_y_positions[ColorChannel.RED] + (slider_height - label_height) // 2,
             width=label_width,
             height=label_height,
+            font_size=SLIDER_LABEL_FONT_SIZE,
             background_color=(0, 0, 0, 0),  # Transparent background
             text_color=(255, 255, 255),  # White text
             alpha=0,  # Transparent
             groups=self.editor.all_sprites,
         )
-        # Set monospaced font for the label
-        self.red_label.font = FontManager.get_font(font_config=label_font_config)
 
         # Green slider label
         self.green_label = TextSprite(
@@ -212,13 +207,12 @@ class SliderManager:
             y=slider_y_positions[ColorChannel.GREEN] + (slider_height - label_height) // 2,
             width=label_width,
             height=label_height,
+            font_size=SLIDER_LABEL_FONT_SIZE,
             background_color=(0, 0, 0, 0),  # Transparent background
             text_color=(255, 255, 255),  # White text
             alpha=0,  # Transparent
             groups=self.editor.all_sprites,
         )
-        # Set monospaced font for the label
-        self.green_label.font = FontManager.get_font(font_config=label_font_config)
 
         # Blue slider label
         self.blue_label = TextSprite(
@@ -227,13 +221,12 @@ class SliderManager:
             y=slider_y_positions[ColorChannel.BLUE] + (slider_height - label_height) // 2,
             width=label_width,
             height=label_height,
+            font_size=SLIDER_LABEL_FONT_SIZE,
             background_color=(0, 0, 0, 0),  # Transparent background
             text_color=(255, 255, 255),  # White text
             alpha=0,  # Transparent
             groups=self.editor.all_sprites,
         )
-        # Set monospaced font for the label
-        self.blue_label.font = FontManager.get_font(font_config=label_font_config)
 
     def _create_slider_sprites(
         self,
@@ -360,12 +353,9 @@ class SliderManager:
             blue_slider_bottom_y - color_well_y
         ) + 2  # 2 pixels taller than B slider's bottom y
 
-        # Calculate canvas right edge position
-        if hasattr(self.editor, 'canvas') and self.editor.canvas:
-            canvas_right_x = self.editor.canvas.pixels_across * self.editor.canvas.pixel_width
-        else:
-            # Fallback for tests or when canvas isn't initialized yet
-            canvas_right_x = self.editor.screen_width - 20
+        # The canvas's right edge (the editor makes its canvas before its sliders)
+        canvas = self.editor.canvas
+        canvas_right_x = canvas.pixels_across * canvas.pixel_width
         # Set colorwell width so its right edge aligns with canvas right edge
         color_well_width = canvas_right_x - color_well_x
         # Ensure minimum width to prevent invalid surface creation
@@ -610,15 +600,15 @@ class SliderManager:
         green_hover = self._is_slider_hovered('green_slider', mouse_pos)
         blue_hover = self._is_slider_hovered('blue_slider', mouse_pos)
 
-        # Update alpha slider border (uses gradient, not solid border)
-        if self.alpha_slider_bbox is not None:
-            if alpha_hover and not self.alpha_slider_bbox.visible:
-                self._draw_alpha_slider_gradient_border(self.alpha_slider_bbox)
-            elif not alpha_hover and self.alpha_slider_bbox.visible:
-                # Hide alpha border
-                self.alpha_slider_bbox.image.fill((0, 0, 0, 0))  # Clear surface
-                self.alpha_slider_bbox.visible = False
-                self.alpha_slider_bbox.dirty = 1
+        # Update alpha slider border (uses gradient, not solid border); the boxes exist from setup
+        alpha_bbox = required(self.alpha_slider_bbox, what="the alpha slider's box")
+        if alpha_hover and not alpha_bbox.visible:
+            self._draw_alpha_slider_gradient_border(alpha_bbox)
+        elif not alpha_hover and alpha_bbox.visible:
+            # Hide alpha border
+            alpha_bbox.image.fill((0, 0, 0, 0))  # Clear surface
+            alpha_bbox.visible = False
+            alpha_bbox.dirty = 1
 
         # Update colored slider borders
         self._update_slider_bbox_hover(
@@ -830,6 +820,24 @@ class SliderManager:
         # have only the color well
         if getattr(self.editor, 'canvas', None) is not None:
             self.editor.canvas.active_color = color
+            # Picking a color means painting with it
+            self.editor.canvas.erasing = False
+
+    def set_erasing(self, *, erasing: bool) -> None:
+        """Turn the canvas's eraser on or off, and show it in the color well.
+
+        While erasing, the color well shows the transparency key (drawn as the checkerboard);
+        turning it off shows the sliders' color again.
+
+        Args:
+            erasing: Whether painting leaves the transparency key.
+
+        """
+        self.editor.canvas.erasing = erasing
+        self.editor.color_well.active_color = (
+            TRANSPARENCY_KEY_COLOR if erasing else self.get_current_color()
+        )
+        self.log.debug('Eraser %s', 'on' if erasing else 'off')
 
     def sample_color_from_screen(self, screen_pos: tuple[int, int]) -> None:
         """Sample color directly from the screen (RGB only, ignores alpha).

@@ -18,6 +18,8 @@ from tests.engine_written_state import (
 )
 from tests.leaked_state_guard import environment_holds
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # As tests/test_leaked_state_guard.py runs its inner tests: in this process, with the harness
 INNER_OPTIONS = ('-p', 'tests.harness', '-p', 'no:randomly', '-p', 'no:cacheprovider')
 # Each state: what a test leaves, and what the test after it asserts (names from INNER_HEADER)

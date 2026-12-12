@@ -1,8 +1,7 @@
 """Additional tests for uncovered module-level functions and smaller classes in bitmappy.py.
 
-Covers: normalize_toml_data, _detect_alpha_channel, _detect_alpha_channel_in_animation,
-_parse_capabilities_response, AI scoring functions, _parse_toml_value, _fix_color_entry,
-FilmStripSprite helpers, AnimatedCanvasSprite methods, and more.
+Covers: AI scoring functions, _parse_toml_value,
+_fix_color_entry, FilmStripSprite helpers, AnimatedCanvasSprite methods, and more.
 """
 
 import logging
@@ -16,44 +15,24 @@ from bitmappy.ai_worker import (
     _create_ai_retry_decorator,
     _extract_example_size,
     _extract_response_content,
-    _log_capabilities_dump,
-    _parse_capabilities_response,
     _process_ai_request,
     _score_size_match,
     _score_training_example,
     build_retry_prompt,
     select_relevant_training_examples,
 )
-from bitmappy.alpha import (
-    _convert_animation_colors_to_rgba,
-    _convert_colors_to_rgba,
-    _detect_alpha_channel,
-    _detect_alpha_channel_in_animation,
-    convert_sprite_to_alpha_format,
-)
 from bitmappy.models import AIRequest, AIResponse
 from bitmappy.pixel_ops import (
-    _alpha_blend_pixel,
     _build_ascii_grid,
     _build_color_to_glyph_map,
     _build_renderer_color_dict,
-    _composite_frames_with_alpha,
     _get_visible_width,
 )
 from bitmappy.sprite_inspection import (
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
-from bitmappy.toml_processing import (
-    _fix_color_entry,
-    _fix_color_format_in_toml_data,
-    _fix_comma_separated_color_field,
-    _normalize_animation_pixels,
-    _normalize_escaped_newlines,
-    _parse_toml_value,
-    normalize_toml_data,
-    parse_toml_robustly,
-)
+from glitchygames.sprites import CORE_SPRITE_GLYPHS, SpriteGlyphLimitError, sprite_glyphs
 from glitchygames.sprites.file_format import detect_file_format
 
 EXPECTED_CALLS_AFTER_ONE_RETRY = 2
@@ -85,261 +64,6 @@ def logger():
 
 
 # ---------------------------------------------------------------------------
-# normalize_toml_data tests
-# ---------------------------------------------------------------------------
-
-
-class TestNormalizeTomlData:
-    """Tests for normalize_toml_data function."""
-
-    def test_normalize_sprite_pixels_with_escaped_newlines(self):
-        """Test that escaped newlines in sprite pixels are normalized."""
-        config_data = {
-            'sprite': {'pixels': '##\\n..'},
-        }
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['pixels'] == '##\n..'
-
-    def test_normalize_sprite_pixels_double_escaped(self):
-        """Test that double-escaped newlines are normalized."""
-        config_data = {
-            'sprite': {'pixels': '##\\\\n..'},
-        }
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['pixels'] == '##\n..'
-
-    def test_normalize_no_sprite_section(self):
-        """Test normalization when there is no sprite section."""
-        config_data = {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}}}
-        result = normalize_toml_data(config_data)
-        assert result == config_data
-
-    def test_normalize_no_pixels_in_sprite(self):
-        """Test normalization when sprite section has no pixels."""
-        config_data = {'sprite': {'name': 'test'}}
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['name'] == 'test'
-
-    def test_normalize_animation_pixels(self):
-        """Test that animation frame pixels are normalized."""
-        config_data = {
-            'animation': [
-                {
-                    'frame': [
-                        {'pixels': '##\\n..'},
-                    ],
-                },
-            ],
-        }
-        result = normalize_toml_data(config_data)
-        assert result['animation'][0]['frame'][0]['pixels'] == '##\n..'
-
-    def test_normalize_empty_config(self):
-        """Test normalization with empty config."""
-        result = normalize_toml_data({})
-        assert result == {}
-
-    def test_normalize_non_string_pixels_untouched(self):
-        """Test that non-string pixels are left untouched."""
-        config_data = {
-            'sprite': {'pixels': 12345},
-        }
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['pixels'] == 12345
-
-    def test_normalize_returns_original_on_error(self):
-        """Test that original data is returned when an error occurs."""
-        # Pass something that will cause an error during .copy()
-        # Actually, we need to trigger AttributeError/KeyError/TypeError
-        # A dict subclass that breaks copy could do it, but simpler to use a
-        # config_data whose 'sprite' value is not a dict.
-        config_data = {'sprite': 'not_a_dict'}
-        result = normalize_toml_data(config_data)
-        # Should return the original data since 'pixels' access on a string will fail
-        assert result == config_data
-
-
-# ---------------------------------------------------------------------------
-# _detect_alpha_channel tests
-# ---------------------------------------------------------------------------
-
-
-class TestDetectAlphaChannelAdditional:
-    """Additional tests for _detect_alpha_channel not covered in existing suite."""
-
-    def test_empty_colors_dict(self):
-        """Test detection with empty colors dictionary."""
-        assert _detect_alpha_channel({}) is False
-
-    def test_non_dict_color_data_skipped(self):
-        """Test that non-dict color data values are skipped."""
-        colors = {'#': 'not_a_dict', '.': 123}
-        assert _detect_alpha_channel(colors) is False
-
-    def test_three_component_rgb_no_alpha(self):
-        """Test that 3-component RGB dict without magenta returns False."""
-        colors = {
-            '#': {'red': 100, 'green': 100, 'blue': 100},
-        }
-        assert _detect_alpha_channel(colors) is False
-
-    def test_magenta_with_full_keys(self):
-        """Test that magenta with full key names is detected."""
-        colors = {'.': {'red': 255, 'green': 0, 'blue': 255}}
-        assert _detect_alpha_channel(colors) is True
-
-    def test_mixed_colors_one_has_alpha(self):
-        """Test that alpha is detected when only one color has it."""
-        colors = {
-            '#': {'red': 0, 'green': 0, 'blue': 0},
-            '.': {'red': 255, 'green': 255, 'blue': 255, 'alpha': 128},
-        }
-        assert _detect_alpha_channel(colors) is True
-
-
-# ---------------------------------------------------------------------------
-# _detect_alpha_channel_in_animation tests
-# ---------------------------------------------------------------------------
-
-
-class TestDetectAlphaChannelInAnimation:
-    """Tests for _detect_alpha_channel_in_animation function."""
-
-    def test_dict_animation_with_alpha(self):
-        """Test dict-based animation data with alpha colors."""
-        animation_data = {
-            'walk': {
-                'colors': {
-                    '#': {'red': 0, 'green': 0, 'blue': 0, 'alpha': 128},
-                },
-            },
-        }
-        assert _detect_alpha_channel_in_animation(animation_data) is True
-
-    def test_dict_animation_without_alpha(self):
-        """Test dict-based animation data without alpha."""
-        animation_data = {
-            'walk': {
-                'colors': {
-                    '#': {'red': 0, 'green': 0, 'blue': 0},
-                },
-            },
-        }
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_list_animation_with_alpha(self):
-        """Test list-based animation data with alpha."""
-        animation_data = [
-            {
-                'colors': {
-                    '#': {'red': 255, 'green': 0, 'blue': 255},
-                },
-            },
-        ]
-        assert _detect_alpha_channel_in_animation(animation_data) is True
-
-    def test_list_animation_without_alpha(self):
-        """Test list-based animation data without alpha."""
-        animation_data = [
-            {
-                'colors': {
-                    '#': {'red': 100, 'green': 100, 'blue': 100},
-                },
-            },
-        ]
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_empty_dict_animation(self):
-        """Test empty dict animation data."""
-        assert _detect_alpha_channel_in_animation({}) is False
-
-    def test_empty_list_animation(self):
-        """Test empty list animation data."""
-        assert _detect_alpha_channel_in_animation([]) is False
-
-    def test_dict_animation_no_colors_key(self):
-        """Test dict animation data without colors key."""
-        animation_data = {'walk': {'pixels': '##..'}}
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_list_animation_no_colors_key(self):
-        """Test list animation data without colors key."""
-        animation_data = [{'pixels': '##..'}]
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_dict_with_non_dict_frame_data(self):
-        """Test dict animation where frame data is not a dict."""
-        animation_data = {'walk': 'not_a_dict'}
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_list_with_non_dict_frame_data(self):
-        """Test list animation where frame data is not a dict."""
-        animation_data = ['not_a_dict', 42]
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_animation_value_that_is_neither_table_nor_array_has_no_alpha(self):
-        """A TOML 'animation' key holding a plain string (e.g. animation = "walk") has no alpha."""
-        assert _detect_alpha_channel_in_animation('walk') is False  # type: ignore[arg-type]
-
-    def test_multiple_frames_alpha_in_second(self):
-        """Test that alpha is found in the second frame of a list."""
-        animation_data = [
-            {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}}},
-            {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0, 'alpha': 50}}},
-        ]
-        assert _detect_alpha_channel_in_animation(animation_data) is True
-
-
-# ---------------------------------------------------------------------------
-# _parse_capabilities_response tests
-# ---------------------------------------------------------------------------
-
-
-class TestParseCapabilitiesResponse:
-    """Tests for _parse_capabilities_response function."""
-
-    def test_comma_separated_two_values(self, logger):
-        """Test parsing comma-separated context_size,output_limit."""
-        result = _parse_capabilities_response(logger, '65536, 8192')
-        assert result['context_size'] == 65536
-        assert result['output_limit'] == 8192
-        assert result['max_tokens'] == 8192
-
-    def test_single_number(self, logger):
-        """Test parsing a single number as max_tokens."""
-        result = _parse_capabilities_response(logger, '4096')
-        assert result['max_tokens'] == 4096
-
-    def test_non_numeric_response(self, logger):
-        """Test parsing a non-numeric response returns None max_tokens."""
-        result = _parse_capabilities_response(logger, 'I am a language model')
-        assert result['max_tokens'] is None
-        assert result['raw_response'] == 'I am a language model'
-
-    def test_comma_separated_more_than_two_values(self, logger):
-        """Test parsing comma-separated with more than 2 values falls through."""
-        result = _parse_capabilities_response(logger, '100, 200, 300')
-        # More than 2 parts, so comma branch not taken, tries int() on full string, fails
-        assert result['max_tokens'] is None
-
-    def test_comma_separated_non_numeric_values(self, logger):
-        """Test comma-separated with non-numeric values."""
-        result = _parse_capabilities_response(logger, 'abc, def')
-        assert result['max_tokens'] is None
-
-    def test_whitespace_handling(self, logger):
-        """Test that whitespace is properly stripped."""
-        result = _parse_capabilities_response(logger, '  32000 , 4000  ')
-        assert result['context_size'] == 32000
-        assert result['output_limit'] == 4000
-
-    def test_single_value_with_whitespace(self, logger):
-        """Test single value with whitespace."""
-        result = _parse_capabilities_response(logger, '  2048  ')
-        assert result['max_tokens'] == 2048
-
-
-# ---------------------------------------------------------------------------
 # _extract_response_content tests
 # ---------------------------------------------------------------------------
 
@@ -367,6 +91,9 @@ class TestExtractResponseContent:
         assert result.content == 'Hello world'
         assert result.error is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', 'No choices in response or empty choices'
+    )
     def test_no_choices_attribute(self, logger):
         """Test response without choices attribute."""
 
@@ -377,6 +104,9 @@ class TestExtractResponseContent:
         assert result.content is None
         assert result.error == 'No choices in response'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', 'No choices in response or empty choices'
+    )
     def test_empty_choices_list(self, logger):
         """Test response with empty choices list."""
 
@@ -388,6 +118,9 @@ class TestExtractResponseContent:
         assert result.content is None
         assert result.error == 'No choices in response'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', "No 'message' attribute in choice"
+    )
     def test_choice_without_message(self, logger):
         """Test response where choice has no message attribute."""
 
@@ -404,6 +137,9 @@ class TestExtractResponseContent:
         assert result.error is not None
         assert 'No message' in result.error
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', "No 'content' attribute in message"
+    )
     def test_message_without_content(self, logger):
         """Test response where message has no content attribute."""
 
@@ -590,147 +326,14 @@ class TestScoreTrainingExample:
 # ---------------------------------------------------------------------------
 
 
-class TestParseTomlValue:
-    """Tests for _parse_toml_value function."""
-
-    def test_quoted_string(self):
-        """Test parsing a quoted string."""
-        assert _parse_toml_value('"hello world"') == 'hello world'
-
-    def test_triple_quoted_string(self):
-        """Test parsing a triple-quoted string."""
-        assert _parse_toml_value('"""some text"""') == 'some text'
-
-    def test_boolean_true(self):
-        """Test parsing boolean true."""
-        assert _parse_toml_value('true') is True
-
-    def test_boolean_false(self):
-        """Test parsing boolean false."""
-        assert _parse_toml_value('false') is False
-
-    def test_boolean_case_insensitive(self):
-        """Test parsing boolean is case insensitive."""
-        assert _parse_toml_value('True') is True
-        assert _parse_toml_value('FALSE') is False
-
-    def test_integer(self):
-        """Test parsing an integer."""
-        assert _parse_toml_value('42') == 42
-
-    def test_negative_integer(self):
-        """Test parsing a negative integer."""
-        assert _parse_toml_value('-7') == -7
-
-    def test_float(self):
-        """Test parsing a float."""
-        expected_value = 3.14  # ruff: ignore[math-constant]
-        result = _parse_toml_value('3.14')
-        assert isinstance(result, float)
-        assert abs(result - expected_value) < 1e-9
-
-    def test_comma_separated_array(self):
-        """Test parsing comma-separated values as array."""
-        result = _parse_toml_value('1, 2, 3')
-        assert result == [1, 2, 3]
-
-    def test_plain_string(self):
-        """Test parsing a plain string (no quotes, not bool/number)."""
-        assert _parse_toml_value('some_value') == 'some_value'
-
-    def test_whitespace_stripped(self):
-        """Test that whitespace is stripped."""
-        assert _parse_toml_value('  42  ') == 42
-
-
 # ---------------------------------------------------------------------------
 # _fix_color_entry tests
 # ---------------------------------------------------------------------------
 
 
-class TestFixColorEntry:
-    """Tests for _fix_color_entry function."""
-
-    def test_normal_color_entry_unchanged(self, logger):
-        """Test that a normal color entry is unchanged."""
-        color_data = {'red': 100, 'green': 200, 'blue': 50}
-        result = _fix_color_entry(color_data, '#', logger)
-        assert result == {'red': 100, 'green': 200, 'blue': 50}
-
-    def test_comma_separated_red_field(self, logger):
-        """Test fixing comma-separated values in red field."""
-        color_data = {'red': '100, 200, 50'}
-        result = _fix_color_entry(color_data, '#', logger)
-        assert result['red'] == 100
-        assert result['green'] == 200
-        assert result['blue'] == 50
-
-    def test_comma_separated_green_field(self, logger):
-        """Test fixing comma-separated values in green field."""
-        color_data = {'green': '128'}
-        result = _fix_color_entry(color_data, '.', logger)
-        assert result['green'] == '128'  # Not comma-separated, kept as-is
-
-    def test_missing_color_fields(self, logger):
-        """Test color entry with missing fields."""
-        color_data = {'red': 50}
-        result = _fix_color_entry(color_data, '#', logger)
-        assert result == {'red': 50}
-
-    def test_non_string_comma_value(self, logger):
-        """Test that non-string values without commas are kept as-is."""
-        color_data = {'red': 100, 'green': 200, 'blue': 50}
-        result = _fix_color_entry(color_data, '#', logger)
-        assert result['red'] == 100
-
-
 # ---------------------------------------------------------------------------
 # _fix_comma_separated_color_field tests
 # ---------------------------------------------------------------------------
-
-
-class TestFixCommaSeparatedColorField:
-    """Tests for _fix_comma_separated_color_field function."""
-
-    def test_red_with_three_values(self, logger):
-        """Test parsing red field with three comma-separated values."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('red', '100, 200, 50', fixed_color, '#', logger)
-        assert fixed_color['red'] == 100
-        assert fixed_color['green'] == 200
-        assert fixed_color['blue'] == 50
-
-    def test_red_with_two_values(self, logger):
-        """Test parsing red field with two comma-separated values."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('red', '100, 200', fixed_color, '#', logger)
-        assert fixed_color['red'] == 100
-        assert fixed_color['green'] == 200
-        assert 'blue' not in fixed_color
-
-    def test_red_with_one_value(self, logger):
-        """Test parsing red field with one value."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('red', '100', fixed_color, '#', logger)
-        assert fixed_color['red'] == 100
-
-    def test_green_with_one_value(self, logger):
-        """Test parsing green field with one value."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('green', '128', fixed_color, '#', logger)
-        assert fixed_color['green'] == 128
-
-    def test_blue_with_one_value(self, logger):
-        """Test parsing blue field with one value."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('blue', '255', fixed_color, '#', logger)
-        assert fixed_color['blue'] == 255
-
-    def test_invalid_value_stored_as_string(self, logger):
-        """Test that invalid values are stored as the original string."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('red', 'not_a_number', fixed_color, '#', logger)
-        assert fixed_color['red'] == 'not_a_number'
 
 
 # ---------------------------------------------------------------------------
@@ -792,6 +395,31 @@ class TestBuildRetryPrompt:
         assert 'CRITICAL' in result
         assert '[sprite]' in result
 
+    def test_a_key_repair_is_quoted_with_what_the_key_must_be(self):
+        """The loader's key repair goes back to the AI word for word, with the key's values."""
+        error = 'Pixel rows need repair: palette: no [colors."█"]: declared the transparency key'
+        result = build_retry_prompt('make a sprite', error)
+        assert error in result
+        assert (
+            '[colors."█"] is the transparency key (red 255, green 0, blue 255, alpha 0)' in result
+        )
+
+    @pytest.mark.parametrize(
+        'parser_error',
+        ['Invalid statement (at line 2, column 10)', 'Unclosed empty array (at line 2)'],
+        ids=['statement', 'words another rule would match'],
+    )
+    def test_a_reply_that_is_not_toml_is_retried_quoting_the_parsers_error(self, parser_error):
+        """The parser's error goes back word for word, whatever words it contains."""
+        error = f'the response is not valid TOML: {parser_error}'
+
+        result = build_retry_prompt('make a sprite', error)
+
+        assert result == (
+            'make a sprite\n\nCRITICAL: your previous answer is not valid TOML, so nothing could '
+            f'read it. Fix exactly this error and answer with the whole sprite again:\n{error}'
+        )
+
     def test_missing_colors_section(self):
         """Test retry prompt for missing [colors] section."""
         result = build_retry_prompt('make a sprite', 'Missing [colors] section')
@@ -837,73 +465,27 @@ class TestBuildRetryPrompt:
         assert 'IMPORTANT' in result
         assert 'cut off' in result
 
-    # ---------------------------------------------------------------------------
-    # _alpha_blend_pixel tests
-    # ---------------------------------------------------------------------------
-
-    def test_retry_prompt_corrects_each_kind_of_repair(self):
-        """Each kind of pixel-row repair gets its own correction, and only those present."""
-        result = build_retry_prompt(
-            'p',
+    def test_retry_prompt_quotes_the_loaders_own_repairs(self):
+        """The retry quotes the loader's repair messages as they are: no corrections table."""
+        repairs = (
             "Pixel rows need repair: walk frame 0: glyphs not in the palette: '.'; drawn "
             'transparent; walk frame 1: blank line between rows (line 2); drawn as transparent '
-            "rows; palette: palette keys that are not one code point: 'ab'",
+            "rows; palette: palette keys that are not one code point: 'ab'"
         )
-        assert 'define every glyph you use in [colors]' in result
-        assert 'no blank lines inside a frame' in result
-        assert 'every [colors] key must be exactly one character' in result
-        assert 'same number of characters' not in result
+        result = build_retry_prompt('p', repairs)
+        assert repairs in result
+        assert result.startswith('p\n\n')
 
-    def test_retry_prompt_asks_for_equal_widths(self):
-        """A pixel-row error gets its own correction, and no other one."""
+    def test_a_pixel_row_retry_carries_no_other_correction(self):
+        """A pixel-row error gets the loader's message, and no generic or other correction."""
         result = build_retry_prompt(
             'p',
             'Pixel rows need repair: walk frame 0: row widths differ (3, 4); short rows padded '
             'with transparent pixels to 4',
         )
-        assert 'every row of a frame must have the same number of characters' in result
+        assert 'row widths differ (3, 4)' in result
         assert 'Previous attempt had an error' not in result
         assert 'not an empty or error message' not in result
-
-
-class TestAlphaBlendPixel:
-    """Tests for _alpha_blend_pixel function."""
-
-    def test_rgb_source_pixel(self):
-        """Test blending with RGB source pixel."""
-        result = _alpha_blend_pixel((128, 128, 128), (0, 0, 0, 0), 1.0)
-        assert result is not None
-        assert len(result) == 4
-
-    def test_rgba_source_pixel(self):
-        """Test blending with RGBA source pixel."""
-        result = _alpha_blend_pixel((128, 128, 128, 255), (0, 0, 0, 0), 1.0)
-        assert result is not None
-        assert len(result) == 4
-
-    def test_magenta_transparency_skipped(self):
-        """Test that magenta (255, 0, 255) pixels are skipped."""
-        result = _alpha_blend_pixel((255, 0, 255), (0, 0, 0, 0), 1.0)
-        assert result is None
-
-    def test_fully_transparent_after_additional_alpha(self):
-        """Test that fully transparent pixels after alpha multiplication are skipped."""
-        result = _alpha_blend_pixel((128, 128, 128, 0), (0, 0, 0, 0), 1.0)
-        assert result is None
-
-    def test_additional_alpha_reduces_opacity(self):
-        """Test that additional_alpha reduces source opacity."""
-        result_full = _alpha_blend_pixel((128, 128, 128, 255), (0, 0, 0, 255), 1.0)
-        result_half = _alpha_blend_pixel((128, 128, 128, 255), (0, 0, 0, 255), 0.5)
-        # With half alpha, the result should be more influenced by the destination
-        assert result_half is not None
-        assert result_full is not None
-
-    def test_zero_output_alpha(self):
-        """Test blending when output alpha would be zero."""
-        result = _alpha_blend_pixel((128, 128, 128, 1), (0, 0, 0, 0), 0.0)
-        # 1 * 0.0 = 0, so source alpha is 0 -> returns None
-        assert result is None
 
 
 # ---------------------------------------------------------------------------
@@ -939,173 +521,6 @@ class TestGetVisibleWidth:
 
 
 # ---------------------------------------------------------------------------
-# _normalize_escaped_newlines tests
-# ---------------------------------------------------------------------------
-
-
-class TestNormalizeEscapedNewlines:
-    """Tests for _normalize_escaped_newlines function."""
-
-    def test_single_escaped(self):
-        """Test converting single escaped newlines."""
-        assert _normalize_escaped_newlines('a\\nb') == 'a\nb'
-
-    def test_double_escaped(self):
-        """Test converting double escaped newlines."""
-        assert _normalize_escaped_newlines('a\\\\nb') == 'a\nb'
-
-    def test_no_escaped_newlines(self):
-        """Test string without escaped newlines."""
-        assert _normalize_escaped_newlines('hello') == 'hello'
-
-    def test_empty_string(self):
-        """Test empty string."""
-        assert not _normalize_escaped_newlines('')
-
-
-# ---------------------------------------------------------------------------
-# _normalize_animation_pixels tests
-# ---------------------------------------------------------------------------
-
-
-class TestNormalizeAnimationPixels:
-    """Tests for _normalize_animation_pixels function."""
-
-    def test_normalizes_frame_pixels(self):
-        """Test that frame pixels are normalized in place."""
-        animation_list = [{'frame': [{'pixels': '##\\n..'}]}]
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0]['frame'][0]['pixels'] == '##\n..'
-
-    def test_skips_non_dict_animation(self):
-        """Test that non-dict animations are skipped."""
-        animation_list = ['not_a_dict']
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0] == 'not_a_dict'
-
-    def test_skips_animation_without_frame(self):
-        """Test that animations without 'frame' key are skipped."""
-        animation_list = [{'name': 'walk'}]
-        _normalize_animation_pixels(animation_list)
-        assert 'frame' not in animation_list[0]
-
-    def test_skips_non_string_pixels(self):
-        """Test that non-string pixels in frames are skipped."""
-        animation_list = [{'frame': [{'pixels': 12345}]}]
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0]['frame'][0]['pixels'] == 12345
-
-
-# ---------------------------------------------------------------------------
-# _convert_colors_to_rgba tests
-# ---------------------------------------------------------------------------
-
-
-class TestConvertColorsToRgba:
-    """Tests for _convert_colors_to_rgba function."""
-
-    def test_standard_color_gets_full_alpha(self):
-        """Test that a standard color gets alpha=255."""
-        colors = {'#': {'red': 0, 'green': 0, 'blue': 0}}
-        result = _convert_colors_to_rgba(colors)
-        assert result['#']['alpha'] == 255
-
-    def test_magenta_gets_zero_alpha(self):
-        """Test that magenta gets alpha=0 (transparent)."""
-        colors = {'.': {'red': 255, 'green': 0, 'blue': 255}}
-        result = _convert_colors_to_rgba(colors)
-        assert result['.']['alpha'] == 0
-
-    def test_existing_alpha_preserved(self):
-        """Test that existing alpha value is preserved."""
-        colors = {'#': {'red': 0, 'green': 0, 'blue': 0, 'alpha': 128}}
-        result = _convert_colors_to_rgba(colors)
-        assert result['#']['alpha'] == 128
-
-    def test_short_key_names(self):
-        """Test with short key names (r, g, b)."""
-        colors = {'#': {'r': 100, 'g': 200, 'b': 50}}
-        result = _convert_colors_to_rgba(colors)
-        assert result['#']['red'] == 100
-        assert result['#']['green'] == 200
-        assert result['#']['blue'] == 50
-        assert result['#']['alpha'] == 255
-
-    def test_non_dict_color_data_unchanged(self):
-        """Test that non-dict color data is left unchanged."""
-        colors = {'#': 'not_a_dict'}
-        result = _convert_colors_to_rgba(colors)
-        assert result['#'] == 'not_a_dict'
-
-
-# ---------------------------------------------------------------------------
-# _convert_animation_colors_to_rgba tests
-# ---------------------------------------------------------------------------
-
-
-class TestConvertAnimationColorsToRgba:
-    """Tests for _convert_animation_colors_to_rgba function."""
-
-    def test_frame_with_colors(self):
-        """Test conversion of frames with colors."""
-        animations = {
-            'walk': {
-                'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}},
-                'pixels': '##',
-            },
-        }
-        result = _convert_animation_colors_to_rgba(animations)
-        assert result['walk']['colors']['#']['alpha'] == 255
-
-    def test_frame_without_colors(self):
-        """Test that frames without colors are left unchanged."""
-        animations = {'walk': 'not_a_dict'}
-        result = _convert_animation_colors_to_rgba(animations)
-        assert result['walk'] == 'not_a_dict'
-
-
-# ---------------------------------------------------------------------------
-# convert_sprite_to_alpha_format tests
-# ---------------------------------------------------------------------------
-
-
-class TestConvertSpriteToAlphaFormat:
-    """Tests for convert_sprite_to_alpha_format function."""
-
-    def test_sprite_with_alpha(self):
-        """Test converting sprite with has_alpha=True."""
-        sprite_data = {
-            'has_alpha': True,
-            'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}},
-        }
-        result = convert_sprite_to_alpha_format(sprite_data)
-        assert result['colors']['#']['alpha'] == 255
-
-    def test_sprite_without_alpha(self):
-        """Test that sprite without has_alpha is unchanged."""
-        sprite_data = {
-            'has_alpha': False,
-            'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}},
-        }
-        result = convert_sprite_to_alpha_format(sprite_data)
-        # Colors should not have alpha added
-        assert 'alpha' not in result['colors']['#']
-
-    def test_sprite_with_animations(self):
-        """Test converting sprite with animations and alpha."""
-        sprite_data = {
-            'has_alpha': True,
-            'animations': {
-                'walk': {
-                    'colors': {'#': {'red': 100, 'green': 100, 'blue': 100}},
-                },
-            },
-        }
-        result = convert_sprite_to_alpha_format(sprite_data)
-        assert result['animations']['walk']['colors']['#']['alpha'] == 255
-
-
-# ---------------------------------------------------------------------------
 # _sprite_has_per_pixel_alpha tests
 # ---------------------------------------------------------------------------
 
@@ -1127,7 +542,7 @@ class TestSpriteHasPerPixelAlpha:
 
         class FakeFrame:
             def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return cast('list[tuple[int, ...]]', [(0, 0, 0, 255), (255, 255, 255, 255)])
+                return [(0, 0, 0, 255), (255, 255, 255, 255)]
 
         class FakeSprite:
             def __init__(self):
@@ -1141,7 +556,7 @@ class TestSpriteHasPerPixelAlpha:
 
         class FakeFrame:
             def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return cast('list[tuple[int, ...]]', [(0, 0, 0, 128)])
+                return [(0, 0, 0, 128)]
 
         class FakeSprite:
             def __init__(self):
@@ -1155,7 +570,7 @@ class TestSpriteHasPerPixelAlpha:
 
         class FakeFrame:
             def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return cast('list[tuple[int, ...]]', [(0, 0, 0), (255, 255, 255)])
+                return [(0, 0, 0), (255, 255, 255)]
 
         class FakeSprite:
             def __init__(self):
@@ -1225,12 +640,24 @@ class TestDetectFileFormat:
 class TestProcessAiRequest:
     """Tests for _process_ai_request function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test.bitmappy_additional', 'AI client not available, returning empty response'
+    )
     def test_none_client_returns_unavailable(self, logger):
         """Test that None client returns AI unavailable response."""
         request = AIRequest(prompt='test', request_id='1', messages=[])
         result = _process_ai_request(request, None, logger)
         assert result.content == 'AI features not available'
 
+    @pytest.mark.expected_log('ERROR', 'test.bitmappy_additional', 'AI request failed permanently')
+    @pytest.mark.expected_log(
+        'ERROR',
+        'test.bitmappy_additional',
+        'AI request failed permanently (not retryable): Your credit balance is',
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', 'API call failed after 0.00 seconds'
+    )
     def test_api_exception_returns_error_response(self, logger, mocker):
         """Test that a provider exception becomes an error response instead of propagating.
 
@@ -1266,6 +693,11 @@ class TestCreateAiRetryDecorator:
         decorator = _create_ai_retry_decorator(logger)
         assert callable(decorator)
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'test.bitmappy_additional',
+        'AI request failed permanently (not retryable): Your credit balance is',
+    )
     def test_does_not_retry_client_errors(self, logger, mocker):
         """Test that 4xx errors like billing/auth failures are not retried."""
         # The retry waits between attempts with the sleep it is given (the engine's raw sleep)
@@ -1285,6 +717,9 @@ class TestCreateAiRetryDecorator:
         assert call_count == 1
         sleep.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test.bitmappy_additional', 'AI request failed (attempt 1), retrying in'
+    )
     def test_retries_rate_limit_errors(self, logger, mocker):
         """Test that 429 rate-limit errors are still retried."""
         sleep = mocker.Mock()
@@ -1306,24 +741,6 @@ class TestCreateAiRetryDecorator:
 
 
 # ---------------------------------------------------------------------------
-# _log_capabilities_dump tests
-# ---------------------------------------------------------------------------
-
-
-class TestLogCapabilitiesDump:
-    """Tests for _log_capabilities_dump function."""
-
-    def test_logs_fields(self, logger):
-        """Test that fields are logged without errors."""
-        # Should not raise any exceptions
-        _log_capabilities_dump(logger, **{'Max Tokens': 4096, 'Context Size': 65536})
-
-    def test_logs_with_no_fields(self, logger):
-        """Test logging with no additional fields."""
-        _log_capabilities_dump(logger)
-
-
-# ---------------------------------------------------------------------------
 # _build_color_to_glyph_map tests
 # ---------------------------------------------------------------------------
 
@@ -1333,28 +750,42 @@ class TestBuildColorToGlyphMap:
 
     def test_single_color(self):
         """Test mapping a single color."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0), (0, 0, 0)])
+        pixels = [(0, 0, 0), (0, 0, 0)]
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 1
-        assert (0, 0, 0) in result
+        assert (0, 0, 0, 255) in result
 
     def test_multiple_colors(self):
         """Test mapping multiple colors."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0), (255, 0, 0), (0, 255, 0)])
+        pixels = [(0, 0, 0), (255, 0, 0), (0, 255, 0)]
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 3
 
-    def test_rgba_reduced_to_rgb(self):
-        """Test that RGBA pixels are reduced to RGB for mapping."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0, 255), (0, 0, 0, 128)])
+    def test_colors_differing_only_in_alpha_get_their_own_glyphs(self):
+        """An opaque and a translucent black are two colors, each with its own glyph."""
+        pixels = [(0, 0, 0, 255), (0, 0, 0, 128)]
         result = _build_color_to_glyph_map(pixels)
-        # Both reduce to (0, 0, 0) so only one entry
-        assert len(result) == 1
+        assert len(result) == 2
 
     def test_empty_pixels(self):
         """Test with empty pixel list."""
         result = _build_color_to_glyph_map([])
         assert result == {}
+
+    def test_more_colors_than_core_glyphs_get_distinct_glyphs(self):
+        """65 colors get 65 distinct glyphs: none wraps around to share a glyph."""
+        pixels = [(red, 0, 0) for red in range(65)]
+        result = _build_color_to_glyph_map(pixels)
+        assert len(result) == 65
+        assert len(set(result.values())) == 65
+        # The first 64 are the core glyphs in their order: a small sprite's preview is as before
+        assert ''.join(result.values())[:64] == CORE_SPRITE_GLYPHS
+
+    def test_more_colors_than_the_glyph_list_raises(self):
+        """A color count past the glyph list is refused, naming the limit, not wrapped."""
+        pixels = [(red, 0, 0) for red in range(len(sprite_glyphs()) + 1)]
+        with pytest.raises(SpriteGlyphLimitError, match='glyph list holds'):
+            _build_color_to_glyph_map(pixels)
 
 
 # ---------------------------------------------------------------------------
@@ -1367,14 +798,14 @@ class TestBuildAsciiGrid:
 
     def test_simple_grid(self):
         """Test building a simple 2x2 grid."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255)])
+        pixels = [(0, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255)]
         color_map = cast(
             'dict[tuple[int, ...], str]',
             {
-                (0, 0, 0): '#',
-                (255, 0, 0): 'R',
-                (0, 255, 0): 'G',
-                (0, 0, 255): 'B',
+                (0, 0, 0, 255): '#',
+                (255, 0, 0, 255): 'R',
+                (0, 255, 0, 255): 'G',
+                (0, 0, 255, 255): 'B',
             },
         )
         result = _build_ascii_grid(pixels, 2, 2, color_map)
@@ -1394,26 +825,19 @@ class TestBuildAsciiGrid:
 class TestBuildRendererColorDict:
     """Tests for _build_renderer_color_dict function."""
 
-    def test_rgb_to_rgba_mapping(self):
-        """Test that RGB colors get alpha 255 in renderer dict."""
-        pixels = cast('list[tuple[int, ...]]', [(100, 200, 50)])
-        color_map = cast('dict[tuple[int, ...], str]', {(100, 200, 50): '#'})
-        result = _build_renderer_color_dict(pixels, color_map)
-        assert result['#'] == (100, 200, 50, 255)
+    def test_each_glyph_stands_for_its_color(self):
+        """The renderer's colors are the map turned around: glyph to its RGBA color."""
+        color_map = cast(
+            'dict[tuple[int, ...], str]', {(100, 200, 50, 255): '#', (100, 200, 50, 128): '+'}
+        )
+        result = _build_renderer_color_dict(color_map)
+        assert result == {'#': (100, 200, 50, 255), '+': (100, 200, 50, 128)}
 
-    def test_magenta_mapped_to_white(self):
-        """Test that magenta is mapped to white in renderer dict."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 255)])
-        color_map = cast('dict[tuple[int, ...], str]', {(255, 0, 255): '.'})
-        result = _build_renderer_color_dict(pixels, color_map)
-        assert result['.'] == (255, 255, 255, 255)
-
-    def test_rgba_alpha_preserved(self):
-        """Test that RGBA alpha is preserved in renderer dict."""
-        pixels = cast('list[tuple[int, ...]]', [(100, 200, 50, 128)])
-        color_map = cast('dict[tuple[int, ...], str]', {(100, 200, 50): '#'})
-        result = _build_renderer_color_dict(pixels, color_map)
-        assert result['#'] == (100, 200, 50, 128)
+    def test_magenta_stays_magenta(self):
+        """Opaque magenta is a color (sprite format version 2): it is not shown as white."""
+        color_map = cast('dict[tuple[int, ...], str]', {(255, 0, 255, 255): 'm'})
+        result = _build_renderer_color_dict(color_map)
+        assert result['m'] == (255, 0, 255, 255)
 
 
 # ---------------------------------------------------------------------------
@@ -1421,54 +845,9 @@ class TestBuildRendererColorDict:
 # ---------------------------------------------------------------------------
 
 
-class TestFixColorFormatInTomlData:
-    """Tests for _fix_color_format_in_toml_data function."""
-
-    def test_no_colors_key(self, logger):
-        """Test data without colors key is returned unchanged."""
-        data = {'sprite': {'name': 'test'}}
-        result = _fix_color_format_in_toml_data(data, logger)
-        assert result == data
-
-    def test_normal_colors_unchanged(self, logger):
-        """Test that normal color entries are unchanged."""
-        data = {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}}}
-        result = _fix_color_format_in_toml_data(data, logger)
-        assert result['colors']['#'] == {'red': 0, 'green': 0, 'blue': 0}
-
-    def test_non_dict_color_entry(self, logger):
-        """Test that non-dict color entries are kept as-is."""
-        data = {'colors': {'#': 'string_value'}}
-        result = _fix_color_format_in_toml_data(data, logger)
-        assert result['colors']['#'] == 'string_value'
-
-
 # ---------------------------------------------------------------------------
 # parse_toml_robustly tests
 # ---------------------------------------------------------------------------
-
-
-class TestParseTomlRobustly:
-    """Tests for parse_toml_robustly function."""
-
-    def test_valid_toml(self, logger):
-        """Test parsing valid TOML content."""
-        content = '[sprite]\nname = "test"\n'
-        result = parse_toml_robustly(content, logger)
-        assert result['sprite']['name'] == 'test'
-
-    def test_invalid_toml_falls_back(self, logger):
-        """Test that invalid TOML falls back to permissive parser."""
-        # Duplicate keys cause standard TOML parsing to fail
-        content = '[sprite]\nname = "test"\nname = "test2"\n'
-        result = parse_toml_robustly(content, logger)
-        # Permissive parser takes last value
-        assert result is not None
-
-    def test_default_logger_used(self):
-        """Test that default logger is used when None is passed."""
-        result = parse_toml_robustly('[sprite]\nname = "test"\n')
-        assert result['sprite']['name'] == 'test'
 
 
 # ---------------------------------------------------------------------------
@@ -1538,49 +917,3 @@ class TestSelectRelevantTrainingExamples:
         assert len(result) == 2
         # The animated walk example should be ranked first
         assert result[0]['name'] == 'animated walk'
-
-
-# ---------------------------------------------------------------------------
-# _composite_frames_with_alpha tests
-# ---------------------------------------------------------------------------
-
-
-class TestCompositeFramesWithAlpha:
-    """Tests for _composite_frames_with_alpha function."""
-
-    def test_empty_frames_list(self):
-        """Test compositing with empty frames list."""
-        result = _composite_frames_with_alpha([])
-        assert result == []
-
-    def test_single_frame(self):
-        """Test compositing with a single frame."""
-
-        class FakeFrame:
-            def get_size(self):
-                return (2, 2)
-
-            def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return cast('list[tuple[int, ...]]', [(100, 100, 100, 255)] * 4)
-
-        result = _composite_frames_with_alpha([FakeFrame()])  # type: ignore[invalid-argument-type]
-        assert len(result) == 4
-        # All pixels should be blended
-        for pixel in result:
-            assert len(pixel) == 4
-
-
-# ---------------------------------------------------------------------------
-# MockEvent tests
-# ---------------------------------------------------------------------------
-
-
-class TestMockEvent:
-    """Tests for MockEvent class."""
-
-    def test_mock_event_creation(self):
-        """Test creating a MockEvent."""
-        from bitmappy.models import MockEvent
-
-        event = MockEvent(text='test.toml')
-        assert event.text == 'test.toml'

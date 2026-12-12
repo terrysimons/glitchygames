@@ -13,8 +13,18 @@ from pathlib import Path
 import pytest
 
 from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 from glitchygames.testing import sprite_files
-from zombies_aint_my_neighbors.art import build, contact_sheet, hand_points, palettes, poses, rig
+from zombies_aint_my_neighbors.art import (
+    build,
+    contact_sheet,
+    hand_points,
+    palettes,
+    poses,
+    rig,
+    shading,
+)
 
 SPRITES_DIRECTORY = Path(build.__file__).resolve().parents[1] / 'sprites'
 FACINGS = ('down', 'up', 'left')
@@ -303,9 +313,15 @@ def test_painting_off_the_canvas_does_nothing_and_reading_it_is_transparent():
 type IntroAnimations = dict[str, tuple[int, float | None, bool | None]]
 
 BOM_INTRO_BAG: IntroAnimations = {'sit': (2, 0.5, True), 'startled': (2, 0.12, False)}
+# 8-bit+, the NES's whole master palette as a count: 64 entries, the transparency key among them
+# (the owner, 2026-11-23: every Zombies sprite is shaded into 8-bit+ art by art/shading.py)
+EIGHT_BIT_PLUS_COLORS = 63
 # Stem -> (frame size, animations, the most colours besides magenta)
 BOM_INTRO_SPRITES: dict[str, tuple[tuple[int, int], IntroAnimations, int]] = {
-    **{f'intro_bag_{look.name}': ((48, 32), BOM_INTRO_BAG, 15) for look in palettes.KIDS},
+    **{
+        f'intro_bag_{look.name}': ((48, 32), BOM_INTRO_BAG, EIGHT_BIT_PLUS_COLORS)
+        for look in palettes.KIDS
+    },
     'intro_tv': (
         (64, 64),
         {
@@ -315,14 +331,18 @@ BOM_INTRO_SPRITES: dict[str, tuple[tuple[int, int], IntroAnimations, int]] = {
             'burst': (4, 0.08, False),
             'switch-off': (3, 0.08, False),
         },
-        15,
+        EIGHT_BIT_PLUS_COLORS,
     ),
-    'intro_hands': ((64, 64), {'reach': (4, 0.12, False)}, 15),
+    'intro_hands': ((64, 64), {'reach': (4, 0.12, False)}, EIGHT_BIT_PLUS_COLORS),
     # The BOM says 14, "as in play": the play zombie's palette holds 15 (feature plan 12, a ruling)
-    'intro_zombie': ((64, 64), {'climb-out': (4, 0.12, False)}, 15),
-    'intro_lamp': ((32, 32), {'still': (1, None, None), 'flicker': (2, 0.08, True)}, 15),
+    'intro_zombie': ((64, 64), {'climb-out': (4, 0.12, False)}, EIGHT_BIT_PLUS_COLORS),
+    'intro_lamp': (
+        (32, 32),
+        {'still': (1, None, None), 'flicker': (2, 0.08, True)},
+        EIGHT_BIT_PLUS_COLORS,
+    ),
     # A still (one animation, one frame) is in the static layout: its animation is the sprite's
-    'intro_snacks': ((32, 32), {'intro_snacks': (1, None, None)}, 15),
+    'intro_snacks': ((32, 32), {'intro_snacks': (1, None, None)}, EIGHT_BIT_PLUS_COLORS),
 }
 BOM_INTRO_FRAMES = 46
 
@@ -458,8 +478,8 @@ def test_a_still_must_name_its_animation_after_its_sprite():
             description='A still',
             tags=('prop',),
             hitbox={'offset_x': 0, 'offset_y': 0, 'width': 1, 'height': 1},
-            palette={'.': (255, 0, 255)},
-            frames={'still': (('.',),)},
+            palette={palettes.TRANSPARENT: (255, 0, 255)},
+            frames={'still': ((palettes.TRANSPARENT,),)},
             specs=(),
         )
 
@@ -520,3 +540,134 @@ def test_the_intro_rig_refuses_a_sprite_the_bom_does_not_list(function):
 
     with pytest.raises(ValueError, match="no intro sprite 'intro_moon'"):
         getattr(intro_rig, function)(sprite='intro_moon')
+
+
+# The shading pass (art/shading.py): the art bible's fifteen colors become 8-bit+ art
+def _shaded_sprite_documents():
+    """Return each committed Zombies sprite file's parsed document, by stem."""
+    sprites = Path(build.SPRITES_DIRECTORY)
+    return {path.stem: tomllib.loads(path.read_text()) for path in sorted(sprites.glob('*.toml'))}
+
+
+@pytest.mark.parametrize('stem', sorted(_shaded_sprite_documents()))
+def test_every_zombies_sprite_is_labeled_8_bit_plus_in_the_current_form(stem):
+    """Each file carries the 8-bit+ color budget and the current header, within 64 entries."""
+    document = _shaded_sprite_documents()[stem]
+
+    assert document['glitchygames'] == {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION}
+    assert document['sprite']['color_budget'] == '8-bit+'
+    assert len(document['colors']) <= EIGHT_BIT_PLUS_COLORS + 1
+
+
+@pytest.mark.parametrize('look', palettes.KIDS, ids=lambda look: look.name)
+def test_shading_keeps_every_frames_silhouette_and_its_size(look):
+    """Shading re-lights pixels: transparent pixels stay transparent, and none are added."""
+    frames = rig.kid_frames(look=look)
+    namespaces = list(frames)[:3]
+    chosen = {name: frames[name][:2] for name in namespaces}
+
+    shaded, palette = shading.shade_frames(frames=chosen, palette=look.palette)
+
+    key = palettes.TRANSPARENT
+    assert palette[key] == MAGENTA
+    assert len(palette) <= EIGHT_BIT_PLUS_COLORS + 1
+    for name, grids in chosen.items():
+        for original, lit in zip(grids, shaded[name], strict=True):
+            assert [''.join(key if c == key else 'x' for c in row) for row in lit] == [
+                ''.join(key if c == key else 'x' for c in row) for row in original
+            ]
+
+
+def test_shading_lights_from_the_upper_left():
+    """On a flat disc of one color the upper-left rim comes out lighter than the lower right."""
+    disc = tuple(
+        ''.join(
+            'h' if (x - 5.5) ** 2 + (y - 5.5) ** 2 <= 20 else palettes.TRANSPARENT
+            for x in range(12)
+        )
+        for y in range(12)
+    )
+    palette = {**palettes.DEX.palette}
+
+    shaded, colors = shading.shade_frames(frames={'disc': [disc]}, palette=palette)
+    grid = shaded['disc'][0]
+
+    def brightness(x, y):
+        return sum(colors[grid[y][x]])
+
+    assert brightness(2, 5) > brightness(9, 5)
+    assert brightness(5, 2) > brightness(5, 9)
+
+
+def test_shading_tints_the_outline_by_the_material_it_borders():
+    """An outline pixel takes a tone of its neighbouring material; a lone one stays the outline."""
+    drawn = ('.....', '.OOO.', '.ObO.', '.OOO.', '.....', 'O....')
+    grid = tuple(row.replace('.', palettes.TRANSPARENT) for row in drawn)
+    palette = {**palettes.DEX.palette}
+
+    shaded, colors = shading.shade_frames(frames={'x': [grid]}, palette=palette)
+    rows = shaded['x'][0]
+
+    assert colors[rows[1][2]] != palettes.SHARED_OUTLINE
+    assert colors[rows[5][0]] == palettes.SHARED_OUTLINE
+
+
+def test_a_glow_is_never_shaded_darker_than_its_own_tone():
+    """A glowing character keeps its tone on the shaded rim."""
+    disc = tuple(
+        ''.join(
+            'w' if (x - 5.5) ** 2 + (y - 5.5) ** 2 <= 20 else palettes.TRANSPARENT
+            for x in range(12)
+        )
+        for y in range(12)
+    )
+    palette = {**palettes.DEX.palette}
+    style = shading.ShadingStyle(glow='w')
+
+    shaded, colors = shading.shade_frames(frames={'d': [disc]}, palette=palette, style=style)
+
+    assert (
+        min(colors[c][0] for row in shaded['d'][0] for c in row if c != palettes.TRANSPARENT)
+        >= (palettes.WHITE_COLOUR[0])
+    )
+
+
+def test_shading_refuses_art_that_needs_more_colors_than_the_format_has_glyphs(mocker):
+    """The glyph set is the limit; running past it is an error, never a silent merge."""
+    mocker.patch.object(shading, 'CORE_SPRITE_GLYPHS', '.a')
+    grid = ('hhh', 'hrh', 'hhh')
+
+    with pytest.raises(ValueError, match='more colors'):
+        shading.shade_frames(frames={'x': [grid]}, palette=palettes.DEX.palette)
+
+
+def test_canonical_text_is_the_engines_own_saved_form():
+    """Text goes through sprite_from_text and sprite_to_text: the version 1 header appears."""
+    text = build.sprite_file_text(look=palettes.DEX)
+
+    assert text.startswith('[glitchygames]')
+
+
+def test_canonical_text_is_what_the_engine_writes_without_a_display():
+    """Build's display-free canonical form equals a load and save by the engine's own writer.
+
+    The build may not reach for the process's display (game code works through its own context),
+    so it writes with the standard-library writer; this pins that the result is still exactly
+    the text ``AnimatedSprite`` saves, header and frame namespaces included.
+    """
+    # The rig's raw shape: a comment header, no version header, frames that name no namespace
+    raw = (
+        '# Written by the rig\n'
+        '[sprite]\nname = "blink"\nprofile = "8-bit+"\n\n'
+        '[[animation]]\nnamespace = "blink"\nframe_interval = 0.2\nloop = true\n\n'
+        '[[animation.frame]]\nframe_index = 0\npixels = """\n.a\na.\n"""\n\n'
+        '[[animation.frame]]\nframe_index = 1\npixels = """\na.\n.a\n"""\n\n'
+        '[colors]\n[colors."."]\nred = 255\ngreen = 0\nblue = 255\n\n'
+        '[colors."a"]\nred = 10\ngreen = 200\nblue = 30\n'
+    )
+
+    text = build.canonical_text(text=raw, name='blink')
+
+    assert text != raw
+    assert text.startswith('[glitchygames]')
+    assert text == sprite_to_text(sprite=sprite_from_text(text=raw, source_name='blink.toml'))

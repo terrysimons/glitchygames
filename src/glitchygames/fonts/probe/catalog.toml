@@ -1,0 +1,39 @@
+# The capability probe's own catalog (not the engine catalog: nobody selects the probe).
+# scripts/font_catalog.py writes this file; edit through that tool.
+
+[[font]]
+id = "probe-ttf"
+family = "GlitchyGames Probe"
+designer = "Monotype Design Team"
+description = "A tiny TrueType probe the engine loads to learn what this build's font renderer supports; never shown to players."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = []
+
+[font.license]
+spdx = "OFL-1.1"
+text = "OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "OFL.txt"
+sha256 = "b97d3d61be83192eae9a6ab12df159f2a7502ce4e13f618a2c35e35575156155"
+bytes = 5633
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "OFL.txt"
+sha256 = "b97d3d61be83192eae9a6ab12df159f2a7502ce4e13f618a2c35e35575156155"
+bytes = 5633
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "b7e8ec7356218c55c66634d08cf43e4d343066c8bde7eb41640bbd650bc5a73c"
+bytes = 4536
+
+[[font.files.sources]]
+kind = "bundled"
+path = "probe.ttf"

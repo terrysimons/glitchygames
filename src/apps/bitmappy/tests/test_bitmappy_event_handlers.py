@@ -9,13 +9,20 @@ from types import SimpleNamespace
 import pygame
 import pytest
 
-from bitmappy import editor as bitmappy
 from bitmappy.animated_canvas import AnimatedCanvasSprite
+from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
+from bitmappy.controllers.modes import ControllerMode
+from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.controllers.visual_indicators import VisualIndicators
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.slider_manager import SliderManager
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+
+# A stand-in controller's instance id (the manager is told about it; no real device)
+INDICATOR_INSTANCE = 12
 
 
 def _make_event(**kwargs):
@@ -87,7 +94,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
         'no_unhandled_events': True,
     }
     editor.dirty = 0
-    editor.log = bitmappy.LOG
     editor.screen_width = 800
     editor.screen_height = 600
 
@@ -150,16 +156,13 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
+    editor.selection_recording_paused = False
 
     # -- Controller handler (extracted subsystem) --
     from bitmappy.controllers.event_handler import ControllerEventHandler
 
     editor.controller_handler = ControllerEventHandler(editor)
     editor.mode_switcher.set_handler(editor.controller_handler)
-    # Controller handler code references self.editor.* for state
-    editor.controller_drags = editor.controller_handler.controller_drags
-    editor.canvas_continuous_movements = editor.controller_handler.canvas_continuous_movements
-    editor.slider_continuous_adjustments = editor.controller_handler.slider_continuous_adjustments
 
     # -- AI integration (extracted subsystem) --
     from bitmappy.ai_manager import AIManager
@@ -203,7 +206,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.screen = pygame.display.get_surface()
 
     # -- All sprites --
-    editor.all_sprites = []
+    editor.all_sprites = pygame.sprite.LayeredDirty()
 
     # -- Scene manager --
     editor.scene_manager = mocker.Mock()
@@ -314,7 +317,7 @@ class TestResetCanvasForNewFile:
         assert mock_editor.canvas.pixel_width == 20
         assert mock_editor.canvas.pixel_height == 20
         assert len(mock_editor.canvas.pixels) == 256
-        assert all(p == (255, 0, 255, 255) for p in mock_editor.canvas.pixels)
+        assert all(p == TRANSPARENCY_KEY_COLOR for p in mock_editor.canvas.pixels)
 
     def test_ends_the_pan_in_progress(self, mock_editor):
         """Ends the old canvas's pan gesture."""
@@ -336,11 +339,19 @@ class TestOnNewFileEvent:
         mock_editor._reset_canvas_for_new_file.assert_called_once()
         assert mock_editor.dirty == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Invalid dimensions format 'invalid': expected WxH (e.g., '32x32')",
+    )
     def test_invalid_dimensions_handled(self, mock_editor, mocker):
-        """Invalid dimensions don't crash."""
+        """Invalid dimensions don't crash, and the debug text box says the format."""
         mocker.patch.object(mock_editor, '_reset_canvas_for_new_file')
+        mock_editor.debug_text = mocker.Mock(text='')
         mock_editor.on_new_file_event('invalid')
         assert mock_editor.dirty == 1
+        assert 'e.g. 32x32' in mock_editor.debug_text.text
+        mock_editor._reset_canvas_for_new_file.assert_not_called()
 
 
 # ===========================================================================
@@ -637,20 +648,26 @@ class TestOnKeyDownEvent:
         assert result is None
 
     def test_onion_skinning_toggle(self, mock_editor, mocker):
-        """O key toggles onion skinning and redraws the canvas without the onion layer."""
+        """O key toggles onion skinning; the canvas's next update redraws it without the layer.
+
+        O only asks for the repaint (marks the canvas): its update() makes it, once a frame.
+        """
         from bitmappy import onion_skinning
 
         # The test's own manager (fresh: the conftest resets it), so the toggle does not leak
         onion_manager = onion_skinning.get_onion_skinning_manager()
         canvas = _make_two_frame_canvas(
-            first_frame_color=(255, 0, 255, 255),
+            first_frame_color=TRANSPARENCY_KEY_COLOR,
             second_frame_color=(255, 255, 255, 255),
         )
         onion_manager.toggle_frame_onion_skinning('idle', 1)
+        # Onion skinning starts off: on here, as a first O leaves it, so this O turns it off
+        onion_manager.toggle_global_onion_skinning()
         canvas.force_redraw()
-        # Frame 0 is transparent (magenta), so frame 1 shows through as an onion layer
+        checkerboard_colors = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+        # Frame 0 is transparent (the key), so frame 1 shows through as an onion layer
         onion_rgb = tuple(canvas.image.get_at((5, 5)))[:3]
-        assert onion_rgb != (255, 0, 255)
+        assert onion_rgb not in checkerboard_colors
         mock_editor.canvas = canvas
         mock_editor.debug_text = mocker.Mock()
         mock_editor.debug_text.is_active = False
@@ -662,13 +679,17 @@ class TestOnKeyDownEvent:
         mocker.patch.object(mock_editor, '_handle_film_strip_text_input', return_value=False)
         event = mocker.Mock()
         event.key = pygame.K_o
+        # Drawn already: nothing is marked until O asks for the repaint
+        canvas.dirty = 0
 
         result = mock_editor.on_key_down_event(event)
 
         assert result is None
         assert onion_manager.is_global_onion_skinning_enabled() is False
-        # Redrawn without the onion layer: only the magenta background remains
-        assert tuple(canvas.image.get_at((5, 5)))[:3] == (255, 0, 255)
+        assert canvas.dirty == 1
+        canvas.update()
+        # Redrawn without the onion layer: only the checkerboard remains
+        assert tuple(canvas.image.get_at((5, 5)))[:3] in checkerboard_colors
 
     def test_ctrl_z_calls_undo(self, mock_editor, mocker):
         """Ctrl+Z triggers undo."""
@@ -913,69 +934,53 @@ class TestRouteToCanvasOrParent:
 
 
 class TestHandleUndo:
-    """Tests for handle_undo."""
+    """handle_undo takes the latest step from the one timeline (or none)."""
 
-    def test_no_manager_warns(self, mock_editor):
-        """Warns when no undo_redo_manager exists."""
-        del mock_editor.undo_redo_manager
-        # Should not raise
+    def test_takes_the_latest_step_and_redraws(self, mock_editor, mocker):
+        """A undo taken from the one timeline synchronizes and redraws the canvas."""
+        mock_editor.undo_redo_manager.undo_latest_step.return_value = True
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+
         mock_editor.handle_undo()
 
-    def test_frame_specific_undo(self, mock_editor):
-        """Frame-specific undo is attempted first."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = True
-        mock_editor.undo_redo_manager.undo_frame.return_value = True
-        mock_editor.handle_undo()
-        mock_editor.undo_redo_manager.undo_frame.assert_called_once_with('default', 0)
+        mock_editor.undo_redo_manager.undo_latest_step.assert_called_once_with()
+        synchronize.assert_called_once_with()
+        mock_editor.canvas.request_redraw.assert_called_once_with()
 
-    def test_falls_back_to_global_undo(self, mock_editor, mocker):
-        """Falls back to global undo when frame-specific is unavailable."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = True
-        mock_editor.undo_redo_manager.undo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-        mock_editor.handle_undo()
-        mock_editor.undo_redo_manager.undo.assert_called_once()
-        mock_editor._synchronize_canvas_state_after_undo.assert_called_once()
+    def test_with_nothing_taken_changes_nothing(self, mock_editor, mocker):
+        """Nothing to undo (or a undo that failed): no synchronizing, no redraw."""
+        mock_editor.undo_redo_manager.undo_latest_step.return_value = False
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
 
-    def test_no_operations_to_undo(self, mock_editor):
-        """No undo when nothing is available."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = False
         mock_editor.handle_undo()
-        mock_editor.undo_redo_manager.undo.assert_not_called()
+
+        synchronize.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
 
 class TestHandleRedo:
-    """Tests for handle_redo."""
+    """handle_redo takes the step undone last from the one timeline (or none)."""
 
-    def test_no_manager_warns(self, mock_editor):
-        """Warns when no undo_redo_manager exists."""
-        del mock_editor.undo_redo_manager
+    def test_takes_the_latest_step_and_redraws(self, mock_editor, mocker):
+        """A redo taken from the one timeline synchronizes and redraws the canvas."""
+        mock_editor.undo_redo_manager.redo_latest_step.return_value = True
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+
         mock_editor.handle_redo()
 
-    def test_frame_specific_redo(self, mock_editor):
-        """Frame-specific redo is attempted first."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = True
-        mock_editor.undo_redo_manager.redo_frame.return_value = True
-        mock_editor.handle_redo()
-        mock_editor.undo_redo_manager.redo_frame.assert_called_once_with('default', 0)
+        mock_editor.undo_redo_manager.redo_latest_step.assert_called_once_with()
+        synchronize.assert_called_once_with()
+        mock_editor.canvas.request_redraw.assert_called_once_with()
 
-    def test_falls_back_to_global_redo(self, mock_editor, mocker):
-        """Falls back to global redo when frame-specific is unavailable."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = True
-        mock_editor.undo_redo_manager.redo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-        mock_editor.handle_redo()
-        mock_editor.undo_redo_manager.redo.assert_called_once()
+    def test_with_nothing_taken_changes_nothing(self, mock_editor, mocker):
+        """Nothing to redo (or a redo that failed): no synchronizing, no redraw."""
+        mock_editor.undo_redo_manager.redo_latest_step.return_value = False
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
 
-    def test_no_operations_to_redo(self, mock_editor):
-        """No redo when nothing is available."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = False
         mock_editor.handle_redo()
-        mock_editor.undo_redo_manager.redo.assert_not_called()
+
+        synchronize.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
 
 # ===========================================================================
@@ -986,26 +991,21 @@ class TestHandleRedo:
 class TestHandleCopyFrame:
     """Tests for FrameOperationManager.handle_copy_frame."""
 
-    def test_no_canvas_warns(self, mock_editor):
-        """No canvas doesn't crash."""
-        mock_editor.canvas = None
-        mock_editor._frame_operations.handle_copy_frame()
-
-    def test_no_selected_animation_warns(self, mock_editor):
-        """No selected animation warns."""
-        del mock_editor.selected_animation
-        mock_editor._frame_operations.handle_copy_frame()
-
-    def test_none_animation_warns(self, mock_editor):
-        """None animation warns."""
-        mock_editor.selected_animation = None
-        mock_editor._frame_operations.handle_copy_frame()
-
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        "Animation 'nonexistent' not found for copying",
+    )
     def test_animation_not_found_warns(self, mock_editor):
         """Animation not in sprite warns."""
         mock_editor.selected_animation = 'nonexistent'
         mock_editor._frame_operations.handle_copy_frame()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        "Frame 99 not found in animation 'default",
+    )
     def test_frame_out_of_range_warns(self, mock_editor):
         """Frame index out of range warns."""
         mock_editor.selected_frame = 99
@@ -1030,16 +1030,16 @@ class TestHandleCopyFrame:
 class TestHandlePasteFrame:
     """Tests for FrameOperationManager.handle_paste_frame."""
 
-    def test_no_canvas_warns(self, mock_editor):
-        """No canvas doesn't crash."""
-        mock_editor.canvas = None
-        mock_editor._frame_operations.handle_paste_frame()
-
     def test_no_clipboard_warns(self, mock_editor):
         """Empty clipboard warns."""
         mock_editor._frame_operations._frame_clipboard = None
         mock_editor._frame_operations.handle_paste_frame()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        'Cannot paste frame: dimension mismatch (clipboard: 4x4, target: 8x8)',
+    )
     def test_dimension_mismatch_warns(self, mock_editor, mocker):
         """Mismatched dimensions prevent paste."""
         mock_editor._frame_operations._frame_clipboard = {
@@ -1801,18 +1801,6 @@ class TestGetCanvasPixelColor:
         result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(5, 5)
         assert result == (255, 0, 0)
 
-    def test_returns_none_no_canvas(self, mock_editor):
-        """Returns None when no canvas."""
-        mock_editor.canvas = None
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(5, 5)
-        assert result is None
-
-    def test_returns_default_on_error(self, mock_editor):
-        """Returns (0,0,0) on error from canvas interface."""
-        mock_editor.canvas.canvas_interface.get_pixel_at.side_effect = IndexError('out of bounds')
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(999, 999)
-        assert result == (0, 0, 0)
-
 
 class TestSetCanvasPixel:
     """Tests for _set_canvas_pixel."""
@@ -1821,19 +1809,6 @@ class TestSetCanvasPixel:
         """Sets pixel via canvas interface."""
         mock_editor.controller_handler.canvas._set_canvas_pixel(5, 5, (255, 0, 0))
         mock_editor.canvas.canvas_interface.set_pixel_at.assert_called_once_with(5, 5, (255, 0, 0))
-
-    def test_no_canvas_no_crash(self, mock_editor):
-        """No canvas doesn't crash."""
-        mock_editor.canvas = None
-        mock_editor.controller_handler.canvas._set_canvas_pixel(5, 5, (255, 0, 0))
-
-    def test_fallback_sets_directly(self, mock_editor):
-        """Without canvas_interface, sets pixels directly."""
-        del mock_editor.canvas.canvas_interface
-        mock_editor.controller_handler.canvas._set_canvas_pixel(1, 1, (255, 0, 0))
-        expected_idx = 1 * 32 + 1
-        assert mock_editor.canvas.pixels[expected_idx] == (255, 0, 0)
-        assert mock_editor.canvas.dirty == 1
 
 
 class TestBrushStrokeCommandUndoRedo:
@@ -1869,50 +1844,42 @@ class TestBrushStrokeCommandUndoRedo:
         mock_editor.canvas.canvas_interface.set_pixel_at.assert_called_once_with(5, 5, (0, 0, 0))
         assert mock_editor.applying_undo_redo is False
 
-    def test_no_canvas_returns_false(self, mock_editor):
-        """No canvas returns False."""
-        from bitmappy.history.commands import BrushStrokeCommand
-        from bitmappy.history.undo_redo import OperationType
-
-        mock_editor.canvas = None
-        command = BrushStrokeCommand(
-            mock_editor,
-            [(5, 5, (0, 0, 0), (255, 0, 0))],
-            OperationType.CANVAS_PIXEL_CHANGE,
-        )
-        result = command.execute()
-        assert result is False
-
 
 class TestFrameSelectionCommandUndoRedo:
-    """Tests for FrameSelectionCommand (replaces _apply_frame_selection_for_undo_redo)."""
+    """Tests for FrameSelectionCommand: it selects through the film strip coordinator."""
 
-    def test_execute_applies_selection(self, mock_editor):
-        """Execute switches to new frame."""
+    def test_execute_and_undo_select_through_the_coordinator(self, mock_editor, mocker):
+        """Execute selects the new frame, undo the old one, while applying_undo_redo is set."""
         from bitmappy.history.commands import FrameSelectionCommand
 
+        applying_while_selecting = []
+        select = mocker.patch.object(
+            mock_editor.film_strip_coordinator,
+            'select_frame_without_an_undo_step',
+            side_effect=lambda _animation, _frame: (
+                applying_while_selecting.append(mock_editor.applying_undo_redo) or True
+            ),
+        )
         command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.execute()
-        assert result is True
-        mock_editor.canvas.show_frame.assert_called_once_with('default', 1)
 
-    def test_undo_restores_selection(self, mock_editor):
-        """Undo switches back to old frame."""
+        assert command.execute() is True
+        assert command.undo() is True
+        assert select.call_args_list == [mocker.call('default', 1), mocker.call('default', 0)]
+        assert applying_while_selecting == [True, True]
+        assert mock_editor.applying_undo_redo is False
+
+    def test_a_selection_the_coordinator_cannot_make_fails(self, mock_editor, mocker):
+        """A frame that does not exist is not selected, and the command reports failure."""
         from bitmappy.history.commands import FrameSelectionCommand
 
-        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.undo()
-        assert result is True
-        mock_editor.canvas.show_frame.assert_called_once_with('default', 0)
+        mocker.patch.object(
+            mock_editor.film_strip_coordinator,
+            'select_frame_without_an_undo_step',
+            return_value=False,
+        )
+        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 99)
 
-    def test_no_canvas_returns_false(self, mock_editor):
-        """No canvas returns False."""
-        from bitmappy.history.commands import FrameSelectionCommand
-
-        mock_editor.canvas = None
-        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.execute()
-        assert result is False
+        assert command.execute() is False
 
 
 # ===========================================================================
@@ -1972,11 +1939,11 @@ class TestMarkAllFilmStripsDirty:
 class TestSynchronizeCanvasStateAfterUndo:
     """Tests for _synchronize_canvas_state_after_undo."""
 
-    def test_no_canvas_warns(self, mock_editor):
-        """No canvas warns."""
-        mock_editor.canvas = None
-        mock_editor._synchronize_canvas_state_after_undo()
-
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Current animation 'deleted' no longer exists, switching to first",
+    )
     def test_current_animation_not_found_switches(self, mock_editor, mocker):
         """Switches to first animation when current is deleted."""
         mock_editor.canvas.animated_sprite._animations = {
@@ -1986,6 +1953,11 @@ class TestSynchronizeCanvasStateAfterUndo:
         mock_editor._synchronize_canvas_state_after_undo()
         mock_editor.canvas.show_frame.assert_called_once_with('walk', 0)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Current frame 5 is invalid for animation 'default' with 1 frames",
+    )
     def test_invalid_frame_adjusts(self, mock_editor, mocker):
         """Invalid frame index is adjusted to last valid frame."""
         mock_editor.canvas.animated_sprite._animations = {
@@ -2012,6 +1984,8 @@ class TestSynchronizeCanvasStateAfterUndo:
         )
 
         mock_editor._synchronize_canvas_state_after_undo()
+        # The undo asks for a repaint; the canvas's update in that frame makes it
+        canvas.update()
 
         assert tuple(canvas.image.get_at((5, 5)))[:3] == (255, 0, 0)
         update_film_strips.assert_called()
@@ -2226,53 +2200,49 @@ class TestUpdateCanvasIndicators:
     """
 
     @staticmethod
-    def _make_indicators(*, active=True, mode='canvas', position_valid=True, has_canvas=True):
-        """Build VisualIndicators over a stand-in editor with one controller and a real canvas.
+    def _make_indicators(*, active=True, mode=ControllerMode.CANVAS, position_valid=True):
+        """Build a real editor with one controller, and its visual indicators.
 
-        The canvas is a real AnimatedCanvasSprite (8x8 pixels of 10x10 screen pixels, all
-        white) whose parent scene is the stand-in editor, so its renderer draws the
-        controller's marker from the same controller state.
+        The editor's canvas is a real AnimatedCanvasSprite of 8x8 pixels drawn 10x10 each, all
+        white, so the marker of the controller at cell (3, 4) lands at a known place.
 
         Returns:
-            tuple: (VisualIndicators, the canvas, or None without one).
+            tuple: (VisualIndicators, the canvas).
 
         """
-        controller_selection = SimpleNamespace(is_active=lambda: active)
-        controller_info = SimpleNamespace(controller_id=0, color=(255, 0, 0))
-        editor = SimpleNamespace(
-            controller_selections={0: controller_selection},
-            mode_switcher=SimpleNamespace(
-                get_controller_mode=lambda controller_id: SimpleNamespace(value=mode),
-                get_controller_position=lambda controller_id: SimpleNamespace(
-                    is_valid=position_valid,
-                    position=(3, 4),
-                ),
-            ),
+        editor = BitmapEditorScene(options={})
+        animated_sprite = AnimatedSprite()
+        frame = SpriteFrame(pygame.Surface((8, 8)))
+        frame.set_pixel_data([(255, 255, 255, 255)] * 64)
+        animated_sprite.add_animation('idle', [frame])
+        canvas = AnimatedCanvasSprite(
+            animated_sprite=animated_sprite,
+            name='Indicator Canvas',
+            x=0,
+            y=0,
+            pixels_across=8,
+            pixels_tall=8,
+            pixel_width=10,
+            pixel_height=10,
         )
-        handler = SimpleNamespace(
-            editor=editor,
-            find_controller_info=lambda controller_id: controller_info,
+        canvas.parent_scene = editor
+        editor.canvas = canvas
+        selection = ControllerSelection(controller_id=0, instance_id=INDICATOR_INSTANCE)
+        if active:
+            selection.activate()
+        editor.controller_selections[0] = selection
+        editor.mode_switcher.register_controller(0, mode)
+        editor.mode_switcher.save_controller_position(0, (3, 4))
+        position = editor.mode_switcher.get_controller_position(0)
+        assert position is not None
+        position.is_valid = position_valid
+        editor.multi_controller_manager.controllers[INDICATOR_INSTANCE] = ControllerInfo(
+            controller_id=0,
+            instance_id=INDICATOR_INSTANCE,
+            status=ControllerStatus.ACTIVE,
+            color=(255, 0, 0),
         )
-        editor.controller_handler = handler
-        canvas = None
-        if has_canvas:
-            animated_sprite = AnimatedSprite()
-            frame = SpriteFrame(pygame.Surface((8, 8)))
-            frame.set_pixel_data([(255, 255, 255, 255)] * 64)
-            animated_sprite.add_animation('idle', [frame])
-            canvas = AnimatedCanvasSprite(
-                animated_sprite=animated_sprite,
-                name='Indicator Canvas',
-                x=0,
-                y=0,
-                pixels_across=8,
-                pixels_tall=8,
-                pixel_width=10,
-                pixel_height=10,
-            )
-            canvas.parent_scene = editor
-            editor.canvas = canvas
-        return VisualIndicators(handler), canvas
+        return VisualIndicators(editor.controller_handler), canvas
 
     def test_controller_in_canvas_mode_forces_redraw(self):
         """An active controller at a valid canvas position redraws the canvas with its marker."""
@@ -2280,6 +2250,8 @@ class TestUpdateCanvasIndicators:
         image_before = canvas.image
 
         indicators._update_canvas_indicators()
+        # The controller step runs after the canvas updated: the frame's last step repaints
+        canvas.repaint_if_requested()
 
         assert canvas.image is not image_before
         # The marker sits in cell (3, 4) (screen x 30..39, y 40..49): a red ring, then
@@ -2293,7 +2265,7 @@ class TestUpdateCanvasIndicators:
         'controller_state',
         [
             {'active': False},
-            {'mode': 'film_strip'},
+            {'mode': ControllerMode.FILM_STRIP},
             {'position_valid': False},
         ],
         ids=['inactive', 'other_mode', 'invalid_position'],
@@ -2304,10 +2276,7 @@ class TestUpdateCanvasIndicators:
         image_before = canvas.image
 
         indicators._update_canvas_indicators()
+        # As in the frame: a redraw asked for would happen here
+        canvas.repaint_if_requested()
 
         assert canvas.image is image_before
-
-    def test_editor_without_canvas_is_ignored(self):
-        """Before the canvas exists the update is a no-op instead of an error."""
-        indicators, _ = self._make_indicators(has_canvas=False)
-        indicators._update_canvas_indicators()

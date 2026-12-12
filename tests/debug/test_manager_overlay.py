@@ -15,9 +15,10 @@ from glitchygames.debug import DebugFrameInfo
 from glitchygames.debug.overlay import DebugOverlay, DebugPanel
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine import GameEngine
-from glitchygames.events import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
+from glitchygames.sprites import RootSprite
 from tests.display_canvas import show_canvas_on_new_display
 
 # Wider than a window manager's smallest window: XQuartz's widens a 64-pixel window to 72, so a
@@ -63,7 +64,16 @@ class PausedGameplayScene(Scene):
     NAME = 'Clockwork Keep'
 
 
-def focused_sprite(*, is_active: bool) -> pygame.sprite.DirtySprite:
+class FocusableSprite(RootSprite):
+    """A sprite with keyboard focus or not, as an input box has (``is_active``)."""
+
+    def __init__(self, *, is_active: bool) -> None:
+        """Focused or not, in a group of its own."""
+        super().__init__()
+        self.is_active = is_active
+
+
+def focused_sprite(*, is_active: bool) -> FocusableSprite:
     """Return a sprite whose keyboard focus (is_active) is as given.
 
     Args:
@@ -73,9 +83,7 @@ def focused_sprite(*, is_active: bool) -> pygame.sprite.DirtySprite:
         The sprite.
 
     """
-    sprite = pygame.sprite.DirtySprite()
-    sprite.is_active = is_active  # type: ignore[attr-defined]
-    return sprite
+    return FocusableSprite(is_active=is_active)
 
 
 @pytest.fixture
@@ -119,7 +127,7 @@ def key_down(key):
         A HashableEvent.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, mod=0, unicode='')
+    return KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='')
 
 
 def pixels_of(surface):

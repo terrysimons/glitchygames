@@ -29,14 +29,17 @@ antialiasing follows ``FontManager.antialias()``.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
-import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.fonts import font_manager
+from glitchygames.fonts.font_manager import TextFont
 
 from .sprite import Sprite
+
+if TYPE_CHECKING:
+    import pygame
 
 
 class HudAnchor(StrEnum):
@@ -60,10 +63,10 @@ class HudLabelStyle(BaseModel):
 
     """
 
-    # A pygame Font is not a pydantic type: it is held as it is, never validated or copied
+    # A TextFont is not a pydantic type: it is held as it is, never validated or copied
     model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
 
-    font: pygame.font.Font
+    font: TextFont
     color: tuple[int, int, int]
     anchor: HudAnchor = HudAnchor.TOP_LEFT
     shadow_color: tuple[int, int, int] | None = None

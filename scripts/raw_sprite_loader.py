@@ -20,7 +20,7 @@ from glitchygames.engine import GameEngine
 from glitchygames.pixels import rgb_565_triplet_generator, rgb_triplet_generator
 from glitchygames.render_target import display_surface
 from glitchygames.scenes import Scene
-from glitchygames.sprites import SPRITE_GLYPHS, Sprite
+from glitchygames.sprites import CORE_SPRITE_GLYPHS, Sprite
 
 # Its level is the command line's (--log-level; debug shows this demo's debug lines): never
 # set here, where at import it reached every game.* logger of a process importing it (BUGS.md #236)
@@ -174,9 +174,11 @@ class BitmappyLegacySprite(Sprite):
         config.set('sprite', 'name', self.name or '')
 
         # Generate the color key using universal character set
-        universal_chars: str = SPRITE_GLYPHS
+        # The legacy INI format names a section after each glyph, so it keeps to the core 64: the
+        # longer list holds `[`, `]` and `=`, which an INI section name cannot hold safely.
+        universal_chars: str = CORE_SPRITE_GLYPHS
 
-        # Assign characters sequentially from SPRITE_GLYPHS
+        # Assign characters sequentially from the core glyphs
         for char_index, color in enumerate(colors):
             if char_index >= len(universal_chars):
                 msg = f'Too many colors (max {len(universal_chars)})'

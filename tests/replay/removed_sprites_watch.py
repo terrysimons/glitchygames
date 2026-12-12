@@ -98,7 +98,7 @@ def main() -> ExitCode:
             watch.check()
         return real_id_for(self, sprite)
 
-    tracing.StableSpriteIds.id_for = watching_id_for  # ty: ignore[invalid-assignment]
+    tracing.StableSpriteIds.id_for = watching_id_for
     exit_code = replay_recording_in_this_process(
         console_script=console_script, path=Path(recording)
     )

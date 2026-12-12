@@ -40,6 +40,8 @@ from glitchygames.process import OutputCapture, run_command
 from tests.ansible_inventory import inventory_group, natural_key, raspberry_pi_hosts
 from tests.ansible_rendering import compiled_template
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PLAYBOOK_PATH = PROJECT_ROOT / 'ansible' / 'raspberry_pi_runner.yml'
 ROLES = PROJECT_ROOT / 'ansible' / 'roles'

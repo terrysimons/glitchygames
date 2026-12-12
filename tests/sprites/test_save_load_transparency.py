@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pygame
 
-from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.sprites.animated import TRANSPARENCY_KEY_COLOR, AnimatedSprite, SpriteFrame
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 
 
@@ -115,9 +115,9 @@ class TestSaveLoadTransparency(unittest.TestCase):
         # Use RGBA pixels (with alpha channel)
         frame.pixels = [
             (255, 255, 255, 255),
-            (255, 0, 255, 255),  # Row 0: White, Magenta
-            (255, 0, 255, 255),
-            (255, 0, 0, 128),  # Row 1: Magenta, Red (semi-transparent)
+            TRANSPARENCY_KEY_COLOR,  # Row 0: White, the transparency key
+            TRANSPARENCY_KEY_COLOR,
+            (255, 0, 0, 128),  # Row 1: the key, Red (semi-transparent)
         ]
 
         sprite.add_animation('idle', [frame])
@@ -295,7 +295,7 @@ class TestSaveLoadTransparency(unittest.TestCase):
             frame = SpriteFrame(surface, duration=0.5)
 
             # Create pixel data with RGBA (with alpha)
-            pixels = [(255, 0, 255, 255)] * 4  # All transparent initially
+            pixels: list[tuple[int, ...]] = [TRANSPARENCY_KEY_COLOR] * 4  # All the key at first
             if frame_idx == 0:
                 pixels[0] = (255, 255, 255, 255)  # White at (0,0)
             else:

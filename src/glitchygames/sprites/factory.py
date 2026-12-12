@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from .bitmappy_sprite import BitmappySprite
 
 from .constants import DEFAULT_FILE_FORMAT
-from .sprite_toml import analyze_sprite_content, parse_sprite_toml
+from .sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, analyze_sprite_content, parse_sprite_toml
 
 # Error message constants for TRY003 compliance
 _ERR_UNSUPPORTED_FORMAT_ANALYZE = (
@@ -205,6 +205,7 @@ class SpriteFactory:
         sprite: BitmappySprite | AnimatedSprite,
         filename: str,
         file_format: str = DEFAULT_FILE_FORMAT,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> None:
         """Save a sprite to a file with automatic type detection.
 
@@ -213,19 +214,32 @@ class SpriteFactory:
             filename: Path where to save the sprite file.
             file_format: Output format. Only "toml" (the default) is supported; the sprite's
                 save raises ValueError for any other.
+            version: The sprite format version written (``AnimatedSprite.to_text``).
 
         """
         if hasattr(sprite, 'animations'):  # It's an AnimatedSprite
-            SpriteFactory._save_animated_sprite(sprite, filename, file_format)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+            SpriteFactory._save_animated_sprite(sprite, filename, file_format, version=version)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
         else:  # It's a BitmappySprite
-            SpriteFactory._save_static_sprite(sprite, filename, file_format)  # type: ignore[arg-type]
+            SpriteFactory._save_static_sprite(sprite, filename, file_format, version=version)  # type: ignore[arg-type]
 
     @staticmethod
-    def _save_static_sprite(sprite: BitmappySprite, filename: str, file_format: str) -> None:
+    def _save_static_sprite(
+        sprite: BitmappySprite,
+        filename: str,
+        file_format: str,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
         """Save a static sprite to a file."""
-        sprite._save(filename, file_format)  # pyright: ignore[reportPrivateUsage]
+        sprite._save(filename, file_format, version=version)  # pyright: ignore[reportPrivateUsage]
 
     @staticmethod
-    def _save_animated_sprite(sprite: AnimatedSprite, filename: str, file_format: str) -> None:
+    def _save_animated_sprite(
+        sprite: AnimatedSprite,
+        filename: str,
+        file_format: str,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
         """Save an animated sprite to a file."""
-        sprite.save(filename, file_format)
+        sprite.save(filename, file_format, version=version)

@@ -236,6 +236,9 @@ class TestGettingAndPlaying:
         with pytest.raises(NotImplementedError, match='M4'):
             engine.sound('coin').play(position=(1.0, 2.0))
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.library', 'was not got from an audio engine: its plays are silent'
+    )
     def test_a_sound_from_a_bare_library_plays_silently(self, caplog):
         library, _ = make_library()
         sound = library.sound('coin', scene_sound_directory=FIXTURE_SOUNDS)

@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 import pygame
 import pytest
 
+import glitchygames
 from glitchygames import ai_console, clock
 from glitchygames.ai.local_service import DEFAULT_BASE_URL, LocalAIClient
 from glitchygames.ai_console import (
@@ -42,6 +43,7 @@ from glitchygames.scenes import Scene
 from glitchygames.services import SpriteGenerationService
 from glitchygames.services.config import ServiceConfig
 from glitchygames.sprites.spawned import SpawnedSprite
+from glitchygames.testing import ai_reads
 from glitchygames.testing.keys import qwerty_scancode
 from tests.ai_service_stand_in import install
 from tests.services.stand_in_ai_client import FakeAIClient
@@ -49,7 +51,7 @@ from tests.services.test_sprite_generation_service import VALID_STATIC_TOML
 from tests.test_ai_link import FakeInnerSources
 
 # Every install here can run its control script, on Windows too (tests/ai_service_stand_in.py)
-pytestmark = pytest.mark.usefixtures('stand_in_ai_control_scripts')
+pytestmark = pytest.mark.usefixtures('declared_warnings_only', 'stand_in_ai_control_scripts')
 
 WAIT_SECONDS = 10.0
 GRAVE = pygame.K_BACKQUOTE
@@ -798,6 +800,43 @@ def test_describing_a_scene_changes_nothing_and_is_bounded(scene):
     assert [sprite.rect for sprite in scene.all_sprites] == rects
 
 
+def test_what_a_game_describes_reaches_the_ai_with_the_introspections_path_rule(scene, mocker):
+    """describe_for_ai is the game's own channel to the AI: its paths follow the same rule.
+
+    A save file in the user's folder is named by its file name and an engine file relative to its
+    package; an API route is not a path and stays as it is. A sprite named by its file follows the
+    rule too.
+    """
+    engine_file = Path(glitchygames.__file__).parent / 'assets' / 'raspberry.toml'
+    save_file = Path.home() / 'Library' / 'saves' / 'slot1.json'
+    mocker.patch.object(
+        scene,
+        'describe_for_ai',
+        return_value={
+            'save': str(save_file),
+            'level': engine_file,
+            'route': '/api/v1/sprites',
+            'by_file': {str(engine_file): 1},
+            'recent': [str(save_file)],
+        },
+    )
+    scene.all_sprites.add(Watched(str(engine_file)))
+
+    description = json.loads(json.dumps(describe_scene(scene=scene)))
+
+    assert description['game'] == {
+        'save': 'slot1.json',
+        'level': 'glitchygames/assets/raspberry.toml',
+        'route': '/api/v1/sprites',
+        'by_file': {'glitchygames/assets/raspberry.toml': 1},
+        'recent': ['slot1.json'],
+    }
+    assert 'glitchygames/assets/raspberry.toml' in [
+        sprite['name'] for sprite in description['sprites']
+    ]
+    ai_reads.check_ai_read_names_no_private_path(description=description, subject='describe_scene')
+
+
 def test_a_sprite_with_no_name_or_rect_is_still_described(scene):
     """Whatever's in the group can be read."""
     scene.all_sprites.add(pygame.sprite.DirtySprite())
@@ -1113,6 +1152,7 @@ def test_history_is_named_for_the_games_package(console, scene):
     assert console._history_path().name == 'glitchygames.jsonl'
 
 
+@pytest.mark.expected_log('ERROR', 'game.ai_console', 'The AI console failed')
 def test_a_worker_failure_reaches_the_screen(console):
     """A disk error is text, not a dead thread."""
 
@@ -1755,11 +1795,7 @@ class TestTheDoors:
             The doors.
 
         """
-        inner = FakeInnerSources(events=events)
-        inner.input_snapshot = lambda: polled
-        inner.draws_overlay = False
-        inner.draw_overlay = lambda *, surface: None
-        inner.end_frame = lambda **_arguments: None
+        inner = FakeInnerSources(events=events, polled=polled)
         return AiHostSources(
             inner=inner, link=AiLink(locations=ServiceLocations.in_one_folder(root=tmp_path))
         )
@@ -1776,9 +1812,11 @@ class TestTheDoors:
         doors.draw_overlay(surface=surface)
         assert surface.get_at((315, 235))[:3] == (200, 0, 0)
 
-        doors.inner.events = [key_event(pygame.KEYDOWN, GRAVE)]
+        inner = doors.inner
+        assert isinstance(inner, FakeInnerSources)
+        inner.events = [key_event(pygame.KEYDOWN, GRAVE)]
         assert doors.pump_events() == []
-        doors.inner.events = []
+        inner.events = []
 
         assert doors.draws_overlay is True
         doors.draw_overlay(surface=surface)
@@ -1985,6 +2023,11 @@ def test_a_sprite_that_cannot_be_saved_still_appears(tmp_path, scene):
     assert [spawn.sprite_name for spawn in posted_spawns()] == ['heart']
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.services.sprite_generation',
+    'AI response validation failed: Missing [sprite] section',
+)
 def test_a_failed_generation_posts_nothing(tmp_path, scene):
     """The service's own error, and no spawn."""
     console = sprite_console(tmp_path=tmp_path, scene=scene, replies=['no sprite here'])
@@ -2009,6 +2052,7 @@ def test_a_sprite_whose_text_does_not_build_posts_nothing(tmp_path, scene, mocke
     assert not (tmp_path / 'sprites').exists()
 
 
+@pytest.mark.expected_log('ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed')
 def test_an_unreachable_service_is_named(tmp_path, scene):
     """The AI service's address, and that it cannot be reached."""
     console = sprite_console(
@@ -2111,6 +2155,7 @@ def test_a_sprite_whose_name_is_not_text_fails_naming_the_field(tmp_path, scene)
     assert console.running is None
 
 
+@pytest.mark.expected_log('ERROR', 'game.ai_console', 'Generating a sprite failed')
 def test_an_unexpected_worker_failure_ends_the_sprite_request(tmp_path, scene, mocker):
     """Whatever the worker raises, the request fails and the next one can start."""
     console = sprite_console(tmp_path=tmp_path, scene=scene, replies=[VALID_STATIC_TOML])

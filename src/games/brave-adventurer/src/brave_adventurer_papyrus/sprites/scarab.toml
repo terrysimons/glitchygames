@@ -1,22 +1,19 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "scarab"
-description = "Rolling scarab beetle enemy"
+description = """Rolling scarab beetle enemy, 8-bit+ art drawn for 1x"""
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
-offset_x = 1
+offset_x = 2
 offset_y = 0
-width = 8
-height = 7
+width = 16
+height = 14
 
-
-[colors]
-"█" = { red = 255, green = 0, blue = 255 }
-"b" = { red = 40, green = 60, blue = 100 }
-"B" = { red = 30, green = 50, blue = 90 }
-"O" = { red = 220, green = 190, blue = 50 }
-"L" = { red = 25, green = 40, blue = 70 }
-
-# Roll animation - body rotates
 [[animation]]
 namespace = "roll"
 frame_interval = 0.1
@@ -25,51 +22,211 @@ loop = true
 [[animation.frame]]
 namespace = "roll"
 pixels = """
-███bbbb███
-██bbbbbb██
-█bbbObbbb█
-█bbbbObbb█
-██bbbbbb██
-██bbbbbb██
-█L██████L█
-██████████
+███████AAAAAB███████
+█████AACCCCDCEF█████
+█████ACCGCHDHDI█████
+███AACCHCJAJAJAKL███
+███MEMNOPPOOOOOQI███
+██AGCGJKPRRMJJENMI██
+██SCGHMEQRTTHJNMKI██
+███UGVJJOATTJKMKI███
+███BVJJEQAJJKVKNI███
+████MJENQHVNVKNI████
+████IENMQJOKKNQI████
+█████IIIIIIIIII█████
+██WI████████████WI██
+██II████████████II██
+████████████████████
+████████████████████
 """
 
 [[animation.frame]]
 namespace = "roll"
 pixels = """
-███bbbb███
-██bbbbbb██
-█bbbbbbbb█
-█bbbOObbb█
-██bbbbbb██
-██bbbbbb██
-██L████L██
-██████████
+███████AAAAAX███████
+█████AACCCCDCEF█████
+█████ACCCCUDHAI█████
+███AACCGCJAJAJAKL███
+███MEVKOQQQQOOQQI███
+██AGCGJKEQUMJJENMI██
+██SCGHMEPRRRJENMKI██
+███AGMEERRTTJKMKI███
+███BVJEEKQAJKVKNI███
+████VJENVQUKVKNI████
+████MENMMQJMKNQI████
+████KNIIIIIIIIOI████
+████WI████████WI████
+████II████████II████
+████████████████████
+████████████████████
 """
 
 [[animation.frame]]
 namespace = "roll"
 pixels = """
-███bbbb███
-██bbbbbb██
-█bbbbObbb█
-█bbbObbbb█
-██bbbbbb██
-██bbbbbb██
-█L██████L█
-██████████
+███████AAAAAB███████
+█████AACCCCACEF█████
+█████ACCGCHDHDI█████
+███AACCHCEUJAHAML███
+███MEMNOQQPRNNOQI███
+██AGCGJKEPRTHHENMI██
+██SCGHKEPRTDHJNMKI██
+███UHMEERTNDHKMNI███
+███BVJEEMJOAKMKOI███
+████MJEKEEQHMKOI████
+████IENVMMQENOQI████
+█████IIIIIIIIII█████
+██WI████████████WI██
+██II████████████II██
+████████████████████
+████████████████████
 """
 
 [[animation.frame]]
 namespace = "roll"
 pixels = """
-███bbbb███
-██bbbbbb██
-█bbbbbbbb█
-█bbOObbbb█
-██bbbbbb██
-██bbbbbb██
-██L████L██
-██████████
+███████AAAAAX███████
+█████AACCCCDCEF█████
+█████ACCCCUDHDI█████
+███AACCGCHDHAJAKL███
+███KVMNOOOOOOOQQI███
+██AHCHJMJJHOAEVOMI██
+██ICGJPRRRVOAEOKNI██
+███UHMRRTTHOUNMNI███
+███SVJJJMJJQHMKOI███
+████VJJMEEEQJKOI████
+████MEKVVMOQENQI████
+████KKIIIIIIIIOI████
+████WI████████WI████
+████II████████II████
+████████████████████
+████████████████████
 """
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."A"]
+red = 101
+green = 138
+blue = 194
+
+[colors."B"]
+red = 82
+green = 158
+blue = 174
+
+[colors."C"]
+red = 170
+green = 200
+blue = 238
+
+[colors."D"]
+red = 124
+green = 158
+blue = 208
+
+[colors."E"]
+red = 43
+green = 73
+blue = 130
+
+[colors."F"]
+red = 54
+green = 126
+blue = 158
+
+[colors."G"]
+red = 147
+green = 179
+blue = 223
+
+[colors."H"]
+red = 63
+green = 101
+blue = 163
+
+[colors."I"]
+red = 10
+green = 20
+blue = 60
+
+[colors."J"]
+red = 53
+green = 87
+blue = 146
+
+[colors."K"]
+red = 20
+green = 38
+blue = 82
+
+[colors."L"]
+red = 34
+green = 92
+blue = 132
+
+[colors."M"]
+red = 25
+green = 47
+blue = 97
+
+[colors."N"]
+red = 16
+green = 30
+blue = 66
+
+[colors."O"]
+red = 12
+green = 21
+blue = 51
+
+[colors."P"]
+red = 222
+green = 176
+blue = 48
+
+[colors."Q"]
+red = 8
+green = 12
+blue = 36
+
+[colors."R"]
+red = 198
+green = 149
+blue = 39
+
+[colors."S"]
+red = 22
+green = 56
+blue = 96
+
+[colors."T"]
+red = 174
+green = 123
+blue = 31
+
+[colors."U"]
+red = 78
+green = 117
+blue = 179
+
+[colors."V"]
+red = 33
+green = 59
+blue = 113
+
+[colors."W"]
+red = 25
+green = 29
+blue = 50
+
+[colors."X"]
+red = 110
+green = 190
+blue = 190
+

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, MAX_PER_PIXEL_ALPHA, RGBA_COMPONENT_COUNT
+from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
 
-from .alpha import convert_sprite_to_alpha_format, parse_toml_sprite_data
+from .alpha import parse_toml_sprite_data
 from .constants import LOG
 from .pixel_ops import render_frame_to_ascii, render_frames_side_by_side
 from .training_library import (
@@ -21,6 +21,7 @@ from .training_library import (
 from .utils import SPRITE_CONFIG_DIR
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from glitchygames.sprites import BitmappySprite
@@ -48,7 +49,7 @@ def _sprite_has_per_pixel_alpha(sprite: AnimatedSprite | object) -> bool:
     return False
 
 
-def _pixels_have_alpha(pixels: list[tuple[int, ...]]) -> bool:
+def _pixels_have_alpha(pixels: Sequence[tuple[int, ...]]) -> bool:
     """Check if any pixels in a list have non-opaque alpha.
 
     Args:
@@ -115,41 +116,30 @@ def _render_animated_sprite_ascii(
 
 
 def _get_sprite_color_count(sprite: AnimatedSprite | BitmappySprite) -> int:
-    """Get the number of colors in a sprite's color map.
+    """Count the colors a sprite draws: its distinct visible pixel colors, in every frame.
+
+    Read from the pixels rather than a color map, so both sprite types answer alike (a
+    BitmappySprite keeps no color map) and the transparency key, which nothing sees, is not one.
 
     Args:
-        sprite: A sprite object.
+        sprite: The loaded sprite.
 
     Returns:
-        Number of colors.
+        How many distinct colors its visible pixels hold (alpha above 0).
 
     """
-    if hasattr(sprite, 'color_map'):
-        return len(sprite.color_map)  # type: ignore[union-attr] # ty: ignore[invalid-argument-type]
-    if hasattr(sprite, '_color_map'):
-        return len(sprite._color_map)  # type: ignore[reportPrivateUsage] # ty: ignore[invalid-argument-type]
-    return 0
-
-
-def _get_sprite_alpha_type(sprite: AnimatedSprite | BitmappySprite) -> str:
-    """Determine the alpha type of a sprite (indexed or per-pixel).
-
-    Args:
-        sprite: A sprite object.
-
-    Returns:
-        Either "indexed" or "per-pixel".
-
-    """
-    if not hasattr(sprite, 'color_map'):
-        return 'indexed'
-
-    for color_value in sprite.color_map.values():  # type: ignore[union-attr] # ty: ignore[missing-attribute]
-        if isinstance(color_value, (list, tuple)) and len(color_value) >= RGBA_COMPONENT_COUNT:  # type: ignore[arg-type]
-            alpha = color_value[3]  # type: ignore[index]
-            if isinstance(alpha, (int, float)) and 0 <= alpha <= MAX_PER_PIXEL_ALPHA:
-                return 'per-pixel'
-    return 'indexed'
+    if isinstance(sprite, AnimatedSprite):
+        pixels = [
+            pixel
+            for frames in sprite.animations.values()
+            for frame in frames
+            for pixel in frame.get_pixel_data()
+        ]
+    else:
+        pixels = list(sprite.pixels)
+    return len({
+        tuple(pixel) for pixel in pixels if len(pixel) < RGBA_COMPONENT_COUNT or pixel[3] > 0
+    })
 
 
 def _calculate_animation_duration(
@@ -247,7 +237,8 @@ def _log_colorized_sprite_output(
 
     sprite_type = 'animated' if isinstance(sprite, AnimatedSprite) else 'static'
     color_count = _get_sprite_color_count(sprite)
-    alpha_type = _get_sprite_alpha_type(sprite)
+    # The same answer as the per-pixel alpha line above, not a second rule
+    alpha_type = 'per-pixel' if has_alpha else 'indexed'
     total_duration, is_looped = _calculate_animation_duration(sprite, sprite_type)
     duration_str = _format_duration_string(sprite_type, total_duration, is_looped=is_looped)
 
@@ -278,7 +269,6 @@ def _process_config_file(config_file: Path) -> dict[str, Any] | None:
     # An unreadable or malformed sprite file is skipped: it adds no training data
     try:
         config_data, sprite_data = parse_toml_sprite_data(config_file)
-        converted_sprite_data = convert_sprite_to_alpha_format(sprite_data)
     except (FileNotFoundError, PermissionError, ValueError, KeyError) as e:
         LOG.warning(f'Error loading sprite config {config_file}: {e}')
         return None
@@ -299,11 +289,11 @@ def _process_config_file(config_file: Path) -> dict[str, Any] | None:
         FileNotFoundError,
         PermissionError,
     ) as e:
-        LOG.warning(f'Could not create colorized output for {config_file.name}: {e}')
-        import traceback
-
-        LOG.warning(f'Traceback: {traceback.format_exc()}')
-    return converted_sprite_data
+        # One record, its traceback attached (it was a second WARNING built by hand)
+        LOG.warning(
+            'Could not create colorized output for %s: %s', config_file.name, e, exc_info=True
+        )
+    return sprite_data
 
 
 def load_ai_training_data() -> TrainingLibrary:

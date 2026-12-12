@@ -1,6 +1,7 @@
 """Fuzzed valid instruments never render NaN or infinity (AUD-RT-004)."""
 
 import numpy as np
+import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
@@ -114,6 +115,8 @@ DENORMAL_LEVEL_SPEC = spec_for(
 )
 
 
+# Valid specs may clip (the engine keeps the author's levels), and which are drawn varies
+@pytest.mark.expected_log('WARNING', 'game.audio.render', 'above full scale: clipped', count=None)
 @settings(derandomize=True, database=None, max_examples=200)
 @example(spec=DENORMAL_LEVEL_SPEC)
 @given(spec=valid_specs())
@@ -125,6 +128,8 @@ def test_fuzzed_valid_specs_never_produce_non_finite_output(spec):
     assert np.isfinite(rendered.peak)
 
 
+# Valid specs may clip (the engine keeps the author's levels), and which are drawn varies
+@pytest.mark.expected_log('WARNING', 'game.audio.render', 'above full scale: clipped', count=None)
 @settings(derandomize=True, database=None, max_examples=200)
 @given(spec=valid_specs())
 def test_the_rendered_frame_count_is_the_render_length(spec):

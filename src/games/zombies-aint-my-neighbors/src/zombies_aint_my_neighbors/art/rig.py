@@ -243,13 +243,15 @@ class Canvas:
 
 
 def silhouette(rows: Grid | tuple[str, ...]) -> tuple[str, ...]:
-    """Return rows with every drawn cell as ``#`` and every transparent one as ``.``.
+    """Return rows with every drawn cell as ``#`` and every transparent one as ``TRANSPARENT``.
 
     Returns:
         The silhouette rows.
 
     """
-    return tuple(''.join('.' if cell == TRANSPARENT else '#' for cell in row) for row in rows)
+    return tuple(
+        ''.join(TRANSPARENT if cell == TRANSPARENT else '#' for cell in row) for row in rows
+    )
 
 
 def hand_positions(*, pose: Pose) -> tuple[tuple[int, int], ...]:

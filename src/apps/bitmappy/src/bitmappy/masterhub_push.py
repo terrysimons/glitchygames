@@ -117,7 +117,7 @@ class _Canvas(Protocol):
 class _Scene(Protocol):
     """What the push touches on the scene: its sprite, its strips' playback and its color picker."""
 
-    selected_animation: str | None
+    selected_animation: str
 
     @property
     def canvas(self) -> _Canvas: ...

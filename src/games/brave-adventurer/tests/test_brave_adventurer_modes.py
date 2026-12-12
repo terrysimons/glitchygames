@@ -9,6 +9,7 @@ it always has.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -16,21 +17,57 @@ from typing import TYPE_CHECKING, Self
 
 import pygame
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 import brave_adventurer
 import brave_adventurer_modes
 import brave_adventurer_papyrus
 from brave_adventurer import game as brave_adventurer_game
 from brave_adventurer.game import BraveAdventurerScene
+from brave_adventurer_core.constants import HUD_SHADOW_COLOR, HUD_TEXT_COLOR
+from brave_adventurer_core.fonts import GAME_FONT_CATALOG_PACKAGE, game_font
 from brave_adventurer_modes import GAMES_BY_NAME, game_for_recording, launcher, recorded_game
-from brave_adventurer_modes.title import GAME_CHOICES, GameChoiceCard, TitleScene
+from brave_adventurer_modes.title import (
+    CARD_PADDING,
+    CHOSEN_NAME_COLOR,
+    GAME_CHOICES,
+    HELP_TEXT,
+    SUBTITLE_TEXT,
+    TITLE_TEXT,
+    GameChoiceCard,
+    TitleScene,
+)
 from brave_adventurer_papyrus import game as papyrus_game
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
+from glitchygames.checks import required
+from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
+from glitchygames.engine_context import current_context
+from glitchygames.events import ControllerButtonEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts import FontManager
+from glitchygames.fonts import loader as loader_module
+from glitchygames.fonts.catalog import CORE_FACE_IDS, FontEntry, download_url, engine_catalog
+from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
+from glitchygames.fonts.fetch import font_client
+from glitchygames.fonts.font_cache import (
+    FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
+    FONT_CACHE_ROOT_VARIABLE,
+)
+from glitchygames.fonts.font_manager import font_file_of, render_line
+from glitchygames.fonts.resolver import (
+    declared_font_ids,
+    game_catalog,
+    game_font_package,
+    missing_fonts,
+)
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
-from glitchygames.recording import post_input_event
+from glitchygames.recording import FONTS_HEADER_FIELD, post_input_event
+from glitchygames.replay.tools.font_cache_tools import (
+    font_cache_fill_on_the_game,
+    font_credits_on_the_game,
+)
 from glitchygames.replay.tools.golden_traces import (
     SCREEN_RESOLUTION,
     GoldenTraceEngine,
@@ -42,8 +79,11 @@ from glitchygames.replay.tools.golden_traces import (
     release,
 )
 from glitchygames.scenes import SceneManager
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.tracing import read_trace_result, write_trace
 from tests.display_canvas import show_canvas_on_new_display
+from tests.fonts.catalog_checks import store_filled_engine_faces
+from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -57,6 +97,8 @@ PAPYRUS_GOLDEN = REPLAY_FIXTURES_DIRECTORY / 'golden-papyrus.jsonl.gz'
 # Another game's recording: the launcher must refuse it, not show the title screen
 MR_MUNCHER_GOLDEN = PROJECT_ROOT / 'src/games/mr-muncher/tests/fixtures/replays/golden.jsonl.gz'
 FRAME_SECONDS = 1 / 60
+# Frames a screen runs before a test reads its pixels
+IDLE_FRAMES = 30
 SCREEN_SIZE = (800, 480)
 
 
@@ -70,6 +112,24 @@ def _start_display():
         # The harness's canvas pattern on it: a new display is black, which its black-frame
         # guard fails
         show_canvas_on_new_display(size=SCREEN_SIZE)
+
+
+def _pixels_of_color(
+    *, surface: pygame.Surface, color: tuple[int, int, int]
+) -> set[tuple[int, int]]:
+    """Return where a surface shows exactly a color, fully opaque.
+
+    Returns:
+        The (x, y) of each such pixel.
+
+    """
+    width, height = surface.get_size()
+    return {
+        (x, y)
+        for y in range(height)
+        for x in range(width)
+        if tuple(surface.get_at((x, y))) == (*color, 255)
+    }
 
 
 def _replay_arguments(recording: Path) -> list[str]:
@@ -321,6 +381,84 @@ class TestTheTitleScreen:
             assert 'sprite-sheet' in GAME_CHOICES[1].description
 
     @pytest.mark.draws_frames
+    def test_the_cards_are_drawn_in_tiny5(self, tmp_path):
+        """The cards' fonts: the game's declared face, one cached font each, on its 8-px grid."""
+        with _title_screen(tmp_path) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, TitleScene)
+            cards = [sprite for sprite in scene.all_sprites if isinstance(sprite, GameChoiceCard)]
+
+            assert all(card._name_font is game_font(size=32) for card in cards)
+            assert all(card._description_font is game_font(size=16) for card in cards)
+            for card in cards:
+                for font in (card._name_font, card._description_font):
+                    assert font.font.name == 'Tiny5'
+                    assert font.point_size % 8 == 0
+
+    @pytest.mark.draws_frames
+    def test_the_title_lines_are_drawn_in_tiny5(self, tmp_path):
+        """Each line is the face's own render at a multiple of 8 px, never a scaled image."""
+        with _title_screen(tmp_path) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, TitleScene)
+            lines = [s for s in scene.all_sprites if isinstance(s, CenteredLineSprite)]
+            expected = [
+                (TITLE_TEXT, HUD_SHADOW_COLOR, 48),
+                (TITLE_TEXT, CHOSEN_NAME_COLOR, 48),
+                (SUBTITLE_TEXT, HUD_TEXT_COLOR, 24),
+                (HELP_TEXT, HUD_TEXT_COLOR, 16),
+            ]
+            assert len(lines) == len(expected)
+            for line, (text, color, size) in zip(lines, expected, strict=True):
+                drawn = render_line(font=game_font(size=size), text=text, color=color)
+                assert pygame.image.tobytes(line.image, 'RGBA') == pygame.image.tobytes(
+                    drawn, 'RGBA'
+                ), text
+
+    @pytest.mark.draws_frames
+    def test_nothing_on_the_title_screen_is_clipped_or_overlaps(self, tmp_path):
+        """Invariant, read on the screen after idle frames: every line whole and apart.
+
+        Whatever the game's face measures: each line and card lies on the screen, the title,
+        subtitle, cards and help never meet, each card's text fits inside it, and the screen
+        shows every pixel of each line's ink (a clipped line would show fewer).
+        """
+        with _title_screen(tmp_path) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, TitleScene)
+            for _ in range(IDLE_FRAMES):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            screen = pygame.display.get_surface()
+            screen_rect = screen.get_rect()
+            lines = [s for s in scene.all_sprites if isinstance(s, CenteredLineSprite)]
+            cards = [s for s in scene.all_sprites if isinstance(s, GameChoiceCard)]
+            # The title's shadow sits under the title by design: the title stands for both
+            _, title, subtitle, help_line = lines
+            apart = [title.rect.union(lines[0].rect), subtitle.rect, *(c.rect for c in cards)]
+            apart.append(help_line.rect)
+            for rect in (*apart, *(line.rect for line in lines)):
+                assert screen_rect.contains(rect), rect
+            for index, rect in enumerate(apart):
+                assert rect.collidelist(apart[index + 1 :]) == -1, rect
+            for card in cards:
+                inner_width = card.rect.width - 2 * CARD_PADDING
+                for font, text in (
+                    (card._name_font, card.choice.title),
+                    (card._description_font, card.choice.description),
+                ):
+                    assert font.size(text)[0] <= inner_width, text
+            for line, color in (
+                (title, CHOSEN_NAME_COLOR),
+                (subtitle, HUD_TEXT_COLOR),
+                (help_line, HUD_TEXT_COLOR),
+            ):
+                ink = _pixels_of_color(surface=line.image, color=color)
+                on_screen = _pixels_of_color(surface=screen.subsurface(line.rect), color=color)
+                assert ink
+                assert on_screen == ink
+
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         ('keys', 'scene_class'),
         [
@@ -416,7 +554,7 @@ class TestTheTitleScreen:
         pygame.event.clear()
 
         scene.on_controller_button_down_event(
-            HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=quit_button)
+            ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=quit_button)
         )
 
         assert [event.type for event in pygame.event.get()] == [pygame.QUIT]
@@ -428,7 +566,7 @@ class TestTheTitleScreen:
         images_before = [pygame.image.tobytes(card.image, 'RGBA') for card in cards]
 
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=0,
                 button=pygame.CONTROLLER_BUTTON_DPAD_UP,
@@ -445,12 +583,12 @@ class TestTheTitleScreen:
         pygame.event.clear()
 
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=pygame.CONTROLLER_BUTTON_X
             )
         )
         scene.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP, instance_id=0, button=pygame.CONTROLLER_BUTTON_X
             )
         )
@@ -536,6 +674,16 @@ class TestTheTitleScreen:
         trace = read_trace_result(path=recording).trace
         scenes = [frame['scene'] for frame in trace['frames']]
         assert trace['game'] == logical_name(scene_class=TitleScene)
+        # The recording pins the declared face as it resolved: by id and its file's SHA-256
+        [tiny5] = [
+            entry for entry in trace[FONTS_HEADER_FIELD] if entry['font_id'] == 'tiny5-regular'
+        ]
+        catalog = game_catalog(game_package='brave_adventurer_core')
+        assert catalog is not None
+        assert (
+            tiny5['sha256']
+            == required(catalog.entry(font_id='tiny5-regular'), what='Tiny5').files[0].sha256
+        )
         assert scenes[0] == TitleScene.__name__
         assert scenes[-1] == PapyrusBraveAdventurerScene.__name__
         assert recorded_game(path=recording) == logical_name(scene_class=TitleScene)
@@ -550,3 +698,346 @@ class TestTheTitleScreen:
             brave_adventurer_modes.main()
 
         assert exit_info.value.code == ExitCode.SUCCESS
+
+
+class TestTheGamesFonts:
+    """Brave's faces: its own catalog's Tiny5, declared with its fallback and Vera."""
+
+    @pytest.mark.parametrize(
+        'entry_class', [TitleScene, BraveAdventurerScene, PapyrusBraveAdventurerScene]
+    )
+    def test_every_entry_reads_the_one_catalog_in_brave_adventurer_core(self, entry_class):
+        """The launcher, classic and Papyrus (so their replays) name the same catalog package."""
+        assert entry_class.FONT_CATALOG_PACKAGE == 'brave_adventurer_core'
+        assert game_font_package(game_class=entry_class) == 'brave_adventurer_core'
+        catalog = game_catalog(game_package='brave_adventurer_core')
+        assert catalog is not None
+        # The game's face is in it (only there), and every declared face is checked at start
+        assert catalog.entry(font_id='tiny5-regular') is not None
+        assert engine_catalog().entry(font_id='tiny5-regular') is None
+        assert declared_font_ids(game_class=entry_class, font_name_option=None) == (
+            'tiny5-regular',
+            'vera',
+        )
+
+    def test_the_title_screen_declares_tiny5_and_vera_not_the_fallback(self):
+        """The launcher's first scene declares the faces, so its loading screen fetches them.
+
+        Tiny5 (the game's own catalog, downloaded) and Vera (the engine's own). Not Press Start
+        2P, the pixel role's face that draws Tiny5's text when it cannot be had: the fallback
+        chain finds it undeclared, and declaring it would make it required.
+        """
+        assert TitleScene.FONTS == ('tiny5-regular', 'vera')
+
+    def test_a_title_screen_built_with_no_engine_draws_tiny5(self):
+        """The game names its catalog to the font lookup (``game_font``): no engine is needed."""
+        _start_display()
+        assert current_context().value(slot=CURRENT_ENGINE_SLOT).engine is None
+
+        scene = TitleScene(options={})
+
+        title_font = game_font(size=TITLE_SIZE)
+        assert (title_font.font.name, title_font.point_size) == ('Tiny5', TITLE_SIZE)
+        assert scene.cards
+        for card in scene.cards:
+            assert card._name_font.font.name == 'Tiny5'
+            assert card._description_font.font.name == 'Tiny5'
+
+    def test_the_title_screen_names_tiny5_as_the_screen_font(self):
+        """The launcher is the class the engine is given: its games' engine screens read it."""
+        assert TitleScene.SCREEN_FONT == 'tiny5-regular'
+
+
+class TestTheGamesFontCredits:
+    """``font-credits`` on each game lists the face it draws with, its designer and copyright."""
+
+    @pytest.mark.parametrize(
+        'game', [TitleScene, BraveAdventurerScene, PapyrusBraveAdventurerScene]
+    )
+    def test_the_credits_list_tiny5_with_its_designer_and_copyright(self, game, capsys):
+        assert font_credits_on_the_game(options={'font_name': 'Vera'}, game=game) == (
+            ExitCode.SUCCESS
+        )
+
+        lines = capsys.readouterr().out.splitlines()
+        heading = 'Tiny5 (tiny5-regular, OFL-1.1), designed by Stefan Schmidt'
+        assert heading in lines
+        assert lines[lines.index(heading) + 1] == (
+            '    Copyright 2026 The Tiny5 Project Authors (https://github.com/Gissio/font_Tiny5)'
+        )
+        # The fallback is not declared, so not credited as one of the game's faces
+        assert not [line for line in lines if 'press-start-2p-regular' in line]
+
+
+# --- the engine downloads the game's face (the owner, 2026-12-07: "download it through the
+# engine, to test that layer"): a real start, an empty cache, the hosts behind a test transport
+
+TINY5_ID = 'tiny5-regular'
+PRESS_START_ID = 'press-start-2p-regular'
+TITLE_SIZE = 48
+# Long enough for the title screen to have drawn every line at least once
+CAPTURE_FRAME = 5
+
+
+def _tiny5_entry() -> FontEntry:
+    catalog = required(game_catalog(game_package=GAME_FONT_CATALOG_PACKAGE), what='the catalog')
+    return required(catalog.entry(font_id=TINY5_ID), what='Tiny5')
+
+
+def _tiny5_url() -> str:
+    return download_url(source=_tiny5_entry().files[0].sources[0], file_format='ttf')
+
+
+class MissingTiny5(BaseModel):
+    """How Tiny5 goes missing at a launch: the options given, what the host has, if it is asked."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    arguments: tuple[str, ...]
+    served: bool
+    asked: bool
+
+
+@pytest.fixture
+def pinned_tiny5(filled_font_cache: Path) -> bytes:
+    """Return Tiny5's pinned bytes, as the fill stored them (the tests never download).
+
+    Returns:
+        The file's bytes, of the SHA-256 the catalog pins.
+    """
+    pinned = _tiny5_entry().files[0].sha256
+    for path in (filled_font_cache / 'fonts' / TINY5_ID).glob('*'):
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() == pinned:
+            return content
+    pytest.fail(
+        f'the filled font cache {filled_font_cache} holds no {TINY5_ID} of SHA-256 {pinned}'
+    )
+
+
+class CaptureThenQuit:
+    """A supervisor: once the title screen has drawn, note what it shows, then press Q."""
+
+    def __init__(self: Self) -> None:
+        """Nothing captured yet."""
+        self.screen: pygame.Surface | None = None
+        self.title_font_file: Path | None = None
+        self.lines: list[CenteredLineSprite] = []
+
+    def on_frame(self: Self, *, frame_number: int, scene: Scene | None) -> None:
+        """At the capture frame: the screen, the title's font file and the lines; then quit."""
+        if frame_number != CAPTURE_FRAME:
+            return
+        self.screen = required(pygame.display.get_surface(), what='the display').copy()
+        self.title_font_file = font_file_of(font=game_font(size=TITLE_SIZE))
+        if scene is not None:
+            self.lines = [s for s in scene.all_sprites if isinstance(s, CenteredLineSprite)]
+        post_input_event(press(pygame.K_q))
+
+
+@pytest.fixture
+def empty_font_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker) -> Path:
+    """An empty cache root of the test's own, downloads allowed (to the doubles only).
+
+    Returns:
+        The cache root.
+    """
+    root = tmp_path / 'font-cache'
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(root))
+    monkeypatch.delenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, raising=False)
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    # The test windows are hidden and answer nothing (Tiny5 is redistributable: never asked)
+    mocker.patch.object(loader_module, 'player_can_answer', return_value=False)
+    mocker.patch('glitchygames.clock.raw_sleep')
+    return root
+
+
+def _hosts_serving(*, content: bytes | None, mocker) -> FontHosts:
+    """Every download session's client talks to doubles serving Tiny5's file (None: nothing).
+
+    Returns:
+        The doubles.
+    """
+    hosts = FontHosts()
+    if content is not None:
+        hosts.serve_jsdelivr(url=_tiny5_url(), content=content)
+    mocker.patch(
+        'glitchygames.fonts.session.font_client',
+        side_effect=lambda: font_client(transport=hosts.transport()),
+    )
+    return hosts
+
+
+def _start_the_title_screen(
+    *, mocker, tmp_path: Path, extra_arguments: tuple[str, ...] = ()
+) -> CaptureThenQuit:
+    """Start the real engine on the launcher, as `brave-adventurer` does, until Q.
+
+    Returns:
+        What the supervisor captured.
+    """
+    supervisor = CaptureThenQuit()
+    mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
+    with _engine_run(mocker), deterministic_environment(save_root=tmp_path / 'saves'):
+        manager = GoldenTraceSceneManager.install()
+        with command_line([
+            '--windowed',
+            '--resolution',
+            SCREEN_RESOLUTION,
+            '--log-level',
+            'warning',
+            *extra_arguments,
+        ]):
+            engine = GoldenTraceEngine(game=TitleScene)
+        manager.add_supervisor(supervisor=supervisor)
+        discard_environment_events()
+        engine.start()
+    return supervisor
+
+
+def _title_line(supervisor: CaptureThenQuit) -> CenteredLineSprite:
+    """Return the title (the shadow, the title, the subtitle, the help: the screen's order).
+
+    Returns:
+        The title's line.
+    """
+    assert len(supervisor.lines) == 4
+    return supervisor.lines[1]
+
+
+class TestTheEngineDownloadsTheGamesFace:
+    """From an empty font cache, the engine's own download layer makes Tiny5 ready, then draws it.
+
+    The loader (fonts/loader.py), its download session (fonts/session.py), the fetcher and the
+    cache's verified write all run as in a player's first launch; only the network is a double
+    (tests/fonts/font_hosts.py) serving the bytes the catalog pins.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='how many chunks arrive in each loader frame follows the real counter'
+    )
+    def test_a_first_launch_downloads_tiny5_verifies_it_and_draws_with_it(
+        self, empty_font_cache, pinned_tiny5, mocker, tmp_path
+    ):
+        content = pinned_tiny5
+        hosts = _hosts_serving(content=content, mocker=mocker)
+        assert missing_fonts(font_ids=(TINY5_ID,), game_package=GAME_FONT_CATALOG_PACKAGE)
+
+        supervisor = _start_the_title_screen(mocker=mocker, tmp_path=tmp_path)
+
+        # Asked once, stored under the empty root, and verified: nothing is missing now
+        assert hosts.requested == [_tiny5_url()]
+        stored = list((empty_font_cache / 'fonts' / TINY5_ID).glob('*.ttf'))
+        assert [path.read_bytes() for path in stored] == [content]
+        assert missing_fonts(font_ids=(TINY5_ID,), game_package=GAME_FONT_CATALOG_PACKAGE) == ()
+        # The game drew with the downloaded file, read off the screen
+        assert supervisor.title_font_file is not None
+        assert supervisor.title_font_file.is_relative_to(empty_font_cache)
+        title = _title_line(supervisor)
+        # The engine has ended: game_font still reads Brave's catalog (it names the package)
+        expected = render_line(
+            font=game_font(size=TITLE_SIZE),
+            text=TITLE_TEXT,
+            color=CHOSEN_NAME_COLOR,
+        )
+        assert pygame.image.tobytes(title.image, 'RGBA') == pygame.image.tobytes(expected, 'RGBA')
+        screen = required(supervisor.screen, what='the captured screen')
+        ink = _pixels_of_color(surface=title.image, color=CHOSEN_NAME_COLOR)
+        assert ink
+        assert _pixels_of_color(surface=screen.subsurface(title.rect), color=CHOSEN_NAME_COLOR) == (
+            ink
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='how many chunks arrive in each loader frame follows the real counter'
+    )
+    @pytest.mark.parametrize(
+        'case',
+        [
+            # The host has no such file (404): asked once, nothing stored
+            MissingTiny5(arguments=(), served=False, asked=True),
+            # The player turned downloads off: the host is never asked, though it has the file
+            MissingTiny5(arguments=('--no-font-downloads',), served=True, asked=False),
+        ],
+        ids=['the-download-fails', 'downloads-refused'],
+    )
+    @pytest.mark.expected_log('WARNING', 'game.fonts', TINY5_ID, count=1)
+    def test_without_tiny5_the_fallback_policy_draws_press_start_2p(
+        self, empty_font_cache, pinned_tiny5, mocker, tmp_path, case
+    ):
+        """--missing-fonts fallback: the pixel role's core face draws the game's text.
+
+        Press Start 2P downloads on demand like Tiny5 (only Vera ships): here an earlier launch
+        left it in the cache.
+        """
+        store_filled_engine_faces(root=empty_font_cache, font_ids=(PRESS_START_ID,))
+        hosts = _hosts_serving(content=pinned_tiny5 if case.served else None, mocker=mocker)
+
+        supervisor = _start_the_title_screen(
+            mocker=mocker,
+            tmp_path=tmp_path,
+            extra_arguments=('--missing-fonts', 'fallback', *case.arguments),
+        )
+
+        assert hosts.requested == ([_tiny5_url()] if case.asked else [])
+        assert not (tmp_path / 'font-cache' / 'fonts' / TINY5_ID).exists()
+        # The file drawn is Press Start 2P's cached copy
+        assert supervisor.title_font_file is not None
+        press_start = required(engine_catalog().entry(font_id=PRESS_START_ID), what='the face')
+        assert hashlib.sha256(supervisor.title_font_file.read_bytes()).hexdigest() == (
+            press_start.files[0].sha256
+        )
+        expected = render_line(
+            font=FontManager.text_font(
+                font_config={'font_name': PRESS_START_ID, 'font_size': TITLE_SIZE}
+            ),
+            text=TITLE_TEXT,
+            color=CHOSEN_NAME_COLOR,
+        )
+        title = _title_line(supervisor)
+        assert pygame.image.tobytes(title.image, 'RGBA') == pygame.image.tobytes(expected, 'RGBA')
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='how many chunks arrive in each loader frame follows the real counter'
+    )
+    @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
+    def test_without_tiny5_the_default_policy_refuses_to_start(
+        self, empty_font_cache, mocker, tmp_path, capsys
+    ):
+        """--missing-fonts error (the default, decision 15): no frame, the font and the fixes."""
+        _hosts_serving(content=None, mocker=mocker)
+
+        with pytest.raises(SystemExit) as exit_information:
+            _start_the_title_screen(mocker=mocker, tmp_path=tmp_path)
+
+        assert exit_information.value.code == ExitCode.SERVICE_UNAVAILABLE
+        standard_error = capsys.readouterr().err
+        assert TINY5_ID in standard_error
+        assert '--missing-fonts fallback' in standard_error
+
+
+class TestTheFontCacheFill:
+    """``font-cache-fill`` on Brave fetches its own catalog's face (the doubles, no network)."""
+
+    @pytest.mark.parametrize(
+        'game', [TitleScene, BraveAdventurerScene, PapyrusBraveAdventurerScene]
+    )
+    def test_the_fill_fetches_tiny5_into_the_cache(
+        self, empty_font_cache, pinned_tiny5, game, capsys
+    ):
+        # The core faces an earlier fill downloaded (their hosts are not these doubles)
+        store_filled_engine_faces(root=empty_font_cache, font_ids=CORE_FACE_IDS)
+        hosts = FontHosts()
+        hosts.serve_jsdelivr(url=_tiny5_url(), content=pinned_tiny5)
+
+        status = font_cache_fill_on_the_game(
+            options={}, game=game, client_factory=lambda: font_client(transport=hosts.transport())
+        )
+
+        assert status == ExitCode.SUCCESS
+        assert hosts.requested == [_tiny5_url()]
+        assert f'fetched {TINY5_ID}' in capsys.readouterr().out.splitlines()
+        assert missing_fonts(font_ids=(TINY5_ID,), game_package=GAME_FONT_CATALOG_PACKAGE) == ()

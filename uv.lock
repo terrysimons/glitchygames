@@ -15,6 +15,8 @@ members = [
     "dt-demo",
     "glitchygames",
     "joystick-demo",
+    "mascot-demo",
+    "mascot-demo-art",
     "mr-muncher",
     "paddleslap",
     "sound-board-demo",
@@ -833,7 +835,7 @@ dependencies = [
     { name = "pygame-ce" },
     { name = "pyperclip" },
     { name = "speechrecognition" },
-    { name = "tomli-w" },
+    { name = "tomlkit" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
@@ -845,6 +847,8 @@ apps = [
 demos = [
     { name = "dt-demo" },
     { name = "joystick-demo" },
+    { name = "mascot-demo" },
+    { name = "mascot-demo-art" },
     { name = "sound-board-demo" },
     { name = "text-input-demo" },
 ]
@@ -908,6 +912,8 @@ dev = [
     { name = "drawing-fire" },
     { name = "dt-demo" },
     { name = "joystick-demo" },
+    { name = "mascot-demo" },
+    { name = "mascot-demo-art" },
     { name = "mr-muncher" },
     { name = "paddleslap" },
     { name = "sound-board-demo" },
@@ -936,6 +942,8 @@ requires-dist = [
     { name = "httpx2" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.151.9" },
     { name = "joystick-demo", marker = "extra == 'demos'", editable = "src/demos/joystick-demo" },
+    { name = "mascot-demo", marker = "extra == 'demos'", editable = "src/demos/mascot-demo" },
+    { name = "mascot-demo-art", marker = "extra == 'demos'", editable = "src/demos/mascot-demo-art" },
     { name = "miniaudio" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = "<2.0" },
     { name = "mkdocs-autorefs", marker = "extra == 'docs'" },
@@ -973,7 +981,7 @@ requires-dist = [
     { name = "speechrecognition" },
     { name = "taplo", marker = "(platform_machine != 'aarch64' and extra == 'dev') or (sys_platform != 'linux' and extra == 'dev')", specifier = ">=0.9.3" },
     { name = "text-input-demo", marker = "extra == 'demos'", editable = "src/demos/text-input-demo" },
-    { name = "tomli-w" },
+    { name = "tomlkit" },
     { name = "ty", marker = "extra == 'dev'" },
     { name = "uvicorn" },
     { name = "vulture", marker = "extra == 'dev'", specifier = ">=2.15" },
@@ -992,6 +1000,8 @@ dev = [
     { name = "drawing-fire", editable = "src/games/drawing-fire" },
     { name = "dt-demo", editable = "src/demos/dt-demo" },
     { name = "joystick-demo", editable = "src/demos/joystick-demo" },
+    { name = "mascot-demo", editable = "src/demos/mascot-demo" },
+    { name = "mascot-demo-art", editable = "src/demos/mascot-demo-art" },
     { name = "mr-muncher", editable = "src/games/mr-muncher" },
     { name = "paddleslap", editable = "src/games/paddleslap" },
     { name = "sound-board-demo", editable = "src/demos/sound-board-demo" },
@@ -1390,6 +1400,42 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/81/99/157e10966b033b363aeda5263e82596ee232a0b1d082fdbf90aa417ff083/markupsafe-3.0.4-cp315-cp315t-win32.whl", hash = "sha256:e49fb0d1ce92cfa0cb198cc5b1b11cdf9d0638658e2a2db2687e39db7c87fc78", size = 14300, upload-time = "2026-10-02T23:06:53.241Z" },
     { url = "https://files.pythonhosted.org/packages/33/05/55884815414c9706a23deca150b72c25a62109e65b0b6ce232077802c719/markupsafe-3.0.4-cp315-cp315t-win_amd64.whl", hash = "sha256:4f6e0852a0283b1b1fd776eeb7b766a5f440b3e2bd31ab51af3b400585f3965c", size = 14522, upload-time = "2026-10-02T23:06:54.729Z" },
     { url = "https://files.pythonhosted.org/packages/92/f9/ecbde7149e95b8a0f18e16d5d747f7dc06049d5da2e4f77f6f5e4a1f46a8/markupsafe-3.0.4-cp315-cp315t-win_arm64.whl", hash = "sha256:39dbacefc411633db5b4378b066a9aca70a3d7e2922c9e578d825f844026eeba", size = 14417, upload-time = "2026-10-02T23:06:56.246Z" },
+]
+
+[[package]]
+name = "mascot-demo"
+version = "1.0.0"
+source = { editable = "src/demos/mascot-demo" }
+dependencies = [
+    { name = "glitchygames" },
+    { name = "pydantic" },
+    { name = "pygame-ce" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "glitchygames", editable = "." },
+    { name = "pydantic" },
+    { name = "pygame-ce" },
+]
+
+[[package]]
+name = "mascot-demo-art"
+version = "1.0.0"
+source = { editable = "src/demos/mascot-demo-art" }
+dependencies = [
+    { name = "glitchygames" },
+    { name = "numpy" },
+    { name = "pydantic" },
+    { name = "pygame-ce" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "glitchygames", editable = "." },
+    { name = "numpy" },
+    { name = "pydantic" },
+    { name = "pygame-ce" },
 ]
 
 [[package]]
@@ -2782,12 +2828,12 @@ wheels = [
 ]
 
 [[package]]
-name = "tomli-w"
-version = "1.2.0"
+name = "tomlkit"
+version = "0.15.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/19/75/241269d1da26b624c0d5e110e8149093c759b7a286138f4efd61a60e75fe/tomli_w-1.2.0.tar.gz", hash = "sha256:2dd14fac5a47c27be9cd4c976af5a12d87fb1f0b4512f81d69cce3b35ae25021", size = 7184, upload-time = "2025-01-15T12:07:24.262Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c9/85/4a7c68111c057a6498f5bc721ef93b388b420bb31d7020759f18a5f0c2ec/tomlkit-0.15.3.tar.gz", hash = "sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81", size = 204435, upload-time = "2026-11-24T07:21:10.422Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/18/c86eb8e0202e32dd3df50d43d7ff9854f8e0603945ff398974c1d91ac1ef/tomli_w-1.2.0-py3-none-any.whl", hash = "sha256:188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90", size = 6675, upload-time = "2025-01-15T12:07:22.074Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl", hash = "sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1", size = 55467, upload-time = "2026-11-24T07:21:11.239Z" },
 ]
 
 [[package]]

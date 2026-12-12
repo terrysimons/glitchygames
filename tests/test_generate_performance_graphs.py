@@ -61,6 +61,8 @@ from tests.test_recording_metrics import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 GOLDEN = 'src/games/paddleslap/tests/fixtures/replays/golden.jsonl.gz'
 DEMO = 'src/games/paddleslap/src/paddleslap/demos/rally.jsonl.gz'
 OLDER_COMMITTED_AT = '2026-10-22T12:00:00-07:00'
@@ -139,6 +141,9 @@ def published_and_pending(*, tmp_path: Path) -> tuple[Path, Path, list[LedgerRow
     return clone, pending, [older, live_row(), newer, demo]
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines', count=2
+)
 def test_the_snippet_follows_the_pages_in_the_docs_tree(tmp_path):
     """The engine's ledger and pages, then the snippet that frames them; nothing again unchanged."""
     clone, pending, rows = published_and_pending(tmp_path=tmp_path)
@@ -215,6 +220,9 @@ def test_the_latest_table_leaves_the_fps_empty_when_no_frame_was_measured():
     assert not latest_fps_cell(row=unmeasured, paced=False)
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
+)
 def test_the_docs_trees_published_build_leaves_out_rows_from_uncommitted_changes(tmp_path):
     """The merged ledger and the table lose the trial; the rest is kept."""
     clone, pending, rows = published_and_pending(tmp_path=tmp_path)
@@ -311,6 +319,9 @@ def test_an_empty_ledger_says_how_to_measure(tmp_path):
 @pytest.mark.parametrize(
     ('command', 'shows_uncommitted_changes'),
     [('gh-deploy', False), ('build', True), ('serve', True), (None, False)],
+)
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
 )
 def test_the_mkdocs_hook_shows_trials_only_in_a_local_build(
     tmp_path, mocker, command, shows_uncommitted_changes

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import hashlib
 import itertools
 import json
 import logging
@@ -20,7 +21,21 @@ import pygame
 import pytest
 
 from glitchygames.audio.accounting import AudioFrameAccount
+from glitchygames.checks import required
 from glitchygames.events import FPSEVENT
+from glitchygames.fonts.catalog import (
+    FontCatalog,
+    FontEntry,
+    FontFile,
+    FontLicense,
+    FontsourceSource,
+    download_url,
+)
+from glitchygames.fonts.fetch import font_client
+from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE
+from glitchygames.fonts.loader import FontPlan, FontStart, FontStartOutcome, MissingFontsPolicy
+from glitchygames.fonts.loading_screen import LoadingScreen
+from glitchygames.fonts.resolver import FontRequest
 from glitchygames.game_frames import restart_game_frame_clock
 from glitchygames.host import (
     TICKS_BEFORE_LOGGING_RATE,
@@ -29,16 +44,23 @@ from glitchygames.host import (
     TickPacer,
     whole_ticks_per_frame,
 )
+from glitchygames.input.devices import ReplayDeviceRegistry
 from glitchygames.input.state import IDLE_INPUT
 from glitchygames.live_sources import LiveSources
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import install_sources
+from glitchygames.state.sandbox import MemorySaveManager
 from glitchygames.timing import DEFAULT_TARGET_FPS
+from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from glitchygames.input.devices import DeviceRegistry
+    from glitchygames.input.state import InputSnapshot
     from glitchygames.state.manager import SaveManager
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 SIXTY_HERTZ_SECONDS = 1 / 60
 HUNDRED_TWENTY_HERTZ_SECONDS = 1 / 120
@@ -65,8 +87,9 @@ class RecordingDoors:
         """Start with no calls recorded."""
         self.random_seed = 1234
         self.calls: list[tuple[str, dict[str, Any]]] = []
-        self.registry = object()
-        self.store = object()
+        # Distinct answers of the doors' own types, so each forwarded answer is told apart
+        self.registry = ReplayDeviceRegistry(descriptors=[], enumeration_answers=[])
+        self.store = MemorySaveManager(app_name='recording-doors', snapshot={})
         self.snapshot = IDLE_INPUT
         self.now = datetime(2026, 10, 23, tzinfo=UTC)
 
@@ -76,7 +99,7 @@ class RecordingDoors:
     @property
     def opened_save_namespaces(self: Self) -> dict[str, SaveManager]:
         self._record('opened_save_namespaces')
-        return {'game': self.store}  # type: ignore[dict-item]
+        return {'game': self.store}
 
     @property
     def captures_scene_starts(self: Self) -> bool:
@@ -127,15 +150,15 @@ class RecordingDoors:
     def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
         self._record('draw_overlay', surface=surface)
 
-    def input_snapshot(self: Self) -> object:
+    def input_snapshot(self: Self) -> InputSnapshot:
         self._record('input_snapshot')
         return self.snapshot
 
-    def devices(self: Self) -> object:
+    def devices(self: Self) -> DeviceRegistry:
         self._record('devices')
         return self.registry
 
-    def saves(self: Self, *, namespace: str) -> object:
+    def saves(self: Self, *, namespace: str) -> SaveManager:
         self._record('saves', namespace=namespace)
         return self.store
 
@@ -893,3 +916,120 @@ class TestHostOverlay:
 
         assert HostSources(inner=live).draws_overlay is False
         assert HostSources(inner=live, overlay=RecordingOverlay(calls=[])).draws_overlay is True
+
+
+# The stand-in face the font tests fetch: its bytes need only be pinned, never parsed
+HOSTED_FONT_CONTENT = bytes(range(256)) * 8
+
+
+def hosted_font_request(*, directory: Path) -> FontRequest:
+    """Make a missing face's request, with one Fontsource source."""
+    source = FontsourceSource(
+        kind='fontsource', font_id='hosted-sans', version='5.0.0', subset='latin', weight=400,
+        style='normal',
+    )  # fmt: skip
+    file = FontFile(
+        format='ttf',
+        sha256=hashlib.sha256(HOSTED_FONT_CONTENT).hexdigest(),
+        bytes=len(HOSTED_FONT_CONTENT),
+        sources=(source,),
+    )
+    entry = FontEntry(
+        id='hosted-sans-regular',
+        family='Hosted Sans',
+        designer='Stand-in Designer',
+        description='A stand-in face for the tests.',
+        weight=400,
+        italic=False,
+        kinds=frozenset({'readable'}),
+        scripts=frozenset({'Latn'}),
+        license=FontLicense(spdx='OFL-1.1', text='OFL.txt'),
+        files=(file,),
+    )
+    return FontRequest(
+        catalog=FontCatalog(directory=directory, fonts=(entry,)), entry=entry, file=file
+    )
+
+
+def font_start(*, requests: tuple[FontRequest, ...] = ()) -> FontStart:
+    """Make the engine's font start: Vera declared (bundled), and these requests missing.
+
+    Returns:
+        The start, under ``--missing-fonts error``, with no one to answer.
+    """
+    return FontStart(
+        plan=FontPlan(font_ids=('vera',), game_package=None, requests=requests),
+        policy=MissingFontsPolicy.ERROR,
+        command_name='hosted-game',
+        player_can_answer=False,
+        asks_before_downloading=False,
+    )
+
+
+class TestHostFontStep:
+    """GameHost.prepare_fonts runs the wrapper's font loader on the host's own doors."""
+
+    def test_nothing_missing_starts_at_once_pumping_nothing(self):
+        doors = RecordingDoors()
+        host = GameHost(sources=HostSources(inner=doors))
+
+        outcome = host.prepare_fonts(start=font_start(), screen=pygame.Surface((32, 32)))
+
+        assert outcome is FontStartOutcome.START
+        assert doors.calls == []
+
+    def test_the_async_step_with_nothing_missing_awaits_no_tick(self):
+        doors = RecordingDoors()
+        host = GameHost(sources=HostSources(inner=doors))
+        ticks: list[float] = []
+
+        async def wait_for_tick() -> float:
+            ticks.append(0.0)
+            await asyncio.sleep(0)
+            return 0.0
+
+        outcome = asyncio.run(
+            host.prepare_fonts_async(
+                start=font_start(), screen=pygame.Surface((32, 32)), wait_for_tick=wait_for_tick
+            )
+        )
+
+        assert outcome is FontStartOutcome.START
+        assert ticks == []
+        assert doors.calls == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='how many chunks arrive in each loader frame follows the real counter'
+    )
+    def test_each_loader_frame_pumps_the_hosts_doors_and_draws_on_the_screen(
+        self, mocker, tmp_path, monkeypatch
+    ):
+        """A missing face is fetched (the hosts are doubles) between pumps of these doors."""
+        monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(tmp_path / 'cache'))
+        mocker.patch(
+            'glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None
+        )
+        hosts = FontHosts()
+        request = hosted_font_request(directory=tmp_path)
+        hosts.serve_jsdelivr(
+            url=download_url(source=request.file.sources[0], file_format='ttf'),
+            content=HOSTED_FONT_CONTENT,
+        )
+        mocker.patch(
+            'glitchygames.fonts.session.font_client',
+            side_effect=lambda: font_client(transport=hosts.transport()),
+        )
+        mocker.patch('glitchygames.clock.raw_sleep')
+        draw = mocker.spy(LoadingScreen, 'draw_progress')
+        doors = RecordingDoors()
+        host = GameHost(sources=HostSources(inner=doors))
+        screen = required(pygame.display.get_surface(), what='the harness display')
+
+        outcome = host.prepare_fonts(start=font_start(requests=(request,)), screen=screen)
+
+        assert outcome is FontStartOutcome.START
+        pumps = [name for name, _ in doors.calls if name == 'pump_events']
+        assert len(pumps) == draw.call_count >= 1
+        assert all(call.args[0].screen is screen for call in draw.call_args_list)
+        assert draw.call_args.args[1].fonts_done == 1

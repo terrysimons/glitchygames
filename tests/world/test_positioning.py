@@ -24,6 +24,7 @@ from glitchygames.pixel_snap import (
     set_active_default_snap_mode,
     snap_to_pixel,
 )
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.world import (
     CULL_MARGIN_PIXELS,
     CoordinateSpace,
@@ -67,8 +68,13 @@ EXPECTED_HALF_POSITIONS = {
 }
 
 
-class WorldSprite(pygame.sprite.DirtySprite):
+class WorldSprite(RootSprite):
     """A minimal sprite living in world coordinates."""
+
+    # The engine's opt-in sprite attributes, read by name with these same defaults: hidden
+    # (world.py) and the snap mode, any value of which that is not a PixelSnapMode is ignored
+    hidden: bool = False
+    pixel_snap_mode: object = None
 
     COORDINATE_SPACE = CoordinateSpace.WORLD
 
@@ -115,11 +121,11 @@ class MissingWorldYSprite(pygame.sprite.DirtySprite):
         """Create the sprite with only world_x."""
         super().__init__()
         self.world_x = 0.0
-        self.image = pygame.Surface((SPRITE_SIZE, SPRITE_SIZE))
-        self.rect = self.image.get_rect()
+        image = pygame.Surface((SPRITE_SIZE, SPRITE_SIZE))
+        self.image, self.rect = image, image.get_rect()
 
 
-class UndeclaredSprite(pygame.sprite.DirtySprite):
+class UndeclaredSprite(RootSprite):
     """A HUD-style sprite with no coordinate space declared (defaults to screen)."""
 
     def __init__(self) -> None:

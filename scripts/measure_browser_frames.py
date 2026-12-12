@@ -50,6 +50,7 @@ from scripts.build_browser_bundle import (
     WHEEL_OUTPUT_DIRECTORY_NAME,
     bind_server,
     build_wheel,
+    fetched_download_client_wheels,
     report,
     reusable_wheel,
     submodule_commit,
@@ -72,7 +73,8 @@ CHROME_CANDIDATES: Final = (
 )
 # The line Chrome writes to standard error once DevTools listens (--remote-debugging-port=0)
 DEVTOOLS_LISTENING_PATTERN: Final = re.compile(r'DevTools listening on ws://[^:/]+:(?P<port>\d+)/')
-# What boot.py's status line ends with once the game waits for the player's click
+# What the page's status line ends with once the game waits for the player's click
+# (browser/browser_boot.py's main)
 READY_TEXT: Final = ': click to play'
 # The start overlay's middle in page coordinates, or null while it is hidden
 OVERLAY_MIDDLE_EXPRESSION: Final = (
@@ -254,8 +256,9 @@ class DevToolsSession:
 async def click_start_overlay(*, session: DevToolsSession) -> None:
     """Click the middle of the page's start overlay (a real mouse click, as a player's).
 
-    Called once boot.py says the game waits for a click (``READY_TEXT`` on the console):
-    boot.py shows the overlay and listens for the click before it next yields to the page.
+    Called once the page says the game waits for a click (``READY_TEXT`` on the console):
+    browser_boot.py shows the overlay and listens for the click before it next yields to the
+    page.
 
     Raises:
         RuntimeError: When the overlay is not showing.
@@ -463,6 +466,7 @@ def write_measurement_bundle(
         game=game,
         output_directory=output_directory,
         wheel_path=resolve_wheel(),
+        download_client_wheel_paths=fetched_download_client_wheels(),
         arguments=game_arguments,
     )
     shutil.copy2(Path(frame_phase_probe.__file__), output_directory / 'frame_phase_probe.py')

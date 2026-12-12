@@ -4,6 +4,7 @@
 import pygame
 import pytest
 from src.apps.bitmappy.tests.film_strip_support import FRAME_SIZE, make_real_animated_sprite
+from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy.film_strip import FilmStripWidget
 from bitmappy.film_strip_sprite import FilmStripSprite
@@ -34,14 +35,14 @@ def install_mouse_position(position: tuple[int, int]) -> None:
     )
 
 
-def drop_file_event(path) -> events.HashableEvent:
+def drop_file_event(path) -> events.DropFileEvent:
     """Build a real DROPFILE event for a file.
 
     Returns:
         The event.
 
     """
-    return events.HashableEvent(pygame.DROPFILE, file=str(path))
+    return events.DropFileEvent(pygame.DROPFILE, file=str(path))
 
 
 def frame_rgba_pixels(frame) -> set[tuple[int, int, int, int]]:
@@ -104,33 +105,50 @@ class TestFilmStripDropPNG:
         assert self.film_strip_widget.get_frame_at_position(film_position) is None
         return (STRIP_X + film_position[0], STRIP_Y + film_position[1])
 
+    @pytest.mark.draws_frames
     def test_drop_png_on_existing_frame(self):
-        """Test dropping a PNG on an existing frame replaces its contents."""
-        frames = self.animated_sprite.animations['test_animation']
-        untouched_frame = frames[1]
-        install_mouse_position(self.screen_position_of_frame(0))
+        """A PNG dropped on a frame's thumbnail, in the editor, replaces that frame's pixels."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            strip = editor.strip_sprite('strip_1')
+            frames = editor.scene.canvas.animated_sprite.animations['strip_1']
+            blank_frame = editor.scene.film_strip_coordinator._create_blank_frame(
+                editor.scene.canvas.pixels_across, editor.scene.canvas.pixels_tall, duration=0.5
+            )
+            strip.film_strip_widget.event_handler.insert_frame_as_one_undo_step(blank_frame, 1)
+            editor.settle()
+            untouched_pixels = frames[1].get_pixel_data()
+            install_mouse_position(editor.frame_position(animation='strip_1', frame=0))
 
-        result = self.film_strip_sprite.on_drop_file_event(drop_file_event(self.png_path))
+            result = strip.on_drop_file_event(drop_file_event(self.png_path))
 
-        assert result is True
-        frames = self.animated_sprite.animations['test_animation']
-        assert len(frames) == 2
-        assert frames[0].get_size() == (FRAME_SIZE, FRAME_SIZE)
-        assert frame_rgba_pixels(frames[0]) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
-        assert frames[0].pixels == [(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)] * FRAME_SIZE**2
-        assert frames[1] is untouched_frame
+            assert result is True
+            frames = editor.scene.canvas.animated_sprite.animations['strip_1']
+            size = (editor.scene.canvas.pixels_across, editor.scene.canvas.pixels_tall)
+            assert len(frames) == 2
+            assert frames[0].get_size() == size
+            assert frame_rgba_pixels(frames[0]) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
+            assert frames[0].pixels == [(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)] * (size[0] * size[1])
+            assert frames[1].get_pixel_data() == untouched_pixels
 
+    @pytest.mark.draws_frames
     def test_drop_png_on_strip_area(self):
-        """Test dropping a PNG on the film strip (not on a frame) appends and selects a frame."""
-        install_mouse_position(self.screen_position_off_the_frames())
+        """A PNG dropped on the strip, off its frames, in the editor, is appended and selected."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            strip = editor.strip_sprite('strip_1')
+            install_mouse_position(editor.strip_position_off_the_frames('strip_1'))
 
-        result = self.film_strip_sprite.on_drop_file_event(drop_file_event(self.png_path))
+            result = strip.on_drop_file_event(drop_file_event(self.png_path))
 
-        assert result is True
-        frames = self.animated_sprite.animations['test_animation']
-        assert len(frames) == 3
-        assert frame_rgba_pixels(frames[-1]) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
-        assert self.film_strip_widget.selected_frame == len(frames) - 1
+            assert result is True
+            frames = editor.scene.canvas.animated_sprite.animations['strip_1']
+            assert len(frames) == 2
+            assert frame_rgba_pixels(frames[-1]) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
+            assert strip.film_strip_widget.selected_frame == len(frames) - 1
+            assert editor.scene.selected_frame == len(frames) - 1
 
     def test_drop_unsupported_file_type(self, tmp_path):
         """Test dropping an unsupported file type returns False and changes nothing."""
@@ -146,8 +164,8 @@ class TestFilmStripDropPNG:
     def test_drop_outside_film_strip_bounds(self):
         """Test dropping outside film strip bounds returns False and changes nothing."""
         install_mouse_position((
-            self.film_strip_sprite.rect.right + 10,
-            self.film_strip_sprite.rect.bottom + 10,
+            int(self.film_strip_sprite.rect.right) + 10,
+            int(self.film_strip_sprite.rect.bottom) + 10,
         ))
 
         result = self.film_strip_sprite.on_drop_file_event(drop_file_event(self.png_path))
@@ -161,10 +179,13 @@ class TestFilmStripDropPNG:
 
         assert new_frame is not None
         assert new_frame.get_size() == (FRAME_SIZE, FRAME_SIZE)
-        assert new_frame.image.get_flags() & pygame.SRCALPHA
+        # What the frame draws (a keyed or per-pixel alpha surface alike): the dropped color
         assert frame_rgba_pixels(new_frame) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
         assert new_frame.duration == pytest.approx(0.1)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
+    )
     def test_unreadable_image_is_not_dropped(self, tmp_path):
         """Test that a file with an image name but no image in it is refused."""
         broken_path = tmp_path / 'broken.png'

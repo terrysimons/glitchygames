@@ -13,6 +13,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 import pytest
 from scripts import driver_configurations
@@ -36,25 +37,36 @@ from scripts.driver_configurations import (
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import CompletedProcess, TimeoutExpired
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 LIBRARY = Path('/cache/sdl-x11/2.32.10/install/lib/libSDL2-2.0.0.dylib')
 
 
-def mac(**changes: bool) -> MachineFacts:
+class _MacChanges(TypedDict, total=False):
+    """What a test changes about the Mac: each replaces the default."""
+
+    wayland_display: bool
+    x_display: bool
+    docker_running: bool
+    xquartz_installed: bool
+    build_tools: bool
+
+
+def mac(**changes: Unpack[_MacChanges]) -> MachineFacts:
     """Return a Mac with Docker running, XQuartz and the build tools (changes applied).
 
     Returns:
         The facts.
 
     """
-    facts = {
-        'platform': 'darwin',
-        'wayland_display': False,
-        'x_display': True,
-        'docker_running': True,
-        'xquartz_installed': True,
-        'build_tools': True,
-    }
-    return MachineFacts(**(facts | changes))
+    return MachineFacts(
+        platform='darwin',
+        wayland_display=changes.get('wayland_display', False),
+        x_display=changes.get('x_display', True),
+        docker_running=changes.get('docker_running', True),
+        xquartz_installed=changes.get('xquartz_installed', True),
+        build_tools=changes.get('build_tools', True),
+    )
 
 
 def linux(*, wayland: bool = False, x_display: bool = True) -> MachineFacts:

@@ -12,7 +12,6 @@ import math
 import pygame
 import pytest
 
-from zombies_aint_my_neighbors.kid import MirrorCache
 from zombies_aint_my_neighbors.zap import (
     FIZZLE_SECONDS,
     ZAP_RANGE_SECONDS,
@@ -154,7 +153,7 @@ def zombie_at(world_x: float, world_y: float) -> Zombie:
         The zombie.
 
     """
-    zombie = Zombie(world_x=world_x, world_y=world_y, mirror_cache=MirrorCache(), groups=None)
+    zombie = Zombie(world_x=world_x, world_y=world_y, groups=None)
     zombie.dt_tick(0.0)
     return zombie
 

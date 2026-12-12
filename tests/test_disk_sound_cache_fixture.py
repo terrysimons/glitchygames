@@ -9,15 +9,16 @@ the disk but ran on the memory cache would otherwise pass without testing the di
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import pytest
+import pytest
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0
 
 INNER_TESTS = """
+import pytest
 import os
 
 from glitchygames.audio.disk_cache import SOUND_CACHE_ROOT_VARIABLE

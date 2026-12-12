@@ -284,6 +284,7 @@ class TestSaveSpritFilesEdgeCases:
 class TestGenerateSpriteAIProviderError:
     """Test generate_sprite endpoint with AIProviderError."""
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.api.sprites', 'AI provider error')
     def test_generate_sprite_ai_provider_error_returns_503(self, client, mocker):
         """Test that AIProviderError results in 503."""
         mock_services = mocker.patch('glitchygames.api.routes.sprites._get_services')
@@ -305,6 +306,7 @@ class TestGenerateSpriteAIProviderError:
 
         assert response.status_code == 503
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.api.sprites', 'Unexpected error')
     def test_generate_sprite_unexpected_error_returns_500(self, client, mocker):
         """Test that unexpected errors result in 500."""
         mock_services = mocker.patch('glitchygames.api.routes.sprites._get_services')
@@ -327,6 +329,7 @@ class TestGenerateSpriteAIProviderError:
 class TestRefineSpriteErrors:
     """Test refine_sprite endpoint error paths."""
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.api.sprites', 'AI provider error')
     def test_refine_sprite_ai_provider_error_returns_503(self, client, mocker):
         """Test that AIProviderError during refinement results in 503."""
         mock_services = mocker.patch('glitchygames.api.routes.sprites._get_services')
@@ -349,6 +352,7 @@ class TestRefineSpriteErrors:
 
         assert response.status_code == 503
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.api.sprites', 'Unexpected error')
     def test_refine_sprite_unexpected_error_returns_500(self, client, mocker):
         """Test that unexpected errors during refinement result in 500."""
         mock_services = mocker.patch('glitchygames.api.routes.sprites._get_services')
@@ -372,6 +376,9 @@ class TestRefineSpriteErrors:
 class TestPNGRenderFailurePaths:
     """Test PNG rendering failure paths."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.api.sprite_requests', 'PNG rendering failed: SDL init failed'
+    )
     def test_generate_png_only_render_failure(self, client, mocker):
         """Test that PNG-only format returns failure when rendering fails."""
         mock_services = mocker.patch('glitchygames.api.routes.sprites._get_services')
@@ -404,6 +411,9 @@ class TestPNGRenderFailurePaths:
         assert data['success'] is False
         assert 'PNG rendering failed' in data['error']
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.api.sprite_requests', 'PNG rendering failed: SDL init failed'
+    )
     def test_generate_both_formats_render_failure_still_returns_toml(self, client, mocker):
         """Test that TOML+PNG format still succeeds with TOML when PNG rendering fails."""
         mock_services = mocker.patch('glitchygames.api.routes.sprites._get_services')
@@ -436,6 +446,9 @@ class TestPNGRenderFailurePaths:
         assert data['success'] is True
         assert data['toml_content'] is not None
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.api.sprite_requests', 'PNG rendering failed: SDL init failed'
+    )
     def test_refine_png_only_render_failure(self, client, mocker):
         """Test that PNG-only refinement returns failure when rendering fails."""
         mock_services = mocker.patch('glitchygames.api.routes.sprites._get_services')
@@ -567,6 +580,11 @@ class TestGenerateAnimatedSprite:
 class TestExtractFramesErrors:
     """Test the extract-frames endpoint's error handling."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.api.sprite_requests',
+        'Failed to parse APNG: unpack requires a buffer of 4 bytes',
+    )
     def test_truncated_apng_is_an_unsuccessful_response(self, client):
         """APNG data cut off inside a chunk header is invalid data, not a server error."""
         truncated_apng = b'\x89PNG\r\n\x1a\n' + b'\x00\x00'
@@ -583,8 +601,35 @@ class TestExtractFramesErrors:
 
     @pytest.mark.parametrize(
         'not_an_apng',
-        [b'anything', b'GIF89a not a png at all', b'\x89PNG\r\n\x1a\n'],
-        ids=['garbage', 'other-format', 'signature-only'],
+        [
+            pytest.param(
+                b'anything',
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'glitchygames.api.sprite_requests',
+                    'Refused APNG data without the PNG signature',
+                ),
+                id='garbage',
+            ),
+            pytest.param(
+                b'GIF89a not a png at all',
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'glitchygames.api.sprite_requests',
+                    'Refused APNG data without the PNG signature',
+                ),
+                id='other-format',
+            ),
+            pytest.param(
+                b'\x89PNG\r\n\x1a\n',
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'glitchygames.api.sprite_requests',
+                    'Refused APNG data with no frames',
+                ),
+                id='signature-only',
+            ),
+        ],
     )
     def test_data_with_no_frames_is_an_unsuccessful_response(self, client, not_an_apng):
         """Bytes that hold no PNG frame are refused, not a success with 0 frames (BUGS.md #137)."""
@@ -598,6 +643,9 @@ class TestExtractFramesErrors:
         assert data['success'] is False
         assert data['error'].startswith('Invalid APNG file:')
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.sprites', 'Unexpected error extracting APNG frames'
+    )
     def test_unexpected_error_returns_500(self, client, mocker):
         """An error the extraction does not expect becomes an internal server error."""
         mocker.patch(

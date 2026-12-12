@@ -6,6 +6,8 @@ import pytest
 
 from glitchygames.checks import MissingValueError, required
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 @pytest.mark.parametrize('value', [0, 0.0, '', False, [], {}, (), b''])
 def test_a_falsy_value_that_is_not_none_is_returned_as_it_is(value: object):
