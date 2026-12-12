@@ -22,9 +22,12 @@ from glitchygames.fonts.credits import (
     font_notices,
 )
 from glitchygames.fonts.font_licenses import RESERVED_FONT_NAME_SENTENCE
+from tests.fonts.font_fixtures import write_pinned_artifact, write_text_as_windows_does
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
 CREDIT_TEXT = 'Sample Face by A. Author, licensed CC BY 4.0.\n'
 
@@ -35,8 +38,7 @@ def _credited_catalog(*, directory: Path, shown: bool = True) -> FontCatalog:
     Returns:
         FontCatalog: The catalog; the face's attribution is shown to players when ``shown``.
     """
-    (directory / 'CREDIT.txt').write_text(CREDIT_TEXT, encoding='utf-8')
-    data = CREDIT_TEXT.encode('utf-8')
+    data = write_pinned_artifact(path=directory / 'CREDIT.txt', text=CREDIT_TEXT)
     entry = (
         engine_catalog()
         .fonts[0]
@@ -73,6 +75,18 @@ def test_a_face_with_a_shown_artifact_has_its_credit_text(tmp_path: Path):
             license=catalog.fonts[0].license.spdx,
         ),
     )
+
+
+def test_a_credit_fixture_passes_its_pin_where_text_mode_writes_crlf(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """The credit fixture writes the bytes it pins, so Windows' CRLF text mode cannot break it."""
+    write_text_as_windows_does(mocker=mocker)
+    catalog = _credited_catalog(directory=tmp_path)
+
+    assert [credit.text for credit in font_credits(font_ids=['sample'], catalogs=[catalog])] == [
+        CREDIT_TEXT
+    ]
 
 
 def test_a_credit_is_the_bytes_that_were_verified_read_once(tmp_path: Path, mocker):
@@ -246,7 +260,7 @@ def test_a_shown_artifact_fetched_into_the_cache_gives_its_credit(
     cache = tmp_path / 'cache'
     target = cache / 'fonts' / 'sample' / 'artifacts' / f'{fetched.sha256[:16]}-CREDIT.txt'
     target.parent.mkdir(parents=True)
-    target.write_text(CREDIT_TEXT, encoding='utf-8')
+    write_pinned_artifact(path=target, text=CREDIT_TEXT)
     monkeypatch.setenv('GLITCHYGAMES_FONT_CACHE_ROOT', str(cache))
 
     credited = font_credits(font_ids=['sample'], catalogs=[remote])
@@ -273,8 +287,7 @@ def _catalog_with_copyright(*, directory: Path, text: str) -> FontCatalog:
     Returns:
         FontCatalog: The catalog.
     """
-    (directory / 'COPYRIGHT.txt').write_text(text, encoding='utf-8')
-    data = (directory / 'COPYRIGHT.txt').read_bytes()
+    data = write_pinned_artifact(path=directory / 'COPYRIGHT.txt', text=text)
     entry = (
         engine_catalog()
         .fonts[0]
@@ -319,7 +332,7 @@ def test_a_notice_names_the_designer_and_the_copyright_paragraph(tmp_path: Path)
 def test_a_notice_without_a_readable_copyright_has_none(tmp_path: Path):
     """An artifact failing its pin yields no text, as every credit does."""
     catalog = _catalog_with_copyright(directory=tmp_path, text=COPYRIGHT_TEXT)
-    (tmp_path / 'COPYRIGHT.txt').write_text('Copyright 2099 Someone Else\n', encoding='utf-8')
+    write_pinned_artifact(path=tmp_path / 'COPYRIGHT.txt', text='Copyright 2099 Someone Else\n')
 
     [notice] = font_notices(font_ids=['sample'], catalogs=[catalog])
 

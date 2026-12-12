@@ -28,6 +28,7 @@ from glitchygames.engine_context import EngineContext, default_context
 from glitchygames.events import (
     FPSEVENT,
     GAMEEVENT,
+    JOYBATTERYUPDATED,
     MENUEVENT,
     NAMED_CUSTOM_EVENT_TYPES,
     named_custom_event_type,
@@ -426,6 +427,25 @@ class TestJsonSafeValue:
 
 class TestEventRecords:
     """A pygame event becomes a JSON record with its origin and every attribute, and back."""
+
+    def test_a_battery_event_record_names_the_type_pygame_does_not(self):
+        """SDL's JOYBATTERYUPDATED (no fields in pygame-ce 2.5.8) is recorded under its own name."""
+        event = pygame.event.Event(JOYBATTERYUPDATED)
+
+        record = event_to_record(event=event, origin=EXTERNAL_ORIGIN)
+
+        assert record['name'] == 'JOYBATTERYUPDATED'
+        assert record['type'] == JOYBATTERYUPDATED
+        assert event_from_record(record).type == JOYBATTERYUPDATED
+
+    def test_a_battery_record_made_before_the_name_still_replays(self):
+        """Recordings made before the engine named 1543 hold name 'Unknown': the type decides."""
+        record = {'type': 1543, 'name': 'Unknown', 'origin': 'external', 'attributes': {}}
+
+        event = event_from_record(record)
+
+        assert event.type == JOYBATTERYUPDATED
+        assert event.dict == {}
 
     def test_key_event_record_holds_type_name_origin_and_attributes(self):
         """A KEYDOWN keeps its number, pygame's name, its origin and every attribute."""

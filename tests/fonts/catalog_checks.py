@@ -47,9 +47,10 @@ def file_problems(*, catalog: FontCatalog, entry: FontEntry) -> list[str]:
 # Decision 12 of plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md (Task 16): the
 # engine ships one font family, Bitstream Vera (the default face, what the loading screen draws
 # with before anything is downloaded); every other face downloads on demand. The only other font
-# files shipped are the capability probe's two specimens (fonts/probe/: a few letters of Noto
-# Sans Arabic, which the probe opens to learn whether the front end loads WOFF2 and shapes text;
-# no text is drawn with them). Paths are as the engine wheel and Bitmappy's bundle hold them.
+# file shipped is the capability probe's specimen (fonts/probe/probe.ttf: a few letters of Noto
+# Sans Arabic, which the probe renders to learn whether the front end shapes text; no text is
+# drawn with it). The WOFF2 specimen was removed with the WOFF2 probe (the owner, 2026-12-09,
+# #346). Paths are as the engine wheel and Bitmappy's bundle hold them.
 FONT_FILE_SUFFIXES = ('.ttf', '.otf', '.woff', '.woff2')
 SHIPPED_ENGINE_FONT_FILES = (
     'glitchygames/fonts/bitstream_vera/Vera.ttf',
@@ -57,7 +58,6 @@ SHIPPED_ENGINE_FONT_FILES = (
     'glitchygames/fonts/bitstream_vera/VeraBd.ttf',
     'glitchygames/fonts/bitstream_vera/VeraIt.ttf',
     'glitchygames/fonts/probe/probe.ttf',
-    'glitchygames/fonts/probe/probe.woff2',
 )
 
 

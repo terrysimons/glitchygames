@@ -3,7 +3,10 @@
 import argparse
 import base64
 import binascii
+import errno
 import logging
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +32,14 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.services import AIProviderError
 from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 from tests.services.stand_in_ai_client import FakeAIClient
+
+# Opening a folder: IsADirectoryError on POSIX, PermissionError on Windows (Errno 13)
+DIRECTORY_OPEN_ERRNO = errno.EACCES if sys.platform == 'win32' else errno.EISDIR
+DIRECTORY_OPEN_ERROR_PIECE = (
+    f"Error: [Errno {DIRECTORY_OPEN_ERRNO}] {os.strerror(DIRECTORY_OPEN_ERRNO)}: '"
+)
+# A missing file is told by its path as the OS spells it (backslashes on Windows)
+MISSING_INPUT = '/nonexistent/file.apng'
 
 
 class TestCreateParser:
@@ -533,9 +544,7 @@ class TestMainCli:
 
         assert main(['--extract-frames', str(not_text)]) == ExitCode.UNUSABLE_INPUT
 
-    @pytest.mark.expected_log(
-        'ERROR', 'glitchygames.api.client', "Error: [Errno 21] Is a directory: '"
-    )
+    @pytest.mark.expected_log('ERROR', 'glitchygames.api.client', DIRECTORY_OPEN_ERROR_PIECE)
     def test_main_extract_frames_from_a_directory_is_unusable_input(self, tmp_path):
         """An input path that exists but cannot be read as a file is unusable, not missing."""
         assert main(['--extract-frames', str(tmp_path)]) == ExitCode.UNUSABLE_INPUT
@@ -572,11 +581,11 @@ class TestMainCli:
         assert result == ExitCode.GENERATION_REJECTED
 
     @pytest.mark.expected_log(
-        'ERROR', 'glitchygames.api.client', 'Input file not found: /nonexistent/file.apng'
+        'ERROR', 'glitchygames.api.client', f'Input file not found: {Path(MISSING_INPUT)}'
     )
     def test_main_extract_frames_file_not_found(self):
         """Test extract-frames with missing file."""
-        result = main(['--extract-frames', '/nonexistent/file.apng'])
+        result = main(['--extract-frames', MISSING_INPUT])
         assert result == ExitCode.MISSING_INPUT
 
     def test_main_verbose_logging(self, mocker):

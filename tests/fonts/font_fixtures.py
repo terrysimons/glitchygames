@@ -2,7 +2,9 @@
 
 Four Noto script faces (Fontsource script subsets, SIL OFL 1.1) live beside their catalog in
 ``tests/fonts/fixtures/``. ``engine_catalog_with_only_an_altered_vera`` builds an engine catalog
-whose Vera fails its hash, for the tests of a damaged font file. This module is not a test file:
+whose Vera fails its hash, for the tests of a damaged font file. ``write_pinned_artifact`` writes a
+byte-pinned license artifact, and ``write_text_as_windows_does`` shows a test what Windows' text
+mode writes. This module is not a test file:
 pytest collects only ``test_*.py``.
 """
 
@@ -79,6 +81,54 @@ def engine_catalog_with_only_an_altered_vera(*, folder: Path) -> FontCatalog:
     return FontCatalog(directory=folder, fonts=(vera,))
 
 
+def write_pinned_artifact(*, path: Path, text: str) -> bytes:
+    """Write a license artifact's text as its UTF-8 bytes, and give the bytes to pin.
+
+    License artifacts are pinned by SHA-256 and size and read as bytes (``.gitattributes`` marks
+    the committed ones ``-text``). Text mode would write CRLF on Windows, so a fixture pinning the
+    LF text it wrote that way fails its own pin there (PR #346's Windows run).
+
+    Args:
+        path: The artifact file to write.
+        text: Its text, with LF line ends.
+
+    Returns:
+        bytes: The bytes on disk, read back: what the catalog pins.
+    """
+    path.write_bytes(text.encode('utf-8'))
+    return path.read_bytes()
+
+
+def write_text_as_windows_does(*, mocker: MockerFixture) -> None:
+    """Make ``Path.write_text`` end each line with CRLF, as text mode does on Windows.
+
+    ``open``'s contract: text mode with ``newline=None`` writes each line feed as the
+    platform's line separator, CR LF on Windows. A test calls this to see on any OS what a
+    Windows run writes; an explicit ``newline`` is kept as given.
+
+    Args:
+        mocker: The test's mocker.
+    """
+    original_write_text = Path.write_text
+
+    def windows_write_text(
+        path: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        return original_write_text(
+            path,
+            data,
+            encoding=encoding,
+            errors=errors,
+            newline='\r\n' if newline is None else newline,
+        )
+
+    mocker.patch.object(Path, 'write_text', autospec=True, side_effect=windows_write_text)
+
+
 def patch_shaping_capabilities(*, mocker: MockerFixture, shapes_text: bool) -> None:
     """Make the front end's capabilities say whether this build shapes text.
 
@@ -88,7 +138,7 @@ def patch_shaping_capabilities(*, mocker: MockerFixture, shapes_text: bool) -> N
     """
     mocker.patch(
         'glitchygames.fonts.shaping.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=shapes_text),
+        return_value=FrontEndCapabilities(shapes_text=shapes_text),
     )
 
 

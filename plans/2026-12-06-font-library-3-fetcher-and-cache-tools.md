@@ -445,7 +445,7 @@ reachable as credits.
   fetch; `store_fetched` refuses content of another hash; with the cache disabled (empty root),
   nothing is missing that has no path either (`missing_fonts` returns the requests, and the
   caller cannot store them: Task 8 reports them unavailable); a bundled or cached font is never
-  missing; WOFF2 is planned where it loads and TTF where it does not (both capability answers); a
+  missing; the TTF is planned and never a WOFF2 (`preferred_formats()`, #346); a
   game's entry of an id shadows the engine's in the plan; an unknown id raises.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement**, updating both module docstrings.
@@ -776,7 +776,9 @@ only here. The owner also said yes (2026-12-08) to WOFF2 with the browser work i
 Task 17's brief said the browser plans TTF, and the implementer was told to follow the brief, so
 WOFF2 was not done: no WOFF2 file is cataloged. The owner's yes stands, and WOFF2 is a
 follow-up after this branch is pushed (the owner, 2026-12-08): it needs the catalog tool to write
-two files per entry, and it changes what the desktop draws. Recorded in plans/future-work.md.
+two files per entry and a crash-safe WOFF2 probe (the in-process one crashed on Windows and was
+removed, the owner, 2026-12-09, #346), and it changes what the desktop draws. Recorded in
+plans/future-work.md.
 
 Sources as built, and two records the owner's rule did not settle:
 
@@ -837,8 +839,9 @@ Sources as built, and two records the owner's rule did not settle:
   `-/raw/<commit>/`), never a branch or a tag (a test invariant).
 - The engine catalog's core entries have remote sources only (never `fontsource`) and declare the
   scripts they declared when bundled; `CORE_FACE_FOR_ROLE` ids resolve when cached (Task 10); Vera
-  is the only face with a `bundled` source. The probe's two specimen files (`fonts/probe/`) stay
-  shipped: they are what the capability probe opens, not a face anything draws with.
+  is the only face with a `bundled` source. The probe's specimen file (`fonts/probe/probe.ttf`;
+  the WOFF2 one went with the WOFF2 probe, #346) stays shipped: it is what the capability probe
+  opens, not a face anything draws with.
 
 - [ ] **Step 1: Write the failing tests**: a `url` source's download URL is its URL, and one that
   is not https with a host and a path is refused; a `url` file of another hash or size is refused
@@ -879,7 +882,8 @@ build, and how httpx2 picks `httpx2-jsfetch` under Emscripten (uv.lock pins it t
 - The browser's download prompt (decisions 15 and 16): Download / Play without, and on a failed
   download the error screen's Play with substitute fonts button; the desktop never asks (except
   Task 9's consent prompt for fetch-only faces, which the browser prompt also covers).
-- The browser plans TTF, never WOFF2 (master decision 6, `preferred_formats()`).
+- The browser plans TTF, never WOFF2 (master decision 6, `preferred_formats()`; since #346 no
+  front end plans WOFF2).
 - No thread in the browser: the session creates no executor under Emscripten (the page's fetch
   looks hosts up).
 - Redirects: the page's fetch follows them itself, so the "every hop https" rule holds because an

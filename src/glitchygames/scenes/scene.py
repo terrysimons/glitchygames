@@ -3137,8 +3137,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         if next_scene:
             blocked_event_names = [
-                pygame.event.event_name(event_type)
-                for event_type in events.ALL_EVENTS
+                events.event_type_name(event_type)
+                for event_type in (*events.ALL_EVENTS, *events.SDL_ONLY_EVENT_TYPE_NAMES)
                 if pygame.event.get_blocked(event_type)
             ]
             self.log.info(

@@ -19,16 +19,19 @@ from glitchygames.fonts.catalog import (
     CORE_FACE_IDS,
     CORE_FAMILY_COUNT,
     ENGINE_CATALOG_PATH,
+    FONT_FILE_SIGNATURES,
     FontCatalog,
     FontEntry,
     FontFile,
     GithubZipSource,
     LicenseArtifact,
+    NotAFontFileError,
     UrlSource,
     download_bytes,
     download_url,
     engine_catalog,
     load_catalog,
+    require_font_file,
 )
 from glitchygames.fonts.fallback import CORE_FACE_FOR_ROLE
 from glitchygames.fonts.font_cache import FetchedContentMismatchError, FontCacheDisabledError
@@ -45,7 +48,11 @@ from glitchygames.fonts.font_licenses import (
 )
 from glitchygames.fonts.scripts import covered_scripts
 from tests.fonts.catalog_checks import file_problems, filled_engine_face_path
-from tests.fonts.font_fixtures import fixture_catalog
+from tests.fonts.font_fixtures import (
+    fixture_catalog,
+    write_pinned_artifact,
+    write_text_as_windows_does,
+)
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -1102,13 +1109,12 @@ SAMPLE_LICENSE_TEXT = 'Copyright 2020 The Sample Authors\nThe license body.\n'
 ARTIFACT_KINDS = ('license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog')
 
 
-def _artifact_lines(*, kind: str, origin: str, content: str, shown: bool = False) -> str:
-    """Build one ``[[font.required_artifacts]]`` table for the given content.
+def _artifact_lines(*, kind: str, origin: str, data: bytes, shown: bool = False) -> str:
+    """Build one ``[[font.required_artifacts]]`` table pinning the given bytes.
 
     Returns:
         str: The TOML text.
     """
-    data = content.encode('utf-8')
     return (
         '[[font.required_artifacts]]\n'
         f'kind = "{kind}"\norigin = "{origin}"\n'
@@ -1130,10 +1136,9 @@ def _artifact_catalog(
     Returns:
         FontCatalog: The catalog, whose artifacts all name LICENSE.txt.
     """
-    (directory / 'LICENSE.txt').write_text(content, encoding='utf-8')
+    data = write_pinned_artifact(path=directory / 'LICENSE.txt', text=content)
     artifacts = ''.join(
-        _artifact_lines(kind=kind, origin='LICENSE.txt', content=content, shown=shown)
-        for kind in kinds
+        _artifact_lines(kind=kind, origin='LICENSE.txt', data=data, shown=shown) for kind in kinds
     )
     text = _catalog_text().replace('spdx = "OFL-1.1"', f'spdx = "{spdx}"')
     text = text.replace('[[font.files]]', artifacts + '[[font.files]]', 1)
@@ -1265,8 +1270,8 @@ def test_a_cc0_entry_needs_only_its_license_text(tmp_path: Path):
 def test_one_changed_byte_in_a_committed_artifact_fails_offline(tmp_path: Path):
     """Planted defect: a committed artifact edited after pinning fails; no network is used."""
     catalog = _artifact_catalog(directory=tmp_path)
-    (tmp_path / 'LICENSE.txt').write_text(
-        SAMPLE_LICENSE_TEXT.replace('2020', '2021'), encoding='utf-8'
+    write_pinned_artifact(
+        path=tmp_path / 'LICENSE.txt', text=SAMPLE_LICENSE_TEXT.replace('2020', '2021')
     )
 
     problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
@@ -1335,7 +1340,7 @@ def _fetched_entry(*, root: Path, content: str | None) -> FontEntry:
     if content is not None:
         path = fetched_artifact_path(root=root, entry=entry, artifact=artifact)
         path.parent.mkdir(parents=True)
-        path.write_text(content, encoding='utf-8')
+        write_pinned_artifact(path=path, text=content)
     return entry
 
 
@@ -1383,6 +1388,22 @@ def test_missing_artifacts_without_a_cache_root_reports_every_fetched_artifact(t
 
     assert len(reasons) == 1
     assert 'absent' in reasons[0]
+
+
+def test_the_artifact_fixtures_pass_their_pins_where_text_mode_writes_crlf(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """The fixtures write the bytes they pin, so Windows' CRLF text mode cannot break a pin."""
+    write_text_as_windows_does(mocker=mocker)
+    committed_folder = tmp_path / 'committed'
+    committed_folder.mkdir()
+    catalog = _artifact_catalog(directory=committed_folder)
+    fetched_root = tmp_path / 'fetched'
+    fetched_root.mkdir()
+    entry = _fetched_entry(root=fetched_root, content=SAMPLE_LICENSE_TEXT)
+
+    assert license_problems(entry=catalog.fonts[0], catalog=catalog) == []
+    assert missing_artifacts(entry=entry, root=fetched_root) == ()
 
 
 def test_missing_artifacts_reads_committed_artifacts_from_the_catalog_folder(tmp_path: Path):
@@ -1707,3 +1728,41 @@ def test_every_accepted_license_but_a_custom_text_has_a_name_players_read():
     assert named <= set(LICENSE_NAMES)
     assert license_name(spdx='OFL-1.1') == 'SIL Open Font License 1.1'
     assert license_name(spdx='LicenseRef-Misaki') == 'LicenseRef-Misaki'
+
+
+@pytest.mark.parametrize('signature', sorted(FONT_FILE_SIGNATURES))
+def test_a_file_starting_with_a_font_signature_is_a_font_file(tmp_path: Path, signature: bytes):
+    """TrueType, Apple TrueType, CFF OpenType, a collection, WOFF and WOFF2 all pass."""
+    path = tmp_path / 'face.bin'
+    path.write_bytes(signature + b'rest of the file')
+
+    require_font_file(path=path)
+
+
+@pytest.mark.parametrize(
+    'content',
+    [b'not a font', b'', b'OTT', b'<!DOCTYPE html>'],
+    ids=['text', 'empty', 'short', 'html'],
+)
+def test_a_file_with_no_font_signature_is_refused(tmp_path: Path, content: bytes):
+    """Text, an empty or cut-off file, or an error page saved as a font is no font file."""
+    path = tmp_path / 'face.ttf'
+    path.write_bytes(content)
+
+    with pytest.raises(NotAFontFileError, match='is not a font file'):
+        require_font_file(path=path)
+
+
+def test_every_engine_catalog_file_has_a_font_signature():
+    """The check refuses no face the engine ships (Vera's four bundled files)."""
+    catalog = engine_catalog()
+    bundled = [
+        path
+        for entry in catalog.fonts
+        for font_file in entry.files
+        if (path := catalog.bundled_path(file=font_file)) is not None
+    ]
+
+    assert bundled
+    for path in bundled:
+        require_font_file(path=path)

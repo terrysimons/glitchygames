@@ -49,7 +49,7 @@ from glitchygames.testing.frame_fingerprints import (
 from tests.display_canvas import TEST_DISPLAY_SIZE, show_canvas, show_canvas_on_new_display
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
@@ -58,6 +58,8 @@ PLUGIN_MODULE = 'glitchygames.testing.frame_fingerprints'
 RED = (200, 30, 40)
 GREEN = (20, 180, 60)
 BLUE = (30, 40, 210)
+# Display sizes the draws_frames check judges in turn, as a run's tests leave them
+BLANK_SCREEN_SIZES = ((64, 48), (96, 40), (40, 96))
 
 # Inner tests run by pytester: each draws, presents and leaves the display filled with a colour
 # (the inner run has no canvas rule of its own; the outer test shows the canvas afterwards)
@@ -1108,12 +1110,24 @@ class TestDrawsFramesOnly:
         inner_selection_tests.runpytest_inprocess('-p', PLUGIN_MODULE).assert_outcomes(passed=3)
 
 
-def stand_in_check_config(*, root: Path, worker: bool) -> pytest.Config:
+def stand_in_check_config(
+    *,
+    root: Path,
+    worker: bool,
+    blank_screen: Callable[[tuple[int, int]], bytes | None] | None = None,
+) -> pytest.Config:
     """Return the parts of pytest's configuration the draws_frames check reads, at a root.
 
     Built from what the check reads (``rootpath``; an xdist worker's ``workerinput``, which
-    xdist sets on each worker's configuration), so a test can drive the worker path in a run
-    with no workers, as Linux CI's serial machines are.
+    xdist sets on each worker's configuration; the ``pytest_frame_fingerprints_blank_screen``
+    hook, called with ``size=``), so a test can drive the worker path in a run with no
+    workers, as Linux CI's serial machines are.
+
+    Args:
+        root: The run's root directory.
+        worker: Stand in for an xdist worker's configuration.
+        blank_screen: The project's blank screen by display size (the hook), or None for the
+            project's own hook (this suite's canvas).
 
     Returns:
         The stand-in, typed as the configuration it stands in for.
@@ -1122,7 +1136,52 @@ def stand_in_check_config(*, root: Path, worker: bool) -> pytest.Config:
     attributes: dict[str, object] = {'rootpath': root}
     if worker:
         attributes['workerinput'] = {'workerid': 'gw0'}
+    if blank_screen is not None:
+        answer_blank_screen = blank_screen
+
+        def pytest_frame_fingerprints_blank_screen(*, size: tuple[int, int]) -> bytes | None:
+            return answer_blank_screen(size)
+
+        attributes['hook'] = types.SimpleNamespace(
+            pytest_frame_fingerprints_blank_screen=pytest_frame_fingerprints_blank_screen
+        )
     return cast('pytest.Config', types.SimpleNamespace(**attributes))
+
+
+def green_blank_screen(size: tuple[int, int]) -> bytes:
+    """Return a blank screen that is green at every size (a stand-in project's hook).
+
+    Returns:
+        The green screen's RGB bytes.
+
+    """
+    width, height = size
+    return bytes(GREEN) * (width * height)
+
+
+def bytes_reachable_from(*, root: object) -> list[bytes]:
+    """Return every bytes object an object's attributes hold, through dicts, lists and tuples.
+
+    Returns:
+        The bytes objects found.
+
+    """
+    found: list[bytes] = []
+    seen: set[int] = set()
+    pending: list[object] = [root.__dict__]
+    while pending:
+        value = pending.pop()
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        if isinstance(value, bytes | bytearray):
+            found.append(bytes(value))
+        elif isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list | tuple | set | frozenset):
+            pending.extend(value)
+    return found
 
 
 class TestTheDrawsFramesCheckDirectly:
@@ -1181,6 +1240,53 @@ class TestTheDrawsFramesCheckDirectly:
         finally:
             pygame.init()
             show_canvas_on_new_display(size=TEST_DISPLAY_SIZE)
+
+    def test_a_display_showing_the_blank_screen_is_blank_and_any_other_picture_is_not(
+        self, tmp_path
+    ):
+        """The verdict at each size: the blank screen is blank, one pixel off is a picture."""
+        check = frame_fingerprints.DrawsFramesCheck(
+            config=stand_in_check_config(
+                root=tmp_path, worker=False, blank_screen=green_blank_screen
+            ),
+            report_only=False,
+        )
+        try:
+            for size in BLANK_SCREEN_SIZES:
+                display_surface = pygame.display.set_mode(size)
+                display_surface.fill(GREEN)
+                assert not check.display_differs_from_the_blank_screen(), size
+
+                display_surface.set_at((size[0] - 1, size[1] - 1), RED)
+                assert check.display_differs_from_the_blank_screen(), size
+
+                display_surface.fill(GREEN)
+                assert not check.display_differs_from_the_blank_screen(), size
+        finally:
+            show_canvas_on_new_display(size=TEST_DISPLAY_SIZE)
+
+    def test_the_check_keeps_no_screens_bytes_for_the_sizes_it_has_judged(self, tmp_path):
+        """What it keeps per display size is far smaller than a screen: the run holds it all.
+
+        The check lives for the whole run, and a run's tests leave displays of many sizes: kept
+        as a screen's RGB bytes, each size held width x height x 3 bytes to the end (#346).
+        """
+        check = frame_fingerprints.DrawsFramesCheck(
+            config=stand_in_check_config(
+                root=tmp_path, worker=False, blank_screen=green_blank_screen
+            ),
+            report_only=False,
+        )
+        try:
+            for size in BLANK_SCREEN_SIZES:
+                pygame.display.set_mode(size).fill(GREEN)
+                assert not check.display_differs_from_the_blank_screen(), size
+        finally:
+            show_canvas_on_new_display(size=TEST_DISPLAY_SIZE)
+
+        smallest_screen_bytes = min(width * height * 3 for width, height in BLANK_SCREEN_SIZES)
+        kept_sizes = [len(kept) for kept in bytes_reachable_from(root=check)]
+        assert all(size < smallest_screen_bytes for size in kept_sizes), kept_sizes
 
 
 # Inner tests for a re-run that stops: each presents twelve frames, frame N filled with grey N*20
