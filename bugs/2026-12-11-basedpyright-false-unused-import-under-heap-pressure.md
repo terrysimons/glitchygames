@@ -42,8 +42,12 @@
   the pre-push hook and CircleCI's checks-linux (`nox-static-analysis` step) share, runs
   basedpyright with `--verbose` and `NODE_OPTIONS=--max-old-space-size=6144`
   (`BASEDPYRIGHT_HEAP_MEGABYTES`), added after any NODE_OPTIONS already set so it wins. That
-  covers the peak with room and is expected to fit CI's 8 GiB (the job's other steps have finished
-  by then); the fit is checked on the branch's first CI run (Unverified, below). Every machine
+  covers the peak with room and fits CI's 8 GiB: on the branch's first CI run (#355, checks-linux
+  on `6993208d0`, its stored `basedpyright-output.txt`) the heap limit was 6336 MB, the largest
+  heap 3582 MB (3437 MB used) of a reported 8192 MB, with no emptying in 100 heap reports, so
+  about 4.6 GB of the container stays free of the heap (the 1.5 GB margin set for keeping 6144 MB
+  is met). The day before, main's checks-linux on `ae8db196d` failed with this bug's false
+  `importlib.util` report. Every machine
   then checks with the same heap. The output goes to `test-results/basedpyright-output.txt` as it
   runs, so a hang or a killed run leaves evidence, and is printed once basedpyright finishes.
 - **Test gap**: Nothing checked that the type-check gate ran with enough heap, and no step reported
@@ -77,7 +81,7 @@
   700 MB above it). Not checked: other Node-based tools in the gates.
 - **Unverified**: CI's real heap limit (2240 MB is Node 24 measured in Docker with an 8 GiB limit,
   not read from a CI log); whether an emptying also drops real errors (false passes); the exact
-  place inside basedpyright where the mark is lost; whether the fixed heap fits CI's container alongside
-  what else runs then (the first CI run on this branch will show it). Running `basedpyright`
+  place inside basedpyright where the mark is lost; Node's memory outside the heap and the job's
+  whole-container peak (only the heap was read, above). Running `basedpyright`
   directly (not through nox) still uses Node's default heap.
 - **Upstream**: not reported yet (plans/future-work.md, "Upstream issues to file").
