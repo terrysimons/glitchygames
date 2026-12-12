@@ -370,11 +370,11 @@ def test_typing_in_the_console_reaches_neither_the_game_nor_the_recording(
     (or quit with its control script still running), so the drawn frames could not be compared
     between drivers.
     """
+    # An install is what makes the engine build a link (and its console) at all
     root = tmp_path / 'install'
     root.mkdir()
     install(root=root)
     monkeypatch.setenv(INSTALL_ROOT_ENVIRONMENT_VARIABLE, str(root))
-    links_connect_to(url=NOTHING_LISTENING_URL, monkeypatch=monkeypatch)
     link_start = mocker.patch.object(AiLink, 'start', autospec=True)
     recording = tmp_path / 'typed.jsonl.gz'
     TypingScene.keys_received = []

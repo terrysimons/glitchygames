@@ -327,8 +327,8 @@ def test_a_service_that_is_down_is_retried_without_error(started_link, mocker):
     """Nothing listening is only a state, on the link's thread.
 
     Refused at once, not by a real closed port: on Windows a refused connect takes seconds, and the
-    stop at the end must not land inside one, or its wait for the thread runs out (the leaked-state
-    guard gives this thread no grace).
+    stop at the end must not land inside one, or the test waits seconds for the thread (the
+    leaked-state guard waits for this thread until it ends).
     """
     attempts = refuse_every_connection_at_once(mocker)
     mocker.patch.object(ai_link, 'RECONNECT_DELAY_SECONDS', 0.01)

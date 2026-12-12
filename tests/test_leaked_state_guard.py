@@ -554,7 +554,8 @@ def test_an_ai_link_thread_that_never_ends_fails_as_hung_with_the_stacks(mocker)
 
     assert leaks[0] == (
         f'hung: the thread {ai_link.THREAD_NAME!r} did not end within '
-        f'{leaked_state_guard.HANG_BACKSTOP_SECONDS} s of the test (its stop waits for it)'
+        f'{leaked_state_guard.HANG_BACKSTOP_SECONDS} s of the test: its stop hung, or the test '
+        'never stopped it'
     )
     assert leaks[1].startswith("every thread's stack:\n")
     assert 'test_an_ai_link_thread_that_never_ends_fails_as_hung_with_the_stacks' in leaks[1]

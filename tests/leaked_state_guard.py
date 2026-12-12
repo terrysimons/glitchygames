@@ -190,7 +190,7 @@ def watch_threads() -> LeakCheck:
         if hung:
             leaks.extend(
                 f'hung: the thread {name!r} did not end within {HANG_BACKSTOP_SECONDS} s of the '
-                'test (its stop waits for it)'
+                'test: its stop hung, or the test never stopped it'
                 for name in hung
             )
             leaks.append(f"every thread's stack:\n{every_threads_stack()}")

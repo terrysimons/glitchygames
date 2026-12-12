@@ -106,8 +106,8 @@ PING_INTERVAL_SECONDS = 5.0
 RECONNECT_DELAY_SECONDS = 2.0
 # How long stop waits for the thread before it says STOPPING and returns (rule 7)
 STOP_JOIN_SECONDS = 1.0
-# The link's thread's name: tests/leaked_state_guard.py gives a thread of this name no grace, as
-# stop waits for it
+# The link's thread's name: tests/leaked_state_guard.py waits for a thread of this name until it
+# ends (WAITED_FOR_THREAD_NAMES), failing only as hung
 THREAD_NAME = 'ai-link'
 MAXIMUM_INBOX_MESSAGES = 64
 # bin/ai-service.sh's exit code when no model fits in the memory free right now. The only copy:
