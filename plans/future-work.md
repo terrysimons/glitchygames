@@ -900,14 +900,16 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   so its timings and its 1750 MiB test memory guard have the models' memory and cores.
 
 - **AI tests that wait on a deadline instead of the work's event**
-  (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md, its sweep): order each
-  by an event the work signals, with any deadline only a hang backstop that says "hung".
-  `tests/test_ai_link.py::test_a_round_trip_completes` polls `round_trips` (the link would need an
-  event per pong); `test_a_refusal_stops_the_link_for_good` asserts no second session after a
-  0.1 s sleep; `tests/test_ai_console.py`'s `wait_for`, `wait_until_the_request_reached`,
-  `wait_for_input` and four inline 10 s deadlines fail as a wrong result;
-  `tests/events/test_voice.py` and `src/apps/bitmappy/tests/test_bitmappy_voice.py` assert a real
-  thread started or stopped within 2 s.
+  (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md, its sweep). Done
+  2026-12-12 (`fix/ai-tests-wait-on-the-works-event`): `test_a_refusal_stops_the_link_for_good`
+  waits for the link's thread to end (no sleep); `tests/test_ai_console.py`'s waits share one
+  `wait_until` with a 60 s hang backstop failing as "hung"; the voice tests' thread waits
+  (`tests/events/test_voice.py`, `tests/events/test_voice_miniaudio.py`,
+  `src/apps/bitmappy/tests/test_bitmappy_voice.py`) are 60 s hang backstops. Still open, each a
+  product change and the owner's call: `AiLink` signals no event per pong, so
+  `test_a_round_trip_completes` still polls `round_trips` (under the 60 s "hung" backstop);
+  `VoiceEventManager.stop_listening` joins its thread for a literal 2.0 s and then logs a warning
+  (a wall-clock deadline in the product, which the tests wait past rather than rely on).
 
 - **A game that quits during its link's launch still starts the AI service** (triage item 4.2 of
   bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md): the link checks the

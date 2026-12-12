@@ -26,6 +26,9 @@ def voice_logger(mocker):
 
 
 TIMEOUT_2_SECONDS = 2
+# Only a hang backstop for the listening thread's own signals (it started, it was told to stop):
+# a wait that ran out would be a wall-clock deadline failing as a wrong result under load
+HANG_BACKSTOP_SECONDS = 60
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
 
@@ -697,14 +700,14 @@ class TestStartStopListening:
 
         def wait_for_stop():
             loop_started.set()
-            manager.stop_listening_event.wait(timeout=TIMEOUT_2_SECONDS)
+            manager.stop_listening_event.wait(timeout=HANG_BACKSTOP_SECONDS)
 
         mocker.patch.object(manager, '_listen_loop', side_effect=wait_for_stop)
 
         manager.start_listening()
         listen_thread = manager.listen_thread
         try:
-            assert loop_started.wait(timeout=TIMEOUT_2_SECONDS)
+            assert loop_started.wait(timeout=HANG_BACKSTOP_SECONDS), 'hung: the loop never started'
             assert manager.is_listening is True
             assert listen_thread is not None
             assert listen_thread.daemon is True
@@ -714,7 +717,11 @@ class TestStartStopListening:
 
         assert manager.is_listening is False
         assert manager.stop_listening_event.is_set()
-        assert not listen_thread.is_alive()
+        # stop_listening's own join gives up after 2 s (a product deadline, to-do); the thread's end
+        # is what is asserted, so wait for it as long as only a hang would
+        assert listen_thread is not None
+        listen_thread.join(timeout=HANG_BACKSTOP_SECONDS)
+        assert not listen_thread.is_alive(), 'hung: the listening thread never ended'
 
     def test_stop_listening_without_a_thread(self, mocker):
         """Stopping a manager marked listening but with no thread just clears the flag."""

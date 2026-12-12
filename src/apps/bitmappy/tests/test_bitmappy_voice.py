@@ -10,7 +10,8 @@ from bitmappy.editor import BitmapEditorScene
 from bitmappy.editor_setup import EditorSetup
 from glitchygames.events.voice import VoiceEventManager
 
-TIMEOUT_2_SECONDS = 2
+# Only a hang backstop: the fake listen loop ends on the stop signal, never on this deadline
+HANG_BACKSTOP_SECONDS = 60
 
 # A description the AI panel shows (typed str, so a checker keeps no literal through a call)
 SPRITE_DESCRIPTION: str = 'A sprite description'
@@ -59,7 +60,7 @@ def fake_speech_recognition(mocker, *, microphone_available: bool) -> None:
     mocker.patch('glitchygames.events.voice.get_microphone_backend', return_value=None)
 
     def wait_for_stop(manager: VoiceEventManager) -> None:
-        manager.stop_listening_event.wait(timeout=TIMEOUT_2_SECONDS)
+        manager.stop_listening_event.wait(timeout=HANG_BACKSTOP_SECONDS)
 
     mocker.patch.object(VoiceEventManager, '_listen_loop', autospec=True, side_effect=wait_for_stop)
 
@@ -207,7 +208,10 @@ class TestBitmapEditorSceneVoiceIntegrationPositive:
         # The voice manager was stopped (its thread ended) before being set to None
         assert voice_manager.is_listening is False
         assert voice_manager.stop_listening_event.is_set()
-        assert not listen_thread.is_alive()
+        # stop_listening's own join gives up after 2 s (a product deadline, to-do): the thread's end
+        # is what is asserted, so wait for it as long as only a hang would
+        listen_thread.join(timeout=HANG_BACKSTOP_SECONDS)
+        assert not listen_thread.is_alive(), 'hung: the listening thread never ended'
         assert editor_scene.voice_manager is None
 
     def test_voice_recognition_cleanup_no_manager(self, editor_scene):

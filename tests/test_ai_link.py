@@ -322,7 +322,11 @@ def test_a_refusal_stops_the_link_for_good(service, started_link):
     link = started_link(session_url=url)
 
     wait_until(lambda: link.state is LinkState.REFUSED)
-    clock.raw_sleep(0.1)
+    # "Not asked again" is proven by the thread's end: a link that would ask again is still
+    # looping, so a thread that has ended can open no second session. A sleep proved nothing
+    assert link._thread is not None
+    link._thread.join(timeout=WAIT_SECONDS)
+    assert not link._thread.is_alive(), 'hung: the thread never ended after the refusal'
     assert fake.sessions_opened == 1
 
 

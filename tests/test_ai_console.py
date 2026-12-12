@@ -8,7 +8,7 @@ import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pygame
 import pytest
@@ -50,10 +50,17 @@ from tests.services.stand_in_ai_client import FakeAIClient
 from tests.services.test_sprite_generation_service import VALID_STATIC_TOML
 from tests.test_ai_link import FakeInnerSources
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 # Every install here can run its control script, on Windows too (tests/ai_service_stand_in.py)
 pytestmark = pytest.mark.usefixtures('declared_warnings_only', 'stand_in_ai_control_scripts')
 
-WAIT_SECONDS = 10.0
+# Only a hang backstop: every wait here ends on the work's own result (a transcript line, a file,
+# a request reaching the service), and running out says "hung", never a wrong result. Long, as the
+# worker threads run on a loaded machine (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-
+# thread-alive.md: 10 s ran out under load); matches tests/test_ai_link.py
+WAIT_SECONDS = 60.0
 GRAVE = pygame.K_BACKQUOTE
 
 
@@ -105,6 +112,27 @@ def transcript(console: AiConsole) -> str:
     return '\n'.join(line.text for line in console._transcript)
 
 
+def wait_until(condition: Callable[[], object], *, what: str | Callable[[], str]) -> None:
+    """Wait for a condition the console's worker thread will make true.
+
+    The wait ends on the work's own result; the deadline is only a hang backstop, so running out
+    fails as "hung", never as a wrong result.
+
+    Args:
+        condition: Called until it returns something true.
+        what: What the worker was expected to do, for the failure message (or a function giving it,
+            called only when the wait ran out).
+
+    """
+    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
+    while clock.raw_counter_seconds() < deadline:
+        if condition():
+            return
+        clock.raw_sleep(0.01)
+    described = what if isinstance(what, str) else what()
+    pytest.fail(f'hung: {described} did not happen within {WAIT_SECONDS} s')
+
+
 def wait_for(console: AiConsole, text: str) -> str:
     """Wait for text to reach the transcript from the worker.
 
@@ -112,12 +140,11 @@ def wait_for(console: AiConsole, text: str) -> str:
         The transcript.
 
     """
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while clock.raw_counter_seconds() < deadline:
-        if text in transcript(console):
-            return transcript(console)
-        clock.raw_sleep(0.01)
-    pytest.fail(f'{text!r} never appeared in: {transcript(console)}')
+    wait_until(
+        lambda: text in transcript(console),
+        what=lambda: f'{text!r} reaching the transcript (now: {transcript(console)})',
+    )
+    return transcript(console)
 
 
 def wait_until_the_request_reached(fake: ChatService) -> None:
@@ -128,10 +155,7 @@ def wait_until_the_request_reached(fake: ChatService) -> None:
     for readiness through ``clock.raw_sleep`` for two minutes, landing in later tests' patches
     of it (BUGS.md #262).
     """
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while not fake.bodies and clock.raw_counter_seconds() < deadline:
-        clock.raw_sleep(0.01)
-    assert fake.bodies, 'the request never reached the service'
+    wait_until(lambda: bool(fake.bodies), what='the request reaching the service')
 
 
 def stream_line(**delta: str) -> bytes:
@@ -883,10 +907,12 @@ def test_a_follow_up_carries_the_conversation(console, chat_service):
     enter(console, '/ask first')
     wait_for(console, 'tokens in')
     enter(console, '/ask second')
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while console.running is not None and clock.raw_counter_seconds() < deadline:
+
+    def second_answer_is_done() -> bool:
         transcript(console)
-        clock.raw_sleep(0.01)
+        return console.running is None
+
+    wait_until(second_answer_is_done, what='the second answer')
 
     roles = [message['role'] for message in fake.bodies[1]['messages']]
     assert roles == ['system', 'user', 'assistant', 'user']
@@ -965,10 +991,8 @@ def test_cancelling_stops_listening_at_once(console, chat_service):
     assert console.requests_cancelled == 1
 
     fake.hold.set()
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
     history = console.locations.history_directory / 'unknown.jsonl'
-    while not history.exists() and clock.raw_counter_seconds() < deadline:
-        clock.raw_sleep(0.01)
+    wait_until(history.exists, what="the cancelled request's history record")
     assert 'Two' not in transcript(console)
     assert json.loads(history.read_text(encoding='utf-8'))['outcome'] == 'cancelled'
 
@@ -1082,9 +1106,7 @@ def test_history_is_kept_searched_bounded_and_forgotten(console, chat_service, m
     enter(console, '/ask where is it')
     wait_for(console, 'tokens in')
     path = console.locations.history_directory / 'unknown.jsonl'
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while not path.exists() and clock.raw_counter_seconds() < deadline:
-        clock.raw_sleep(0.01)
+    wait_until(path.exists, what="the answered request's history record")
     record = json.loads(path.read_text(encoding='utf-8'))
     assert (record['question'], record['answer'], record['outcome']) == (
         'where is it',
@@ -1543,10 +1565,12 @@ def test_copy_with_no_answer_says_so(console, in_process_clipboard):
 
 def wait_for_input(console: AiConsole) -> None:
     """Wait for text to reach the input line from the worker."""
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while not console.input_text and clock.raw_counter_seconds() < deadline:
+
+    def input_has_text() -> bool:
         console.filter_events(events=[])
-        clock.raw_sleep(0.01)
+        return bool(console.input_text)
+
+    wait_until(input_has_text, what='text reaching the input line')
 
 
 def test_paste_puts_the_clipboard_on_the_line_to_edit(console, in_process_clipboard):
@@ -1726,10 +1750,12 @@ def test_the_input_line_shows_a_search(console):
 
 def wait_for_past_questions(console: AiConsole) -> None:
     """Wait for the worker to bring past runs' questions."""
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while not console._past_questions and clock.raw_counter_seconds() < deadline:
+
+    def past_questions_arrived() -> bool:
         console.filter_events(events=[])
-        clock.raw_sleep(0.01)
+        return bool(console._past_questions)
+
+    wait_until(past_questions_arrived, what="past runs' questions arriving")
 
 
 def test_searching_reaches_past_runs_questions(console, mocker):
@@ -1997,9 +2023,7 @@ def test_a_cancelled_sprite_spawns_nothing(tmp_path, scene):
     client = held_client(console)
     client.hold.clear()
     enter(console, '/sprite a red heart')
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while not client.requests and clock.raw_counter_seconds() < deadline:
-        clock.raw_sleep(0.01)
+    wait_until(lambda: bool(client.requests), what='the sprite request reaching the client')
     enter(console, '/cancel')
     enter(console, '/sprite a glint')
 
