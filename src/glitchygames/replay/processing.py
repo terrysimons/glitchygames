@@ -39,6 +39,8 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames import browser_platform
+
 # How many of the frames that grew most the report names
 SLOWEST_FRAME_COUNT = 3
 MILLISECONDS_PER_SECOND = 1000.0
@@ -50,9 +52,14 @@ def machine_description() -> str:
 
     Returns:
         ``platform.platform()``, e.g. ``macOS-27.0-arm64-arm-64bit`` (no host name: recordings
-        are shared, and bundled demos ship in the wheel).
+        are shared, and bundled demos ship in the wheel). In a browser page, the system, its
+        release and the architecture joined by dashes: ``platform.platform()`` reads the
+        processor, which the standard library asks ``uname -p`` for in a child process, and a
+        page starts none.
 
     """
+    if browser_platform.in_browser():
+        return f'{platform.system()}-{platform.release()}-{platform.machine()}'
     return platform.platform()
 
 

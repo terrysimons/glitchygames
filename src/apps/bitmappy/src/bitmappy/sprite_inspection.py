@@ -28,23 +28,21 @@ if TYPE_CHECKING:
     from glitchygames.tools.ascii_renderer import ASCIIRenderer
 
 
-def _sprite_has_per_pixel_alpha(sprite: AnimatedSprite | object) -> bool:
+def _sprite_has_per_pixel_alpha(sprite: AnimatedSprite) -> bool:
     """Check if an animated sprite has any non-opaque alpha pixels.
 
     Args:
-        sprite: An AnimatedSprite object with _animations attribute.
+        sprite: The animated sprite (its caller passes only an AnimatedSprite).
 
     Returns:
         True if any pixel has alpha != 255.
 
     """
-    if not hasattr(sprite, '_animations'):
-        return False
-
-    for frames in sprite._animations.values():  # type: ignore[union-attr] # ty: ignore[missing-attribute]
-        for frame in frames:  # type: ignore[reportUnknownVariableType]
-            for pixel in frame.get_pixel_data():  # type: ignore[reportUnknownMemberType]
-                if len(pixel) == RGBA_COMPONENT_COUNT and pixel[3] != MAX_COLOR_CHANNEL_VALUE:  # type: ignore[reportUnknownArgumentType]
+    # The live dict, as the caller's animation count reads it (a load-time scan, not a fast path)
+    for frames in sprite.animation_data.values():
+        for frame in frames:
+            for pixel in frame.get_pixel_data():
+                if len(pixel) == RGBA_COMPONENT_COUNT and pixel[3] != MAX_COLOR_CHANNEL_VALUE:
                     return True
     return False
 
@@ -158,16 +156,16 @@ def _calculate_animation_duration(
     """
     total_duration = 0.0
     is_looped = False
-    if sprite_type != 'animated' or not hasattr(sprite, '_animations'):
+    if sprite_type != 'animated' or not isinstance(sprite, AnimatedSprite):
         return total_duration, is_looped
 
-    for frames in sprite._animations.values():  # type: ignore[union-attr] # ty: ignore[missing-attribute]
-        if hasattr(sprite, 'is_looping') and sprite.is_looping:  # type: ignore[union-attr]
+    for frames in sprite.animation_data.values():
+        if sprite.is_looping:
             is_looped = True
-        for frame in frames:  # type: ignore[union-attr]
-            total_duration += frame.duration if hasattr(frame, 'duration') else 0.5  # type: ignore[union-attr]
+        for frame in frames:
+            total_duration += frame.duration
 
-    return total_duration, is_looped  # type: ignore[return-value]
+    return total_duration, is_looped
 
 
 def _format_duration_string(sprite_type: str, total_duration: float, *, is_looped: bool) -> str:
@@ -206,13 +204,13 @@ def _log_colorized_sprite_output(
         renderer: The ASCII renderer to use.
 
     """
-    sprite_name = getattr(sprite, 'name', 'Unknown')
+    sprite_name = sprite.name
 
     if isinstance(sprite, AnimatedSprite):
         has_alpha = _sprite_has_per_pixel_alpha(sprite)
         is_static = sprite.is_static_sprite()
         frame_count = sprite.get_total_frame_count()
-        animation_count = len(sprite._animations) if hasattr(sprite, '_animations') else 0  # type: ignore[reportPrivateUsage]
+        animation_count = len(sprite.animation_data)
 
         if is_static:
             LOG.info(
@@ -229,7 +227,7 @@ def _log_colorized_sprite_output(
             _render_animated_sprite_ascii(sprite, renderer)
     else:
         frame_count = 1
-        has_alpha = _pixels_have_alpha(sprite.pixels) if hasattr(sprite, 'pixels') else False
+        has_alpha = _pixels_have_alpha(sprite.pixels)
         LOG.info(
             f'Loaded "{sprite_name}" (filename: {config_file.name}, type:'
             f' single-frame, per-pixel alpha: {has_alpha})',

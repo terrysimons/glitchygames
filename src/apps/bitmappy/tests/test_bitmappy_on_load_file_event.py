@@ -368,7 +368,7 @@ class TestOnLoadFileEvent:
     @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy',
-        'Cannot access parent or debug_text - description not updated',
+        'No editor to show the description in - description not updated',
     )
     def test_load_into_a_canvas_without_a_parent_scene_or_callback(self, tmp_path, caplog):
         """A canvas with no parent scene and no on_sprite_loaded callback still loads the sprite."""
@@ -381,7 +381,7 @@ class TestOnLoadFileEvent:
         )
         # Undo the editor's wiring: no parent scene, no on_sprite_loaded callback
         self.canvas.parent_scene = None
-        del self.canvas.on_sprite_loaded
+        self.canvas.on_sprite_loaded = None
         film_strips_before = dict(self.scene.film_strips)
 
         # Name the canvas's logger: another test may have raised its level

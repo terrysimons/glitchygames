@@ -166,7 +166,7 @@ class TestOnionSkinningRendering:
         # A red controller on pixel 0 (the renderer reads controllers once per redraw)
         self._mocker.patch.object(
             self.renderer,
-            '_controller_indicator_colors_by_pixel',
+            'controller_indicator_colors_by_pixel',
             return_value={0: (255, 0, 0)},
         )
 

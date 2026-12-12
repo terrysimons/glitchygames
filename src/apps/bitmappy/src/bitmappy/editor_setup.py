@@ -555,14 +555,11 @@ class EditorSetup:
         # The delegate initializes private editor attributes here because they are
         # logically part of the undo/redo system setup. The delegate is tightly coupled
         # to BitmapEditorScene by design.
-        self.editor.current_pixel_changes = []
         self.editor._is_drag_operation = False  # pyright: ignore[reportPrivateUsage]
         self.editor.pixel_change_timer = None
         self.editor.applying_undo_redo = False
         self.editor.selection_recording_paused = False
 
-        # These are set up in the GameEngine class.
-        if not hasattr(self.editor, '_initialized'):
-            self.editor.log.info('Game Options: %s', self.editor.options)
-
-            self.editor._initialized = True  # pyright: ignore[reportPrivateUsage]
+        # Once per editor: its __init__ is the only caller. (An _initialized flag guarded this
+        # line, from when the block also set up fonts; it was never set before this call.)
+        self.editor.log.info('Game Options: %s', self.editor.options)

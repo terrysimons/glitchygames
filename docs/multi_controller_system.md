@@ -38,18 +38,18 @@ The button and trigger bindings are listed in `CONTROLLER_CONTROLS_README.md` at
 
 ### Controller Color Scheme
 
-`MultiControllerManager.CONTROLLER_COLORS`, indexed by controller ID. In Bitmappy, activating a controller (Start) gives it the next color in activation order (`assign_color_to_controller`), so the first controller activated is red:
+`MultiControllerManager.CONTROLLER_COLORS`, in palette order (not by controller ID: slot 1 can be red). In Bitmappy, a controller's first A or Start, whichever comes first, gives it the first free color (`assign_color_to_controller`): the first in palette order that no other controller holds, so a controller alone is red, and a new one takes a color a departed one left free; each later Start moves it to the next free color (skipping colors other controllers hold, wrapping after Yellow); A never re-colors it:
 
-Controller 0
+First
 :   Red (255, 0, 0)
 
-Controller 1
-:   Green (0, 255, 0)  
+Second
+:   Green (0, 255, 0)
 
-Controller 2
+Third
 :   Blue (0, 0, 255)
 
-Controller 3
+Fourth
 :   Yellow (255, 255, 0)
 
 ## Usage Examples
@@ -65,8 +65,20 @@ manager = MultiControllerManager()
 visual_manager = VisualCollisionManager()
 controller_selections = {}
 
-# Find the connected controllers (through the engine's devices door; at most once a second)
-connected_instance_ids = manager.scan_for_controllers()
+# Follow the engine's mapped game controllers (Scene.input_devices; every call reads the list).
+# A joystick with no game-controller mapping takes no slot, nor does a fifth controller.
+# on_slot_freed is called with each slot a gone controller freed, before anyone can take it:
+# the editor passes ControllerEventHandler.forget_slot, which drops that slot's mode, trigger
+# history, selection, drag, indicators and its controller steps in the undo and redo history, so
+# the next occupant (often another pad) starts fresh.
+# on_slot_taken is called with each newly found controller's info once it holds a slot, before
+# any of its events is handled: the editor passes ControllerEventHandler.set_up_slot (an active
+# selection and Film Strip mode), so even a press in the frame the pad arrived takes effect.
+connected_instance_ids = manager.scan_for_controllers(
+    input_devices=scene.input_devices,
+    on_slot_freed=lambda controller_id: None,
+    on_slot_taken=lambda controller_info: None,
+)
 
 # Set up a controller: only a connected controller can be assigned (None otherwise)
 instance_id = connected_instance_ids[0]
@@ -113,20 +125,25 @@ for entry in history:
 
 ```python
 # Set up multiple controllers
-for i, instance_id in enumerate(manager.scan_for_controllers()):
+connected_instance_ids = manager.scan_for_controllers(
+    input_devices=scene.input_devices,
+    on_slot_freed=lambda controller_id: None,
+    on_slot_taken=lambda controller_info: None,
+)
+for instance_id in connected_instance_ids:
     controller_id = manager.assign_controller(instance_id)
     controller_selections[controller_id] = ControllerSelection(controller_id, instance_id)
     controller_selections[controller_id].activate()
     
     # Each controller can navigate independently
-    controller_selections[controller_id].set_selection(f"animation_{i}", i)
+    controller_selections[controller_id].set_selection(f"animation_{controller_id}", controller_id)
     
     # Add visual indicators
     visual_manager.add_controller_indicator(
         controller_id=controller_id,
         instance_id=instance_id,
         color=manager.CONTROLLER_COLORS[controller_id],
-        position=(100 + i * 50, 100)
+        position=(100 + controller_id * 50, 100)
     )
 
 # All controllers can navigate independently
@@ -408,10 +425,10 @@ The multi-controller system provides a foundation for:
 
 ### MultiControllerManager
 
-- `scan_for_controllers()` - Scan for connected controllers (at most once per `scan_interval`, 1 s) and return their instance IDs
+- `scan_for_controllers(input_devices=..., on_slot_freed=..., on_slot_taken=...)` - Follow the engine's mapped game controllers (`Scene.input_devices`, read on every call: the editor scans once per drawn frame and once per controller button press, so a pad plugged in or unplugged is followed at once): each takes the lowest free slot 0-3; unmapped devices and a fifth controller take none (logged once). Each slot a gone controller frees is passed to `on_slot_freed` before any new controller can take it (the editor's `ControllerEventHandler.forget_slot` drops the slot's mode, trigger history, selection, drag, indicators and its controller steps in the undo and redo history, `UndoRedoManager.forget_editor_steps`). Each newly found controller's info is passed to `on_slot_taken` once it holds a slot, before any of its events is handled (the editor's `ControllerEventHandler.set_up_slot` gives it an active selection and Film Strip mode). Returns the instance IDs holding a slot
 - `assign_controller(instance_id)` - Assign a controller ID to a connected controller
 - `activate_controller(instance_id)` - Activate an assigned controller
-- `assign_color_to_controller(controller_id)` - Give a controller the next color in activation order
+- `assign_color_to_controller(controller_id)` - Give a controller still gray (`NO_COLOR_YET`) the first color no other controller holds, in palette order; move one that has a color to the next free color after its own (colors other controllers hold are skipped; it wraps; one whose other colors are all held keeps its own). A gray controller with every color held (a fifth, which the editor never gives a slot, but a direct caller can add) shares the first color
 - `get_controller_id(instance_id)` / `get_controller_color(instance_id)` - Look up an assigned controller
 - `is_controller_active(instance_id)` - Check if controller is active
 - `get_controller_info(instance_id)` - Get controller information

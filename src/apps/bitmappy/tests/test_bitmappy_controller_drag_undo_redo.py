@@ -46,7 +46,7 @@ class TestControllerDragUndoRedo:
         )
 
         # Set up pixel change tracking
-        scene.current_pixel_changes = []
+        scene.current_pixel_changes_dict = {}
 
         # Set up controller drag tracking
         scene.controller_drags = {}

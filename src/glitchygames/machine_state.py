@@ -17,7 +17,9 @@ with the standard library and the operating system's own tools:
 - **Linux:** ``/proc/cpuinfo`` (``model name``, or ``Model``/``Hardware`` on ARM),
   ``/proc/meminfo`` (``MemTotal``) and ``/sys/class/power_supply`` (a ``Mains`` supply online:
   mains; otherwise a ``Battery``: battery; no supplies: unknown). No thermal report.
-- **Anything else** (Windows): ``platform.processor()`` for the CPU; the rest unknown.
+- **Anything else** (Windows): ``platform.processor()`` for the CPU; the rest unknown. In a
+  browser page the CPU is unknown too: the standard library asks ``uname -p`` for the processor
+  in a child process, and a page starts none.
 
 Any reading that fails is None (unknown), never a guess and never an error. Tools run through
 ``glitchygames.process.run_command`` (the one launcher) with a short timeout.
@@ -34,6 +36,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames import browser_platform
 from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 
 TOOL_TIMEOUT_SECONDS = 5.0
@@ -92,9 +95,12 @@ def _tool_output(*, command: list[str]) -> str | None:
         command: The tool and its arguments (the tool looked up on PATH).
 
     Returns:
-        The output, or None when the tool is missing, fails or times out.
+        The output, or None when the tool is missing, fails or times out, and in a browser page,
+        which can start no program.
 
     """
+    if browser_platform.in_browser():
+        return None
     program = shutil.which(command[0])
     if program is None:
         return None
@@ -301,7 +307,8 @@ def machine_state(
     elif system == LINUX_SYSTEM:
         cpu_model, memory_bytes, power_source = _linux_state(root=root)
     else:
-        cpu_model, memory_bytes, power_source = platform.processor() or None, None, None
+        processor = None if browser_platform.in_browser() else platform.processor()
+        cpu_model, memory_bytes, power_source = processor or None, None, None
     return MachineState(
         cpu_model=cpu_model,
         logical_cpu_count=os.cpu_count(),

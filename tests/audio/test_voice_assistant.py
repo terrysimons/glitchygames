@@ -21,6 +21,7 @@ import pytest
 import glitchygames.audio
 from glitchygames.audio import voice_assistant
 from glitchygames.audio.voice_assistant import VoiceAssistant
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.process import OutputCapture, run_command
 
 HEARD_TEXT = 'how do I jump'
@@ -295,6 +296,46 @@ class TestListening:
         assert thread.args == (b'\x01\x02\x03\x04',)
         assert assistant.is_listening is False
         assert assistant.is_processing is True
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.audio.voice_assistant',
+        'Voice assistant: Unavailable in the browser, which runs no thread',
+    )
+    def test_a_browser_page_refuses_to_listen_and_reports_it(
+        self, assistant, controller, monkeypatch, delivered
+    ):
+        """A page runs no thread: no buzz, no capture, and the player is told why."""
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        assert assistant.start_listening() is False
+        assistant.update()
+
+        assert delivered.errors == ['Unavailable in the browser, which runs no thread']
+        controller.play_haptic.assert_not_called()
+        controller.start_capture.assert_not_called()
+        assert assistant.is_listening is False
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.audio.voice_assistant',
+        'Voice assistant: Unavailable in the browser, which runs no thread',
+    )
+    def test_a_browser_page_drops_a_recording_it_has(
+        self, assistant, controller, monkeypatch, recorded_threads, delivered
+    ):
+        """The backstop: a recording that reaches a page stops, is dropped and is reported."""
+        assistant.start_listening()
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        assistant.stop_listening_and_respond()
+        assistant.update()
+
+        controller.stop_capture.assert_called_once_with()
+        assert recorded_threads == []
+        assert delivered.errors == ['Unavailable in the browser, which runs no thread']
+        assert assistant.is_listening is False
+        assert assistant.is_processing is False
 
 
 class TestPipeline:

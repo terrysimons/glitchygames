@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import platform
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.replay.processing import (
     SLOWEST_FRAME_COUNT,
     ProcessingComparison,
@@ -124,6 +126,21 @@ class TestTheMachines:
         description = machine_description()
         assert description
         assert platform.node() not in description
+
+    def test_a_browser_page_describes_the_machine_without_the_processor(self, mocker, monkeypatch):
+        """platform.platform() reads the processor through ``uname -p``; a page starts no child.
+
+        On a page the description is the system, its release and the architecture.
+        """
+        platform_name = mocker.patch.object(platform, 'platform', return_value='macOS-27-arm64')
+        processor = mocker.patch.object(platform, 'processor', return_value='arm')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        description = machine_description()
+
+        assert description == f'{platform.system()}-{platform.release()}-{platform.machine()}'
+        platform_name.assert_not_called()
+        processor.assert_not_called()
 
 
 class TestPacedRecordings:

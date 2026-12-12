@@ -9,6 +9,7 @@ from __future__ import annotations
 import array
 import logging
 import math
+import sys
 import threading
 import types
 from typing import ClassVar
@@ -16,6 +17,7 @@ from typing import ClassVar
 import pytest
 
 from glitchygames.audio import controller_audio
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.randomness import reset_streams
 
 NOISE_STREAM_TEST_SEED = 79
@@ -668,6 +670,19 @@ class TestPlaybackStarters:
 
         assert dualsense_audio.play_file('/any/file.wav') is False
         assert dualsense_audio.play_haptic() is False
+        assert dualsense_audio.play_haptic_custom(array.array('h', [1])) is False
+        assert recorded_threads == []
+
+    def test_nothing_starts_in_a_browser_page(
+        self, dualsense_audio, monkeypatch, recorded_threads, tmp_path
+    ):
+        """A page runs no thread: with a speaker and miniaudio, every player still refuses."""
+        sound_file = tmp_path / 'sound.wav'
+        sound_file.write_bytes(b'RIFF')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        assert dualsense_audio.play_file(sound_file) is False
+        assert dualsense_audio.play_haptic('buzz') is False
         assert dualsense_audio.play_haptic_custom(array.array('h', [1])) is False
         assert recorded_threads == []
 

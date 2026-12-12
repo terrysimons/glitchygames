@@ -39,16 +39,16 @@ class ControllerMode(Enum):
 
 
 # The slider modes in screen order, top to bottom (alpha sits above red, BUGS.md #153), each
-# with the editor's slider attribute and the channel name its slider events carry
-SLIDER_MODE_CHANNELS: dict[ControllerMode, tuple[str, ColorChannel]] = {
-    ControllerMode.A_SLIDER: ('alpha_slider', ColorChannel.ALPHA),
-    ControllerMode.R_SLIDER: ('red_slider', ColorChannel.RED),
-    ControllerMode.G_SLIDER: ('green_slider', ColorChannel.GREEN),
-    ControllerMode.B_SLIDER: ('blue_slider', ColorChannel.BLUE),
+# with the channel its slider events carry (SliderManager.slider_for_channel gives its slider)
+SLIDER_MODE_CHANNELS: dict[ControllerMode, ColorChannel] = {
+    ControllerMode.A_SLIDER: ColorChannel.ALPHA,
+    ControllerMode.R_SLIDER: ColorChannel.RED,
+    ControllerMode.G_SLIDER: ColorChannel.GREEN,
+    ControllerMode.B_SLIDER: ColorChannel.BLUE,
 }
 SLIDER_MODES_TOP_TO_BOTTOM: tuple[ControllerMode, ...] = tuple(SLIDER_MODE_CHANNELS)
 # Keyed by the mode's value, as the controller code matches modes (controller_mode.value)
-SLIDER_CHANNELS_BY_MODE_VALUE: dict[str, tuple[str, ColorChannel]] = {
+SLIDER_CHANNELS_BY_MODE_VALUE: dict[str, ColorChannel] = {
     mode.value: channel for mode, channel in SLIDER_MODE_CHANNELS.items()
 }
 SLIDER_MODE_VALUES: frozenset[str] = frozenset(SLIDER_CHANNELS_BY_MODE_VALUE)
@@ -213,6 +213,11 @@ class TriggerDetector:
 
         return crossed_threshold
 
+    def forget_controller(self, controller_id: int) -> None:
+        """Drop a slot's trigger history, so its next occupant starts released and undebounced."""
+        self.last_trigger_states.pop(controller_id, None)
+        self.last_trigger_times.pop(controller_id, None)
+
     def get_trigger_state(self, controller_id: int, trigger_type: str) -> float:
         """Get current trigger state for a controller.
 
@@ -292,9 +297,10 @@ class ModeSwitcher:
         self.controller_modes[controller_id] = ControllerModeState(controller_id, initial_mode)
 
     def unregister_controller(self, controller_id: int) -> None:
-        """Unregister a controller."""
+        """Unregister a controller: its mode state and its trigger history."""
         if controller_id in self.controller_modes:
             del self.controller_modes[controller_id]
+        self.trigger_detector.forget_controller(controller_id)
 
     def get_controller_mode(self, controller_id: int) -> ControllerMode | None:
         """Get current mode for a controller.

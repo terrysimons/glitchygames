@@ -55,10 +55,12 @@ from glitchygames.backgrounds import (
     active_default_background_pattern,
     background_pattern_surface,
 )
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.checks import required
 from glitchygames.engine import GameEngine, NoRunningEngineError, current_engine
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.engine.game_engine import (
+    NOT_ASKED_IN_A_BROWSER,
     pygame_needs_fastevents,
     scene_class_of,
 )
@@ -869,6 +871,36 @@ class TestGameEngineSystemInfo:
         assert f'Display Driver: {pygame.display.get_driver()}' in caplog.text
         assert 'Display inited: True' in caplog.text
         assert f'Initial Resolution: {engine.initial_resolution}' in caplog.text
+
+    def test_the_platform_and_processor_are_read_on_the_desktop(self, mocker, caplog):
+        """On the desktop the platform's and processor's names are the platform module's."""
+        engine = _make_engine(mocker)
+        mocker.patch.object(platform, 'platform', return_value='macOS-26-arm64')
+        mocker.patch.object(platform, 'processor', return_value='arm')
+
+        with caplog.at_level(logging.INFO, logger=GameEngine.log.name):
+            engine.print_system_info()
+
+        assert 'Platform: macOS-26-arm64' in caplog.text
+        assert 'Platform (Terse): macOS-26-arm64' in caplog.text
+        assert 'Processor: arm' in caplog.text
+
+    def test_a_browser_page_never_asks_the_platform_for_the_processor(
+        self, mocker, monkeypatch, caplog
+    ):
+        """platform.platform() and processor() run ``uname -p`` in a child; a page starts none."""
+        engine = _make_engine(mocker)
+        platform_name = mocker.patch.object(platform, 'platform', return_value='macOS-26-arm64')
+        processor = mocker.patch.object(platform, 'processor', return_value='arm')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
+
+        with caplog.at_level(logging.INFO, logger=GameEngine.log.name):
+            engine.print_system_info()
+
+        platform_name.assert_not_called()
+        processor.assert_not_called()
+        for label in ('Platform', 'Platform (Terse)', 'Processor'):
+            assert f'{label}: {NOT_ASKED_IN_A_BROWSER}' in caplog.text
 
     def test_the_window_manager_info_is_never_asked_for_on_wayland(self, mocker, caplog):
         """pygame-ce 2.5.8's get_wm_info() segfaults with a window open on Wayland.
@@ -2045,12 +2077,14 @@ class TestInitializeEventManagers:
             device.instance_id: device.controller is not None for device in engine.input_devices
         } == {STAND_IN_STICK.instance_id: False, STAND_IN_PAD.instance_id: True}
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.input.devices', 'Device 0 is not in the recording; using a named stand-in'
-    )
     @pytest.mark.usefixtures('event_blocking_restored')
     def test_joystick_mode_blocks_controller_events_and_builds_no_controller_manager(self, mocker):
-        """--input-mode joystick: no controller manager, and SDL drops controller events."""
+        """--input-mode joystick: no controller manager, and SDL drops controller events.
+
+        The lone pad is the device seen, on its joystick layer only. (STAND_IN_PAD alone was
+        at device index 1 while counted as one device, so the engine opened index 0 and saw
+        an 'Unrecorded device 0' stand-in instead; stand_in_registry numbers it 0 now.)
+        """
         engine = _make_engine(mocker, '--input-mode', 'joystick')
         engine.scene_manager.engine_options = engine.options
         install_stand_in_devices(descriptors=[STAND_IN_PAD])
@@ -2059,7 +2093,9 @@ class TestInitializeEventManagers:
 
         assert engine.controller_manager is None
         assert all(pygame.event.get_blocked(event_type) for event_type in events.CONTROLLER_EVENTS)
-        assert [device.controller for device in engine.input_devices] == [None]
+        assert [(device.instance_id, device.controller) for device in engine.input_devices] == [
+            (STAND_IN_PAD.instance_id, None)
+        ]
 
 
 class TestStartMethod:

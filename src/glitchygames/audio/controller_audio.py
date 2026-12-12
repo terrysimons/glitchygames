@@ -24,7 +24,7 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from glitchygames import clock
+from glitchygames import browser_platform, clock
 from glitchygames.randomness import random_stream
 
 if TYPE_CHECKING:
@@ -561,7 +561,8 @@ class ControllerAudio:
             True if playback started.
 
         """
-        if not self.has_speaker or mi is None:
+        # A browser page runs no thread for the playback
+        if not self.has_speaker or mi is None or browser_platform.in_browser():
             return False
 
         path = Path(file_path)
@@ -595,7 +596,8 @@ class ControllerAudio:
             True if haptic playback started.
 
         """
-        if not self.has_speaker or mi is None:
+        # A browser page runs no thread for the playback
+        if not self.has_speaker or mi is None or browser_platform.in_browser():
             return False
 
         thread = threading.Thread(
@@ -622,7 +624,8 @@ class ControllerAudio:
             True if haptic playback started.
 
         """
-        if not self.has_speaker or mi is None:
+        # A browser page runs no thread for the playback
+        if not self.has_speaker or mi is None or browser_platform.in_browser():
             return False
 
         if right is None:
