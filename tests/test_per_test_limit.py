@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from glitchygames.process import OutputCapture, run_command
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -44,7 +45,7 @@ NOT_A_TESTS_WAIT_ON_A_CHILD = {
 # The stand-in: records its child as the harness's guard does, then waits on it in run_command
 # (as the Mr. Muncher replay test did) far past the limit
 TEST_WAITING_ON_A_CHILD = textwrap.dedent(
-    """
+    f"""
     import os
     import sys
     from pathlib import Path
@@ -60,8 +61,9 @@ TEST_WAITING_ON_A_CHILD = textwrap.dedent(
             command=[
                 sys.executable,
                 '-c',
-                'import os, sys, time; '
-                'open(sys.argv[1], "w").write(str(os.getpid())); time.sleep(120)',
+                {PUBLISH_FILE_SOURCE!r}
+                + 'import os, sys, time; '
+                + 'publish_file(sys.argv[1], str(os.getpid())); time.sleep(120)',
                 os.environ['STAND_IN_CHILD_PID'],
             ],
             environment=os.environ,

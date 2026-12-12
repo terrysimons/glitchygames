@@ -174,6 +174,52 @@ test, instead of the kernel killing the job silently (`tests/memory_guard.py`;
 - It matters for playback because the golden replays and the tools' tests start child processes,
   and the container's figure counts them.
 
+## A host sleep
+
+**Intent:** a gate run that spans a system sleep says so, instead of reporting the deadlines
+that ran out while the host slept as ordinary failures. On 2026-12-11 a pre-push
+`nox -s test-random` run went through a lid-close sleep and a hibernate, and two tests failed on
+wall-clock deadlines (`bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md`).
+
+- **The plugin** (`tests/host_sleep_guard.py`, in the root `conftest.py`;
+  `tests/test_host_sleep_guard.py`) reads how long the host has slept when each test's setup
+  starts, as each of its reports is made, and when the session starts. It reads the gap between
+  a clock that counts sleep and one that does not: on macOS, `CLOCK_MONOTONIC_RAW` less
+  `CLOCK_UPTIME_RAW`; on Linux, `CLOCK_BOOTTIME` less `CLOCK_MONOTONIC`. It does not detect a
+  sleep on Windows, where it registers nothing. Where those clocks cannot be read (a Python
+  without the constant, a sandbox refusing the clock) it registers nothing and says so in one
+  line at the start of the run.
+- A failing report (a failure, or an error in setup or teardown) whose window, from that test's
+  own setup to the report, holds at least `SLEEP_THRESHOLD_SECONDS` of sleep gets the note,
+  "the host slept during this test (N s): rerun it". A sleep before the test started (during
+  an earlier test, or between tests) notes nothing. It stays a failure; a passing, skipped or
+  xfail test gets nothing.
+- Where the note appears: in the terminal's failure output, as a "host sleep" section (so not
+  with `--tb=no`, `--tb=line` or `--show-capture=no`), and in the JUnit XML as the test's
+  `host_sleep_seconds` property.
+- A run that spanned a sleep ends with one line, starting "host sleep:", that says how long the
+  host slept and how many failing tests carry the note ("no failing test spanned it" when
+  none). Under pytest-xdist each worker notes its own reports, and only the controller writes
+  the line.
+- **The gate stays awake where it can.** On macOS, if `caffeinate` is on PATH, every pytest run
+  of `test`, `test-random`, `compare-drivers`, `performance-test` and `test-markdown`, and the
+  Docker runs of `test-linux-x11` and `test-linux-ci`, runs with `caffeinate -i -s` held for it
+  (`noxfile._run_awake`). That covers the pre-push hooks, which run test-random and
+  compare-drivers through nox. `-i` stops idle sleep, and `-s` stops system sleep on AC power
+  only. **Neither stops a lid-close sleep on battery**, which is what happened on 2026-12-11; the
+  plugin's note is what names that case. Elsewhere (or without caffeinate) nothing keeps the
+  host awake, and the commands run as given, under the environment rule below.
+  - How: a shell starts `caffeinate -i -s -w <its own pid>` in the background and then becomes
+    the command (`exec`). So the process nox starts, interrupts and stops is pytest itself, as
+    without caffeinate, and caffeinate ends when pytest ends, however it ends.
+  - On every OS, a session with its own environment fails if pytest is not installed there,
+    rather than running another pytest found on PATH (off the Mac through nox's
+    `external='error'`; on the Mac it is looked up there and run by its path).
+  - `tests/test_ci_config.py` fails on any pytest run in `noxfile.py` that bypasses
+    `_run_awake`.
+- A gate run that the plugin says spanned a sleep is not evidence about the code: rerun the
+  noted tests, or the gate.
+
 ## A CI job split across machines
 
 **Intent:** one CircleCI job ran past CircleCI's one-hour job limit running the whole suite on
@@ -359,3 +405,26 @@ branches' history had to be rewritten.
   frame that allocated it), use `uv run python -m scripts.memory_triage` (`collection`, `held`,
   `traced`, `per-test`). The November 2026 triage it came from is
   `bugs/2026-11-17-linux-test-memory-guard-stops.md`.
+
+## Timing the AI link against the game's quit
+
+**Intent:** when a test of a game with AI fails as if the link's control script had not run, see
+when each step happened, and show a timing dependency on purpose
+(`bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md`).
+
+- `scripts/triage_ai_link_timing.py` is a pytest plugin loaded on request, never by default:
+  `GLITCHYGAMES_TRIAGE_AI_LINK_LOG=timeline.jsonl PYTHONPATH=. uv run pytest -p
+  scripts.triage_ai_link_timing -n 0 <tests>`. Its docstring lists every event it records.
+- Per test that starts a link, one JSON line: the link's start (with the load average), the
+  control script's launch and return, `AiLink.stop()` and the state it left (`stopping`, with
+  every thread's stack, when its thread still ran), `GameEngine.start()`'s return with whether
+  the script had written its calls file, and three launches of the same script once the game
+  has gone.
+- `GLITCHYGAMES_TRIAGE_AI_LINK_DELAY_SECONDS` delays each launch on the link's thread (fault
+  injection: 1.5 s reproduced the 2026-12-11 failure before its fix);
+  `GLITCHYGAMES_TRIAGE_REPEAT=N` runs each selected test N times, for xdist to spread.
+- The guard for the class: `tests/leaked_state_guard.py` waits for any AI link thread still
+  running when a test ends until it ends (`WAITED_FOR_THREAD_NAMES`), so none reaches the next test,
+  and fails the test only if it is still running after `HANG_BACKSTOP_SECONDS`, told as hung with
+  every thread's stack. The AI test files make the link's stop wait the same way: in a test, its
+  1 s wait would be a deadline, not a product timing.

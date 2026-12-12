@@ -25,6 +25,16 @@ The rules:
    an unbounded backlog, and the newest proposal is the one worth having.
 6. The service stops the models when the last session closes, a crashed game's included. Nothing
    here has to, and ``stop`` only closes this game's session.
+7. ``STOPPED`` is a fact, never a request: the link reports it only once its thread has ended, and
+   only ``stop`` produces it or ``STOPPING``. ``stop`` waits ``STOP_JOIN_SECONDS`` at most (a
+   teardown must not hang on a control script that takes its time); a thread still running then is
+   ``STOPPING``, and a warning says so. It is not waited for again, nor its control script killed
+   (that could leave the service half started), and the state reads ``STOPPED`` the moment it ends.
+   Once stopping, the thread reports no new state and starts nothing new, but a step already under
+   way finishes: a stop that comes before the thread reaches its launch means the control script
+   never runs, while a launch already under way (a fork slowed by load) still completes after the
+   stop, and so still starts the service for a game that has gone. A stopped link never starts
+   again (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md).
 
 Where the service is: ``service_locations()``, which every module and script follows
 (plans/lucid-circuit-linux.md, 6.1). A Mac has one folder; Linux has two roots, the programs
@@ -100,7 +110,11 @@ CONNECT_TIMEOUT_SECONDS = 5.0
 RECEIVE_POLL_SECONDS = 0.25
 PING_INTERVAL_SECONDS = 5.0
 RECONNECT_DELAY_SECONDS = 2.0
+# How long stop waits for the thread before it says STOPPING and returns (rule 7)
 STOP_JOIN_SECONDS = 1.0
+# The link's thread's name: tests/leaked_state_guard.py waits for a thread of this name until it
+# ends (WAITED_FOR_THREAD_NAMES), failing only as hung
+THREAD_NAME = 'ai-link'
 MAXIMUM_INBOX_MESSAGES = 64
 # bin/ai-service.sh's exit code when no model fits in the memory free right now. The only copy:
 # glitchygames.ai.local_service reads it from here
@@ -223,7 +237,14 @@ class LinkState(StrEnum):
     NOT_ENOUGH_MEMORY = 'not_enough_memory'
     UNAVAILABLE = 'unavailable'
     REFUSED = 'refused'
+    # Asked to stop, and its thread has not ended yet (rule 7)
+    STOPPING = 'stopping'
+    # Asked to stop, and its thread has ended (or never started)
     STOPPED = 'stopped'
+
+
+# The states only stop() reports (rule 7)
+STOP_STATES = frozenset({LinkState.STOPPING, LinkState.STOPPED})
 
 
 class AiLink:
@@ -248,7 +269,10 @@ class AiLink:
         self.locations = locations
         self.session_url = session_url
         self.sleep = sleep
-        self.state = LinkState.NOT_STARTED
+        # Read through ``state``: STOPPED is derived from the thread having ended (rule 7)
+        self._state = LinkState.NOT_STARTED
+        # Orders a write of the state against the stop: none lands once stop has been asked
+        self._state_lock = threading.Lock()
         self.round_trips = 0
         # What the service reported as this session opened
         self.models: list[dict[str, Any]] = []
@@ -258,18 +282,53 @@ class AiLink:
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
 
+    @property
+    def state(self) -> LinkState:
+        """Where the link is: ``STOPPED`` only once its thread has ended (rule 7)."""
+        if self._stopping.is_set() and (self._thread is None or not self._thread.is_alive()):
+            return LinkState.STOPPED
+        return self._state
+
+    @state.setter
+    def state(self, state: LinkState) -> None:
+        """Report a new state, unless the link has been asked to stop: nothing replaces that.
+
+        Raises:
+            ValueError: For ``STOPPING`` or ``STOPPED``, which only ``stop`` reports (rule 7).
+
+        """
+        if state in STOP_STATES:
+            message = f'Only stop() reports {state.value}'
+            raise ValueError(message)
+        with self._state_lock:
+            if not self._stopping.is_set():
+                self._state = state
+
     def start(self) -> None:
-        """Start the link's thread and return at once."""
+        """Start the link's thread and return at once. A stopped link starts nothing (rule 7)."""
+        if self._stopping.is_set():
+            return
         self.state = LinkState.STARTING
-        self._thread = threading.Thread(target=self._run, name='ai-link', daemon=True)
+        self._thread = threading.Thread(target=self._run, name=THREAD_NAME, daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
-        """Ask the thread to end, waiting only a moment: a teardown must not hang on the socket."""
-        self._stopping.set()
-        if self._thread is not None:
-            self._thread.join(timeout=STOP_JOIN_SECONDS)
-        self.state = LinkState.STOPPED
+        """Ask the thread to end, waiting only a moment: a teardown must not hang on the socket.
+
+        The state is ``STOPPED`` once the thread has ended, and ``STOPPING`` until then (rule 7).
+        """
+        with self._state_lock:
+            # STOPPING first: a reader seeing the stop asked sees it too (the getter takes no lock)
+            self._state = LinkState.STOPPING
+            self._stopping.set()
+        if self._thread is None:
+            return
+        self._thread.join(timeout=STOP_JOIN_SECONDS)
+        if self._thread.is_alive():
+            LOG.warning(
+                'The AI link did not end within %s s of its stop; it ends by itself (stopping)',
+                STOP_JOIN_SECONDS,
+            )
 
     def take_messages(self) -> list[dict[str, Any]]:
         """Take what the service has sent. Called every frame, so nearly always just one test.
@@ -291,6 +350,9 @@ class AiLink:
         A daemon thread's exception would only print: AI failing must not disturb the game at all.
         """
         try:
+            # A game that has gone must not start the service, if the stop comes in time (rule 7)
+            if self._stopping.is_set():
+                return
             if self._start_service():
                 self._hold_session()
         except Exception:
