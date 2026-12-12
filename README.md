@@ -369,7 +369,8 @@ uv run ruff check --select I --fix src tests scripts noxfile.py
 # Lint
 uv run ruff check src tests scripts noxfile.py
 
-# Type check
+# Type check (Node's default heap, which may be too small: basedpyright then empties its cache
+# and may report false errors; nox -s static-analysis runs it with the gate's fixed heap)
 uv run basedpyright
 ```
 
@@ -385,8 +386,9 @@ nox -s format
 # Run tests with coverage reports (HTML, XML, JSON, LCOV), on Python 3.15
 nox -s test
 
-# Type checkers (basedpyright + ty). basedpyright runs with a fixed 6144 MB Node heap, as the
-# project needs about 3.4 GB, and the session fails if it empties its type cache
+# Type checkers (basedpyright + ty). basedpyright runs with a fixed Node heap
+# (noxfile.BASEDPYRIGHT_HEAP_MEGABYTES; the project needs about 3.4 GB), and the session fails
+# if it empties its type cache
 nox -s static-analysis
 
 # Security scanning (bandit, the syft SBOM, grype CVEs, the license check)

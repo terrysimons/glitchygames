@@ -41,24 +41,35 @@
 - **Fix**: `noxfile._static_analysis_basedpyright`, the one path the `static-analysis` sessions,
   the pre-push hook and CircleCI's checks-linux (`nox-static-analysis` step) share, runs
   basedpyright with `--verbose` and `NODE_OPTIONS=--max-old-space-size=6144`
-  (`BASEDPYRIGHT_HEAP_MEGABYTES`), added after any NODE_OPTIONS already set so it wins. 6144
-  covers the peak with room and fits CI's 8 GiB (the job's other steps have finished by then), so
-  every machine checks with the same heap. The output is printed once basedpyright finishes.
+  (`BASEDPYRIGHT_HEAP_MEGABYTES`), added after any NODE_OPTIONS already set so it wins. That
+  covers the peak with room and is expected to fit CI's 8 GiB (the job's other steps have finished
+  by then); the fit is checked on the branch's first CI run (Unverified, below). Every machine
+  then checks with the same heap. The output goes to `test-results/basedpyright-output.txt` as it
+  runs, so a hang or a killed run leaves evidence, and is printed once basedpyright finishes.
 - **Test gap**: Nothing checked that the type-check gate ran with enough heap, and no step reported
   or failed on "Emptying type cache"; the session was tested only through the hook's command line.
 - **Defect class**: a static-analysis verdict must not depend on the machine's memory size or on
   garbage-collector timing.
-- **Invariant**: the session fails whenever basedpyright's output contains "Emptying type cache"
-  (`BASEDPYRIGHT_CACHE_EMPTIED_MARKER`), whatever basedpyright's own verdict, naming the heap as
-  the cause and what to raise; otherwise it fails exactly when basedpyright does. Tests in
+- **Invariant**: the session fails whenever a line of basedpyright's output starts with
+  "Emptying type cache to avoid heap overflow." (`BASEDPYRIGHT_CACHE_EMPTIED_MARKER`; a diagnostic
+  quoting it mid-line does not count), whatever basedpyright's own verdict; otherwise it fails
+  exactly when basedpyright does. The message names both reasons pyright empties its caches
+  (`Program._handleMemoryHighUsage`): the used heap past 90% of its limit (raise the heap), or the
+  type cache past 90% of a Map's 2^24 entries, about 15.1 million, whatever the heap (more heap
+  does not help). Tests in
   `tests/test_ci_config.py`: `test_basedpyright_runs_verbose_with_a_fixed_heap`,
   `test_basedpyright_keeps_the_callers_node_options`,
   `test_a_clean_basedpyright_run_passes_and_shows_its_output`,
   `test_a_basedpyright_run_that_emptied_its_cache_fails`,
   `test_a_failing_basedpyright_run_that_emptied_its_cache_names_the_heap`,
   `test_a_failing_basedpyright_run_without_an_emptying_fails_as_before` (all six failed before
-  the fix).
-- **Files**: `noxfile.py`, `tests/test_ci_config.py`, `README.md`, `plans/future-work.md`.
+  the fix); after review, `test_the_cache_emptied_failure_names_both_reasons_basedpyright_empties_it`,
+  `test_a_diagnostic_quoting_the_cache_emptied_line_does_not_fail_the_session`,
+  `test_basedpyright_output_is_kept_in_a_named_file` and
+  `test_basedpyright_output_that_is_not_utf8_still_gives_the_verdict` (each failed on the first
+  version).
+- **Files**: `noxfile.py`, `tests/test_ci_config.py`, `README.md`, `CLAUDE.md`,
+  `docs/architecture/game_packages.md`, `plans/future-work.md`.
 - **Siblings (swept)**: every `reportUnused*` report in every checked file was exposed; dotted
   submodule imports most (84 files in src/, tests/, scripts/ and browser/ have `import a.b` with no
   alias: `importlib.util` 35, `importlib.metadata` 21, `pygame.freetype` 15, `importlib.resources`
@@ -66,7 +77,7 @@
   700 MB above it). Not checked: other Node-based tools in the gates.
 - **Unverified**: CI's real heap limit (2240 MB is Node 24 measured in Docker with an 8 GiB limit,
   not read from a CI log); whether an emptying also drops real errors (false passes); the exact
-  place inside basedpyright where the mark is lost; whether 6144 MB fits CI's container alongside
+  place inside basedpyright where the mark is lost; whether the fixed heap fits CI's container alongside
   what else runs then (the first CI run on this branch will show it). Running `basedpyright`
   directly (not through nox) still uses Node's default heap.
 - **Upstream**: not reported yet (plans/future-work.md, "Upstream issues to file").

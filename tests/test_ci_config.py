@@ -5377,6 +5377,16 @@ BASEDPYRIGHT_FALSE_ERROR = (
 )
 
 
+@pytest.fixture(autouse=True)
+def basedpyright_output_record_in_tmp_path(tmp_path, monkeypatch):
+    """A basedpyright step run here keeps its output under tmp_path, not test-results/."""
+    import noxfile
+
+    record = tmp_path / 'test-results' / 'basedpyright-output.txt'
+    monkeypatch.setattr(noxfile, 'BASEDPYRIGHT_OUTPUT_RECORD', record)
+    return record
+
+
 def run_basedpyright_session(
     *, output: str, failing: bool = False
 ) -> tuple[RecordingSession, tuple[str, ...]]:
@@ -5387,7 +5397,7 @@ def run_basedpyright_session(
         failing: Whether basedpyright exits non-zero.
 
     Returns:
-        The session, and the one command it ran.
+        The session, and the one command it ran (a failing step raises instead).
 
     """
     import noxfile
@@ -5397,10 +5407,8 @@ def run_basedpyright_session(
         outputs={'basedpyright': output},
         failing_programs=frozenset({'basedpyright'}) if failing else frozenset(),
     )
-    try:
-        noxfile._static_analysis_basedpyright(session)  # ty: ignore[invalid-argument-type]
-    finally:
-        (command,) = session.commands
+    noxfile._static_analysis_basedpyright(session)  # ty: ignore[invalid-argument-type]
+    (command,) = session.commands
     return session, command
 
 
@@ -5450,6 +5458,74 @@ def test_a_basedpyright_run_that_emptied_its_cache_fails(capsys):
 
     assert output in capsys.readouterr().out
     assert 'BASEDPYRIGHT_HEAP_MEGABYTES' in str(failure.value)
+
+
+def test_the_cache_emptied_failure_names_both_reasons_basedpyright_empties_it():
+    """The heap near its limit (raise the heap) or the type cache past its entry limit (it won't).
+
+    pyright empties its caches for either (Program._handleMemoryHighUsage), printing the same
+    line, so a message blaming only the heap would send the reader to raise it in vain.
+    """
+    with pytest.raises(RuntimeError) as failure:
+        run_basedpyright_session(output=BASEDPYRIGHT_CACHE_EMPTIED_LINE)
+
+    message = str(failure.value)
+    assert 'BASEDPYRIGHT_HEAP_MEGABYTES' in message
+    assert '15.1 million entries' in message
+    assert 'more heap does not help' in message
+
+
+def test_a_diagnostic_quoting_the_cache_emptied_line_does_not_fail_the_session():
+    """Only a line that starts with the marker is an emptying, not a message quoting it."""
+    quoting = (
+        '/project/noxfile.py:3:1 - warning: Type "Literal[\'Emptying type cache to avoid heap'
+        ' overflow.\']" is not assignable (reportIncompatibleMethodOverride)\n'
+    )
+
+    run_basedpyright_session(output=quoting + BASEDPYRIGHT_CLEAN_SUMMARY)
+
+
+def test_basedpyright_output_is_kept_in_a_named_file(basedpyright_output_record_in_tmp_path):
+    """The output is kept under test-results/ as it runs, and the failure says where.
+
+    So a hang or a killed run leaves evidence, which a temporary file would not.
+    """
+    output = BASEDPYRIGHT_CACHE_EMPTIED_LINE + BASEDPYRIGHT_CLEAN_SUMMARY
+
+    with pytest.raises(RuntimeError) as failure:
+        run_basedpyright_session(output=output)
+
+    record = basedpyright_output_record_in_tmp_path
+    assert record.read_text(encoding='utf-8') == output
+    assert str(record) in str(failure.value)
+
+
+class NotUtf8OutputSession(RecordingSession):
+    """A session whose basedpyright prints a byte that is not UTF-8 (a path on Windows)."""
+
+    def run(self, *command: str, **options: object) -> str | None:
+        """Record the command, writing a line with a byte that is not UTF-8 into ``stdout=``.
+
+        Returns:
+            What ``RecordingSession.run`` returns.
+
+        """
+        stdout = options.get('stdout')
+        if isinstance(stdout, io.TextIOWrapper):
+            stdout.buffer.write(b'/project/caf\xe9.py\n' + BASEDPYRIGHT_CLEAN_SUMMARY.encode())
+            stdout.buffer.flush()
+        return super().run(*command, **options)
+
+
+def test_basedpyright_output_that_is_not_utf8_still_gives_the_verdict(capsys):
+    """A byte that is not UTF-8 reads as a replacement character, never a decode error."""
+    import noxfile
+
+    session = NotUtf8OutputSession(posargs=[])
+
+    noxfile._static_analysis_basedpyright(session)  # ty: ignore[invalid-argument-type]
+
+    assert '/project/caf\ufffd.py' in capsys.readouterr().out
 
 
 def test_a_failing_basedpyright_run_that_emptied_its_cache_names_the_heap(capsys):
