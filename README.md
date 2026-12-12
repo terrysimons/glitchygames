@@ -385,7 +385,8 @@ nox -s format
 # Run tests with coverage reports (HTML, XML, JSON, LCOV), on Python 3.15
 nox -s test
 
-# Type checkers (basedpyright + ty)
+# Type checkers (basedpyright + ty). basedpyright runs with a fixed 6144 MB Node heap, as the
+# project needs about 3.4 GB, and the session fails if it empties its type cache
 nox -s static-analysis
 
 # Security scanning (bandit, the syft SBOM, grype CVEs, the license check)

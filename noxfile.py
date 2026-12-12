@@ -14,6 +14,7 @@ import shlex
 import shutil
 import socket
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -1018,9 +1019,66 @@ def lint_large_files(session: nox.Session) -> None:
 # ---------------------------------------------------------------------------
 
 
+# basedpyright's Node heap in megabytes. Node sizes its heap from the machine's memory (about
+# 2240 MB in CircleCI's 8 GiB checks-linux container, 4288 MB on a 2025 Mac), and the project
+# needs about 3.4 GB: under that basedpyright empties its caches, and a run may then report a
+# false "is not accessed" error (2 runs in 6 at 2240 MB). 6144 covers the peak with room and
+# fits CI's 8 GiB, so every machine checks with the same heap
+# (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md)
+BASEDPYRIGHT_HEAP_MEGABYTES = 6144
+# What basedpyright --verbose prints each time it empties its caches under heap pressure
+BASEDPYRIGHT_CACHE_EMPTIED_MARKER = 'Emptying type cache'
+
+
+def _basedpyright_node_options() -> str:
+    """Return NODE_OPTIONS for basedpyright: the caller's own, then the fixed heap size.
+
+    Returns:
+        The options, the heap size last, so it wins over one the caller set.
+
+    """
+    heap = f'--max-old-space-size={BASEDPYRIGHT_HEAP_MEGABYTES}'
+    callers_options = os.environ.get('NODE_OPTIONS', '').strip()
+    return f'{callers_options} {heap}' if callers_options else heap
+
+
 def _static_analysis_basedpyright(session: nox.Session) -> None:
-    """Run static type analysis with basedpyright."""
-    session.run('basedpyright')
+    """Run static type analysis with basedpyright, refusing a verdict reached under heap pressure.
+
+    basedpyright runs with a fixed Node heap (``BASEDPYRIGHT_HEAP_MEGABYTES``, added to any
+    NODE_OPTIONS already set) and ``--verbose``. Its output is printed once it finishes. If it
+    emptied its type cache, the session fails whatever basedpyright's verdict, naming the heap as
+    the cause: after an emptying a run may report false errors, and may miss real ones. Otherwise
+    the session fails exactly when basedpyright does (its ``CommandFailed`` raised again).
+    """
+    with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as output_file:
+        failure: CommandFailed | None = None
+        try:
+            session.run(
+                'basedpyright',
+                '--verbose',
+                env={'NODE_OPTIONS': _basedpyright_node_options()},
+                stdout=output_file,
+            )
+        except CommandFailed as failed:
+            failure = failed
+        output_file.seek(0)
+        output = output_file.read()
+    sys.stdout.write(output)
+    sys.stdout.flush()
+    emptyings = output.count(BASEDPYRIGHT_CACHE_EMPTIED_MARKER)
+    if emptyings:
+        times = 'time' if emptyings == 1 else 'times'
+        session.error(
+            f'basedpyright emptied its type cache {emptyings} {times}'
+            f' ("{BASEDPYRIGHT_CACHE_EMPTIED_MARKER}" above): its Node heap is too small for the'
+            ' project, so its verdict cannot be trusted (false "is not accessed" errors,'
+            ' perhaps missed real ones). Raise BASEDPYRIGHT_HEAP_MEGABYTES in noxfile.py, or'
+            ' run on a machine with more memory'
+            ' (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md)'
+        )
+    if failure is not None:
+        raise failure
 
 
 def _static_analysis_ty(session: nox.Session) -> None:
@@ -1032,7 +1090,7 @@ def _static_analysis_ty(session: nox.Session) -> None:
     python=PINNED_PYTHONS, reuse_venv=False, name='static-analysis-basedpyright', default=False
 )
 def static_analysis_basedpyright(session: nox.Session) -> None:
-    """Run static type analysis with basedpyright."""
+    """Run static type analysis with basedpyright (fixed heap; fails if it empties its caches)."""
     _install_from_lockfile(session)
     _static_analysis_basedpyright(session)
 
@@ -1046,7 +1104,11 @@ def static_analysis_ty(session: nox.Session) -> None:
 
 @nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='static-analysis')
 def static_analysis(session: nox.Session) -> None:
-    """Run all static type analysis (basedpyright + ty)."""
+    """Run all static type analysis (basedpyright + ty).
+
+    basedpyright runs with a fixed 6144 MB Node heap and fails the session if it empties its
+    type cache (``_static_analysis_basedpyright``).
+    """
     _install_from_lockfile(session)
     _static_analysis_basedpyright(session)
     _static_analysis_ty(session)

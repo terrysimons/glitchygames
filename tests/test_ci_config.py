@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import inspect
+import io
 import json
 import os
 import re
@@ -450,17 +451,26 @@ class RecordingSession:
     typing a subclass would copy its three ``run`` overloads.
     """
 
-    def __init__(self, *, posargs: list[str], outputs: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        posargs: list[str],
+        outputs: dict[str, str] | None = None,
+        failing_programs: frozenset[str] = frozenset(),
+    ) -> None:
         """Start with the session's arguments and no commands.
 
         Args:
             posargs: The session's arguments.
-            outputs: What a silent command prints, by its program (``python``): ``run`` returns
-                it, as nox does for ``silent=True``.
+            outputs: What a command prints, by its program (``python``): ``run`` returns it for
+                ``silent=True`` and writes it into the file given as ``stdout=``, as nox does.
+            failing_programs: The programs whose commands exit non-zero: ``run`` raises
+                ``CommandFailed`` for them after printing, as nox does.
 
         """
         self.posargs = posargs
         self.outputs = {} if outputs is None else outputs
+        self.failing_programs = failing_programs
         self.commands: list[tuple[str, ...]] = []
         # Each command's environment overrides (``env=``), by command
         self.environments: dict[tuple[str, ...], object] = {}
@@ -480,11 +490,24 @@ class RecordingSession:
         Returns:
             A silent command's canned output (``outputs``), else None.
 
+        Raises:
+            CommandFailed: For a program in ``failing_programs``.
+
         """
+        from nox.command import CommandFailed
+
         self.commands.append(command)
         self.environments[command] = options.get('env')
         self.options[command] = options
-        return self.outputs.get(command[0]) if options.get('silent') else None
+        output = self.outputs.get(command[0])
+        stdout = options.get('stdout')
+        if output is not None and isinstance(stdout, io.TextIOBase):
+            stdout.write(output)
+            stdout.flush()
+        if command[0] in self.failing_programs:
+            reason = f'{command[0]} failed'
+            raise CommandFailed(reason)
+        return output if options.get('silent') else None
 
     def error(self, message: str) -> NoReturn:
         """Fail the session, as nox's ``session.error`` does.
@@ -5340,3 +5363,110 @@ def test_every_pre_push_session_that_runs_tests_fills_the_font_cache():
     assert sessions == set(PRE_PUSH_SESSIONS_READING_NO_FONTS) | set(
         PRE_PUSH_FONT_CACHE_FILLING_SESSIONS
     )
+
+
+# What basedpyright prints when it empties its caches under heap pressure (pyright's
+# Program._handleMemoryHighUsage), as a 2048 MB run printed it (2026-12-11)
+BASEDPYRIGHT_CACHE_EMPTIED_LINE = (
+    'Emptying type cache to avoid heap overflow. Used 1951MB out of 2240MB.\n'
+)
+BASEDPYRIGHT_CLEAN_SUMMARY = '0 errors, 0 warnings, 0 notes\nCompleted in 55.252sec\n'
+BASEDPYRIGHT_FALSE_ERROR = (
+    '/project/tests/test_import_load_probe.py:11:8 - error: Import "importlib.util" is not'
+    ' accessed (reportUnusedImport)\n1 error, 0 warnings, 0 notes\n'
+)
+
+
+def run_basedpyright_session(
+    *, output: str, failing: bool = False
+) -> tuple[RecordingSession, tuple[str, ...]]:
+    """Run the static-analysis sessions' basedpyright step on a recording session.
+
+    Args:
+        output: What basedpyright prints.
+        failing: Whether basedpyright exits non-zero.
+
+    Returns:
+        The session, and the one command it ran.
+
+    """
+    import noxfile
+
+    session = RecordingSession(
+        posargs=[],
+        outputs={'basedpyright': output},
+        failing_programs=frozenset({'basedpyright'}) if failing else frozenset(),
+    )
+    try:
+        noxfile._static_analysis_basedpyright(session)  # ty: ignore[invalid-argument-type]
+    finally:
+        (command,) = session.commands
+    return session, command
+
+
+def test_basedpyright_runs_verbose_with_a_fixed_heap(monkeypatch):
+    """The gate runs basedpyright with a 6144 MB Node heap, whatever the machine's memory.
+
+    Node sizes its heap from the machine's memory (about 2240 MB in CI's 8 GiB container),
+    under the 3.4 GB the project needs; ``--verbose`` prints the cache emptyings the session
+    checks for (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md).
+    """
+    monkeypatch.delenv('NODE_OPTIONS', raising=False)
+
+    session, command = run_basedpyright_session(output=BASEDPYRIGHT_CLEAN_SUMMARY)
+
+    assert command == ('basedpyright', '--verbose')
+    assert session.environments[command] == {'NODE_OPTIONS': '--max-old-space-size=6144'}
+
+
+def test_basedpyright_keeps_the_callers_node_options(monkeypatch):
+    """NODE_OPTIONS already set is kept, the heap size added after it (so the gate's wins)."""
+    monkeypatch.setenv('NODE_OPTIONS', '--enable-source-maps --max-old-space-size=1024')
+
+    session, command = run_basedpyright_session(output=BASEDPYRIGHT_CLEAN_SUMMARY)
+
+    assert session.environments[command] == {
+        'NODE_OPTIONS': '--enable-source-maps --max-old-space-size=1024 --max-old-space-size=6144'
+    }
+
+
+def test_a_clean_basedpyright_run_passes_and_shows_its_output(capsys):
+    """No cache emptying and exit 0: the session passes and prints what basedpyright printed."""
+    run_basedpyright_session(output=BASEDPYRIGHT_CLEAN_SUMMARY)
+
+    assert BASEDPYRIGHT_CLEAN_SUMMARY in capsys.readouterr().out
+
+
+def test_a_basedpyright_run_that_emptied_its_cache_fails(capsys):
+    """An emptying fails the session even when basedpyright passed, naming the heap as cause.
+
+    A verdict reached after an emptying can't be trusted: it may hold false errors (2 runs in 6
+    at CI's heap) or miss real ones. The output is still shown.
+    """
+    output = BASEDPYRIGHT_CACHE_EMPTIED_LINE + BASEDPYRIGHT_CLEAN_SUMMARY
+
+    with pytest.raises(RuntimeError, match=r'emptied its type cache 1 time.*heap') as failure:
+        run_basedpyright_session(output=output)
+
+    assert output in capsys.readouterr().out
+    assert 'BASEDPYRIGHT_HEAP_MEGABYTES' in str(failure.value)
+
+
+def test_a_failing_basedpyright_run_that_emptied_its_cache_names_the_heap(capsys):
+    """The flake itself (a false error after an emptying) fails with the heap as its cause."""
+    output = BASEDPYRIGHT_CACHE_EMPTIED_LINE * 2 + BASEDPYRIGHT_FALSE_ERROR
+
+    with pytest.raises(RuntimeError, match=r'emptied its type cache 2 times.*heap'):
+        run_basedpyright_session(output=output, failing=True)
+
+    assert output in capsys.readouterr().out
+
+
+def test_a_failing_basedpyright_run_without_an_emptying_fails_as_before(capsys):
+    """Real errors with no emptying fail the session as nox fails a command, output shown."""
+    from nox.command import CommandFailed
+
+    with pytest.raises(CommandFailed):
+        run_basedpyright_session(output=BASEDPYRIGHT_FALSE_ERROR, failing=True)
+
+    assert BASEDPYRIGHT_FALSE_ERROR in capsys.readouterr().out
