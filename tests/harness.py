@@ -147,6 +147,7 @@ from tests.garbage_collection import (
 )
 from tests.git_environment import clear_git_repository_variables
 from tests.hidden_test_windows import hide_test_windows
+from tests.inherited_signals_guard import stop_if_stop_signals_are_ignored
 from tests.leaked_state_guard import (
     leak_message,
     watch_process_state,
@@ -412,7 +413,10 @@ def pytest_configure(config):
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """Stop the run before any test when a project module is loaded twice.
+    """Stop the run before any test when it started with a stop signal ignored, or loaded twice.
+
+    A run launched with ``cmd &`` starts with SIGINT ignored, so every SIGINT stop its tests make
+    does nothing (tests/inherited_signals_guard.py; checked in the controller only, so said once).
 
     Two copies of a module keep two copies of its state, so this harness's resets miss the
     state the code under test reads (a dotted --cov does it; tests/module_copies_guard.py).
@@ -420,10 +424,10 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     ``nox -s test`` runs an installed copy.
 
     Args:
-        session: The run (unused).
+        session: The run.
 
     """
-    del session
+    stop_if_stop_signals_are_ignored(config=session.config)
     stop_if_modules_are_loaded_twice(
         roots=(
             PROJECT_ROOT / 'src',

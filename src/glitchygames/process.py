@@ -7,7 +7,10 @@ the replay pytest plugin (glitchygames/testing/replays.py) and the driver compar
 suite's driver comparison (tests/driver_comparison.py) runs the suite on the native driver
 alongside the dummy run, and ``stop_command`` ends that child with every process it started.
 Children get an argument list, never a shell, with the environment in place before the child's
-interpreter starts.
+interpreter starts. ``run_command``'s child keeps every signal this process ignores (``nohup``);
+``start_command``'s, in a session of its own, starts with the stop signals at their default
+(``STOP_SIGNALS``), so ``stop_command``'s first signal reaches it however this process was
+launched (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
 
 The engine's child commands are its own command line with options changed, and the helpers here
 are the one way they are changed (``without_option``, ``with_options_appended``): options are
@@ -32,7 +35,7 @@ from typing import TYPE_CHECKING, NamedTuple, TextIO
 from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
     from pathlib import Path
     from types import FrameType
 
@@ -50,6 +53,9 @@ RunningProcess = subprocess.Popen
 # terminating signals the engine turns into SystemExit (game_engine.TERMINATING_SIGNAL_NAMES),
 # as this platform has them
 DEFERRED_SIGNAL_NAMES = ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK')
+# The signals stop_command sends first that a process can ignore (SIGKILL cannot be ignored):
+# start_command's child starts with each at its default (_stop_signals_at_their_default)
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 # How long stop_command lets a child end on its own before killing it
 STOP_GRACE_SECONDS = 10.0
 # How often stop_command looks again whether a stopped child's process group is gone
@@ -89,6 +95,14 @@ class GroupMember(NamedTuple):
 
 class ProcessGroupSurvivedError(RuntimeError):
     """A stopped child's process group still has processes a grace after it was killed."""
+
+
+class StopSignalIgnoredError(RuntimeError):
+    """``start_command`` was called off the main thread while this process ignores a stop signal.
+
+    The child gets the signal at its default only through a handler set here for the start,
+    and only the main thread can set one (``_stop_signals_at_their_default``).
+    """
 
 
 class OutputCapture(StrEnum):
@@ -505,16 +519,77 @@ def start_command(
     Returns:
         The running process (``wait()`` for its ``returncode``).
 
+    The child starts with the stop signals (``STOP_SIGNALS``: SIGINT, SIGTERM) at their default,
+    whatever this process had, so ``stop_command``'s first signal is acted on. A run launched
+    with ``cmd &`` by a shell without job control starts with SIGINT ignored (POSIX), and the
+    child would inherit that: a SIGINT-first stop then did nothing, and only the SIGTERM a grace
+    later ended a pytest run, its workers without their cleanup
+    (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md). In its own session the
+    child never gets a terminal's Ctrl-C, so an ignored SIGINT protected it from nothing. This
+    process keeps ignoring them (``_stop_signals_at_their_default``). Called off the main thread
+    while this process ignores one, it starts nothing and raises ``StopSignalIgnoredError``.
+
     """
-    return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
-        list(command),
-        env=dict(environment),
-        stdout=output,
-        stderr=ERROR_STREAMS[errors],
-        text=True,
-        # POSIX only (Windows ignores it): stop_command terminates a Windows child alone
-        start_new_session=True,
-    )
+    with _stop_signals_at_their_default():
+        return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
+            list(command),
+            env=dict(environment),
+            stdout=output,
+            stderr=ERROR_STREAMS[errors],
+            text=True,
+            # POSIX only (Windows ignores it): stop_command terminates a Windows child alone
+            start_new_session=True,
+        )
+
+
+def _ignore_while_starting(_signal_number: int, _frame: FrameType | None) -> None:
+    """Catch a stop signal while a child is created, doing nothing, as ignoring it would."""
+
+
+@contextlib.contextmanager
+def _stop_signals_at_their_default() -> Generator[None]:
+    """Catch each stop signal this process ignores for the block, then ignore it again.
+
+    exec keeps an ignored signal ignored in the new program but resets a caught one to its
+    default (POSIX), so a child created in the block starts with every ``STOP_SIGNALS`` entry at
+    its default, and a Python child installs its own handling (KeyboardInterrupt for SIGINT).
+    The handler does nothing, so a stop signal arriving here meanwhile is still ignored in
+    effect. Not ``preexec_fn``, which runs Python in the forked child and is unsafe while other
+    threads run (an xdist worker's, the engine's); and ``subprocess``'s ``restore_signals``
+    resets only SIGPIPE, SIGXFZ and SIGXFSZ.
+
+    Windows: a child gets no signal disposition from its parent (the C runtime starts each
+    process at the defaults), and ``stop_command`` sends it no signal; the block does the same
+    there and changes nothing in the child.
+
+    Yields:
+        Nothing.
+
+    Raises:
+        StopSignalIgnoredError: If a stop signal is ignored and this is not the main thread,
+            the only one that can set a handler.
+
+    """
+    ignored = [number for number in STOP_SIGNALS if signal.getsignal(number) == signal.SIG_IGN]
+    if not ignored:
+        yield
+        return
+    if threading.current_thread() is not threading.main_thread():
+        names = ' and '.join(number.name for number in ignored)
+        message = (
+            f'{names} is ignored in this process (a run launched with "cmd &" from a shell '
+            'without job control ignores SIGINT), and start_command can start its child with it '
+            'at its default only from the main thread: start the child there, or launch the run '
+            "in the foreground or with a tool's background mode"
+        )
+        raise StopSignalIgnoredError(message)
+    for number in ignored:
+        signal.signal(number, _ignore_while_starting)
+    try:
+        yield
+    finally:
+        for number in ignored:
+            signal.signal(number, signal.SIG_IGN)
 
 
 def stop_command(*, process: subprocess.Popen[str], first_signal: int = signal.SIGTERM) -> None:
@@ -537,9 +612,11 @@ def stop_command(*, process: subprocess.Popen[str], first_signal: int = signal.S
     (a pytest run's xdist workers); a grandchild that started a session of its own is not in it.
     A pytest run should be stopped with ``first_signal=signal.SIGINT``: pytest turns it into an
     orderly KeyboardInterrupt in every worker, so each test's ``finally`` and fixture teardown
-    stop what the test started. SIGTERM, which pytest does not handle, kills a worker at once,
-    and a test's child in a session of its own is then left running (BUGS.md #275). A game
-    keeps the default: its engine turns SIGTERM into its own teardown.
+    stop what the test started. That holds however this process was launched: ``start_command``
+    starts the child with SIGINT and SIGTERM at their default (``STOP_SIGNALS``). SIGTERM, which
+    pytest does not handle, kills a worker at once, and a test's child in a session of its own
+    is then left running (BUGS.md #275). A game keeps the default: its engine turns SIGTERM into
+    its own teardown.
 
     Once the child is reaped, its pipes (``stdin``, ``stdout``, ``stderr``, whichever it has)
     are closed, however this returns or raises: so no caller leaks one (Chrome's standard error

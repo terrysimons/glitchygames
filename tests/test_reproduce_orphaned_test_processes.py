@@ -24,6 +24,7 @@ from scripts.reproduce_orphaned_test_processes import (
 )
 
 from glitchygames.exit_codes import ExitCode
+from tests.signal_handlers import LAUNCHER_SIGINT, sigint_as_launched
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -85,9 +86,15 @@ class TestTrials:
         assert len(result.left_running) == 1
         assert 'time.sleep(120)' in result.left_running[0]
 
-    def test_sigint_to_the_runs_group_leaves_nothing(self, stand_in_test):
-        """The fix: every worker unwinds as on Ctrl-C, and the test's cleanup ends its child."""
-        result = run_trial(mode='sigint-group', when='game', test=stand_in_test)
+    @LAUNCHER_SIGINT
+    def test_sigint_to_the_runs_group_leaves_nothing(self, stand_in_test, launcher_ignores_sigint):
+        """The fix: every worker unwinds as on Ctrl-C, and the test's cleanup ends its child.
+
+        Also with SIGINT ignored where the trial starts the run, as under a run launched with
+        ``cmd &``: the run still starts with SIGINT at its default (``start_command``).
+        """
+        with sigint_as_launched(ignored=launcher_ignores_sigint):
+            result = run_trial(mode='sigint-group', when='game', test=stand_in_test)
 
         assert result is not None
         assert result.left_running == []

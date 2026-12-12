@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, TextIO, cast
 
 import pytest
 
@@ -261,6 +261,165 @@ class TestStartCommand:
             child.wait(timeout=WAIT_SECONDS)
 
         assert output_path.read_text(encoding='utf-8').strip() == 'given'
+
+
+# A child that writes, for each signal named after its report file, whether it started with it
+# ignored, then waits to be stopped
+CHILD_REPORTING_IGNORED_SIGNALS = (
+    'import pathlib, signal, sys, time\n'
+    'ignored = [\n'
+    '    signal.getsignal(getattr(signal, name)) == signal.SIG_IGN for name in sys.argv[2:]\n'
+    ']\n'
+    "pathlib.Path(sys.argv[1]).write_text(' '.join(map(str, ignored)) + '\\n', encoding='utf-8')\n"
+    'time.sleep(60)\n'
+)
+# The signals stop_command sends first that a process can ignore (SIGKILL cannot be)
+IGNORABLE_STOP_SIGNAL_NAMES = ('SIGINT', 'SIGTERM')
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='signals to a process group are POSIX')
+class TestStartCommandStartsItsChildWithTheStopSignalsAtTheirDefault:
+    """A stop signal this process ignores is at its default in the child ``start_command`` starts.
+
+    A run launched with ``cmd &`` from a shell without job control starts with SIGINT ignored
+    (POSIX), and every process under it inherited that: ``stop_command(first_signal=SIGINT)``
+    then did nothing, and only the SIGTERM a grace later ended the child, with no test's cleanup
+    run (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
+    """
+
+    @pytest.mark.parametrize('signal_name', IGNORABLE_STOP_SIGNAL_NAMES)
+    def test_a_stop_signal_ignored_here_ends_the_child_at_once(
+        self, tmp_path, handlers_put_back, signal_name
+    ):
+        """The child starts with it at its default, and the first signal ends it, no fallback.
+
+        A Python child's default handling of either ends it by that very signal (``-N``); the
+        fallback would end it with SIGTERM or SIGKILL a grace later. This process still ignores
+        the signal afterwards.
+        """
+        del handlers_put_back
+        signal_number = getattr(signal, signal_name)
+        signal.signal(signal_number, signal.SIG_IGN)
+        report = tmp_path / 'ignored.txt'
+        with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
+            child = start_command(
+                command=[
+                    sys.executable,
+                    '-c',
+                    CHILD_REPORTING_IGNORED_SIGNALS,
+                    str(report),
+                    signal_name,
+                ],
+                environment=os.environ,
+                output=output,
+            )
+            try:
+                ignored_in_the_child = line_once_written(path=report)
+                ignored_here_after_the_start = signal.getsignal(signal_number) == signal.SIG_IGN
+                stop_command(process=child, first_signal=signal_number)
+            finally:
+                if child.returncode is None:
+                    stop_command(process=child, first_signal=signal.SIGKILL)
+
+        assert ignored_in_the_child == 'False'
+        assert ignored_here_after_the_start
+        assert child.returncode == -signal_number
+
+
+def test_a_stop_signal_ignored_here_is_caught_while_the_child_is_created(mocker, handlers_put_back):
+    """Inside ``Popen`` each ignored stop signal has a handler (exec resets it to the default).
+
+    On every platform (a Python handler needs no POSIX), so Windows covers the path; the class
+    above shows the effect in a real child. The handler does nothing, so the signal is still
+    ignored here in effect, and it is ignored again once ``Popen`` returns or raises.
+    """
+    del handlers_put_back
+    for name in IGNORABLE_STOP_SIGNAL_NAMES:
+        signal.signal(getattr(signal, name), signal.SIG_IGN)
+    handlers_during_popen: list[list[object]] = []
+
+    def popen_reading_the_handlers(*arguments: Any, **keywords: Any) -> subprocess.Popen[str]:
+        """``Popen`` that notes the stop signals' handlers while the child is created.
+
+        Raises:
+            FileNotFoundError: Always, after noting them (a command that is not there).
+
+        """
+        del arguments, keywords
+        handlers_during_popen.append([
+            signal.getsignal(getattr(signal, name)) for name in IGNORABLE_STOP_SIGNAL_NAMES
+        ])
+        message = 'no such command'
+        raise FileNotFoundError(message)
+
+    mocker.patch.object(subprocess, 'Popen', popen_reading_the_handlers)
+    with (
+        Path(os.devnull).open('w', encoding='utf-8') as output,
+        pytest.raises(FileNotFoundError),
+    ):
+        start_command(command=['no-such-command'], environment=os.environ, output=output)
+    handlers_afterwards = [
+        signal.getsignal(getattr(signal, name)) for name in IGNORABLE_STOP_SIGNAL_NAMES
+    ]
+
+    assert len(handlers_during_popen) == 1
+    for handler in handlers_during_popen[0]:
+        assert callable(handler)
+        assert handler is not signal.default_int_handler
+    assert handlers_afterwards == [signal.SIG_IGN, signal.SIG_IGN]
+
+
+def start_from_another_thread(
+    *, command: list[str], output: TextIO
+) -> process.StopSignalIgnoredError | subprocess.Popen[str]:
+    """Call ``start_command`` from a thread other than the main one, its output to ``output``.
+
+    Returns:
+        The started child, or the refusal the call raised.
+
+    """
+    outcomes: list[process.StopSignalIgnoredError | subprocess.Popen[str]] = []
+
+    def start_here() -> None:
+        try:
+            outcomes.append(start_command(command=command, environment=os.environ, output=output))
+        except process.StopSignalIgnoredError as raised:
+            outcomes.append(raised)
+
+    starter = threading.Thread(target=start_here)
+    starter.start()
+    starter.join(timeout=WAIT_SECONDS)
+    return outcomes[0]
+
+
+def test_a_start_off_the_main_thread_while_a_stop_signal_is_ignored_is_refused(
+    tmp_path, handlers_put_back
+):
+    """No handler can be set off the main thread, so the child could not get its default.
+
+    The refusal names the signal and the cause, and no child is started.
+    """
+    del handlers_put_back
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+    with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
+        outcome = start_from_another_thread(command=[sys.executable, '-c', 'pass'], output=output)
+
+    assert isinstance(outcome, process.StopSignalIgnoredError)
+    assert 'SIGINT' in str(outcome)
+    assert 'main thread' in str(outcome)
+
+
+def test_a_start_off_the_main_thread_with_no_stop_signal_ignored_runs(tmp_path):
+    """With nothing to reset, a start from another thread runs as from the main one."""
+    with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
+        outcome = start_from_another_thread(
+            command=[sys.executable, '-c', 'import sys; sys.exit(3)'], output=output
+        )
+        assert isinstance(outcome, subprocess.Popen)
+        status = outcome.wait(timeout=WAIT_SECONDS)
+
+    assert status == 3
 
 
 class StandInGroup:
@@ -1101,10 +1260,11 @@ def test_a_child_acts_on_a_signal_that_interrupts_no_sleep(tmp_path, source, sig
     assert file_path.read_text(encoding='utf-8').splitlines()[1:] == [words]
 
 
-# A child that writes whether it was started with SIGHUP ignored, then ends
-CHILD_REPORTING_SIGHUP = (
+# A child that writes whether it was started with the signal named after its file ignored, then
+# ends
+CHILD_REPORTING_AN_IGNORED_SIGNAL = (
     'import pathlib, signal, sys\n'
-    'ignored = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN\n'
+    'ignored = signal.getsignal(getattr(signal, sys.argv[2])) == signal.SIG_IGN\n'
     "pathlib.Path(sys.argv[1]).write_text(f'{ignored}\\n', encoding='utf-8')\n"
 )
 # Long enough that only the interrupt ends a launch
@@ -1360,15 +1520,29 @@ class TestAnInterruptedLaunchStopsAndReapsItsChild:
         assert after_a_failed_launch == before
 
     @LAUNCHERS
+    @pytest.mark.parametrize('signal_name', ['SIGHUP', 'SIGINT'])
     def test_a_signal_this_process_ignores_stays_ignored_in_the_child(
-        self, tmp_path, handlers_put_back, launch
+        self, tmp_path, handlers_put_back, launch, signal_name
     ):
-        """An ignored signal is not deferred: ``nohup``'s ignored SIGHUP reaches the child."""
-        del handlers_put_back
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        report = tmp_path / 'sighup.txt'
+        """An ignored signal is not deferred: ``nohup``'s ignored SIGHUP reaches the child.
 
-        launch(command=[sys.executable, '-c', CHILD_REPORTING_SIGHUP, str(report)])
+        SIGINT too: ``run_command``'s child shares this process's group and terminal, so a
+        Ctrl-C this process ignores (a shell's ``cmd &``) is not the child's to act on either.
+        ``start_command``'s child, in a session of its own, starts with it at its default.
+        """
+        del handlers_put_back
+        signal.signal(getattr(signal, signal_name), signal.SIG_IGN)
+        report = tmp_path / 'ignored.txt'
+
+        launch(
+            command=[
+                sys.executable,
+                '-c',
+                CHILD_REPORTING_AN_IGNORED_SIGNAL,
+                str(report),
+                signal_name,
+            ]
+        )
 
         assert line_once_written(path=report) == 'True'
 
