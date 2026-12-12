@@ -3047,6 +3047,22 @@ rests (#184.5); `MultiControllerManager` is still a process-wide singleton. The 
 in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
 owner, unchanged. The record below is the to-do as it stood.
 
+**Done** 2026-12-07 (branch feature/bitmappy-esc-confirms-quit; the owner's design): Bitmappy asks
+before quitting with unsaved changes. Every QUIT now asks the active scene first
+(`Scene.agrees_to_quit`, yes by default, so every other game quits as before); the editor says yes
+with nothing unsaved and otherwise shows the engine's new `ConfirmationDialogScene` (Save...,
+focused, quits once the save worked; Quit without saving; Cancel: Esc or a controller's B; D-pad
+and A, Left/Right/Tab and Enter/Space, or the mouse). Esc, Q, the window's close button, Cmd+Q
+and a controller's Back all go through it. "Unsaved" compares the canvas's `content_fingerprint`
+(what Save would write) with the one at the last save, load or new canvas, so undoing back to the
+saved picture counts as saved. The editor's dead `handle_event`, `confirmation_dialog`,
+`EditorContext.confirmation_dialog`, the canvas's empty `on_mouse_leave_window_event` and the
+unused `ui.inputs.ConfirmDialog` sprite are gone; the dialog scenes in `ui/dialogs.py` pass a quit
+request to the scene below. Bitmappy has no golden replay (the to-do's premise), and its bundled
+demo ends by frame count with no QUIT, so no recording changed. Triage and design:
+`.ledger/briefs/item-bitmappy-esc-confirms-quit-report.md` (local). The record below is the to-do
+as it stood.
+
 To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
 dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls
 `scene.handle_event`, so its WINDOWLEAVE branch and the dialog routing never run (their tests drive
@@ -3059,6 +3075,33 @@ on Esc. Check first:
 - Bitmappy's golden replay, which ends with the controls tail including Bitmappy's own quit. A
   gate on quitting changes that recording, so it needs a deliberate re-record.
 Not implemented. `EditorContext.confirmation_dialog` goes or stays with the outcome.
+
+The engine's `GameEngine.handle_event` and `SceneManager.handle_event` are dead too (found
+2026-12-07 with the above; the owner: a to-do): nothing in `src` calls either (events reach scenes
+through `process_events` and the `on_*_event` managers). `GameEngine.handle_event` also hard-codes
+Q as a quit key and treats QUIT itself, past the scene's `agrees_to_quit`; the tests that drive
+them (`tests/scenes/test_scene_manager.py::test_quit_is_handled_while_a_sprite_has_focus` and the
+engine's) exercise only the dead path. To do: confirm no caller (src, scripts, members), remove
+both with their tests, and check the docs that name them.
+
+**Done** 2026-12-07 (same branch; the review's Critical 1): leaving Bitmappy's New, Load, Save or
+Delete dialog no longer runs the editor's `setup()` again, which reopened `--file` over the
+drawing. Every dialog scene in `ui/dialogs.py` now pauses the scene below; the record, test gap
+and sweep are in `bugs/2026-12-07-dialogs-rerun-editor-setup.md`.
+
+The shared pause screen keeps saying yes to a quit, rather than asking the scene it paused (the
+review's Minor 3). A game with unsaved state that can be paused would lose its quit prompt while
+paused; Bitmappy cannot be paused, so nothing is affected today. To do: make `PauseScene`
+delegate `agrees_to_quit` to its paused scene. Then decide what Esc on the pause screen does
+when that scene says no; the editor's prompt guard only opens a prompt from the active scene.
+
+Two more to-dos from the review:
+- **Minor 4.** `content_fingerprint` digests a hand-picked set (animation names; each frame's
+  size, duration and pixels), not what Save writes. A metadata field that becomes editable later
+  would escape the prompt. Weigh hashing the serializer's text, or a conservation test: sprites
+  whose saved text differs have different fingerprints.
+- **Minor 10.** Load, New, a canvas drop and an AI result replace an unsaved drawing without
+  asking. `has_unsaved_changes` could guard them too.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:

@@ -1111,6 +1111,8 @@ class ParentSceneStandIn:
         self.debug_text = type('DebugText', (), {'text': ''})()
         self.ai_sprite_position_updates = 0
         self.new_undo_histories = 0
+        # How many times the canvas said its sprite is now as saved (a save that worked, a load)
+        self.contents_remembered_as_saved = 0
         self.selection_recording_paused = False
         # True while an undo or redo is applied (BitmapEditorScene.applying_undo_redo)
         self.applying_undo_redo = False
@@ -1129,6 +1131,10 @@ class ParentSceneStandIn:
     def start_new_undo_history(self) -> None:
         """Count the new undo histories started (each load starts one)."""
         self.new_undo_histories += 1
+
+    def remember_content_as_saved(self) -> None:
+        """Count the times the canvas said its sprite is as saved (the editor's quit prompt)."""
+        self.contents_remembered_as_saved += 1
 
 
 def _make_real_canvas(frame_count=3, animation_name='idle'):
@@ -2031,6 +2037,69 @@ class TestSaving:
         with pytest.raises(OSError, match='missing'):
             canvas.on_save_file_event(str(tmp_path / 'missing' / 'sprite.toml'))
 
+    def test_a_save_that_worked_tells_the_editor_the_sprite_is_saved(self, tmp_path):
+        """After the file is written, the editor notes the sprite as saved, once."""
+        canvas, _ = _make_real_canvas(frame_count=2)
+        parent_scene = ParentSceneStandIn()
+        canvas.parent_scene = parent_scene
+
+        canvas.on_save_file_event(str(tmp_path / 'multi.toml'))
+
+        assert (tmp_path / 'multi.toml').is_file()
+        assert parent_scene.contents_remembered_as_saved == 1
+
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Error saving file')
+    def test_a_failed_save_does_not_tell_the_editor(self, tmp_path):
+        """A save that raised leaves the editor's saved sprite as it was."""
+        canvas, _ = _make_real_canvas(frame_count=2)
+        parent_scene = ParentSceneStandIn()
+        canvas.parent_scene = parent_scene
+
+        with pytest.raises(OSError, match='missing'):
+            canvas.on_save_file_event(str(tmp_path / 'missing' / 'sprite.toml'))
+
+        assert parent_scene.contents_remembered_as_saved == 0
+
+
+class TestContentFingerprint:
+    """content_fingerprint: one digest of what Save would write, for the quit prompt."""
+
+    def test_the_same_content_gives_the_same_fingerprint(self):
+        """Two canvases over equal sprites, and one canvas asked twice, agree."""
+        first_canvas, _ = _make_real_canvas(frame_count=2)
+        second_canvas, _ = _make_real_canvas(frame_count=2)
+
+        assert first_canvas.content_fingerprint() == first_canvas.content_fingerprint()
+        assert first_canvas.content_fingerprint() == second_canvas.content_fingerprint()
+
+    def test_a_pixel_changed_and_changed_back_gives_the_first_fingerprint_again(self):
+        """Any pixel change shows; putting the pixel back restores the fingerprint."""
+        canvas, animated_sprite = _make_real_canvas(frame_count=2)
+        before = canvas.content_fingerprint()
+        frame = animated_sprite._animations['idle'][1]
+        original_pixels = frame.get_pixel_data()
+
+        frame.set_pixel_data([RED_RGBA, *original_pixels[1:]])
+        changed = canvas.content_fingerprint()
+        frame.set_pixel_data(original_pixels)
+
+        assert changed != before
+        assert canvas.content_fingerprint() == before
+
+    def test_a_duration_an_animation_name_or_a_frame_count_changes_it(self):
+        """Every part Save writes counts: frame durations, animation names, frame counts."""
+        canvas, animated_sprite = _make_real_canvas(frame_count=2)
+        fingerprints = {canvas.content_fingerprint()}
+
+        animated_sprite._animations['idle'][0].duration += 0.25
+        fingerprints.add(canvas.content_fingerprint())
+        renamed_canvas, _ = _make_real_canvas(frame_count=2, animation_name='walk')
+        fingerprints.add(renamed_canvas.content_fingerprint())
+        longer_canvas, _ = _make_real_canvas(frame_count=3)
+        fingerprints.add(longer_canvas.content_fingerprint())
+
+        assert len(fingerprints) == 4
+
     def test_sync_tolerates_frames_that_refuse_pixels(self):
         """Frames that cannot take their pixels back are skipped during the save sync."""
         canvas, animated_sprite = _make_real_canvas(frame_count=1)
@@ -2109,6 +2178,8 @@ class TestLoading:
             'Enter a description of the sprite you want to create:'
         )
         assert parent_scene.new_undo_histories == 1
+        # The loaded sprite is what its file holds: the editor notes it as saved
+        assert parent_scene.contents_remembered_as_saved == 1
 
     def test_loading_a_described_sprite_shows_its_description(self, tmp_path):
         """A sprite with a description puts it in the AI text box."""

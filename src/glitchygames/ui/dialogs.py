@@ -2,7 +2,13 @@
 """Dialog scene classes for GlitchyGames UI.
 
 This module contains dialog scene classes that provide input dialogs
-for various operations like saving, loading, and creating new files.
+for various operations like saving, loading, and creating new files, and
+``ConfirmationDialogScene``: a question with a row of choices, answered with the keyboard, a
+controller or the mouse (Bitmappy's quit prompt is its first user).
+
+Every dialog scene here is shown over another scene (its ``previous_scene``) and passes a quit
+request on to it (``agrees_to_quit``), so a window close while a dialog is open is answered by the
+scene the dialog belongs to.
 """
 
 from __future__ import annotations
@@ -10,24 +16,53 @@ from __future__ import annotations
 import logging
 import string
 import sys
+from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Sequence
 
-    from glitchygames.events.base import HashableEvent, KeyEvent, MouseButtonEvent
+    from glitchygames.events.base import (
+        ControllerButtonEvent,
+        HashableEvent,
+        KeyEvent,
+        MouseButtonEvent,
+    )
 
 import pygame
+from pydantic import BaseModel, ConfigDict
 
 from glitchygames.color import BLACK
 from glitchygames.dirty_marks import mark_dirty_for_redraw
+from glitchygames.fonts.font_manager import relative_font, render_label
+from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
+from glitchygames.sprites import BitmappySprite
 from glitchygames.ui import InputDialog
 from glitchygames.user_files import installed_user_files
 
 LOG = logging.getLogger('game.ui.dialogs')
 LOG.addHandler(logging.NullHandler())
+
+# ConfirmationDialogScene's colors: the panel, its border, a button, the focused button (the one
+# Enter, Space or a controller's A chooses), a button's border, and the text
+CONFIRMATION_PANEL_COLOR = (40, 40, 40)
+CONFIRMATION_BORDER_COLOR = (100, 100, 100)
+CONFIRMATION_BUTTON_COLOR = (60, 60, 60)
+CONFIRMATION_FOCUSED_BUTTON_COLOR = (40, 90, 160)
+CONFIRMATION_BUTTON_BORDER_COLOR = (160, 160, 160)
+CONFIRMATION_TEXT_COLOR = (255, 255, 255)
+# Its font sizes (relative: --font-size scales them) and spacing, in screen pixels: the margin
+# inside the panel, the gap between text lines and between buttons, a button's padding around its
+# label, and the panel's border width
+CONFIRMATION_TITLE_FONT_SIZE = 16
+CONFIRMATION_TEXT_FONT_SIZE = 14
+CONFIRMATION_BUTTON_FONT_SIZE = 14
+CONFIRMATION_MARGIN = 20
+CONFIRMATION_GAP = 12
+CONFIRMATION_BUTTON_PADDING = 8
+CONFIRMATION_BORDER_WIDTH = 2
 
 # The platforms (sys.platform values) where a ':' in a file name is refused, and why
 WINDOWS_PLATFORMS = frozenset({'win32', 'cygwin'})
@@ -154,6 +189,10 @@ class InputConfirmationDialogScene(Scene):
     CONFIRMATION_TEXT = 'Confirm'
     CANCEL_TEXT = 'Cancel'
     VERSION = ''
+    # The scene below is paused, not cleaned up: coming back runs no setup() of it again,
+    # which reopened Bitmappy's --file over the drawing
+    # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
 
     def __init__(
         self: Self,
@@ -217,6 +256,16 @@ class InputConfirmationDialogScene(Scene):
     def cleanup(self: Self) -> None:
         """Cleanup the scene."""
         self.next_scene = None
+
+    @override
+    def agrees_to_quit(self: Self, event: HashableEvent) -> bool:
+        """Pass a quit request on to the scene this dialog belongs to.
+
+        Returns:
+            bool: The previous scene's answer.
+
+        """
+        return self.previous_scene.agrees_to_quit(event)
 
     def dismiss(self: Self) -> None:
         """Dismiss the dialog."""
@@ -420,6 +469,8 @@ class SaveDialogScene(InputConfirmationDialogScene):
         previous_scene: Scene,
         options: dict[str, Any] | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        *,
+        on_saved: Callable[[], None] | None = None,
     ) -> None:
         """Initialize the Save Dialog Scene.
 
@@ -428,6 +479,8 @@ class SaveDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
+            on_saved: Called once after a save that worked (never after a refused name or a
+                failed save), or None. Bitmappy's quit prompt passes its quit here.
 
 
         """
@@ -435,6 +488,7 @@ class SaveDialogScene(InputConfirmationDialogScene):
             groups = pygame.sprite.LayeredDirty()
 
         super().__init__(previous_scene, options=options, groups=groups)
+        self.on_saved = on_saved
 
     @override
     def on_confirm_event(self: Self, event: HashableEvent, trigger: object) -> None:
@@ -475,6 +529,8 @@ class SaveDialogScene(InputConfirmationDialogScene):
             user_files = installed_user_files()
             if user_files is not None:
                 user_files.save_file(path=save_path)
+            if self.on_saved is not None:
+                self.on_saved()
         self.dismiss()
 
     def _show_save_error(self: Self, *, message: str) -> None:
@@ -494,6 +550,10 @@ class DeleteAnimationDialogScene(Scene):
 
     log = LOG
     NAME = 'DeleteAnimationDialog'
+    # The scene below is paused, not cleaned up: coming back runs no setup() of it again,
+    # which reopened Bitmappy's --file over the drawing
+    # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -561,6 +621,16 @@ class DeleteAnimationDialogScene(Scene):
         # Activate input box so user can start typing immediately
         self.dialog.input_box.activate()
 
+    @override
+    def agrees_to_quit(self: Self, event: HashableEvent) -> bool:
+        """Pass a quit request on to the scene this dialog belongs to.
+
+        Returns:
+            bool: The previous scene's answer.
+
+        """
+        return self.previous_scene.agrees_to_quit(event)
+
     def on_confirm_event(self, event: HashableEvent, trigger: object = None) -> None:  # ruff: ignore[unused-method-argument]
         """Handle confirm button click."""
         # Get the typed text
@@ -616,6 +686,10 @@ class DeleteFrameDialogScene(Scene):
 
     log = LOG
     NAME = 'DeleteFrameDialog'
+    # The scene below is paused, not cleaned up: coming back runs no setup() of it again,
+    # which reopened Bitmappy's --file over the drawing
+    # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -702,6 +776,16 @@ class DeleteFrameDialogScene(Scene):
         # Activate input box so user can start typing immediately
         self.dialog.input_box.activate()
 
+    @override
+    def agrees_to_quit(self: Self, event: HashableEvent) -> bool:
+        """Pass a quit request on to the scene this dialog belongs to.
+
+        Returns:
+            bool: The previous scene's answer.
+
+        """
+        return self.previous_scene.agrees_to_quit(event)
+
     def on_confirm_event(self, event: HashableEvent, trigger: object = None) -> None:  # ruff: ignore[unused-method-argument]
         """Handle confirm button click."""
         # Get the typed text
@@ -749,3 +833,303 @@ class DeleteFrameDialogScene(Scene):
             self.dialog.input_box.activate()
         else:
             super().on_key_up_event(event)
+
+
+class ConfirmationChoice(BaseModel):
+    """One button of a ConfirmationDialogScene.
+
+    Attributes:
+        label: The button's text.
+        on_choose: Called when the button is chosen. It returns the scene to show next, or None
+            to go back to the scene the dialog was shown over.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    label: str
+    on_choose: Callable[[], Scene | None]
+
+
+class ConfirmationDialogPanel(BitmappySprite):
+    """The confirmation dialog's panel: a title, a message and a row of buttons, one focused.
+
+    The panel sizes itself to its text and buttons and is centered on ``center``. The focused
+    button is filled with ``CONFIRMATION_FOCUSED_BUTTON_COLOR``, the others with
+    ``CONFIRMATION_BUTTON_COLOR``.
+    """
+
+    log = LOG
+
+    def __init__(
+        self: Self,
+        *,
+        title: str,
+        message: str,
+        labels: Sequence[str],
+        center: tuple[int, int],
+        groups: pygame.sprite.LayeredDirty[Any],
+    ) -> None:
+        """Lay out and draw the panel.
+
+        Args:
+            title: The question, on the first line.
+            message: A line under it (may be empty).
+            labels: The buttons' labels, left to right.
+            center: The screen position the panel is centered on.
+            groups: The sprite group to join.
+
+        """
+        self.title_surface = render_label(
+            font=relative_font(size=CONFIRMATION_TITLE_FONT_SIZE),
+            text=title,
+            color=CONFIRMATION_TEXT_COLOR,
+        )
+        self.message_surface = render_label(
+            font=relative_font(size=CONFIRMATION_TEXT_FONT_SIZE),
+            text=message,
+            color=CONFIRMATION_TEXT_COLOR,
+        )
+        button_font = relative_font(size=CONFIRMATION_BUTTON_FONT_SIZE)
+        self.label_surfaces = [
+            render_label(font=button_font, text=label, color=CONFIRMATION_TEXT_COLOR)
+            for label in labels
+        ]
+        button_height = (
+            max(surface.get_height() for surface in self.label_surfaces)
+            + 2 * CONFIRMATION_BUTTON_PADDING
+        )
+        button_widths = [
+            surface.get_width() + 4 * CONFIRMATION_BUTTON_PADDING for surface in self.label_surfaces
+        ]
+        row_width = sum(button_widths) + CONFIRMATION_GAP * (len(button_widths) - 1)
+        width = 2 * CONFIRMATION_MARGIN + max(
+            row_width, self.title_surface.get_width(), self.message_surface.get_width()
+        )
+        button_top = (
+            CONFIRMATION_MARGIN
+            + self.title_surface.get_height()
+            + CONFIRMATION_GAP
+            + self.message_surface.get_height()
+            + 2 * CONFIRMATION_GAP
+        )
+        height = button_top + button_height + CONFIRMATION_MARGIN
+        super().__init__(
+            x=center[0] - width // 2,
+            y=center[1] - height // 2,
+            width=width,
+            height=height,
+            groups=groups,
+        )
+        # The buttons, in panel coordinates, centered as a row
+        self.button_rects: list[pygame.Rect] = []
+        button_left = (width - row_width) // 2
+        for button_width in button_widths:
+            self.button_rects.append(
+                pygame.Rect(button_left, button_top, button_width, button_height)
+            )
+            button_left += button_width + CONFIRMATION_GAP
+        self.focused_index = 0
+        self.render()
+
+    def button_rects_on_screen(self: Self) -> list[pygame.Rect]:
+        """Return the buttons' rectangles in screen coordinates, left to right.
+
+        Returns:
+            list[pygame.Rect]: The rectangles.
+
+        """
+        return [button_rect.move(self.rect.topleft) for button_rect in self.button_rects]
+
+    def button_at(self: Self, *, position: tuple[int, int]) -> int | None:
+        """Return the index of the button at a screen position, or None off every button.
+
+        Returns:
+            int | None: The index.
+
+        """
+        for index, button_rect in enumerate(self.button_rects_on_screen()):
+            if button_rect.collidepoint(position):
+                return index
+        return None
+
+    def focus(self: Self, *, index: int) -> None:
+        """Focus a button and draw the change."""
+        self.focused_index = index
+        self.render()
+
+    @override
+    def render(self: Self, screen: pygame.Surface | None = None) -> None:
+        """Draw the panel, its text and its buttons on its image, and mark it to be drawn."""
+        self.image.fill(CONFIRMATION_PANEL_COLOR)
+        pygame.draw.rect(
+            self.image, CONFIRMATION_BORDER_COLOR, self.image.get_rect(), CONFIRMATION_BORDER_WIDTH
+        )
+        self.image.blit(self.title_surface, (CONFIRMATION_MARGIN, CONFIRMATION_MARGIN))
+        self.image.blit(
+            self.message_surface,
+            (
+                CONFIRMATION_MARGIN,
+                CONFIRMATION_MARGIN + self.title_surface.get_height() + CONFIRMATION_GAP,
+            ),
+        )
+        for index, (button_rect, label_surface) in enumerate(
+            zip(self.button_rects, self.label_surfaces, strict=True)
+        ):
+            fill_color = (
+                CONFIRMATION_FOCUSED_BUTTON_COLOR
+                if index == self.focused_index
+                else CONFIRMATION_BUTTON_COLOR
+            )
+            pygame.draw.rect(self.image, fill_color, button_rect)
+            pygame.draw.rect(self.image, CONFIRMATION_BUTTON_BORDER_COLOR, button_rect, 1)
+            self.image.blit(label_surface, label_surface.get_rect(center=button_rect.center))
+        # On a display with per-pixel alpha (macOS) the image takes its format, and the labels'
+        # transparent edges leave alpha 0, shown black (BUGS.md #142): the panel is opaque
+        make_opaque(surface=self.image)
+        mark_dirty_for_redraw(self)
+
+
+class ConfirmationDialogScene(Scene):
+    """A question with a row of choices, shown over the scene that asks it.
+
+    The scene below is paused, not cleaned up (``PAUSES_PREVIOUS_SCENE``), so it comes back as
+    it was, without a new ``setup()``. Controls:
+
+    - Keyboard: Left and Right (or Tab) move the focus round the row, Enter or Space chooses the
+      focused button, Esc chooses the cancel button. No key release quits from here.
+    - Controller: D-pad Left and Right move the focus, A chooses it, B cancels.
+    - Mouse: a left click released on a button chooses it.
+
+    Choosing runs the choice's ``on_choose`` and goes to the scene it returns, or back to the
+    scene below when it returns None. A quit request (a window close) is passed on to the scene
+    below (``agrees_to_quit``).
+    """
+
+    log = LOG
+    NAME = 'ConfirmationDialog'
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+
+    def __init__(
+        self: Self,
+        previous_scene: Scene,
+        *,
+        title: str,
+        message: str,
+        choices: Sequence[ConfirmationChoice],
+        cancel_choice: int,
+        default_choice: int = 0,
+        options: dict[str, Any] | None = None,
+        groups: pygame.sprite.LayeredDirty[Any] | None = None,
+    ) -> None:
+        """Build the dialog.
+
+        Args:
+            previous_scene: The scene the dialog is shown over, and goes back to.
+            title: The question.
+            message: A line under the question (may be empty).
+            choices: The buttons, left to right.
+            cancel_choice: The index of the choice Esc and a controller's B choose.
+            default_choice: The index of the choice focused at first.
+            options: Options for the scene.
+            groups: The sprite group, or None for a new one.
+
+        Raises:
+            ValueError: If there are no choices, or either index is not one of theirs.
+
+        """
+        if not choices:
+            message_text = 'A confirmation dialog needs at least one choice'
+            raise ValueError(message_text)
+        for what, index in (('default', default_choice), ('cancel', cancel_choice)):
+            if not 0 <= index < len(choices):
+                message_text = f'The {what} choice {index} is not one of the {len(choices)} choices'
+                raise ValueError(message_text)
+        if groups is None:
+            groups = pygame.sprite.LayeredDirty()
+        super().__init__(options=options, groups=groups)
+        # Black behind the dialog (named: a scene that sets no background shows the test pattern)
+        self.background_color = BLACK
+        self.previous_scene: Scene = previous_scene
+        self.choices = tuple(choices)
+        self.cancel_choice = cancel_choice
+        self.panel = ConfirmationDialogPanel(
+            title=title,
+            message=message,
+            labels=[choice.label for choice in self.choices],
+            center=(self.screen_width // 2, self.screen_height // 2),
+            groups=self.all_sprites,
+        )
+        self.panel.focus(index=default_choice)
+
+    @property
+    def focused_choice(self: Self) -> int:
+        """The index of the focused choice."""
+        return self.panel.focused_index
+
+    def _move_focus(self: Self, *, step: int) -> None:
+        """Move the focus ``step`` buttons along the row, wrapping round."""
+        self.panel.focus(index=(self.focused_choice + step) % len(self.choices))
+
+    def choose(self: Self, *, index: int) -> None:
+        """Choose a choice: leave the dialog for the scene its action returns, or the one below.
+
+        Args:
+            index: The choice's index.
+
+        """
+        choice = self.choices[index]
+        self.log.info('Confirmation dialog: chose %r', choice.label)
+        # The scene below asked for this dialog through its next_scene: clear it, or it would
+        # switch straight back here
+        self.previous_scene.next_scene = None
+        next_scene = choice.on_choose()
+        # Back to the scene below: the switch repaints the whole screen, so nothing of the dialog
+        # stays drawn over it
+        self.next_scene = next_scene if next_scene is not None else self.previous_scene
+
+    @override
+    def agrees_to_quit(self: Self, event: HashableEvent) -> bool:
+        """Pass a quit request on to the scene this dialog was shown over.
+
+        Returns:
+            bool: The previous scene's answer.
+
+        """
+        return self.previous_scene.agrees_to_quit(event)
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Move the focus, choose the focused button, or cancel."""
+        if event.key in {pygame.K_RIGHT, pygame.K_TAB}:
+            self._move_focus(step=1)
+        elif event.key == pygame.K_LEFT:
+            self._move_focus(step=-1)
+        elif event.key in {pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE}:
+            self.choose(index=self.focused_choice)
+        elif event.key == pygame.K_ESCAPE:
+            self.choose(index=self.cancel_choice)
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """Do nothing: only a choice ends the dialog (the base scene would quit on Esc or Q)."""
+        self.log.debug('%s: key up %s', type(self), event)
+
+    @override
+    def on_controller_button_down_event(self: Self, event: ControllerButtonEvent) -> None:
+        """Move the focus with the D-pad, choose with A, cancel with B."""
+        if event.button == pygame.CONTROLLER_BUTTON_DPAD_RIGHT:
+            self._move_focus(step=1)
+        elif event.button == pygame.CONTROLLER_BUTTON_DPAD_LEFT:
+            self._move_focus(step=-1)
+        elif event.button == pygame.CONTROLLER_BUTTON_A:
+            self.choose(index=self.focused_choice)
+        elif event.button == pygame.CONTROLLER_BUTTON_B:
+            self.choose(index=self.cancel_choice)
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Choose the button the click was released on, if any."""
+        index = self.panel.button_at(position=event.pos)
+        if index is not None:
+            self.choose(index=index)

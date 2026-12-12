@@ -1,6 +1,6 @@
 """GlitchyGames UI input and dialog components.
 
-This module contains the InputBox, InputDialog, and ConfirmDialog widget classes.
+This module contains the InputBox and InputDialog widget classes.
 """
 
 from __future__ import annotations
@@ -14,8 +14,7 @@ from pygame import Rect
 from glitchygames import clock
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import bundled_font, relative_font, render_label
-from glitchygames.input.state import current_input
+from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.opacity import make_opaque
 from glitchygames.sprites import (
     BitmappySprite,
@@ -58,9 +57,6 @@ INPUT_BOX_TEXT_COLOR = (255, 255, 255)
 # The text's font size (at the default --font-size) and its distance from the box's left edge
 INPUT_BOX_FONT_SIZE = 14
 INPUT_BOX_TEXT_MARGIN = 4
-# The confirmation dialog's message and button label sizes (at the default --font-size)
-CONFIRM_TEXT_FONT_SIZE = 14
-CONFIRM_BUTTON_FONT_SIZE = 12
 
 
 class InputBox(Sprite):
@@ -483,153 +479,3 @@ class InputDialog(BitmappySprite):
             self.input_box.activate()
         else:
             self.input_box.on_key_down_event(event)
-
-
-class ConfirmDialog(BitmappySprite):
-    """Confirmation dialog with Yes/No buttons."""
-
-    def __init__(
-        self,
-        text: str,
-        confirm_callback: Callable[[], None] | None,
-        cancel_callback: Callable[[], None] | None,
-        *,
-        x: int = 0,
-        y: int = 0,
-        width: int = 300,
-        height: int = 100,
-        groups: pygame.sprite.LayeredDirty[Any] | None = None,
-    ) -> None:
-        """Initialize the confirmation dialog.
-
-        Args:
-            text: The confirmation message to display
-            confirm_callback: Function to call when user confirms
-            cancel_callback: Function to call when user cancels
-            x: X position
-            y: Y position
-            width: Dialog width
-            height: Dialog height
-            groups: Sprite groups
-
-        """
-        super().__init__(x=x, y=y, width=width, height=height, groups=groups)
-
-        self.text = text
-        self.confirm_callback = confirm_callback
-        self.cancel_callback = cancel_callback
-
-        # Button dimensions
-        button_width = 80
-        button_height = 30
-        button_spacing = 20
-        button_y = height - button_height - 10
-
-        # Calculate button positions (centered)
-        total_button_width = (button_width * 2) + button_spacing
-        buttons_start_x = (width - total_button_width) // 2
-
-        # Create Yes button
-        self.yes_button_rect = pygame.Rect(buttons_start_x, button_y, button_width, button_height)
-
-        # Create No button
-        self.no_button_rect = pygame.Rect(
-            buttons_start_x + button_width + button_spacing,
-            button_y,
-            button_width,
-            button_height,
-        )
-
-        self.hover_button = None  # Track which button is hovered
-
-        self.dirty = 2
-
-    @override
-    def update(self, *args: object, **kwargs: object) -> None:
-        """Update the dialog."""
-        # Check mouse position for hover effects
-        mouse_position = current_input().mouse_position
-        dialog_relative_x = mouse_position[0] - self.rect.x
-        dialog_relative_y = mouse_position[1] - self.rect.y
-
-        prev_hover = self.hover_button
-        self.hover_button = None
-
-        if self.yes_button_rect.collidepoint(dialog_relative_x, dialog_relative_y):
-            self.hover_button = 'yes'
-        elif self.no_button_rect.collidepoint(dialog_relative_x, dialog_relative_y):
-            self.hover_button = 'no'
-
-        if prev_hover != self.hover_button:
-            self.dirty = 2
-
-        # Render if dirty
-        if self.dirty:
-            self.render()
-
-    @override
-    def render(self, screen: pygame.Surface | None = None) -> None:
-        """Render the confirmation dialog."""
-        # Draw semi-transparent background
-        self.image.fill((40, 40, 40))
-
-        # Draw border
-        pygame.draw.rect(self.image, (100, 100, 100), self.image.get_rect(), 2)
-
-        # Render text: the engine's font (either font system) at sizes relative to --font-size
-        text_surface = render_label(
-            font=relative_font(size=CONFIRM_TEXT_FONT_SIZE),
-            text=self.text,
-            color=(255, 255, 255),
-        )
-        text_rect = text_surface.get_rect()
-        text_rect.centerx = self.image.get_width() // 2
-        text_rect.y = 20
-        self.image.blit(text_surface, text_rect)
-
-        button_font = relative_font(size=CONFIRM_BUTTON_FONT_SIZE)
-
-        # Draw Yes button
-        yes_color = (60, 120, 60) if self.hover_button == 'yes' else (40, 100, 40)
-        pygame.draw.rect(self.image, yes_color, self.yes_button_rect)
-        pygame.draw.rect(self.image, (80, 140, 80), self.yes_button_rect, 2)
-
-        yes_text = render_label(font=button_font, text='Yes', color=(255, 255, 255))
-        yes_text_rect = yes_text.get_rect(center=self.yes_button_rect.center)
-        self.image.blit(yes_text, yes_text_rect)
-
-        # Draw No button
-        no_color = (120, 60, 60) if self.hover_button == 'no' else (100, 40, 40)
-        pygame.draw.rect(self.image, no_color, self.no_button_rect)
-        pygame.draw.rect(self.image, (140, 80, 80), self.no_button_rect, 2)
-
-        no_text = render_label(font=button_font, text='No', color=(255, 255, 255))
-        no_text_rect = no_text.get_rect(center=self.no_button_rect.center)
-        self.image.blit(no_text, no_text_rect)
-
-        self.dirty = 0
-
-    def handle_mouse_down(self, pos: tuple[int, int]) -> bool:
-        """Handle mouse down events.
-
-        Args:
-            pos: Mouse position relative to dialog
-
-        Returns:
-            True if event was handled
-
-        """
-        if self.yes_button_rect.collidepoint(pos):
-            # User confirmed
-            if self.confirm_callback:
-                self.confirm_callback()
-            self.kill()  # Remove dialog
-            return True
-        if self.no_button_rect.collidepoint(pos):
-            # User cancelled
-            if self.cancel_callback:
-                self.cancel_callback()
-            self.kill()  # Remove dialog
-            return True
-
-        return False
