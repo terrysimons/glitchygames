@@ -8,6 +8,7 @@ to show the detector works here.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -252,28 +253,38 @@ def test_a_noted_test_carries_the_sleep_in_the_junit_report(pytester, monkeypatc
     assert JUNIT_PROPERTY not in testcases['test_passes']
 
 
-# A test failing in its call and again in its teardown (pytest's JUnit XML then writes it twice)
+# A test failing in its call and again in its teardown (pytest's JUnit XML then writes it twice);
+# the host sleeps 100 s before the call fails and 200 s more before the teardown fails
 DOUBLE_FAILURE_TESTS = """
 import pytest
 
+from tests.host_sleep_guard import PLUGIN_NAME
+
+
+def reader(request):
+    return request.config.pluginmanager.get_plugin(PLUGIN_NAME).read_slept_seconds
+
 
 @pytest.fixture
-def broken_teardown():
+def broken_teardown(request):
     yield
+    reader(request).seconds = 300.0
     raise RuntimeError('the teardown failed')
 
 
-def test_fails_twice(broken_teardown):
+def test_fails_twice(broken_teardown, request):
+    reader(request).seconds = 100.0
     raise AssertionError('a deadline ran out')
 """
 
 
-def test_a_test_failing_twice_carries_the_junit_property_once(pytester, monkeypatch):
-    """A call failure and a teardown error in one test: no JUnit testcase holds it twice."""
-    monkeypatch.setattr(
-        'tests.host_sleep_guard.host_sleep_reader',
-        lambda: SleepingClock(step=SLEEP_PER_READ_SECONDS),
-    )
+def test_a_test_failing_twice_notes_each_failures_own_window_once(pytester, monkeypatch):
+    """A call failure and a teardown error in one test: each JUnit element notes its own window.
+
+    pytest's JUnit XML writes the test twice, the call's failure and the teardown's error, each
+    with the note once: the failure its window so far (100 s), the error the whole (300 s).
+    """
+    monkeypatch.setattr('tests.host_sleep_guard.host_sleep_reader', SettableClock)
     pytester.makepyfile(test_inner_run=DOUBLE_FAILURE_TESTS)
 
     result = pytester.runpytest_inprocess(*INNER_RUN_ARGUMENTS, '--junitxml=j.xml')
@@ -283,8 +294,44 @@ def test_a_test_failing_twice_carries_the_junit_property_once(pytester, monkeypa
     testcases = [
         chunk for chunk in junit.split('<testcase ')[1:] if ' name="test_fails_twice"' in chunk
     ]
-    assert testcases
-    assert all(chunk.count(f'<property name="{JUNIT_PROPERTY}"') == 1 for chunk in testcases)
+    noted_seconds = {
+        'failure' if '<failure ' in chunk else 'error': re.findall(
+            rf'<property name="{JUNIT_PROPERTY}" value="([^"]*)"', chunk
+        )
+        for chunk in testcases
+    }
+    assert noted_seconds == {'failure': ['100.0'], 'error': ['300.0']}
+
+
+# A test whose fixture's setup spans the sleep, then the test fails
+FIXTURE_SLEEP_TESTS = """
+import pytest
+
+from tests.host_sleep_guard import PLUGIN_NAME
+
+
+@pytest.fixture
+def slow_fixture(request):
+    request.config.pluginmanager.get_plugin(PLUGIN_NAME).read_slept_seconds.seconds = 100.0
+
+
+def test_fails(slow_fixture):
+    raise AssertionError('a deadline ran out')
+"""
+
+
+def test_a_sleep_inside_a_fixtures_setup_notes_the_failure(pytester, monkeypatch):
+    """A test's window starts before its setup: a sleep in a fixture's setup is the test's."""
+    monkeypatch.setattr('tests.host_sleep_guard.host_sleep_reader', SettableClock)
+    pytester.makepyfile(test_inner_run=FIXTURE_SLEEP_TESTS)
+    collector = ReportCollector()
+
+    result = pytester.runpytest_inprocess(*INNER_RUN_ARGUMENTS, plugins=[collector])
+
+    result.assert_outcomes(failed=1)
+    assert host_sleep_sections(collector.by_phase()['test_fails', 'call']) == [
+        failure_note(slept_seconds=100.0)
+    ]
 
 
 # The inner run for the window tests: test_one passes, test_two fails. The host "sleeps" when a

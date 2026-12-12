@@ -111,6 +111,24 @@ def host_sleep_reader() -> Callable[[], float] | None:
     return None
 
 
+def keep_larger_note(
+    *, properties: list[tuple[str, object]], note_property: tuple[str, float]
+) -> None:
+    """Put the JUnit note in a list of user properties once, keeping the larger sleep.
+
+    Args:
+        properties: A test's or a report's user properties, changed in place.
+        note_property: The note, (``JUNIT_PROPERTY``, seconds slept).
+
+    """
+    for index, (name, value) in enumerate(properties):
+        if name == JUNIT_PROPERTY:
+            if isinstance(value, float) and value < note_property[1]:
+                properties[index] = note_property
+            return
+    properties.append(note_property)
+
+
 def failure_note(*, slept_seconds: float) -> str:
     """Return the line a failing test's report gets.
 
@@ -230,13 +248,14 @@ class HostSleepGuard:
             slept = self.slept_since(start=start)
             if slept:
                 report.sections.append((REPORT_SECTION, failure_note(slept_seconds=slept)))
-                # Once per test: on the test's list, which its teardown report copies (pytest's
-                # JUnit XML reads that report), and on this report's own copy (a teardown error's
-                # report is that one), each unless a failure earlier in the test put it there
+                # On the test's list, which its teardown report copies (pytest's JUnit XML reads
+                # that report), and on this report's own copy (a teardown error's report is that
+                # one), once each. A test failing in its call and again in its teardown is two
+                # JUnit elements: the failure keeps its window so far, the error gets the larger
+                # sleep, its window up to the teardown
                 note_property = (JUNIT_PROPERTY, round(slept, 1))
                 for properties in (item.user_properties, report.user_properties):
-                    if not any(name == JUNIT_PROPERTY for name, _ in properties):
-                        properties.append(note_property)
+                    keep_larger_note(properties=properties, note_property=note_property)
         return report
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:

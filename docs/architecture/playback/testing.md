@@ -207,7 +207,8 @@ wall-clock deadlines (`bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md`).
   (`noxfile._run_awake`). That covers the pre-push hooks, which run test-random and
   compare-drivers through nox. `-i` stops idle sleep, and `-s` stops system sleep on AC power
   only. **Neither stops a lid-close sleep on battery**, which is what happened on 2026-12-11; the
-  plugin's note is what names that case. Elsewhere the commands run exactly as before.
+  plugin's note is what names that case. Elsewhere (or without caffeinate) nothing keeps the
+  host awake, and the commands run as given, under the environment rule below.
   - How: a shell starts `caffeinate -i -s -w <its own pid>` in the background and then becomes
     the command (`exec`). So the process nox starts, interrupts and stops is pytest itself, as
     without caffeinate, and caffeinate ends when pytest ends, however it ends.
