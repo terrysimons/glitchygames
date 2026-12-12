@@ -42,7 +42,7 @@ def shaping_build(mocker: MockerFixture) -> None:
     """Make capabilities say the build shapes text."""
     mocker.patch(
         'glitchygames.fonts.shaping.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=True),
+        return_value=FrontEndCapabilities(shapes_text=True),
     )
 
 
@@ -86,7 +86,7 @@ def test_needs_shaping_is_false_when_the_build_does_not_shape(mocker: MockerFixt
     """A build whose probe says no never takes the shaping path."""
     mocker.patch(
         'glitchygames.fonts.shaping.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=False),
+        return_value=FrontEndCapabilities(shapes_text=False),
     )
     assert needs_shaping(text=text) is False
 
@@ -119,7 +119,7 @@ def test_no_ranged_character_needs_shaping_when_the_build_does_not_shape(mocker:
     """With the probe saying no, no character of any script takes the shaping path."""
     mocker.patch(
         'glitchygames.fonts.shaping.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=False),
+        return_value=FrontEndCapabilities(shapes_text=False),
     )
     assert not any(needs_shaping(text=character) for character, _ in _every_ranged_character())
 

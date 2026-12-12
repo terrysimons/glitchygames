@@ -30,6 +30,11 @@
   `tests/replay/test_recording_logical_names.py`.
 - **Siblings (swept)**: Code that runs a replay in its own process and swallows its exit:
   `scripts/mirror_measurements/common.py:236` (frame-time measurement) and
-  `tests/replay/removed_sprites_watch.py:93` (a child that reports watched sprites) do the same,
-  so a divergence would cut their runs short without saying so. Not covered here.
-  `scripts/frame_phase_probe.py:561` checks its own `finished` flag afterwards (not a sibling).
+  `tests/replay/removed_sprites_watch.py:93` (a child that reports watched sprites) did the same,
+  so a divergence cut their runs short without saying so. Covered since 2026-12-07
+  (bugs/2026-12-07-in-process-replays-discarded-their-exit-code.md): all three callers, this
+  one's capture.py included, replay through one helper,
+  `glitchygames.replay.tools.children.replay_recording_in_this_process`, which returns the
+  replay's `ExitCode`, and each reports anything but SUCCESS. `scripts/frame_phase_probe.py:561`
+  (a live run, not a replay) checked its own `finished` flag but dropped the engine's code; it
+  passes the code through now. `tests/test_in_process_exit_code_guard.py` holds the class.

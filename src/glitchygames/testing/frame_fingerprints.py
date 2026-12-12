@@ -82,8 +82,11 @@ empties it first); ``--frame-markers-report-only`` lists them without failing an
 A run is judged unless a test started it: a pytest that configures while PYTEST_CURRENT_TEST is
 set (pytester, in process or as a child process; a tool's run) judges nothing. The run's xdist
 workers and tests/driver_comparison.py's native run start outside any test, so they are judged.
-The check costs about 0.4 ms per test that presents nothing (one read of the display at
-800x600 and a compare), about 13 s of CPU over the whole suite.
+The check costs about 0.75 ms per test that presents nothing (one read of the display at
+800x600 and its SHA-256, compared with the blank screen's), about 30 s of CPU over the whole
+suite. It keeps the blank screen's digest per display size, not its bytes: the check lives for
+the whole run, and the bytes of every size a run's tests left held 25 MiB on #346's Linux CI
+share (2026-12-10), against the job's 1500 MiB memory guard.
 """
 
 from __future__ import annotations
@@ -740,8 +743,10 @@ class DrawsFramesCheck:
         self.config = config
         self.report_only = report_only
         self.report_path = config.rootpath / MARKERS_REPORT_PATH
-        # The blank screen's bytes by display size, asked of the hook once per size
-        self.blank_screens: dict[tuple[int, int], bytes | None] = {}
+        # The blank screen's SHA-256 digest by display size, asked of the hook once per size: a
+        # digest, not the bytes, which held width x height x 3 bytes per size for the whole run
+        # (the module docstring)
+        self.blank_screen_digests: dict[tuple[int, int], bytes | None] = {}
         # The test being judged and its presents so far; None between tests
         self.current_nodeid: str | None = None
         self.present_count = 0
@@ -785,21 +790,23 @@ class DrawsFramesCheck:
 
         return present_and_count
 
-    def blank_screen(self, *, size: tuple[int, int]) -> bytes | None:
-        """Return the blank screen at a size, from the project's hook (asked once per size).
+    def blank_screen_digest(self, *, size: tuple[int, int]) -> bytes | None:
+        """Return the blank screen's digest at a size, asked of the project's hook once per size.
 
         Args:
             size: The display's width and height.
 
         Returns:
-            The blank screen's shown RGB bytes, or None when the project does not say.
+            The SHA-256 digest of the blank screen's shown RGB bytes, or None when the project
+            does not say.
 
         """
-        if size not in self.blank_screens:
-            self.blank_screens[size] = self.config.hook.pytest_frame_fingerprints_blank_screen(
-                size=size
+        if size not in self.blank_screen_digests:
+            blank = self.config.hook.pytest_frame_fingerprints_blank_screen(size=size)
+            self.blank_screen_digests[size] = (
+                None if blank is None else hashlib.sha256(blank).digest()
             )
-        return self.blank_screens[size]
+        return self.blank_screen_digests[size]
 
     def display_differs_from_the_blank_screen(self) -> bool:
         """Tell whether the display shows a picture other than the blank screen at its size.
@@ -813,10 +820,10 @@ class DrawsFramesCheck:
             display_surface = _REAL_DISPLAY_GET_SURFACE()
             if not isinstance(display_surface, pygame.Surface):
                 return False
-            blank = self.blank_screen(size=display_surface.get_size())
-            if blank is None:
+            blank_digest = self.blank_screen_digest(size=display_surface.get_size())
+            if blank_digest is None:
                 return False
-            return shown_rgb_bytes(surface=display_surface) != blank
+            return hashlib.sha256(shown_rgb_bytes(surface=display_surface)).digest() != blank_digest
         except pygame.error:
             return False
 

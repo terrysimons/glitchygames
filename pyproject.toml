@@ -374,6 +374,9 @@ branch = true
 parallel = true
 omit = [
   "*/tests/*",
+  # The mascot art tests' throwaway owls: written into a test's temp folder and imported as
+  # mascot_demo_art.owls.<name>, so measured as that package (tests/coverage_measured_files.py)
+  "*/planted_owls/*",
   "*/build/*",
   "*/dist/*",
   "*/__pycache__/*",

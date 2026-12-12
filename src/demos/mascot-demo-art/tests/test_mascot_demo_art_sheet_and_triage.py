@@ -14,6 +14,7 @@ test_mascot_demo_art_entry_points.py.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -113,73 +114,95 @@ def read_png(path: Path) -> tuple[tuple[int, int], bytes]:
     return image.get_size(), pygame.image.tobytes(image, 'RGBA')
 
 
-def top_rows(pixels: bytes, *, width: int, height: int) -> bytes:
-    """Return the first ``height`` rows of RGBA pixels ``width`` wide.
+# Rows hashed at a time: a band's bytes, not a whole sheet's, are held at once
+DIGEST_BAND_ROWS = 256
+
+
+def png_size(path: Path) -> tuple[int, int]:
+    """Return a PNG's width and height.
 
     Returns:
-        Those rows' bytes.
+        (width, height).
 
     """
-    return pixels[: width * height * 4]
+    return pygame.image.load(str(path)).get_size()
 
 
-def render_sheet(
-    tmp_path: Path, name: str, *arguments: str, run_art_tool
-) -> tuple[tuple[int, int], bytes]:
-    """Render a sheet into ``tmp_path / name`` and read it back.
+def sheet_digest(path: Path, *, rows: int | None = None) -> str:
+    """Return the SHA-256 of a PNG's RGBA pixels, row by row, or of its first ``rows`` rows.
+
+    A whole sheet is tens of MiB of pixels; a test holding several of them stopped a CI machine
+    at its memory limit (#346). The digest is of the same bytes ``pygame.image.tobytes(image,
+    'RGBA')`` gives, so two digests are equal exactly when those bytes are, hashed a band of rows
+    at a time.
+
+    Args:
+        path: The PNG.
+        rows: How many rows from the top; None is every row.
 
     Returns:
-        The sheet's size and pixels.
+        The digest's hex.
+
+    """
+    image = pygame.image.load(str(path))
+    width, height = image.get_size()
+    rows = height if rows is None else rows
+    assert 0 <= rows <= height, f'{path} has {height} rows, not {rows}'
+    digest = hashlib.sha256()
+    for top in range(0, rows, DIGEST_BAND_ROWS):
+        band = image.subsurface((0, top, width, min(DIGEST_BAND_ROWS, rows - top)))
+        digest.update(pygame.image.tobytes(band, 'RGBA'))
+    return digest.hexdigest()
+
+
+def render_sheet(tmp_path: Path, name: str, *arguments: str, run_art_tool) -> Path:
+    """Render a sheet into ``tmp_path / name``.
+
+    Returns:
+        The PNG's path (read it with ``png_size`` and ``sheet_digest``, never whole).
 
     """
     output = tmp_path / name
     exit_code, printed = run_art_tool(sheet.main, *arguments, '--output', str(output))
     assert exit_code == ExitCode.SUCCESS, printed
-    return read_png(output)
+    return output
 
 
 def test_one_owls_sheet_comes_from_its_shipped_file_or_the_file_named(tmp_path, run_art_tool):
     """``hertz`` reads the shipped file; ``--sprite`` reads the file it names, edits and all."""
-    shipped_size, shipped = render_sheet(
-        tmp_path, 'shipped.png', 'hertz', run_art_tool=run_art_tool
-    )
+    shipped = render_sheet(tmp_path, 'shipped.png', 'hertz', run_art_tool=run_art_tool)
     # The same file under another folder, as a fresh build would be: the same sheet
     copy_path = tmp_path / 'hertz.toml'
     text = (SPRITES_DIRECTORY / 'hertz.toml').read_text(encoding='utf-8')
     copy_path.write_text(text, encoding='utf-8')
-    copy_size, copy = render_sheet(
-        tmp_path, 'copy.png', '--sprite', str(copy_path), run_art_tool=run_art_tool
-    )
+    copy = render_sheet(tmp_path, 'copy.png', '--sprite', str(copy_path), run_art_tool=run_art_tool)
     # One pixel of the first frame changed, as an edit would: a different sheet
     first_row = text.index('pixels = """\n') + len('pixels = """\n')
     replacement = 'o' if text[first_row] != 'o' else '@'
     copy_path.write_text(text[:first_row] + replacement + text[first_row + 1 :], encoding='utf-8')
-    _edited_size, edited = render_sheet(
+    edited = render_sheet(
         tmp_path, 'edited.png', '--sprite', str(copy_path), run_art_tool=run_art_tool
     )
 
-    assert copy_size == shipped_size
-    # Compared as booleans: a failure names the test, not two multi-megabyte byte strings
-    copy_matches = copy == shipped
-    edit_shows = edited != shipped
+    assert png_size(copy) == png_size(shipped)
+    shipped_digest = sheet_digest(shipped)
+    copy_matches = sheet_digest(copy) == shipped_digest
+    edit_shows = sheet_digest(edited) != shipped_digest
     assert copy_matches, 'the copy read through --sprite drew another sheet'
     assert edit_shows, 'the edited copy drew the shipped sheet: --sprite was not read'
 
 
 def test_several_owls_stack_their_own_sheets_in_the_order_named(tmp_path, run_art_tool):
     """Two owls make one PNG: each one's block is its own sheet, the first named on top."""
-    (hertz_width, hertz_height), hertz = render_sheet(
-        tmp_path, 'hertz.png', 'hertz', run_art_tool=run_art_tool
-    )
-    (nixie_width, nixie_height), nixie = render_sheet(
-        tmp_path, 'nixie.png', 'nixie', run_art_tool=run_art_tool
-    )
-    (width, height), both = render_sheet(
-        tmp_path, 'both.png', 'hertz', 'nixie', run_art_tool=run_art_tool
-    )
-    (_, _), reversed_order = render_sheet(
+    hertz = render_sheet(tmp_path, 'hertz.png', 'hertz', run_art_tool=run_art_tool)
+    nixie = render_sheet(tmp_path, 'nixie.png', 'nixie', run_art_tool=run_art_tool)
+    both = render_sheet(tmp_path, 'both.png', 'hertz', 'nixie', run_art_tool=run_art_tool)
+    reversed_order = render_sheet(
         tmp_path, 'reversed.png', 'nixie', 'hertz', run_art_tool=run_art_tool
     )
+    hertz_width, hertz_height = png_size(hertz)
+    nixie_width, nixie_height = png_size(nixie)
+    width, height = png_size(both)
 
     assert width == max(hertz_width, nixie_width)
     # One bottom margin for the whole sheet, not one per owl
@@ -187,13 +210,11 @@ def test_several_owls_stack_their_own_sheets_in_the_order_named(tmp_path, run_ar
     # Both owls' widest animation has eight frames, so each block is its sheet, pixel for pixel
     assert hertz_width == nixie_width
     hertz_block = hertz_height - SHEET_BOTTOM_MARGIN
-    hertz_on_top = top_rows(both, width=width, height=hertz_block) == top_rows(
-        hertz, width=width, height=hertz_block
-    )
+    hertz_on_top = sheet_digest(both, rows=hertz_block) == sheet_digest(hertz, rows=hertz_block)
     assert hertz_on_top, "the two-owl sheet's top block is not hertz's sheet"
     nixie_block = nixie_height - SHEET_BOTTOM_MARGIN
-    nixie_on_top = top_rows(reversed_order, width=width, height=nixie_block) == top_rows(
-        nixie, width=width, height=nixie_block
+    nixie_on_top = sheet_digest(reversed_order, rows=nixie_block) == sheet_digest(
+        nixie, rows=nixie_block
     )
     assert nixie_on_top, "named first, nixie's sheet is not the top block"
 

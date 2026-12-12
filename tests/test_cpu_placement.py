@@ -12,7 +12,6 @@ from __future__ import annotations
 import errno
 import json
 import logging
-import sys
 from typing import TYPE_CHECKING, Any, Self, override
 
 import pygame
@@ -272,12 +271,12 @@ def test_no_thread_list_is_a_warning_not_a_crash(tmp_path, mocker, caplog):
     assert len(caplog.records) == 1
 
 
-# Linux pins with the system's call; another platform pins nothing and says so
+# Linux pins with the system's call; another platform pins nothing and says so. The test runs
+# both, faking the platform, so it logs the one warning on every host
 @pytest.mark.expected_log(
     'WARNING',
     'glitchygames.cpu_placement',
     'Pinning threads to cores needs Linux',
-    count=0 if sys.platform == 'linux' else 1,
 )
 def test_the_affinity_call_is_the_systems_on_linux_and_none_elsewhere(tmp_path, mocker, caplog):
     """Given neither call, Linux uses the system's; another platform pins nothing, and says so.

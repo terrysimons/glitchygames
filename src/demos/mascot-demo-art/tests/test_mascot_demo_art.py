@@ -454,10 +454,23 @@ def run_add_owls(*, demo: Path, run_art_tool) -> tuple[int, str]:
     return run_art_tool(lambda _arguments: add_owls_to_demo.main(demo=demo))
 
 
-def test_add_owls_to_demo_lists_the_present_owls_in_roster_order(tmp_path, run_art_tool):
-    """Four owls' sprite files: each list names those four in Tab order, nothing else changes."""
+@pytest.mark.parametrize('line_end', ['\n', '\r\n'], ids=['lf', 'crlf-as-a-windows-checkout'])
+def test_add_owls_to_demo_lists_the_present_owls_in_roster_order(tmp_path, run_art_tool, line_end):
+    """Four owls' sprite files: each list names those four in Tab order, nothing else changes.
+
+    A Windows checkout's files end lines with CRLF (``* text=auto``); read as text, they say the
+    same as an LF checkout's.
+    """
     real_files = {relative: (DEMO_DIRECTORY / relative).read_bytes() for relative in OWL_LIST_FILES}
     copy_demo_owl_lists(destination=tmp_path, owls=['puca', 'byte', 'hertz', 'nixie'])
+    for relative in OWL_LIST_FILES:
+        copied = tmp_path / relative
+        # LF first: a Windows checkout's copies already end lines with CRLF
+        lines = copied.read_bytes().replace(b'\r\n', b'\n')
+        copied.write_bytes(lines.replace(b'\n', line_end.encode('ascii')))
+    originals = {
+        relative: (tmp_path / relative).read_text(encoding='utf-8') for relative in OWL_LIST_FILES
+    }
 
     exit_code, output = run_add_owls(demo=tmp_path, run_art_tool=run_art_tool)
 
@@ -487,7 +500,7 @@ def test_add_owls_to_demo_lists_the_present_owls_in_roster_order(tmp_path, run_a
         ('OWL_FILES:', 'OWL_NAMES =', 'OWL_SPRITE_FILE_NAMES =', 'for name in ('),
         strict=True,
     ):
-        original = real_files[relative].decode('utf-8')
+        original = originals[relative]
         assert rewritten[relative].startswith(original.split(marker)[0] + marker), relative
     # The repository's own files were never written
     for relative, content in real_files.items():

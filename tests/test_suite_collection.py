@@ -180,20 +180,20 @@ def _python_files_patterns() -> list[str]:
     bool(os.environ.get('GLITCHYGAMES_TEST_SPLIT')),
     reason=(
         'a second whole-suite collection in the same 2 GB container: +314 MiB tripped the '
-        "1400 MiB memory guard on #286's Linux job 5098; the split plugin checks the names on "
-        'every CI machine anyway (tests/circleci_test_split.py)'
+        "1400 MiB memory guard on #286's Linux job 5098; a split CI machine collects only its "
+        'own files, so it could not check the whole suite anyway (tests/circleci_test_split.py)'
     ),
 )
 def test_every_test_in_the_suite_has_its_own_junit_name(tmp_path):
-    """A split CI machine names each test as its JUnit report does; no two may share a name.
+    """Each test's JUnit name (xunit1 ``classname.name``) is its own; no two may share one.
 
-    tests/circleci_test_split.py gives the timing splitter every test's xunit1 name
-    (``classname.name``) and stops the run when two tests share one: their timings could not
-    be told apart. So such a pair would stop every split CI job. The whole suite is collected
-    in a child pytest, as a CI machine collects it. Locally and in the pre-push gate only: in a
-    split CI job the child's collection costs too much memory beside the machine's own, and the
-    plugin's runtime check covers it there (the detection itself: ``repeated_junit_names``'
-    tests in tests/test_circleci_test_split.py).
+    CircleCI's stored test results name each test this way, so two tests of one name would mix
+    their results. The test split chose tests by these
+    names from #286 (2026-11-23) until 2026-12-10, when it went back to choosing files by their
+    timings (tests/circleci_test_split.py). The whole suite is collected in a child pytest.
+    Locally and in the pre-push gate only: in a split CI job the child's collection costs too
+    much memory beside the machine's own (the detection itself: ``repeated_junit_names``' tests
+    in tests/test_circleci_test_split.py).
     """
     from tests.circleci_test_split import repeated_junit_names
     from tests.list_collected_tests import OUTPUT_VARIABLE
@@ -1456,6 +1456,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     ),
     'tests/test_measure_on_raspberry_pi.py': ('scripts/measure_on_raspberry_pi.py',),
     'tests/test_measure_staged_replays.py': ('scripts/measure_staged_replays.py',),
+    'tests/test_mirror_measurements.py': ('scripts/mirror_measurements/common.py',),
     'tests/test_microphone_capture_check.py': ('scripts/microphone_capture_check.py',),
     'tests/test_mkdocs_hooks_browser_games.py': ('scripts/mkdocs_hooks.py',),
     'tests/test_native_audio_health.py': (

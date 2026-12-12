@@ -1,4 +1,4 @@
-Probe font (probe.ttf, probe.woff2): a subset of Noto Sans Arabic, made for the engine's
+Probe font (probe.ttf): a subset of Noto Sans Arabic, made for the engine's
 capability probe (src/glitchygames/fonts/capabilities.py). It holds only the letters of the
 Arabic word "salam" plus a space.
 
@@ -9,8 +9,10 @@ family is renamed "GlitchyGames Probe" (name ids 1, 3, 4, 6, 16 rewritten with f
 
 Commands (run once, in development):
   uvx --from 'fonttools[woff]' pyftsubset arabic-400-normal.ttf --text='<salam, then space>' --output-file=probe.ttf
-  uvx --from 'fonttools[woff]' pyftsubset arabic-400-normal.ttf --text='<salam, then space>' --flavor=woff2 --output-file=probe.woff2
-  then the family names renamed in both files with fontTools (TTFont name table), woff2 re-saved with flavor 'woff2'.
+  then the family names renamed with fontTools (TTFont name table).
+  A WOFF2 copy (probe.woff2) was made the same way with --flavor=woff2 --output-file=probe.woff2,
+  renamed alike and re-saved with flavor 'woff2'; it was removed with the WOFF2 probe (2026-12-09,
+  #346) and comes back with the crash-safe probe (plans/future-work.md).
   The text is the four Arabic letters seen, sin, lam, alef, meem (U+0633 U+0644 U+0627 U+0645) and U+0020.
 
 =====================================================================================

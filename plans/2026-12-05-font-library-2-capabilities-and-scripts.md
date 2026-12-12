@@ -11,9 +11,10 @@ probe packaged in the Bitmappy binary, and the script lookup by compiled pattern
 spaced wherever the running pygame-ce can shape it, the engine knows what its front end can load
 and shape, and text boxes leave room for every script's marks.
 
-**Architecture:** A capability probe (once per process, from tiny bundled probe fonts) says
-whether this build loads WOFF2 and shapes text. Script data says which scripts a line holds and
-which need shaping or right-to-left direction. One shaping helper draws a line with `pygame.font`
+**Architecture:** A capability probe (once per process, from a tiny bundled probe font) says
+whether this build shapes text (its WOFF2 answer was removed, 2026-12-09, #346). Script data
+says which scripts a line holds and which need shaping or right-to-left direction. One shaping
+helper draws a line with `pygame.font`
 plus `set_script`/`set_direction` when it must; the text sites (TextFont, TextSprite, the
 multi-line text box) ask it first and fall back to their own render. Ink measuring covers the new
 scripts so line spacing fits their marks.
@@ -48,8 +49,10 @@ shaping), pydantic, fontTools (development only, through `uvx`, to cut the probe
   it differs from full bidi.
 - Measured facts this plan rests on (2026-12-05, desktop): `pygame.font` with `set_script('Arab')`
   and `DIRECTION_RTL` renders Noto Sans Arabic's "سلام" 61 px wide at 32 pt, unshaped 85 px;
-  `pygame.freetype` 83 px (unshaped). WOFF2 loads in both renderers on desktop; the browser build
-  has no brotli (no WOFF2).
+  `pygame.freetype` 83 px (unshaped). WOFF2 loads in both renderers on desktop (macOS); the
+  browser build has no brotli (no WOFF2). On CircleCI's Windows machines (Python 3.15.2)
+  `pygame.freetype.Font` on a WOFF2 file crashed the interpreter (found 2026-12-09, #346), so the
+  WOFF2 probe this plan built was removed (Tasks 3 and 4).
 - No network at run time or in tests; downloads in development go to the job's tmp folder, each
   in its own empty folder, nothing run from there.
 - Project rules: frozen pydantic models (`extra='forbid'`), keyword arguments, full names, no
@@ -160,10 +163,11 @@ shaping), pydantic, fontTools (development only, through `uvx`, to cut the probe
 
 **Files:**
 - Create: `src/glitchygames/fonts/capabilities.py`, `src/glitchygames/fonts/probe/` (a probe font
-  cut from Noto Sans Arabic to the four letters of "سلام" plus space, as `probe.ttf` and
-  `probe.woff2`, with the OFL text), and the probe's own catalog `src/glitchygames/fonts/probe/catalog.toml`
-  (ids `probe-ttf` and `probe-woff2`, kinds `readable`, no scripts; `PROBE_CATALOG_PATH`,
-  `PROBE_TEXT` in `capabilities.py`)
+  cut from Noto Sans Arabic to the four letters of "سلام" plus space, as `probe.ttf`, with the
+  OFL text), and the probe's own catalog `src/glitchygames/fonts/probe/catalog.toml` (id
+  `probe-ttf`, kind `readable`, no scripts; `PROBE_CATALOG_PATH`, `PROBE_TEXT` in
+  `capabilities.py`). The task also cut `probe.woff2` (`probe-woff2`) for a WOFF2 probe; the owner
+  had it removed on 2026-12-09 (#346): it crashed the interpreter on Windows.
 - Modify: `tests/test_process_state_guard.py` (the audit row for the probe's cache)
 - Test: `tests/fonts/test_font_capabilities.py`
 
@@ -177,17 +181,17 @@ probe would then need another RFN-free Arabic face), and name the probe family d
 the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
 
 **Interfaces:**
-- Produces: `FrontEndCapabilities(BaseModel)` (frozen, `extra='forbid'`: `loads_woff2: bool`,
-  `shapes_text: bool`) and `front_end_capabilities() -> FrontEndCapabilities` (probed once per
-  process with `functools.cache`: a property of the pygame build, the same for every game; its
-  audit row says so). `loads_woff2`: both `pygame.font.Font` and `pygame.freetype.Font` open
-  `probe.woff2` without error. `shapes_text`: rendering "سلام" with `probe.ttf` at 32 points with
+- Produces: `FrontEndCapabilities(BaseModel)` (frozen, `extra='forbid'`: `shapes_text: bool`;
+  the `loads_woff2` field this task added was removed with the WOFF2 probe, #346) and
+  `front_end_capabilities() -> FrontEndCapabilities` (probed once per process with
+  `functools.cache`: a property of the pygame build, the same for every game; its audit row says
+  so). `shapes_text`: rendering "سلام" with `probe.ttf` at 32 points with
   `set_script('Arab')` and `DIRECTION_RTL` gives a narrower surface than without (joined letters
   are narrower: the measured 61 vs 85 px fact); any error (no `set_script`, a pygame error) means
   False.
 
-- [x] **Step 1: Write the failing tests**: on this desktop build both answers are True; with
-  `pygame.freetype.Font` patched to raise for the WOFF2 file, `loads_woff2` is False; with
+- [x] **Step 1: Write the failing tests**: on this desktop build text is shaped; the probe never
+  opens a WOFF2 file (#346; the WOFF2 answer's own tests went with it); with
   `pygame.font.Font.set_script` unavailable (patched to raise `pygame.error`), `shapes_text` is
   False and nothing propagates (any error, TypeError and ValueError included, means False; a
   missing probe file still propagates); the probe catalog's files pass hash, size and license
@@ -198,20 +202,20 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
 - [x] **Step 4: Run** tests/fonts and the repository guards. Expected: PASS.
 - [x] **Step 5: Commit.**
 
-### Task 4: The resolver prefers WOFF2 where it loads
+### Task 4: The resolver's file order
 
 **Files:**
 - Modify: `src/glitchygames/fonts/resolver.py`
 - Test: `tests/fonts/test_font_resolver.py`
 
 **Interfaces:**
-- Consumes: Task 3 `front_end_capabilities()`.
-- Produces: the resolver's file order is `woff2, ttf, otf, woff` when `loads_woff2`, else
-  `ttf, otf, woff` (WOFF2 never chosen where it does not load).
+- Produces: the resolver's file order, `preferred_formats()`, is `ttf, otf, woff` on every front
+  end; WOFF2 is never chosen. (This task made it `woff2, ttf, otf, woff` where the WOFF2 probe
+  said it loads; the owner had that removed on 2026-12-09, #346, with the probe. A crash-safe
+  probe and WOFF2 preference come back with cataloging WOFF2: plans/future-work.md.)
 
-- [x] **Step 1: Write the failing tests**: a tmp catalog whose entry lists the probe's WOFF2 and
-  TTF files resolves to the WOFF2 when capabilities say it loads, and to the TTF when patched to
-  say it doesn't.
+- [x] **Step 1: Write the failing tests**: a tmp catalog whose entry lists a WOFF2 and the
+  probe's TTF resolves to the TTF; `preferred_formats()` never lists WOFF2.
 - [x] **Step 2: Run.** Expected: FAIL.
 - [x] **Step 3: Implement.**
 - [x] **Step 4: Run** tests/fonts. Expected: PASS.

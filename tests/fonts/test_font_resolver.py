@@ -15,7 +15,7 @@ import pytest
 from pydantic import ValidationError
 
 from glitchygames.fonts import resolver
-from glitchygames.fonts.capabilities import FrontEndCapabilities, probe_file_path
+from glitchygames.fonts.capabilities import front_end_capabilities, probe_file_path
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     BundledSource,
@@ -301,21 +301,23 @@ def test_game_entry_with_no_usable_file_logs_once_and_falls_to_the_engine(
     assert unavailable_notes(caplog=caplog, piece='not on disk') == [logging.INFO, logging.WARNING]
 
 
-def test_a_probe_failure_is_not_blamed_on_the_games_font(
+def test_resolving_a_font_runs_no_capability_probe(
     game_package: str, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ):
-    """A capability probe that cannot run (its file missing) propagates as the engine's failure.
+    """Resolution does not probe the front end: a probe that could not run changes nothing.
 
-    The probe belongs to the engine, not the game: no "Game ... font failed" warning is logged.
+    The file order is fixed (``preferred_formats``, never WOFF2: #346), so the probe is not asked.
+    Its cached answer is cleared and its file lookup made to fail; the game's face still resolves.
     """
-    mocker.patch.object(
-        resolver, 'front_end_capabilities', side_effect=FileNotFoundError('probe/catalog.toml')
+    front_end_capabilities.cache_clear()
+    mocker.patch(
+        'glitchygames.fonts.capabilities.probe_file_path',
+        side_effect=FileNotFoundError('probe/catalog.toml'),
     )
     caplog.clear()
 
-    with pytest.raises(FileNotFoundError, match='probe'):
-        resolve_font_file(font_name='vera', game_package=game_package)
-
+    assert resolve_font_file(font_name='vera', game_package=game_package) is not None
+    assert front_end_capabilities.cache_info().currsize == 0
     assert [record for record in caplog.records if record.levelname == 'WARNING'] == []
 
 
@@ -338,13 +340,9 @@ def test_engine_entry_with_no_usable_file_is_none(monkeypatch: pytest.MonkeyPatc
 
 
 def test_files_are_tried_in_ttf_otf_woff_order_and_woff2_is_skipped(
-    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+    monkeypatch: pytest.MonkeyPatch,
 ):
-    """Where WOFF2 does not load, the first of ttf, otf, woff wins; no woff2."""
-    mocker.patch(
-        'glitchygames.fonts.resolver.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=False, shapes_text=False),
-    )
+    """The first of ttf, otf, woff wins; a woff2 file is never tried (#346)."""
     entry = engine_catalog().entry(font_id='vera')
     assert entry is not None
     template = entry.files[0]
@@ -366,8 +364,9 @@ def test_files_are_tried_in_ttf_otf_woff_order_and_woff2_is_skipped(
     assert asked == ['ttf', 'otf']
 
 
-# One entry listing the probe's WOFF2 and TTF (the catalog tool refuses two files under one id, so
-# this catalog is written here, with the real hashes and sizes of the probe files).
+# One entry listing a WOFF2 and the probe's TTF (the catalog tool refuses two files under one id,
+# so this catalog is written here, with the real hashes and sizes of both files; the WOFF2 is a
+# stand-in, never opened, as nothing reads WOFF2: #346).
 BOTH_FORMATS_CATALOG_TEXT = """
 [[font]]
 id = "probe-both"
@@ -403,53 +402,41 @@ path = "probe.woff2"
 """
 
 
-@pytest.mark.parametrize(('loads_woff2', 'expected_suffix'), [(True, '.woff2'), (False, '.ttf')])
-def test_woff2_is_preferred_only_where_it_loads(
-    tmp_path: Path,
-    mocker: MockerFixture,
-    *,
-    loads_woff2: bool,
-    expected_suffix: str,
+def test_an_entry_with_woff2_and_ttf_files_resolves_to_the_ttf(
+    tmp_path: Path, mocker: MockerFixture
 ):
-    """An entry with WOFF2 and TTF files resolves to the WOFF2 only when the front end loads it."""
+    """WOFF2 listed first in the catalog is still passed over for the TTF (#346)."""
     ttf_source = probe_file_path(font_id='probe-ttf')
-    woff2_source = probe_file_path(font_id='probe-woff2')
+    woff2_content = b'woff2 stand-in, never opened'
     shutil.copy(ttf_source, tmp_path / 'probe.ttf')
-    shutil.copy(woff2_source, tmp_path / 'probe.woff2')
+    (tmp_path / 'probe.woff2').write_bytes(woff2_content)
     shutil.copy(ttf_source.parent / 'OFL.txt', tmp_path / 'OFL.txt')
     (tmp_path / 'catalog.toml').write_text(
         BOTH_FORMATS_CATALOG_TEXT.format(
             ttf_sha256=hashlib.sha256(ttf_source.read_bytes()).hexdigest(),
             ttf_bytes=ttf_source.stat().st_size,
-            woff2_sha256=hashlib.sha256(woff2_source.read_bytes()).hexdigest(),
-            woff2_bytes=woff2_source.stat().st_size,
+            woff2_sha256=hashlib.sha256(woff2_content).hexdigest(),
+            woff2_bytes=len(woff2_content),
         ),
         encoding='utf-8',
     )
     catalog = load_catalog(path=tmp_path / 'catalog.toml')
     mocker.patch.object(resolver, 'engine_catalog', return_value=catalog)
-    mocker.patch(
-        'glitchygames.fonts.resolver.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
-    )
     result = resolve_font_file(font_name='probe-both', game_package=None)
     assert result is not None
-    assert result.suffix == expected_suffix
+    assert result.suffix == '.ttf'
 
 
-@pytest.mark.parametrize(
-    ('loads_woff2', 'expected'),
-    [(True, ('woff2', 'ttf', 'otf', 'woff')), (False, ('ttf', 'otf', 'woff'))],
-)
-def test_preferred_formats_order_follows_the_capability(
-    mocker: MockerFixture, *, loads_woff2: bool, expected: tuple[str, ...]
-):
-    """The order is woff2, ttf, otf, woff where WOFF2 loads, else ttf, otf, woff."""
-    mocker.patch(
-        'glitchygames.fonts.resolver.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
-    )
-    assert resolver.preferred_formats() == expected
+def test_preferred_formats_are_ttf_otf_woff_and_never_woff2():
+    """The order is ttf, otf, woff on every front end; WOFF2 is never listed.
+
+    Regression (#346): WOFF2 was listed where a probe opened a WOFF2 file, and that probe crashed
+    the interpreter on Windows. Until a crash-safe probe comes back, nothing prefers WOFF2.
+    """
+    formats = resolver.preferred_formats()
+
+    assert formats == ('ttf', 'otf', 'woff')
+    assert 'woff2' not in formats
 
 
 # ---------------------------------------------------------------------------------------------
@@ -684,40 +671,29 @@ def test_a_face_with_a_missing_artifact_and_no_remote_file_is_not_planned(
     assert missing_fonts(font_ids=['vera'], game_package=None) == ()
 
 
-@pytest.mark.parametrize(('loads_woff2', 'expected_format'), [(True, 'woff2'), (False, 'ttf')])
-def test_woff2_is_planned_where_it_loads_and_ttf_where_it_does_not(
-    mocker: MockerFixture,
-    tmp_path: Path,
-    cache_root: Path,
-    *,
-    loads_woff2: bool,
-    expected_format: str,
+def test_the_ttf_is_planned_and_never_the_woff2(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
 ):
-    """The planned file is the first in preferred_formats() order that has a remote source."""
-    mocker.patch(
-        'glitchygames.fonts.resolver.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
-    )
+    """The planned file is the first in preferred_formats() order that has a remote source.
+
+    The WOFF2 is listed first in the catalog and still passed over (#346).
+    """
     files = (
-        _remote_only_file(file_format='ttf', content=b'ttf face'),
         _remote_only_file(file_format='woff2', content=b'woff2 face'),
+        _remote_only_file(file_format='ttf', content=b'ttf face'),
     )
     entry = _engine_vera_entry().model_copy(update={'files': files})
     _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
 
     (request,) = missing_fonts(font_ids=['vera'], game_package=None)
 
-    assert request.file.format == expected_format
+    assert request.file.format == 'ttf'
 
 
 def test_a_face_with_only_a_format_that_does_not_load_is_not_planned(
     mocker: MockerFixture, tmp_path: Path, cache_root: Path
 ):
-    """A WOFF2-only face where WOFF2 does not load has no file to plan."""
-    mocker.patch(
-        'glitchygames.fonts.resolver.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=False, shapes_text=False),
-    )
+    """A WOFF2-only face has no file to plan: nothing loads WOFF2 (#346)."""
     entry = _engine_vera_entry().model_copy(
         update={'files': (_remote_only_file(file_format='woff2', content=b'woff2 face'),)}
     )
@@ -866,10 +842,6 @@ def test_face_request_of_a_remote_only_face_names_the_file_to_fetch(
     mocker: MockerFixture, cache_root: Path
 ):
     """A face with no bundled file: the first remote file in preferred_formats() order."""
-    mocker.patch(
-        'glitchygames.fonts.resolver.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=False, shapes_text=False),
-    )
     files = (
         _remote_only_file(file_format='woff2', content=b'woff2 face'),
         _remote_only_file(file_format='ttf', content=b'ttf face'),
@@ -883,13 +855,9 @@ def test_face_request_of_a_remote_only_face_names_the_file_to_fetch(
 
 
 def test_face_request_prefers_a_bundled_file_to_a_download(mocker: MockerFixture, cache_root: Path):
-    """A bundled TTF is ready to copy: it wins over a remote WOFF2 even where WOFF2 loads."""
-    mocker.patch(
-        'glitchygames.fonts.resolver.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=False),
-    )
+    """A bundled TTF is ready to copy: it wins over a remote file listed before it."""
     bundled = _engine_vera_entry().files[0]
-    files = (_remote_only_file(file_format='woff2', content=b'woff2 face'), bundled)
+    files = (_remote_only_file(file_format='ttf', content=b'remote face'), bundled)
     entry = _engine_vera_entry().model_copy(update={'files': files})
     _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
 
@@ -937,11 +905,7 @@ def test_face_request_with_a_hash_no_catalog_lists_is_none(cache_root: Path):
 def test_face_request_of_a_face_with_no_file_in_a_format_that_loads_is_none(
     mocker: MockerFixture, cache_root: Path
 ):
-    """A WOFF2-only face where WOFF2 does not load has nothing to make ready."""
-    mocker.patch(
-        'glitchygames.fonts.resolver.front_end_capabilities',
-        return_value=FrontEndCapabilities(loads_woff2=False, shapes_text=False),
-    )
+    """A WOFF2-only face has nothing to make ready: nothing loads WOFF2 (#346)."""
     entry = _engine_vera_entry().model_copy(
         update={'files': (_remote_only_file(file_format='woff2', content=b'woff2 face'),)}
     )

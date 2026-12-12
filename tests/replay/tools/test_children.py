@@ -8,6 +8,7 @@ and ``launch_game`` are the ``glitchygames`` command's reading of ``GAME``.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from importlib.metadata import EntryPoint
@@ -19,13 +20,16 @@ import pytest
 from glitchygames.bundled_demos import CONSOLE_SCRIPTS_GROUP
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
+from glitchygames.replay.tools import children
 from glitchygames.replay.tools.children import (
     GAME_FORMS,
     GameLaunch,
+    UnknownExitStatusError,
     UnknownGameError,
     console_script_for_game_module,
     entry_point_command,
     game_entry_point,
+    headless_replay_arguments,
     installed_console_scripts,
     launch_game,
     module_is_importable,
@@ -34,6 +38,7 @@ from glitchygames.replay.tools.children import (
     recorded_games_console_script,
     recording_console_script,
     replay_recording_headless,
+    replay_recording_in_this_process,
     resolve_game,
 )
 from glitchygames.replay.tools.settings import ProjectSettingsError
@@ -51,6 +56,8 @@ from tests.stand_in_games import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from pytest_mock import MockType
 
 # The frame a tampered copy of the stand-in's recording first differs from the engine at (the
 # stand-in game draws a sprite on it and every frame after it)
@@ -144,6 +151,186 @@ def test_rebaseline_recording_headless_writes_the_new_recording(
     assert completed.returncode == ExitCode.SUCCESS, completed.stdout
     assert f'to {new_path}: no frames differ' in completed.stdout
     assert new_path.is_file()
+
+
+def stand_in_entry_point(*, mocker, ending: object) -> tuple[MockType, list[list[str]]]:
+    """Patch the console script lookup with an entry point whose callable ends as ``ending`` says.
+
+    A console script's callable ends the way the installed script's wrapper reads it
+    (``sys.exit(main())``): by raising SystemExit with a status, or by returning one (None is
+    success). ``ending`` is the SystemExit to raise, or the value to return.
+
+    Returns:
+        The patched lookup, and the ``sys.argv`` of each call of the callable.
+
+    """
+    seen_arguments: list[list[str]] = []
+
+    def run() -> object:
+        seen_arguments.append(list(sys.argv))
+        if isinstance(ending, SystemExit):
+            raise ending
+        return ending
+
+    entry_point = mocker.Mock()
+    entry_point.load.return_value = run
+    lookup = mocker.patch.object(children, 'game_entry_point', return_value=entry_point)
+    return lookup, seen_arguments
+
+
+@pytest.mark.parametrize('exit_code', list(ExitCode), ids=lambda code: code.name)
+def test_an_in_process_replay_returns_the_exit_code_its_run_ended_with(mocker, tmp_path, exit_code):
+    """Every exit code a run can end with comes back as that ``ExitCode``, never swallowed.
+
+    The engine ends a replay with SystemExit carrying the replay's code (SUCCESS, a divergence,
+    a refusal of the recording or the options, a crash's INTERNAL_ERROR, a signal's).
+    """
+    recording = tmp_path / 'run.jsonl.gz'
+    lookup, _seen_arguments = stand_in_entry_point(mocker=mocker, ending=SystemExit(exit_code))
+
+    returned = replay_recording_in_this_process(console_script='stand-in-rally', path=recording)
+
+    assert returned is exit_code
+    lookup.assert_called_once_with(console_script='stand-in-rally')
+
+
+@pytest.mark.parametrize(
+    'ending',
+    [SystemExit(None), SystemExit(), None],
+    ids=['system-exit-none', 'system-exit-without-a-status', 'returned-none'],
+)
+def test_an_in_process_replay_that_ends_with_no_status_succeeded(mocker, tmp_path, ending):
+    """No status is success, as Python's own exit reads it."""
+    stand_in_entry_point(mocker=mocker, ending=ending)
+
+    returned = replay_recording_in_this_process(
+        console_script='stand-in-rally', path=tmp_path / 'run.jsonl.gz'
+    )
+
+    assert returned is ExitCode.SUCCESS
+
+
+def test_an_in_process_replay_whose_callable_returns_a_status_returns_it(mocker, tmp_path):
+    """A callable that returns its status (the wrapper exits with it) is read as if it raised."""
+    stand_in_entry_point(mocker=mocker, ending=int(ExitCode.UNUSABLE_INPUT))
+
+    returned = replay_recording_in_this_process(
+        console_script='stand-in-rally', path=tmp_path / 'run.jsonl.gz'
+    )
+
+    assert returned is ExitCode.UNUSABLE_INPUT
+
+
+@pytest.mark.parametrize(
+    'status',
+    ['the game gave up', 99, 2.5, True],
+    ids=['a-message', 'an-unnamed-number', 'a-float', 'a-bool'],
+)
+def test_an_in_process_replay_ending_with_a_status_no_exit_code_names_raises(
+    mocker, tmp_path, status
+):
+    """A status that is no ExitCode is never turned into one: it is raised, naming it."""
+    stand_in_entry_point(mocker=mocker, ending=SystemExit(status))
+
+    with pytest.raises(UnknownExitStatusError, match=re.escape(repr(status))) as raised:
+        replay_recording_in_this_process(
+            console_script='stand-in-rally', path=tmp_path / 'run.jsonl.gz'
+        )
+
+    assert raised.value.status == status
+    assert 'stand-in-rally' in str(raised.value)
+
+
+def test_an_in_process_replay_runs_under_the_headless_replay_command_line(mocker, tmp_path):
+    """The game parses the child replay's arguments, then the caller's; sys.argv comes back."""
+    recording = tmp_path / 'run.jsonl.gz'
+    _lookup, seen_arguments = stand_in_entry_point(
+        mocker=mocker, ending=SystemExit(ExitCode.SUCCESS)
+    )
+    argv_before = list(sys.argv)
+
+    returned = replay_recording_in_this_process(
+        console_script='stand-in-rally',
+        path=recording,
+        game_arguments=('--sound-cache', 'none'),
+    )
+
+    assert returned is ExitCode.SUCCESS
+
+    assert seen_arguments == [
+        [
+            'stand-in-rally',
+            *headless_replay_arguments(recording=recording),
+            '--sound-cache',
+            'none',
+        ]
+    ]
+    assert sys.argv == argv_before
+
+
+def test_an_in_process_replay_that_raises_gives_sys_argv_back(mocker, tmp_path):
+    """A run that fails outside the engine's boundary (before start()) still restores argv."""
+    entry_point = mocker.Mock()
+    entry_point.load.return_value = mocker.Mock(side_effect=RuntimeError('built nothing'))
+    mocker.patch.object(children, 'game_entry_point', return_value=entry_point)
+    argv_before = list(sys.argv)
+
+    with pytest.raises(RuntimeError, match='built nothing'):
+        replay_recording_in_this_process(
+            console_script='stand-in-rally', path=tmp_path / 'run.jsonl.gz'
+        )
+
+    assert sys.argv == argv_before
+
+
+# Replays three recordings one after another in one process, printing each exit code's name:
+# what a tool that replays many recordings in its own process (capture.py) does
+SEVERAL_IN_PROCESS_REPLAYS = """\
+import sys
+from pathlib import Path
+
+from glitchygames.replay.tools.children import replay_recording_in_this_process
+
+console_script, *recordings = sys.argv[1:]
+names = [
+    replay_recording_in_this_process(console_script=console_script, path=Path(recording)).name
+    for recording in recordings
+]
+print('EXIT CODES ' + ' '.join(names))
+"""
+
+
+def test_in_process_replays_one_after_another_each_end_with_their_own_exit_code(
+    tmp_path, stand_in_game, stand_in_recording
+):
+    """A divergence, a refusal, then a clean replay in one process: each reports its own code.
+
+    Each replay leaves the process clean for the next (its engine context, pygame, sys.argv):
+    the clean recording still matches after the two that ended early. Run in a child, as the
+    tools that use it run (a replay quits pygame, which this test worker still needs).
+    """
+    tampered_path = tmp_path / 'tampered.jsonl.gz'
+    shutil.copy(stand_in_recording, tampered_path)
+    tamper_first_sprite_rect(recording_path=tampered_path, frame_number=TAMPERED_FRAME)
+
+    completed = run_command(
+        command=[
+            sys.executable,
+            '-c',
+            SEVERAL_IN_PROCESS_REPLAYS,
+            stand_in_game.console_script,
+            str(tampered_path),
+            str(tmp_path / 'missing.jsonl.gz'),
+            str(stand_in_recording),
+        ],
+        environment=os.environ,
+        timeout_seconds=CHILD_TIMEOUT_SECONDS,
+        capture_output=OutputCapture.TOGETHER,
+    )
+
+    assert completed.returncode == ExitCode.SUCCESS, completed.stdout
+    assert 'EXIT CODES REPLAY_DIVERGED MISSING_INPUT SUCCESS' in completed.stdout
+    assert f'Replay diverged at frame {TAMPERED_FRAME}' in completed.stdout
 
 
 def test_game_entry_point_of_an_unknown_console_script_raises():

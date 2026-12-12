@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, cast
 
 import pygame.freetype
 
+from glitchygames.fonts.catalog import require_font_file
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
@@ -181,8 +183,11 @@ def covered_scripts(
         font_factory: Opens the face at a size; tests pass a font reporting missing glyphs.
 
     Returns:
-        The ISO 15924 codes of the scripts the face fully covers.
+        The ISO 15924 codes of the scripts the face fully covers. A file that is no font raises
+        ``catalog.NotAFontFileError`` and is never handed to FreeType, whose failure for one
+        crashed a process on Windows (``catalog.require_font_file``).
     """
+    require_font_file(path=font_path)
     # FreeType is process-global; a caller with no pygame setup (a command-line tool) has none.
     if not pygame.freetype.get_init():
         pygame.freetype.init()
