@@ -8,13 +8,13 @@ import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any, ClassVar
 
 import pygame
 import pytest
 
 import glitchygames
-from glitchygames import ai_console, clock
+from glitchygames import ai_console
 from glitchygames.ai.local_service import DEFAULT_BASE_URL, LocalAIClient
 from glitchygames.ai_console import (
     MAXIMUM_DESCRIBED_SPRITES,
@@ -49,18 +49,11 @@ from tests.ai_service_stand_in import install
 from tests.services.stand_in_ai_client import FakeAIClient
 from tests.services.test_sprite_generation_service import VALID_STATIC_TOML
 from tests.test_ai_link import FakeInnerSources
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from tests.wait_for_work import WAIT_SECONDS, wait_until
 
 # Every install here can run its control script, on Windows too (tests/ai_service_stand_in.py)
 pytestmark = pytest.mark.usefixtures('declared_warnings_only', 'stand_in_ai_control_scripts')
 
-# Only a hang backstop: every wait here ends on the work's own result (a transcript line, a file,
-# a request reaching the service), and running out says "hung", never a wrong result. Long, as the
-# worker threads run on a loaded machine (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-
-# thread-alive.md: 10 s ran out under load); matches tests/test_ai_link.py
-WAIT_SECONDS = 60.0
 GRAVE = pygame.K_BACKQUOTE
 
 
@@ -110,27 +103,6 @@ def transcript(console: AiConsole) -> str:
     """
     console.filter_events(events=[])
     return '\n'.join(line.text for line in console._transcript)
-
-
-def wait_until(condition: Callable[[], object], *, what: str | Callable[[], str]) -> None:
-    """Wait for a condition the console's worker thread will make true.
-
-    The wait ends on the work's own result; the deadline is only a hang backstop, so running out
-    fails as "hung", never as a wrong result.
-
-    Args:
-        condition: Called until it returns something true.
-        what: What the worker was expected to do, for the failure message (or a function giving it,
-            called only when the wait ran out).
-
-    """
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while clock.raw_counter_seconds() < deadline:
-        if condition():
-            return
-        clock.raw_sleep(0.01)
-    described = what if isinstance(what, str) else what()
-    pytest.fail(f'hung: {described} did not happen within {WAIT_SECONDS} s')
 
 
 def wait_for(console: AiConsole, text: str) -> str:
