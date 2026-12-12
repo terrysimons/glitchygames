@@ -1871,8 +1871,9 @@ BROWSER_RUN_TICK_LIMIT: Final[int] = 200
 # command, GameEngine(game=...), start_async on outer ticks); QUIT is posted after run_ticks
 # ticks. Mode 'refusals': run each of the given calls and say whether it was refused, the refusal
 # it reached, or the exception it ended in if none. With model_a_host_without_posixsubprocess,
-# _posixsubprocess is made unimportable before the fake, as on win32, so a POSIX host checks the
-# path a Windows host takes. The last line printed is the result as JSON.
+# _posixsubprocess is made unimportable before the fake, as on win32, so a POSIX host meets the
+# import failure a win32 host meets; nothing else of win32 is modeled (its SemLock, Pipe, os.name,
+# _winapi). The last line printed is the result as JSON.
 #
 # Not run: boot.py's install steps (observe_disk_save_changes, install_clipboard,
 # install_user_files, browser_font_client.install_from_boot_config, install_masterhub_bridge,
@@ -1896,7 +1897,9 @@ for launcher_module, launcher in (('_posixsubprocess', 'fork_exec'), ('_winapi',
         pass
 if settings['model_a_host_without_posixsubprocess']:
     # As on win32, where _posixsubprocess does not exist: its launcher can't be patched and an
-    # import of it fails
+    # import of it fails. subprocess keeps the real module, bound at its import, so a row that
+    # got past Popen.__init__ would really fork here with no refusal below it; none does, as
+    # Popen.__init__ is refused above it and the desktop run proves every row refused
     launchers = [entry for entry in launchers if entry[0].__name__ != '_posixsubprocess']
     sys.modules['_posixsubprocess'] = None
 
@@ -2157,7 +2160,8 @@ MISSING_PROGRAM: Final[str] = '/nonexistent/glitchygames-page-probe-check'
 # past the probe ends its child at once. The comments name the refusal each row reaches first
 # (measured on macOS, 2026-12-08; the pool rows re-measured 2026-12-11 on macOS, with and without
 # _posixsubprocess): a row is the only proof of its refusal where it says so, so keep it even when
-# its API looks covered by another. test_every_refusal_the_page_probe_installs_is_reached checks it
+# its API looks covered by another
+# (test_every_refusal_the_page_probe_installs_is_reached_or_a_listed_backstop checks it)
 BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
     # Thread.start
     'threading.Thread': 'threading.Thread(target=print).start()',
@@ -2165,6 +2169,9 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
     # _thread's own starters, by name
     '_thread.start_new_thread': '_thread.start_new_thread(print, ())',
     '_thread.start_new': '_thread.start_new(print, ())',
+    # _thread.start_joinable_thread, the only row that reaches it: threading binds its own alias
+    # at import, so Thread.start never goes through the patched _thread attribute
+    '_thread.start_joinable_thread': '_thread.start_joinable_thread(print)',
     # BaseProcess.start: the only row that reaches it (Pool and ProcessPoolExecutor stop earlier)
     'multiprocessing.Process': 'multiprocessing.Process(target=print).start()',
     # multiprocessing.util.spawnv_passfds, the only rows that reach it: the first lock's SemLock
@@ -2217,6 +2224,7 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
     'ThreadPoolExecutor': 'concurrent.futures.ThreadPoolExecutor().submit(print)',
     'ProcessPoolExecutor': 'concurrent.futures.ProcessPoolExecutor().submit(print)',
     'start_new_thread': '_thread.start_new_thread(print, ())',
+    'start_joinable_thread': '_thread.start_joinable_thread(print)',
     'run_command': (
         f'glitchygames.process.run_command(command=[{MISSING_PROGRAM!r}], environment={{}},'
         ' timeout_seconds=None)'
@@ -2281,9 +2289,6 @@ BROWSER_BACKSTOP_REFUSALS: Final[dict[str, str]] = {
     '_winapi.CreateProcess': (
         'Windows only; Popen.__init__ and BaseProcess.start are refused above it, and the pools'
         ' stop at spawnv_passfds, so it catches only a launch that bypasses them'
-    ),
-    '_thread.start_joinable_thread': (
-        'threading.Thread.start calls it and is refused above it; no listed API calls it by name'
     ),
 }
 
