@@ -28,6 +28,8 @@ from tests.engine_source import ENGINE_DIRECTORY
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PACKAGE = PROJECT_ROOT / ENGINE_DIRECTORY
 
 # The modules that write replay-ledger files, relative to the package

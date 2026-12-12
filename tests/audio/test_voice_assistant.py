@@ -254,6 +254,11 @@ class TestListening:
         assert assistant.start_listening() is False
         assert controller.start_capture.call_count == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.audio.voice_assistant',
+        'Voice assistant: No microphone found on controller',
+    )
     def test_start_without_microphone_reports_an_error(self, assistant, controller, delivered):
         """No microphone: an error is delivered on the next update."""
         controller.has_microphone = False
@@ -295,10 +300,10 @@ class TestListening:
 class TestPipeline:
     """The pipeline transcribes, asks the AI, delivers the text and speaks it."""
 
-    @pytest.mark.usefixtures('recognizer')
-    def test_full_round_trip(self, assistant, controller, ai_replies, recorded_threads, delivered):
+    def test_full_round_trip(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - pytest fixtures
+        self, assistant, controller, ai_replies, recorded_threads, delivered, recognizer
+    ):
         """Heard text, the AI's answer and the spoken file all reach their destinations."""
-        recognizer = voice_assistant.sr.Recognizer()
         tts_backend = assistant._tts
         ai_replies.replies.append(AI_ANSWER)
         assistant.start_listening()
@@ -385,6 +390,10 @@ class TestPipeline:
             assert roles == ['user', 'assistant'] * (len(roles) // 2) + ['user']
             assert len(roles) <= 19
 
+    @pytest.mark.expected_log('ERROR', 'game.audio.voice_assistant', 'AI request failed')
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.voice_assistant', 'Voice assistant: No response from AI'
+    )
     def test_failed_repeated_question_keeps_the_earlier_exchange(
         self, assistant, recognizer, ai_replies
     ):
@@ -399,6 +408,10 @@ class TestPipeline:
             {'role': 'assistant', 'content': AI_ANSWER},
         ]
 
+    @pytest.mark.expected_log('ERROR', 'game.audio.voice_assistant', 'AI request failed')
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.voice_assistant', 'Voice assistant: No response from AI'
+    )
     def test_failed_request_removes_its_question(self, assistant, recognizer, ai_replies):
         """A failed request leaves no unanswered question, so roles keep alternating."""
         ai_replies.replies.extend([RuntimeError('rate limited'), AI_ANSWER])
@@ -412,7 +425,25 @@ class TestPipeline:
             {'role': 'assistant', 'content': AI_ANSWER},
         ]
 
-    @pytest.mark.parametrize('reply', [AI_ANSWER, RuntimeError('rate limited')])
+    @pytest.mark.parametrize(
+        'reply',
+        [
+            AI_ANSWER,
+            pytest.param(
+                RuntimeError('rate limited'),
+                marks=[
+                    pytest.mark.expected_log(
+                        'ERROR', 'game.audio.voice_assistant', 'AI request failed'
+                    ),
+                    pytest.mark.expected_log(
+                        'WARNING',
+                        'game.audio.voice_assistant',
+                        'Voice assistant: No response from AI',
+                    ),
+                ],
+            ),
+        ],
+    )
     def test_clearing_mid_request_leaves_no_answer_without_its_question(
         self, assistant, recognizer, ai_replies, reply
     ):
@@ -437,6 +468,10 @@ class TestPipeline:
         assistant._run_pipeline(b'')
         assert ai_replies.requests[2]['messages'][1:] == [{'role': 'user', 'content': HEARD_TEXT}]
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.voice_assistant', 'Speech not understood')
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.voice_assistant', 'Voice assistant: Could not understand speech'
+    )
     def test_unheard_speech_reports_an_error(
         self, assistant, controller, recognizer, delivered, caplog
     ):
@@ -451,6 +486,9 @@ class TestPipeline:
         assert delivered.transcriptions == []
         assert 'Speech not understood' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.audio.voice_assistant', 'Speech recognition service error'
+    )
     def test_recognition_service_error_reports_an_error(
         self, assistant, recognizer, delivered, caplog
     ):
@@ -464,6 +502,9 @@ class TestPipeline:
         assert delivered.errors == ['Could not understand speech']
         assert 'Speech recognition service error' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.voice_assistant', 'Voice assistant: Could not understand speech'
+    )
     def test_no_recognizer_audio_reports_an_error(
         self, assistant, controller, recognizer, delivered
     ):
@@ -476,6 +517,12 @@ class TestPipeline:
         recognizer.recognize_google.assert_not_called()
         assert delivered.errors == ['Could not understand speech']
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.voice_assistant', 'Voice assistant: Could not understand speech'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.voice_assistant', 'speech_recognition not available'
+    )
     def test_without_speech_recognition(self, assistant, mocker, delivered, caplog):
         """No speech_recognition module: a warning and an error delivery."""
         mocker.patch.object(voice_assistant, 'sr', None)
@@ -487,6 +534,7 @@ class TestPipeline:
         assert delivered.errors == ['Could not understand speech']
         assert 'speech_recognition not available' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.audio.voice_assistant', 'AI request failed')
     def test_ai_failure_reports_no_response(
         self, assistant, recognizer, ai_replies, delivered, caplog
     ):
@@ -504,6 +552,10 @@ class TestPipeline:
         # The unanswered question is dropped from the history (BUGS.md #105)
         assert assistant._conversation == []
 
+    @pytest.mark.expected_log('ERROR', 'game.audio.voice_assistant', 'AI request failed')
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.voice_assistant', 'Voice assistant: No response from AI'
+    )
     def test_without_the_local_service(self, assistant, recognizer, mocker, delivered, caplog):
         """The local AI service not installed: a warning and 'No response from AI'."""
         from glitchygames.ai.local_service import LocalAIServiceNotInstalledError
@@ -521,6 +573,9 @@ class TestPipeline:
         assert 'AI request failed' in caplog.text
 
     @pytest.mark.usefixtures('recognizer')
+    @pytest.mark.expected_log(
+        'ERROR', 'game.audio.voice_assistant', 'Voice assistant pipeline error'
+    )
     def test_unexpected_failure_is_reported_at_the_thread_boundary(
         self, assistant, ai_replies, controller, delivered, caplog
     ):
@@ -620,6 +675,9 @@ class TestFactories:
         assert built._ai_model == 'other-model'
         for_controller.assert_called_once_with('Pad')
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.audio.voice_assistant', "Failed to create voice assistant for 'Pad'"
+    )
     def test_for_controller_logs_a_constructor_failure(self, mocker, controller, caplog):
         """A failing constructor is logged and gives None."""
         mocker.patch.object(
@@ -654,6 +712,9 @@ class TestFactories:
         assert built._audio is controller
         assert built._system_prompt == 'Short answers.'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.audio.voice_assistant', 'Failed to create voice assistant'
+    )
     def test_discover_logs_a_constructor_failure(self, mocker, controller, caplog):
         """A failing constructor is logged and gives None."""
         mocker.patch.object(voice_assistant.ControllerAudio, 'discover', return_value=controller)

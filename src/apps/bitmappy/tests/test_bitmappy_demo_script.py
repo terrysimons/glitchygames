@@ -129,10 +129,9 @@ def test_the_demo_script_draws_its_two_colour_smiley(mocker):
         canvas = scene.canvas
         magenta = (255, 0, 255)
         for index, color in enumerate(canvas.pixels):
-            if tuple(color[:3]) != magenta:
-                drawn[index % canvas.pixels_across, index // canvas.pixels_across] = tuple(
-                    color[:3]
-                )
+            rgb = (color[0], color[1], color[2])
+            if rgb != magenta:
+                drawn[index % canvas.pixels_across, index // canvas.pixels_across] = rgb
 
     record_trace(
         scene_class=BitmapEditorScene,

@@ -95,8 +95,9 @@ Each run also lists its disagreements in `test-results/frame-markers.txt`. To ma
 once, run the suite with `--frame-markers-report-only` (it lists without failing), then `uv run
 python -m scripts.mark_drawing_tests`, which adds the markers the list asks for (and names
 markers to remove by hand), and `ruff format` the changed files. A pytest that a test starts
-(pytester, a tool's run) is not checked. The check costs about 0.4 ms per test that presents
-nothing. The contract is `src/glitchygames/testing/frame_fingerprints.py`'s docstring; the
+(pytester, a tool's run) is not checked. The check costs about 0.75 ms per test that presents
+nothing (a read and a SHA-256 of the display; it keeps only the blank screen's digest per size).
+The contract is `src/glitchygames/testing/frame_fingerprints.py`'s docstring; the
 decisions are in `plans/2026-11-22-compare-drivers-only-drawing-tests.md`.
 
 ## On demand: `nox -s compare-drivers`

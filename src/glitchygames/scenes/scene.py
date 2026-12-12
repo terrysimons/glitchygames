@@ -20,6 +20,7 @@ from glitchygames.collision import CollisionManager
 from glitchygames.color import BLACK, RGB_COMPONENT_COUNT, RGBA_COMPONENT_COUNT
 from glitchygames.debug import DebugFrameInfo, DebugOverlay
 from glitchygames.debug.overlay import OVERLAY_KEYS, DebugPanel
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.shake import ScreenShake, Shake, ShakeTarget
 from glitchygames.effects.tween import TweenManager
 from glitchygames.engine_context import ContextSlot, current_context
@@ -42,6 +43,7 @@ from glitchygames.input.state import (
 )
 from glitchygames.instant_replay import InstantReplayJournal
 from glitchygames.interfaces import SceneInterface, SpriteInterface
+from glitchygames.lighting.scene import SceneLighting
 from glitchygames.opacity import OPAQUE, make_opaque
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
 from glitchygames.randomness import restore_stream_states
@@ -80,7 +82,7 @@ from glitchygames.sources import (
 )
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import PLAYBACK_KIND, ControlEvent
-from glitchygames.timing import DEFAULT_TARGET_FPS
+from glitchygames.timing import DEFAULT_TARGET_FPS, PygameTimer
 from glitchygames.world import aim_camera, is_world_positioned, position_world_sprites
 
 if TYPE_CHECKING:
@@ -103,6 +105,7 @@ if TYPE_CHECKING:
         PlaybackSession,
     )
     from glitchygames.scene_start import SceneStart
+    from glitchygames.screen_fit import FitScreen
     from glitchygames.sources import RedeliveredEvent
     from glitchygames.supervision import Supervisor
     from glitchygames.transitions import Transition
@@ -359,7 +362,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # The requested switch, as its next scene and its transition
         self._pending_transition: tuple[Scene | None, Transition] | None = None
 
-        self.pacing_fallback_clock: pygame.time.Clock = pygame.time.Clock()
+        # Paces a frame when the engine has no timer (a bare manager, or the engine's timer
+        # failed to start): the pygame backend, which reads time through glitchygames.clock
+        self.fallback_pacing_timer: PygameTimer = PygameTimer()
 
         # SCREEN shake lives here (not on a scene) so it outlives scene switches
         self.screen_shake: ScreenShake = ScreenShake()
@@ -997,6 +1002,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         # Looked up by name: player is the game's own attribute, which a scene may not have
         old_player = getattr(self.active_scene, 'player', None) if self.active_scene else None
+        # Its own dirty mode, given back after the capture (hiding and showing it write dirty)
+        old_player_mode = old_player.dirty if old_player is not None else None
         old_player_was_hidden = self._hide_world_player_for_capture(old_player)
 
         # Clear a WORLD shake so the old-floor screenshot is unshaken.
@@ -1021,10 +1028,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             outgoing_scene = required(self.active_scene, what=ACTIVE_SCENE)
             screen = required(self.screen, what=MANAGER_SCREEN)
             outgoing_scene.update()
+            outgoing_scene.light_sprites()
             if old_player is not None:
                 # Not updated (dirty 0 above, so Scene.update skips its pose), but marked now:
                 # the group erases where the hidden player was drawn
-                old_player.dirty = 1
+                mark_dirty_for_redraw(old_player)
             outgoing_scene.render(screen)
         old_surface = self.screen.copy() if self.screen else pygame.Surface((800, 600))
         if old_player is not None:
@@ -1034,7 +1042,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                 self._restore_world_player_after_capture(
                     player=old_player, was_hidden=old_player_was_hidden
                 )
-            old_player.dirty = 2
+            # Its own mode back, marked so it is drawn again: a pinned player stays pinned
+            old_player.dirty = old_player_mode
+            mark_dirty_for_redraw(old_player)
         return old_surface
 
     @staticmethod
@@ -1087,6 +1097,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             camera = self.active_scene.camera
             # Looked up by name: player is the game's own attribute, which a scene may not have
             player = getattr(self.active_scene, 'player', None)
+            # Its own dirty mode, given back after the capture (hiding and showing it write dirty)
+            player_mode = player.dirty if player is not None else None
             # A world-space player is hidden with hidden (positioning then culls it); a
             # screen-space player's visible is written directly, as it always was
             player_was_hidden = self._hide_world_player_for_capture(player)
@@ -1114,10 +1126,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                     player.visible = False
                 player.dirty = 0
             self.active_scene.update()
+            self.active_scene.light_sprites()
             if player is not None:
                 # Not updated (dirty 0 above), but marked now: the group erases where the
                 # hidden player was drawn
-                player.dirty = 1
+                mark_dirty_for_redraw(player)
             self.active_scene.render(self.screen)
             # Restore the player for when gameplay resumes
             if player is not None:
@@ -1127,7 +1140,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                     self._restore_world_player_after_capture(
                         player=player, was_hidden=player_was_hidden
                     )
-                player.dirty = 2
+                # Its own mode back, marked so it is drawn again: a pinned player stays pinned
+                player.dirty = player_mode
+                mark_dirty_for_redraw(player)
         return self.screen.copy() if self.screen else pygame.Surface((800, 600))
 
     def _finalize_transition(self: Self) -> None:
@@ -1137,7 +1152,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # a transition never finishes without one)
         if self.active_scene:  # pragma: no branch - see above
             for sprite in self.active_scene.all_sprites:
-                sprite.dirty = max(sprite.dirty, 1)
+                mark_dirty_for_redraw(sprite)
 
     @property
     def in_playback_scope(self: Self) -> bool:
@@ -1772,14 +1787,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         # Cast timer to Any since it has dynamic methods (ns_now, etc.)
         timer_any: Any = timer
-        try:
-            jitter_ns = max(0, int(wake_ns - deadline_ns))
-            # Log every fps_log_interval_ms
-            interval_ns = int(float(self.fps_log_interval_ms) * 1_000_000)
-            now_ns: int = timer_any.ns_now()
-        except (ValueError, TypeError, AttributeError) as jitter_error:
-            LOG.debug('Jitter logging error: %s', jitter_error)
-            return
+        jitter_ns = max(0, int(wake_ns - deadline_ns))
+        # Log every fps_log_interval_ms
+        interval_ns = int(float(self.fps_log_interval_ms) * 1_000_000)
+        now_ns: int = timer_any.ns_now()
         buf = self._jitter_samples
         if not buf:
             # The first sample starts the first interval
@@ -1837,26 +1848,26 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         *,
         paced_seconds: float | None,
     ) -> None:
-        """Handle frame pacing via timer or fallback to pygame clock.
+        """Wait for this frame's deadline on the timer (the engine's, or the fallback timer).
 
         Only paces: the frame is measured afterwards, by _finish_frame, with
         raw_counter_seconds().
 
         Args:
-            timer: The timer backend instance (or None)
-            period_ns: Frame period in nanoseconds (0 if no timer)
+            timer: The timer backend instance (None only for an unpaced step)
+            period_ns: Frame period in nanoseconds (0: no deadline to wait for)
             prev_deadline_ns: Previous frame deadline in nanoseconds (or None)
             paced_seconds: The doors' pacing for this frame (``paced_frame_seconds``): None
-                paces to the target FPS, 0.0 (or less) never waits (no timer deadline and no
-                clock tick: a headless replay), a positive period paces to it (``period_ns``
-                already holds it for the timer backend; the pygame clock ticks at
-                ``1 / paced_seconds``).
+                paces to the target FPS, 0.0 (or less) never waits (a headless replay), a
+                positive period paces to it (``period_ns`` already holds it).
 
         """
         # Unpaced: a headless replay's frame times come from the recording, so waiting would
-        # only take real time. Even the clock fallback below would wait (tick(target_fps) sleeps)
+        # only take real time
         if paced_seconds is not None and paced_seconds <= 0.0:
             return
+        # A 0 ns period has no deadline: an uncapped run (target 0 FPS), or a positive paced
+        # period shorter than half a nanosecond. Nothing waits, and no other clock is read
         if timer is not None and period_ns > 0:
             # Cast timer to Any since it has dynamic methods (compute_deadline, etc.)
             timer_any: Any = timer
@@ -1870,18 +1881,6 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             # Optional jitter logging
             if self.engine_options.get('log_timer_jitter', False):
                 self._log_jitter_stats(timer, wake_ns, deadline_ns)
-        elif timer is not None and paced_seconds is not None:
-            # A positive paced period shorter than half a nanosecond rounds to a 0 ns period:
-            # nothing to wait for. Never fall back to the pygame clock while a timer backend
-            # paces the run (mixing the two clocks)
-            pass
-        # Fallback to pygame clock for FPS measurement if no timer
-        elif paced_seconds is not None:
-            self.pacing_fallback_clock.tick(1 / paced_seconds)
-        elif self.target_fps > 0:
-            self.pacing_fallback_clock.tick(self.target_fps)
-        else:
-            self.pacing_fallback_clock.tick()
 
     def _track_performance(self: Self, processing_time: float) -> None:
         """Feed this frame's FPS to the performance manager.
@@ -1890,7 +1889,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             processing_time: Actual processing time in seconds
 
         """
-        # Deliberately NOT self.pacing_fallback_clock.get_fps(). pygame's Clock.get_fps():
+        # Never a pygame.time.Clock's get_fps() (the manager once kept one for pacing):
         #   1. recomputes only every 10 tick() calls, so each value repeats for 10 frames,
         #   2. is 10000 / (milliseconds for the last 10 ticks), so values are quantized
         #      (357 = 10000/28, 385 = 10000/26, 500 = 10000/20, ...), and
@@ -1974,10 +1973,13 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             # The hold is not part of the next frame's measured time
             return clock.raw_counter_seconds()
 
-        # Frame pacing using timer backend when available
-        # None without an engine (a bare SceneManager) or before the engine made its timer
+        # Frame pacing: the engine's timer backend, or the manager's own fallback timer without
+        # one (a bare SceneManager, or the engine's timer failed to start); none when unpaced
         game_engine = self.game_engine
-        timer = game_engine.timer if game_engine is not None and paced else None
+        timer = None
+        if paced:
+            engine_timer = game_engine.timer if game_engine is not None else None
+            timer = engine_timer if engine_timer is not None else self.fallback_pacing_timer
         # The doors may pace the frame themselves (0.0: not at all, in a headless replay);
         # an unpaced step is never paced here
         paced_seconds = active_sources().paced_frame_seconds() if paced else 0.0
@@ -2661,8 +2663,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # the frame's final logic state; before the aim and positioning, so what they change is
         # drawn this frame), frame services (shake and rumble, so positioning uses this
         # frame's WORLD shake offset), the camera aim and positioning, so sprites spawned in
-        # dt_tick are placed before their first render. Scene.update() runs inside
-        # _render_scene, after positioning.
+        # dt_tick are placed before their first render. Scene.update() and then the lighting
+        # step (Scene.light_sprites) run inside _render_scene, after positioning.
         # A scene frame runs the active scene's logic (_update_scene): there is always one
         logic_scene = required(self.active_scene, what=ACTIVE_SCENE)
         logic_scene.camera.begin_frame()
@@ -2936,9 +2938,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """Post FPS event."""
         # From the frame time alone, as _track_performance does: it comes through the doors
         # (_performance_frame_seconds), so a replay posts the recorded value (or, with
-        # --replay-fps real, this machine's). Not self.pacing_fallback_clock.get_fps() for a zero
-        # frame time: that is pygame's real-time pacing clock (and stale; see
-        # _track_performance), which a replay cannot serve
+        # --replay-fps real, this machine's). A zero frame time posts 0.0, never a real-time
+        # clock's FPS (stale, see _track_performance), which a replay cannot serve
         performance_frame_seconds = self._performance_frame_seconds()
         fps_value = 1.0 / performance_frame_seconds if performance_frame_seconds > 0 else 0.0
 
@@ -2986,6 +2987,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # Update screen reference if needed
         self.update_screen()
         active_scene.update()
+        # After all of the frame's logic and movement, just before the repaint: each lit sprite
+        # is lit at most once per frame (Scene.light_sprites)
+        active_scene.light_sprites()
         if self.screen is not None:
             active_scene.render(self.screen)
 
@@ -3091,9 +3095,6 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         if next_scene:
             self.log.info('Setting up new scene %s.', next_scene)
-            # Ensure the new scene has access to the game engine (a bare SceneManager has none)
-            if self.game_engine:
-                next_scene.game_engine = self.game_engine  # type: ignore[attr-defined] # ty: ignore[invalid-assignment]
             # A press recorded before the scene was left must not let a later release quit
             next_scene.forget_key_presses()
             # Complete the scene's start before its first setup() (a later setup, of a scene
@@ -3270,6 +3271,11 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # A game's preferred default target FPS (0.0 = uncapped); None uses the engine default.
     # An explicit --target-fps on the command line always wins.
     TARGET_FPS: ClassVar[float | None] = None
+    # A game's preferred default window size, (width, height) in pixels, or FitScreen(aspect=...),
+    # the largest size of that aspect that fits the screen, resolved as the engine starts
+    # (glitchygames/screen_fit.py); None keeps the engine's 800x480. An explicit --resolution on
+    # the command line always wins.
+    DEFAULT_RESOLUTION: ClassVar[tuple[int, int] | FitScreen | None] = None
     # How many inner games (Arcade tiles, glitchygames/inner_game.py) this game runs at once as a
     # host. Its engine declares their mixer channels with its own partition at construction, in
     # one growth before anything plays (glitchygames.audio.reserve_inner_game_channels, Arcade
@@ -3315,6 +3321,26 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # Empty: a game that declares none makes no audio engine for them
     # (glitchygames/audio/startup.py; plans/2026-11-14-sound-migration.md decision 6)
     SOUNDS: ClassVar[Sequence[SoundSource]] = ()
+    # Every catalog font the game draws with, by id (the game's own fonts/catalog.toml, then the
+    # engine's), on the class it hands GameEngine: the wrapper's loader fetches the ones not yet
+    # cached before the game starts, so none downloads mid-frame. A --font-name that is a catalog
+    # id is added by the engine (the default, Vera, is one); a system font name is not. An id in
+    # neither catalog is refused at start. Whether a download session is made is decided by
+    # what is missing, never by this list being empty: Vera is bundled, so a game declaring none
+    # needs none (glitchygames/fonts/resolver.py declared_font_ids and missing_fonts)
+    FONTS: ClassVar[Sequence[str]] = ()
+    # The catalog font the engine's own screens draw this game's text in (the pause screen's
+    # message, the game-over screen's lines: font_manager.screen_font), on the class it hands
+    # GameEngine; declared like FONTS (made ready, pinned, credited). None, the default, keeps
+    # the engine's current font (Vera Bold, or --font-name), so a game naming none draws as before
+    SCREEN_FONT: ClassVar[str | None] = None
+    # The top-level package whose fonts/catalog.toml is this game's catalog, on the class it
+    # hands GameEngine. None, the default, is that class's own top-level package (a game in one
+    # package needs nothing). A game spread over packages (a launcher, editions, shared core)
+    # names the one holding its catalog on each class an entry hands the engine, so every entry
+    # and replay reads the same catalog. A package that cannot be imported, has no catalog, or is
+    # the engine's is refused at start (glitchygames/fonts/resolver.py game_font_package)
+    FONT_CATALOG_PACKAGE: ClassVar[str | None] = None
 
     def __init__(
         self: Self,
@@ -3403,6 +3429,11 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         # http://n0nick.github.io/blog/2012/06/03/quick-dirty-using-pygames-dirtysprite-layered/
         self.all_sprites = groups
+
+        # No lights: nothing is lit until the game gives the scene a light set
+        # (glitchygames/lighting/scene.py); light_sprites(), the engine's lighting step after
+        # update(), lights them
+        self.lighting: SceneLighting = SceneLighting()
 
         # Initial screen state.
 
@@ -3731,13 +3762,15 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         # Update all sprites that are dirty. An AnimatedSprite is given the frame's dt, so it
         # animates by time, not by frames rendered (its update() defaults to 16 ms; BUGS.md
-        # #115). Games that animate in dt_tick override update() as a no-op taking dt
+        # #115). Games that animate in dt_tick override update() as a no-op taking dt. A playing
+        # AnimatedSprite updates even when clean: drawing resets dirty 1 to 0, so gating it on
+        # dirty froze every animation not pinned at dirty 2 after its first frame change
         for sprite in self.all_sprites:
-            if not sprite.dirty:
-                continue
             if isinstance(sprite, AnimatedSprite):
-                sprite.update(self.dt)
-            else:
+                if sprite.dirty or sprite.is_playing:
+                    sprite.update(self.dt)
+                continue
+            if sprite.dirty:
                 sprite.update()
 
         # Make all of the new scene's sprites dirty to force a redraw, once: the request is spent
@@ -3746,8 +3779,18 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # without a dirty mark (glitchygames.testing.full_repaint finds those)
         if self.dirty:
             for sprite in self.all_sprites:
-                sprite.dirty = 1 if not sprite.dirty else sprite.dirty
+                mark_dirty_for_redraw(sprite)
             self.dirty = 0
+
+    def light_sprites(self: Self) -> None:
+        """The frame's lighting step: light the scene's sprites once, just before the repaint.
+
+        Engine-owned: SceneManager runs it after ``update()`` and before ``render()``, so a
+        sprite is lit at most once per frame, after all logic and movement, from where it is
+        this frame (glitchygames/lighting/scene.py). A scene without lights returns at once.
+        Games never call it.
+        """
+        self.lighting.light_sprites(sprites=self.all_sprites)
 
     @property
     def all_sprites(self: Self) -> pygame.sprite.LayeredDirty[Any]:

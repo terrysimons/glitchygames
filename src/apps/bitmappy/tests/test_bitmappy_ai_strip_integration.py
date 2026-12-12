@@ -46,7 +46,6 @@ class TestAISStripIntegration:
         """Test that current strip is saved to temporary TOML file."""
         mocker.patch.object(BitmapEditorScene, '__init__', return_value=None)
         scene = BitmapEditorScene({})
-        scene.log = self._mocker.Mock()
         self._setup_ai_integration(scene)
 
         # Mock canvas with animated sprite
@@ -88,7 +87,6 @@ class TestAISStripIntegration:
         """Test that saving strip handles missing animation gracefully."""
         mocker.patch.object(BitmapEditorScene, '__init__', return_value=None)
         scene = BitmapEditorScene({})
-        scene.log = self._mocker.Mock()
         self._setup_ai_integration(scene)
 
         # Mock canvas without current animation
@@ -152,13 +150,16 @@ class TestAIContextFromEditor(FilmStripTestBase):
         frame_example, strip_example = self.submitted_training_examples(scene)
         assert frame_example['name'] == 'selected_frame'
         assert strip_example['name'] == 'selected_strip'
+        # The key is declared in every example: count the colours beside it
         frame_colors = {
             (color['red'], color['green'], color['blue'])
-            for color in frame_example['colors'].values()
+            for glyph, color in frame_example['colors'].items()
+            if glyph != '█'
         }
         strip_colors = {
             (color['red'], color['green'], color['blue'])
-            for color in strip_example['colors'].values()
+            for glyph, color in strip_example['colors'].items()
+            if glyph != '█'
         }
         # The frame is the red one on the canvas; the strip holds both frames' colours
         assert frame_colors == {RED}

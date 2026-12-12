@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
+from glitchygames.checks import required
 from glitchygames.display_mode import FORCIBLY_RESIZED_MESSAGE
 
 if TYPE_CHECKING:
@@ -49,7 +50,7 @@ class SlowWindowManager:
             pygame.Surface: The display surface, still at its old size.
 
         """
-        old_size = pygame.display.get_surface().get_size()
+        old_size = required(pygame.display.get_surface(), what='the display').get_size()
         surface = REAL_SET_MODE(old_size, flags)
         forcibly_resized_warning(requested=tuple(size), got=old_size)
         return surface

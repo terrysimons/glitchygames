@@ -42,7 +42,7 @@ from pydantic import BaseModel, ConfigDict
 
 from zombies_aint_my_neighbors.art.palettes import KIDS
 from zombies_aint_my_neighbors.exit_door import ExitDoor
-from zombies_aint_my_neighbors.kid import Kid, MirrorCache
+from zombies_aint_my_neighbors.kid import Kid
 from zombies_aint_my_neighbors.neighbor import Neighbor
 from zombies_aint_my_neighbors.run_state import NeighborKind
 from zombies_aint_my_neighbors.tv import Tv
@@ -94,8 +94,6 @@ class SpriteKit:
     def __init__(self) -> None:
         """Make an empty kit."""
         self.storage: pygame.sprite.LayeredDirty[Any] = pygame.sprite.LayeredDirty()
-        # Mirrored frames, shared by every kid and monster the kit builds
-        self.mirror_cache = MirrorCache()
         # Each part's built sprites, oldest first: each the part's sprite, then its companions
         self._ready: dict[Part, deque[list[pygame.sprite.Sprite]]] = {}
         self._builders: Mapping[PartKind, Callable[[str], pygame.sprite.Sprite]] = {
@@ -244,7 +242,6 @@ class SpriteKit:
             look_name=look_name,
             world_x=UNPLACED,
             world_y=UNPLACED,
-            mirror_cache=self.mirror_cache,
             groups=self.storage,
         )
 
@@ -255,9 +252,7 @@ class SpriteKit:
             The zombie.
 
         """
-        zombie = Zombie(
-            world_x=UNPLACED, world_y=UNPLACED, mirror_cache=self.mirror_cache, groups=self.storage
-        )
+        zombie = Zombie(world_x=UNPLACED, world_y=UNPLACED, groups=self.storage)
         zombie.put_away()
         return zombie
 

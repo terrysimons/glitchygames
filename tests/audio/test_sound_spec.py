@@ -6,6 +6,7 @@ import re
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs this interpreter
 import sys
 import textwrap
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 
@@ -21,6 +22,9 @@ from glitchygames.audio.instrument import (
 )
 from glitchygames.audio.live_controls import Parameter, Route
 from glitchygames.audio.pitch import Hz, Midi, Tuning
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 from glitchygames.audio.spec import (
     ENVELOPE_PRESETS,
     EnvelopeSpec,
@@ -493,19 +497,38 @@ def test_spec_float_fields_are_always_floats():
 SPEED = Parameter(range=(0.0, 1.0), default=0.0)
 
 
-def _live_motor(**changes):
-    """A live saw with a speed parameter routed to pitch and level (Clockwork Keep's motor)."""
-    arguments = {
-        'wave': 'saw',
-        'live': True,
-        'tremolo': Tremolo(rate_hz=8.0, depth=0.4),
-        'parameters': {'speed': SPEED},
-        'routes': [
-            Route(source='speed', destination='pitch', output=(45.0, 110.0)),
-            Route(source='speed', destination='level', output=(0.15, 0.6)),
-        ],
-    }
-    return Instrument(**(arguments | changes))
+MOTOR_TREMOLO = Tremolo(rate_hz=8.0, depth=0.4)
+MOTOR_ROUTES = (
+    Route(source='speed', destination='pitch', output=(45.0, 110.0)),
+    Route(source='speed', destination='level', output=(0.15, 0.6)),
+)
+
+
+class _MotorChanges(TypedDict, total=False):
+    """What a test changes on the motor: each key replaces the motor's own."""
+
+    tremolo: Tremolo | None
+    routes: Sequence[Route]
+    filter: Filter | None
+    chunk_seconds: float | None
+
+
+def _live_motor(**changes: Unpack[_MotorChanges]) -> Instrument:
+    """A live saw with a speed parameter routed to pitch and level (Clockwork Keep's motor).
+
+    Returns:
+        Instrument: The motor, with any of its tremolo, routes, filter or chunk length changed.
+
+    """
+    return Instrument(
+        wave='saw',
+        live=True,
+        tremolo=changes.get('tremolo', MOTOR_TREMOLO),
+        parameters={'speed': SPEED},
+        routes=list(changes.get('routes', MOTOR_ROUTES)),
+        filter=changes.get('filter'),
+        chunk_seconds=changes.get('chunk_seconds'),
+    )
 
 
 def test_a_live_instrument_holds_its_tremolo_parameters_and_routes():
@@ -529,20 +552,27 @@ def test_controls_are_part_of_an_instruments_identity():
     )
 
 
-@pytest.mark.parametrize('field', ['tremolo', 'parameters', 'routes'])
-def test_controls_need_a_live_instrument(field):
+@pytest.mark.parametrize(
+    'baked_instrument_with_a_control',
+    [
+        pytest.param(
+            lambda: Instrument(wave='saw', tremolo=Tremolo(rate_hz=8.0, depth=0.4)), id='tremolo'
+        ),
+        pytest.param(lambda: Instrument(wave='saw', parameters={'speed': SPEED}), id='parameters'),
+        pytest.param(
+            lambda: Instrument(
+                wave='saw',
+                parameters={'speed': SPEED},
+                routes=[Route(source='speed', destination='level', output=(0.0, 1.0))],
+            ),
+            id='routes',
+        ),
+    ],
+)
+def test_controls_need_a_live_instrument(baked_instrument_with_a_control):
     """A baked sound has no player to set them on (AUD-GAME-004's fixed parameters are later)."""
-    controls = {
-        'tremolo': Tremolo(rate_hz=8.0, depth=0.4),
-        'parameters': {'speed': SPEED},
-        'routes': [Route(source='speed', destination='level', output=(0.0, 1.0))],
-    }
-    arguments = {'wave': 'saw', field: controls[field]}
-    if field == 'routes':
-        arguments['parameters'] = {'speed': SPEED}
-
     with pytest.raises(ValueError, match='only on a live instrument'):
-        Instrument(**arguments)
+        baked_instrument_with_a_control()
 
 
 def test_a_route_from_a_parameter_the_instrument_lacks_is_refused():

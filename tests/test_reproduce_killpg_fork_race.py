@@ -21,7 +21,10 @@ from scripts.reproduce_killpg_fork_race import (
 
 from glitchygames.exit_codes import ExitCode
 
-pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='process groups are POSIX')
+pytestmark = [
+    pytest.mark.usefixtures('declared_warnings_only'),
+    pytest.mark.skipif(sys.platform == 'win32', reason='process groups are POSIX'),
+]
 
 
 def test_stop_command_leaves_nothing_in_any_trial(capsys):

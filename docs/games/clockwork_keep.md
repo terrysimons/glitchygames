@@ -6,8 +6,11 @@ platform, collect cogs for points, and ride the elevator at the top of a floor t
 The last floor has no elevator: standing on its top platform, under the victory cog, wins the
 game.
 
-Everything is drawn from pygame primitives (no image files), every sound is synthesized, and the
-game is small enough to read in one sitting (about 2,800 lines in
+The game ships no image files (no PNGs or other pictures): its game objects are 8-bit+ sprites in the
+glitchygames sprite format (TOML text) in `src/games/clockwork-keep/src/clockwork_keep/sprites/`,
+loaded with the engine's sprite loader, and everything procedural is still drawn in code (the clock's
+rotating hands, the tower's scrolling walls and windows, the furnace glow, the pipes, the pendulum
+chains and the HUD). Every sound is synthesized, and the game is small enough to read in one sitting (about 2,900 lines in
 `src/games/clockwork-keep/src/clockwork_keep/`). It is also one of the engine's reference games: its
 golden trace and golden replay pin world space, transitions, pausing and replay, so the page
 below shows both how the game works and which engine features it leans on.
@@ -340,10 +343,10 @@ over.
 
 | Sprite | Image | Behavior |
 |---|---|---|
-| `Platform` | 12 px tall metal bar in the floor's theme colors, drawn once | One-way support: the Tinker jumps up through it and lands on top of it |
-| `Elevator` | 60 x 8 px car with caution stripes and an up arrow | Supports like a platform; interact while standing on it rides to the next floor |
-| `MovingGear` | `size` x `size/4` bar with teeth along its top, `dirty = 2` | Moves on `center + range * sin(timer * speed)` each `dt_tick` and records `moved_x` / `moved_y` |
-| `CogCollectible` | 16 px cog, redrawn each tick with spinning teeth | Bobs 3 px; picked up when its collision rect overlaps the Tinker's |
+| `Platform` | 12 px tall metal bar: its floor's 20 px tile (`platforms.toml`: `boiler`, `gear`, `clock`, one rivet each) repeated across the width, built once | One-way support: the Tinker jumps up through it and lands on top of it |
+| `Elevator` | 60 x 8 px car with caution stripes and an up arrow (`elevator.toml`) | Supports like a platform; interact while standing on it rides to the next floor |
+| `MovingGear` | `size` x `size/4` bar with teeth along its top (`moving_gear.toml`: an 8 px tile repeated across the width, its top 3 and bottom 3 rows kept at any height), `dirty = 2` | Moves on `center + range * sin(timer * speed)` each `dt_tick` and records `moved_x` / `moved_y` |
+| `CogCollectible` | 16 px cog (`cogs.toml`: `bronze`, `silver`, `gold`, eight frames each, one tooth step), the frame picked each tick from the spin angle | Bobs 3 px; picked up when its collision rect overlaps the Tinker's |
 
 The Clock Face's one moving gear (`MovingGearData`: 64 px wide, ±150 px horizontally, speed 1.2,
 a 5.2 s round trip) is the only way up its final approach: the center step is 180 px below the
@@ -373,6 +376,25 @@ An `AnimationStateMachine` picks the pose from the body's animation context: `id
 (`abs(velocity_x) > 0.1`), `jumping` (`velocity_y < -10`) and `falling` (`velocity_y > 50` and not
 on the ground).
 
+### Sprites, and why the hitboxes did not change
+
+The owner's decision (2026-11-23): the game objects are drawn as 8-bit+ pixel art saved as sprite
+files (the glitchygames format, TOML text; still no image files) and loaded, instead of being
+drawn from primitives. Gameplay did not change, so each sprite's visible pixels (the engine's
+default hitbox, measured on the image the object blits the frame into) cover exactly the rect the
+primitive drawing covered, pose by pose:
+
+- The Tinker has 4 states and 2 facings (`idle_right`, `running_left`, ...; the left frames are
+  drawn lit from the upper left, not mirrored). The running animation holds the 11 (leg, arm)
+  offset pairs the swing makes (`drawing.TINKER_RUNNING_POSES`): the frame is picked from the same
+  sine the primitives were drawn from, because the hitbox's left and right edges move with each
+  pair (22 to 26 px wide).
+- Platforms, the elevator car and the moving gear are solid rects: every pixel is opaque, so the
+  hitbox is the whole rect. The platform and gear are tiles repeated to the width (and the gear's
+  height).
+- A cog is 16 x 16 in every frame at every angle.
+- Pinned by `TestSpriteFootprints` (the old drawing's measured rects).
+
 ### The pose rule and hitboxes
 
 The Tinker's hitbox is its image's visible pixels (the engine's default: transparent pixels
@@ -382,7 +404,7 @@ order:
 
 1. Fit the wall bounds to the current hitbox, then `physics.tick(dt)`.
 2. Evaluate the state machine.
-3. Draw the pose (`_draw_pose`: clear the image, `draw_tinker(...)`).
+3. Draw the pose (`_draw_pose`: clear the image, `draw_tinker(...)`, which blits the Tinker's sprite frame).
 4. Refit the wall bounds to the new hitbox and apply them again, so turning toward a wall never
    puts the hitbox inside it (BUGS.md #64, `TestPoseBeforeCollision`).
 
@@ -685,8 +707,8 @@ Clockwork Keep has both of the engine's golden checks:
   `scripts/golden_inputs.py`, fixed dt 1/60) recorded before the world-space change. It
   jumps for a cog, walks both ways, is placed on the first elevator at frame 330 (reaching it
   takes more platforming than the script holds), presses W at frame 350, rides frames 352-592,
-  then walks and pauses (frames 740-790) on Gear Works. Each sprite's rect and visibility must
-  match the baseline frame by frame; six `ExpectedDifference` entries explain every difference
+  then walks and pauses (frames 740-790) on Gear Works. Each sprite's rect and visibility, and the
+  draw order of the sprites visible in both runs, must match the baseline frame by frame; six `ExpectedDifference` entries explain every difference
   (engine culling, separate snapping of sprite and camera, and the pose fix's 2 px on frame 0 and
   during the ride).
 - **Golden replay** (`src/games/clockwork-keep/tests/fixtures/replays/golden.jsonl.gz`, 532 frames): the
@@ -731,7 +753,9 @@ Clockwork Keep has both of the engine's golden checks:
 | `src/games/clockwork-keep/src/clockwork_keep/player.py` | `Tinker`: physics body, state machine, the pose rule, wall fitting |
 | `src/games/clockwork-keep/src/clockwork_keep/terrain.py` | `Platform`, `Elevator`, `MovingGear` |
 | `src/games/clockwork-keep/src/clockwork_keep/levels.py` | `FloorData`, `MovingGearData`, the three floors, `ALL_FLOORS` |
-| `src/games/clockwork-keep/src/clockwork_keep/drawing.py` | Primitive drawing: the Tinker, platforms, elevator, cogs, the three backgrounds, `clock_hand_angles` |
+| `src/games/clockwork-keep/src/clockwork_keep/drawing.py` | Drawing: blits of the sprites (`draw_tinker`, `draw_platform`, `draw_elevator`, `draw_moving_gear`, `draw_cog_collectible`), the three backgrounds (the dial, background gears and chain links are sprite blits; the hands, walls, windows, pipes and glow are drawn in code), `clock_hand_angles` |
+| `src/games/clockwork-keep/src/clockwork_keep/sprite_art.py` | Loads a sprite file's frames as surfaces (`load_animation_frames`, `load_static_surface`) and fits a tile to a size (`fitted_surface`) |
+| `src/games/clockwork-keep/src/clockwork_keep/sprites/*.toml` | The 8-bit+ sprites, package data: `tinker`, `cogs`, `platforms`, `elevator`, `moving_gear`, `background_gear`, `chain_link`, `clock_face` |
 | `src/games/clockwork-keep/src/clockwork_keep/sounds.py` | The seven `Effect`s, `EFFECTS` |
 | `src/games/clockwork-keep/src/clockwork_keep/constants.py` | Screen, physics, layers, gameplay, colors, elevator ride feel, the clock |
 | `src/games/clockwork-keep/src/clockwork_keep/demos/climb.jsonl.gz` | The bundled demo |
@@ -743,4 +767,5 @@ Clockwork Keep has both of the engine's golden checks:
 | `tests/world/golden/clockwork_keep.jsonl.gz` | Golden trace baseline |
 | `src/games/clockwork-keep/tests/fixtures/replays/golden.jsonl.gz` | Golden replay fixture |
 | `src/games/clockwork-keep/tests/test_clockwork_keep.py` | The game's tests |
+| `src/games/clockwork-keep/tests/test_clockwork_keep_package_data.py` | The sprites ship inside the package, labeled 8-bit+, and no image file does |
 | `src/games/clockwork-keep/pyproject.toml`, `README.md` | The member: distribution `clockwork-keep`, its console script |

@@ -1,5 +1,11 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "animated_sprite"
+color_budget = "Modern"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "idle"
@@ -83,6 +89,12 @@ pixels = """
 """
 
 [colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
 [colors."#"]
 red = 0
 green = 255
@@ -92,3 +104,4 @@ blue = 0
 red = 255
 green = 0
 blue = 0
+

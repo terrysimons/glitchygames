@@ -48,6 +48,8 @@ from tests.test_compare_driver_frames import RED, frame, record, save_colour_fra
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 NODE_A = 'tests/test_a.py::test_cocoa_differs'
 NODE_B = 'tests/test_a.py::test_x11_differs[a|b]'
 NODE_C = 'tests/test_c.py::test_agrees'
@@ -590,7 +592,11 @@ class TestCommandLine:
 
 
 class LoggingSession:
-    """Stands in for the nox session the folder helpers log through: keeps each message."""
+    """Stands in for the nox session the folder helpers log through: keeps each message.
+
+    Passed where the noxfile declares ``nox.Session``, with a ty suppression on each call (the
+    owner's yes, 2026-11-29), as tests/test_ci_config.py's RecordingSession is.
+    """
 
     def __init__(self) -> None:
         """Start with no messages."""
@@ -629,7 +635,10 @@ class TestComparisonFolders:
         assert list(output.iterdir()) == []
         (output / 'dummy-1').mkdir()
         noxfile._restore_previous_comparison(
-            session, output=output, previous=previous, failed=failed
+            session,  # ty: ignore[invalid-argument-type]
+            output=output,
+            previous=previous,
+            failed=failed,
         )
 
         assert (output / MATRIX_MARKDOWN_NAME).read_text(encoding='utf-8') == 'complete'
@@ -648,7 +657,10 @@ class TestComparisonFolders:
 
         noxfile._set_aside_previous_comparison(output=output, previous=previous)
         noxfile._restore_previous_comparison(
-            session, output=output, previous=previous, failed=failed
+            session,  # ty: ignore[invalid-argument-type]
+            output=output,
+            previous=previous,
+            failed=failed,
         )
 
         assert not output.exists()

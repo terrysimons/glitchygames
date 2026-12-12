@@ -5,8 +5,6 @@ activation order rather than controller ID, and the color-based sorting of
 controller indicators.
 """
 
-import operator
-
 import pytest
 
 from bitmappy.controllers.manager import (
@@ -121,100 +119,6 @@ class TestColorAssignmentOrder:
 class TestColorBasedSorting:
     """Test color-based sorting of controller indicators."""
 
-    def test_color_priority_calculation(self):
-        """Test color priority calculation for sorting."""
-        # Test the color priority function directly without creating FilmStripWidget
-
-        # Test color priority function
-        def get_color_priority(selection):
-            color = selection['color']
-            if color == (255, 0, 0):  # Red
-                return 0
-            if color == (0, 255, 0):  # Green
-                return 1
-            if color == (0, 0, 255):  # Blue
-                return 2
-            if color == (255, 255, 0):  # Yellow
-                return 3
-            return 999  # Unknown colors go last
-
-        # Test different colors
-        selections = [
-            {'color': (0, 0, 255)},  # Blue
-            {'color': (255, 0, 0)},  # Red
-            {'color': (255, 255, 0)},  # Yellow
-            {'color': (0, 255, 0)},  # Green
-        ]
-
-        # Sort by color priority
-        selections.sort(key=get_color_priority)
-
-        # Should be sorted: Red, Green, Blue, Yellow
-        expected_order = [
-            (255, 0, 0),  # Red
-            (0, 255, 0),  # Green
-            (0, 0, 255),  # Blue
-            (255, 255, 0),  # Yellow
-        ]
-
-        for i, selection in enumerate(selections):
-            assert selection['color'] == expected_order[i]
-
-    def test_controller_selection_color_priority(self):
-        """Test controller selection color priority assignment."""
-        # Mock controller selections with different colors
-        controller_selections = [
-            {
-                'controller_id': 2,
-                'color': (0, 0, 255),  # Blue
-                'frame': 0,
-            },
-            {
-                'controller_id': 0,
-                'color': (255, 0, 0),  # Red
-                'frame': 0,
-            },
-            {
-                'controller_id': 3,
-                'color': (255, 255, 0),  # Yellow
-                'frame': 0,
-            },
-            {
-                'controller_id': 1,
-                'color': (0, 255, 0),  # Green
-                'frame': 0,
-            },
-        ]
-
-        # Calculate color-based priority
-        for selection in controller_selections:
-            color = selection['color']
-            if color == (255, 0, 0):  # Red
-                selection['priority'] = 0
-            elif color == (0, 255, 0):  # Green
-                selection['priority'] = 1
-            elif color == (0, 0, 255):  # Blue
-                selection['priority'] = 2
-            elif color == (255, 255, 0):  # Yellow
-                selection['priority'] = 3
-            else:
-                selection['priority'] = 999
-
-        # Sort by priority
-        controller_selections.sort(key=operator.itemgetter('priority'))
-
-        # Should be sorted by color: Red, Green, Blue, Yellow
-        expected_order = [
-            (255, 0, 0),  # Red
-            (0, 255, 0),  # Green
-            (0, 0, 255),  # Blue
-            (255, 255, 0),  # Yellow
-        ]
-
-        for i, selection in enumerate(controller_selections):
-            assert selection['color'] == expected_order[i]
-            assert selection['priority'] == i
-
 
 class TestShoulderButtonFunctionality:
     """Test shoulder button functionality for controller navigation."""
@@ -276,63 +180,6 @@ class TestShoulderButtonFunctionality:
 
 class TestSelectionBoxColorMatching:
     """Test that selection box colors match indicator colors."""
-
-    def test_keyboard_selection_box_color(self):
-        """Test that keyboard selection box is white."""
-        # Mock keyboard selection
-        keyboard_selection = {
-            'type': 'keyboard',
-            'color': (255, 255, 255),  # White
-            'frame': 0,
-        }
-
-        # The selection box should match the indicator color
-        expected_box_color = (255, 255, 255)  # White
-        assert keyboard_selection['color'] == expected_box_color
-
-    def test_controller_selection_box_color(self):
-        """Test that controller selection box matches controller color."""
-        # Mock controller selections with different colors
-        controller_selections = [
-            {
-                'type': 'controller_0',
-                'color': (255, 0, 0),  # Red
-                'frame': 0,
-            },
-            {
-                'type': 'controller_1',
-                'color': (0, 255, 0),  # Green
-                'frame': 0,
-            },
-        ]
-
-        # Each selection box should match its indicator color
-        for selection in controller_selections:
-            expected_box_color = selection['color']
-            assert selection['color'] == expected_box_color
-
-    def test_selection_box_color_priority(self):
-        """Test that selection box color is determined by selection type."""
-        # Mock mixed selections
-        selections = [
-            {
-                'type': 'keyboard',
-                'color': (255, 255, 255),  # White
-                'frame': 0,
-            },
-            {
-                'type': 'controller_0',
-                'color': (255, 0, 0),  # Red
-                'frame': 0,
-            },
-        ]
-
-        # Keyboard should have white box, controller should have red box
-        for selection in selections:
-            if selection['type'] == 'keyboard':
-                assert selection['color'] == (255, 255, 255)
-            elif isinstance(selection['type'], str) and selection['type'].startswith('controller'):
-                assert selection['color'] in {(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)}
 
 
 class TestFilmStripScrolling:

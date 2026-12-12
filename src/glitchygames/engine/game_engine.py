@@ -37,7 +37,7 @@ import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock, events
-from glitchygames.ai_link import REPLAY_OFF_REASON, AiLink, create_link, log_lucid_circuit_off
+from glitchygames.ai_link import AiLink, create_link, log_lucid_circuit_off
 from glitchygames.argument_types import non_negative_int, unit_interval
 from glitchygames.backgrounds import (
     DEFAULT_BACKGROUND_PATTERN,
@@ -51,6 +51,7 @@ from glitchygames.checks import required
 from glitchygames.color import PURPLE
 from glitchygames.crt_power_on import (
     CrtPowerOnMode,
+    EventPump,
     PowerOnOutcome,
     play_power_on,
     play_power_on_async,
@@ -76,11 +77,21 @@ from glitchygames.exit_codes import BUG_REPORT_HINT, ExitCode
 from glitchygames.feature_flags import (
     FEATURE_FLAG_GROUP_TITLE,
     FLAG_OPTIONS_SLOT,
+    REPLAY_OFF_REASON,
     add_flag_arguments,
     flag_state_lines,
     take_flag_options,
 )
 from glitchygames.fonts import FontManager
+from glitchygames.fonts.downloads import (
+    FontDownloadsVariableError,
+    reason_the_variable_forbids_font_downloads,
+)
+from glitchygames.fonts.font_manager import (
+    FONT_SYSTEM_MEANING_HEADER_FIELD,
+    FONT_SYSTEM_THREE_VALUE_MEANING,
+)
+from glitchygames.fonts.resolver import declared_font_ids, game_font_package
 from glitchygames.host import GameHost, HostSources
 from glitchygames.input.device_listing import list_input_devices
 from glitchygames.input.devices import LiveDeviceRegistry, ReplayController
@@ -101,6 +112,7 @@ from glitchygames.recording import (
     CUSTOM_EVENT_TYPES_HEADER_FIELD,
     DEVICE_ENUMERATION_FIELD,
     DEVICES_HEADER_FIELD,
+    FONTS_HEADER_FIELD,
     MIDI_PORTS_HEADER_FIELD,
     RECORDED_AT_HEADER_FIELD,
     SAVES_HEADER_FIELD,
@@ -111,6 +123,7 @@ from glitchygames.recording import (
     custom_event_types_header,
     discard_custom_events_queued_before_the_run,
     discard_events_left_at_the_runs_end,
+    fonts_header,
     forget_pending_posts,
     json_safe_value,
     pending_internal_posts,
@@ -182,6 +195,7 @@ from glitchygames.replay.tools.registry import (
 from glitchygames.replay.tools.settings import find_project_root, stored_path
 from glitchygames.replay.viewer import run_watched_replay_async
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.screen_fit import FitScreen, desktop_size_of_the_window, fitted_resolution
 from glitchygames.sources import (
     active_sources,
     install_sources,
@@ -211,6 +225,7 @@ if TYPE_CHECKING:
     from glitchygames.audio.startup import StartupSounds
     from glitchygames.audio.voices import ChannelPartition
     from glitchygames.crt_power_on_sound import CrtPowerOnSound
+    from glitchygames.fonts.loader import FontStart, FontStartOutcome
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
 
@@ -231,7 +246,45 @@ TEST_MODE = False
 PYGAME_MIN_MAJOR_VERSION = 2
 PYGAME_MIN_MINOR_VERSION = 2
 
+# A declared default resolution is a (width, height) pair
+DECLARED_RESOLUTION_LENGTH = 2
 GAME_NOT_INITIALIZED_MSG = 'Game not initialized.  Pass a game class to the GameEngine constructor.'
+# Device events (a device came, went or was remapped), handed to the managers while the power-on
+# and the font screens pump the doors (GameEngine.follow_device_events)
+JOYSTICK_DEVICE_EVENTS: frozenset[int] = frozenset({pygame.JOYDEVICEADDED, pygame.JOYDEVICEREMOVED})
+CONTROLLER_DEVICE_EVENTS: frozenset[int] = frozenset({
+    pygame.CONTROLLERDEVICEADDED,
+    pygame.CONTROLLERDEVICEREMOVED,
+    pygame.CONTROLLERDEVICEREMAPPED,
+})
+
+
+class DeviceFollowingPump:
+    """A doors' pump whose batches pass through the engine's managers' device handling first.
+
+    The CRT power-on and the font screens pump the doors before the game is built
+    (``GameEngine.follow_device_events``).
+    """
+
+    def __init__(
+        self: Self,
+        *,
+        inner: EventPump,
+        follow: Callable[..., list[pygame.event.Event]],
+    ) -> None:
+        """Pump ``inner``, handing each batch to ``follow`` (its ``pygame_events``)."""
+        self.inner = inner
+        self.follow = follow
+
+    def pump_events(self: Self) -> list[pygame.event.Event]:
+        """Take ``inner``'s batch, its device events handed on first.
+
+        Returns:
+            The batch.
+        """
+        return self.follow(pygame_events=self.inner.pump_events())
+
+
 ASYNC_RUN_NEEDS_HOST_MSG = (
     'start_async() runs live games and watched replays only: a headless replay never gives '
     'control back between frames; run it with start()'
@@ -1092,7 +1145,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             -f, --target-fps (default: the game's TARGET_FPS, else 60.01; 0 = uncapped)
             --fps-log-interval-ms
             -w, --windowed, --no-windowed (default: windowed)
-            -r, --resolution
+            -r, --resolution (default: 800x480, or the game's DEFAULT_RESOLUTION, a size
+                or a FitScreen resolved as the engine starts)
             --use-gfxdraw
             --update-type
             --video-driver
@@ -1432,6 +1486,51 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         return float(game_target_fps)
 
+    @staticmethod
+    def declared_default_resolution(
+        *, game: type[Scene] | Scene
+    ) -> tuple[int, int] | FitScreen | None:
+        """Return the game's DEFAULT_RESOLUTION, checked, or None when it declares none.
+
+        Args:
+            game: The game scene class or instance, which may declare DEFAULT_RESOLUTION.
+
+        Returns:
+            tuple[int, int] | FitScreen | None: The (width, height) in pixels, a fit the engine
+                resolves to pixels as it starts (``glitchygames.screen_fit``), or None for the
+                engine's.
+
+        Raises:
+            TypeError: If it is neither None, a FitScreen nor a pair of (non-bool) integers.
+            ValueError: If a side is not positive.
+
+        """
+        # Looked up by name: DEFAULT_RESOLUTION is optional on a game (Scene declares None)
+        declared: object = getattr(game, 'DEFAULT_RESOLUTION', None)
+        if declared is None:
+            return None
+        # A FitScreen checked its aspect when it was made (pydantic)
+        if isinstance(declared, FitScreen):
+            return declared
+
+        scene_class = scene_class_of(game)
+        sides = cast('tuple[object, ...]', declared) if isinstance(declared, tuple) else ()
+        if len(sides) != DECLARED_RESOLUTION_LENGTH or not all(
+            isinstance(side, int) and not isinstance(side, bool) for side in sides
+        ):
+            message = (
+                f'{scene_class.__name__}.DEFAULT_RESOLUTION must be None, a FitScreen or a '
+                f'(width, height) tuple of integers, got {declared!r}'
+            )
+            raise TypeError(message)
+        if min(cast('tuple[int, int]', declared)) <= 0:
+            message = (
+                f'{scene_class.__name__}.DEFAULT_RESOLUTION must be positive, got {declared!r}'
+            )
+            raise ValueError(message)
+        width, height = cast('tuple[int, int]', declared)
+        return (width, height)
+
     @classmethod
     def initialize_arguments(cls, game: type[Scene] | Scene) -> dict[str, Any]:
         """Initialize the game arguments.
@@ -1455,6 +1554,19 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         )
 
         parser = GameEngine.args(parser)
+
+        # The game's own default resolution replaces the engine's as the option's default, so an
+        # explicit --resolution still wins, the help shows the default this game has, and a
+        # recording stores the resolution the run really used (as it does for the engine's). A
+        # FitScreen stays the default as it is (--help shows "fits the screen at 16:9"): the
+        # desktop it fits can be read only once the display has started, where __init__
+        # resolves it (_resolve_a_fitted_resolution)
+        declared_resolution = cls.declared_default_resolution(game=game)
+        if isinstance(declared_resolution, FitScreen):
+            parser.set_defaults(resolution=declared_resolution)
+        elif declared_resolution is not None:
+            width, height = declared_resolution
+            parser.set_defaults(resolution=f'{width}x{height}')
 
         # args is a class method, which allows us to call it before initializing a game
         # object, which allows us to query all of the game engine objects for their
@@ -1498,6 +1610,24 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         )
 
         return options
+
+    def _resolve_a_fitted_resolution(self: Self) -> None:
+        """Turn a FitScreen default into the run's ``--resolution``, once, as the run starts.
+
+        Called right after ``pygame.init()``, before the window opens: the fit is display 0's
+        desktop less the stated margins, or the reference desktop's on a driver without one
+        (``glitchygames.screen_fit``). From here on the options hold the size as any other
+        ``--resolution``: the startup options block and a recording's header show it, and a
+        replay (whose recorded options are in place already, holding a size) never fits again.
+        An explicit ``--resolution`` is a string, never a fit, and is left alone.
+        """
+        resolution: object = self.options.get('resolution')
+        if not isinstance(resolution, FitScreen):
+            return
+        fitted = fitted_resolution(fit=resolution)
+        self.log.info('Default resolution: %s, %s', resolution, fitted)
+        self.options['resolution'] = fitted
+        self.desired_resolution = fitted
 
     def _warn_about_a_pygame_that_may_own_the_signals(self: Self) -> None:
         """Warn when pygame runs already, started without SDL's signal handlers turned off.
@@ -1570,6 +1700,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # This engine's parsed command line (audit C8: its own; GameEngine.OPTIONS is a
         # read-only view of it), set before the engine is current below
         self.options: dict[str, Any] = options
+        # The window sizes already warned about as larger than the desktop, so each distinct
+        # size warns once, not on every resize event (see the warning's own method below)
+        self._window_sizes_warned_as_larger_than_the_desktop: set[tuple[int, int]] = set()
         # The context's feature flags are this command line's from here on, before anything
         # reads one or a recording's options are put in place (glitchygames/feature_flags.py)
         take_flag_options(options=options)
@@ -1602,6 +1735,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # one inside this one would find pygame started and resize this one's window), and a
         # tool that runs no game needs none
         self._run_game_flag_tool(game=game, options=options)
+
+        # A misconfigured GLITCHYGAMES_FONT_DOWNLOADS is the user's to fix: refused on every run,
+        # whether or not a declared font is missing (glitchygames/fonts/downloads.py rule 2)
+        self._refuse_a_bad_font_downloads_variable()
 
         # A replay's recorded options and seed are in place from here on (start_replay), so
         # everything below reads the options as the recorded run did
@@ -1692,6 +1829,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # Initialize all of the Pygame modules.
         self.init_pass, self.init_fail = pygame.init()
         self.print_game_info(game=game)
+        # The display has started, so a FitScreen default can read the desktop it fits
+        self._resolve_a_fitted_resolution()
 
         # Enable fast events for multithreaded applications on older
         # versions of pygame, or use the new event loop for newer
@@ -1780,6 +1919,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         # Resolution initialization.
         # Convert our resolution to a tuple
+        # The window opens at that size on every platform (the owner, 2026-11-24, removed the
+        # 2019 Raspberry Pi rule that forced 800x480 on 32-bit ARM Linux, to retest on modern OSes)
         resolution_parts: list[str] = str(self.desired_resolution).split('x')
         desired_width: str = resolution_parts[0]
         desired_height: str = resolution_parts[1]
@@ -1795,10 +1936,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 pygame.FULLSCREEN | pygame.DOUBLEBUF | pygame.SCALED | pygame.RESIZABLE
             )
 
-        self.desired_resolution = self.suggested_resolution(
-            int(desired_width),
-            int(desired_height),
-        )
+        self.desired_resolution = (int(desired_width), int(desired_height))
 
         # window icon and system tray/dock icon
         self.initialize_system_icons()
@@ -1842,6 +1980,13 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # Every joystick and game controller the game sees (glitchygames/input/input_devices.py),
         # following the joystick and controller managers; built with them
         self.input_devices: InputDevices = InputDevices()
+        # True once a live run opened its input devices before the game is built, for the CRT
+        # power-on and the font screens (open_input_devices_before_the_game): the game is then
+        # built with those managers and devices, never a second opening
+        self._input_devices_opened_before_the_game = False
+        # True once a device came, went or was remapped before the game was built
+        # (follow_device_events): a recorded run then opens its devices again at the build
+        self._device_events_followed_before_the_game = False
         # The live devices while a playback scope plays on its own (enter_playback_devices)
         self._live_devices_behind_scope: LiveDevicesBehindScope | None = None
 
@@ -1900,6 +2045,40 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # A scene manager made before this display (pygame started first) holds the surface
         # of the display it saw then, which a --headless restart closed: it draws on this one
         self.scene_manager.screen = self.screen
+        self._warn_when_the_window_is_larger_than_the_desktop()
+
+    def _warn_when_the_window_is_larger_than_the_desktop(self: Self) -> None:
+        """Warn, once per distinct size, when the window is wider or taller than the desktop.
+
+        A window larger than the desktop runs off its edge, and nothing else notices: a 1920x1080
+        default opened at full size on a 1728x1117-point screen (windowed SCALED scales only by
+        whole factors, glitchygames/screen_fit.py). Checked as the window opens and on every
+        resize event. Skipped in a headless run, on a render target (no window of its own) and
+        on drivers with no real desktop (dummy, offscreen). The window's size and the desktop's
+        are both points on macOS (``desktop_size_of_the_window``).
+        """
+        if self.options.get('headless') or render_target() is not None:
+            return
+        desktop_size = desktop_size_of_the_window()
+        if desktop_size is None:
+            return
+        window_width, window_height = pygame.display.get_window_size()
+        window_size = (int(window_width), int(window_height))
+        desktop_width, desktop_height = desktop_size
+        if window_size[0] <= desktop_width and window_size[1] <= desktop_height:
+            return
+        if window_size in self._window_sizes_warned_as_larger_than_the_desktop:
+            return
+        self._window_sizes_warned_as_larger_than_the_desktop.add(window_size)
+        self.log.warning(
+            'The window (%sx%s) is larger than the desktop (%sx%s) and runs off its edge: ask '
+            'for a size that fits with --resolution WIDTHxHEIGHT, or give the game a fitted '
+            'default (DEFAULT_RESOLUTION = FitScreen(aspect=(16, 9)), glitchygames.screen_fit).',
+            window_size[0],
+            window_size[1],
+            desktop_width,
+            desktop_height,
+        )
 
     def initialize_event_handlers(self: Self) -> None:
         """Initialize event handlers.
@@ -2099,36 +2278,6 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self.log.info('Game Title: %s', game.NAME)
         self.log.info('Game Version: %s', game.VERSION)
 
-    def suggested_resolution(
-        self: Self,
-        desired_width: int = 0,
-        desired_height: int = 0,
-    ) -> tuple[int, int]:
-        """Suggest a resolution.
-
-        Args:
-            desired_width (int): The desired width.
-            desired_height (int): The desired height.
-
-        Returns:
-            tuple[int, int]: The suggested resolution.
-
-        """
-        # For Ubuntu 19.04, we can't reset the original res
-        # so let's just let the system figure it out.
-        if platform.system() == 'Linux':
-            if 'arm' not in platform.machine():
-                self.log.info('Ignoring full screen resolution change on Linux.')
-            else:
-                # RPi Hack
-                #
-                # The Raspberry Pi screen exposes
-                # 2 resolutions, but only one works properly
-                desired_width = 800
-                desired_height = 480
-
-        return (int(desired_width), int(desired_height))
-
     @classmethod
     def set_cursor(
         cls,
@@ -2226,23 +2375,33 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self.log.info('Window Title: %s', title)
         self.log.info('Icon Title: %s', icontitle)
 
-    def _initialize_event_managers(self: Self) -> None:
-        """Initialize all event managers for the game engine."""
-        self.registered_events = {}
-        # The managers are shared instances (ResourceManager): this run builds its own, opening
-        # devices through its own doors, instead of getting an earlier run's in this process
+    def open_input_devices_before_the_game(self: Self) -> None:
+        """Open the joysticks and game controllers before the power-on and the font screens.
+
+        A live run (``start``, ``start_async``) calls it before the CRT power-on and the font
+        step, so a game pad can skip the one and answer the other (glitchygames/fonts/
+        loading_screen.py, rule 7). The managers open the devices through the devices door as
+        they always do; ``_initialize_event_managers`` keeps them, so the game is built with the
+        same managers and devices. Nothing is recorded differently: a recording takes the
+        door's answers into its header when it starts, after the game is built, whenever they
+        were given; a recorded run whose devices changed before the build opens them again
+        there (``_reopen_devices_for_a_recording``). A replay and a hosted start open their
+        devices with the game, as before.
+        """
+        # The managers tell the scene manager what devices did; with no scene yet it passes
+        # that on to this engine (unhandled device events are not errors), which the setter
+        # names here, before the game is built, rather than in _build_game. The engine's own
+        # audio before the build is made from this engine already (audio_for). Once per run:
+        # a recorded run's reopen comes back here, and the setter logs (review M1a)
+        if self.scene_manager.game_engine is not self:
+            self.scene_manager.game_engine = self
+        # A new run's own managers, not an earlier run's in this process (as below)
         events.ResourceManager.release_shared_instances()
-        from glitchygames.events.app import AppEventManager
+        self._open_input_device_managers()
+        self._input_devices_opened_before_the_game = True
 
-        self.app_manager = AppEventManager(game=self.scene_manager)
-        self.audio_manager = AudioEventManager(game=self.scene_manager)
-
-        # Partition the mixer's channels now, before anything can play (sound engine impl spec
-        # 7.1), unless the game's construction already asked for audio
-        self.reserved_channel_partition()
-
-        self.drop_manager = DropEventManager(game=self.scene_manager)
-
+    def _open_input_device_managers(self: Self) -> None:
+        """Make the controller and joystick managers, opening the devices, and follow them."""
         # Which devices and events the game sees (glitchygames/input/input_devices.py, rule 2):
         # auto (the default) both layers, a mapped pad dispatching its controller events and
         # any other device its joystick events; joystick the joystick layer only; controller
@@ -2257,12 +2416,96 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         else:
             self.controller_manager = ControllerEventManager(game=self.scene_manager)
             LOG.info('Input mode: %s (SDL Game Controller API)', input_mode)
+        self.joystick_manager = JoystickEventManager(game=self.scene_manager)
+
+        # The devices the managers just opened (no scene is running yet to be told)
+        self.input_devices = InputDevices(input_mode=input_mode)
+        self._synchronize_input_devices()
+
+    def follow_device_events(
+        self: Self, *, pygame_events: Sequence[pygame.event.Event]
+    ) -> list[pygame.event.Event]:
+        """Hand a batch's device events to the managers before the game is built.
+
+        The power-on and the font screens pump the doors themselves; a pad plugged in or
+        pulled out meanwhile is opened or forgotten as the game's frames would do it, so the
+        game is built with it (``open_input_devices_before_the_game``). Input events are left
+        to the screens.
+
+        Args:
+            pygame_events: One pumped batch.
+
+        Returns:
+            The batch, unchanged.
+        """
+        for pygame_event in pygame_events:
+            if pygame_event.type in JOYSTICK_DEVICE_EVENTS:
+                self._device_events_followed_before_the_game = True
+                self.process_joystick_event(events.HashableEvent.from_pygame(pygame_event))
+            elif pygame_event.type in CONTROLLER_DEVICE_EVENTS:
+                self._device_events_followed_before_the_game = True
+                self.process_controller_event(events.HashableEvent.from_pygame(pygame_event))
+        return list(pygame_events)
+
+    def _reopen_devices_for_a_recording(self: Self) -> None:
+        """Open the devices again at the build when a recorded run followed a device event.
+
+        Review F2. A recording starts after the build, so a device event the power-on or the
+        font screens followed is in none of its frames, while its header holds every door
+        answer since the early open: the replay, which opens its devices with the game, would
+        open the devices as they were before the event. So when ``--record-trace`` is given and
+        a device came or went before the build, the door's records so far are dropped and the
+        managers are made again, opening the devices as they are now: the header then holds
+        what a run that opened them at the build would hold, and the replay opens the devices
+        the recorded game had. Only then is a device opened a second time (a live run that
+        records nothing keeps the early managers, whatever happened).
+        """
+        if not (self._device_events_followed_before_the_game and self.options.get('record_trace')):
+            return
+        registry = active_sources().devices()
+        registry.take_opened_descriptors()
+        registry.take_enumeration_answers()
+        registry.take_opened_midi_ports()
+        self.open_input_devices_before_the_game()
+
+    def _initialize_event_managers(self: Self) -> None:
+        """Initialize all event managers for the game engine."""
+        self.registered_events = {}
+        opened_before = self._input_devices_opened_before_the_game
+        # The managers are shared instances (ResourceManager): this run builds its own, opening
+        # devices through its own doors, instead of getting an earlier run's in this process.
+        # Those it opened before the game was built are kept, with their devices
+        events.ResourceManager.release_shared_instances(
+            keeping=(
+                [
+                    manager
+                    for manager in (self.controller_manager, self.joystick_manager)
+                    if manager is not None
+                ]
+                if opened_before
+                else []
+            )
+        )
+        from glitchygames.events.app import AppEventManager
+
+        self.app_manager = AppEventManager(game=self.scene_manager)
+        self.audio_manager = AudioEventManager(game=self.scene_manager)
+
+        # Partition the mixer's channels now, before anything can play (sound engine impl spec
+        # 7.1), unless the game's construction already asked for audio
+        self.reserved_channel_partition()
+
+        self.drop_manager = DropEventManager(game=self.scene_manager)
+
+        # The joysticks and game controllers (opened, with the devices the game sees), unless
+        # this run opened them before the game was built
+        if not opened_before:
+            self._open_input_device_managers()
 
         self.touch_manager = TouchEventManager(game=self.scene_manager)
         # https://glitchy-games.atlassian.net/browse/GG-23
         self.font_manager = FontManager(game=self.scene_manager)
         self.game_manager = GameEventManager(game=self.scene_manager)
-        self.joystick_manager = JoystickEventManager(game=self.scene_manager)
         self.keyboard_manager = KeyboardEventManager(game=self.scene_manager)
         self.midi_manager = MidiEventManager(
             game=self.scene_manager,
@@ -2271,10 +2514,6 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         )
         self.mouse_manager = MouseEventManager(game=self.scene_manager)
         self.window_manager = WindowEventManager(game=self.scene_manager)
-
-        # The devices the managers just opened (no scene is running yet to be told)
-        self.input_devices = InputDevices(input_mode=input_mode)
-        self._synchronize_input_devices()
 
     def _synchronize_input_devices(self: Self) -> None:
         """Follow the managers' devices, telling the active scene which came and went.
@@ -2494,14 +2733,15 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         Returns:
             The game and scene class names, engine, pygame and Python versions, the screen
-            size, every command-line option (JSON-safe), the start time and the random seed.
+            size, every command-line option (JSON-safe), the start time, the random seed and the
+            declared fonts as they resolved (``fonts_header``).
 
         """
         active_scene = self.scene_manager.active_scene
         engine_version = installed_engine_version()
-        # The running game's scene (_build_game built it before any recording starts)
-        game: Scene = self.running_game.instance
-        game_class = type(game)
+        # The game's class, known from construction: a recording may start before the scene is
+        # built (a constructed engine's header named NoneType when this read the instance)
+        game_class: type[Scene] = self.running_game.game_class
         return {
             'game_class': game_class.__name__,
             # With the class name, tells apart two games whose classes share a name
@@ -2514,6 +2754,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             'pygame_version': pygame.version.ver,
             'python_version': platform.python_version(),
             'screen_size': [self.screen_width, self.screen_height],
+            # Says --font-system's three values (auto, pygame, freetype) are what `options` holds;
+            # a recording without it is older, and its freetype replays as auto
+            FONT_SYSTEM_MEANING_HEADER_FIELD: FONT_SYSTEM_THREE_VALUE_MEANING,
             # Path options relative to the project root (stored_options)
             'options': {
                 str(name): json_safe_value(value)
@@ -2527,6 +2770,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             # The engine's custom event ids this run allocated: a replay in a process that
             # allocated them otherwise moves the recorded events to its own (BUGS.md #211.1)
             CUSTOM_EVENT_TYPES_HEADER_FIELD: custom_event_types_header(),
+            # Each declared font as it resolved at the game's start: a replay pins them or
+            # refuses (rule 1 of glitchygames/replay/driver.py)
+            FONTS_HEADER_FIELD: fonts_header(
+                font_ids=declared_font_ids(
+                    game_class=game_class, font_name_option=self.options.get('font_name')
+                ),
+                game_package=game_font_package(game_class=game_class),
+            ),
             # Each run's provenance, newest first (glitchygames/recording_history.py): this one
             # paces its frames when it has a target FPS (0 is uncapped)
             MEASUREMENT_RUNS_HEADER_FIELD: [
@@ -3010,6 +3261,24 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             if refusal_reason is not None:
                 self.log.error('Cannot write %s: %s', flag, refusal_reason)
                 exit_with(exit_code=ExitCode.CANNOT_WRITE_OUTPUT)
+
+    def _refuse_a_bad_font_downloads_variable(self: Self) -> None:
+        """Exit with ExitCode.OPTIONS_REFUSED if ``GLITCHYGAMES_FONT_DOWNLOADS`` holds a bad value.
+
+        Only unset and ``never`` are allowed (glitchygames/fonts/downloads.py rule 2). Checked as
+        the engine is made, on every run, so a typo (or an empty value from a CI template) is
+        reported as the configuration error it is, naming the variable and the values it allows,
+        and never as a crash when a game first needs a download.
+        """
+        try:
+            reason_the_variable_forbids_font_downloads()
+        except FontDownloadsVariableError as error:
+            refusal = error
+        else:
+            return
+        # Logged without a traceback: the message names the variable and the values it allows
+        self.log.error('Cannot start: %s', refusal)
+        exit_with(exit_code=ExitCode.OPTIONS_REFUSED, cause=refusal)
 
     def _refuse_a_forced_power_on_during_a_run(self: Self, *, options: dict[str, Any]) -> None:
         """Exit with ExitCode.OPTIONS_REFUSED for --crt-power-on on with a replay or recording.
@@ -3917,13 +4186,15 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         profiler = self._begin_start()
         with self._crash_boundary(profiler=profiler):
             if self._begin_run():
+                font_start = self._font_start()
+                self._open_input_devices_for_a_live_run()
                 if self._power_on_plays():
                     sound_cues = self._power_on_sound_cues()
                     startup_sounds = self._prepared_startup_sounds()
                     self._hand_back_power_on(
                         outcome=await play_power_on_async(
                             screen=self.screen,
-                            sources=active_sources(),
+                            sources=self._pump_before_the_game(inner=active_sources()),
                             wait_for_tick=wait_for_tick,
                             sound_cues=sound_cues,
                             idle_work=(
@@ -3932,6 +4203,15 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                         ),
                         sound_cues=sound_cues,
                     )
+                if self.host is not None and not self._fonts_let_the_game_start(
+                    outcome=await self.host.prepare_fonts_async(
+                        start=font_start,
+                        screen=self.screen,
+                        wait_for_tick=wait_for_tick,
+                        pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
+                    )
+                ):
+                    return
                 self._build_game(paced_by_timer=False)
                 await run_frames()
 
@@ -4076,22 +4356,52 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 exit_with(exit_code=ExitCode.INTERNAL_ERROR, cause=teardown_error)
         self._end_run(exit_code=exit_code, run_error=run_error)
 
+    def _open_input_devices_for_a_live_run(self: Self) -> None:
+        """Open the input devices before the power-on and the font step, in a live run only.
+
+        A live run has a host; a replay (no host) opens its recording's devices with the game,
+        as its doors serve them (``open_input_devices_before_the_game``).
+        """
+        if self.host is not None:
+            self.open_input_devices_before_the_game()
+
+    def _pump_before_the_game(self: Self, *, inner: EventPump) -> EventPump:
+        """Give the power-on and the font screens ``inner``'s pump, following device events.
+
+        Returns:
+            A pump handing each batch's device events to the managers first when they were
+                opened before the game (``follow_device_events``), else ``inner``.
+        """
+        if not self._input_devices_opened_before_the_game:
+            return inner
+        return DeviceFollowingPump(inner=inner, follow=self.follow_device_events)
+
     def _run_game(self: Self) -> None:
         """Construct the game and run its scenes: the whole run inside start()'s crash boundary."""
         if not self._begin_run():
             return
+        font_start = self._font_start()
+        self._open_input_devices_for_a_live_run()
         if self._power_on_plays():
             sound_cues = self._power_on_sound_cues()
             startup_sounds = self._prepared_startup_sounds()
             self._hand_back_power_on(
                 outcome=play_power_on(
                     screen=self.screen,
-                    sources=active_sources(),
+                    sources=self._pump_before_the_game(inner=active_sources()),
                     sound_cues=sound_cues,
                     idle_work=None if startup_sounds is None else startup_sounds.compile_for,
                 ),
                 sound_cues=sound_cues,
             )
+        if self.host is not None and not self._fonts_let_the_game_start(
+            outcome=self.host.prepare_fonts(
+                start=font_start,
+                screen=self.screen,
+                pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
+            )
+        ):
+            return
         self._build_game(paced_by_timer=True)
         if self.host is not None:
             self.host.run(scene_manager=self.scene_manager)
@@ -4143,8 +4453,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         Called only when the picture plays (``_power_on_plays``), so the sound keeps the
         picture's rules: never under ``--headless`` (auto), before a replay, an audit, a
         rebaseline or a recording (feature spec 12.1, AUD-CRT-002). The audio engine is made
-        here, before the game is built and so before ``SceneManager.game_engine`` is set, from
-        this engine's options and channel partition (``SceneManager.audio_for``): the game's
+        here, before the game is built, from this engine's options and channel partition
+        (``SceneManager.audio_for``, whether or not ``SceneManager.game_engine`` is set yet: a
+        live run sets it as it opens the input devices first): the game's
         ``scene_manager.audio`` is then this same engine (rulings R34, R35).
 
         Returns:
@@ -4246,8 +4557,13 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # The setter gives the scene manager this engine's options (manager.engine_options).
         # Before the game is built: a constructor asking for scene_manager.audio (a sprite
         # loading its sound) gets an audio engine made from these options, where it once got
-        # cache ram and the default partition whenever the CRT power-on had not made one first
-        self.scene_manager.game_engine = self
+        # cache ram and the default partition whenever the CRT power-on had not made one first.
+        # A live run already set it as it opened its devices (review M1: once per start)
+        if self.scene_manager.game_engine is not self:
+            self.scene_manager.game_engine = self
+
+        # A recorded run whose devices changed before the build opens them again (review F2)
+        self._reopen_devices_for_a_recording()
 
         # Build the game's scene: engine.game stays its class, the scene is running_game.instance
         scene = self.game(options=self.options)
@@ -4258,6 +4574,61 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self.scene_manager.switch_to_scene(scene)
         self._configure_timer_and_performance(paced_by_timer=paced_by_timer)
         self._start_requested_trace_recording()
+
+    def _font_start(self: Self) -> FontStart:
+        """Plan the game's declared fonts, beside its declared sounds (``Scene.FONTS``).
+
+        The plan (glitchygames/fonts/loader.py ``plan_declared_fonts``) is what the host's loader
+        fetches before the game is built. An id in no catalog raises ``UnknownFontError`` here,
+        inside the crash boundary, before the power-on plays (a programmer's error, refused at
+        start as an undeclarable sound is).
+
+        Returns:
+            The plan with ``--missing-fonts``, the command the report's fixes name, whether a
+            player can answer the window (not ``--headless``, not the dummy driver), and whether
+            the player chooses before any download (the browser: the loader's rule 7).
+        """
+        from glitchygames.fonts.loader import (
+            FontStart,
+            MissingFontsPolicy,
+            asks_before_downloading,
+            plan_declared_fonts,
+            player_can_answer,
+        )
+
+        return FontStart(
+            plan=plan_declared_fonts(
+                game_class=self.game, font_name_option=self.options.get('font_name')
+            ),
+            policy=MissingFontsPolicy(
+                self.options.get('missing_fonts', MissingFontsPolicy.ERROR.value)
+            ),
+            command_name=Path(sys.argv[0]).name,
+            player_can_answer=player_can_answer(
+                headless=bool(self.options.get('headless')),
+                video_driver=pygame.display.get_driver(),
+            ),
+            asks_before_downloading=asks_before_downloading(),
+        )
+
+    def _fonts_let_the_game_start(self: Self, *, outcome: FontStartOutcome) -> bool:
+        """Act on how the host's font step ended (glitchygames/fonts/loader.py, rules 3 and 5).
+
+        Args:
+            outcome: The host's answer.
+
+        Returns:
+            True to build the game; False when the window was closed during loading, so the run
+            ends normally with nothing built.
+
+        """
+        from glitchygames.fonts.loader import FontStartOutcome
+
+        if outcome is FontStartOutcome.REFUSED:
+            # A declared font is missing under --missing-fonts error (decision 15); the loader
+            # logged and showed (or wrote) the report
+            exit_with(exit_code=ExitCode.SERVICE_UNAVAILABLE)
+        return outcome is FontStartOutcome.START
 
     def _prepared_startup_sounds(self: Self) -> StartupSounds | None:
         """Make, once, the compile of the game's declared sounds (``Scene.SOUNDS``).
@@ -5000,6 +5371,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             bool: True if the event was handled, False otherwise.
 
         """
+        # A resize, by the player or by the game, may take the window past the desktop's edge
+        if event.type in {pygame.WINDOWRESIZED, pygame.WINDOWSIZECHANGED}:
+            self._warn_when_the_window_is_larger_than_the_desktop()
         dispatch: dict[int, Callable[..., Any]] = self._build_window_event_dispatch()
         handler = dispatch.get(event.type)
         if handler:

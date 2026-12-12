@@ -1,0 +1,348 @@
+"""Triode emotes, set B: emote_sad, emote_angry, emote_sleepy, emote_thinking, emote_idea.
+
+All facing the viewer ('s'), 8 frames each, looping. Props sit in the free corners (the head
+occupies x 7..25, y 1..19) and are drawn before finalize_canvas so they get the outline.
+"""
+
+import math
+from typing import TYPE_CHECKING, Final
+
+from mascot_demo_art.owls.triode.owl import (
+    EYE_GLYPHS,
+    Canvas,
+    Pose,
+    RingStyle,
+    draw_owl,
+    finalize_canvas,
+    sound_rings,
+)
+
+if TYPE_CHECKING:
+    from mascot_demo_art.owl_sprite import Animation, Frame
+
+FRAME_INTERVAL: Final = 0.16
+FRAME_COUNT: Final = 8
+
+# New colors, only the glyphs reserved for emotes_b in MODEL.md.
+PALETTE_EXTENSION: Final = {
+    'u': (255, 64, 32),  # anger red
+    'U': (168, 24, 12),  # anger dark red
+    'v': (255, 228, 90),  # bulb filament yellow
+    'V': (214, 150, 28),  # bulb amber shade
+    'W': (255, 251, 214),  # bulb white-hot
+}
+
+# Custom filament shapes, beside the owl's own. 'O P Q' orange, other glyphs are literal colors.
+EYE_SHAPES: Final = {
+    **EYE_GLYPHS,
+    'sad': ['.O.', 'OPO', 'O.O', 'OQO', '.O.'],  # a drooping, wet "o"
+    'one_based': ['.P.', 'OO.', '.O.', '.O.', 'OOO'],  # a 1 with a base serif
+    'sad_small': ['...', '...', '.O.', 'OPO', '.O.'],
+    'glare_left': ['uU.', '.uU', '.PQ', '.O.', '...'],  # slants down toward the beak
+    'glare_right': ['.Uu', 'Uu.', 'QP.', '.O.', '...'],
+    'glare_hot_left': ['Wu.', '.uU', '.Qu', '.O.', '...'],
+    'glare_hot_right': ['.uW', 'Uu.', 'uQ.', '.O.', '...'],
+}
+
+
+def draw_emote_owl(pose: Pose) -> Canvas:
+    """Draw the owl facing the viewer, not yet outlined, so props can be added.
+
+    Returns:
+        The canvas.
+
+    """
+    return draw_owl('s', pose, finalize=False, eye_glyphs=EYE_SHAPES)
+
+
+def finish(canvas: Canvas, pose: Pose) -> Frame:
+    """Outline the owl and its props and return the frame.
+
+    Returns:
+        The frame's rows.
+
+    """
+    finalize_canvas(canvas, pose)
+    return canvas.rows()
+
+
+# ----------------------------------------------------------------------------------------
+# Sad: eyes sag, lids droop, head hangs, tufts fall, tears roll down both cheeks.
+# ----------------------------------------------------------------------------------------
+# The frames the eyes shrink; a tear falls for this many frames of each eight, then splashes
+SAD_SMALL_FRAMES: Final = frozenset({3, 7})
+TEAR_FALL_FRAMES: Final = 6
+TEAR_BRIGHT_FRAMES: Final = 2
+
+
+def emote_sad() -> list[Frame]:
+    """Return the sad frames.
+
+    Returns:
+        The frames.
+
+    """
+    frames: list[Frame] = []
+    for index in range(FRAME_COUNT):
+        small = index in SAD_SMALL_FRAMES
+        pose = Pose(
+            breath=(0.0, 0.2, 0.5, 0.2, 0.0, 0.2, 0.5, 0.2)[index],
+            head_offset_y=1,
+            eye_left='sad_small' if small else 'sad',
+            eye_right='sad_small' if small else 'sad',
+            eye_lid=0.45 if small else 0.25,
+            tuft_lift=-2.0,
+            glow=0.2,
+            gem=0.2 + 0.1 * (index % 2),
+        )
+        canvas = draw_emote_owl(pose)
+        # two tear streams from the eyes: a falling bead each, offset in phase
+        for side_x, phase in ((12, 0), (20, 3)):
+            progress = (index + phase) % 8
+            if progress < TEAR_FALL_FRAMES:
+                tear_y = 11 + progress
+                canvas.paint(
+                    x=side_x, y=tear_y, glyph='G' if progress < TEAR_BRIGHT_FRAMES else 'g'
+                )
+                canvas.paint(x=side_x, y=tear_y + 1, glyph='g')
+                canvas.paint(x=side_x, y=tear_y + 2, glyph='h')
+            elif progress == TEAR_FALL_FRAMES:
+                canvas.paint(x=side_x - 1, y=17, glyph='h')
+                canvas.paint(x=side_x + 1, y=17, glyph='h')
+        # a little blue puddle forming under the owl is the shadow: leave it alone
+        frames.append(finish(canvas, pose))
+    return frames
+
+
+# ----------------------------------------------------------------------------------------
+# Angry: red glare, bristling tufts, trembling, an anger vein pulsing in the corner, steam.
+# ----------------------------------------------------------------------------------------
+SMALL_VEIN: Final = ['u.u', '.u.', 'u.u']
+BIG_VEIN: Final = ['uu.uu', 'uU.Uu', '..u..', 'uU.Uu', 'uu.uu']
+OPEN_BEAK_FRAMES: Final = frozenset({2, 3, 6, 7})
+ANGRY_RINGS: Final = RingStyle(near='u', far='U', half_angle=30.0)
+
+
+def anger_vein(canvas: Canvas, *, x: int, y: int, size: int) -> None:
+    """Draw the anger vein: none at size 0, small at 1, big beyond."""
+    if size == 0:
+        return
+    canvas.bitmap(rows=SMALL_VEIN if size == 1 else BIG_VEIN, x=x, y=y)
+
+
+def emote_angry() -> list[Frame]:
+    """Return the angry frames.
+
+    Returns:
+        The frames.
+
+    """
+    frames: list[Frame] = []
+    shake = (0, 1, 0, -1, 0, 1, 0, -1)
+    veins = (1, 2, 2, 1, 1, 2, 2, 1)
+    for index in range(FRAME_COUNT):
+        hot = index % 2 == 0
+        pose = Pose(
+            body_offset_x=shake[index],
+            breath=(0.9, 0.3, 0.9, 0.3, 0.9, 0.3, 0.9, 0.3)[index],
+            eye_left='glare_hot_left' if hot else 'glare_left',
+            eye_right='glare_hot_right' if hot else 'glare_right',
+            beak_open=1 if index in OPEN_BEAK_FRAMES else 0,
+            tuft_lift=2.0,
+            glow=0.9 if hot else 0.7,
+            gem=0.9 if hot else 0.6,
+        )
+        canvas = draw_emote_owl(pose)
+        sound_rings(
+            canvas,
+            phase=(index % 4) / 4.0,
+            center=(16.0, 11.0 + pose.body_offset_y),
+            style=ANGRY_RINGS,
+        )
+        anger_vein(canvas, x=25, y=0, size=veins[index])
+        frames.append(finish(canvas, pose))
+    return frames
+
+
+# ----------------------------------------------------------------------------------------
+# Sleepy: eyes droop to slits, head bobs and jerks up, Z's float into the corner.
+# ----------------------------------------------------------------------------------------
+SMALL_Z: Final = ['ggg', '.g.', 'ggg']
+BIG_Z: Final = ['gggg', '..g.', '.g..', 'gggg']
+# Lids this closed count as asleep; a nod this deep lowers the tufts further
+ASLEEP_LID: Final = 0.85
+DEEP_NOD: Final = 1
+DEEP_SLEEP_FRAMES: Final = frozenset({3, 4, 5})
+# A Z grows big halfway through its eight-frame flight
+BIG_Z_FROM: Final = 4
+Z_LAST_STEP: Final = 7
+
+
+def emote_sleepy() -> list[Frame]:
+    """Return the sleepy frames.
+
+    Returns:
+        The frames.
+
+    """
+    frames: list[Frame] = []
+    lids = (0.35, 0.5, 0.7, 0.9, 1.0, 1.0, 0.6, 0.4)
+    nods = (0, 1, 1, 2, 2, 2, 0, 0)
+    for index in range(FRAME_COUNT):
+        closed = lids[index] >= ASLEEP_LID
+        pose = Pose(
+            breath=(0.0, 0.3, 0.7, 1.0, 1.0, 0.7, 0.3, 0.0)[index],
+            head_offset_y=nods[index],
+            eye_left='line' if closed else '0',
+            eye_right='line' if closed else '0',
+            eye_lid=0.0 if closed else lids[index],
+            tuft_lift=-1.0 - (1 if nods[index] > DEEP_NOD else 0),
+            glow=0.2,
+            gem=0.25 + 0.15 * (1 if index in DEEP_SLEEP_FRAMES else 0),
+        )
+        canvas = draw_emote_owl(pose)
+        # Z's drift up and right and grow; two of them in flight at once
+        for phase in (0, 4):
+            step = (index + phase) % 8
+            big = step >= BIG_Z_FROM
+            pattern = BIG_Z if big else SMALL_Z
+            canvas.bitmap(
+                rows=pattern,
+                x=25 + min(step, Z_LAST_STEP) // 3,
+                y=12 - step if big else 11 - step,
+            )
+        frames.append(finish(canvas, pose))
+    return frames
+
+
+# ----------------------------------------------------------------------------------------
+# Thinking (the AI loading animation): numerals cycle in the eyes, the eyes glance up and
+# around, the chest rune pulses and a comet of cyan sparks orbits it, dots count up.
+# ----------------------------------------------------------------------------------------
+NUMERALS: Final = ('0', 'one_based', '3', '7', '8', '7', '3', 'one_based')
+ORBIT_CENTER: Final = (16.0, 21.0)
+ORBIT_RADIUS: Final = (5.0, 3.5)
+# The right eye runs three numerals ahead on this frame of each four
+RIGHT_EYE_AHEAD_FRAME: Final = 2
+LOADING_DOT: Final = ['cc', 'cd']
+
+
+def orbit_position(step: float) -> tuple[int, int]:
+    """Return a spark's pixel on its orbit around the chest, eight steps a turn.
+
+    Returns:
+        The pixel.
+
+    """
+    angle = step / 8.0 * 2.0 * math.pi - math.pi / 2.0
+    return (
+        round(ORBIT_CENTER[0] + math.cos(angle) * ORBIT_RADIUS[0]),
+        round(ORBIT_CENTER[1] + math.sin(angle) * ORBIT_RADIUS[1]),
+    )
+
+
+def emote_thinking() -> list[Frame]:
+    """Return the thinking frames.
+
+    Returns:
+        The frames.
+
+    """
+    frames: list[Frame] = []
+    pulse = (0.4, 0.6, 0.85, 1.0, 0.85, 0.6, 0.4, 0.3)
+    for index in range(FRAME_COUNT):
+        ahead = index % 4 == RIGHT_EYE_AHEAD_FRAME
+        pose = Pose(
+            breath=0.3 + 0.2 * math.sin(index / 8.0 * 2 * math.pi),
+            head_offset_x=(-1, -1, 0, 1, 1, 1, 0, -1)[index],
+            eye_left=NUMERALS[index],
+            eye_right=NUMERALS[(index + 3) % 8] if ahead else NUMERALS[index],
+            tuft_lift=1.0 if index % 2 else 0.0,
+            glow=0.4 + 0.5 * pulse[index],
+            gem=pulse[index],
+        )
+        canvas = draw_emote_owl(pose)
+        # comet of sparks circling the rune: cyan head, blue tail (dark enough to read on the belly)
+        for trail, glyph in ((0, 'c'), (1, 'n'), (2, 'K')):
+            x, y = orbit_position(index - trail)
+            canvas.paint(x=x, y=y, glyph=glyph)
+        # loading dots top right: count 1, 2, 3, then blank
+        dots = (index // 2) % 4
+        for dot_index in range(dots):
+            canvas.bitmap(rows=LOADING_DOT, x=24 + dot_index * 3, y=1)
+        frames.append(finish(canvas, pose))
+    return frames
+
+
+# ----------------------------------------------------------------------------------------
+# Idea: a glance up, a flicker, then a bulb lights up with rays and the eyes turn to stars.
+# ----------------------------------------------------------------------------------------
+BULB_OFF: Final = ['.ggg.', 'gdddg', 'gdddg', '.gdg.', '..y..', '..Y..']
+BULB_FLICKER: Final = ['.ggg.', 'gVvVg', 'gVvVg', '.gVg.', '..y..', '..Y..']
+BULB_ON: Final = ['.vvv.', 'vWvvV', 'vvvvV', '.vvV.', '..y..', '..Y..']
+BULB_BRIGHT: Final = ['.vWv.', 'vWWvV', 'vWvvV', '.vvV.', '..Z..', '..Y..']
+# The frame the owl jumps, the frames its head lifts and those it glances up
+JUMP_FRAME: Final = 3
+LIFTED_FRAMES: Final = frozenset({3, 4, 5})
+GLANCE_FRAMES: Final = frozenset({1, 2})
+BRIGHT_RAYS: Final = 2
+IDEA_RINGS: Final = RingStyle(near='v', far='V', half_angle=32.0, sides=(-1,))
+
+
+def emote_idea() -> list[Frame]:
+    """Return the idea frames.
+
+    Returns:
+        The frames.
+
+    """
+    frames: list[Frame] = []
+    bulbs = (None, BULB_OFF, BULB_FLICKER, BULB_ON, BULB_BRIGHT, BULB_BRIGHT, BULB_ON, BULB_ON)
+    eyes = ('0', '0', 'dot', 'bang', 'star', 'star', 'star', '0')
+    rays = (0, 0, 0, 1, 2, 2, 1, 0)
+    for index in range(FRAME_COUNT):
+        lifted = index in LIFTED_FRAMES
+        pose = Pose(
+            body_offset_y=-1 if index == JUMP_FRAME else 0,
+            breath=(0.0, 0.2, 0.4, 0.2, 0.6, 0.6, 0.3, 0.1)[index],
+            head_offset_y=-1 if lifted else 0,
+            eye_look_elevation=-6.0 if index in GLANCE_FRAMES else 0.0,
+            eye_left=eyes[index],
+            eye_right=eyes[index],
+            tuft_lift=2.0 if lifted else 0.0,
+            glow=0.5 + 0.1 * rays[index] * 4,
+            gem=0.5 + 0.25 * rays[index],
+        )
+        canvas = draw_emote_owl(pose)
+        if rays[index] >= 1:
+            sound_rings(canvas, phase=(index - 3) / 4.0, style=IDEA_RINGS)
+        bulb = bulbs[index]
+        if bulb is not None:
+            canvas.bitmap(rows=bulb, x=25, y=2)
+        if rays[index] >= 1:
+            canvas.paint(x=27, y=0, glyph='v')
+            canvas.paint(x=24, y=3, glyph='v')
+            canvas.paint(x=31, y=3, glyph='v')
+        if rays[index] == BRIGHT_RAYS:
+            canvas.paint(x=25, y=0, glyph='V')
+            canvas.paint(x=29, y=0, glyph='V')
+            canvas.paint(x=24, y=6, glyph='V')
+            canvas.paint(x=31, y=6, glyph='V')
+        frames.append(finish(canvas, pose))
+    return frames
+
+
+def animations() -> list[Animation]:
+    """Return emotes sad, angry, sleepy, thinking and idea.
+
+    Returns:
+        ``(namespace, frame interval, frames)`` for each.
+
+    """
+    return [
+        ('emote_sad', 0.2, emote_sad()),
+        ('emote_angry', 0.1, emote_angry()),
+        ('emote_sleepy', 0.25, emote_sleepy()),
+        ('emote_thinking', FRAME_INTERVAL, emote_thinking()),
+        ('emote_idea', 0.18, emote_idea()),
+    ]

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.easing import get_easing
 
 if TYPE_CHECKING:
@@ -132,10 +133,9 @@ class Tween[TargetT]:
         # Set the property on the target
         setattr(self._target, self._property_name, current_value)
 
-        # Mark sprite dirty for re-rendering if applicable.
-        # Only upgrade dirty 0→1; never downgrade 2→1 (2 = always redraw)
-        if isinstance(self._target, HasDirtyFlag) and self._target.dirty == 0:
-            self._target.dirty = 1
+        # Mark sprite dirty for re-rendering if applicable (one pinned at 2 stays pinned)
+        if isinstance(self._target, HasDirtyFlag):
+            mark_dirty_for_redraw(self._target)
 
         # Check if this iteration is complete.
         # Floating-point accumulation means sum(dt) may not exactly reach

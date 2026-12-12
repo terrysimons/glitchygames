@@ -8,7 +8,7 @@ import pytest
 
 from bitmappy import SPRITE_CONFIG_DIR
 from bitmappy.editor import AnimatedCanvasSprite, BitmapEditorScene
-from bitmappy.history import CanvasPanCommand, OperationType
+from bitmappy.history import CanvasPanCommand
 from bitmappy.panning import (
     MAX_PAN_DISTANCE,
     PanSession,
@@ -17,8 +17,10 @@ from bitmappy.panning import (
     transparent_pixel_for,
 )
 from glitchygames import events
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.testing.keys import qwerty_scancode
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -71,7 +73,7 @@ class TestStaticSaveKeepsSpriteMetadata:
 
         from glitchygames.sprites import AnimatedSprite
 
-        source_file = SPRITE_CONFIG_DIR / 'battle_axe.toml'
+        source_file = SPRITE_CONFIG_DIR / 'battle_axe.8-bit+.sprite.gg.toml'
         self.canvas.animated_sprite = AnimatedSprite(str(source_file))
         saved_file = tmp_path / 'battle_axe.toml'
 
@@ -124,23 +126,6 @@ PAINT_BLUE = (10, 10, 200, 255)
 CONTROL_AND_SHIFT = pygame.KMOD_CTRL | pygame.KMOD_SHIFT
 
 
-@pytest.fixture
-def real_editor(mocker) -> BitmapEditorScene:
-    """Build a real Bitmappy editor on the real display, with a fresh controller manager.
-
-    The editor starts with one animation ('strip_1') of one blank 32x32 frame.
-
-    Returns:
-        The editor.
-
-    """
-    from bitmappy.controllers.manager import MultiControllerManager
-
-    # The autouse conftest fixture already opened the real 800x600 display
-    mocker.patch.object(MultiControllerManager, '_instance', None)
-    return BitmapEditorScene(options={})
-
-
 def press_key(editor: BitmapEditorScene, *, key: int, modifiers: int) -> None:
     """Send a real KEYDOWN event to the editor.
 
@@ -151,7 +136,7 @@ def press_key(editor: BitmapEditorScene, *, key: int, modifiers: int) -> None:
 
     """
     editor.on_key_down_event(
-        events.HashableEvent(
+        events.KeyEvent(
             pygame.KEYDOWN,
             key=key,
             mod=modifiers,
@@ -171,7 +156,7 @@ def release_key(editor: BitmapEditorScene, *, key: int, modifiers: int) -> None:
 
     """
     editor.on_key_up_event(
-        events.HashableEvent(
+        events.KeyEvent(
             pygame.KEYUP,
             key=key,
             mod=modifiers,
@@ -216,10 +201,10 @@ def paint_pixel(
         canvas.rect.y + y * canvas.pixel_height + 1,
     )
     editor.on_left_mouse_button_down_event(
-        events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
     )
     editor.on_mouse_button_up_event(
-        events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
     )
 
 
@@ -270,7 +255,8 @@ def drawn_color_at(editor: BitmapEditorScene, *, x: int, y: int) -> tuple[int, i
         x * canvas.pixel_width + canvas.pixel_width // 2,
         y * canvas.pixel_height + canvas.pixel_height // 2,
     )
-    return tuple(canvas.image.get_at(center))  # ty: ignore[invalid-return-type]
+    drawn = canvas.image.get_at(center)
+    return (drawn.r, drawn.g, drawn.b, drawn.a)
 
 
 def write_sprite_file(path: Path, *, opaque_glyph_color: str) -> Path:
@@ -299,64 +285,68 @@ def write_sprite_file(path: Path, *, opaque_glyph_color: str) -> Path:
 class TestPanningInTheRealEditor:
     """Ctrl+Shift+Arrow panning, driven through the real editor's key and mouse handlers."""
 
-    def test_panning_shows_the_moved_pixels_while_the_arrow_is_held(self, real_editor):
+    def test_panning_shows_the_moved_pixels_while_the_arrow_is_held(self, bitmap_editor):
         """The canvas draws the moved picture while Ctrl+Shift+Arrow is still held.
 
         The renderer drew the frame unless the canvas's _panning_active flag was set, and
         nothing set it, so the canvas kept drawing the unmoved picture until release.
         """
-        paint_pixel(real_editor, x=0, y=0, color=PAINT_RED)
+        paint_pixel(bitmap_editor, x=0, y=0, color=PAINT_RED)
 
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        real_editor.canvas.force_redraw()
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        bitmap_editor.canvas.force_redraw()
 
-        assert drawn_color_at(real_editor, x=1, y=0) == PAINT_RED
-        assert drawn_color_at(real_editor, x=0, y=0) == MAGENTA_RGBA
+        assert drawn_color_at(bitmap_editor, x=1, y=0) == PAINT_RED
+        # The pixel the paint moved off is transparent: the checkerboard shows
+        assert drawn_color_at(bitmap_editor, x=0, y=0)[:3] in {
+            CHECKERBOARD_LIGHT,
+            CHECKERBOARD_DARK,
+        }
 
-    def test_releasing_control_before_the_arrow_still_keeps_the_pan(self, real_editor):
+    def test_releasing_control_before_the_arrow_still_keeps_the_pan(self, bitmap_editor):
         """Letting go of Ctrl first, then the arrow, moves the frame as a normal release does.
 
         The release handler committed only when the arrow came up with Ctrl and Shift
         still held, so the frame kept the old picture while the canvas showed the new one.
         """
-        paint_pixel(real_editor, x=0, y=0, color=PAINT_RED)
+        paint_pixel(bitmap_editor, x=0, y=0, color=PAINT_RED)
 
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        release_key(real_editor, key=pygame.K_LCTRL, modifiers=pygame.KMOD_SHIFT)
-        release_key(real_editor, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_LCTRL, modifiers=pygame.KMOD_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
 
-        assert pixel_at(real_editor, x=1, y=0) == PAINT_RED
-        assert real_editor.canvas.pixels == frame_pixels(real_editor)
+        assert pixel_at(bitmap_editor, x=1, y=0) == PAINT_RED
+        assert bitmap_editor.canvas.pixels == frame_pixels(bitmap_editor)
 
-    def test_releasing_shift_before_the_arrow_still_keeps_the_pan(self, real_editor):
+    def test_releasing_shift_before_the_arrow_still_keeps_the_pan(self, bitmap_editor):
         """Letting go of Shift first, then the arrow, moves the frame too."""
-        paint_pixel(real_editor, x=0, y=0, color=PAINT_RED)
+        paint_pixel(bitmap_editor, x=0, y=0, color=PAINT_RED)
 
-        press_key(real_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
-        release_key(real_editor, key=pygame.K_LSHIFT, modifiers=pygame.KMOD_CTRL)
-        release_key(real_editor, key=pygame.K_DOWN, modifiers=pygame.KMOD_CTRL)
+        press_key(bitmap_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_LSHIFT, modifiers=pygame.KMOD_CTRL)
+        release_key(bitmap_editor, key=pygame.K_DOWN, modifiers=pygame.KMOD_CTRL)
 
-        assert pixel_at(real_editor, x=0, y=1) == PAINT_RED
-        assert real_editor.canvas.pixels == frame_pixels(real_editor)
+        assert pixel_at(bitmap_editor, x=0, y=1) == PAINT_RED
+        assert bitmap_editor.canvas.pixels == frame_pixels(bitmap_editor)
 
-    def test_paint_made_after_a_pan_survives_the_next_pan(self, real_editor):
+    def test_paint_made_after_a_pan_survives_the_next_pan(self, bitmap_editor):
         """A pixel painted between two pans moves with the second pan.
 
         Each pan shifted the pixels captured before the frame's first pan, so anything
         painted after it vanished on the next pan.
         """
-        paint_pixel(real_editor, x=0, y=0, color=PAINT_RED)
-        pan_once(real_editor, key=pygame.K_RIGHT)
-        paint_pixel(real_editor, x=5, y=5, color=PAINT_BLUE)
+        paint_pixel(bitmap_editor, x=0, y=0, color=PAINT_RED)
+        pan_once(bitmap_editor, key=pygame.K_RIGHT)
+        paint_pixel(bitmap_editor, x=5, y=5, color=PAINT_BLUE)
 
-        pan_once(real_editor, key=pygame.K_RIGHT)
+        pan_once(bitmap_editor, key=pygame.K_RIGHT)
 
-        assert pixel_at(real_editor, x=2, y=0) == PAINT_RED
-        assert pixel_at(real_editor, x=6, y=5) == PAINT_BLUE
+        assert pixel_at(bitmap_editor, x=2, y=0) == PAINT_RED
+        assert pixel_at(bitmap_editor, x=6, y=5) == PAINT_BLUE
 
     def test_loading_another_sprite_does_not_pan_the_old_sprites_pixels(
         self,
-        real_editor,
+        bitmap_editor,
         tmp_path,
     ):
         """Panning a newly loaded sprite moves its own pixels, not the previous sprite's.
@@ -372,20 +362,20 @@ class TestPanningInTheRealEditor:
             tmp_path / 'second.toml',
             opaque_glyph_color='red = 0\ngreen = 200\nblue = 0',
         )
-        real_editor.canvas.on_load_file_event(str(first_sprite))
-        pan_once(real_editor, key=pygame.K_RIGHT)
+        bitmap_editor.canvas.on_load_file_event(str(first_sprite))
+        pan_once(bitmap_editor, key=pygame.K_RIGHT)
 
-        real_editor.canvas.on_load_file_event(str(second_sprite))
-        press_key(real_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
+        bitmap_editor.canvas.on_load_file_event(str(second_sprite))
+        press_key(bitmap_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
 
-        assert real_editor.canvas.pixels == [
-            MAGENTA_RGBA,
-            MAGENTA_RGBA,
+        assert bitmap_editor.canvas.pixels == [
+            TRANSPARENCY_KEY_COLOR,
+            TRANSPARENCY_KEY_COLOR,
             (0, 200, 0, 255),
-            MAGENTA_RGBA,
+            TRANSPARENCY_KEY_COLOR,
         ]
 
-    def test_loading_a_sprite_ends_an_unfinished_pan(self, real_editor, tmp_path):
+    def test_loading_a_sprite_ends_an_unfinished_pan(self, bitmap_editor, tmp_path):
         """A pan gesture never finished before a load does not continue on the loaded sprite.
 
         Finishing it there would record an undo step that restores the old sprite's pixels.
@@ -394,168 +384,171 @@ class TestPanningInTheRealEditor:
             tmp_path / 'loaded.toml',
             opaque_glyph_color='red = 0\ngreen = 0\nblue = 0',
         )
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
 
-        real_editor.canvas.on_load_file_event(str(sprite_path))
+        bitmap_editor.canvas.on_load_file_event(str(sprite_path))
 
-        assert real_editor.canvas.pan_session is None
+        assert bitmap_editor.canvas.pan_session is None
 
-    def test_a_pan_is_undone_and_redone_as_one_step(self, real_editor):
+    def test_a_pan_is_undone_and_redone_as_one_step(self, bitmap_editor):
         """Ctrl+Z after a pan restores the picture from before it; Ctrl+Shift+Z pans again."""
-        paint_pixel(real_editor, x=0, y=0, color=PAINT_RED)
-        pixels_before_the_pan = frame_pixels(real_editor)
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        release_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        pixels_after_the_pan = frame_pixels(real_editor)
-        release_key(real_editor, key=pygame.K_LSHIFT, modifiers=pygame.KMOD_CTRL)
-        release_key(real_editor, key=pygame.K_LCTRL, modifiers=0)
+        paint_pixel(bitmap_editor, x=0, y=0, color=PAINT_RED)
+        pixels_before_the_pan = frame_pixels(bitmap_editor)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        pixels_after_the_pan = frame_pixels(bitmap_editor)
+        release_key(bitmap_editor, key=pygame.K_LSHIFT, modifiers=pygame.KMOD_CTRL)
+        release_key(bitmap_editor, key=pygame.K_LCTRL, modifiers=0)
 
-        press_key(real_editor, key=pygame.K_z, modifiers=pygame.KMOD_CTRL)
+        press_key(bitmap_editor, key=pygame.K_z, modifiers=pygame.KMOD_CTRL)
 
-        assert frame_pixels(real_editor) == pixels_before_the_pan
-        assert real_editor.canvas.pixels == pixels_before_the_pan
+        assert frame_pixels(bitmap_editor) == pixels_before_the_pan
+        assert bitmap_editor.canvas.pixels == pixels_before_the_pan
 
-        press_key(real_editor, key=pygame.K_z, modifiers=CONTROL_AND_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_z, modifiers=CONTROL_AND_SHIFT)
 
-        assert frame_pixels(real_editor) == pixels_after_the_pan
-        assert pixel_at(real_editor, x=2, y=0) == PAINT_RED
-        assert real_editor.canvas.pixels == pixels_after_the_pan
+        assert frame_pixels(bitmap_editor) == pixels_after_the_pan
+        assert pixel_at(bitmap_editor, x=2, y=0) == PAINT_RED
+        assert bitmap_editor.canvas.pixels == pixels_after_the_pan
 
-    def test_panning_rgba_pixels_fills_with_rgba_magenta(self, real_editor, tmp_path):
-        """Pixels uncovered by a pan of RGBA pixel data are RGBA magenta, not RGB magenta.
+    def test_panning_rgba_pixels_fills_with_the_key(self, bitmap_editor, tmp_path):
+        """Pixels uncovered by a pan of RGBA pixel data are the key, magenta at alpha 0.
 
-        The pan filled with (255, 0, 255) whatever the pixel data held, mixing RGB tuples
-        into RGBA data.
+        The pan once filled with RGB (255, 0, 255) whatever the pixel data held, mixing RGB
+        tuples into RGBA data.
         """
         sprite_path = write_sprite_file(
             tmp_path / 'translucent.toml',
             opaque_glyph_color='red = 0\ngreen = 0\nblue = 0\nalpha = 128',
         )
-        real_editor.canvas.on_load_file_event(str(sprite_path))
+        bitmap_editor.canvas.on_load_file_event(str(sprite_path))
 
-        pan_once(real_editor, key=pygame.K_RIGHT)
+        pan_once(bitmap_editor, key=pygame.K_RIGHT)
 
-        assert frame_pixels(real_editor) == [
-            MAGENTA_RGBA,
+        assert frame_pixels(bitmap_editor) == [
+            TRANSPARENCY_KEY_COLOR,
             (0, 0, 0, 128),
-            MAGENTA_RGBA,
-            MAGENTA_RGBA,
+            TRANSPARENCY_KEY_COLOR,
+            TRANSPARENCY_KEY_COLOR,
         ]
 
-    def test_panning_rgb_pixels_fills_with_rgb_magenta(self, real_editor):
-        """Pixels uncovered by a pan of RGB pixel data stay RGB magenta."""
-        pan_once(real_editor, key=pygame.K_RIGHT)
+    def test_panning_a_new_canvas_fills_with_the_key(self, bitmap_editor):
+        """A new canvas is all key, and a pan of it uncovers only the key."""
+        pan_once(bitmap_editor, key=pygame.K_RIGHT)
 
-        assert all(pixel == MAGENTA_RGB for pixel in frame_pixels(real_editor))
+        assert all(pixel == TRANSPARENCY_KEY_COLOR for pixel in frame_pixels(bitmap_editor))
 
-    def test_a_pan_in_progress_does_not_carry_over_to_a_new_canvas(self, real_editor):
+    def test_a_pan_in_progress_does_not_carry_over_to_a_new_canvas(self, bitmap_editor):
         """A new canvas starts with no pan gesture, even if one was never finished."""
-        paint_pixel(real_editor, x=0, y=0, color=PAINT_RED)
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        paint_pixel(bitmap_editor, x=0, y=0, color=PAINT_RED)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
 
-        real_editor.on_new_file_event(dimensions='16x16')
+        bitmap_editor.on_new_file_event(dimensions='16x16')
 
-        assert real_editor.canvas.pan_session is None
+        assert bitmap_editor.canvas.pan_session is None
 
 
 class TestPanningGesturesInTheRealEditor:
     """How a Ctrl+Shift+Arrow gesture starts, steps, ends and is undone, in the real editor."""
 
-    def test_each_arrow_pans_its_own_way(self, real_editor):
+    def test_each_arrow_pans_its_own_way(self, bitmap_editor):
         """Ctrl+Shift+Left, Right, Up and Down move the pixels left, right, up and down."""
-        paint_pixel(real_editor, x=5, y=5, color=PAINT_RED)
+        paint_pixel(bitmap_editor, x=5, y=5, color=PAINT_RED)
 
-        pan_once(real_editor, key=pygame.K_LEFT)
-        assert pixel_at(real_editor, x=4, y=5) == PAINT_RED
-        pan_once(real_editor, key=pygame.K_UP)
-        assert pixel_at(real_editor, x=4, y=4) == PAINT_RED
-        pan_once(real_editor, key=pygame.K_RIGHT)
-        assert pixel_at(real_editor, x=5, y=4) == PAINT_RED
-        pan_once(real_editor, key=pygame.K_DOWN)
-        assert pixel_at(real_editor, x=5, y=5) == PAINT_RED
+        pan_once(bitmap_editor, key=pygame.K_LEFT)
+        assert pixel_at(bitmap_editor, x=4, y=5) == PAINT_RED
+        pan_once(bitmap_editor, key=pygame.K_UP)
+        assert pixel_at(bitmap_editor, x=4, y=4) == PAINT_RED
+        pan_once(bitmap_editor, key=pygame.K_RIGHT)
+        assert pixel_at(bitmap_editor, x=5, y=4) == PAINT_RED
+        pan_once(bitmap_editor, key=pygame.K_DOWN)
+        assert pixel_at(bitmap_editor, x=5, y=5) == PAINT_RED
 
-    def test_arrows_without_both_control_and_shift_do_not_pan(self, real_editor):
+    def test_arrows_without_both_control_and_shift_do_not_pan(self, bitmap_editor):
         """An arrow with only Ctrl, only Shift or neither leaves the pixels where they are."""
-        paint_pixel(real_editor, x=5, y=5, color=PAINT_RED)
+        paint_pixel(bitmap_editor, x=5, y=5, color=PAINT_RED)
 
         for modifiers in (0, pygame.KMOD_CTRL, pygame.KMOD_SHIFT):
-            press_key(real_editor, key=pygame.K_LEFT, modifiers=modifiers)
-            release_key(real_editor, key=pygame.K_LEFT, modifiers=modifiers)
+            press_key(bitmap_editor, key=pygame.K_LEFT, modifiers=modifiers)
+            release_key(bitmap_editor, key=pygame.K_LEFT, modifiers=modifiers)
 
-        assert pixel_at(real_editor, x=5, y=5) == PAINT_RED
-        assert real_editor.canvas.pan_session is None
+        assert pixel_at(bitmap_editor, x=5, y=5) == PAINT_RED
+        assert bitmap_editor.canvas.pan_session is None
 
-    def test_holding_the_arrow_pans_step_by_step_as_one_undo_step(self, real_editor):
+    def test_holding_the_arrow_pans_step_by_step_as_one_undo_step(self, bitmap_editor):
         """Key repeats while the arrow is held each pan one more pixel; one undo undoes all."""
-        paint_pixel(real_editor, x=0, y=0, color=PAINT_RED)
-        pixels_before_the_pan = frame_pixels(real_editor)
+        paint_pixel(bitmap_editor, x=0, y=0, color=PAINT_RED)
+        pixels_before_the_pan = frame_pixels(bitmap_editor)
 
         for _ in range(3):
-            press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        release_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        assert pixel_at(real_editor, x=3, y=0) == PAINT_RED
+            press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        assert pixel_at(bitmap_editor, x=3, y=0) == PAINT_RED
 
-        real_editor.handle_undo()
+        bitmap_editor.handle_undo()
 
-        assert frame_pixels(real_editor) == pixels_before_the_pan
+        assert frame_pixels(bitmap_editor) == pixels_before_the_pan
 
-    def test_stepping_back_inside_one_pan_loses_nothing(self, real_editor):
+    def test_stepping_back_inside_one_pan_loses_nothing(self, bitmap_editor):
         """Pixels pushed past the edge come back when the same pan moves them back."""
-        paint_pixel(real_editor, x=31, y=0, color=PAINT_RED)
+        paint_pixel(bitmap_editor, x=31, y=0, color=PAINT_RED)
 
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        assert PAINT_RED not in frame_pixels(real_editor)
-        press_key(real_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        assert PAINT_RED not in frame_pixels(bitmap_editor)
+        press_key(bitmap_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
 
-        assert pixel_at(real_editor, x=31, y=0) == PAINT_RED
+        assert pixel_at(bitmap_editor, x=31, y=0) == PAINT_RED
 
-    def test_a_pan_that_ends_where_it_began_records_no_undo_step(self, real_editor):
+    def test_a_pan_that_ends_where_it_began_records_no_undo_step(self, bitmap_editor):
         """Panning right then left in one gesture changes nothing, so nothing is undoable."""
-        paint_pixel(real_editor, x=3, y=3, color=PAINT_RED)
-        undo_steps_before = list(real_editor.undo_redo_manager.frame_undo_stacks['strip_1', 0])
+        paint_pixel(bitmap_editor, x=3, y=3, color=PAINT_RED)
+        # A frame's own stacks are kept by the frame itself
+        frame = bitmap_editor.canvas.animated_sprite.animation_data['strip_1'][0]
+        undo_steps_before = list(bitmap_editor.undo_redo_manager.frame_undo_stacks[frame])
 
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        press_key(real_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
-        release_key(real_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
 
-        assert real_editor.undo_redo_manager.frame_undo_stacks['strip_1', 0] == undo_steps_before
+        assert bitmap_editor.undo_redo_manager.frame_undo_stacks[frame] == undo_steps_before
 
-    def test_a_pan_stops_ten_pixels_from_where_it_began(self, real_editor):
+    def test_a_pan_stops_ten_pixels_from_where_it_began(self, bitmap_editor):
         """Steps past ten pixels from the gesture's start are ignored."""
-        paint_pixel(real_editor, x=0, y=0, color=PAINT_RED)
+        paint_pixel(bitmap_editor, x=0, y=0, color=PAINT_RED)
 
         for _ in range(MAX_PAN_DISTANCE + 2):
-            press_key(real_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
+            press_key(bitmap_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
 
-        assert pixel_at(real_editor, x=0, y=MAX_PAN_DISTANCE) == PAINT_RED
-        assert real_editor.canvas.pan_session is not None
-        assert real_editor.canvas.pan_session.offset_y == MAX_PAN_DISTANCE
+        assert pixel_at(bitmap_editor, x=0, y=MAX_PAN_DISTANCE) == PAINT_RED
+        assert bitmap_editor.canvas.pan_session is not None
+        assert bitmap_editor.canvas.pan_session.offset_y == MAX_PAN_DISTANCE
 
-    def test_paint_made_during_a_pan_is_kept_and_undo_restores_the_start(self, real_editor):
+    def test_paint_made_during_a_pan_is_kept_and_undo_restores_the_start(self, bitmap_editor):
         """A pixel painted while Ctrl+Shift+Arrow is held moves with the next step.
 
         Undoing the pan restores the frame from before the whole gesture.
         """
-        pixels_before_the_pan = frame_pixels(real_editor)
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        paint_pixel(real_editor, x=4, y=4, color=PAINT_BLUE)
+        pixels_before_the_pan = frame_pixels(bitmap_editor)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        paint_pixel(bitmap_editor, x=4, y=4, color=PAINT_BLUE)
 
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        release_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
 
-        assert pixel_at(real_editor, x=5, y=4) == PAINT_BLUE
-        real_editor.handle_undo()
-        assert frame_pixels(real_editor) == pixels_before_the_pan
+        assert pixel_at(bitmap_editor, x=5, y=4) == PAINT_BLUE
+        bitmap_editor.handle_undo()
+        assert frame_pixels(bitmap_editor) == pixels_before_the_pan
 
     def test_switching_frames_during_a_pan_records_the_first_frames_pan(
         self,
-        real_editor,
+        bitmap_editor,
         tmp_path,
     ):
         """A pan on frame 0, then a pan on frame 1 before any key came up, are two undo steps.
 
-        Each frame's own undo restores its own pixels.
+        Undo takes them latest first (one timeline): frame 1's pan, then frame 0's, each
+        restoring its own frame's pixels.
         """
         sprite_path = tmp_path / 'two_frames.toml'
         sprite_path.write_text(
@@ -569,69 +562,69 @@ class TestPanningGesturesInTheRealEditor:
             '[colors."."]\nred = 255\ngreen = 0\nblue = 255\n',
             encoding='utf-8',
         )
-        real_editor.canvas.on_load_file_event(str(sprite_path))
-        first_frame_before = frame_pixels(real_editor)
-        press_key(real_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
-        first_frame_panned = frame_pixels(real_editor)
+        bitmap_editor.canvas.on_load_file_event(str(sprite_path))
+        first_frame_before = frame_pixels(bitmap_editor)
+        press_key(bitmap_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
+        first_frame_panned = frame_pixels(bitmap_editor)
 
-        real_editor.canvas.show_frame('idle', 1)
-        press_key(real_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
+        bitmap_editor.canvas.show_frame('idle', 1)
+        second_frame_before = frame_pixels(bitmap_editor)
+        press_key(bitmap_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
 
-        assert real_editor.undo_redo_manager.can_undo_frame('idle', 0) is True
-        real_editor.canvas.show_frame('idle', 0)
-        assert frame_pixels(real_editor) == first_frame_panned
-        real_editor.handle_undo()
-        assert frame_pixels(real_editor) == first_frame_before
+        assert bitmap_editor.undo_redo_manager.can_undo_frame('idle', 0) is True
+        bitmap_editor.handle_undo()
+        assert frame_pixels(bitmap_editor) == second_frame_before
+        bitmap_editor.canvas.show_frame('idle', 0)
+        assert frame_pixels(bitmap_editor) == first_frame_panned
+        # Showing frame 0 was a selection step, the latest: the next undo takes it back (to
+        # frame 1), and the one after it undoes frame 0's pan
+        bitmap_editor.handle_undo()
+        assert bitmap_editor.canvas.current_frame == 1
+        bitmap_editor.handle_undo()
+        first_frame = bitmap_editor.canvas.animated_sprite.animations['idle'][0]
+        assert first_frame.get_pixel_data() == first_frame_before
 
-    def test_redo_pressed_mid_pan_finishes_the_pan_first(self, real_editor):
+    def test_redo_pressed_mid_pan_finishes_the_pan_first(self, bitmap_editor):
         """Redo with an arrow still held records the pan and finds nothing to redo (BUGS.md #152).
 
         It used to apply the redo inside the gesture, with the redo stack kept until the keys
         came up. A pan is a new edit, so it clears the redo stack like any other.
         """
         # Something to move: panning a frame of one color changes nothing and records nothing
-        paint_pixel(real_editor, x=5, y=5, color=PAINT_RED)
-        before_any_pan = frame_pixels(real_editor)
-        shown_frame = (real_editor.canvas.current_animation, real_editor.canvas.current_frame)
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        release_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
-        real_editor.handle_undo()
-        assert frame_pixels(real_editor) == before_any_pan
-        assert real_editor.undo_redo_manager.can_redo_frame(*shown_frame) is True
+        paint_pixel(bitmap_editor, x=5, y=5, color=PAINT_RED)
+        before_any_pan = frame_pixels(bitmap_editor)
+        shown_frame = (bitmap_editor.canvas.current_animation, bitmap_editor.canvas.current_frame)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        bitmap_editor.handle_undo()
+        assert frame_pixels(bitmap_editor) == before_any_pan
+        assert bitmap_editor.undo_redo_manager.can_redo_frame(*shown_frame) is True
 
-        press_key(real_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
-        panned_down = frame_pixels(real_editor)
-        real_editor.handle_redo()
+        press_key(bitmap_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
+        panned_down = frame_pixels(bitmap_editor)
+        bitmap_editor.handle_redo()
 
-        assert real_editor.canvas.pan_session is None
-        assert frame_pixels(real_editor) == panned_down
-        assert real_editor.undo_redo_manager.can_redo_frame(*shown_frame) is False
-        real_editor.handle_undo()
-        assert frame_pixels(real_editor) == before_any_pan
+        assert bitmap_editor.canvas.pan_session is None
+        assert frame_pixels(bitmap_editor) == panned_down
+        assert bitmap_editor.undo_redo_manager.can_redo_frame(*shown_frame) is False
+        bitmap_editor.handle_undo()
+        assert frame_pixels(bitmap_editor) == before_any_pan
 
-    def test_releasing_another_key_does_not_end_the_pan(self, real_editor):
+    def test_releasing_another_key_does_not_end_the_pan(self, bitmap_editor):
         """A key outside Ctrl+Shift+Arrow coming up leaves the gesture going."""
-        press_key(real_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
 
-        release_key(real_editor, key=pygame.K_a, modifiers=CONTROL_AND_SHIFT)
+        release_key(bitmap_editor, key=pygame.K_a, modifiers=CONTROL_AND_SHIFT)
 
-        assert real_editor.canvas.pan_session is not None
+        assert bitmap_editor.canvas.pan_session is not None
 
-    def test_releasing_a_pan_key_with_no_pan_records_nothing(self, real_editor):
+    def test_releasing_a_pan_key_with_no_pan_records_nothing(self, bitmap_editor):
         """Letting go of Ctrl when nothing was panned adds no undo step."""
-        undo_frames_before = dict(real_editor.undo_redo_manager.frame_undo_stacks)
+        undo_frames_before = dict(bitmap_editor.undo_redo_manager.frame_undo_stacks)
 
-        release_key(real_editor, key=pygame.K_RCTRL, modifiers=0)
+        release_key(bitmap_editor, key=pygame.K_RCTRL, modifiers=0)
 
-        assert real_editor.undo_redo_manager.frame_undo_stacks == undo_frames_before
-
-    def test_panning_and_finishing_without_a_canvas_do_nothing(self, real_editor):
-        """With no canvas the pan handlers warn or return instead of failing."""
-        real_editor.canvas = None
-
-        real_editor._frame_operations.handle_canvas_panning(delta_x=1, delta_y=0)
-        real_editor._frame_operations.finish_canvas_panning()
-        release_key(real_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
+        assert bitmap_editor.undo_redo_manager.frame_undo_stacks == undo_frames_before
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -674,7 +667,7 @@ class TestCanvasPanMethods:
         """One step right moves the frame's pixels and the canvas's copy together."""
         real_canvas.pan_canvas(1, 0)
 
-        expected_pixels = [MAGENTA_RGBA, RED_RGBA, RED_RGBA] * 2
+        expected_pixels = [TRANSPARENCY_KEY_COLOR, RED_RGBA, RED_RGBA] * 2
         assert real_canvas.animated_sprite.animations['idle'][0].get_pixel_data() == (
             expected_pixels
         )
@@ -690,7 +683,7 @@ class TestCanvasPanMethods:
 
         assert real_canvas.pan_session is not None
         assert real_canvas.pan_session.frame_index == 1
-        assert real_canvas.pixels == [GREEN_RGBA] * 3 + [MAGENTA_RGBA] * 3
+        assert real_canvas.pixels == [GREEN_RGBA] * 3 + [TRANSPARENCY_KEY_COLOR] * 3
 
     def test_end_panning_returns_the_gesture_once(self, real_canvas):
         """Ending hands back the finished gesture, then there is none."""
@@ -712,26 +705,11 @@ class TestCanvasPanMethods:
 
         assert real_canvas.pan_session is None
 
-    def test_replacing_pixels_of_a_missing_frame_is_refused(self, real_canvas, caplog):
-        """A frame that does not exist is left alone, with a warning."""
-        assert real_canvas.replace_frame_pixels(animation='idle', frame_index=5, pixels=[]) is False
-        assert (
-            real_canvas.replace_frame_pixels(animation='missing', frame_index=0, pixels=[]) is False
-        )
-        assert 'not found - pixels not replaced' in caplog.text
-
     def test_replacing_pixels_of_a_frame_not_shown_leaves_the_canvas(self, real_canvas):
         """Another frame's pixels change; the canvas keeps showing its own frame."""
         canvas_pixels_before = list(real_canvas.pixels)
 
-        assert (
-            real_canvas.replace_frame_pixels(
-                animation='idle',
-                frame_index=1,
-                pixels=[BLUE_RGBA] * 6,
-            )
-            is True
-        )
+        real_canvas.replace_frame_pixels(animation='idle', frame_index=1, pixels=[BLUE_RGBA] * 6)
 
         assert real_canvas.animated_sprite.animations['idle'][1].get_pixel_data() == (
             [BLUE_RGBA] * 6
@@ -740,33 +718,47 @@ class TestCanvasPanMethods:
 
 
 class TestCanvasPanCommand:
-    """CanvasPanCommand when its canvas or frame is gone."""
+    """CanvasPanCommand when its canvas or frame is gone, or its frame has moved."""
 
-    def test_undo_without_a_canvas_fails(self, mocker):
-        """With no canvas there is nothing to restore, so undo reports failure."""
-        editor = mocker.Mock(canvas=None, applying_undo_redo=False)
+    def test_undo_acts_on_the_panned_frame_after_a_frame_goes_in_before_it(
+        self, real_canvas, mocker
+    ):
+        """A frame inserted before the panned one: undo restores the panned frame, now at 2."""
+        editor = mocker.Mock(canvas=real_canvas, applying_undo_redo=False)
+        frames = real_canvas.animated_sprite.animation_data['idle']
+        panned, first = frames[1], frames[0]
         pan_command = CanvasPanCommand(
             editor,
             animation='idle',
-            frame=0,
-            old_pixels=[RED_RGBA],
-            new_pixels=[MAGENTA_RGBA],
+            frame=1,
+            old_pixels=[GREEN_RGBA] * 6,
+            new_pixels=[MAGENTA_RGBA] * 6,
         )
+        assert pan_command.execute() is True
+        inserted = SpriteFrame(pygame.Surface((3, 2), pygame.SRCALPHA))
+        inserted.set_pixel_data([BLUE_RGBA] * 6)
+        frames.insert(0, inserted)
 
-        assert pan_command.undo() is False
-        assert pan_command.operation_type is OperationType.CANVAS_PAN
-        assert pan_command.description == 'Pan idle[0]'
+        assert pan_command.undo() is True
 
+        assert panned.get_pixel_data() == [GREEN_RGBA] * 6
+        assert first.get_pixel_data() == [RED_RGBA] * 6
+        assert inserted.get_pixel_data() == [BLUE_RGBA] * 6
+
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'The panned frame is no longer in the sprite'
+    )
     def test_redo_on_a_deleted_frame_fails(self, real_canvas, mocker):
         """A pan of a frame that was deleted since cannot be redone."""
         editor = mocker.Mock(canvas=real_canvas, applying_undo_redo=False)
         pan_command = CanvasPanCommand(
             editor,
             animation='idle',
-            frame=7,
+            frame=1,
             old_pixels=[RED_RGBA] * 6,
             new_pixels=[MAGENTA_RGBA] * 6,
         )
+        real_canvas.animated_sprite.animation_data['idle'].pop(1)
 
         assert pan_command.execute() is False
 
@@ -788,10 +780,10 @@ class TestShiftPixels:
         assert shift_pixels(
             pixels=SIX_PIXEL_PICTURE, width=3, height=2, offset_x=1, offset_y=0
         ) == [
-            MAGENTA_RGB,
+            TRANSPARENCY_KEY_COLOR,
             (1,),
             (2,),
-            MAGENTA_RGB,
+            TRANSPARENCY_KEY_COLOR,
             (4,),
             (5,),
         ]
@@ -806,7 +798,7 @@ class TestShiftPixels:
                 offset_x=-2,
                 offset_y=-1,
             )
-            == [(6,)] + [MAGENTA_RGB] * 5
+            == [(6,)] + [TRANSPARENCY_KEY_COLOR] * 5
         )
 
     def test_shift_past_the_picture_leaves_only_transparency(self):
@@ -819,24 +811,21 @@ class TestShiftPixels:
                 offset_x=3,
                 offset_y=0,
             )
-            == [MAGENTA_RGB] * 6
+            == [TRANSPARENCY_KEY_COLOR] * 6
         )
 
 
 class TestTransparentPixelFor:
-    """transparent_pixel_for matches the pixel data's form."""
+    """transparent_pixel_for is the transparency key for every kind of pixel data."""
 
-    def test_rgb_data_gets_rgb_magenta(self):
-        """All-RGB pixel data is filled with RGB magenta."""
-        assert transparent_pixel_for([RED_RGB, MAGENTA_RGB]) == MAGENTA_RGB
-
-    def test_data_with_any_rgba_pixel_gets_rgba_magenta(self):
-        """Pixel data holding an RGBA pixel (even mixed with RGB) is filled with RGBA magenta."""
-        assert transparent_pixel_for([RED_RGB, RED_RGBA]) == MAGENTA_RGBA
-
-    def test_empty_data_gets_rgb_magenta(self):
-        """No pixels at all: RGB magenta (nothing says otherwise)."""
-        assert transparent_pixel_for([]) == MAGENTA_RGB
+    @pytest.mark.parametrize(
+        'pixels',
+        [[RED_RGB, MAGENTA_RGB], [RED_RGB, RED_RGBA], []],
+        ids=['rgb', 'mixed', 'empty'],
+    )
+    def test_every_pixel_data_gets_the_key(self, pixels):
+        """RGB, mixed or empty pixel data: the fill is the key, magenta at alpha 0."""
+        assert transparent_pixel_for(pixels) == TRANSPARENCY_KEY_COLOR
 
 
 class TestPanLimits:

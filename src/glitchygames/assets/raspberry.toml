@@ -1,22 +1,28 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "Tiley McTile Face"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
-2223003223003222
-2223300330033222
-2231133113311322
-2231131111311322
-2223313113133222
-2231111331111322
-2311111331111132
-2331113333111332
-2313331111333132
-2311311111131132
-2311311111131132
-2231131111311322
-2223313333133222
-2222344444432222
-2222234444322222
-2222223333222222
+███bcdb██bdeb███
+███bfghbbegib███
+██jklfimnfiopq██
+██jkmikrlnfstq██
+███jikirlflfq███
+██jkmrrifrospq██
+█jkrrrlfiosuptq█
+█jfrrlfifisupiq█
+█qmfifrnosifipq█
+█qllfroosupipiq█
+█qnnioosuppfiiq█
+██qosisuppfpiq██
+███qioififpfq███
+████qiiiiiiq████
+█████qiiiiq█████
+██████qqqq██████
 """
 
 [sprite.hitbox]
@@ -25,29 +31,110 @@ offset_y = 0
 width = 14
 height = 16
 
-
 [colors]
-[colors.0]
-red = 11
-green = 161
-blue = 0
-
-[colors.1]
-red = 255
-green = 0
-blue = 0
-
-[colors.2]
+[colors."█"]
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
-[colors.3]
-red = 0
-green = 0
-blue = 0
+[colors."b"]
+red = 24
+green = 40
+blue = 20
 
-[colors.4]
+[colors."c"]
+red = 150
+green = 226
+blue = 110
+
+[colors."d"]
+red = 196
+green = 244
+blue = 150
+
+[colors."e"]
+red = 84
+green = 184
+blue = 74
+
+[colors."f"]
+red = 93
+green = 10
+blue = 34
+
+[colors."g"]
+red = 30
+green = 120
+blue = 44
+
+[colors."h"]
+red = 40
+green = 142
+blue = 52
+
+[colors."i"]
+red = 122
+green = 14
+blue = 44
+
+[colors."j"]
+red = 96
+green = 14
+blue = 36
+
+[colors."k"]
 red = 255
-green = 3
-blue = 0
+green = 222
+blue = 206
+
+[colors."l"]
+red = 250
+green = 124
+blue = 121
+
+[colors."m"]
+red = 255
+green = 189
+blue = 176
+
+[colors."n"]
+red = 244
+green = 92
+blue = 96
+
+[colors."o"]
+red = 233
+green = 70
+blue = 83
+
+[colors."p"]
+red = 176
+green = 24
+blue = 58
+
+[colors."q"]
+red = 46
+green = 6
+blue = 20
+
+[colors."r"]
+red = 255
+green = 156
+blue = 146
+
+[colors."s"]
+red = 222
+green = 48
+blue = 70
+
+[colors."t"]
+red = 149
+green = 19
+blue = 51
+
+[colors."u"]
+red = 199
+green = 36
+blue = 64
+

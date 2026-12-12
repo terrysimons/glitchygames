@@ -7,12 +7,14 @@ import pytest
 
 from glitchygames.debug import DebugDrawable, DebugOverlay, DebugPanel, HasPhysicsBody
 from glitchygames.debug.overlay import (
+    DEBUG_FONT_SIZE,
     NEXT_PANEL_KEY,
     OVERLAY_KEYS,
     TOGGLE_KEY,
     load_debug_font,
 )
 from glitchygames.debug.panels import DebugFrameInfo, draw_ai_panel
+from glitchygames.fonts import FontManager
 
 
 class TestToggleAndCycle:
@@ -29,7 +31,7 @@ class TestToggleAndCycle:
         """F4 cycles through the panels in declaration order and wraps to ALL."""
         overlay = DebugOverlay(visible=True)
         seen_panels = []
-        for _ in range(8):
+        for _ in range(9):
             seen_panels.append(overlay.panel)
             overlay.cycle_panel()
         assert seen_panels == [
@@ -40,6 +42,7 @@ class TestToggleAndCycle:
             DebugPanel.PERFORMANCE,
             DebugPanel.AUDIO,
             DebugPanel.AI,
+            DebugPanel.LIGHTING,
             DebugPanel.ALL,
         ]
 
@@ -194,3 +197,19 @@ def test_the_overlay_draws_the_ai_panel_when_it_is_selected(mocker):
 
     draw.assert_called_once()
     hook.assert_not_called()
+
+
+def test_the_debug_font_is_vera_at_13_by_default_and_follows_the_font_options(mocker):
+    """Gap: the debug font was a fixed 13 from the file: --font-size and --font-dpi did nothing."""
+    assert load_debug_font().point_size == DEBUG_FONT_SIZE
+
+    mocker.patch.dict(FontManager.OPTIONS, {'font_size': 28})
+    assert load_debug_font().point_size == 2 * DEBUG_FONT_SIZE
+
+    mocker.patch.dict(FontManager.OPTIONS, {'font_size': 14, 'font_dpi': 144})
+    assert load_debug_font().point_size == 2 * DEBUG_FONT_SIZE
+
+
+def test_the_debug_font_is_cached_not_loaded_per_call():
+    """Callers keep the font, and asking again returns the same one."""
+    assert load_debug_font() is load_debug_font()

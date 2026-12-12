@@ -8,6 +8,7 @@ from typing import cast
 import pygame
 import pytest
 
+from bitmappy import canvas_interfaces as canvas_interfaces_module
 from bitmappy import onion_skinning
 from bitmappy.canvas_interfaces import (
     AnimatedCanvasInterface,
@@ -16,14 +17,15 @@ from bitmappy.canvas_interfaces import (
     MockPixelEvent,
     MockTrigger,
     StaticCanvasInterface,
-    StaticSpriteSerializer,
 )
 from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.editor import AnimatedCanvasSprite
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
 )
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT, draw_color_over
 
 # Constants for test values - large canvas (8x8)
 LARGE_CANVAS_SIZE = 8
@@ -282,7 +284,7 @@ class TestAnimatedCanvasInterfaceEdgeCases:
 
         # Test out-of-bounds access
         out_of_bounds_pixel = interface.get_pixel_at(10, 10)
-        assert out_of_bounds_pixel == (255, 0, 255, 255)  # Should return magenta
+        assert out_of_bounds_pixel == TRANSPARENCY_KEY_COLOR  # out of bounds is transparent
 
     def test_out_of_bounds_pixel_setting(self):
         """Test setting pixels outside canvas bounds."""
@@ -381,13 +383,13 @@ class TestStaticCanvasInterface:
         """Test get_pixel_at returns magenta for out-of-bounds coordinates."""
         interface = StaticCanvasInterface(canvas_sprite)
         result = interface.get_pixel_at(-1, -1)
-        assert result == MAGENTA
+        assert result == TRANSPARENCY_KEY_COLOR
 
     def test_get_pixel_at_out_of_bounds_high(self, canvas_sprite):
         """Test get_pixel_at returns magenta for too-large coordinates."""
         interface = StaticCanvasInterface(canvas_sprite)
         result = interface.get_pixel_at(CANVAS_SIZE, CANVAS_SIZE)
-        assert result == MAGENTA
+        assert result == TRANSPARENCY_KEY_COLOR
 
     def test_set_pixel_at_valid(self, canvas_sprite):
         """Test set_pixel_at updates pixel at valid coordinates."""
@@ -414,23 +416,6 @@ class TestStaticCanvasInterface:
         interface = StaticCanvasInterface(canvas_sprite)
         interface.mark_dirty()
         assert canvas_sprite.dirty == 1
-
-
-class TestStaticSpriteSerializer:
-    """Test StaticSpriteSerializer."""
-
-    def test_save_delegates_to_sprite(self, mocker):
-        """Test save delegates to the sprite's save method."""
-        sprite = mocker.Mock()
-        serializer = StaticSpriteSerializer()
-        serializer.save(sprite, 'test.toml', 'toml')
-        sprite.save.assert_called_once_with('test.toml', 'toml')
-
-    def test_load_returns_none(self):
-        """Test load returns None (handled by CanvasSprite)."""
-        serializer = StaticSpriteSerializer()
-        result = serializer.load('test.toml')
-        assert result is None
 
 
 class TestAnimatedCanvasInterfaceInit:
@@ -661,31 +646,26 @@ class TestAnimatedCanvasInterfaceIsControllerDragActive:
         interface = AnimatedCanvasInterface(canvas_sprite)
         assert interface._is_controller_drag_active() is False
 
-    def test_no_controller_drags(self, mocker):
-        """Test returns False when no controller_drags attribute."""
-        canvas_sprite = mocker.Mock()
-        del canvas_sprite.animated_sprite
-        del canvas_sprite.parent_scene.controller_drags
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_no_controller_drags(self, bitmap_editor):
+        """With no drag on the editor's controller handler, no drag is active."""
+        interface = bitmap_editor.canvas.canvas_interface
+
         assert interface._is_controller_drag_active() is False
 
-    def test_active_drag_with_pixels(self, mocker):
-        """Test returns True when controller has active drag with pixels."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.controller_drags = {
-            0: {'active': True, 'pixels_drawn': [(1, 2, RED, GREEN)]},
+    def test_active_drag_with_pixels(self, bitmap_editor):
+        """A drag on the editor's controller handler that has painted is active."""
+        bitmap_editor.controller_handler.controller_drags[0] = {
+            'active': True,
+            'pixels_drawn': [(1, 2, RED, GREEN)],
         }
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert interface._is_controller_drag_active() is True
 
-    def test_active_drag_without_pixels(self, mocker):
-        """Test returns False when controller has active drag without pixels."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.controller_drags = {0: {'active': True, 'pixels_drawn': []}}
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert interface._is_controller_drag_active() is False
+        assert bitmap_editor.canvas.canvas_interface._is_controller_drag_active() is True
+
+    def test_active_drag_without_pixels(self, bitmap_editor):
+        """A drag that has not painted yet is active too: its first pixel is the drag's."""
+        bitmap_editor.controller_handler.controller_drags[0] = {'active': True, 'pixels_drawn': []}
+
+        assert bitmap_editor.canvas.canvas_interface._is_controller_drag_active() is True
 
 
 class TestAnimatedCanvasInterfaceSetCurrentFrame:
@@ -744,7 +724,6 @@ class TestCollectPixelChangeDictionaryTrimming:
         parent_scene.current_pixel_changes_dict = {
             (i, 0): (i, 0, MAGENTA, RED) for i in range(2001)
         }
-        parent_scene._pixel_changes_list_dirty = True
         canvas_sprite.parent_scene = parent_scene
 
         interface = AnimatedCanvasInterface(canvas_sprite)
@@ -770,7 +749,6 @@ class TestCollectPixelChangeDictionaryTrimming:
         parent_scene.current_pixel_changes_dict = {
             (1, 1): (1, 1, MAGENTA, RED),  # Existing entry
         }
-        parent_scene._pixel_changes_list_dirty = True
         canvas_sprite.parent_scene = parent_scene
 
         interface = AnimatedCanvasInterface(canvas_sprite)
@@ -880,7 +858,7 @@ class TestGetCurrentFramePixelsDefaultHandling:
         result = renderer._get_current_frame_pixels(frames, 'idle', 0)
 
         assert len(result) == PIXEL_COUNT
-        assert result[0] == (255, 0, 255)
+        assert result[0] == TRANSPARENCY_KEY_COLOR
 
 
 class TestHasActiveControllersInCanvasMode:
@@ -1258,26 +1236,29 @@ class TestAnimatedCanvasRendererHelpers:
         result = renderer._get_pixel_color_at_position(100, 100)
         assert result == (0, 0, 0)
 
-    def test_draw_pixel_cell_rgba(self):
-        """Test _draw_pixel_cell draws an RGBA pixel correctly."""
+    def test_a_translucent_cell_blends_over_the_checks_inside_its_cell_only(self):
+        """A translucent pixel's cell is its color over the check under it, opaque; nothing else."""
+        image = pygame.Surface((40, 40), pygame.SRCALPHA)
+        image.fill((*CHECKERBOARD_LIGHT, 255))
+
+        draw_color_over(image, color=(255, 0, 0, 128), rect=(10, 0, 10, 10))
+
+        inside = tuple(image.get_at((10, 0)))
+        assert inside[3] == 255
+        assert all(
+            abs(drawn - round((top * 128 + check * 127) / 255)) <= 1
+            for drawn, top, check in zip(inside[:3], (255, 0, 0), CHECKERBOARD_LIGHT, strict=True)
+        )
+        assert tuple(image.get_at((19, 9))) == inside
+        for outside in ((9, 0), (20, 0), (10, 10)):
+            assert tuple(image.get_at(outside)) == (*CHECKERBOARD_LIGHT, 255)
+
+    def test_an_rgb_cell_is_drawn_opaque_inside_its_cell_only(self):
+        """An RGB pixel covers its cell, fully opaque, and nothing past it."""
         image = pygame.Surface((40, 40), pygame.SRCALPHA)
 
-        AnimatedCanvasRenderer._draw_pixel_cell(image, (255, 0, 0, 128), (10, 0, 10, 10))
+        draw_color_over(image, color=(255, 0, 0), rect=(0, 10, 10, 10))
 
-        # The RGBA colour is written as is (alpha included) over the pixel's 10x10 cell only
-        assert tuple(image.get_at((10, 0))) == (255, 0, 0, 128)
-        assert tuple(image.get_at((19, 9))) == (255, 0, 0, 128)
-        assert tuple(image.get_at((9, 0))) == (0, 0, 0, 0)
-        assert tuple(image.get_at((20, 0))) == (0, 0, 0, 0)
-        assert tuple(image.get_at((10, 10))) == (0, 0, 0, 0)
-
-    def test_draw_pixel_cell_rgb(self):
-        """Test _draw_pixel_cell converts RGB to RGBA and draws."""
-        image = pygame.Surface((40, 40), pygame.SRCALPHA)
-
-        AnimatedCanvasRenderer._draw_pixel_cell(image, (255, 0, 0), (0, 10, 10, 10))
-
-        # An RGB colour is drawn fully opaque
         assert tuple(image.get_at((0, 10))) == (255, 0, 0, 255)
         assert tuple(image.get_at((9, 19))) == (255, 0, 0, 255)
         assert tuple(image.get_at((0, 9))) == (0, 0, 0, 0)
@@ -1320,7 +1301,7 @@ class TestAnimatedCanvasRendererHelpers:
         renderer = AnimatedCanvasRenderer(canvas_sprite)
         result = renderer._get_frame_pixel_data(frame)
         assert len(result) == PIXEL_COUNT
-        assert result[0] == (255, 0, 255)
+        assert result[0] == TRANSPARENCY_KEY_COLOR
 
 
 def _scene_with_canvas_controller(*, position, color):
@@ -1373,8 +1354,25 @@ def _two_by_two_canvas_stand_in(*, pixels, parent_scene=None, **attributes):
     return SimpleNamespace(**canvas_attributes)
 
 
+def _black_four_by_four_canvas() -> AnimatedCanvasSprite:
+    """A real 4x4 canvas of 8x8 cells whose image is painted black (the golden builder's).
+
+    Returns:
+        AnimatedCanvasSprite: The canvas.
+
+    """
+    canvas = _golden_canvas(pixels_across=4, pixels_tall=4, pixel_width=8, pixel_height=8)
+    canvas.image.fill((0, 0, 0))
+    return canvas
+
+
 INDICATOR_RED_RGB = (255, 0, 0)
-TWO_BY_TWO_PIXELS = [(100, 100, 100), (200, 200, 200), (50, 50, 50), (10, 10, 10)]
+TWO_BY_TWO_PIXELS: list[tuple[int, int, int] | tuple[int, int, int, int]] = [
+    (100, 100, 100),
+    (200, 200, 200),
+    (50, 50, 50),
+    (10, 10, 10),
+]
 
 
 class TestCanvasRendererDrawIndicatorsOnly:
@@ -1447,8 +1445,8 @@ class TestCanvasRendererVisibleFrameWithControllerIndicator:
         assert _rgb_at(image, 3, 3) == (100, 100, 100)
 
     def test_transparent_pixel_keeps_background_but_shows_the_indicator(self):
-        """A magenta (transparent) pixel is not drawn, yet a controller on it still shows."""
-        pixels = [(255, 0, 255), (200, 200, 200), (50, 50, 50), (10, 10, 10)]
+        """A transparent (the key's) pixel is not drawn, yet a controller on it still shows."""
+        pixels = [TRANSPARENCY_KEY_COLOR, (200, 200, 200), (50, 50, 50), (10, 10, 10)]
         canvas_sprite = _two_by_two_canvas_stand_in(
             pixels=pixels,
             parent_scene=_scene_with_canvas_controller(position=(0, 0), color=INDICATOR_RED_RGB),
@@ -1495,17 +1493,10 @@ class TestCanvasRendererHoverEffects:
 
     def test_draw_hover_effects_with_hovered_pixel(self):
         """A hovered pixel gets a 2px white border around its cell, and nothing else changes."""
-        image = pygame.Surface((32, 32))
-        image.fill((0, 0, 0))
-        canvas_sprite = SimpleNamespace(
-            pixels_across=4,
-            pixels_tall=4,
-            pixel_width=8,
-            pixel_height=8,
-            image=image,
-            hovered_pixel=(1, 2),
-            is_hovered=False,
-        )
+        canvas_sprite = _black_four_by_four_canvas()
+        canvas_sprite.hovered_pixel = (1, 2)
+        canvas_sprite.is_hovered = False
+        image = canvas_sprite.image
         renderer = AnimatedCanvasRenderer(canvas_sprite)
 
         renderer._draw_hover_effects()
@@ -1521,17 +1512,10 @@ class TestCanvasRendererHoverEffects:
 
     def test_draw_hover_effects_with_hovered_canvas(self):
         """A hovered canvas gets a 1px white border around its whole edge."""
-        image = pygame.Surface((32, 32))
-        image.fill((0, 0, 0))
-        canvas_sprite = SimpleNamespace(
-            pixels_across=4,
-            pixels_tall=4,
-            pixel_width=8,
-            pixel_height=8,
-            image=image,
-            hovered_pixel=None,
-            is_hovered=True,
-        )
+        canvas_sprite = _black_four_by_four_canvas()
+        canvas_sprite.hovered_pixel = None
+        canvas_sprite.is_hovered = True
+        image = canvas_sprite.image
         renderer = AnimatedCanvasRenderer(canvas_sprite)
 
         renderer._draw_hover_effects()
@@ -1546,7 +1530,7 @@ class TestCanvasRendererDrawIndicatorsOnlyPath:
     """Test the _redraw_animated_sprite path when the selected frame is hidden."""
 
     def test_redraw_animated_sprite_with_hidden_selected_frame(self):
-        """With the selected frame hidden, only the magenta background and indicators show."""
+        """With the selected frame hidden, only the checkerboard and indicators show."""
         animated_sprite = AnimatedSprite()
         frame = SpriteFrame(pygame.Surface((2, 2)))
         frame.set_pixel_data(cast('list[tuple[int, ...]]', TWO_BY_TWO_PIXELS))
@@ -1566,10 +1550,11 @@ class TestCanvasRendererDrawIndicatorsOnlyPath:
         result = renderer.force_redraw(canvas_sprite)
 
         assert result is canvas_sprite.image
-        # The frame's pixels and the grid borders are not drawn: magenta shows through
-        assert _rgb_at(result, 0, 0) == (255, 0, 255)
-        assert _rgb_at(result, 4, 4) == (255, 0, 255)
-        assert _rgb_at(result, 12, 4) == (255, 0, 255)
+        # The frame's pixels and the grid borders are not drawn: the checkerboard shows through
+        checkerboard_colors = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+        assert _rgb_at(result, 0, 0) in checkerboard_colors
+        assert _rgb_at(result, 4, 4) in checkerboard_colors
+        assert _rgb_at(result, 12, 4) in checkerboard_colors
         # The controller's box at pixel (1, 1) is drawn: inverse of (10, 10, 10) inside
         assert _rgb_at(result, 9, 9) == INDICATOR_RED_RGB
         assert _rgb_at(result, 11, 11) == (245, 245, 245)
@@ -1598,30 +1583,84 @@ class TestCanvasRendererDrawIndicatorsOnlyPath:
         assert _rgb_at(result, 12, 12) == (10, 10, 10)
 
 
-class TestCanvasRendererOnionSkinRGBA:
-    """Test onion skin pixel transparency."""
+ONION_UNDER_RGB = (40, 40, 40)
 
-    def test_render_onion_layer_rgba_pixels(self):
-        """Onion pixels combine their own alpha with the onion alpha; magenta is skipped."""
-        canvas_sprite = _two_by_two_canvas_stand_in(pixels=TWO_BY_TWO_PIXELS)
+
+def _onion_over_gray(color, alpha):
+    """Return a color drawn over ONION_UNDER_RGB at an alpha, within SDL's rounding of it.
+
+    Returns:
+        set[tuple[int, int, int]]: Every RGB value SDL may draw (each channel one level either way).
+
+    """
+    exact = [
+        round((channel * alpha + under * (255 - alpha)) / 255)
+        for channel, under in zip(color[:3], ONION_UNDER_RGB, strict=True)
+    ]
+    return {
+        (red, green, blue)
+        for red in range(exact[0] - 1, exact[0] + 2)
+        for green in range(exact[1] - 1, exact[1] + 2)
+        for blue in range(exact[2] - 1, exact[2] + 2)
+    }
+
+
+class TestCanvasRendererOnionSkinRGBA:
+    """An onion frame draws over the canvas image, each pixel at its alpha times the onion's."""
+
+    def _drawn_onion(self, frame_pixels, onion_alpha):
+        """Draw an onion frame over an opaque gray 2x2 canvas image.
+
+        Returns:
+            pygame.Surface: The canvas image.
+
+        """
+        image = pygame.Surface((16, 16))
+        image.fill(ONION_UNDER_RGB)
+        canvas_sprite = _two_by_two_canvas_stand_in(pixels=TWO_BY_TWO_PIXELS, image=image)
         renderer = AnimatedCanvasRenderer(canvas_sprite)
+        renderer._draw_onion_frame(frame_pixels, onion_alpha)
+        return image
+
+    def test_onion_pixels_multiply_their_alpha_with_the_onion_alpha(self):
+        """Each pixel blends over what is under it at its alpha * onion alpha / 255; the key not."""
         frame_pixels = cast(
             'list[tuple[int, ...]]',
-            [(255, 0, 0, 128), (0, 255, 0), (255, 0, 255), (255, 255, 0, 200)],
+            [(255, 0, 0, 128), (0, 255, 0), TRANSPARENCY_KEY_COLOR, (255, 255, 0, 200)],
         )
-        alpha = 128  # 50% onion transparency
 
-        result = renderer._render_onion_frame(frame_pixels, alpha)
+        image = self._drawn_onion(frame_pixels, 128)
 
-        assert result.get_size() == (16, 16)
-        # RGBA pixel: 128 * 128 / 255 = 64
-        assert tuple(result.get_at((4, 4))) == (255, 0, 0, 64)
+        # RGBA pixel: 128 * 128 // 255 = 64
+        assert _rgb_at(image, 4, 4) in _onion_over_gray((255, 0, 0), 64)
         # RGB pixel: takes the onion alpha
-        assert tuple(result.get_at((12, 4))) == (0, 255, 0, 128)
-        # Magenta pixel: left fully transparent
-        assert result.get_at((4, 12)).a == 0
-        # 200 * 128 / 255 = 100
-        assert tuple(result.get_at((12, 12))) == (255, 255, 0, 100)
+        assert _rgb_at(image, 12, 4) in _onion_over_gray((0, 255, 0), 128)
+        # The key: draws nothing, what is under it shows
+        assert _rgb_at(image, 4, 12) == ONION_UNDER_RGB
+        # 200 * 128 // 255 = 100
+        assert _rgb_at(image, 12, 12) in _onion_over_gray((255, 255, 0), 100)
+
+    def test_onion_layer_draws_opaque_magenta(self):
+        """Opaque magenta is a color (sprite format version 2); any alpha 0 pixel draws nothing."""
+        frame_pixels = cast(
+            'list[tuple[int, ...]]',
+            [(255, 0, 255, 255), (255, 0, 255), TRANSPARENCY_KEY_COLOR, (10, 20, 30, 0)],
+        )
+
+        image = self._drawn_onion(frame_pixels, 128)
+
+        assert _rgb_at(image, 4, 4) in _onion_over_gray((255, 0, 255), 128)
+        assert _rgb_at(image, 12, 4) in _onion_over_gray((255, 0, 255), 128)
+        assert _rgb_at(image, 4, 12) == ONION_UNDER_RGB
+        assert _rgb_at(image, 12, 12) == ONION_UNDER_RGB
+
+    def test_an_opaque_onion_draws_its_colors_as_they_are(self):
+        """At onion alpha 255 an opaque pixel covers what is under it."""
+        frame_pixels = cast('list[tuple[int, ...]]', TWO_BY_TWO_PIXELS)
+
+        image = self._drawn_onion(frame_pixels, 255)
+
+        assert [_rgb_at(image, x, y) for y in (4, 12) for x in (4, 12)] == TWO_BY_TWO_PIXELS
 
 
 class TestCanvasControllerIndicatorForPixelSkipPaths:
@@ -1782,13 +1821,13 @@ class TestCanvasSetPixelControllerDragPath:
         mocker.patch.object(interface, '_is_controller_drag_active', return_value=True)
         # Mock to return should NOT track (triggers the elif at line 397)
         mocker.patch.object(interface, '_should_track_color_change', return_value=False)
-        mocker.patch.object(interface, '_collect_pixel_change')
+        collect = mocker.patch.object(interface, '_collect_pixel_change')
 
         # The pixel should still be set on the frame data
         interface.set_pixel_at(0, 0, (255, 0, 0))
 
         # _collect_pixel_change should NOT be called since _should_track returns False
-        interface._collect_pixel_change.assert_not_called()  # type: ignore[unresolved-attribute]
+        collect.assert_not_called()
 
 
 class TestAnimatedCanvasInterfaceGetPixelAtAnimated:
@@ -1971,24 +2010,17 @@ class TestAnimatedCanvasInterfaceUpdateFramePixelData:
 class TestAnimatedCanvasInterfaceSetPixelAtFullPath:
     """Test AnimatedCanvasInterface.set_pixel_at non-skip path."""
 
-    def test_set_pixel_at_with_controller_drag_active(self, mocker):
-        """Test set_pixel_at logs when controller drag is active."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.dirty = 0
-        canvas_sprite.current_animation = 'idle'
-        canvas_sprite.current_frame = 0
-        canvas_sprite.parent_scene.controller_drags = {
-            0: {'active': True, 'pixels_drawn': [(1, 2, RED, GREEN)]},
+    def test_set_pixel_at_with_controller_drag_active(self, bitmap_editor):
+        """With a controller drag active, a pixel is set but left to the drag's own record."""
+        bitmap_editor.controller_handler.controller_drags[0] = {
+            'active': True,
+            'pixels_drawn': [(1, 2, RED, GREEN)],
         }
-        del canvas_sprite.animated_sprite
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        interface.set_pixel_at(0, 0, RED)
-        # Should still update pixel data even with drag active
-        assert canvas_sprite.pixels[0] == RED
+        bitmap_editor.canvas.canvas_interface.set_pixel_at(0, 0, RED)
+
+        assert tuple(bitmap_editor.canvas.pixels[0])[:3] == RED[:3]
+        assert bitmap_editor.current_pixel_changes_dict == {}
 
 
 class TestAnimatedCanvasInterfaceShouldTrackWithTracker:
@@ -2137,7 +2169,9 @@ class TestAnimatedCanvasInterfaceInitWithEmptyOrder:
             'idle': [SpriteFrame(surface)],
         }
         animated_sprite._animation_order = []
-        canvas_sprite = SimpleNamespace(animated_sprite=animated_sprite)
+        canvas_sprite = AnimatedCanvasSprite(
+            animated_sprite=animated_sprite, pixels_across=CANVAS_SIZE, pixels_tall=CANVAS_SIZE
+        )
 
         interface = AnimatedCanvasInterface(canvas_sprite)
 
@@ -2149,16 +2183,12 @@ class TestDrawControllerIndicatorsOnlyWithoutControllers:
 
     def test_hidden_frame_without_controllers_draws_nothing(self):
         """With the frame hidden and no controller scene, the canvas image is left as it was."""
-        image = pygame.Surface((16, 16), pygame.SRCALPHA)
-        image.fill((1, 2, 3, 255))
-        canvas_sprite = SimpleNamespace(
-            pixels_across=2,
-            pixels_tall=2,
-            pixel_width=8,
-            pixel_height=8,
-            image=image,
-            parent_scene=None,
+        canvas_sprite = _golden_canvas(
+            pixels_across=2, pixels_tall=2, pixel_width=8, pixel_height=8
         )
+        assert canvas_sprite.parent_scene is None
+        image = canvas_sprite.image
+        image.fill((1, 2, 3, 255))
         renderer = AnimatedCanvasRenderer(canvas_sprite)
 
         renderer._draw_controller_indicators_only([RED, GREEN, BLUE, MAGENTA])
@@ -2171,16 +2201,6 @@ class TestDrawControllerIndicatorsOnlyWithoutControllers:
         )
 
 
-class TestGetPixelColorWithoutCanvas:
-    """Test _get_pixel_color_at_position when the renderer has no canvas."""
-
-    def test_missing_canvas_reads_as_black(self):
-        """Without a canvas sprite every position reads as black."""
-        renderer = AnimatedCanvasRenderer(None)
-
-        assert renderer._get_pixel_color_at_position(0, 0) == (0, 0, 0)
-
-
 # ---------------------------------------------------------------------------
 # Rendered canvas goldens: a real AnimatedCanvasSprite redrawn in many states
 # ---------------------------------------------------------------------------
@@ -2189,9 +2209,9 @@ class TestGetPixelColorWithoutCanvas:
 def _golden_pattern_pixel(*, index, shift):
     """Pick a pattern pixel covering every kind of pixel the canvas draws.
 
-    Magenta RGB and opaque magenta RGBA are skipped (the background shows); magenta with alpha
-    0 is not skipped (it is drawn, clearing the cell); the rest are RGB, opaque RGBA and
-    translucent RGBA.
+    Only the key, magenta at alpha 0, is skipped (the checkerboard shows); magenta RGB and opaque
+    magenta RGBA are colors (sprite format version 2), drawn like the RGB, opaque RGBA and
+    translucent RGBA pixels.
 
     Returns:
         tuple[int, ...]: The pixel at ``index``.
@@ -2282,7 +2302,7 @@ def _golden_canvas_8_by_8():
 
 
 def _golden_state_empty():
-    """Build an 8x8 canvas whose frame is all magenta (nothing painted).
+    """Build an 8x8 canvas whose frame is all the transparency key (nothing painted).
 
     Returns:
         AnimatedCanvasSprite: The canvas.
@@ -2290,7 +2310,7 @@ def _golden_state_empty():
     """
     canvas = _golden_canvas_8_by_8()
     frame = canvas.animated_sprite._animations['golden'][0]
-    frame.pixels = [(255, 0, 255)] * 64
+    frame.pixels = [TRANSPARENCY_KEY_COLOR] * 64
     return canvas
 
 
@@ -2372,6 +2392,8 @@ def _golden_state_onion_skinned():
     onion_manager = onion_skinning.get_onion_skinning_manager()
     onion_manager.onion_skinning_enabled = {'golden': {0: True, 1: True, 2: True}}
     onion_manager.onion_transparency = 0.3
+    # Onion skinning starts off: on, as the O key turns it (the recorded digest is drawn on)
+    onion_manager.global_onion_skinning_enabled = True
     return canvas
 
 
@@ -2474,22 +2496,34 @@ def _golden_state_static_fallback_on_small_cells():
 
 
 # SHA-256 of each state's redrawn canvas image as RGBA bytes, recorded from the renderer before
-# its redraw was optimized: the optimized redraw must draw exactly the same pixels
+# its redraw was optimized: the optimized redraw must draw exactly the same pixels. Re-recorded
+# (sprite clean-up Task 5b step 2, 2026-11-26) when the key at alpha 0 began to show the magenta
+# background as the other key forms did, and again (2026-11-26, the Bitmappy eraser) when
+# transparent pixels began to show the checkerboard and opaque magenta to draw as a color: with
+# the magenta fill and the old skip rule patched back in, every digest equals the earlier
+# recording, so nothing else changed. The empty state's frame became the key at the same time
+# (it was RGB magenta, a color since version 2). Re-recorded again (2026-11-26) when translucent
+# pixels began to blend over the checkerboard (draw_color_over) instead of writing their alpha into
+# the image: with the old cell rule patched back in, every digest equals the earlier recording,
+# and only the states with translucent pixels showing changed. 'onion_skinned' re-recorded
+# (2026-11-26) when onion frames began to draw straight over the canvas in frame order instead of
+# through a transparent buffer: with the old rule patched back in its digest equals the earlier
+# one, and exactly its 18 cells where an onion pixel shows under a non-opaque current pixel changed
 CANVAS_REDRAW_GOLDEN_DIGESTS = {
-    'empty': ('6dfc34df6951040e72fc07cd49fe459a88cf221b90ed3fd6f346867f4080727d'),
-    'painted': ('b0ea66872f1f2815d27aedaedcd095180bacb5c5c4b024fa41f58381e737274d'),
-    'hovered': ('9b4647c7812c10863d7d56735cfa2e4c66e0f65b8f77cbcb2c311ced8e955df6'),
-    'non_square_cells': ('e2fc4b54b93878d14c9b6f39270693ea6471739c7def69dce68e935eff08b1ca'),
+    'empty': ('e51ce98bb3ac882ac39e9dbc428ef9f1dcd6a10e3df8e97e9fa3769303e42ba3'),
+    'painted': ('85847410fd1e87c4070cc705e843dd6c6cb356a3adc208b712f8fdc0138cde44'),
+    'hovered': ('f86f46d937b8a3025f9c7c142b587e14ea2e607f9d24115bdc795a2176ff56ec'),
+    'non_square_cells': ('df6d3c1ea30b98044193e930a8160d2e8d35ef93c0e3e5f25f42b90ac6d89235'),
     'narrow_cells': ('4aaf7a89e2a4a3cf1f73f191aa38e115cacd7970e6fcaab6545f8d19f8ec4b68'),
     'single_column_cells': ('5ad241ae8ec60f52ae011a795007f54da32ed408c6d2022e26e2a116df8fe8e2'),
-    'without_grid': ('8b771cd06d9df890febedb7a9e6379ba426f042889c0ec95faec642698ed123e'),
-    'onion_skinned': ('43b7e20e84d29da3affd1591d23706ee09004912efbf9de572e7d338abace532'),
-    'onion_skinning_off': ('b0ea66872f1f2815d27aedaedcd095180bacb5c5c4b024fa41f58381e737274d'),
-    'controllers': ('00e32736e8d35646b1f8a22ebb834338e7ea27ade88d3ac3ecad9eb0082c78d6'),
-    'frame_hidden': ('47d4ed25f4b5358aa1e6b4c4e345560b873dba96afbd25b6eca205de319d8cd2'),
+    'without_grid': ('9bf147f6dd06e7924a60012ad5627ee5f0b2cc0628615faed4573aefa1c98b32'),
+    'onion_skinned': ('9f60ce158f2be23420ae2e2f9a58907f12a3f9b05c820a37e543f387a1850068'),
+    'onion_skinning_off': ('85847410fd1e87c4070cc705e843dd6c6cb356a3adc208b712f8fdc0138cde44'),
+    'controllers': ('2f0c614b2357c0a4f6434dcfb085d6dadb71fe2b1aada33bbf2566c99858469e'),
+    'frame_hidden': ('c3990c50fca4114e76be71362242db674c8fc6b14735c89f896a805b8507c196'),
     'static_fallback': ('992943b379283d59b18526400f7c7206ece2675f83e2f44a072b59b7ad14d1be'),
     'controllers_on_small_cells': (
-        '53108b99813659a869841083da777ed12dbde23b4fb92b4d22c9f82f1f2efc05'
+        'e836563c6fe51d95b7943357236f2765558a939ceb82afbd948fe659167e4d9c'
     ),
     'static_fallback_on_small_cells': (
         '82c2611ccc93ba73a8725ab372bf28cada9919022dae9da1ee62fcf2611a2ac1'
@@ -2535,6 +2569,24 @@ class TestCanvasRedrawGoldens:
 
         assert _redrawn_canvas_digest(canvas) == CANVAS_REDRAW_GOLDEN_DIGESTS[state_name]
 
+    def test_the_static_fallback_blends_a_translucent_pixel_over_the_checkerboard(self):
+        """The static path draws each pixel by the same rule: translucent ones blend, opaque."""
+        canvas = _golden_state_static_fallback()
+        canvas.parent_scene = _golden_controller_scene(controllers=[])
+        canvas.pixels = [(10, 200, 10, 128)] * 64
+
+        canvas.force_redraw()
+
+        inset = canvas.border_thickness
+        cell = {
+            tuple(canvas.image.get_at((x, y)))
+            for x in range(inset, canvas.pixel_width - inset)
+            for y in range(inset, canvas.pixel_height - inset)
+        }
+        assert {rgba[3] for rgba in cell} == {255}
+        assert (10, 200, 10, 255) not in cell
+        assert len({rgba[:3] for rgba in cell}) == 2  # the color over each of the two checks
+
     def test_redraw_is_repeatable(self):
         """Redrawing twice in a row draws the same pixels (nothing carries over wrongly)."""
         canvas = _golden_state_controllers()
@@ -2544,21 +2596,21 @@ class TestCanvasRedrawGoldens:
         assert _redrawn_canvas_digest(canvas) == first_digest
 
     def test_redraw_draws_the_grid_as_lines_not_cell_outlines(self, mocker):
-        """A 32x32 canvas redraw draws one rect per painted pixel and fills each grid line once.
+        """A 32x32 canvas redraw draws each pixel once and fills each grid line once.
 
-        Before, every pixel's cell got its own outline (1,024 draw.rect calls per redraw).
+        Before, every pixel's cell got its own outline (1,024 draw.rect calls per redraw). Each
+        pixel is drawn over the checkerboard by draw_color_over; no cell gets an outline.
         """
         canvas = _golden_canvas(pixels_across=32, pixels_tall=32, pixel_width=10, pixel_height=10)
         assert canvas.border_thickness == 1
         frame_pixels = canvas.animated_sprite._animations['golden'][0].pixels
-        painted_pixel_count = sum(
-            1 for pixel in frame_pixels if pixel not in {(255, 0, 255), (255, 0, 255, 255)}
-        )
+        draw_color_over_spy = mocker.spy(canvas_interfaces_module, 'draw_color_over')
         draw_rect_spy = mocker.spy(pygame.draw, 'rect')
 
         canvas.force_redraw()
 
-        assert draw_rect_spy.call_count == painted_pixel_count
+        assert draw_color_over_spy.call_count == len(frame_pixels)
+        assert draw_rect_spy.call_count == 0
 
     def test_redraw_looks_controllers_up_once_not_per_pixel(self, mocker):
         """The controller scene is looked up a fixed number of times per redraw, not per pixel."""

@@ -1,0 +1,34 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "stones"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+pixels = """
+██dddd██
+█daaaad█
+daaaaaad
+daaaaaad
+█daaaad█
+██dddd██
+"""
+
+[colors]
+[colors."a"]
+red = 188
+green = 188
+blue = 188
+
+[colors."d"]
+red = 124
+green = 124
+blue = 124
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+

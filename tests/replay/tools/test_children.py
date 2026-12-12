@@ -57,6 +57,8 @@ from tests.stand_in_games import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pytest_mock import MockType
+
 # The frame a tampered copy of the stand-in's recording first differs from the engine at (the
 # stand-in game draws a sprite on it and every frame after it)
 TAMPERED_FRAME = 10
@@ -151,7 +153,7 @@ def test_rebaseline_recording_headless_writes_the_new_recording(
     assert new_path.is_file()
 
 
-def stand_in_entry_point(*, mocker, ending: object) -> tuple[object, list[list[str]]]:
+def stand_in_entry_point(*, mocker, ending: object) -> tuple[MockType, list[list[str]]]:
     """Patch the console script lookup with an entry point whose callable ends as ``ending`` says.
 
     A console script's callable ends the way the installed script's wrapper reads it
@@ -749,11 +751,14 @@ def assert_named_with_slashes(message: str, *, name: str) -> None:
     assert '\\' not in message, message
 
 
+# A Windows path's backslashes can only be tested off Windows with a PureWindowsPath, which
+# these functions (typed Path: they read files) are given here: a ty suppression on each call,
+# the owner's yes, 2026-11-29
 def test_a_windows_recording_not_under_tests_is_named_with_slashes():
     """The refusal of a fixtures/replays/ outside <project>/tests/ names the path with /."""
     recording = PureWindowsPath('C:\\games\\x\\integration\\fixtures\\replays\\g.jsonl.gz')
 
-    message = refusal_of(lambda: recording_console_script(path=recording))  # type: ignore[arg-type]
+    message = refusal_of(lambda: recording_console_script(path=recording))  # ty: ignore[invalid-argument-type]
 
     assert_named_with_slashes(message, name='C:/games/x/integration/fixtures/replays/g.jsonl.gz')
 
@@ -765,7 +770,7 @@ def test_a_windows_recording_whose_pyproject_cannot_be_read_is_named_with_slashe
     )
 
     message = refusal_of(
-        lambda: recording_console_script(path=WINDOWS_MEMBER_RECORDING)  # type: ignore[arg-type]
+        lambda: recording_console_script(path=WINDOWS_MEMBER_RECORDING)  # ty: ignore[invalid-argument-type]
     )
 
     assert_named_with_slashes(message, name=WINDOWS_MEMBER_RECORDING_NAME)
@@ -776,7 +781,7 @@ def test_a_windows_recording_of_an_uninstalled_project_is_named_with_slashes(moc
     mocker.patch(f'{CHILDREN_MODULE}.project_name', return_value='never-installed-game')
 
     message = refusal_of(
-        lambda: recording_console_script(path=WINDOWS_MEMBER_RECORDING)  # type: ignore[arg-type]
+        lambda: recording_console_script(path=WINDOWS_MEMBER_RECORDING)  # ty: ignore[invalid-argument-type]
     )
 
     assert_named_with_slashes(message, name=WINDOWS_MEMBER_RECORDING_NAME)
@@ -792,7 +797,7 @@ def test_a_windows_recording_of_a_project_without_console_scripts_is_named_with_
     mocker.patch(f'{CHILDREN_MODULE}.project_name', return_value=distribution)
 
     message = refusal_of(
-        lambda: recording_console_script(path=WINDOWS_MEMBER_RECORDING)  # type: ignore[arg-type]
+        lambda: recording_console_script(path=WINDOWS_MEMBER_RECORDING)  # ty: ignore[invalid-argument-type]
     )
 
     assert_named_with_slashes(message, name=WINDOWS_MEMBER_RECORDING_NAME)
@@ -802,7 +807,7 @@ def test_a_windows_recording_in_a_folder_that_is_no_console_script_is_named_with
     """fixtures/replays/<folder>/: a folder naming no console script, the recording named with /."""
     recording = PureWindowsPath('C:\\games\\fixtures\\replays\\no-such-game\\golden.jsonl.gz')
 
-    message = refusal_of(lambda: recording_console_script(path=recording))  # type: ignore[arg-type]
+    message = refusal_of(lambda: recording_console_script(path=recording))  # ty: ignore[invalid-argument-type]
 
     assert_named_with_slashes(
         message, name='C:/games/fixtures/replays/no-such-game/golden.jsonl.gz'
@@ -815,7 +820,7 @@ def test_a_windows_recording_without_a_game_in_its_header_is_named_with_slashes(
     reader.return_value.__enter__.return_value.header = {}
 
     message = refusal_of(
-        lambda: recorded_game_module(path=WINDOWS_MEMBER_RECORDING)  # type: ignore[arg-type]
+        lambda: recorded_game_module(path=WINDOWS_MEMBER_RECORDING)  # ty: ignore[invalid-argument-type]
     )
 
     assert_named_with_slashes(message, name=WINDOWS_MEMBER_RECORDING_NAME)
@@ -827,7 +832,7 @@ def test_a_windows_recording_whose_header_cannot_be_read_is_named_with_slashes(m
 
     message = refusal_of(
         lambda: recorded_games_console_script(
-            path=WINDOWS_MEMBER_RECORDING,  # type: ignore[arg-type]
+            path=WINDOWS_MEMBER_RECORDING,  # ty: ignore[invalid-argument-type]
             distribution_name='space-games',
             entry_points=[],
         )
@@ -846,7 +851,7 @@ def test_a_windows_recording_whose_game_no_console_script_starts_is_named_with_s
 
     message = refusal_of(
         lambda: recorded_games_console_script(
-            path=WINDOWS_MEMBER_RECORDING,  # type: ignore[arg-type]
+            path=WINDOWS_MEMBER_RECORDING,  # ty: ignore[invalid-argument-type]
             distribution_name='space-games',
             entry_points=entry_points,
         )

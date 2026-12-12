@@ -4,11 +4,11 @@ import importlib.resources
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 ENGINE_SOUND_NAMES = (
-    'sfx_menu_move1.wav',
     'sfx_sounds_impact5.wav',
     'sfx_sounds_impact8.wav',
-    'slap8.wav',
 )
 
 

@@ -48,6 +48,7 @@ import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock
+from glitchygames.ai_introspection import with_paths_for_the_ai
 from glitchygames.ai_link import LinkState
 from glitchygames.checks import required
 from glitchygames.clipboard import ClipboardUnavailableError, system_clipboard
@@ -60,6 +61,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from glitchygames.ai_link import AiLink, ServiceLocations
+    from glitchygames.fonts.font_manager import TextFont
     from glitchygames.input.state import InputSnapshot
     from glitchygames.scenes import Scene
     from glitchygames.services.sprite_generation_service import SpriteGenerationService
@@ -207,13 +209,15 @@ def describe_scene(*, scene: Scene | None) -> dict[str, Any]:
 
     Returns:
         JSON-ready facts. A pause screen describes the game it paused, as the debug overlay does.
+        Every path in them follows the AI's path rule (``ai_introspection``, rule 6): the game's
+        own description (``describe_for_ai``) and the sprites' names may name files.
 
     """
     if scene is None:
         return {'scene': None}
     subject = scene.debug_subject
     sprites = list(subject.all_sprites)
-    return {
+    described: dict[str, Any] = {
         'scene': subject.NAME,
         'class': type(subject).__name__,
         'paused': subject is not scene,
@@ -225,9 +229,10 @@ def describe_scene(*, scene: Scene | None) -> dict[str, Any]:
             describe_sprite(sprite=sprite) for sprite in sprites[:MAXIMUM_DESCRIBED_SPRITES]
         ],
     }
+    return {key: with_paths_for_the_ai(value=item) for key, item in described.items()}
 
 
-def wrapped_lines(*, text: str, font: pygame.font.Font, width: int) -> list[str]:
+def wrapped_lines(*, text: str, font: TextFont, width: int) -> list[str]:
     """Wrap text to a pixel width, on spaces, breaking any word too long to fit.
 
     Args:
@@ -260,7 +265,7 @@ def wrapped_lines(*, text: str, font: pygame.font.Font, width: int) -> list[str]
     return lines
 
 
-def fitting_tail(*, text: str, font: pygame.font.Font, width: int) -> str:
+def fitting_tail(*, text: str, font: TextFont, width: int) -> str:
     """Return as much of the end of the text as fits a pixel width.
 
     Args:
@@ -341,7 +346,7 @@ class AiConsole:
         self._conversation: list[dict[str, str]] = []
         self._scroll_lines = 0
         self._rendered_line_count = 0
-        self._font: pygame.font.Font | None = None
+        self._font: TextFont | None = None
         self._panel: pygame.Surface | None = None
         self._notice: pygame.Surface | None = None
         self.commands = {
@@ -1339,7 +1344,7 @@ class AiConsole:
         self._panel = None
         return line
 
-    def _loaded_font(self) -> pygame.font.Font:
+    def _loaded_font(self) -> TextFont:
         """Return the console's font, loading it the first time it is needed.
 
         Returns:

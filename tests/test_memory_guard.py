@@ -33,6 +33,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 LIMIT_BYTES = 100 * BYTES_PER_MEBIBYTE
 # How long the sampling thread may take to see a reading past the limit (it samples every few
 # milliseconds here; the wait ends as soon as it stops)

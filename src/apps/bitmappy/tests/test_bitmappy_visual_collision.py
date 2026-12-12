@@ -613,20 +613,6 @@ class TestGetIndicatorsByLocationDefault:
         """Set up test fixtures."""
         self.manager = VisualCollisionManager()
 
-    def test_get_indicators_by_location_default(self):
-        """Test get_indicators_by_location returns self.indicators for unknown type (line 576)."""
-        self.manager.add_controller_indicator(
-            controller_id=0,
-            instance_id=100,
-            color=(255, 0, 0),
-            position=(10, 10),
-        )
-
-        # Pass None to trigger the default return
-        result = self.manager.get_indicators_by_location(None)  # type: ignore[arg-type]
-
-        assert result is self.manager.indicators
-
 
 class TestGetIndicatorsByLocationEachType:
     """Test get_indicators_by_location returns the dictionary for each location."""

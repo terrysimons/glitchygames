@@ -114,6 +114,11 @@ class TestTheSceneLookup:
 
         assert found is None
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'Several scene classes are named LayerMovedScene; which to rebuild is u',
+    )
     def test_two_loaded_classes_of_that_name_are_still_refused(self):
         twin = type('LayerMovedScene', (Scene,), {'__module__': 'twin_module'})
         try:

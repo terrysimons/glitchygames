@@ -1,26 +1,26 @@
 """Tests for the Game Over scene functionality."""
 
-import types
+import sys
 
 import pygame
 import pytest
 
-from glitchygames.events import HashableEvent
+from glitchygames.checks import required
+from glitchygames.events import ControllerButtonEvent, JoyButtonEvent, KeyEvent
+from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
 from glitchygames.testing.keys import qwerty_scancode
 
 
-def _key_event(*, event_type: int, key: int) -> pygame.event.Event:
+def _key_event(*, event_type: int, key: int) -> KeyEvent:
     """Return a real key event for the key, with its US QWERTY scancode.
 
     Returns:
-        pygame.event.Event: The KEYDOWN or KEYUP event.
+        KeyEvent: The KEYDOWN or KEYUP event.
 
     """
-    return pygame.event.Event(
-        event_type, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
-    )
+    return KeyEvent(event_type, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE)
 
 
 def _take_quit_events() -> list[pygame.event.Event]:
@@ -43,18 +43,18 @@ def _gamepad_button(scene: Scene, *, layer: str, button: int, pressed: bool) -> 
     """Give the scene a real button press or release from a gamepad on one event layer."""
     if layer == 'controller':
         event_type = pygame.CONTROLLERBUTTONDOWN if pressed else pygame.CONTROLLERBUTTONUP
-        event = HashableEvent(event_type, instance_id=0, button=button)
+        event = ControllerButtonEvent(event_type, instance_id=0, button=button)
         if pressed:
             scene.on_controller_button_down_event(event)
         else:
             scene.on_controller_button_up_event(event)
         return
     event_type = pygame.JOYBUTTONDOWN if pressed else pygame.JOYBUTTONUP
-    event = HashableEvent(event_type, instance_id=0, joy=0, button=button)
+    joy_event = JoyButtonEvent(event_type, instance_id=0, joy=0, button=button)
     if pressed:
-        scene.on_joy_button_down_event(event)
+        scene.on_joy_button_down_event(joy_event)
     else:
-        scene.on_joy_button_up_event(event)
+        scene.on_joy_button_up_event(joy_event)
 
 
 def _draw_the_active_scene(scene_manager: SceneManager) -> None:
@@ -99,7 +99,7 @@ class TestGameOverScene:
     @pytest.mark.draws_frames
     def test_game_over_scene_draws_its_title_on_the_display(self):
         """Drawing the set-up scene puts the red GAME OVER title on the real display."""
-        display = pygame.display.get_surface()
+        display = required(pygame.display.get_surface(), what='the display')
         display.fill((0, 0, 0))
         scene = GameOverScene()
         scene.screen_width = 800
@@ -145,24 +145,21 @@ class TestGameOverIntegration:
     """Test Game Over integration with the scene manager."""
 
     def test_game_over_scene_gets_game_engine_reference(self, mocker):
-        """Switching to a Game Over scene hands it the scene manager's game engine."""
+        """A Game Over scene reaches the game engine through its scene manager."""
         scene_manager = SceneManager()
-        # A stand-in engine holding only the options a scene reads from it
-        game_engine = types.SimpleNamespace(
-            options={
-                'update_type': 'dirty',
-                'fps_refresh_rate': 1,
-                'target_fps': 60,
-                'fps_log_interval_ms': 1000,
-            }
+        mocker.patch.object(
+            sys, 'argv', ['test_game_over_scene', '--resolution', '320x240', '--target-fps', '0']
         )
+        # A real engine, constructed (not started)
+        game_engine = GoldenTraceEngine(game=RestartableGame)
         scene_manager.game_engine = game_engine
         game_over_scene = GameOverScene()
 
         # Every switch sets the new scene up through _setup_new_scene
         scene_manager._setup_new_scene(game_over_scene)
 
-        assert game_over_scene.game_engine is game_engine
+        assert game_over_scene.scene_manager.game_engine is game_engine
+        assert 'game_engine' not in vars(game_over_scene)
         assert game_over_scene.text_sprite is not None  # setup() ran
 
 
@@ -177,7 +174,7 @@ class TestGameOverSceneScoreDisplay:
 
     @staticmethod
     def _shown_texts(mocker, scene):
-        """Set the scene up and return the texts of every TextSprite it made, top to bottom.
+        """Set the scene up and return the texts of every CenteredLineSprite it made, top to bottom.
 
         Returns:
             list[str]: The texts in the order the scene laid them out.
@@ -186,7 +183,7 @@ class TestGameOverSceneScoreDisplay:
         from glitchygames.scenes.builtin_scenes import game_over_scene
 
         text_sprite_class = mocker.patch.object(
-            game_over_scene, 'TextSprite', wraps=game_over_scene.TextSprite
+            game_over_scene, 'CenteredLineSprite', wraps=game_over_scene.CenteredLineSprite
         )
         scene.screen_width = 800
         scene.screen_height = 600
@@ -337,6 +334,7 @@ class TestGameOverSceneRestart:
         assert _take_quit_events() == []
         _draw_the_active_scene(scene_manager)
 
+    @pytest.mark.expected_log('WARNING', 'game.scenes', 'No previous scene found to restart')
     @pytest.mark.draws_frames
     def test_restart_without_a_previous_scene_warns_and_stays(self, caplog):
         """With no previous scene to restart, play_again logs a warning and switches nowhere."""

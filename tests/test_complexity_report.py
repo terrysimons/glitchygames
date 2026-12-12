@@ -23,6 +23,8 @@ from tests.test_generate_complexity_graphs import BRANCHY_MODULE, fixture_reposi
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The fixture's simple.py, made branchier and left uncommitted
 EDITED_SIMPLE_MODULE = BRANCHY_MODULE.replace('def branchy', 'def simple')
 

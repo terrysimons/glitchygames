@@ -140,13 +140,17 @@ def test_zombies_and_zaps_wait_put_away():
     assert zap.hidden
 
 
-def test_kids_and_monsters_share_the_kits_mirror_cache():
-    """Mirrored frames are made once for every stage the kit serves."""
+def test_kids_from_the_kit_share_one_mirrored_frame():
+    """Two kids of one look the kit builds draw one shared mirror (the engine's, made once)."""
     kit = SpriteKit()
     group = pygame.sprite.LayeredDirty()
+    first = kit.take_kid(look_name='dex', groups=group)
+    second = kit.take_kid(look_name='dex', groups=group)
 
-    assert kit.take_kid(look_name='dex', groups=group).mirror_cache is kit.mirror_cache
-    assert kit.take_zombie(groups=group).mirror_cache is kit.mirror_cache
+    first.mirrored = True
+    second.mirrored = True
+
+    assert first.image is second.image
 
 
 def test_an_unknown_kid_is_refused():

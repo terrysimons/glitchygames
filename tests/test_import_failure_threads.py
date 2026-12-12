@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from glitchygames.checks import required
 from tests.import_failure_threads import (
     INTERPRETER_SECTION_TITLE,
     LOAD_SECTION_TITLE,
@@ -23,6 +24,8 @@ from tests.import_failure_threads import (
     unknown_thread_report,
 )
 from tests.module_removals import NOT_RECORDED
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -110,8 +113,9 @@ def test_an_ident_threading_does_not_know_is_described_with_its_stack():
     thread = threading.current_thread()
     frame = sys._getframe()
 
-    report = unknown_thread_report(threads=[thread], frames={thread.ident: frame, 7: frame})
-    none = unknown_thread_report(threads=[thread], frames={thread.ident: frame})
+    ident = required(thread.ident, what="the running thread's ident")
+    report = unknown_thread_report(threads=[thread], frames={ident: frame, 7: frame})
+    none = unknown_thread_report(threads=[thread], frames={ident: frame})
 
     assert report.startswith('ident 7 (not a threading thread)\n')
     assert __file__ in report
@@ -280,8 +284,8 @@ def test_a_removal_during_another_threads_import_is_named_and_marked(
     assert newest.split('\n')[0].endswith('*** MAY OVERLAP AN IMPORT ***')
     assert 'pauses_mid_import' in newest.split('\n')[1]
     assert (
-        'thread: MainThread (the main thread), '
-        'during: test_probe.py::test_import_meets_a_removal' in newest
+        'thread: MainThread (ident ' in newest
+        and ', the main thread), during: test_probe.py::test_import_meets_a_removal' in newest
     )
     assert 'may overlap: pauses_mid_import (another thread)' in newest
     assert 'test_probe.py:' in newest

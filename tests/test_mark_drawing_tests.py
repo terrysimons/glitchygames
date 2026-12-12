@@ -19,6 +19,8 @@ from glitchygames.testing.frame_fingerprints import MARKERS_REPORT_PATH
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 DRAWS = 'draws without the draws_frames marker (presented 1 frame(s)): add the marker'
 IDLE = 'is marked draws_frames but draws nothing (no present): remove the marker'
 

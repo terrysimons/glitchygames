@@ -11,17 +11,20 @@ import shutil
 import zipfile
 from pathlib import Path
 
+import pytest
 from scripts.git_checkout import files_not_ignored
 from scripts.workspace_packages import ENGINE_PACKAGE, workspace_members
 
 from glitchygames.process import OutputCapture, run_command
+from glitchygames.testing.sprite_files import is_sprite_text
+from tests.fonts.catalog_checks import SHIPPED_ENGINE_FONT_FILES, font_files
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ENGINE_SOUND_WHEEL_PATHS = (
-    'glitchygames/resources/sounds/sfx_menu_move1.wav',
     'glitchygames/resources/sounds/sfx_sounds_impact5.wav',
     'glitchygames/resources/sounds/sfx_sounds_impact8.wav',
-    'glitchygames/resources/sounds/slap8.wav',
 )
 # Building the wheel resolves its build backend: allow for a cold uv cache
 WHEEL_BUILD_TIMEOUT_SECONDS = 300.0
@@ -64,10 +67,65 @@ def entry_points_in_group(*, text: str, group: str) -> dict[str, str]:
     return entries
 
 
+def stray_sprite_files(*, toml_texts: dict[str, str]) -> list[str]:
+    """Return the engine wheel's sprite files outside ``assets/``, found by their content.
+
+    A TOML file is a sprite file when its content says so (``is_sprite_text``: a ``[sprite]``
+    table, a ``[glitchygames]`` header of kind ``sprite``, or animation frames), so another TOML
+    data file the engine ships (the font catalog) is not one.
+
+    Args:
+        toml_texts: Each TOML file's path in the wheel -> its text.
+
+    Returns:
+        The sprite files' paths outside ``glitchygames/assets/``, in name order.
+
+    """
+    return sorted(
+        name
+        for name, text in toml_texts.items()
+        if not name.startswith(f'{ENGINE_PACKAGE}/assets/') and is_sprite_text(text=text)
+    )
+
+
+def test_a_sprite_file_outside_assets_is_stray_and_other_toml_is_not():
+    """The stray-sprite check fails a sprite placed outside assets/, never the font catalog."""
+    sprite_text = (PROJECT_ROOT / 'src' / 'glitchygames' / 'assets' / 'eraser.toml').read_text(
+        encoding='utf-8'
+    )
+    catalog_text = (PROJECT_ROOT / 'src' / 'glitchygames' / 'fonts' / 'catalog.toml').read_text(
+        encoding='utf-8'
+    )
+
+    assert stray_sprite_files(
+        toml_texts={
+            f'{ENGINE_PACKAGE}/assets/eraser.toml': sprite_text,
+            f'{ENGINE_PACKAGE}/library/eraser.toml': sprite_text,
+            f'{ENGINE_PACKAGE}/fonts/catalog.toml': catalog_text,
+        }
+    ) == [f'{ENGINE_PACKAGE}/library/eraser.toml']
+
+
+def test_font_files_finds_every_font_format_in_any_case_and_nothing_else():
+    """Planted defects: a font of each format, any case, is found; other files are not."""
+    paths = [
+        'glitchygames/fonts/core/noto-sans/NotoSans-Regular.ttf',
+        'glitchygames/fonts/core/a/A.OTF',
+        'glitchygames/fonts/core/b/B.woff',
+        'glitchygames/fonts/core/c/C.Woff2',
+        'glitchygames/fonts/licenses/noto-sans/OFL.txt',
+        'glitchygames/fonts/catalog.toml',
+    ]
+
+    assert font_files(paths=paths) == sorted(paths[:4])
+
+
 def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
     """The engine wheel ships the engine, its four sounds and its two sprites, and no member.
 
-    Its metadata registers the replay pytest plugin, and only it, as a pytest11 entry point.
+    Its metadata registers the replay pytest plugin, and only it, as a pytest11 entry point. Its
+    one font family is Vera, beside the capability probe's specimens (decision 12: every other
+    face downloads on demand).
     """
     uv = shutil.which('uv')
     assert uv is not None, 'uv is not on PATH: it builds the engine wheel'
@@ -91,6 +149,9 @@ def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
             if name.endswith(f'.dist-info/{ENTRY_POINTS_FILE_NAME}') and name.count('/') == 1
         ]
         entry_points_text = archive.read(entry_points_name).decode('utf-8')
+        toml_texts = {
+            name: archive.read(name).decode('utf-8') for name in names if name.endswith('.toml')
+        }
     top_level_names = {name.split('/', maxsplit=1)[0] for name in names}
     assert {name for name in top_level_names if not name.endswith('.dist-info')} == {ENGINE_PACKAGE}
 
@@ -106,24 +167,21 @@ def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
         name for name in names if name.split('/')[1:2] and name.split('/')[1] in member_packages
     ]
 
-    # The engine's only TOML sprites are in assets/; a sprite library elsewhere is a member's
-    stray_sprite_files = [
-        name
-        for name in names
-        if name.endswith('.toml') and not name.startswith(f'{ENGINE_PACKAGE}/assets/')
-    ]
-    assert not stray_sprite_files
+    # The engine's only sprites are in assets/; a sprite library elsewhere is a member's
+    assert not stray_sprite_files(toml_texts=toml_texts)
     sprites = sorted(
         name
         for name in names
         if name.startswith(f'{ENGINE_PACKAGE}/assets/') and name.endswith('.toml')
     )
     assert sprites == [
+        f'{ENGINE_PACKAGE}/assets/christmas_tree.toml',
         f'{ENGINE_PACKAGE}/assets/eraser.toml',
         f'{ENGINE_PACKAGE}/assets/raspberry.toml',
     ]
     sounds = sorted(name for name in names if name.startswith('glitchygames/resources/sounds/'))
     assert sounds == sorted(ENGINE_SOUND_WHEEL_PATHS)
+    assert font_files(paths=names) == sorted(SHIPPED_ENGINE_FONT_FILES)
 
     assert entry_points_in_group(text=entry_points_text, group=PYTEST_PLUGIN_GROUP) == {
         REPLAY_PLUGIN_MODULE: REPLAY_PLUGIN_MODULE
@@ -232,3 +290,9 @@ def test_every_member_wheel_holds_exactly_its_own_packages(tmp_path):
         )
     for distribution, data_path in MEMBER_DATA_WHEEL_PATHS.items():
         assert data_path in contents[distribution.replace('-', '_')]
+    # Decision 12: a member ships no font file (its faces download, as the engine's do)
+    assert {
+        distribution: font_files(paths=wheel_files)
+        for distribution, wheel_files in contents.items()
+        if distribution != ENGINE_PACKAGE and font_files(paths=wheel_files)
+    } == {}

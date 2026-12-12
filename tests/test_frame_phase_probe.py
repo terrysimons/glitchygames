@@ -19,6 +19,8 @@ from scripts.frame_phase_probe import (
 
 from glitchygames.exit_codes import ExitCode
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 FRAME_SECONDS = 1 / 60
 
 

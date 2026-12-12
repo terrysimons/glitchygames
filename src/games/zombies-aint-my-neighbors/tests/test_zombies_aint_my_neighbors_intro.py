@@ -7,13 +7,21 @@ cue times below are copied from its table, not read from the code.
 from __future__ import annotations
 
 import importlib
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
 from pydantic import ValidationError
 
 from glitchygames.effects.shake import ShakeTarget
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    ControllerDeviceAddedEvent,
+    ControllerDeviceEvent,
+    JoyButtonEvent,
+    JoyHatEvent,
+)
 from zombies_aint_my_neighbors.art import intro_rig
 from zombies_aint_my_neighbors.intro import (
     INTRO_BURST_SHAKE,
@@ -31,6 +39,9 @@ from zombies_aint_my_neighbors.intro_timeline import (
     IntroCue,
     cues_crossed,
 )
+
+if TYPE_CHECKING:
+    from glitchygames.events.base import KeyEvent
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
 FRAME_SECONDS = support.FRAME_SECONDS
@@ -271,7 +282,7 @@ def test_no_pad_no_rumble_and_nothing_raises(mocker):
     assert scene.next_scene is not None
 
 
-def key_down(key: int) -> HashableEvent:
+def key_down(key: int) -> KeyEvent:
     """Return a key press as the engine delivers it.
 
     Returns:
@@ -283,11 +294,13 @@ def key_down(key: int) -> HashableEvent:
 SKIPS = {
     'key': lambda scene: scene.on_key_down_event(key_down(pygame.K_SPACE)),
     'pad-a': lambda scene: scene.on_controller_button_down_event(
-        HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A)
+        ControllerButtonEvent(
+            pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
+        )
     ),
     'pad-start': lambda scene: support.controller_start(scene, instance_id=1),
     'joystick-button': lambda scene: scene.on_joy_button_down_event(
-        HashableEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
+        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
     ),
 }
 
@@ -362,14 +375,16 @@ def test_key_releases_and_stick_moves_do_not_skip():
 
     scene.on_key_up_event(support.key_event(pygame.KEYUP, pygame.K_SPACE))
     scene.on_controller_button_up_event(
-        HashableEvent(pygame.CONTROLLERBUTTONUP, instance_id=1, button=pygame.CONTROLLER_BUTTON_A)
+        ControllerButtonEvent(
+            pygame.CONTROLLERBUTTONUP, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
+        )
     )
-    scene.on_joy_button_up_event(HashableEvent(pygame.JOYBUTTONUP, instance_id=1, joy=1, button=3))
+    scene.on_joy_button_up_event(JoyButtonEvent(pygame.JOYBUTTONUP, instance_id=1, joy=1, button=3))
     scene.on_controller_axis_motion_event(
-        HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=1, axis=0, value=20000)
+        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=1, axis=0, value=20000)
     )
     scene.on_joy_hat_motion_event(
-        HashableEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
+        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
     )
 
     assert scene.next_scene is None
@@ -402,11 +417,11 @@ def test_a_pad_plugged_in_or_out_during_the_intro_changes_nothing(mocker):
 
     scene.on_input_device_added(device=pad)
     scene.on_controller_device_added_event(
-        HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, instance_id=7)
+        ControllerDeviceAddedEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, instance_id=7)
     )
     scene.on_input_device_removed(device=pad)
     scene.on_controller_device_removed_event(
-        HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
+        ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
     )
     run(scene, seconds=1.0)
 

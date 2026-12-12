@@ -11,7 +11,11 @@ import functools
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from tests.child_scans import scan_in_child
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 NOXFILE_PATH = PROJECT_ROOT / 'noxfile.py'

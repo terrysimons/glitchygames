@@ -103,6 +103,9 @@ def command_tool(*, error: BaseException) -> Tool:
     )
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.engine', "Runtime error during game execution @ tool '--broken-thing"
+)
 def test_a_tool_that_crashes_exits_internal_error_as_on_the_game(caplog):
     """An uncaught exception in the command's tool: INTERNAL_ERROR, logged as the engine logs it.
 
@@ -254,6 +257,7 @@ def required_option_tool() -> Tool:
     )
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--needy-thing needs --frames')
 def test_a_missing_required_option_is_refused_alike_on_both_front_ends(capsys, caplog):
     """``--frames`` missing: OPTIONS_REFUSED (64, EX_USAGE) on the game and on the command.
 

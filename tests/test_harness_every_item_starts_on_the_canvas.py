@@ -11,10 +11,10 @@ unmarked. ``pytest_runtest_setup`` in tests/harness.py shows the canvas for ever
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import pytest
+import pytest
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0
@@ -22,6 +22,7 @@ SUBPROCESS_TIMEOUT_SECONDS = 120.0
 # A test that leaves a red picture, then an item a collector makes (as replays.py's are) that
 # checks the display shows the canvas when it starts
 LEAVES_A_PICTURE = """
+import pytest
 import pygame
 
 

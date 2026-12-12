@@ -58,6 +58,7 @@ def test_a_sound_shorter_than_its_fades_is_faded_whole():
     assert abs(samples[-1]) < DECLICK_THRESHOLD
 
 
+@pytest.mark.expected_log('WARNING', 'game.audio.render', "Sound 'too-loud' peaked at")
 def test_peak_over_full_scale_is_clipped_and_reported(caplog):
     """A peak above full scale is clipped, reported and logged with the sound's name."""
     with caplog.at_level(logging.WARNING, logger='game.audio.render'):
@@ -206,7 +207,18 @@ def test_the_filter_adds_no_latency():
     np.testing.assert_allclose(filtered[middle], plain[middle], atol=1e-2)
 
 
-@pytest.mark.parametrize('drive', [1.5, 20.0])
+@pytest.mark.parametrize(
+    'drive',
+    [
+        1.5,
+        pytest.param(
+            20.0,
+            marks=pytest.mark.expected_log(
+                'WARNING', 'game.audio.render', "Sound 'render-test' peaked at"
+            ),
+        ),
+    ],
+)
 def test_drive_output_is_finite_and_bounded(drive):
     """Drive gives finite output near full scale, adds no length and no latency."""
     plain = render_sound(single_note_spec(wave='saw', hz=440.0, hard_edges=True)).samples

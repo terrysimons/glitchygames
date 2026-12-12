@@ -73,6 +73,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 def snapshot_with(**parts: Any) -> dict[str, Any]:
     """Build a small snapshot, with whatever a test doesn't care about filled in.

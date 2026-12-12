@@ -15,8 +15,12 @@ import ast
 from types import MappingProxyType
 from typing import Final
 
+import pytest
+
 from tests.ast_scanning import PROJECT_ROOT
 from tests.workspace_sources import scanned_source_files
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # A class base naming one of pygame's sprite classes, as the code spells it
 PYGAME_SPRITE_BASES: Final = frozenset({

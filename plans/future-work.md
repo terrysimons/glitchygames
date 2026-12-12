@@ -63,6 +63,26 @@ Carried from the Part 2 session (#109), to settle in the re-audit or the phase 0
   other documents may cite the numbers. **Done**: main has no duplicate numbers (checked
   2026-11-08).
 
+## Per-game binaries and CI builds (the owner, 2026-12-06: a to-do for now)
+
+Asked: fix `bitmappy.spec`, give every game a `.spec`, and build each game's per-platform binary in
+CI from its spec. Design approved by the owner (2026-12-06); held as a to-do, no branch yet (when
+started: `feature/game-binaries`, stacked on `fix/bitmappy-bundle-listening-tunes`, which changes
+the Bitmappy spec and its packaging guard).
+- The stamp: `bitmappy.spec` never bundles `src/glitchygames/_build_info.json`, so a frozen app reports
+  no source revision. The shared engine data includes it; it exists only during a build.
+- One thin spec per game beside its project (`src/games/<game>/<game>.spec`; Bitmappy's moves to
+  `src/apps/bitmappy/`), the engine data defined once in a shared build helper, each spec adding
+  its entry script (`freeze_support()` first) and its own sprites, sounds and demos. Demos
+  (`src/demos`) not included unless the owner asks.
+- `nox -s build-binary -- <game>...` (no names: all) inside one stamp; `build` follows.
+- CI: the existing build steps (Linux, Windows, macOS) build every spec, store each binary, and run
+  each headless to replay its golden and print its revision; split into one build job per platform
+  if the test jobs grow too long.
+- Guards: every game in `src/games` has a spec; the packaging sweep runs on every spec.
+- Run-time data stays in the engine's cache locations, never paths into the bundle.
+- Verify on macOS and Linux (`nox -s test-linux-ci`) locally; Windows only once pushed.
+
 ## Gameplay replay wrap-up (done)
 
 Merged 2026-10-22: `feature/engine-world-space` as PR #94 (`cd5e5f97`) and
@@ -155,6 +175,16 @@ local branches are deleted. The decisions made on the way, for the record:
 - Finder thumbnails can't animate (Finder shows still images only). Options if the thumbnail
   should say more: a better-chosen frame, a small grid of frames, or an "animated" corner badge.
   Not checked yet: whether Finder's preview pane plays the full animated preview.
+- **To do (the owner, 2026-11-23): show each frame unshaded and shaded, and the light source.**
+  The animated preview draws "both the unshaded and shaded versions of each frame", side by side,
+  and marks "the light source in the swift preview from the top-left corner". **No format changes**
+  ("just draw it with both in the animated preview"). The owner then decided that sprite files store
+  the *unshaded* art and the engine lights it ("the sprite should store the un-shaded version and be
+  shaded by the engine", with real physics and multiple light sources; see the engine lighting
+  plan). So the preview shows the stored frame as it is, beside the engine's shading of it under a
+  default sun from the upper left, and the light marker is a small sun or arrow in the top-left
+  corner pointing down and right. The Swift preview cannot call the engine, so it needs the
+  lighting's default-sun case in Swift, kept equal to the engine's by a shared golden test.
 - Later ideas, not built: hitbox and frame-anchor overlays in the preview; a swatch (palette-swap)
   picker; `[[transition]]` playback; syntax highlighting in the plain-text fallback for
   non-sprite `.toml` files.
@@ -166,6 +196,7 @@ local branches are deleted. The decisions made on the way, for the record:
 
 | Item | Where | Notes |
 |---|---|---|
+| The 100% branch-coverage gate can pass falsely: on Python 3.15, coverage.py 7.17.3's default core (`sys.monitoring`) records branch arcs that never ran, depending on test order. Confirmed (2026-12-09, #346): run in one process in this order, `test_bitmappy_undo_redo_expected_behavior.py`'s `test_edits_across_frames`, then `test_edits_across_animations`, then `test_bitmappy_undo_redo_manager.py`'s `test_a_frame_not_followed_is_named_by_its_key` record `503->507` in `UndoRedoManager._label_of` (the fallback no test reached: an instrumented run of all 41,890 tests hit it 0 times) and the impossible `504->506`; any other order, or `COVERAGE_CORE=ctrace`, records neither. So the local gate said 100% while macOS CI's shuffled run failed at 99.99%. Python 3.15.2 behaves like 3.15.1 | coverage.py's `sys.monitoring` core; seen in `src/apps/bitmappy/src/bitmappy/history/undo_redo.py` (`_label_of`) | The real gap is now tested (#346: "Tests: a frame step's log names its frame by place, or by key once it is gone"). Other real gaps may be hidden the same way and surface later in CI's shuffled order. Known workaround, not decided: run the gate with `COVERAGE_CORE=ctrace` (slower, a config change: the owner's call). The owner, 2026-12-09: note it, do not report it upstream. Not known: why `sys.monitoring` records these arcs, or CI's exact order. |
 | Undoing an animation delete loses its per-frame hitboxes and rebuilds frames on surfaces without SRCALPHA (alpha lost); frame-add and animation-create undo captures still copy `frame.pixels`, which is fragile | `src/apps/bitmappy/src/bitmappy/history/commands.py` | Found while fixing BUGS.md #53; same family as #51/#53. |
 | `CollisionManager.check_overlap` computes each sprite's rect once per pass, so a callback that moves a sprite leaves later pairs using its old rect | `src/glitchygames/collision/layers.py` (documented in the docstring) | Harmless in PaddleSlap; matters for generic reuse. |
 | Frame-anchor reference cache doesn't notice a frame hitbox edited in place (only frame add/remove/replace) | `src/glitchygames/sprites/animated.py` (documented) | Nothing edits in place today. |
@@ -181,7 +212,7 @@ local branches are deleted. The decisions made on the way, for the record:
 | ~~Brave Adventurer's ground and walls stay drawn only because the parallax layers dirty the whole screen~~ | BUGS.md #60 | Fragile; make the terrain `dirty = 2` or document the dependency. **Done** 2026-10-31 (bug sweep 2): the terrain is `dirty = 2`. |
 | Brave Adventurer's and Papyrus's enemies (Cobra, Scarab, Scorpion) still draw in `update()` | `src/games/brave-adventurer/src/brave_adventurer/enemies.py`, `src/games/brave-adventurer/src/brave_adventurer_papyrus/enemies.py` | Harmless while their hitboxes do not depend on the pose (the scarab's bounds are the same at every roll angle); move drawing into `dt_tick` (the pose rule) if they ever do. |
 | ~~Static and animated sprites normalize ragged pixel rows differently: static (`_convert_static_sprite`) strips only the whole string, pads to the longest row with the sprite's most common glyph and never truncates; animated frames (`parse_toml_pixel_lines` + `_validate_toml_frame_dimensions`) strip each line, drop empty lines, use the most common row length, truncate longer rows and pad shorter ones with their own last glyph. Unify on one rule (do it **on its own branch**, the owner, 2026-10-29)~~ | `src/glitchygames/sprites/animated.py` | Found 2026-10-29 while writing the sprite QuickLook design (`docs/specs/2026-10-29-sprite-quicklook-design.md`), which copies both behaviors; update the QuickLook parser and its golden frames in the same change. **Done** 2026-10-30 (`feat/unified-pixel-rows`): one rule, `normalize_pixel_rows`, for both and for QuickLook; design `docs/specs/2026-10-30-unified-pixel-rows-design.md`, BUGS.md #239. |
-| ~~Bitmappy's AI clean-up (`_normalize_escaped_newlines`, `toml_processing.py`, used by the alpha path and `ai_manager`) turns a `\` glyph followed by an `n` glyph into a line break, splitting the row~~ | `src/apps/bitmappy/src/bitmappy/toml_processing.py` | Found 2026-10-30 in the pixel-rows review (BUGS.md #243). Won't fix (the owner, 2026-11-01): `\n` is always a line break. |
+| ~~Bitmappy's AI clean-up (`_normalize_escaped_newlines`, `toml_processing.py`, used by the alpha path and `ai_manager`) turns a `\` glyph followed by an `n` glyph into a line break, splitting the row~~ | `src/apps/bitmappy/src/bitmappy/toml_processing.py` | Found 2026-10-30 in the pixel-rows review (BUGS.md #243). Won't fix (the owner, 2026-11-01): `\n` is always a line break. Resolved 2026-11-28: the backslash is never a glyph. |
 | ~~`scripts/foo.toml` has pixels and no `[colors]`, so every pixel draws transparent; nothing checks `scripts/`~~ | `scripts/foo.toml` | Found 2026-10-30 by the pixel-rows audit (BUGS.md #244). Deleted (the owner, 2026-11-01); the demos load `scripts/animated.toml`. |
 | ~~`BitmappySprite.inflate` raises `KeyError` for a glyph missing from the palette, while `AnimatedSprite` draws it transparent; the fallback loader and the engine still disagree on missing glyphs~~ | `src/glitchygames/sprites/bitmappy_sprite.py` | Found 2026-10-30 moving the fallback onto `normalize_pixel_rows` (its padding is mapped, so padding is safe). Fixed 2026-11-01 (BUGS.md #178.2): both static loaders draw an unknown glyph magenta, with a warning. |
 | `normalize_pixel_rows` counts a trimmed `\r` back in when deciding whether a row is short, so raw (non-TOML) text like `"abcd\r\nabc\r\nabcd"` pads `abc` without reporting it. Files are unaffected (`tomllib` turns CRLF into LF) | `src/glitchygames/sprites/pixel_utils.py` | Found 2026-10-30 by the pixel-rows final review (minor). Count back only spaces and tabs. |
@@ -197,7 +228,7 @@ local branches are deleted. The decisions made on the way, for the record:
 | Stand-in pads log a misleading WARNING "Device enumeration ... is not in the recording" on a second `joystick_count` or on `name_for_index` | `src/glitchygames/input/stand_in_devices.py`, `src/glitchygames/input/devices.py` (~1371) | Found in Arcade sub-plan 2 (Task 7, the joystick demo's `pad`). The answer is right; the warning is noise. A stand-in registry should answer repeated enumerations without falling to the "not recorded" path. |
 | The joystick demo would raise if a device connected while another scene was active | `src/demos/joystick-demo/src/joystick_demo/__init__.py` | Found in Arcade sub-plan 2. Matters once the Arcade hosts the demo beside other scenes. |
 | ~~Bitmappy's Arcade tile diverges at frame 0: it sizes its film strip from `pygame.display.get_surface()`, which inside a tile is the Arcade's window, not the tile's 800x480 render target (`FilmStripSprite#0` rect expected `[350, 24, 450, 124]`, got width 6914 or 930)~~ | `src/apps/bitmappy/src/bitmappy/film_strip_coordinator.py:348` (also `animated_canvas.py:1628`, `controllers/visual_indicators.py:326`) | Found 2026-11-12 by the ten-tile check of the full-Arcade spike ported to main (Arcade sub-plan 3); the other nine tiles match their solo replays exactly. Left failing for now (the owner, 2026-11-12). The two fixes on the table each bend a rule: an engine answer for `get_surface` while a tile's context is active (no pygame shims), or Bitmappy reading its scene's screen (no game changes). Held by a strict xfail in `tests/test_every_recording_replays_inside_an_inner_game.py` (Arcade sub-plan 3, Task 4), which runs the tiles inside a 1280x720 outer window: the test display (800x600) is as wide as the demo and hid it (width 930 there). **Fixed** 2026-11-20 (`fix/bitmappy-reads-its-own-screen`; bugs/2026-11-20-bitmappy-tile-read-the-hosts-window.md): the owner chose Bitmappy reading its own screen through the engine's `display_surface()` ("this particular situation warrants fixing bitmappy not to use pygame calls directly"); no pygame function is replaced. The strict xfail is removed, and a guard keeps every game, demo and app off `pygame.display.get_surface()`. |
-| A tile changes the outer game's key repeat (and other window and process settings): the text-input demo's tile leaves SDL's key repeat at `(200, 200)` where the outer game had `(0, 0)` (`pygame.key.get_repeat()`, one per process). The demo's `setup()` calls `pygame.key.set_repeat(350)` and the engine's `InputBox.on_key_up_event` calls `pygame.key.set_repeat(200)` on every key release while the box is active; the outer game (the Arcade) would then get repeated KEYDOWNs for its own held keys. A replay is unaffected (it serves recorded events). The same holds, unmeasured, for SDL's other one-per-process settings an inner game can still reach (found by the branch's final review, 2026-11-12): text input start and stop (the engine's text widgets, `src/glitchygames/ui/text_widgets.py:1218, 1260, 1274, 1328, 1503, 1509`: a tile's active text box would turn the outer game's IME text input on or off), the mouse cursor's visibility (Bitmappy's canvas, `src/apps/bitmappy/src/bitmappy/animated_canvas.py:1153, 1175`), pygame's default font resolution (`pygame.freetype.set_default_resolution` in `FontManager.__init__`, `src/glitchygames/fonts/font_manager.py:307`, from the inner game's `--font-dpi`: the last `FontManager` made wins) and `os.environ.setdefault('SDL_MOUSE_FOCUS_CLICKTHROUGH', '1')` (`src/glitchygames/engine/game_engine.py:1571`, harmless once the outer engine set it) | `src/glitchygames/ui/inputs.py:195` (the engine's), `src/demos/text-input-demo/src/text_input_demo/__init__.py:69` (the demo's; no game changes), also `src/glitchygames/ui/text_widgets.py` (1220, 1262, 1275, 1329, 1504, 1511) | Found 2026-11-12 by Arcade sub-plan 3's Task 4 (the plan's Review Focus 4): `test_a_tile_leaves_the_outer_key_repeat_as_it_was[text-input-demo/typing.jsonl.gz]`, a strict xfail naming this entry; every other recording leaves it. The repeat belongs to the context that owns the window: an inner context should keep its own (a slot) and never call SDL's, the way it keeps no caption and never changes SDL's blocked event types (`events.set_event_types_allowed`); the same for text input, the cursor's visibility (a Bitmappy call: the engine would need a door for it, since no game file changes) and the font resolution. The engine's own widgets setting the repeat on every key release is worth a look on its own. |
+| A tile changes the outer game's key repeat (and other window and process settings): the text-input demo's tile leaves SDL's key repeat at `(200, 200)` where the outer game had `(0, 0)` (`pygame.key.get_repeat()`, one per process). The demo's `setup()` calls `pygame.key.set_repeat(350)` and the engine's `InputBox.on_key_up_event` calls `pygame.key.set_repeat(200)` on every key release while the box is active; the outer game (the Arcade) would then get repeated KEYDOWNs for its own held keys. A replay is unaffected (it serves recorded events). The same holds, unmeasured, for SDL's other one-per-process settings an inner game can still reach (found by the branch's final review, 2026-11-12): text input start and stop (the engine's text widgets, `src/glitchygames/ui/text_widgets.py:1218, 1260, 1274, 1328, 1503, 1509`: a tile's active text box would turn the outer game's IME text input on or off), the mouse cursor's visibility (Bitmappy's canvas, `src/apps/bitmappy/src/bitmappy/animated_canvas.py:1153, 1175`) and `os.environ.setdefault('SDL_MOUSE_FOCUS_CLICKTHROUGH', '1')` (`src/glitchygames/engine/game_engine.py:1571`, harmless once the outer engine set it) | `src/glitchygames/ui/inputs.py:195` (the engine's), `src/demos/text-input-demo/src/text_input_demo/__init__.py:69` (the demo's; no game changes), also `src/glitchygames/ui/text_widgets.py` (1220, 1262, 1275, 1329, 1504, 1511) | Found 2026-11-12 by Arcade sub-plan 3's Task 4 (the plan's Review Focus 4): `test_a_tile_leaves_the_outer_key_repeat_as_it_was[text-input-demo/typing.jsonl.gz]`, a strict xfail naming this entry; every other recording leaves it. The repeat belongs to the context that owns the window: an inner context should keep its own (a slot) and never call SDL's, the way it keeps no caption and never changes SDL's blocked event types (`events.set_event_types_allowed`); the same for text input, the cursor's visibility (a Bitmappy call: the engine would need a door for it, since no game file changes). pygame's default font resolution, once on this list, is no longer set by the engine (#346). The engine's own widgets setting the repeat on every key release is worth a look on its own. |
 | The pending replay ledger is rewritten in place, its only copy of unpublished rows, so a crash or a full disk mid-write loses them | `src/glitchygames/replay/tools/measure.py` (`pending_path.write_text`) | Found 2026-11-17 sweeping for siblings of bugs/2026-11-17-ai-console-history-seen-part-written.md. Write it aside then into place (`output_files.write_aside_then_replace`). |
 | Zombies' neighborhood golden does not follow its planned route exactly: the route planner plans open-loop at exactly 1/60 s with no input lag, while the recorder keeps real frame times and input reaches the kids a frame after it is posted | `scripts/plan_neighborhood_route.py`, `src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_golden_route.py` (`test_the_committed_route_is_still_the_plan`) | Found 2026-11-19 by feature 13's Task 3 (plans/2026-11-19-zombies-aint-my-neighbors-13-attract-demo.md), where the same flaw made the demo's first recording rescue one neighbor and never clear (the demo now steers live). The golden still reaches stage 2 (tested), but the route test checks only the plan, not the recording. Steer it live as the demo does, or model the lag and frame times, then re-record (a reviewed step). |
 | `test_the_trimmer_hands_freed_heap_back_to_the_system` released too little heap twice on CircleCI's Linux machine 1, fixed order: 13.8 MB and 11.7 MB against the 32 MB it requires, at an RSS of about 470-480 MB (jobs 4720 and 4726, #269 and #270, 2026-11-22). It passed in the 37 Linux runs before it and on #269 once main was merged in (1386fcb2) | `tests/test_garbage_collection.py` | Not reproduced. Machine 1's whole file sequence (with the extra `tests/sprites/test_compiled_sprites.py`) replayed serially in a fresh `cimg/python:3.15.2` container (arm64, 2 GB, coverage on), with the test instrumented to record RSS, `mallinfo2`, the brk and the 16k blocks' addresses at four steps (start, allocated, freed, trimmed): 16302 of 16384 blocks sat back to back and the trim released 64.4 MB, so heap holes left by earlier tests did not scatter them (the fragmentation hypothesis). Not measured: CI's amd64 heap layout, its host's transparent huge pages and its kernel. If it fails again: replay under amd64 emulation, or print the same four-step record from CI's machine itself. |
@@ -218,6 +249,18 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~BUGS.md #19 (ruff PLW0717, overly broad `try` blocks; rule temporarily disabled) is still active:
   62 sites left, all in Bitmappy (see Lint ignores cleanup below).~~ **Done** 2026-10-22
   (`8dc652f2`): every site narrowed, the ignore removed, BUGS.md #19 resolved.
+
+## One flag for legacy file formats (the owner, 2026-11-26)
+
+- **TODO: `--legacy-formats` / `--no-legacy-formats`.** The owner: "Feature flag to only enable
+  the latest version from each file format. Just one flag. It would throw an error if a version
+  that isn't the latest format for a loaded file format." The default, `--legacy-formats`, keeps
+  today's behavior: an older version loads through its format's migration chain.
+  `--no-legacy-formats` refuses any file not at its format's current version (sprites, sounds, and
+  every later versioned format), the error naming the file, its version and the current one. One
+  flag in `feature_flags.py`, read at load time (never a constant), documented in the same branch
+  (the owner's rule for new options), and tested both ways: an old file loads with the flag on and
+  is refused with it off, for each format.
 
 ## Sprite file-format detection (2026-10-26, workspace packages part 4)
 
@@ -256,6 +299,20 @@ arc was lost. What follows is left.
   member from its folder. Member runs should read the root's coverage settings.
 
 ## Engine context (2026-10-28, sub-plan 2)
+
+- **Process-wide pygame settings the leaked-state guard does not watch yet** (found 2026-12-10,
+  #346, when it began watching `pygame.freetype`'s default resolution). The guard is
+  `tests/leaked_state_guard.py` (`watch_process_state`, its `SETTINGS`; tested by
+  `tests/test_leaked_state_guard.py`'s `PLANTED_LEAKS`); what running an engine changes is reset by
+  `tests/engine_written_state.py` instead. Not yet watched or reset, so a test that changes one
+  passes it to every later test on its worker: `pygame.mixer.set_reserved` (`audio/voices.py`),
+  `pygame.mouse.set_visible` (Bitmappy's `animated_canvas.py`), `pygame.mouse.set_cursor` and
+  `pygame.display.set_icon` (`engine/game_engine.py`), and text input start and stop
+  (`pygame.key.start_text_input` / `stop_text_input`, `ui/text_widgets.py`). Each needs a reader, a planted-leak case, and a
+  check that no current test leaks it. pygame-ce 2.5.8 reads only the mouse's
+  (`mouse.get_visible`, `mouse.get_cursor`); text input, the icon and the reserved channel count
+  have no reader (`set_text_input_rect`, `set_icon` and `set_reserved` only), so for those the
+  guard would track its own record of the calls, or the reset would set them back each test.
 
 - **Dig into the scene manager's `options` versus `engine_options`** (the owner, 2026-10-28:
   "dig into options vs engine_options on the manager later on"). Sub-plan 2
@@ -808,6 +865,14 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   was loaded with, or `sprite.toml`. The desktop keeps its dialog. Check in Chrome, Safari and
   on a phone. The phone keyboard for other text input is in
   `plans/2026-11-20-window-owner-events.md` (question 8).
+- **AI sprite generation failed with "Mixed static and animated format (invalid)"** (the owner's
+  screenshot, 2026-11-28; set aside on the owner's word, not triaged). The retry reached attempt
+  2/3 with the same error. The message is `src/glitchygames/ai/sprite_generator.py`'s line scan
+  (a `pixels` line under `[sprite]` when the response also has `[[animation]]`), not a TOML
+  parse, so it may be the model mixing formats (then the prompt and the retry text are at fault)
+  or the scan misreading a valid response (a pixel row starting with `[` reads as a section).
+  Needs the prompt and the model's response: Bitmappy's AI worker logs only to its terminal,
+  and nothing on disk keeps the response.
 
 ## AI (Lucid Circuit; plans/lucid-circuit.md)
 
@@ -1053,6 +1118,14 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Arcade (sub-plan 4 follow-ups, 2026-11-13; plans/2026-11-13-arcade-4-sound.md)
 
+- **The leaked-live-voice check sees only the test's own context** (found 2026-11-24 with
+  bugs/2026-11-24-pygame-mixer-frees-a-queued-sound-twice.md). `tests/harness.py` reads the
+  current engine context's live-stream registry (`audio/live.py`, `LIVE_STREAMS_SLOT`), so a
+  stream an inner game's context leaves holding chunks is named only by the unheld-queue check
+  (the dangerous case, still caught) or by its finalizer's report, not by its own "never released"
+  line. The cheapest fix is test-only: an autouse harness fixture keeping a weak set of every
+  `EngineContext` made during the test and checking each one's registry; no engine surface. Do it
+  if inner-context leaks show up in practice.
 - **The owner's listening check: clicks when the heard game changes.** Switching a heard tile
   silent stops its plain `Sound.play()` sounds and mutes its live chunks at once
   (`voices.stop_plain_plays_and_mute_the_live_pool`), and a finished tile's live pool is
@@ -1358,16 +1431,20 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   `plans/2026-10-17-screen-shake-and-synth.md`): the audio probe capture mode and the spin-window
   power idea.
 - **pygame's clock through the door too** (left from `feature/clock-door`, 2026-10-28: "move the
-  calls behind the door"; the `time` module and `datetime`'s now are read only in
-  `src/glitchygames/clock.py` now). `pygame.time` stays outside it: `SceneManager.__init__`'s
-  pacing fallback `pygame.time.Clock` (allowed by function in `tests/test_engine_doors.py`) and
-  `PygameTimer` (`--timer-backend pygame`), which calls `pygame.time.get_ticks`/`delay` through
-  its own `self._pg`, a path the doors scan cannot follow. Moving them means raw
-  `clock.raw_ticks_milliseconds()`/`raw_delay()` functions and a `PygameTimer` that takes them as
-  parameters, as `FastTimer` takes `read_counter_ns`/`sleep`. Not fenced: `asyncio.sleep` (the
-  package has none today; its async loops wait for the host's tick) and third-party code's own
-  clock reads (tenacity stamps each retry's start with `time.monotonic()`; only its sleep is
-  ours, through `sleep=`).
+  calls behind the door"; the `time` module, `datetime`'s now and pygame's ticks are read only in
+  `src/glitchygames/clock.py` now). **Done** 2026-12-01 (plans/2026-11-26-ty-checks-the-tests.md,
+  `tests/timing`; the owner's call): `PygameTimer` (`--timer-backend pygame`) takes `get_ticks`
+  and `delay` as `FastTimer` takes `read_counter_ns`/`sleep`, None resolving at call time to
+  `clock.raw_ticks_milliseconds()`/`raw_delay()`; before, it called `pygame.time` through its own
+  `self._pg`, a path the doors scan could not follow. **Also done** 2026-12-05 (the owner's call):
+  `SceneManager`'s pacing fallback `pygame.time.Clock` is gone. Pacing without an engine timer
+  (a bare manager, or a timer that failed to start) uses the manager's `fallback_pacing_timer`, a
+  `PygameTimer`, and its allowlist entry in `tests/test_engine_doors.py` is removed. Triage found a
+  bug: an uncapped run (`--target-fps 0`) with a timer still ticked the pygame clock every frame,
+  a real-time read nothing used. `test_uncapped_target_never_sleeps` had pinned that tick. Not
+  fenced: `asyncio.sleep` (the package has none today; its async loops wait for the host's tick)
+  and third-party code's own clock reads (tenacity stamps each retry's start with
+  `time.monotonic()`; only its sleep is ours, through `sleep=`).
 
 ## Sprite tags (user request, 2026-11-02)
 
@@ -1401,6 +1478,17 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 - Ghosty sprite: frames 1–7 have inferred outer outlines; canvas screenshots of each frame would
   make them exact (`src/apps/bitmappy/src/bitmappy/resources/sprites/ghosty.toml`).
 - Papyrus player art could be redrawn bottom-aligned, after which `frame_anchor` is unnecessary.
+- Mascot Demo owls: details Athanor's drawing code draws but no shipped frame shows. The code is
+  in the tree, in `src/demos/mascot-demo-art/src/mascot_demo_art/owls/athanor/`, and a test draws
+  each one on a canvas where it shows (2026-11-24). Owner to decide: make them show (Athanor's
+  file changes) or remove them. (Cantrip's sad lid, reported here earlier, is not one: see last.)
+  - The "thinking" sparks, `emotes_b.py` `draw_sparks`: each paints only over the key, and in the
+    thinking emote every spark lands on the body.
+  - The hip-band rivets (`owl.py` `_iron_band_glyph`, `HIP_RIVETS`, `HIP_RIVET_COLUMN`) and the
+    ash-door rivets (`owl.py` `_ash_door_glyph`, `DOOR_RIVET_COLUMN`): their condition is never
+    met by the body's columns.
+  - Cantrip's sad eyelid does draw (`lid_slant=-1`, in the sad emote and in `triage pose`); only a
+    steeper slant (-2 or below) lids nothing, by `eyes.py` `lidded_glyph`'s formula.
 
 ## Galimore
 
@@ -1828,6 +1916,15 @@ drafted issue text. Not posted yet:
 - griffe's `_dataclass_parameters` and mkdocstrings-python's `_test_existing_template` caches
   keep every `mkdocs serve` rebuild alive (BUGS.md #213; worked around in
   `scripts/mkdocs_hooks.py`'s `on_post_build`).
+- pygame-ce's mixer frees a queued Sound while it is still referenced (re-entrant
+  `endsound_callback`; worked around in the engine's live voices). The owner, 2026-11-24: fix it
+  upstream too, with a test that proves it: a pull request to pygame-ce that reorders
+  `endsound_callback` (both slots updated before the old Sound is released) and adds the
+  reproduction as a regression test in pygame-ce's own mixer tests, failing before the fix and
+  passing after; the same PR, or a second, can fix `chan_play`'s unchecked `-1` and
+  `chan_queue`'s leaked reference, each with its own test. Evidence, reproduction and the drafted
+  issue text are in `docs/quality/upstream_issues.md`. Posting anything upstream waits for the
+  owner's yes.
 
 ## Documentation scrub (user request, 2026-11-02)
 
@@ -1977,6 +2074,18 @@ Loading and memory:
 
 ## Sprite color profiles and a glyph generator (the owner, 2026-11-16)
 
+### Waiting for the next sprite format change (remind the owner then)
+
+The owner asked (2026-11-23) to hold these until the sprite format changes for other reasons, and
+to be reminded at that time:
+
+- **Per-sprite lighting opt-in in the file.** Engine lighting (`plans/2026-11-23-engine-lighting.md`)
+  starts with every animated sprite in a lit scene lit and a code-side opt-out; the alternative the
+  owner saved is a key in the sprite file saying whether the sprite takes lighting.
+  **Taken up (2026-11-24)** by `plans/2026-11-24-sprite-light-data.md`: `mode = "unlit"` in the
+  file's `[lighting]` section, sprite format version 2, with heights, glow and shininess.
+
+
 Being built: the approved master plan is `plans/2026-11-17-sprite-color-profiles.md`, on
 `feature/sprite-color-profiles` (what ships first, the converter and the AI's tools, and in what
 order). Part 1, sprites as text, is done (2026-11-17); what it left is in the master plan's
@@ -2028,8 +2137,8 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
 
   High Color is the 15-bit flavor (32,768), not the 16-bit one (65,536, 6 bits of green): its
   description says so. It barely limits anything (more than a sprite has pixels until about
-  181x181) and outgrows the glyph generator (about 24,000), so a full High Color sprite is the PNG
-  case. True Color is no `profile` key, or `profile = "true-color"` written out; both read alike.
+  181x181). It fits the glyph list: past the single-cell glyphs the list continues into
+  double-width printable characters (the owner, 2026-11-23, below), well over 32,768 of them. True Color is no `profile` key, or `profile = "true-color"` written out; both read alike.
   Rejected: "32-bit+" (PCs read "32-bit color" as RGB with alpha; the PlayStation's and Saturn's
   sprites were 15-bit, their "32-bit" the processor), a "24-bit" profile (no console era had the
   name, and "24-bit RGB" is already the full-color color space), and a strict "32-bit" (their
@@ -2097,27 +2206,89 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
   in descriptions ("like the Genesis"), not as profile names.
 - **One format, a longer glyph list, not a second format** (the owner: "keep the current format,
   but clamp on the glyph map but make it a robust generator that returns printable characters in a
-  savory order"). Readers already take any character: `zap.toml` with three glyphs swapped for
+  savory order"; and 2026-11-23: "Rather than 2-characters we can use 2-byte unicode printable
+  characters. This would not require a format change"). Readers already take any character: `zap.toml` with three glyphs swapped for
   `#`, `é`, `Ŧ` loaded pixel for pixel identical (2026-11-16). Only the writers stop at
   `SPRITE_GLYPHS`' 64 (Bitmappy's save raises above it, `bitmappy_sprite.py:555`). Rejected: a
   hex-pair format (an extra reader and writer and conversions, rows twice as wide, still 256).
-  Past a few thousand colors (photo-like art, hand-edited by nobody) the second format is PNG,
-  which Bitmappy already imports.
+  One character is always one pixel, whatever its width, so no count of colors needs a second
+  format: past the single-cell glyphs come double-width ones (2026-11-23). A sprite can never use
+  more colors than it has pixels, which bounds True Color too. PNG stays an import, not a fallback.
 - **The generator's rules:**
   - The first 64 are `SPRITE_GLYPHS` in its order, so every writer's output today is unchanged
     and a re-save changes nothing in git. "Core glyphs" in code and docs; possibly "the Crayon Box"
     as 8-bit+'s friendly name (64, the big crayon box; not the brand name).
-  - Then a savory order: the rest of safe ASCII punctuation (not the busy marks), accented Latin
-    grouped by base letter (`à á â ä`), then Greek and Cyrillic less lookalikes of anything earlier
-    (Cyrillic `а о р с х`, Greek `Α Β Ο`), from Unicode's `confusables.txt`, credited.
-  - Every glyph is one terminal cell wide (East Asian width `Na` or `N`), left to right, not a
-    combining mark, unchanged by NFKC, and not `"`, `\`, `'` or whitespace. Counted 2026-11-16
-    (Python 3.14, Unicode 16): 91 in ASCII, 429 with Latin-1 and Latin Extended A/B (16-bit+
-    fits in characters every common font has), about 24,000 in all, so never 65,536.
-  - Frozen as a literal in the source, built once by a dev script and never at import (the comment
-    on `SPRITE_GLYPHS` asks this; another Python's Unicode data could change which characters pass,
-    so one sprite would save differently on two machines). A test proves the frozen list still
-    meets every rule.
+  - Then a savory order, every tier free of lookalikes of anything earlier (Cyrillic `а о р с х`,
+    Greek `Α Β Ο`, from Unicode's `confusables.txt`, credited), so the glyphs stay highly
+    differentiated (the owner, 2026-11-23, of what the AI may write: "Accented characters, highly
+    differentiated multi-byte characters"):
+    1. the rest of safe ASCII punctuation, all 27 marks (91 glyphs in ASCII);
+    2. accented Latin grouped by base letter (`à á â ä`), Latin-1 and Latin Extended A/B;
+    3. Greek and Cyrillic;
+    4. other single-cell printable letters and symbols that read apart;
+    5. then double-width printable characters (CJK ideographs, Hangul syllables), so a sprite
+       meets one only after every single-cell glyph is used, past about a thousand colors, where
+       nobody reads rows by eye (a row holding one misaligns in a terminal or a diff).
+  - Every glyph is a printable character, left to right, not a combining mark, unchanged by NFKC
+    (which drops the CJK compatibility ideographs), and not `"`, `\`, `'`, whitespace or a control
+    character. Width: tiers 1 to 4 are one cell in Western terminals, ambiguous width included
+    (the owner, 2026-11-23: `à é ö ü ß ø` are in, though some East Asian terminals draw them two
+    cells wide); tier 5 is wide on purpose. Counted 2026-11-16 (Python 3.14, Unicode 16): 91 in
+    ASCII, 429 with Latin-1 and Latin Extended A/B (16-bit+ fits in characters every common font
+    has), about 24,000 single-cell in all; the double-width tier adds over 30,000 more.
+  - **One list, `SPRITE_GLYPHS`** (the owner, 2026-11-23): it becomes the long list, its first 64
+    unchanged; every caller that treats its length as 64 changes to say which limit it means (the
+    core 64, a profile's budget, or the list).
+  - **How a writer assigns glyphs** (the designer's call, 2026-11-23, open to the owner): a color
+    that already has a glyph keeps it through a re-save or a conversion (merges keep the
+    survivor's, as the converter plan says); a new color takes the first unused glyph in list
+    order; a brand-new sprite gives its most-used colors the earliest glyphs. Diffs stay small and
+    the busiest parts of the art use the most readable characters.
+  - **The key glyph is `█`** (the owner, 2026-11-23: "I think it's the square block not the
+    period"): the transparency key, magenta (255, 0, 255), is `█` (U+2588), the engine's
+    `TRANSPARENCY_KEY_GLYPH` (`sprites/animated.py`), which ANIMATION_README.md calls reserved and
+    preferred; a save already assigns it when a palette has no magenta glyph. Shipped sprites
+    disagree today (counted 2026-11-23: 67 use `.`, 17 `█`, 11 `0`, 5 `@`, about a dozen other
+    letters and digits, 18 have no magenta); the Mascot demo's 33 owls move to `█` on
+    feature/mascot-demo. To do (the owner, 2026-11-23: "for our internal sprites I do want to clean
+    those files up"): the rest of the shipped sprites' files are rewritten to `█` (a glyph rename,
+    pixels unchanged), a repository check
+    refuses any other glyph for magenta, and ANIMATION_README.md stops offering `.` as an
+    alternative ("mapped to `█` or `.`").
+  - **Normalize the key glyph on load, never in the file** (the owner, 2026-11-23: "remap that
+    character for any sprite read (leave the original file alone) but (255, 0, 255) is special.
+    Maybe swap the character(s) in memory on load and that way there's a normalized representation
+    that the engine uses, but we don't mess with the sprite files"). This is for files the engine
+    reads but does not own (a player's or another project's sprites, anything dragged into
+    Bitmappy); our own shipped sprites are cleaned in the files themselves (the item above). When
+    any sprite is read
+    (`parse_sprite_toml`, and every path that builds frames from a file: compile, Bitmappy's load,
+    the QuickLook preview's Swift parser too), whatever glyph the file maps to (255, 0, 255) becomes
+    `█` in memory, rows and color table together. If the file uses `█` for some other color, the
+    two glyphs swap, so no color is lost. The engine then only ever sees `█` as the key. The file
+    on disk is never rewritten by reading it. Open questions for the owner when this is built:
+    what a save writes (the normalized `█`, which changes a legacy file the first time it is
+    saved, or the file's original glyph, which needs the load to remember the swap); how
+    `tests/test_workspace_sprite_files.py`'s save-keeps-the-parsed-document check reads it; and
+    whether alpha-0 colors other than magenta count as the key (today only magenta is special).
+    Tests: a file keying magenta with `.`, `0` or `@`, and one using `█` for another color, all load
+    to the same normalized frames with pixels unchanged, and the files stay byte-identical.
+  - **Built in chunks by several generators, stitched together** (the owner, 2026-11-23: "make a
+    couple of glyph generators for the various included ranges that generates the glyph list in
+    chunks and stitches the final list together. The original static list stays static"). The
+    core 64 stay a static literal; each later tier is a generator over its own explicit, frozen
+    code-point ranges and exclusion lists, and `SPRITE_GLYPHS` is the core followed by each
+    chunk in tier order. The designer's conditions, so the old import-time helper's faults do not
+    return:
+    - The generators are pure arithmetic over the frozen ranges: they never ask Python's Unicode
+      database at run time, since another Python's data (the browser's 3.14, a future 3.16) could
+      change which characters pass, and one sprite would then save differently on two machines.
+      The ranges and exclusions are derived once by a dev script that does use the Unicode data,
+      and a test proves every generated glyph still meets every rule.
+    - Nothing is built at import: the list is built on first use and cached (the old helper walked
+      every code point at import, about 90 ms).
+    - Appending is the only change ever allowed (a new chunk, or a range extended at its end), so
+      no existing file's glyphs change.
   - Clamped by profile: more colors than the profile or the list allows raises, naming both.
 - **A bug it fixes: Bitmappy's terminal preview gives two colors one glyph above 64.**
   `_build_color_to_glyph_map` (`src/apps/bitmappy/src/bitmappy/pixel_ops.py:264`) picks
@@ -2139,6 +2310,158 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
      waterfalls, fire, lava, signs). For Zombies, the TV's glow or the laser's shimmer.
   3. Palette fades and flashes: a fade steps each color down its color space's levels (the NES's
      way); a hit flash swaps to an all-white map for a frame.
+
+## Engine lighting follow-ups (plans/2026-11-23-engine-lighting.md)
+
+- **What is left of the flying-firefly jitter after the light pools** (the light pool cache,
+  2026-11-25; its report in the lighting core's records). The floor light is lit from light pools
+  (`glitchygames.lighting.pools`, `--forest-light-pools floor`): with one flying firefly at
+  1920x1080, frames over budget fell from 21% to 2.6%, each over by about 2.5 ms. The rest is the
+  other lit sprites missing the lit-frame cache at each throb level while a firefly flies (about
+  1,000 misses in 288 frames), coinciding with a floor relight. Options, ranked:
+  - **Pool every lit sprite, with a reach measured on a surface facing the light.** Measured with
+    the floor's settings: no frame over budget (0.0%, as standing), and the owl's lit side follows
+    the firefly exactly instead of stepping up to 36 screen pixels. But the floor's reach is where
+    the light on a surface facing the viewer falls to the cutoff, and an upright sprite facing the
+    light takes several times that there: up to 66 levels darker than keyed lighting where a pool
+    fades. A reach on a surface facing the light (the inverse square, not its cube) is about twice
+    as far (329 native pixels for the brightest firefly), so a pool four times the size (about
+    10 MB each in float64; float32 halves it): the byte budget and the cost need measuring first.
+  - **The bell-curve falloff's cutoff** (5.3b): sprites beyond three radii keep their key while
+    the light moves; about a third of the non-floor relights.
+  - **Finer position steps for the owl's key** (`LightSteps`: 256 angle steps and 16 bands per
+    doubling make its stepping about a quarter, near 9 screen pixels) at about four times the
+    owl's relights while a firefly flies, each about 0.9 ms.
+- **A water puddle that mirrors whatever walks over it** (the owner, 2026-11-24: "With our physics
+  and work there build a puddle of water that can show a mirror of whatever is walking over top of
+  it"). A puddle is a game object (a sprite, per the every-object-is-a-sprite rule) whose surface
+  shows the sprites standing on or above it, upside down. What it would build on, and what it needs:
+  - **The reflection:** each sprite over the puddle drawn flipped top to bottom, its feet at the
+    puddle's surface line, clipped to the puddle's shape, and dimmed and tinted toward the water's
+    color. The engine owns horizontal mirroring (`AnimatedSprite.mirrored`, applied when the image
+    is built); a vertical flip is a new look option of the same kind, or the puddle draws it.
+  - **Lit like everything else:** the reflected sprite is the lit frame (the pre-repaint lighting
+    step, so it matches what is drawn above it), and the water's own surface can take the lighting
+    stages: a flat-plate height with a ripple height field gives normals, so a torch makes a
+    highlight on the water and the reflection follows it.
+  - **Ripples from the physics:** a sprite stepping into or moving over the puddle disturbs it (its
+    speed from the physics body); the ripples distort the reflection (rows shifted sideways by the
+    ripple's slope) and fade. Ripple state is gameplay-visible art, so it advances from served time
+    (`dt`) and named random streams, never the wall clock, so replays draw it the same.
+  - **Order and cost:** the reflection is drawn after the sprites move and before the repaint (the
+    lighting step's place in the frame), only for sprites whose rect overlaps the puddle, and cached
+    while nothing over it changes, like the lit-frame cache.
+  - **Replays:** the reflection is drawn, not state: recordings compare rects and visibility, so it
+    changes no golden; a test checks the drawn pixels instead.
+  - **First home:** the Mascot demo's lit scene (sub-plan 3 of the lighting plan): an owl walking
+    and flying over a puddle under a moving light.
+- **Presentation options a replay viewer can choose** (found 2026-11-24 by the forest's Task 4
+  review; lighting master plan 5.8b). A replay applies the recorded options, so a viewer can't switch
+  a presentation knob (the Mascot demo's `--forest-floor-light`) when watching a recording: the
+  per-machine fidelity knob is unusable where it matters most (bundled demos, Arcade tiles, Pi
+  playback). Recordings are unaffected either way, so this is a to-do, not a defect. The change:
+  - options marked presentation (an engine helper such as `add_presentation_argument`, or a per-scene
+    `PRESENTATION_OPTIONS` the engine gathers, so the engine never names a member's option; precedent:
+    `--sound-cache` in `REPLAY_LOCAL_OPTIONS`, `replay/driver.py:379`);
+  - the replay's recorded-options loop (`replay/driver.py` around :3091) and inner games
+    (`inner_game.py`) take presentation options from the viewer, not the recording, which still
+    stores them for diagnosis;
+  - recorded toggles (the demo's F key) still fire: decide whether the toggle stays relative or a
+    pinned option ignores its recorded toggles;
+  - the invariant: `glitchygames verify` (or a shared check) replays every golden and bundled demo
+    with each presentation option at each value and requires no divergence, so a gameplay option
+    mislabeled as presentation is caught.
+- **Light key frames in sprite files** (the owner, 2026-11-25: designed, built "eventually"): the sprite
+  light-data plan's 2.9d: `[animation.frame.lighting]` glyph = level per key frame, frames between
+  computed once at load, `keyframe_blend` (`linear`, `hold`) and `keyframe_rounding` (`nearest`, `up`,
+  `down`, `earlier`, `later`); the file's key frames sit below game logic's `set_level` (its 2.9c).
+- **A level's lighting in its scene or map file** (the owner, 2026-11-25, the sprite light-data
+  plan's 10b question 5: "Agree"). The scene's ambient and `brightness_scale` live in the scene's code
+  (`LightSet`) for now; when the engine gets map or scene files (the tilemap plan's map file kind), they
+  move there (for example a `[lighting.ambient]` table), so a level's lighting ships with its map.
+  Per-sprite `set_ambient` stays in code.
+- **Light as a true physics source that can affect gameplay** (the owner, 2026-11-24: "a TODO that
+  makes light a true physics source that can affect gameplay").
+  - **Today:** lighting (`src/glitchygames/lighting/`) only draws: it changes a sprite's pixels just
+    before the repaint, never `rect`, `visible` or any state, so recordings and goldens ignore it.
+    Its math is floating point and its result lives in rendered frames.
+  - **The idea:** light becomes a quantity the game can read and react to, beside temperature and
+    wind in the physics plan (`plans/2026-11-24-physics-particles-and-fields.md`, approach D):
+    - a light level per cell of the environment's integer grid, written by light sources (the
+      firefly, the Zombies TVs, a lamp, the sun, glowing materials) and read by rules and agents;
+    - gameplay that follows from it, emergent rather than scripted: moths and other creatures
+      drawn to or fleeing light (agents), stealth (an enemy sees the player only where it is lit),
+      plants growing toward light, ice melting faster under a warm light (with the temperature
+      field), solar-charged machines, zombies that only wake in the dark, darkness hiding pickups.
+  - **Determinism, the key constraint:** gameplay must replay identically on every platform, so the
+    gameplay light level is never read from rendered pixels or the floating-point lighting model. It
+    is its own integer quantity on the cell grid (the physics plan's rule for gameplay effects),
+    computed from the same light sources: an integer falloff (a lookup table, as the dew point is)
+    plus occlusion by solid cells if wanted. The drawn light and the gameplay light come from one
+    source description (each light's position, color, intensity and reach), so they never disagree
+    about where a light is; only their arithmetic differs.
+  - **Recording:** gameplay outcomes that depend on light (a creature reaching the lamp, the player
+    seen) are recorded as the physics plan's gameplay events.
+  - **Order:** with the physics plan's cell grid (sub-plan 2) and its rules (sub-plan 3), after
+    lights attached to sprites (lighting master plan 5.4). The Zombies TV item below is a likely
+    first gameplay use (a dark yard where TVs light the way).
+- **Zombies' TVs as true light sources** (the owner, 2026-11-24: "update the TVs in zombies to
+  produce a true light source, maybe even make them the only (current) illumination in the game, and
+  when they're completely burnt out, they show no light at all").
+  - **Today:** each TV (`src/games/zombies-aint-my-neighbors/src/zombies_aint_my_neighbors/tv.py`,
+    `Tv`) shows static and spawns Lawn Zombies; zaps break it through intact, cracked, smashed and
+    destroyed (3 hits a stage, master plan decision 19), and a destroyed TV smokes and spawns
+    nothing. The yard is drawn as stored; nothing is lit.
+  - **The idea:** each TV carries a point light from its screen, its glow the static's color,
+    flickering with the static (quantized to a few levels, as the firefly's throb is, so the
+    lit-frame cache fills once). The light weakens stage by stage (cracked, smashed) and goes out
+    entirely when the TV is destroyed. Possibly the TVs are the yard's only light: a dark night
+    yard where the player sees by the TVs' glow, so breaking TVs darkens the yard around them.
+  - **What it needs from the lighting work:** lights attached to sprites (lighting master plan 5.4;
+    one light per TV, following it), a dark ambient for the yard, the TV screen's pixels declared
+    emissive (no sprite format change), and Zombies' sprites moved to unshaded storage (lighting
+    master plan, sub-plan 5: "Zombies first: its rig already has the flat art"). Several lights at
+    once: the cache and cost per light are measured in the forest's Task 6 first.
+  - **Gameplay and replays:** lighting draws pixels, not state, so goldens are unaffected; if the
+    dark yard hides zombies, that is a gameplay change for the owner to judge (it changes how the
+    game plays, not what is recorded).
+  - **Order:** after the forest proves lighting and after lights attached to sprites; with or after
+    Zombies' move to unshaded sprites.
+- **A budget for the lit sprites' scaled stores** (found 2026-11-24 by the core's Task 10, the
+  Lighting debug panel). Each lit sprite keeps its lit frames as drawn, at its scale, for its
+  current light key (`AnimatedSprite._lit_surface_cache`), with no budget, unlike `SHAPE_CACHE`
+  (64 MiB) and `LIT_FRAME_CACHE` (128 MiB). In the Mascot demo's forest at 1728x972 (scale 6, mode
+  B), 21 lit sprites held 24 entries, 7.46 MiB, already more than the two process caches together
+  (2.85 and 0.21 MiB). It is emptied on every new light key, so it does not grow without limit,
+  but it grows with the scale squared and the sprite count. The forest's Task 6 measures it per
+  mode on the Mac and the Pi 5 (`plans/2026-11-24-engine-lighting-3-owl-forest-implementation.md`,
+  Task 6 Step 3), and its Task 7 (keeping 8 light keys per sprite) would make it about 8 times as
+  large, roughly 60 MiB in today's forest; decide then whether it needs a budget, or sharing
+  across sprites of one compile at one scale.
+- **Kelvin's fog as an environmental effect, not part of his sprite** (the owner, 2026-11-24:
+  "Kelvin's fog is clipping outside of the sprite area - perhaps that should be an environmental
+  physics affect that gets applied to the sprite, similar to how we are looking to handle lighting
+  with the firefly demo? So the Kelvin sprite wouldn't contain the fog, the fog gets added as a
+  physics emergent property due to how absolutely frigid Kelvin compared to the air around him").
+  - **Today:** the fog is drawn into Kelvin's frames by his generator
+    (`mascot_demo_art/owls/kelvin/owl.py`, `fog_plume` and `fog_noise`; the idle and emote frames
+    age it per frame), so it is bounded by his frame and clips where the plume reaches past it.
+  - **The idea:** Kelvin's art keeps only the owl. The fog comes from the environment: Kelvin has a
+    temperature far below the air's, and the difference makes fog around him (condensing on the
+    cold side, drifting, thinning with distance), the way the firefly's light comes from the scene
+    and not from the lit sprite's file. It is then unbounded by his frame, follows him as he moves,
+    trails behind him, and would react to the scene (wind, warmth near a light, a puddle freezing).
+  - **What it would build on, and needs:** a per-sprite property the engine reads (a temperature,
+    or a general "environment emitter" description beside the glow declarations, so no sprite
+    format change); a particle or field effect drawn as sprites (every game object is a sprite),
+    driven by served time (`dt`) and a named random stream so replays draw it the same; ordered in
+    the frame like the lighting step (after movement, before the repaint), and lit by the scene's
+    lights. The physics module (`src/glitchygames/physics/`) has bodies and behaviors but no fields
+    or particles yet: the effect is the first user of either.
+  - **Order:** after the forest and firefly part of lighting sub-plan 3
+    (`plans/2026-11-24-engine-lighting-3-owl-forest.md`), whose per-frame environment pass (the
+    firefly's light built from its position) is the same shape. Removing the fog from Kelvin's
+    generator then changes his committed sprite file (its regeneration test is updated with it).
 
 ## Refresh-aware rendering and fixed simulation (the owner, 2026-11-17)
 
@@ -2206,6 +2529,96 @@ discussing it found and decided:
   for `frame` and `idle`, in `plans/2026-11-17-sprite-color-profiles.md`, "Follow-ups"; built with
   this pacer work.
 
+## World shake: presentation or gameplay (the owner, 2026-11-24)
+
+A to-do: write a proper plan for the world shake. Found by the quantity inventory
+(`.ledger/triage-tools/quantity-inventory/inventory.md`): the WORLD shake's intensity is
+documented as a player setting, yet its offset moves recorded rects (`effects/shake.py:121,150,193`,
+snapped into rects at `world.py:111-116`), and it is computed with `pow`/`exp`/`sin`/`cos`, whose
+last bits can differ between macOS, Linux, Windows and the browser build. Under the owner's rule
+(presentation versus gameplay, `plans/2026-11-23-engine-lighting.md` 5.8b) it must be one or the
+other:
+
+- **Presentation:** the shake moves only the view (the camera's draw offset), never a world
+  sprite's rect; a player setting may scale or switch it off; recordings and replays identical
+  with it on or off (the identical-recordings test).
+- **Gameplay:** the shake is part of the world (hitboxes move with it); deterministic integer math
+  (fixed point, no transcendental functions on the recorded path); no player switch, or a switch
+  saved with the recording.
+
+The plan answers which (possibly both: a gameplay quake and a presentation camera shake as two
+effects), measures today's goldens and the camera-follow traces first, checks the SCREEN shake
+and rumble against the same rule, and covers the follow-ups already listed in this file (the
+misuse ordering above, traces holding the shake offset). The camera smoothing (`camera.py:459`)
+and clockwork-keep's elevator easing share the transcendental-math risk and are planned with it
+or beside it.
+
+## Input and timing follow-ups from the friction fix (2026-11-24)
+
+From `bugs/2026-11-24-friction-ignores-dt.md`'s sweep and the deadzone check (the deadzone itself
+replays correctly: recordings save it and it is not replay-local; a test guards that):
+
+- **Transitions filter sticks with the default deadzone:** `scene.py:178` discards stick motion
+  during transitions using `DEFAULT_DEADZONE`, not `--axis-deadzone`.
+- **`gamepad_choice.py:50` builds a bare `ActionMap()`,** ignoring the options (the deadzone among
+  them).
+- **Frame-counting gameplay:** PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES` counts frames, so the
+  cooldown is shorter at 120 Hz. Moves to ticks with the simulation tick (physics plan 3.7).
+- **Two 60 Hz constants:** `camera.REFERENCE_FPS` and `physics/behaviors.py`'s
+  `REFERENCE_FRAMES_PER_SECOND`; both go when the simulation tick lands (physics plan 3.7).
+
+## The pre-push gate runs pytest with stdout/stderr capture on (the owner, 2026-11-25)
+
+The owner's shell exports `PYTEST_ADDOPTS` with `-s` (capture off), and pytest runs launched from
+it inherit that, so a test that only passes without capture looks green locally and fails in CI
+(which captures). Seven mascot-demo-art tests did exactly that: their helper redirected
+`sys.stderr` and pytest's live logging overwrote the redirect (fixed with `capsys`; the class is
+guarded by `tests/test_stream_redirect_source_guard.py`). To-do: the pre-push gate (and any nox
+session the gate runs) clears `-s`/`--capture=no` from the inherited `PYTEST_ADDOPTS`, or sets
+`--capture=fd` explicitly, so it always tests the way CI does; document it beside the gate, and
+prove it with a planted capture-dependent test that fails the gate. Memory:
+`local-pytest-addopts-turns-capture-off`.
+
+## One TOML writer: tomlkit (the owner, 2026-11-25)
+
+The owner: "I think we should also eventually migrate sound and saved state - basically use one
+kit for writing toml everywhere - one dependency." Every TOML the engine writes goes through
+`tomlkit`, which keeps comments, blank lines and ordering by editing a document rather than
+dumping a dict (the owner: "We should retain comments in our writes"). Reading stays on the
+standard library's `tomllib`. In order:
+
+1. **Sprites first (done, 2026-11-25):** one sprite writer, `write_sprite_toml(*, data,
+   original_text=None)` (`sprites/sprite_toml.py`, whose docstring holds the rules). A new file
+   (no `original_text`) is today's engine layout, byte for byte: every actual sprite file but the
+   header-less `colors.toml` is its parsed document's new-file text, comment lines left out
+   (`tests/test_workspace_sprite_files.py`). A save over an existing file edits that file's text
+   as a tomlkit document and changes only what changed, so comments, blank lines and order
+   survive and an unchanged document saves byte for byte. A loaded `AnimatedSprite` saved to a new
+   file keeps its loaded text's comments too (the owner, 2026-11-25; one text per compile, shared
+   by its sprites); over another file, that file's comments win; a one-line edit of every actual sprite
+   file changes that one line. `AnimatedSprite.save` passes the replaced file's text
+   (`sprite_toml.text_to_save_over`), and `BitmappySprite`'s save is `AnimatedSprite.save` of the
+   sprite it loaded (bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md); QuickLook's `player` and `soldier` goldens left the writer
+   round-trip known-failure list. Report:
+   `.superpowers/sdd/2026-11-23-engine-lighting-1-core/tomlkit-writer-report.md`.
+2. **Then every other TOML the project writes** (surveyed 2026-11-25), so `tomli_w` leaves the
+   dependencies and every write keeps comments:
+   - **sound files:** `replay/tools/sound_tools.py:230` (the version 1 migration; now
+     `tomlkit.dumps` of a dict, so comments are not kept yet);
+   - **saved state:** `state/serializers.py:115` (now `tomlkit.dumps` of a dict);
+   - **text-editing scripts:** `scripts/audit_hitboxes.py:386` (`insert_hitbox_into_toml`, string
+     insertion into sprite files): an edit through tomlkit instead;
+   - **the browser bundle's config:** `scripts/build_browser_bundle.py:877` (`pyscript.toml`,
+     generated text);
+   - **sprite text passed through as written:** Bitmappy's AI temp files and saves
+     (`bitmappy/ai_manager.py:1021`, `bitmappy/file_io.py:382`), the AI console's generated sprites
+     (`ai_console.py:1100`), the API's sprite requests (`api/client.py:486`,
+     `api/sprite_requests.py:178`). These write text produced elsewhere (the writer or a model);
+     they follow once that text comes from the one writer, and model text is normalized through it
+     before it is saved;
+   - **the generators** (`mascot_demo_art/owl_sprite.py:481`, Zombies' `art/build.py:96`) call
+     `write_sprite_toml` for a new file, so they followed step 1 unchanged.
+
 ## Code quality
 
 - **Four scripts still start their children themselves** (2026-11-22, the launcher fix,
@@ -2228,10 +2641,6 @@ discussing it found and decided:
   loads it with `SpriteFactory.load_sprite`; `load_sprite_from_text` gives the same sprite and
   check from the text itself. A content check without a load is `sprite_toml.analyze_sprite_content`
   with `is_one_sprite` (pygame-free); `SpriteFactory._analyze_file` only wraps it for a file.
-- **Bitmappy's film strip clears magenta a pixel at a time on every redraw** (shared sprite frames
-  review, 2026-11-19). `film_strip_rendering.convert_magenta_to_transparent` calls `get_at` and
-  `set_at` for each pixel of each thumbnail each time the strip renders: editor time, not memory.
-  A colorkey or `pygame.transform.threshold` does it in one call.
 - **The sprite memory bug record lacks the CI headroom after the fix** (the owner's call,
   2026-11-20). `bugs/2026-11-18-sprite-frames-held-a-tuple-per-pixel.md`'s "Measured" line has
   only the zombies pair (683 against 1353 MiB). After #220, CI peaked at 1248 MiB (machine 0) and
@@ -2421,3 +2830,453 @@ decided, for the day a live game runs inside another:
   not: a write after a game's own `close()` raises live and is dropped in a replay, and
   `ReplayMidiOutput` has no `abort()`, so a game calling it gets AttributeError in a replay or a
   playback scope. Hand out an output handle: `abort` accepted, `close` closing nothing.
+
+## ~~The engine's own sounds cached once, for every game~~ (the owner, 2026-11-29)
+
+**Done** 2026-12-04 (`feature/mascot-demo`): design plans/2026-12-03-engine-sound-cache.md, plan
+plans/2026-12-03-engine-sound-cache-implementation.md. The engine's own sounds live once in
+`<root>/engine/sounds/<render version>/` (8 MB limit; a launch keeps its own version and the
+newest other), read and written through a second disk cache; `fill` and the tools know the
+folder; tests/audio/test_engine_sound_renders.py fails a render change until
+`AUDIO_RENDER_VERSION` is bumped. Its final review's minors, 2026-12-05: a name standing for two
+different engine sounds is refused (`engine_sound_requests`), and a game named `engine` is refused
+before it sweeps anything. **Left:** a launch walks the cache root twice (`clear_cache`'s and
+`keep_newest_engine_versions`' inventories, stat-ing every file): measure it on a Pi's SD card
+before narrowing the second to `<root>/engine/sounds`; and the engine folder's concurrent
+first-launch read-back (a second writer waiting on the lock, then reading the first's file) is
+tested only through the lock-timeout branch. The record below is the to-do as it stood.
+
+The owner: what the engine owns is cached once and reused, so later runs and other games never
+compile shared sounds again at boot; the CRT power-on's are the first, not the only ones (UI,
+pause screen, transitions, the console as the engine gains sounds). Today the disk cache keeps
+each in every game's folder; in memory they are already once per process
+(`AudioEngine.engine_sound`, `ENGINE_SOUND_CACHE`).
+
+- Measured 2026-11-29 (a `sound-cache-fill` of the 12 workspace games): 113 files, 47 distinct
+  sounds. The 6 CRT sounds (403 KiB) are in all 12 folders (about 4.4 MB duplicated); the other 41
+  are each one game's, and no sound is shared by some games only. A cold compile of the 6 takes
+  26 ms in a fresh process on the owner's Mac (5 ms warm); a Pi is unmeasured. The gain grows with
+  the sounds the engine owns.
+- Why folders are per game: the owner's 2026-11-15 decision (`audio/disk_cache.py` docstring,
+  rule 1): a game's limit and pruning touch only its own files. It holds for game sounds; only
+  the engine's move.
+- Decisions to keep:
+  - Engine-owned is what engine code requests through `engine_sound`, never game sounds that
+    happen to match: pooling those would undo the per-game limits, and none overlap today.
+  - An engine folder beside the games' (`<root>/engine/sounds/<render version>/`), with its own
+    small limit; no game's prune touches it; `sound-cache-clear --game X` leaves it, a full clear
+    removes it; `cache_inventory` (`inventory`, `verify`, `fill`) lists and fills it, `fill` once
+    per run; `tests/test_workspace_sound_peaks.py` reads it.
+- Risks to cover:
+  - Engine versions: separately installed games can carry different engine builds. A render
+    change without an `AUDIO_RENDER_VERSION` bump would now reach every game, not one. Needs a
+    guard: a test hashing the renders of fixed sounds that fails until the version is bumped
+    (check whether one exists first).
+  - Two games starting at once: same-key writes are already safe (temporary file, rename, write
+    lock), but the refused write's warning ("not written to the disk cache: in use") becomes
+    normal at boot; it should be quiet when another writer holds the same key.
+  - Unchanged: the rate is part of each sound's key (`SoundSpec.sample_rate`), so games at
+    different mixer rates never overwrite each other; the browser has no disk layer; the harness's
+    empty cache root and the `disk_sound_cache` fixture cover the engine folder too.
+- Tests: two games' fills write the engine's files once; a game's prune and a per-game clear leave
+  them; a render version change ignores the old engine folder; a concurrent same-key write logs
+  nothing; the render-hash guard fails on a planted render change.
+
+## ~~Sprite.on_quit_event on a plain sprite~~ (found 2026-11-29)
+
+**Done** 2026-12-05 (the owner's call: remove it). Reproduced: a plain `Sprite` given a QUIT
+raised `AttributeError`. Nothing ever sent one (the engine routes QUIT to the game alone,
+`events/game.py`), no interface requires the handler, and its only callers were the two tests with
+`TerminatingSprite`. The handler, both tests and `TerminatingSprite` are gone;
+`test_a_plain_sprite_has_no_quit_handler` pins that a sprite has none. A sweep found no other
+`Any` cast of `self` reaching a method the class lacks. The record below is the to-do as it stood.
+
+`Sprite.on_quit_event` calls `self.terminate()` through an `Any` cast, but `Sprite` has no
+`terminate` (it is a scene's, `SceneInterface`): a quit event that reached a plain sprite would
+raise `AttributeError`. Quit events go to scenes in practice (`events/game.py`), so it is latent.
+The owner's call (2026-11-29): a to-do for now; the tests use a `Sprite` subclass declaring
+`terminate` (`tests/sprites/test_sprite_core.py`, `TerminatingSprite`). One option: make it silent,
+as `RootSprite`'s other handlers are, unless the sprite has `terminate`, with a test that a plain
+sprite given a quit event does not raise. The file also has two identical quit-event tests
+(`TestSpriteQuitEvent` and a later class): one could go.
+
+## ~~A ball's and paddle's collision sound is undeclared~~ (found 2026-11-30)
+
+**Done** 2026-12-05: `BallSprite.snd` and `BasePaddle.snd` are declared `Sound | None` and always
+set (None for a silent one); the wall bounce and PaddleSlap's two ball-collision plays read
+`snd is not None`, their `hasattr` checks and three type-checker suppressions gone. The paddle hit
+keeps `getattr(paddle, 'snd', None)`: `handle_paddle_collision` takes any `Sprite`. Sweep of the
+same class (a `hasattr` needing a suppression): 14 lines in 7 files remain, 2 in the engine
+(`events/voice_backends/voice_portaudio.py`, `ui/text_widgets.py`) and 12 in Bitmappy (mostly an
+animated sprite's private `_animations`, and AI responses). **`ui/text_widgets.py` done**
+2026-12-05 (the owner's calls), and it hid bugs: `MultiLineTextBox` spaced lines at a freetype
+font's point size (14 px), since freetype has no `get_linesize`; a font of neither kind got a
+guessed 24 px; and each freetype line, cropped to its ink, sat at the line's top, so baselines
+wandered ('ace' higher than 'Ace'). Fonts state accent heights unreliably (Vera 14 states 16 px,
+its ink needs 17; pygame's default font states 11 at 10 points and needs 18), so the owner chose
+no overlap by measurement: `fonts.font_manager.ink_extent` renders each Latin glyph a font has
+(Basic Latin through Latin Extended Additional) once and keeps the highest rise and deepest drop;
+pygame.font's rise is its ascent and its drop its deepest render. The text box keeps the extent
+per font, spaces lines by its height and puts every baseline at its rise. `line_height` returns
+the extent's height and refuses a font of neither kind, and the `GameFont` protocol no longer
+claims `get_linesize` (no other caller relied on it; games' `TextFont`s have their own). Left as
+pygame's own behavior: pygame.font clips ink above its ascent (Vera 14's 'A-grave' loses its top
+pixel). `voice_portaudio.py` stays: its suppression is for redefining an uppercase attribute,
+and its `hasattr` is a fair check on a third-party object. Bitmappy's 12 remain. The record below is the to-do as it
+stood.
+
+`BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
+declares it, so a sprite built without one has no `snd` at all. Its readers work around that:
+`game_objects/ball.py` (the wall bounce) and PaddleSlap (`paddleslap/__init__.py`, twice) test
+`hasattr(..., 'snd') and ... is not None` under a `type: ignore[reportUnnecessaryComparison]`, and
+the paddle hit reads `getattr(paddle, 'snd', None)`. The fix: declare `snd: Sound | None`, always
+set it (None without a sound), and read `if self.snd is not None:` with no suppression; check the
+AI introspection list (`ai_introspection.py`, which names `snd`) still reads it. Found while
+bringing `tests/game_objects` under ty (plans/2026-11-26-ty-checks-the-tests.md).
+
+## ~~Shake and RumbleSettings are frozen dataclasses~~ (found 2026-12-01)
+
+**Done** 2026-12-05: both are frozen pydantic models (`extra='forbid'`), their checks
+after-validators with the same messages; the two tests that built variants with
+`dataclasses.replace` use `model_validate`, and a test pins frozen and forbid on both. No caller
+built either positionally. The record below is the to-do as it stood.
+
+`Shake` and `RumbleSettings` (`effects/shake.py`) are frozen standard-library dataclasses checked
+in `__post_init__`, against the rule that data classes are pydantic models (`SpeedUpSettings` and
+`ServeSettings` were converted for the same reason, 2026-11-30). Converting them: frozen
+`BaseModel`s with `ConfigDict(frozen=True, extra='forbid')`, the range checks as after-validators
+keeping their messages (pydantic's `ValidationError` is a `ValueError`), tests that build variants
+with `dataclasses.replace` moved to `model_validate` (which still validates; `model_copy` would
+not). Found while bringing `tests/effects` under ty (plans/2026-11-26-ty-checks-the-tests.md).
+
+## The font library (the owner, 2026-12-05)
+
+Master plan: plans/2026-12-05-font-library.md (the engine's catalog, cache, fetcher, shaping,
+script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled core) was done
+2026-12-05, so was sub-plan 2 (front-end capabilities and rendering by script), and sub-plan 3
+(the fetcher, the loader and the cache tools; only Vera ships, the browser downloads too) on
+2026-12-08. **To do:** sub-plans 4 to 8, in the master's order: builds, script packs (Japanese
+first; the per-run script fallback, decision 2b, belongs to sub-plan 5), right-to-left, our
+mirror (the entry below) and the loading screen's vignettes.
+
+**Owner calls open after sub-plan 3** (details in docs/glitchygames/fonts/index.md, "Open
+questions"): a second, browser-readable source for Monogram (none found byte for byte the pin;
+Bungee was re-pinned to 2.000 from google/fonts by the owner, 2026-12-09, which gave it one); opening input
+devices before the font step (below). Decided 2026-12-08 by the owner: the five faces' `url`
+exception is accepted; the browser flush gets no time limit (below); WOFF2 is a follow-up after
+sub-plan 3's branch is pushed (below).
+
+**To do (found in sub-plan 3):** a way for a player to reset the remembered "don't
+ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
+`font-cache-clear` deliberately keeps): today it is only undone by deleting that file by hand.
+
+**To do (found in sub-plan 3):** a host lookup that hangs can delay the exit of
+a CLI process that downloaded fonts (`font-cache-fill`): the download session lets its
+host-lookup threads go without waiting (session rule 8), but a thread still blocked in the
+system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
+doubles, so they never start such a thread and cannot show it.
+
+**Done** 2026-12-08 (`feature/mascot-demo`, the owner: "do it now"): **a gamepad answers the
+font screens.** A live run opens its joysticks and game controllers before the CRT power-on and
+the font step (`GameEngine.open_input_devices_before_the_game`), through the devices door as
+before, and the game is built with those same managers and devices; device events the screens
+pump meanwhile go to the managers (`follow_device_events`). A or Start says yes, B or Back no
+(the pause and game-over screens' `gamepad_choice` buttons), Y "don't ask again", the shoulders
+and the d-pad's left and right turn the pages (fonts/loading_screen.py rule 7); the desktop's
+report and the power-on take any button. A recording's device records are unchanged: they go
+into its header as recording starts, after the game is built; a recorded run in which a device
+came or went before the build opens its devices again at the build
+(`_reopen_devices_for_a_recording`, review F2), so its replay opens the devices the recorded
+game had.
+
+**To do (found 2026-12-08; the owner's call): an unmapped joystick answers the font screens.**
+A joystick SDL has no mapping for (its joystick layer only), or any pad under `--input-mode
+joystick` (controller events are blocked at SDL), cannot answer the font screens: they read the
+controller layer's button ids (fonts/loading_screen.py rule 7), and joystick button numbers
+mean nothing in common. In `auto` mode a mapped pad sends both layers, so reading the joystick
+layer too would count a press twice; the screens would need the engine's per-device layer choice
+(`InputDevices.dispatches`) or the `ActionMap` the pause and game-over screens use
+(`gamepad_choice`, which binds both layers and relies on the engine's dispatch). Any button
+already dismisses the desktop's report and skips the power-on.
+
+**Decided, no time limit (the owner, 2026-12-08): a browser flush that never ends.** Neither the
+font cache's nor the sound cache's IndexedDB load or flush gets a timeout; what follows is the
+reason the question came up, kept as the record. `browser/browser_storage.py` `_sync` waits for `FS.syncfs`'s callback, and
+IDBFS can fail to call it: Pyodide 314.0.3's Emscripten (`src/lib/libidbfs.js`) calls
+`db.transaction` in `reconcile` outside any try block, so after an asynchronous `getDB` a throw
+there goes to the browser's event loop and the callback never runs. The boot's mounts (before
+the game starts) or that flush would then wait forever. Pyodide gives nothing to catch; the guard
+is a timeout, which needs decisions: how long, and what a timed-out load or flush means (the
+game starting without stored saves and fonts, a later flush retrying). Read from the source, not
+provoked in a page. The owner decided against a time limit for fonts and sounds.
+
+**To do (found in sub-plan 3): prune the font cache of superseded pins.**
+A re-pin leaves the old file in every cache: `.cache/font-cache` held each core face twice after
+the core faces moved to downloads (the old bundled copy and the new pin), CI restores its font cache by key prefix and saves
+what the folder holds, so every re-pin adds files nothing removes, and players' platform caches do
+the same. Lookups go by hash and `font-cache-verify` lists them as "in no catalog", so nothing
+breaks; it is only growth. Not built, because the safe rule needs decisions:
+
+- A prune by "no catalog pins it" would delete files a recording pins (a golden recorded with an
+  older pin of a game's face, which the fill makes ready on purpose: rule 3); the files to keep
+  are what the whole-project fill was asked for (catalog pins plus recorded pins).
+- The no-game fill runs each project game as its own process (`--font-cache-fill`), so the
+  parent does not know the games' requests; it would need each game to report them (as
+  `--declared-fonts` reports ids) before anything is removed.
+- The platform cache is shared by every game on a machine, so a prune must be an explicit flag
+  (`font-cache-fill --prune`, say), passed by `nox -s font-cache` and never the default.
+
+**To do after sub-plan 3's branch is pushed (the owner, 2026-12-08): WOFF2 in the catalog.** The
+owner said yes (2026-12-08) to cataloging WOFF2 with sub-plan 3's browser work. It was not done:
+that task's brief planned TTF for the browser and was followed, so no WOFF2 file is cataloged
+(master decision 6). The owner's yes stands, and it is a follow-up once this branch is pushed. It
+needs the catalog tool to write two files per entry (today it writes one), it changes what the
+desktop draws, and it needs a crash-safe WOFF2 probe first:
+
+- Why there is none today: the in-process probe (`capabilities._loads_woff2`, opening the
+  probe's bundled `probe.woff2` with `pygame.font.Font`, then `pygame.freetype.Font`) crashed the
+  interpreter on CircleCI's Windows machines (Python 3.15.2): "Fatal Python error:
+  pygame_parachute: Segmentation Fault" at the `pygame.freetype.Font(woff2_path, ...)` line, with
+  `pygame.font.Font` on the line before having opened the file. It ran in `glitchygames
+  font-cache-fill` (through `resolver.preferred_formats` to `front_end_capabilities`) and in every
+  pytest worker (`tests/harness.py`'s autouse `front_end_probe_is_warm`). Why FreeType crashes
+  there is unverified (pygame-ce's Windows wheel and its FreeType/brotli build are the first
+  suspects). The owner had the probe removed (2026-12-09, #346, "Fonts: remove the WOFF2 probe
+  that crashed Windows"): `FrontEndCapabilities` lost `loads_woff2`, `probe.woff2` and its
+  `probe-woff2` entry went, and `preferred_formats()` is `ttf, otf, woff` everywhere, guarded by
+  `test_the_probe_never_opens_a_woff2_file` and
+  `test_preferred_formats_are_ttf_otf_woff_and_never_woff2`.
+- What the follow-up brings back: on the desktop, the probe runs in a child process (its exit is
+  the answer; a crash means "no WOFF2"), once per machine and pygame build (a cached answer is
+  worth it: a child process per start is slow); in the browser, which has no processes, it runs
+  in the page (that FreeType has no brotli, so it answers no). Then the resolver may prefer
+  WOFF2 again where the probe says it loads. The probe file's cutting command is in
+  `fonts/probe/OFL.txt`. Before turning it on, run the child probe on CircleCI Windows and the
+  Pis.
+
+**Done (the owner, 2026-12-08): `browser/` is under ruff and both type checkers.** The page's
+modules are in ruff's include, basedpyright's include and ty's src (noxfile `_CODE_DIRS` formats
+them); Pyodide's `js`, `pyodide_js`, `pyodide.ffi` and `micropip` are stubbed in `typings/`, and
+JavaScript values are typed `pyodide.ffi.JsProxy`. `browser/boot.py` is now only PyScript's
+top-level `await` of `browser_boot.main` (the bootstrap moved to `browser/browser_boot.py`), and
+is excluded from both type checkers, which read a top-level `await` as invalid syntax. Still
+open: basedpyright warns once per Pyodide import that the stub has no source
+(`reportMissingModuleSource`, 18 warnings), the owner's call (a scoped setting for `browser/`,
+or stand-in source modules).
+
+**Minor items deferred in sub-plan 3's task reviews** (kept here when the worktree's review
+ledger went; each was judged not to block a push), by area:
+
+- Fetching (`fonts/fetch.py`): verified archives are held for the client's whole life; a zip is
+  decompressed inside one loop slice (watch it with the large script-pack zips of sub-plan 5); an
+  un-injected client under the environment's proxy variables is unverified; the `EOFError` case
+  is tested by injection only (Python 3.15's zipfile stops such a file earlier).
+- The session (`fonts/session.py`): `close()` has no try/finally if `run_until_complete` raises
+  (the executor and loop are then not released; no path reaches it); a session never stepped
+  leaves its executor object unreleased (no thread was started); the hung-lookup test fixture's
+  join could hang if a test fails before `close`; whether a file is cached is decided when the
+  session is made, so a clear during the run is not seen.
+- License artifacts (`fonts/font_licenses.py`, the resolver): the mismatch message says SHA-256
+  when only the size differs; the corrupt-bundled message no longer prints the actual hash; a
+  dead `reason or ''` fallback in `_artifact_set_problems`; the exactly-one license-text test is
+  stricter than the spec; no two-games test of the artifact refusal (master decision 5; covered
+  per context by other two-game tests); the engine's refusal message is not tested for naming
+  the id; the designer invariant covers bundled faces only; the catalog tool skips an empty pin
+  without saying so.
+- The loader (`fonts/loader.py`): a fetch-only face with downloads off is reported as "no window
+  to answer in" (`CONSENT_NOT_ASKED_REASON`) rather than "downloads are off"; Esc does nothing at
+  the consent prompt; under `python -m` the command the fixes name is read from `argv[0]`
+  (`__main__.py`); each missing font can be logged twice under `--missing-fonts fallback`; the
+  consent file's model refuses an unknown key, so a file with one counts as damaged; the async
+  quit test was not proven by a planted defect.
+- The fallback chain and resolver: Vera answers at the catalog-face step ignoring weight and the
+  monospace role; `_on_disk` and `_is_available_for_planning` catch every `ValueError`; under
+  `--missing-fonts error` a damaged file whose download fails is reported only by the download's
+  reason (the damage is at INFO); a declared game-only id whose game catalog cannot be read
+  raises `UnknownFontError` without naming that cause; `_request_for` says "unknown font id"
+  after a game-catalog load failure; `UNREADABLE_GAME_CATALOGS_SLOT`'s isolation check was not
+  proven by a planted leak.
+- Recorded fonts (`resolver.pin_fonts`, the replay driver): a fallback pin names the face, not
+  its file's hash; a pinned file ignores the front end's formats (WOFF2, above); a pin's
+  `sha256` and `font_id` formats are not validated; `PYGAME_DEFAULT_FACE_ID` and
+  `pygame_default_font_path` have two import paths; `pin_fonts`'s docstring overclaims clearing
+  earlier answers; an undeclared pin that is listed but missing still refuses a rebaseline though
+  NEW drops it; the drop warning compares font ids case-sensitively; `recorded_run_font_ids`
+  runs on every plain replay; the engine-face warning can repeat under `--rebaseline`; a
+  recording made before fonts were recorded (no `fonts` header) diverges at frame 0
+  (`REPLAY_DIVERGED`) rather than refusing with a font reason.
+- The cache API and tools (`fonts/font_cache.py`, `replay/tools/font_cache_tools.py`): an empty
+  string root means the current folder (`Path('')`), where decision 7 says empty refuses (the
+  sound cache's `audio/cache_inventory.py` has the same pattern); `accepted_terms` compares ids
+  case-sensitively while `clear` does not; a crashed write's `.writing-` temporary is never
+  removed (clear leaves it and its folders) and a symlinked face folder is followed; a face
+  copied and then completed with an artifact is reported under "fetched" while rule 10 says
+  nothing of it; `FILL_STEP_SECONDS`'s comment says "never a spin"; no test shows the fill
+  enforcing the 60 s source deadline; `test_verify_finds_nothing_damaged_in_a_sound_cache`
+  means "healthy"; a clear outside a project keeps only the core faces; a game's own clear finds
+  itself by its console script only; the project's game timeout (an hour by default) can stall
+  a clear; two failed files of one face are reported under the same face name.
+- Tests: `tests/fonts` holds the `Scene` default-fonts test (it belongs in `tests/scenes`);
+  `src/apps/bitmappy/tests/test_bitmappy_ai_manager.py` keeps local copies of the AI reason
+  strings; the mock game classes added for the Tiny5 switch could be real `Scene` subclasses.
+- Seen once, not reproduced: three signal and process-group test failures under an agent's
+  backgrounded `nox` run (2026-12-08); the next full run passed them. Watch for a repeat.
+
+**To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
+first:**
+
+- **Done (2026-12-06, fix/font-vera-fallback-cache-key):** the Vera fallback (a system font
+  SysFont cannot load) of `font`, `pygame_font` and `text_font` was cached under a settings-only
+  key while its file depends on the game's resolution of "vera", so a game whose catalog
+  overrides `vera` was served another game's Vera font (master decision 5's class; found in
+  sub-plan 2's Task 6 review). Now `font` and `pygame_font` share one loader
+  (`FontManager._cached_font`) that keys every font made from a file on that file
+  (`font_source_file`, which remembers a failed system font per context in
+  `SYSTEM_FONT_FALLBACKS_SLOT`), and `text_font` keys on its drawing font's file. Regression
+  tests and the class invariant: `tests/fonts/test_font_manager.py` (two games, every entry
+  point, both orders; every cache entry keyed on its font's file).
+- `FontManager.RENDER_CACHE` (`fonts/font_manager.py`, a class-level dict named in the R9 audit
+  row's guard docstring, `tests/test_shared_font_cache_guard.py`) is never read or written:
+  find why it exists (`git log -S RENDER_CACHE`), then remove it or give it its use. Found in
+  the Vera-fallback fix's sweep (2026-12-06); not removed there.
+- **Done (2026-12-06):** the seven engine slots the test harness did not reset. Four now
+  are (audio route, wave registry, game-frame clock, render target; each with a test that a
+  value one test leaves is gone in the next, proven to fail without the reset). Three stay
+  unreset, with their reasons in `HARNESS_RESET_EXEMPT_SLOTS`
+  (`tests/test_engine_context_source_guards.py`): live streams (the evidence the
+  end-of-test sound check reads and empties), inner channels and the private event queue
+  (never written in the default context).
+- Per-run font substitution (the owner, 2026-12-06): a line holding a script the chosen face lacks
+  draws those characters with another face, chosen by script (sub-plan 5, where the first faces
+  for non-core scripts arrive). Sub-plan 3's fallback chain only replaces an unavailable face.
+- Live games inside the Arcade (the owner, 2026-12-06: "as long as the arcade calls setup on all of
+  the games in its setup, that should be fine"): today only recordings run inner, and a tile's
+  replay refuses a missing font (sub-plan 3). When live inner games arrive, the Arcade's
+  own start gathers every tile game's declared fonts (each game's `FONTS` and catalog, read from
+  the class without running it, as `font-cache-fill` does) into its one loading screen, so every
+  tile's fonts are on disk before any tile starts; a test proves a tile never starts with a font
+  its loader did not plan.
+- A credits or about screen in the wrapper that shows players the font credits their license
+  requires (`font_credits`, sub-plan 3): the artifacts with `shown_to_players` set are listed by
+  the `font-credits` tool only until then.
+- Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
+  number right after an Arabic word in a left-to-right line stays after it ("Hi سلام 12"; full
+  bidi puts 12 to the word's left), neutrals at a right-to-left run's edge stay left to right,
+  brackets are not mirrored, and a run holding two shaping scripts is shaped in the first
+  (`fonts/shaping.py`'s docstring).
+- Check the capability probe on the Raspberry Pis' pygame-ce wheels: run
+  `tests/fonts/test_font_capabilities.py::test_this_desktop_build_shapes_text` on each Pi (it
+  asserts text is shaped, which holds for a HarfBuzz build).
+- Ink extents are measured at run time, once per engine context for each font file, size, style
+  and font system (`INK_EXTENTS_SLOT`; the presentation forms are not measured: the owner,
+  2026-12-06): about 34 ms for Noto Sans at 14 pt in `pygame.freetype`, 11 ms for the Arabic
+  fixture, on a desktop, more on a Pi. Next: store the extents on disk (the catalog tool or the
+  font cache), and measure what is missing at load in sub-plan 8's loading screen, never in a
+  frame.
+- Fixed (2026-12-06, `fix/bitmappy-bundle-listening-tunes`): `bitmappy.spec` now bundles
+  `src/glitchygames/audio/listening/tunes/` (`--listening-pipes` is a flag on every game, Bitmappy
+  included, so it is reachable frozen). The test gap was that the packaging guard covered only
+  font files; `test_every_engine_data_file_is_bundled_or_named_as_unread` now sweeps every
+  non-Python file in the engine package: bundled in the spec's datas or named, with a reason, in
+  `UNBUNDLED_ENGINE_DATA`.
+- The frozen Bitmappy has no revision source: `bitmappy.spec` bundles neither
+  `_build_info.json` (the build stamp `nox -s build-binary` writes into `src/glitchygames/` around
+  the build) nor a usable `_git_archival.txt`, and a frozen app is not a git checkout, so
+  `build_info.source_revision` should answer `RevisionSource.UNKNOWN` there (from reading the spec
+  and build_info.py; the binary was not built or run). Not a one-line fix: the stamp exists only
+  during a build, and the packaging test requires every datas source to exist, so it needs a
+  build-time datas entry. Decide with the owner.
+- Measuring is unshaped: `size()`, wrapping, cursor positions and fitted layouts use unshaped
+  widths (a shaped line is never wider on a shipped face, so there is slack, never clipping).
+  Measure shaped, with the pixel-width tests that prove it.
+- Shaped lines lose synthetic bold and italic, and use `FontManager.antialias()` rather than a
+  freetype font's own flag.
+- A system font found by name with no file shapes in pygame's default face.
+- Weak references to `pygame.font.Font` (`FontManager.PYGAME_FONT_FILES`) are unverified in the
+  browser build: check in sub-plan 4 (builds).
+- Devanagari at 14 pt may lose one or two top rows in `pygame.font` (ascent clipping); line
+  spacing cannot fix it.
+- Combining-mark clusters a Latin face lacks can render up to 40 px tall at 14 pt and reach the
+  next line.
+- A styled (bold or oblique) face's shaped extent is not measured, and a system `pygame.font`
+  text-box font gets no larger height.
+- `TextFont`/`TextLine` and the single-line widgets space by `get_height`, not by ink extent.
+- Pygame's default font (used only when Vera fails) grows 24/8 to 24/9 in a text box at 24 pt.
+- The fixture-font hash test reads `entry.files[0]` only (one file per entry today).
+
+**To do (found in sub-plan 1's final review):**
+
+- `--font-bold` and `--font-italic` on a catalog id (`--font-name noto-sans-regular --font-bold`)
+  draw the regular face emboldened or slanted by the renderer, though the catalog has the real
+  bold (`noto-sans-bold`). Pick the family member from the catalog by family, weight and italic
+  (as `BUNDLED_FACES` does for Vera by hand), falling back to the synthetic style only when the
+  catalog has no such member.
+- `replay.tools.identity.game_package` (two lines, no replay dependency) belongs in a neutral
+  module (beside `engine_context` or in `src/glitchygames/game_identity.py`), so the fonts
+  (`font_manager.current_game_package`) and audio (`SceneManager.audio_for`) import it at module
+  level instead of inside a function to dodge the replay package's import cycle.
+- The loading screen's prompts (sub-plan 3, `fonts/loading_screen.py`) show a face's family,
+  description, scripts, designer and copyright line (one shared description), its site and its
+  license; the catalog has no player-facing use-terms field (`license.review` is the owner's note
+  and is not shown). Add one if a prompt should say what a license's terms allow.
+- Catalog tool follow-ups (sub-plan 3):
+  - A source guard limiting the real `httpx2.AsyncHTTPTransport()` in tests to the two
+    hung-lookup tests in `tests/fonts/test_font_session.py` (the owner, 2026-12-07): every other
+    test reaches a font host only through the `tests/fonts/font_hosts.py` doubles.
+  - Every engine family must pin a `copyright` artifact (the owner, 2026-12-07; the prompt shows
+    the holder from it), but `add --font-path` (a local file, no `--fetch`) cannot write one:
+    only `--fetch` derives it from the name table. Monogram's (`licenses/monogram/COPYRIGHT.txt`)
+    was added to the catalog by hand. Let a local add derive it the same way.
+  - (Done: both prompts, the browser's and the desktop's fetch-only consent prompt, show the
+    designer and the copyright holder read from the `copyright` artifact.)
+  - Russo One's designer is stored as "Jovanny Lemonad" through `--designer` (the font's name
+    record reads "Jovanny lemonad", a typo; Google Fonts lists "Lemonad").
+  - The tool always commits a downloaded artifact under `licenses/<family>/`; it cannot write an
+    artifact whose origin stays a URL (fetched by the player). `nox -s font-sources` checks such
+    artifacts, but only a hand edit can make one.
+  - `COPYRIGHT.txt` is one file per family: a second face of the family whose name-table line
+    differs is refused, not given its own file.
+  - (Done: the core faces' license texts now live under `fonts/licenses/<family>/`.)
+
+## Self-host the font downloads (the owner, 2026-12-05)
+
+The font library (brainstormed 2026-12-05; research in the git-ignored
+`.superpowers/font-research/2026-12-05-font-candidates.md`) downloads each font a game declares
+from the font's own repository at a commit, its GitHub release or Fontsource (its jsDelivr CDN),
+pinned by SHA-256.
+**To do:** replicate those files on a host we control and make it the first source, with
+the upstream hosts (raw.githubusercontent.com, GitHub releases, GitLab, Fontsource) as fallbacks.
+A mirror would also give Monogram a browser-readable source (gitlab.com refuses cross-site
+reads; github.com's release downloads do too, which a face on a release would meet). Fontsource itself recommends self-hosting, and a mirror keeps
+shipped games working if an upstream host moves or drops a file. Open: where it is hosted (the
+docs site's host, a GitHub release of our own, or a bucket), how the manifest names it, and how a
+mirror is refreshed and checked against the pinned hashes.
+
+## A /font command in the console (the owner, 2026-12-05)
+
+The in-game console (`ai_console.py`, backtick; today read-only but for `/sprite`) gains
+`/font <face>`: switch the running game's font to a catalog face by id (`/font noto-sans-regular`,
+`/font press-start-2p-regular`), with `/font` alone listing the faces available (cached, bundled
+or the game's own) and the current one. Needs the font library's resolver
+(plans/2026-12-05-font-library.md, sub-plan 1) and, for faces not yet on disk, its fetcher and
+loading screen (sub-plans 3 and 8). Open: a font change alters every frame's pixels, so it must
+reach replays the way `/sprite` does (a recorded event, `events/sprite_spawn.py`) or be marked
+presentation and kept out of compared frames; whether it changes `--font-name` for the session
+only or is saved; and how text widgets that measured their lines re-measure (the text box keeps
+its ink extent per font, so it re-measures on a new font already).
+
+## The engine holds the game behind the host's proxy (the owner, 2026-12-05)
+
+Today `GameEngine.game` is a plain public attribute holding the game's own scene class
+(`engine/game_engine.py`), read directly for the caption, icon, name, inner-game count and window
+messages, by the sound cache (each game's folder, `scenes/scene.py`) and by the font lookup
+(`fonts/font_manager.py` `current_game_package`, the one place fonts reach the game). The owner's
+direction: the engine and everything outside the game reach it only through a wrapped proxy game
+object owned by the game host (`host.py`), and the real game is stored in a name-mangled dunder
+attribute so a direct reference is hard to get. This fits the host's purpose (an outer layer acting
+on the game without the game knowing: plans/2026-10-23-game-host-and-browser-runner.md). Why (the
+owner, 2026-12-05): the wrapper must be in every call, so every access goes through the wrapper,
+which proxies to the game; the dunder makes bypassing it hard. Open, for its plan: how the proxy
+forwards (explicit members or a general forwarder) and how a test proves no reader bypasses it (a
+guard like tests/test_engine_doors.py); every reader moves to the proxy together (the engine's, the
+sound cache's and fonts', which stay in agreement).

@@ -36,10 +36,19 @@ class TestNormalizeSpriteTags:
     def test_no_tags_is_an_empty_list(self):
         assert normalize_sprite_tags(None) == []
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.sprites.tags', 'Sprite tags must be an array of strings'
+    )
     @pytest.mark.parametrize('raw', ['item', 3, {'item': True}], ids=['string', 'number', 'table'])
     def test_tags_that_are_not_a_list_give_none(self, raw):
         assert normalize_sprite_tags(raw) == []
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.sprites.tags', 'Skipping a sprite tag that is not a string'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.sprites.tags', 'Skipping a sprite tag that is not a string: None'
+    )
     def test_items_that_are_not_strings_are_skipped(self):
         assert normalize_sprite_tags(['item', 3, None, 'weapon']) == ['item', 'weapon']
 

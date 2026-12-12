@@ -2,20 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Self
+from src.games.paddleslap.tests.test_paddleslap import PADDLESLAP_TEST_OPTIONS
 
 from paddleslap import Game
 
 
-class CountOnly:
-    """The two attributes the description reads."""
-
-    rally_count = 7
-    balls = (object(), object())
-
-
 def test_it_says_the_score_and_the_balls_in_play() -> None:
-    """Read straight from the game's own state."""
-    instance: Self = CountOnly()  # type: ignore[assignment]
+    """Read straight from the game's own state: its rally count and its balls."""
+    game = Game(options={**PADDLESLAP_TEST_OPTIONS, 'balls': 2})
+    game.rally_count = 7
 
-    assert Game.describe_for_ai(instance) == {'rally_count': 7, 'balls_in_play': 2}
+    assert game.describe_for_ai() == {'rally_count': 7, 'balls_in_play': 2}

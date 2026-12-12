@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Self
 import pytest
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.checks import required
 from glitchygames.recording import DT_FIELD
 from glitchygames.replay import viewer as viewer_module
 from glitchygames.replay.controls import CONTROL_TICK_SECONDS, ReplayControls
@@ -361,7 +362,8 @@ class TestExternalTicks:
         tick_count = display_hertz * 20
         frames_run = 0
         for _ in range(tick_count):
-            now = viewer.begin_tick(is_inner_running=True)
+            # Each tick is closed by accrue before the next opens, so this one opened
+            now = required(viewer.begin_tick(is_inner_running=True), what='the opened tick')
             viewer.accrue(now=now, is_inner_running=True)
             frames_run += run_open_tick(
                 viewer=viewer, inner_frame_seconds_for=lambda _frame: RECORDED_FRAME_SECONDS
@@ -389,7 +391,8 @@ class TestGivenClock:
         viewer.ticks_externally = True
         frames_run = 0
         for _ in range(10):
-            now = viewer.begin_tick(is_inner_running=True)
+            # Each tick is closed by accrue before the next opens, so this one opened
+            now = required(viewer.begin_tick(is_inner_running=True), what='the opened tick')
             assert now == given['seconds']
             viewer.accrue(now=now, is_inner_running=True)
             frames_run += run_open_tick(

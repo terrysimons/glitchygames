@@ -12,6 +12,8 @@ import pytest
 from glitchygames.process import OutputCapture, run_command
 from tests.original_standard_error import original_standard_error
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 INNER_RUN_TIMEOUT_SECONDS = 120.0
 LINE = 'written past the capture'

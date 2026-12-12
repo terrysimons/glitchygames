@@ -37,8 +37,8 @@ private func pixels(of image: CGImage) -> [RGBA] {
     #expect(pixels(of: image) == [red, green])
 }
 
-@Test func magentaPixelIsClear() {
-    let image = SpriteRenderer.image(for: frame(width: 1, height: 1, pixels: [RGBA.magenta]))
+@Test func keyPixelIsClear() {
+    let image = SpriteRenderer.image(for: frame(width: 1, height: 1, pixels: [RGBA.transparencyKey]))
     #expect(pixels(of: image) == [RGBA(red: 0, green: 0, blue: 0, alpha: 0)])
 }
 
@@ -65,7 +65,7 @@ private func pixels(of image: CGImage) -> [RGBA] {
 }
 
 @Test func scaledImageKeepsTransparencyClear() {
-    let image = SpriteRenderer.scaledImage(for: frame(width: 1, height: 1, pixels: [RGBA.magenta]), scale: 2)
+    let image = SpriteRenderer.scaledImage(for: frame(width: 1, height: 1, pixels: [RGBA.transparencyKey]), scale: 2)
     #expect(Set(pixels(of: image)) == [RGBA(red: 0, green: 0, blue: 0, alpha: 0)])
 }
 
@@ -133,13 +133,13 @@ private func pixels(of image: CGImage) -> [RGBA] {
     // Finder places a thumbnail's context at the bottom left of the icon space, so the image
     // must be the whole requested size with the sprite centered in it
     let sprite = Sprite(name: "s", animations: [
-        SpriteAnimation(name: "a", loop: true, frames: [frame(width: 2, height: 1, pixels: [RGBA.magenta, red])]),
+        SpriteAnimation(name: "a", loop: true, frames: [frame(width: 2, height: 1, pixels: [RGBA.transparencyKey, red])]),
     ])
     let image = SpriteRenderer.thumbnailImage(for: sprite, maximumSize: CGSize(width: 8, height: 8))
     #expect(image.width == 8)
     #expect(image.height == 8)
     let drawn = pixels(of: image)
-    // The 8x4 sprite sits on rows 2-5; everything else, and its magenta half, is transparent
+    // The 8x4 sprite sits on rows 2-5; everything else, and its key half, is transparent
     #expect(drawn[0 * 8 + 7].alpha == 0)
     #expect(drawn[1 * 8 + 7].alpha == 0)
     #expect(drawn[2 * 8 + 0].alpha == 0)

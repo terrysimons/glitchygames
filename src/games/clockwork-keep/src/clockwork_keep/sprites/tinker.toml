@@ -1,0 +1,1633 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "tinker"
+description = """The Tinker: a goggled mechanic with a wrench, in every pose of the climb, facing right and left"""
+tags = ["player", "character"]
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+
+[[animation]]
+namespace = "idle_right"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "idle_right"
+frame_index = 0
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████styyyyyCyyyyxxsv█████
+██████sszyyyyyCyyyyxA█vt████
+██████svzyyyyyCyCCCCA█vt████
+██████vtzyyyyDCEyyyxA█vt█rrl
+█████svzzzyyyyCyyyyxA██vtrrl
+█████stzzyyyyyCyzzzyA██vt█ho
+█████vwzzyyyyyCyyyyxA██vvrl█
+████st█xzyyyyyyyyyxxA███tgo█
+████tw█bffffDDFGbfbba███dl██
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████st██████st████████
+██████████vt██████st████████
+██████████vt██████st████████
+██████████vt██████st████████
+██████████vt██████vt████████
+██████████vw██████vw████████
+████████abffI███aafbI███████
+████████befbI███aefbI███████
+████████abaII███cbccI███████
+████████IIIII███IIIII███████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation]]
+namespace = "running_right"
+frame_interval = 0.05
+loop = true
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 0
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████svyyyyDCEyzyyxss█████
+██████sszyyyyyCyyyyxA█vt████
+██████vtzyyyyyCyyyyxA█vv████
+█████svzzyyyyyCyCCCCA██tt███
+█████vwzzyyyyDCEyyyxA██vv██d
+████st█xzzyyyyCyyyyxA███vt█h
+████vw█xzyyyyyCyzzzyA███vt██
+███st██xzyyyyyCyyyyxA████vtd
+███tw██xzyyyyyyyyyxxA████vvd
+██vw███bffffDDFGbfbba█████hl
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████vv██████vw████████
+███████████vt████st█████████
+███████████vv████vw█████████
+████████████vt██st██████████
+████████████vv██vw██████████
+█████████████ttst███████████
+███████████abeeffI██████████
+███████████beeefaI██████████
+███████████aafaaII██████████
+███████████IIcIIII██████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 1
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████svyyyyDCEyzyyxss█████
+██████sszyyyyyCyyyyxA█vt████
+██████vtzyyyyyCyyyyxA█vv████
+█████svzzyyyyyCyCCCCA██tt███
+█████vwzzyyyyDCEyyyxA██vv██d
+████st█xzzyyyyCyyyyxA███vt█h
+████vw█xzyyyyyCyzzzyA███vt██
+███st██xzyyyyyCyyyyxA████vtd
+███tw██xzyyyyyyyyyxxA████vvd
+██vw███bffffDDFGbfbba█████hl
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████vv██████vw████████
+███████████vt████st█████████
+███████████st████st█████████
+███████████vt████vt█████████
+███████████vv████vw█████████
+████████████vw██st██████████
+██████████abffbafbI█████████
+██████████befbfefbI█████████
+██████████abcIbbccI█████████
+██████████IIIIIIIII█████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 2
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████styyyyyCyyyyxxsv█████
+██████svzyyyyyCyyyyxA█tt████
+██████vtzyyyyyCyCCCCA█vt████
+█████svzzyyyyDCEyyyxA██tt█rd
+█████vwzzzyyyyCyyyyxA██vv█gh
+████st█xzyyyyyCyzzzyA███vt█l
+████vw█xzyyyyyCyyyyxA███vsgh
+███vt██xzyyyyyyyyyxxA████tgo
+███tw██bffffDDFGbfbba████do█
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████vv██████vw████████
+███████████vt████st█████████
+███████████st████st█████████
+███████████vt████vt█████████
+███████████vv████vw█████████
+████████████vw██st██████████
+██████████abffbafbI█████████
+██████████befbfefbI█████████
+██████████abcIbbccI█████████
+██████████IIIIIIIII█████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 3
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████styyyyyCyyyyxxsv█████
+██████svzyyyyyCyyyyxA█tt████
+██████vtzyyyyyCyCCCCA█vt████
+█████svzzyyyyDCEyyyxA██tt█rd
+█████vwzzzyyyyCyyyyxA██vv█gh
+████st█xzyyyyyCyzzzyA███vt█l
+████vw█xzyyyyyCyyyyxA███vsgh
+███vt██xzyyyyyyyyyxxA████tgo
+███tw██bffffDDFGbfbba████do█
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████st██████st████████
+██████████vt██████sw████████
+██████████vv██████vw████████
+███████████vt████sv█████████
+███████████vt████st█████████
+███████████vw████vw█████████
+█████████aaffI█abffI████████
+█████████befaI█befbI████████
+█████████abcII█aaaII████████
+█████████IIIII█IIIII████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 4
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████styyyyyCyyyyxxsv█████
+██████sszyyyyyCyyyyxA█vt████
+██████svzyyyyyCyCCCCA█vt████
+██████vtzyyyyDCEyyyxA█vt█rrl
+█████svzzzyyyyCyyyyxA██vtrrl
+█████stzzyyyyyCyzzzyA██vt█ho
+█████vwzzyyyyyCyyyyxA██vvrl█
+████st█xzyyyyyyyyyxxA███tgo█
+████tw█bffffDDFGbfbba███dl██
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████st██████st████████
+██████████vt██████sw████████
+██████████vv██████vw████████
+███████████vt████sv█████████
+███████████vt████st█████████
+███████████vw████vw█████████
+█████████aaffI█abffI████████
+█████████befaI█befbI████████
+█████████abcII█aaaII████████
+█████████IIIII█IIIII████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 5
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████styyyyyCyyyyxxsv█████
+██████sszyyyyyCyyyyxA█vt████
+██████svzyyyyyCyCCCCA█vt████
+██████vtzyyyyDCEyyyxA█vt█rrl
+█████svzzzyyyyCyyyyxA██vtrrl
+█████stzzyyyyyCyzzzyA██vt█ho
+█████vwzzyyyyyCyyyyxA██vvrl█
+████st█xzyyyyyyyyyxxA███tgo█
+████tw█bffffDDFGbfbba███dl██
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████st██████st████████
+██████████vt██████st████████
+██████████vt██████st████████
+██████████vt██████st████████
+██████████vt██████vt████████
+██████████vw██████vw████████
+████████abffI███aafbI███████
+████████befbI███aefbI███████
+████████abaII███cbccI███████
+████████IIIII███IIIII███████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 6
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████styyyyyCyyyyxxsv█████
+██████sszyyyyyCyyyyxA█vt████
+██████svzyyyyyCyCCCCA█vt████
+██████vtzyyyyDCEyyyxA█vt█rrl
+█████svzzzyyyyCyyyyxA██vtrrl
+█████stzzyyyyyCyzzzyA██vt█ho
+█████vwzzyyyyyCyyyyxA██vvrl█
+████st█xzyyyyyyyyyxxA███tgo█
+████tw█bffffDDFGbfbba███dl██
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████st██████st████████
+██████████vt██████vt████████
+██████████vw██████vt████████
+█████████st████████vt███████
+█████████st████████vt███████
+█████████vw████████vw███████
+███████aafbI█████abffI██████
+███████aefbI█████befbI██████
+███████cbccI█████aaaII██████
+███████IIIII█████IIIII██████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 7
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████svyyyyyCyyyyxxut█████
+███████vtyyyyyCyyyyxxvt█████
+██████sszyyyyyCyCCCCA█vt████
+██████vvzyyyyDCEyyyxA█vvrrlh
+██████vvzzyyyyCyyyyxA█vvrrho
+██████vtzyyyyyCyzzzyA█vt█ho█
+█████svzzyyyyyCyyyyxA██vrl██
+█████vtzzyyyyyyyyyxxA██vgo██
+█████twfffffDDFGbfbba██do███
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████st██████st████████
+██████████vt██████vt████████
+██████████vw██████vt████████
+█████████st████████vt███████
+█████████st████████vt███████
+█████████vw████████vw███████
+███████aafbI█████abffI██████
+███████aefbI█████befbI██████
+███████cbccI█████aaaII██████
+███████IIIII█████IIIII██████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 8
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████svyyyyyCyyyyxxut█████
+███████vtyyyyyCyyyyxxvt█████
+██████sszyyyyyCyCCCCA█vt████
+██████vvzyyyyDCEyyyxA█vvrrlh
+██████vvzzyyyyCyyyyxA█vvrrho
+██████vtzyyyyyCyzzzyA█vt█ho█
+█████svzzyyyyyCyyyyxA██vrl██
+█████vtzzyyyyyyyyyxxA██vgo██
+█████twfffffDDFGbfbba██do███
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████sw██████vv████████
+█████████st████████vt███████
+█████████st████████vt███████
+█████████sw████████vt███████
+█████████vw████████vt███████
+████████vt██████████tw██████
+██████abffI███████aafbI█████
+██████befbI███████befbI█████
+██████abaII███████cbccI█████
+██████IIIII███████IIIII█████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 9
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████svyyyyyCyyyyxxut█████
+███████svyyyyyCyyyyxxst█████
+███████styyyyyCyCCCCxst█████
+███████vtyyyyDCEyyyxxvvrrlgl
+██████svzzyyyyCyyyyxA█vkkdoo
+██████svzyyyyyCyzzzyA█vvdo██
+██████svzyyyyyCyyyyxA█vkl███
+██████vtzyyyyyyyyyxxA█vgo███
+██████ttffffDDFGbfbba█dl████
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████sw██████vv████████
+█████████st████████vt███████
+█████████st████████vt███████
+█████████sw████████vt███████
+█████████vw████████vt███████
+████████vt██████████tw██████
+██████abffI███████aafbI█████
+██████befbI███████befbI█████
+██████abaII███████cbccI█████
+██████IIIII███████IIIII█████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_right"
+frame_index = 10
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████svyyyyyCyyyyxxut█████
+███████svyyyyyCyyyyxxst█████
+███████styyyyyCyCCCCxst█████
+███████vtyyyyDCEyyyxxvvrrlgl
+██████svzzyyyyCyyyyxA█vkkdoo
+██████svzyyyyyCyzzzyA█vvdo██
+██████svzyyyyyCyyyyxA█vkl███
+██████vtzyyyyyyyyyxxA█vgo███
+██████ttffffDDFGbfbba█dl████
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████sw██████vv████████
+█████████st████████tt███████
+█████████vw████████vv███████
+████████st██████████vt██████
+████████vw██████████vt██████
+███████vt████████████tw█████
+█████aafbI█████████abffI████
+█████aefbI█████████befbI████
+█████cbccI█████████abaII████
+█████IIIII█████████IIIII████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation]]
+namespace = "jumping_right"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "jumping_right"
+frame_index = 0
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████styyyyyCyyyyxxsv█████
+██████sszyyyyyCyyyyxA█vt████
+██████svzyyyyyCyCCCCA█vt████
+██████vtzyyyyDCEyyyxA█vt█rrl
+█████svzzzyyyyCyyyyxA██vtrrl
+█████stzzyyyyyCyzzzyA██vt█ho
+█████vwzzyyyyyCyyyyxA██vvrl█
+████st█xzyyyyyyyyyxxA███tgo█
+████tw█bffffDDFGbfbba███dl██
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████vv██████vw████████
+███████████vt████st█████████
+███████████vv████vw█████████
+████████████vt██st██████████
+████████████vv██vw██████████
+█████████████ttst███████████
+███████████abeeffI██████████
+███████████beeefaI██████████
+███████████aafaaII██████████
+███████████IIcIIII██████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation]]
+namespace = "falling_right"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "falling_right"
+frame_index = 0
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijmdaakiimml███████
+██████diiinnnhkiiimnno██████
+██████hjmjnpqlrjjjnpqol█████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlssssuvhltw███████
+████████vvssssssssvt████████
+████████tusssssssvtw████████
+█████████tssssvtttw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzzCzzzzyA███████
+███████ssyyyyDCEyzyyxsv█████
+███████styyyyyCyyyyxxsv█████
+██████sszyyyyyCyyyyxA█vt████
+██████svzyyyyyCyCCCCA█vt████
+██████vtzyyyyDCEyyyxA█vt█rrl
+█████svzzzyyyyCyyyyxA██vtrrl
+█████stzzyyyyyCyzzzyA██vt█ho
+█████vwzzyyyyyCyyyyxA██vvrl█
+████st█xzyyyyyyyyyxxA███tgo█
+████tw█bffffDDFGbfbba███dl██
+███████afafafHHEfbfaf███████
+███████ccIacEEHHccccI███████
+██████████sv██████sv████████
+██████████sw██████vv████████
+█████████st████████vt███████
+█████████st████████vt███████
+█████████sw████████vt███████
+█████████vw████████vt███████
+████████vt██████████tw██████
+██████abffI███████aafbI█████
+██████befbI███████befbI█████
+██████abaII███████cbccI█████
+██████IIIII███████IIIII█████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation]]
+namespace = "idle_left"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "idle_left"
+frame_index = 0
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████vtzzyyyyCyyyyyuv███████
+████st█xzyyyyCyyyyyxst██████
+████sw█xCCCCyCyyyyyxst██████
+lgh█vw█xzyyyECDyyyyxst██████
+rdlst██xzzyyyCyyyyyxxst█████
+dl█st██xyzzzyCyyyyyxxst█████
+█hlsw██xzyyyyCyyyyyxxvt█████
+█ddt███xzyyyyyyyyyxxA█tw████
+██oo███bffffDDFGbfbba█tw████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████st██████st██████████
+████████vt██████vt██████████
+████████vt██████st██████████
+████████vt██████st██████████
+████████vt██████st██████████
+████████vw██████vw██████████
+███████affcI███aefaI████████
+███████befbI███befbI████████
+███████cbccI███aaaII████████
+███████IIIII███IIIII████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation]]
+namespace = "running_left"
+frame_interval = 0.05
+loop = true
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 0
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████stzzyyyECDyyzyuv███████
+████st█xzyyyyCyyyyyxst██████
+████vw█xzyyyyCyyyyyxsv██████
+███st██xCCCCyCyyyyyxxvt█████
+d██vw██xzyyyECDyyyyxxvv█████
+h█st███xzzyyyCyyyyyxA█vt████
+██vw███xyzzzyCyyyyyxA█vv████
+dst████xzyyyyCyyyyyxA██tt███
+gsw████xzyyyyyyyyyxxA██tt███
+hl█████bffffDDFGbfbba███ww██
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████sv██████vw██████████
+█████████vt████st███████████
+█████████vt████vw███████████
+██████████vt██st████████████
+██████████vv██vw████████████
+███████████ttst█████████████
+██████████aeffbcI███████████
+██████████befbcbI███████████
+██████████abcIIII███████████
+██████████IIIIIII███████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 1
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████stzzyyyECDyyzyuv███████
+████st█xzyyyyCyyyyyxst██████
+████vw█xzyyyyCyyyyyxsv██████
+███st██xCCCCyCyyyyyxxvt█████
+d██vw██xzyyyECDyyyyxxvv█████
+h█st███xzzyyyCyyyyyxA█vt████
+██vw███xyzzzyCyyyyyxA█vv████
+dst████xzyyyyCyyyyyxA██tt███
+gsw████xzyyyyyyyyyxxA██tt███
+hl█████bffffDDFGbfbba███ww██
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████sv██████vw██████████
+█████████vt████st███████████
+█████████st████st███████████
+█████████vt████vt███████████
+█████████vt████vw███████████
+██████████tw██st████████████
+█████████affacefaI██████████
+█████████befaaefaI██████████
+█████████abcIcaaII██████████
+█████████IIIIIIIII██████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 2
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████vtzzyyyyCyyyyyuv███████
+████st█xzyyyyCyyyyyxst██████
+████vw█xCCCCyCyyyyyxst██████
+rd█st██xzyyyECDyyyyxxvt█████
+gl█vw██xzzyyyCyyyyyxxvv█████
+d█st███xyzzzyCyyyyyxA█vt████
+ghsw███xzyyyyCyyyyyxA█vt████
+ddt████xzyyyyyyyyyxxA██tw███
+█lo████bffffDDFGbfbba██tw███
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████sv██████vw██████████
+█████████vt████st███████████
+█████████st████st███████████
+█████████vt████vt███████████
+█████████vt████vw███████████
+██████████tw██st████████████
+█████████affacefaI██████████
+█████████befaaefaI██████████
+█████████abcIcaaII██████████
+█████████IIIIIIIII██████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 3
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████vtzzyyyyCyyyyyuv███████
+████st█xzyyyyCyyyyyxst██████
+████vw█xCCCCyCyyyyyxst██████
+rd█st██xzyyyECDyyyyxxvt█████
+gl█vw██xzzyyyCyyyyyxxvv█████
+d█st███xyzzzyCyyyyyxA█vt████
+ghsw███xzyyyyCyyyyyxA█vt████
+ddt████xzyyyyyyyyyxxA██tw███
+█lo████bffffDDFGbfbba██tw███
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████st██████st██████████
+████████vt██████vw██████████
+████████vt██████vw██████████
+█████████vt████st███████████
+█████████st████st███████████
+█████████vw████vw███████████
+████████aefaI█affcI█████████
+████████befbI█aefbI█████████
+████████abaII█cbccI█████████
+████████IIIII█IIIII█████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 4
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████vtzzyyyyCyyyyyuv███████
+████st█xzyyyyCyyyyyxst██████
+████sw█xCCCCyCyyyyyxst██████
+lgh█vw█xzyyyECDyyyyxst██████
+rdlst██xzzyyyCyyyyyxxst█████
+dl█st██xyzzzyCyyyyyxxst█████
+█hlsw██xzyyyyCyyyyyxxvt█████
+█ddt███xzyyyyyyyyyxxA█tw████
+██oo███bffffDDFGbfbba█tw████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████st██████st██████████
+████████vt██████vw██████████
+████████vt██████vw██████████
+█████████vt████st███████████
+█████████st████st███████████
+█████████vw████vw███████████
+████████aefaI█affcI█████████
+████████befbI█aefbI█████████
+████████abaII█cbccI█████████
+████████IIIII█IIIII█████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 5
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████vtzzyyyyCyyyyyuv███████
+████st█xzyyyyCyyyyyxst██████
+████sw█xCCCCyCyyyyyxst██████
+lgh█vw█xzyyyECDyyyyxst██████
+rdlst██xzzyyyCyyyyyxxst█████
+dl█st██xyzzzyCyyyyyxxst█████
+█hlsw██xzyyyyCyyyyyxxvt█████
+█ddt███xzyyyyyyyyyxxA█tw████
+██oo███bffffDDFGbfbba█tw████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████st██████st██████████
+████████vt██████vt██████████
+████████vt██████st██████████
+████████vt██████st██████████
+████████vt██████st██████████
+████████vw██████vw██████████
+███████affcI███aefaI████████
+███████befbI███befbI████████
+███████cbccI███aaaII████████
+███████IIIII███IIIII████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 6
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████vtzzyyyyCyyyyyuv███████
+████st█xzyyyyCyyyyyxst██████
+████sw█xCCCCyCyyyyyxst██████
+lgh█vw█xzyyyECDyyyyxst██████
+rdlst██xzzyyyCyyyyyxxst█████
+dl█st██xyzzzyCyyyyyxxst█████
+█hlsw██xzyyyyCyyyyyxxvt█████
+█ddt███xzyyyyyyyyyxxA█tw████
+██oo███bffffDDFGbfbba█tw████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████st██████st██████████
+████████vt██████vt██████████
+████████vw██████vt██████████
+███████st████████vt█████████
+███████st████████vt█████████
+███████vw████████vw█████████
+██████aefaI█████affcI███████
+██████befbI█████aefbI███████
+██████aaaII█████cbccI███████
+██████IIIII█████IIIII███████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 7
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████svzzyyyyCyyyyyuv███████
+█████vwzzyyyyCyyyyyst███████
+████st█xCCCCyCyyyyyxst██████
+rlghut█xzyyyECDyyyyxst██████
+grdlsw█xzzyyyCyyyyyxst██████
+█hl█vw█xyzzzyCyyyyyxst██████
+██hlt██xzyyyyCyyyyyxxst█████
+██ddw██xzyyyyyyyyyxxxsw█████
+███lo██bffffDDFGbfbbbtw█████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████st██████st██████████
+████████vt██████vt██████████
+████████vw██████vt██████████
+███████st████████vt█████████
+███████st████████vt█████████
+███████vw████████vw█████████
+██████aefaI█████affcI███████
+██████befbI█████aefbI███████
+██████aaaII█████cbccI███████
+██████IIIII█████IIIII███████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 8
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████svzzyyyyCyyyyyuv███████
+█████vwzzyyyyCyyyyyst███████
+████st█xCCCCyCyyyyyxst██████
+rlghut█xzyyyECDyyyyxst██████
+grdlsw█xzzyyyCyyyyyxst██████
+█hl█vw█xyzzzyCyyyyyxst██████
+██hlt██xzyyyyCyyyyyxxst█████
+██ddw██xzyyyyyyyyyxxxsw█████
+███lo██bffffDDFGbfbbbtw█████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████sw██████vv██████████
+███████st████████vt█████████
+███████st████████vt█████████
+███████sw████████vt█████████
+███████vw████████vt█████████
+██████vt██████████tw████████
+█████affcI███████aefaI██████
+█████aefbI███████befbI██████
+█████cbccI███████abaII██████
+█████IIIII███████IIIII██████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 9
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████svzzyyyyCyyyyyuv███████
+█████vvzzyyyyCyyyyyst███████
+█████vvzCCCCyCyyyyyst███████
+rrldhswzzyyyECDyyyyst███████
+gdghht█xzzyyyCyyyyyxst██████
+██hhut█xyzzzyCyyyyyxst██████
+███hht█xzyyyyCyyyyyxst██████
+███ddw█xzyyyyyyyyyxxsw██████
+████oo█bffffDDFGbfbbvw██████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████sw██████vv██████████
+███████st████████vt█████████
+███████st████████vt█████████
+███████sw████████vt█████████
+███████vw████████vt█████████
+██████vt██████████tw████████
+█████affcI███████aefaI██████
+█████aefbI███████befbI██████
+█████cbccI███████abaII██████
+█████IIIII███████IIIII██████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "running_left"
+frame_index = 10
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████svzzyyyyCyyyyyuv███████
+█████vvzzyyyyCyyyyyst███████
+█████vvzCCCCyCyyyyyst███████
+rrldhswzzyyyECDyyyyst███████
+gdghht█xzzyyyCyyyyyxst██████
+██hhut█xyzzzyCyyyyyxst██████
+███hht█xzyyyyCyyyyyxst██████
+███ddw█xzyyyyyyyyyxxsw██████
+████oo█bffffDDFGbfbbvw██████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████sw██████vv██████████
+███████st████████vt█████████
+███████vw████████vv█████████
+██████st██████████vt████████
+██████vw██████████vt████████
+█████st████████████tw███████
+████aefaI█████████affcI█████
+████befbI█████████aefbI█████
+████aaaII█████████cbccI█████
+████IIIII█████████IIIII█████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation]]
+namespace = "jumping_left"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "jumping_left"
+frame_index = 0
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████vtzzyyyyCyyyyyuv███████
+████st█xzyyyyCyyyyyxst██████
+████sw█xCCCCyCyyyyyxst██████
+lgh█vw█xzyyyECDyyyyxst██████
+rdlst██xzzyyyCyyyyyxxst█████
+dl█st██xyzzzyCyyyyyxxst█████
+█hlsw██xzyyyyCyyyyyxxvt█████
+█ddt███xzyyyyyyyyyxxA█tw████
+██oo███bffffDDFGbfbba█tw████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████sv██████vw██████████
+█████████vt████st███████████
+█████████vt████vw███████████
+██████████vt██st████████████
+██████████vv██vw████████████
+███████████ttst█████████████
+██████████aeffbcI███████████
+██████████befbcbI███████████
+██████████abcIIII███████████
+██████████IIIIIII███████████
+████████████████████████████
+████████████████████████████
+"""
+
+[[animation]]
+namespace = "falling_left"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "falling_left"
+frame_index = 0
+pixels = """
+████████████████████████████
+████████████████████████████
+████████████████████████████
+████████████abac████████████
+█████████ddbefbfcgh█████████
+███████dgijgdaakkijhl███████
+███████giijndaakiimml███████
+██████diijinnhkiiminno██████
+█████hdjmmjpqlrjjnjpqo██████
+███████hnnpplssgmnppo███████
+███████hdnpllssddqqlo███████
+███████tuhlvusssshhtw███████
+████████tsssssssssvw████████
+████████tusssssssvtw████████
+█████████tsttvsvvtw█████████
+██████████wtvvvtww██████████
+████████████wvvw████████████
+███████xyxxxzzzzxxxxA███████
+███████xBzzzzCzzzzzyA███████
+█████svzzyyyECDyyzyuv███████
+█████vtzzyyyyCyyyyyuv███████
+████st█xzyyyyCyyyyyxst██████
+████sw█xCCCCyCyyyyyxst██████
+lgh█vw█xzyyyECDyyyyxst██████
+rdlst██xzzyyyCyyyyyxxst█████
+dl█st██xyzzzyCyyyyyxxst█████
+█hlsw██xzyyyyCyyyyyxxvt█████
+█ddt███xzyyyyyyyyyxxA█tw████
+██oo███bffffDDFGbfbba█tw████
+███████fbfbfDHHfbfafI███████
+███████caccIEEHHaaIII███████
+████████sv██████sv██████████
+████████sw██████vv██████████
+███████st████████vt█████████
+███████st████████vt█████████
+███████sw████████vt█████████
+███████vw████████vt█████████
+██████vt██████████tw████████
+█████affcI███████aefaI██████
+█████aefbI███████befbI██████
+█████cbccI███████abaII██████
+█████IIIII███████IIIII██████
+████████████████████████████
+████████████████████████████
+"""
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."a"]
+red = 68
+green = 44
+blue = 30
+
+[colors."b"]
+red = 94
+green = 62
+blue = 38
+
+[colors."c"]
+red = 44
+green = 28
+blue = 26
+
+[colors."d"]
+red = 116
+green = 122
+blue = 138
+
+[colors."e"]
+red = 148
+green = 108
+blue = 68
+
+[colors."f"]
+red = 120
+green = 84
+blue = 50
+
+[colors."g"]
+red = 152
+green = 158
+blue = 172
+
+[colors."h"]
+red = 82
+green = 88
+blue = 104
+
+[colors."i"]
+red = 226
+green = 252
+blue = 255
+
+[colors."j"]
+red = 160
+green = 230
+blue = 240
+
+[colors."k"]
+red = 228
+green = 232
+blue = 242
+
+[colors."l"]
+red = 50
+green = 54
+blue = 68
+
+[colors."m"]
+red = 98
+green = 198
+blue = 214
+
+[colors."n"]
+red = 50
+green = 148
+blue = 170
+
+[colors."o"]
+red = 26
+green = 28
+blue = 40
+
+[colors."p"]
+red = 12
+green = 46
+blue = 70
+
+[colors."q"]
+red = 26
+green = 94
+blue = 122
+
+[colors."r"]
+red = 190
+green = 196
+blue = 208
+
+[colors."s"]
+red = 232
+green = 170
+blue = 128
+
+[colors."t"]
+red = 168
+green = 98
+blue = 80
+
+[colors."u"]
+red = 248
+green = 206
+blue = 164
+
+[colors."v"]
+red = 206
+green = 138
+blue = 106
+
+[colors."w"]
+red = 120
+green = 64
+blue = 62
+
+[colors."x"]
+red = 100
+green = 58
+blue = 34
+
+[colors."y"]
+red = 134
+green = 82
+blue = 46
+
+[colors."z"]
+red = 166
+green = 110
+blue = 62
+
+[colors."A"]
+red = 38
+green = 20
+blue = 22
+
+[colors."B"]
+red = 196
+green = 140
+blue = 88
+
+[colors."C"]
+red = 66
+green = 36
+blue = 30
+
+[colors."D"]
+red = 246
+green = 222
+blue = 124
+
+[colors."E"]
+red = 122
+green = 84
+blue = 24
+
+[colors."F"]
+red = 216
+green = 178
+blue = 66
+
+[colors."G"]
+red = 172
+green = 132
+blue = 40
+
+[colors."H"]
+red = 70
+green = 44
+blue = 14
+
+[colors."I"]
+red = 22
+green = 14
+blue = 20
+

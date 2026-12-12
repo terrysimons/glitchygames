@@ -1,0 +1,67 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "chain_link"
+description = """One copper chain link of the Gear Works chain"""
+tags = ["background", "chain"]
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+pixels = """
+███ab███
+██acdc██
+█ac██cd█
+█be██bc█
+ad████cd
+fg████bg
+bg████be
+bd████ce
+█cd██ag█
+█cc██ce█
+██ccde██
+███de███
+"""
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."a"]
+red = 223
+green = 173
+blue = 111
+
+[colors."b"]
+red = 176
+green = 117
+blue = 58
+
+[colors."c"]
+red = 154
+green = 103
+blue = 46
+
+[colors."d"]
+red = 127
+green = 81
+blue = 34
+
+[colors."e"]
+red = 60
+green = 34
+blue = 14
+
+[colors."f"]
+red = 199
+green = 143
+blue = 81
+
+[colors."g"]
+red = 96
+green = 57
+blue = 23
+

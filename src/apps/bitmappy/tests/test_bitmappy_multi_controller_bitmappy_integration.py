@@ -12,6 +12,7 @@ import pytest
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.indicators.collision import VisualCollisionManager
+from glitchygames.checks import required
 
 LOG = logging.getLogger(__name__)
 
@@ -353,4 +354,7 @@ class TestBitmappyMultiControllerIntegration:
         for i in range(10):
             self.visual_manager.update_controller_position(i, (i * 20, i * 20))
         for i in range(10):
-            assert self.visual_manager.get_controller_indicator(i).position == (i * 20, i * 20)
+            indicator = required(
+                self.visual_manager.get_controller_indicator(i), what="the controller's indicator"
+            )
+            assert indicator.position == (i * 20, i * 20)

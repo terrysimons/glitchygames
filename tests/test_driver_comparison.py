@@ -46,6 +46,8 @@ from tests.driver_comparison import (
 )
 from tests.sdl_defaults import SDL_DRIVER_VARIABLES
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # A pytest run of the inner project (two runs, and two image re-runs) takes a few seconds
 SUBPROCESS_TIMEOUT_SECONDS = 300

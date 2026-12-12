@@ -209,9 +209,10 @@ class TestOnionSkinningIntegration:
         # Create a real onion skinning manager
         manager = OnionSkinningManager()
 
-        # Test default settings
-        assert manager.global_onion_skinning_enabled is True
+        # Test default settings: off until the O key turns it on
+        assert manager.global_onion_skinning_enabled is False
         assert math.isclose(manager.onion_transparency, 0.5)
+        manager.toggle_global_onion_skinning()
 
         # Test transparency setting
         manager.set_transparency(0.25)
@@ -282,3 +283,142 @@ class TestOnionSkinningIntegration:
 
 if __name__ == '__main__':
     pytest.main([__file__])
+
+
+ONION_RED = (200, 10, 10, 255)
+ONION_BLUE = (10, 10, 200, 255)
+ONION_TRANSLUCENT_GREEN = (10, 200, 10, 128)
+# Two blends round each channel their own way: a channel may be this far off the exact composite
+BLEND_ROUNDING = 2
+
+
+def _over(color, under, alpha):
+    """Return a color drawn over another at an alpha, exactly.
+
+    Returns:
+        tuple[int, int, int]: The composite.
+
+    """
+    return tuple(
+        round((channel * alpha + under_channel * (255 - alpha)) / 255)
+        for channel, under_channel in zip(color[:3], under, strict=True)
+    )
+
+
+def _expected_onion_composite(*, onion_colors, transparency, check):
+    """Return what one canvas pixel shows: each onion frame's color, in frame order, over the check.
+
+    Each onion pixel draws at its own alpha times the onion translucency; alpha 0 draws nothing.
+
+    Returns:
+        tuple[int, int, int]: The composite.
+
+    """
+    onion_alpha = int(255 * transparency)
+    composite = check
+    for color in onion_colors:
+        pixel_alpha = color[3] if len(color) == 4 else 255
+        alpha = pixel_alpha * onion_alpha // 255
+        if alpha:
+            composite = _over(color, composite, alpha)
+    return composite
+
+
+def _show_onion_frames(editor, *, onion_colors, current_color, transparency):
+    """Open a 3x2 canvas whose current frame is one color, the frames after it onion skinned.
+
+    Each onion frame is all one color; frame 0 is the current frame.
+    """
+    from bitmappy.onion_skinning import get_onion_skinning_manager
+    from glitchygames.sprites.frame import SpriteFrame
+
+    editor.on_new_file_event('3x2')
+    canvas = editor.canvas
+    frames = canvas.animated_sprite.frames[canvas.current_animation]
+    size = frames[0].read_only_image.get_size()
+    count = size[0] * size[1]
+    frames[0].set_pixel_data([current_color] * count)
+    canvas.pixels = [current_color] * count
+    onion = get_onion_skinning_manager()
+    onion.set_transparency(transparency)
+    # A new canvas starts with onion skinning off: on, as the O key turns it
+    onion.toggle_global_onion_skinning()
+    for color in onion_colors:
+        frame = SpriteFrame(surface=pygame.Surface(size, pygame.SRCALPHA))
+        frame.set_pixel_data([color] * count)
+        frames.append(frame)
+        onion.toggle_frame_onion_skinning(canvas.current_animation, len(frames) - 1)
+    canvas.current_frame = 0
+    canvas.force_redraw()
+
+
+def _drawn_over_each_check(editor, *, x, y):
+    """Return the RGB colors a canvas pixel's cell shows over its light and its dark check.
+
+    Returns:
+        dict: Each check's color to the color drawn over it.
+
+    """
+    from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+
+    canvas = editor.canvas
+    quarter_x, quarter_y = canvas.pixel_width // 4, canvas.pixel_height // 4
+    left, top = x * canvas.pixel_width, y * canvas.pixel_height
+    # The checks are half a canvas pixel wide, the canvas's top-left one light
+    light = (left + quarter_x, top + quarter_y)
+    dark = (left + 3 * quarter_x, top + quarter_y)
+    return {
+        CHECKERBOARD_LIGHT: tuple(canvas.image.get_at(light))[:3],
+        CHECKERBOARD_DARK: tuple(canvas.image.get_at(dark))[:3],
+    }
+
+
+class TestOnionFramesBlendInTheRealEditor:
+    """Onion frames draw over the checkerboard one after another, in frame order, each blended."""
+
+    @pytest.mark.parametrize(
+        ('onion_colors', 'transparency'),
+        [
+            pytest.param((ONION_RED, ONION_BLUE), 0.5, id='opaque-then-opaque'),
+            pytest.param((ONION_BLUE, ONION_RED), 0.5, id='order-matters'),
+            pytest.param((ONION_TRANSLUCENT_GREEN, ONION_BLUE), 0.5, id='translucent-under'),
+            pytest.param((ONION_RED, ONION_TRANSLUCENT_GREEN), 0.75, id='translucent-over'),
+            pytest.param(((255, 0, 255, 0), ONION_BLUE), 0.5, id='transparent-under'),
+            pytest.param((ONION_RED, ONION_BLUE), 1.0, id='fully-opaque-onion'),
+            pytest.param((ONION_RED, ONION_BLUE, ONION_TRANSLUCENT_GREEN), 0.25, id='three'),
+        ],
+    )
+    def test_overlapping_onion_frames_composite_in_frame_order(
+        self, bitmap_editor, onion_colors, transparency
+    ):
+        """Under a transparent current pixel, the cell is each onion color blended in turn."""
+        _show_onion_frames(
+            bitmap_editor,
+            onion_colors=onion_colors,
+            current_color=(255, 0, 255, 0),
+            transparency=transparency,
+        )
+
+        drawn = _drawn_over_each_check(bitmap_editor, x=1, y=1)
+
+        for check, drawn_color in drawn.items():
+            expected = _expected_onion_composite(
+                onion_colors=onion_colors, transparency=transparency, check=check
+            )
+            assert all(
+                abs(channel - expected_channel) <= BLEND_ROUNDING
+                for channel, expected_channel in zip(drawn_color, expected, strict=True)
+            ), (check, drawn_color, expected)
+
+    def test_an_opaque_current_pixel_covers_the_onion_frames(self, bitmap_editor):
+        """The current frame draws over the onion layer: an opaque pixel shows only itself."""
+        _show_onion_frames(
+            bitmap_editor,
+            onion_colors=(ONION_RED, ONION_BLUE),
+            current_color=(40, 90, 200, 255),
+            transparency=0.5,
+        )
+
+        drawn = _drawn_over_each_check(bitmap_editor, x=1, y=1)
+
+        assert set(drawn.values()) == {(40, 90, 200)}

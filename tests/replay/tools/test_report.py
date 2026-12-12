@@ -193,6 +193,9 @@ def test_the_span_limit_condenses_long_lists(tmp_path):
     assert '    ... and 1 more span' in lines
 
 
+# A Windows path's backslashes can only be tested off Windows with a PureWindowsPath, which
+# these functions (typed Path: they read files) are given here: a ty suppression on each call,
+# the owner's yes, 2026-11-29
 def test_the_recording_is_named_with_forward_slashes_on_windows(tmp_path):
     """A Windows path is named with ``/`` separators, as typed and as ``measure`` names it."""
     path = tmp_path / 'changed.jsonl.gz'
@@ -201,7 +204,7 @@ def test_the_recording_is_named_with_forward_slashes_on_windows(tmp_path):
 
     lines = report_lines(
         # A Windows path's str() has backslashes (a WindowsPath cannot be made off Windows)
-        path=PureWindowsPath('recordings/stand-in-rally/golden.jsonl.gz'),
+        path=PureWindowsPath('recordings/stand-in-rally/golden.jsonl.gz'),  # ty: ignore[invalid-argument-type]
         trace=trace,
         threshold_percent=50,
         minimum_ms=0.5,

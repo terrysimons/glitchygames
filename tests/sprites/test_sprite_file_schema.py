@@ -19,6 +19,8 @@ from glitchygames.sprites.sprite_file_schema import SpriteFileError, validate_sp
 if TYPE_CHECKING:
     from pathlib import Path
 
+# The transparency key's entry, declared in every version 2 palette (rule 5)
+KEY_ENTRY = dict(sprite_toml.TRANSPARENCY_KEY_ENTRY)
 # A file holding every field the loaders read, each with a valid value
 EVERY_FIELD: dict[str, Any] = {
     'sprite': {
@@ -26,6 +28,8 @@ EVERY_FIELD: dict[str, Any] = {
         'description': 'two frames',
         'tags': ['test'],
         'frame_anchor': 'bottom',
+        'color_budget': '8-bit',
+        'color_palette': 'NES palette',
         'hitbox': {'offset_x': 0, 'offset_y': 0, 'width': 2, 'height': 2},
     },
     'animation': [
@@ -48,6 +52,7 @@ EVERY_FIELD: dict[str, Any] = {
     'colors': {
         '#': {'red': 255, 'green': 0, 'blue': 0},
         '.': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 128},
+        '█': KEY_ENTRY,
     },
 }
 
@@ -76,10 +81,79 @@ def test_a_static_sprite_passes():
     validate_sprite_file(
         data={
             'sprite': {'name': 'dot', 'pixels': '#'},
-            'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}},
+            'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}, '█': KEY_ENTRY},
         },
         source_name='dot.toml',
     )
+
+
+def test_a_palette_without_the_key_is_refused():
+    """Version 2 declares the transparency key in every palette."""
+    data = _with(('colors',), {'#': {'red': 255, 'green': 0, 'blue': 0}})
+
+    with pytest.raises(SpriteFileError, match=r'f\.toml: .*no \[colors\."█"\]'):
+        validate_sprite_file(data=data, source_name='f.toml')
+
+
+@pytest.mark.parametrize(
+    'key',
+    [
+        {'red': 255, 'green': 0, 'blue': 255},
+        {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255},
+        {'red': 0, 'green': 0, 'blue': 0, 'alpha': 0},
+    ],
+    ids=['no alpha', 'opaque', 'black at alpha 0'],
+)
+def test_a_block_glyph_that_is_not_exactly_the_key_is_refused(key):
+    """The block glyph is exactly (255, 0, 255, 0): opaque magenta there is refused."""
+    data = _with(('colors', '█'), key)
+
+    with pytest.raises(SpriteFileError, match=r'colors\.█ is .*the transparency key is exactly'):
+        validate_sprite_file(data=data, source_name='f.toml')
+
+
+def test_a_backslash_glyph_is_refused():
+    r"""In pixel text \n is always a row break (the owner, 2026-11-28), so \ is never a glyph."""
+    data = _with(('colors', '\\'), {'red': 120, 'green': 60, 'blue': 20})
+
+    with pytest.raises(SpriteFileError, match=r'f\.toml: .*backslash .*never a glyph'):
+        validate_sprite_file(data=data, source_name='f.toml')
+
+
+def test_opaque_magenta_on_another_glyph_and_a_transparent_color_of_its_own_pass():
+    """Opaque magenta is a color in version 2, and a non-key alpha-0 color is allowed."""
+    data = _with(('colors', 'B'), {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255})
+    data['colors']['c'] = {'red': 0, 'green': 0, 'blue': 0, 'alpha': 0}
+
+    validate_sprite_file(data=data, source_name='f.toml')
+
+
+@pytest.mark.parametrize(
+    ('key', 'value', 'names'),
+    [
+        ('color_budget', '9-bit', 'one of 8-bit, 16-bit, 8-bit\\+, 16-bit\\+, High Color, Modern'),
+        ('color_palette', 'True Color', 'one of 32-bit RGBA, 24-bit RGB'),
+    ],
+)
+def test_a_color_key_with_an_unknown_name_is_refused(key, value, names):
+    """Each color key holds one of its names, listed in the message."""
+    data = _with(('sprite', key), value)
+
+    with pytest.raises(SpriteFileError, match=rf"{key} '{value}' is not {names}"):
+        validate_sprite_file(data=data, source_name='f.toml')
+
+
+@pytest.mark.parametrize(
+    ('old', 'new'), [('profile', 'color_budget'), ('color_space', 'color_palette')]
+)
+def test_version_ones_color_key_is_refused_naming_its_new_name(old, new):
+    """A version 2 file using version 1's name is told the name version 2 writes."""
+    data = _with(('sprite', old), '8-bit+')
+
+    with pytest.raises(
+        SpriteFileError, match=rf"sprite\.{old}: version 1's name; version 2 writes {new}"
+    ):
+        validate_sprite_file(data=data, source_name='f.toml')
 
 
 @pytest.mark.parametrize(
@@ -242,3 +316,39 @@ def test_the_schema_accepts_exactly_the_keys_the_writer_writes(model, writer_key
     makes a loaded sprite unsavable.
     """
     assert schema_keys(model) == writer_keys
+
+
+@pytest.mark.parametrize(
+    'header',
+    [
+        {'kind': 'sprite', 'version': 1},
+        {'kind': 'sprite', 'version': 2},
+    ],
+)
+def test_a_valid_header_passes_the_schema(header):
+    """A header up to the current version is a known top-level table, not an extra one."""
+    checked = validate_sprite_file(
+        data={'glitchygames': header, 'colors': {'█': KEY_ENTRY}}, source_name='f.toml'
+    )
+    assert checked.glitchygames is not None
+    assert (checked.glitchygames.kind, checked.glitchygames.version) == (
+        'sprite',
+        header['version'],
+    )
+
+
+@pytest.mark.parametrize(
+    ('header', 'field'),
+    [
+        ({'kind': 'sounds', 'version': 1}, 'glitchygames.kind'),
+        ({'kind': 'sprite', 'version': 0}, 'glitchygames.version'),
+        ({'kind': 'sprite', 'version': 3}, 'glitchygames.version'),
+        ({'kind': 'sprite', 'version': True}, 'glitchygames.version'),
+        ({'kind': 'sprite', 'version': '1'}, 'glitchygames.version'),
+        ({'kind': 'sprite', 'version': 1, 'extra': 1}, 'glitchygames.extra'),
+    ],
+)
+def test_a_header_the_engine_cannot_read_fails_the_schema_naming_the_field(header, field):
+    """A header is checked as strictly as any other table the engine reads."""
+    with pytest.raises(SpriteFileError, match=f'f.toml: {field}'):
+        validate_sprite_file(data={'glitchygames': header}, source_name='f.toml')

@@ -1,9 +1,11 @@
 """Tests for bitmappy.film_strip_events: clicks, tabs, paste and selection colours."""
 
+import contextlib
 from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 
 from bitmappy.controllers.manager import (
     ControllerInfo,
@@ -12,7 +14,8 @@ from bitmappy.controllers.manager import (
 )
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.film_strip import FilmStripWidget, FilmTabWidget
-from bitmappy.film_strip_coordinator import FilmStripCoordinator
+from glitchygames.checks import required
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 FRAME_SIZE = 4
@@ -49,6 +52,16 @@ def make_animated_sprite(*, frame_counts: dict[str, int]) -> AnimatedSprite:
     for animation_name, frame_count in frame_counts.items():
         animated_sprite.add_animation(animation_name, [make_frame() for _ in range(frame_count)])
     return animated_sprite
+
+
+def strip_sprite(film_strip: FilmStripWidget) -> AnimatedSprite:
+    """The sprite a film strip shows (make_film_strip always gives it one).
+
+    Returns:
+        AnimatedSprite: The sprite.
+
+    """
+    return required(film_strip.animated_sprite, what="the film strip's sprite")
 
 
 def make_film_strip(*, frame_counts: dict[str, int] | None = None) -> FilmStripWidget:
@@ -202,7 +215,7 @@ class TestHandleDeleteAnimationTabClick:
         film_strip = make_film_strip()
         coordinator = RecordingCoordinator()
         film_strip.parent_scene = SimpleNamespace(
-            canvas=CanvasStandIn(animated_sprite=film_strip.animated_sprite),
+            canvas=CanvasStandIn(animated_sprite=strip_sprite(film_strip)),
             film_strip_coordinator=coordinator,
         )
 
@@ -249,7 +262,7 @@ class TestInsertFrameAtTab:
             make_tab(insertion_type='after', target_frame_index=0),
         )
 
-        assert len(film_strip.animated_sprite.animations['idle']) == 2
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
 
     def test_without_a_parent_scene_inserts_nothing(self):
         """Without a parent scene there are no canvas dimensions, so no frame is made."""
@@ -260,37 +273,54 @@ class TestInsertFrameAtTab:
             make_tab(insertion_type='before', target_frame_index=0),
         )
 
-        assert len(film_strip.animated_sprite.animations['idle']) == 2
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
 
-    def test_scene_without_undo_tracking_still_gets_the_new_frame(self):
-        """A scene with no operation tracker gets the blank frame, shown on its canvas."""
+    def test_a_scene_without_a_canvas_gets_no_frame(self):
+        """Without a canvas there are no frame dimensions, so no frame is made."""
         film_strip = make_film_strip()
-        canvas = CanvasStandIn(animated_sprite=film_strip.animated_sprite)
-        selected_frames = []
-        parent_scene = SimpleNamespace(
-            canvas=canvas,
-            _creating_frame=False,
-            # The coordinator now hears of the insertion (BUGS.md #119) and reads this, which
-            # the real editor sets in __init__ ('' until an animation is selected)
-            selected_animation='',
-            on_film_strip_frame_selected=lambda _strip, animation, frame: selected_frames.append(
-                (animation, frame),
-            ),
+        film_strip.parent_scene = SimpleNamespace(selection_not_recorded=contextlib.nullcontext)
+
+        film_strip.event_handler.insert_frame_at_tab(
+            make_tab(insertion_type='before', target_frame_index=0),
         )
-        parent_scene.film_strip_coordinator = FilmStripCoordinator(parent_scene)  # type: ignore[arg-type]
-        film_strip.parent_scene = parent_scene
+
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
+
+    def test_a_strip_on_an_animation_the_sprite_lacks_gets_no_frame(self):
+        """A strip showing an animation the sprite does not have inserts nothing."""
+        film_strip = make_film_strip()
+        film_strip.current_animation = 'missing'
+        film_strip.parent_scene = SimpleNamespace(selection_not_recorded=contextlib.nullcontext)
+
+        film_strip.event_handler.insert_frame_at_tab(
+            make_tab(insertion_type='before', target_frame_index=0),
+        )
+
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
+
+    def test_a_tab_click_inserts_a_blank_frame_shown_and_selected_as_one_step(
+        self, bitmap_editor, tmp_path
+    ):
+        """The real editor gets a blank frame after frame 0, shown and selected: one undo step."""
+        open_sprite(editor=bitmap_editor, directory=tmp_path, frame_counts={'idle': 2})
+        film_strip = bitmap_editor.film_strips['idle']
+        undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
 
         film_strip.event_handler.insert_frame_at_tab(
             make_tab(insertion_type='after', target_frame_index=0),
         )
 
-        frames = film_strip.animated_sprite.animations['idle']
+        frames = bitmap_editor.canvas.animated_sprite.animations['idle']
         assert len(frames) == 3
-        assert frames[1].pixels == [(255, 0, 255, 255)] * (FRAME_SIZE * FRAME_SIZE)
-        assert canvas.shown_frames == [('idle', 1)]
-        assert parent_scene._creating_frame is False
+        assert frames[1].pixels == [TRANSPARENCY_KEY_COLOR] * len(frames[0].pixels)
+        assert (bitmap_editor.canvas.current_animation, bitmap_editor.canvas.current_frame) == (
+            'idle',
+            1,
+        )
         assert film_strip.selected_frame == 1
-        assert selected_frames == [('idle', 1)]
+        assert (bitmap_editor.selected_animation, bitmap_editor.selected_frame) == ('idle', 1)
+        # Selecting the new frame is part of adding it: not an undo step of its own
+        assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before + 1
 
 
 class TestHandleRemovalButtonClick:
@@ -305,7 +335,7 @@ class TestHandleRemovalButtonClick:
 
         assert film_strip.event_handler.handle_removal_button_click(button_rect.center) is True
 
-        assert len(film_strip.animated_sprite.animations['idle']) == 2
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
 
     def test_click_with_a_parent_scene_opens_the_frame_deletion_dialog(self):
         """A valid removal button click asks the scene's coordinator to confirm the deletion."""

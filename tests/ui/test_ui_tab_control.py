@@ -6,6 +6,8 @@ format changes, and integration with slider input formatting.
 
 import pygame
 
+from glitchygames.events import MouseButtonEvent
+from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.ui import TabControlSprite
 
 # Test constants to avoid magic values
@@ -175,6 +177,14 @@ class TestTabControlSpriteFunctionality:
         assert _text_pixel_count(image, 0, tab_control.text_color) > 0
         assert _text_pixel_count(image, 1, tab_control.text_color) > 0
 
+    def test_the_tab_labels_are_drawn_in_the_engines_bold_vera(self):
+        """Gap: nothing named the labels' font; it was pygame's default, made per control."""
+        tab_control = TabControlSprite(x=10, y=20, width=100, height=30, parent=_TabParent())
+
+        tab_control.update()
+
+        assert tab_control._tab_font is bundled_font(bold=True, size=10, relative=True)
+
     def test_tab_control_update_highlights_the_newly_active_tab(self):
         """Test clicking the second tab redraws it as the active one."""
         parent = _TabParent()
@@ -340,7 +350,7 @@ class TestTabControlSpriteWithRealSurfaces:
         """A tab click redraws the tabs once; every draw reuses one font (BUGS.md #155 item 2)."""
         tab_control = TabControlSprite(x=10, y=20, width=100, height=30, parent=_TabParent())
         font_constructor = mocker.spy(pygame.font, 'Font')
-        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(10 + 75, 20 + 10))
+        click = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(10 + 75, 20 + 10))
 
         tab_control.on_left_mouse_button_down_event(click)
         tab_control.update()

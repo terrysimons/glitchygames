@@ -95,8 +95,10 @@ class PauseScene(Scene):
         game_engine = required(
             self.scene_manager.game_engine, what="the scene manager's game engine"
         )
-        # The running game's scene (engine.game is its class: glitchygames/engine/running_game.py)
-        self.overlay = PauseOverlay(game_engine.running_game.instance, screenshot)
+        # The running game's scene (engine.game is its class: glitchygames/engine/running_game.py),
+        # built before any frame runs, so before anything can pause it
+        game = required(game_engine.running_game.instance, what="the running game's scene")
+        self.overlay = PauseOverlay(game, screenshot)
         self.all_sprites.add(self.overlay)
 
         self.log.info('Pause scene setup complete')

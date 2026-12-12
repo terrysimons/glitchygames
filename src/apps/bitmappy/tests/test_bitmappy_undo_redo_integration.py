@@ -28,6 +28,17 @@ class TestIntegrationScenarios:
         self.canvas_tracker = CanvasOperationTracker(self.manager, editor=self.mock_editor)
         self.film_tracker = FilmStripOperationTracker(self.manager, editor=self.mock_editor)
 
+    def _add_walk_animation(self) -> None:
+        """Give the sprite a two-frame walk_animation, so a paint on its frame 1 has a frame."""
+        import pygame
+
+        from glitchygames.sprites.animated import SpriteFrame
+
+        self.mock_editor.canvas.animated_sprite.add_animation(
+            'walk_animation',
+            [SpriteFrame(surface=pygame.Surface((32, 32)), duration=1.0) for _ in range(2)],
+        )
+
     def test_mixed_operations_undo_sequence(self, mocker):
         """Test undoing a sequence of mixed canvas and film strip operations."""
         # Add canvas operation
@@ -69,6 +80,7 @@ class TestIntegrationScenarios:
 
     def test_frame_specific_vs_global_operations(self):
         """Test that frame-specific and global operations work independently."""
+        self._add_walk_animation()
         # Add global operation
         pixels = [(10, 20, (255, 0, 0), (0, 255, 0))]
         self.canvas_tracker.add_pixel_changes(pixels)
@@ -91,6 +103,7 @@ class TestIntegrationScenarios:
 
     def test_operation_descriptions(self):
         """Test that operation descriptions are informative."""
+        self._add_walk_animation()
         # Test canvas operation description
         pixels = [(10, 20, (255, 0, 0), (0, 255, 0))]
         self.canvas_tracker.add_pixel_changes(pixels)

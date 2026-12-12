@@ -45,6 +45,8 @@ from tests.workspace_sources import member_import_packages
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).parent.parent
 TESTS_ROOT = PROJECT_ROOT / 'tests'
 PYTEST_SETTINGS = tomllib.loads((PROJECT_ROOT / 'pyproject.toml').read_text(encoding='utf-8'))[
@@ -234,7 +236,6 @@ WALL_CLOCK_SWEPT_FILES = (
     'tests/test_clock.py',
     'tests/animation/test_animation_hardware.py',
     'tests/animation/test_animation_visual.py',
-    'src/apps/bitmappy/tests/test_bitmappy_multi_controller_performance.py',
 )
 # Calls that read the real clock, or sleep and measure it
 REAL_CLOCK_CALLS = frozenset({
@@ -935,7 +936,7 @@ def test_the_view_write_pattern_finds_writes_and_leaves_reads_alone():
         'engine.options = the options',
         'GameEngine.game_class = MyScene',
         'manager.engine_options = OPTIONS',
-        "mocker.patch.dict(FontManager.OPTIONS, {'use_freetype': False})",
+        "mocker.patch.dict(FontManager.OPTIONS, {'font_system': 'pygame'})",
     ]
 
     assert [line for line in writes if not VIEW_WRITE_PATTERN.search(line)] == []
@@ -1080,10 +1081,6 @@ MEMBER_IMPORT_EXEMPT_NAMES: dict[str, dict[tuple[str, str], str]] = {
         ('brave_adventurer.player', 'Player'): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('brave_adventurer_core', 'constants'): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('brave_adventurer_papyrus.player', 'PapyrusPlayer'): GOLDEN_TRACE_WORLD_RULES_REASON,
-        (
-            'brave_adventurer_papyrus.sprite_utils',
-            'refresh_drawn_image',
-        ): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('clockwork_keep.constants', 'PLAYER_HEIGHT'): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('clockwork_keep.constants', 'PLAYER_WIDTH'): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('clockwork_keep.drawing', 'draw_tinker'): GOLDEN_TRACE_WORLD_RULES_REASON,
@@ -1408,6 +1405,12 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/ai_behaviour/tools.py',
     ),
     'tests/test_ai_model_comparison.py': ('scripts/ai_model_comparison.py',),
+    'tests/test_font_catalog_tool.py': ('scripts/font_catalog.py',),
+    'tests/test_flatten_sprite_shading.py': ('scripts/flatten_sprite_shading.py',),
+    'tests/test_rewrite_typed_test_events.py': (
+        'scripts/git_checkout.py',
+        'scripts/rewrite_typed_test_events.py',
+    ),
     'tests/replay/test_record_scripted_session.py': ('scripts/record_scripted_session.py',),
     'tests/sprites/test_animated_sprite.py': ('scripts/sprite_stack.py',),
     'tests/sprites/test_legacy_sprite_glyphs.py': ('scripts/raw_sprite_loader.py',),
@@ -1415,6 +1418,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/test_browser_touch_controls.py': ('scripts/build_browser_bundle.py',),
     'tests/test_ci_change_scope.py': ('scripts/ci_change_scope.py',),
     'tests/test_build_browser_bundle.py': ('scripts/build_browser_bundle.py',),
+    'tests/test_build_sprite_glyphs.py': ('scripts/build_sprite_glyphs.py',),
     'tests/test_build_info.py': ('scripts/write_build_stamp.py',),
     'tests/test_build_sdl_x11.py': ('scripts/build_sdl_x11.py',),
     'tests/test_check_licenses.py': ('scripts/check_licenses.py', 'scripts/workspace_packages.py'),
@@ -1446,6 +1450,9 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/measure_browser_frames.py',
         'scripts/frame_phase_probe.py',
         'scripts/build_browser_bundle.py',
+    ),
+    'tests/test_measure_golden_trace_draw_order.py': (
+        'scripts/measure_golden_trace_draw_order.py',
     ),
     'tests/test_measure_on_raspberry_pi.py': ('scripts/measure_on_raspberry_pi.py',),
     'tests/test_measure_staged_replays.py': ('scripts/measure_staged_replays.py',),

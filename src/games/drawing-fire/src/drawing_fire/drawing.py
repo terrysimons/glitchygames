@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import functools
 import math
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pygame
 
@@ -26,7 +26,7 @@ from drawing_fire.swatches import (
     load_swatch_sets,
 )
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import TextFont, bundled_font
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -71,15 +71,17 @@ HATCH_SPACING_PIXELS = 10
 HATCH_LENGTH_PIXELS = 12
 HATCH_SLANT_PIXELS = 7
 
-# The sprite (16x22) is drawn this many times larger: 44 px tall, with its chest 20 px above the
-# feet, which is where the battle puts a soldier's chest
-SPRITE_SCALE = 2
+# The sprite (32x44) is drawn this many times larger: 44 px tall, with its chest 20 px above the
+# feet, which is where the battle puts a soldier's chest. 1: the 2026-11-23 rework to 8-bit+ drew
+# the sprite at double resolution (it was 16x22 drawn at 2x), so it is drawn as it is
+SPRITE_SCALE = 1
 # The soldier sprite's swatch set that is recoloured into each army's livery
 LIVERY_SWATCH_SET = 'livery'
 # A soldier facing left uses the animation named with this added (the frames, mirrored)
 FACING_LEFT_SUFFIX = '_left'
-# The sprite's top rows are empty, above the helmet
-SPRITE_EMPTY_ROWS_ABOVE_HELMET = 4
+# The sprite's top rows are empty, above the helmet (8: double the old 4, as the sprite is drawn at
+# double resolution, 2026-11-23 rework to 8-bit+)
+SPRITE_EMPTY_ROWS_ABOVE_HELMET = 8
 # How long a walk frame shows (s), as the sprite file says
 WALK_FRAME_SECONDS = 0.15
 ARM_WIDTH = 2
@@ -183,17 +185,14 @@ def _wobbled(*, x: float, y: float, salt: int) -> tuple[float, float]:
     return (x + offset_x, y + offset_y)
 
 
-def _font(*, size: int) -> pygame.font.Font:
+def _font(*, size: int) -> TextFont:
     """Get the bundled font at a size: FontManager builds each size once and keeps it.
 
     Returns:
         The font.
 
     """
-    return cast(
-        'pygame.font.Font',
-        FontManager.pygame_font(font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': size}),
-    )
+    return bundled_font(bold=False, size=size, relative=True)
 
 
 def draw_terrain(surface: pygame.Surface, terrain: Terrain) -> None:

@@ -1,43 +1,47 @@
-# Written by zombies_aint_my_neighbors.art.build from the intro's rig: edit the rig
-# and rebuild, never this file (plans/2026-11-14-zombies-aint-my-neighbors-2-character-bom.md)
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "intro_snacks"
-description = "The intro: a bowl of popcorn"
+description = """The intro: a bowl of popcorn"""
 tags = ["intro", "prop"]
 frame_anchor = "bottom"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
-................................
-................................
-................................
-................................
-................................
-................................
-................................
-................................
-................................
-................................
-..............OO................
-............OOabOO..............
-...........OaabbbcOOO...........
-.........OOOabrbccOabOO.........
-.......OOabOabbccaabbbcO........
-......OaabbbbbbccabbbrcO........
-......OabbbcabccOabbcabOO.......
-......OabbaabbbcObbaabbbcO......
-......ObbbarbbccOOOabbbccO......
-......OOOgggGGGGGGGGdddccO......
-....OOgggGGGGGGGGddddddddDOO....
-...OgggGGGGGGGGddddddddDDDDDO...
-...OGGwGGGwGGGwGGGwGGGwGGGwGO...
-....OGGwGGGwGGGwGGGwGGGwGGGO....
-.....OGGwGGGwGGGwGGGwGGGwGO.....
-......OGGwGGGwGGGwGGGwGGGO......
-.......OGGwGGGwGGGwGGGwGO.......
-........OOGGwGGGwGGGwGOO........
-..........OGGwGGGwGGGO..........
-...........OGGwGGGwGO...........
-............OOOOOOOO............
-................................
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+██████████████hh████████████████
+████████████hhaAhh██████████████
+███████████haabbbchhh███████████
+█████████hhGaAFbBBGaAhh█████████
+███████hhaAGaAbBBbAAbBch████████
+██████haaAbAAbBcBAAbbFBG████████
+██████haAAbbAbBcGAAbbAbGh███████
+██████hAbbbAbbBcGbAAAbbbch██████
+██████hbbbAFbBccGGGAbbBBcG██████
+██████iGHCCddDDDDDDeeEEccG██████
+████iiCCCddddDDDDeeeeEEEffii████
+███iCCdddDDDDDeeeEEeeEEEEfffi███
+███iddgDDDgDDDgDeegeeegeeEgeH███
+████iDDgDDDgDDDgDDDgDDDgDDDH████
+█████iDDgDDDgDDDgDDDgDDDgDH█████
+██████iDDgDDDgDDDgDDDgDDDH██████
+███████iDDgDDDgDDDgDDDgDH███████
+████████iHDDgDDDgDDDgDHH████████
+██████████iDDgDDDgDDDH██████████
+███████████iDDgDDDgDH███████████
+████████████iHIHHHIH████████████
+████████████████████████████████
 """
 
 [sprite.hitbox]
@@ -47,19 +51,99 @@ width = 32
 height = 32
 
 [colors]
-"." = { red = 255, green = 0, blue = 255 }
-"O" = { red = 24, green = 16, blue = 32 }
-"a" = { red = 255, green = 248, blue = 222 }
-"b" = { red = 244, green = 224, blue = 168 }
-"c" = { red = 204, green = 176, blue = 112 }
-"h" = { red = 96, green = 30, blue = 30 }
-"g" = { red = 244, green = 112, blue = 104 }
-"G" = { red = 214, green = 58, blue = 58 }
-"d" = { red = 160, green = 34, blue = 40 }
-"D" = { red = 104, green = 22, blue = 30 }
-"j" = { red = 236, green = 236, blue = 228 }
-"J" = { red = 196, green = 196, blue = 190 }
-"k" = { red = 150, green = 150, blue = 146 }
-"r" = { red = 250, green = 206, blue = 72 }
-"w" = { red = 244, green = 244, blue = 236 }
-"m" = { red = 120, green = 124, blue = 146 }
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."a"]
+red = 255
+green = 248
+blue = 222
+
+[colors."A"]
+red = 250
+green = 236
+blue = 195
+
+[colors."b"]
+red = 244
+green = 224
+blue = 168
+
+[colors."B"]
+red = 224
+green = 200
+blue = 140
+
+[colors."c"]
+red = 204
+green = 176
+blue = 112
+
+[colors."C"]
+red = 244
+green = 112
+blue = 104
+
+[colors."d"]
+red = 229
+green = 85
+blue = 81
+
+[colors."D"]
+red = 214
+green = 58
+blue = 58
+
+[colors."e"]
+red = 187
+green = 46
+blue = 49
+
+[colors."E"]
+red = 160
+green = 34
+blue = 40
+
+[colors."f"]
+red = 132
+green = 28
+blue = 35
+
+[colors."F"]
+red = 250
+green = 206
+blue = 72
+
+[colors."g"]
+red = 244
+green = 244
+blue = 236
+
+[colors."G"]
+red = 60
+green = 48
+blue = 48
+
+[colors."h"]
+red = 105
+green = 88
+blue = 68
+
+[colors."H"]
+red = 40
+green = 17
+blue = 32
+
+[colors."i"]
+red = 60
+green = 19
+blue = 31
+
+[colors."I"]
+red = 68
+green = 62
+blue = 73
+

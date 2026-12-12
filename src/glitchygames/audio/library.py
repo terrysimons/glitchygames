@@ -860,6 +860,7 @@ class SoundLibrary:
         memory_limit_bytes: int = DEFAULT_MEMORY_LIMIT_BYTES,
         is_playing: Callable[[Sound], bool] = _nothing_plays,
         disk: DiskSoundCache | None = None,
+        engine_disk: DiskSoundCache | None = None,
     ) -> None:
         """Make a library.
 
@@ -876,6 +877,10 @@ class SoundLibrary:
             disk: The disk layer, required with cache ``disk`` (memory first, then disk, then
                 a compile written to disk; ``audio/disk_cache.py``). It is pruned to its limit
                 here, once (impl spec 6.4).
+            engine_disk: The engine folder's layer, for the engine's own sounds (``engine_sound``)
+                under cache ``disk``, kept once for every game (disk_cache rule 1); pruned here
+                too. Without it an engine sound is compiled in memory only, never written to the
+                game's folder.
 
         Raises:
             ValueError: For cache ``disk`` without a disk layer.
@@ -884,8 +889,10 @@ class SoundLibrary:
             raise ValueError(DISK_LAYER_REQUIRED_MESSAGE)
         self._cache = cache
         self._disk = disk if cache is CacheMode.DISK else None
-        if self._disk is not None:
-            self._disk.prune()
+        self._engine_disk = engine_disk if cache is CacheMode.DISK else None
+        for layer in (self._disk, self._engine_disk):
+            if layer is not None:
+                layer.prune()
         self._accountant = accountant
         self._waves = waves
         self._tuning_source = tuning_source
@@ -1178,13 +1185,24 @@ class SoundLibrary:
                     sample_rate=shared.sample_rate,
                 )
                 return True
-            disk = self._disk if sound.recorded_file is None else None
+            disk = self._disk_for(sound)
             if disk is None:
                 self._compile(sound)
             else:
                 self._read_or_compile_and_write(sound, disk=disk)
             store.keep(sound, pinned=pinned)
             return False
+
+    def _disk_for(self, sound: Sound) -> DiskSoundCache | None:
+        """Choose the disk layer a sound is read from and written to.
+
+        Returns:
+            The engine folder's for an engine sound, the game's for any other, and none for a
+            recorded file (already a file) or without that layer.
+        """
+        if sound.recorded_file is not None:
+            return None
+        return self._engine_disk if sound.is_engine_sound else self._disk
 
     def _read_or_compile_and_write(self, sound: Sound, *, disk: DiskSoundCache) -> None:
         """Install a sound from the disk layer, else compile it and write it there (locked)."""

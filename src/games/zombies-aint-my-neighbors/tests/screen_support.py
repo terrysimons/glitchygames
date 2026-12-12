@@ -12,7 +12,15 @@ from typing import TYPE_CHECKING, Protocol
 
 import pygame
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import (
+    ControllerButtonEvent,
+    ControllerDeviceAddedEvent,
+    ControllerDeviceEvent,
+    JoyButtonEvent,
+    JoyDeviceAddedEvent,
+    JoyDeviceRemovedEvent,
+    KeyEvent,
+)
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     GoldenTraceSceneManager,
@@ -96,14 +104,14 @@ def joined_devices(scene: HasRoster) -> list[DeviceIdentity | None]:
     return [None if player is None else player.device for player in scene.roster.slots]
 
 
-def key_event(event_type: int, key: int) -> HashableEvent:
+def key_event(event_type: int, key: int) -> KeyEvent:
     """Return a key event as the engine delivers it (QWERTY scancode).
 
     Returns:
         The event.
 
     """
-    return HashableEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+    return KeyEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
 
 
 def press_key(scene: Scene, key: int) -> None:
@@ -114,7 +122,7 @@ def press_key(scene: Scene, key: int) -> None:
 def controller_start(scene: Scene, *, instance_id: int) -> None:
     """Press START on a mapped pad (the controller layer)."""
     scene.on_controller_button_down_event(
-        HashableEvent(
+        ControllerButtonEvent(
             pygame.CONTROLLERBUTTONDOWN,
             instance_id=instance_id,
             button=pygame.CONTROLLER_BUTTON_START,
@@ -125,7 +133,7 @@ def controller_start(scene: Scene, *, instance_id: int) -> None:
 def joystick_start(scene: Scene, *, instance_id: int) -> None:
     """Press START on an unmapped pad, or any pad in joystick mode (the joystick layer)."""
     scene.on_joy_button_down_event(
-        HashableEvent(
+        JoyButtonEvent(
             pygame.JOYBUTTONDOWN,
             instance_id=instance_id,
             joy=instance_id,
@@ -193,10 +201,12 @@ def plug_in_the_pad(engine: GoldenTraceEngine) -> None:
     """Plug the stand-in pad in, on both layers, as SDL announces a mapped pad."""
     device_index = STAND_IN_PAD.device_index
     engine.process_joystick_event(
-        HashableEvent(pygame.JOYDEVICEADDED, device_index=device_index, guid='g')
+        JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=device_index, guid='g')
     )
     engine.process_controller_event(
-        HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=device_index, guid='g')
+        ControllerDeviceAddedEvent(
+            pygame.CONTROLLERDEVICEADDED, device_index=device_index, guid='g'
+        )
     )
     assert engine.input_devices.get(instance_id=STAND_IN_PAD.instance_id) is not None
 
@@ -204,8 +214,10 @@ def plug_in_the_pad(engine: GoldenTraceEngine) -> None:
 def unplug_the_pad(engine: GoldenTraceEngine) -> None:
     """Unplug the stand-in pad, on both layers, as SDL announces a mapped pad leaving."""
     instance_id = STAND_IN_PAD.instance_id
-    engine.process_joystick_event(HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
+    engine.process_joystick_event(
+        JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=instance_id)
+    )
     engine.process_controller_event(
-        HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
+        ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
     )
     assert engine.input_devices.get(instance_id=instance_id) is None

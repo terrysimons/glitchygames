@@ -12,9 +12,13 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 from glitchygames import recording
 from tests.ast_scanning import PROJECT_ROOT
 from tests.workspace_sources import scanned_source_files
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # Calls that read (or drain) SDL's event queue. Only the doors' event pumps may use them, each
 # named by (file relative to the package, qualified function name); GameEngine._pump_events

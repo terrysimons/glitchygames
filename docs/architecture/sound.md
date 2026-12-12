@@ -296,7 +296,7 @@ mode):
 | --- | --- |
 | `ram` | Compiled sounds stay in memory. Above `--sound-cache-memory` (256 MB) the least recently played sounds that are not playing are dropped, and compiled again on their next request (counted). |
 | `none` | Nothing is kept: every `play()` compiles in its frame. This is the switch that shows what compiling in gameplay costs. Getting a sound renders nothing, and a sound played 5 times compiles 5 times. What a game reads of a sound never depends on the cache (a replay may run under another mode): a synthesized sound's `length` is worked out without rendering, exactly as a compile would size it; whatever only a compile can tell (every `peak`, and a recorded file's `length` and rate) comes from one compile (a recorded file's, a decode) on its first read, counted like any compile, then kept. A play's compile gives them too, so a read after a play compiles nothing more. |
-| `disk` (default) | As `ram`, and each compiled sound is also kept as a file in the game's own folder, `<root>/<game package>/sounds/<render version>/<key[:2]>/<key>.wav`, so a later launch reads it back instead of compiling (faster on every machine measured, a Raspberry Pi's SD card included: `scripts/benchmark_sound_cache.py`). A read writes nothing; each game's folder is limited to 64 MB, oldest written files pruned at startup. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root (unset: the platform's cache folder; empty: no disk layer, so `ram`; the test harness sets it empty). In the browser it works the same way: the page mounts IndexedDB at the cache root (`browser/boot.py`) and writes each burst of new sounds back to it, so a later visit reads them instead of compiling (Zombies Ain't My Neighbors' title setup: about 0.6-0.7 s of compiling on a first visit, under 50 ms on the next, in Chromium and WebKit). Compiled sounds are also shared by every engine context in a process (an Arcade tile's restart compiles nothing). |
+| `disk` (default) | As `ram`, and each compiled sound is also kept as a file in the game's own folder, `<root>/<game package>/sounds/<render version>/<key[:2]>/<key>.wav` (the engine's own sounds, those `engine_sound` asks for, once for every game in the engine folder, `<root>/engine/sounds/<render version>/`, limited to 8 MB, where a launch keeps its own render version and the newest other; plans/2026-12-03-engine-sound-cache.md), so a later launch reads it back instead of compiling (faster on every machine measured, a Raspberry Pi's SD card included: `scripts/benchmark_sound_cache.py`). A read writes nothing; each game's folder is limited to 64 MB, oldest written files pruned at startup. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root (unset: the platform's cache folder; empty: no disk layer, so `ram`; the test harness sets it empty). In the browser it works the same way: the page mounts IndexedDB at the cache root (`browser/browser_boot.py`) and writes each burst of new sounds back to it, so a later visit reads them instead of compiling (Zombies Ain't My Neighbors' title setup: about 0.6-0.7 s of compiling on a first visit, under 50 ms on the next, in Chromium and WebKit). Compiled sounds are also shared by every engine context in a process (an Arcade tile's restart compiles nothing). |
 
 Whichever way a sound is made, compiled or read from the disk, it keeps only its int16 samples
 (and its peak): the float64 render is dropped once those are made from it
@@ -307,7 +307,9 @@ where (the zombies game: 9 MiB on a first launch, down from 20 MiB with the floa
 
 A game's start also removes its own folders for older render versions: only an older engine
 wrote them. A newer version's folder is kept, since another engine on the machine (a branch with
-a bumped render version) may share the root.
+a bumped render version) may share the root. The engine folder is shared by games that may carry
+different engine builds, so a start keeps its own render version there and the newest other one,
+removing the rest: two builds alternating never recompile each other's sounds.
 
 ### Managing the disk cache
 
@@ -322,7 +324,7 @@ when `GLITCHYGAMES_SOUND_CACHE_ROOT` is empty, since there is then no disk cache
 | `glitchygames sound-cache-size` | The whole cache in one line, stale versions counted apart, the listening files after. |
 | `glitchygames sound-cache-verify` | Reads every file back and lists each damaged one and why; removes nothing (a game's read already replaces a damaged file, silently). Exits 65 when a file is damaged. |
 | `glitchygames sound-cache-clear [--stale-only] [--listening]` | Removes cache folders, and never anything else under the root (it may be a folder of the player's). `--stale-only` removes only older render versions. `--listening` removes the listening WAVs (below) instead of the games' sounds; nothing else ever removes them. |
-| `glitchygames sound-cache-fill` | Compiles each game's declared sounds (`SOUNDS`) and the CRT power-on's into its folder, so even a first launch reads them all. With no `--game` it fills the project's `[tool.glitchygames] games`. Live sounds and recorded files are never cached. Running it twice writes nothing more. |
+| `glitchygames sound-cache-fill` | Compiles each game's declared sounds (`SOUNDS`) into its folder and the engine's own (the CRT power-on's) once into the engine folder, so even a first launch reads them all. With no `--game` it fills the project's `[tool.glitchygames] games`. Live sounds and recorded files are never cached. Running it twice writes nothing more. |
 
 The logic is one engine API, `glitchygames.audio.cache_inventory` (`inventory`, `clear`,
 `verify`, `fill`, returning frozen models), which the tools, the tests and the sound editor all

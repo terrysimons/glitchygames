@@ -37,7 +37,21 @@ a = Analysis(
     datas=[
         # Fonts — font_manager.py resolves via Path(__file__).parent / 'bitstream_vera'
         ('src/glitchygames/fonts/bitstream_vera', 'glitchygames/fonts/bitstream_vera'),
-        # Color palettes — palette.py resolves via Path(__file__).parent / 'resources'
+        # The font catalog — catalog.py reads catalog.toml beside itself (PyInstaller collects
+        # no data files by itself). Vera is the only face it bundles: every other face, the core
+        # faces included, downloads on demand into the font cache
+        ('src/glitchygames/fonts/catalog.toml', 'glitchygames/fonts'),
+        # The committed license texts and notices of the downloaded faces (licenses/<family>/)
+        # — font_licenses.py checks each entry's artifacts beside the catalog, so a downloaded
+        # face is drawn only when its license can be shown, offline too
+        ('src/glitchygames/fonts/licenses', 'glitchygames/fonts/licenses'),
+        # The capability probe — capabilities.py reads probe/catalog.toml beside itself and the
+        # probe faces it lists; every font resolution runs the probe
+        ('src/glitchygames/fonts/probe', 'glitchygames/fonts/probe'),
+        # The listening tunes (ABC files and index.json) — pipe_tunes.TUNES_DIRECTORY reads them
+        # beside the module for --listening-pipes, a flag on every game, Bitmappy included
+        ('src/glitchygames/audio/listening/tunes', 'glitchygames/audio/listening/tunes'),
+        # Color palettes —palette.py resolves via Path(__file__).parent / 'resources'
         ('src/glitchygames/color/resources', 'glitchygames/color/resources'),
         # Editor assets — eraser.toml, raspberry.toml, icons
         ('src/glitchygames/assets', 'glitchygames/assets'),

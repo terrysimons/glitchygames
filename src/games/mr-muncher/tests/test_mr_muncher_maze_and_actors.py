@@ -13,6 +13,7 @@ import pygame
 import pytest
 from pydantic import ValidationError
 
+from glitchygames.audio.live import LiveAudio
 from glitchygames.display_mode import set_display_mode
 from glitchygames.fonts import font_manager
 from glitchygames.randomness import random_stream, reset_streams
@@ -904,8 +905,12 @@ class TestAutopilot:
         )
         reset_streams(seed=TEST_SEED)
         scene = MrMuncherScene(options={'input_mode': 'joystick'})
+        # One live voice, as a real run's pool has: play starts the projector
+        scene.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
         scene._start_playing()
-        return scene
+        yield scene
+        # Never ended here, so the projector play started is released, as the harness requires
+        scene.scene_manager.release_live_voices()
 
     def test_distances_along_the_corridors(self, maze):
         distances = corridor_distances(maze=maze, sources=[(13, 18)])

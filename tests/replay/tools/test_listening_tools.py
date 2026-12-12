@@ -117,6 +117,7 @@ def test_without_a_disk_cache_each_tool_is_refused(tool, monkeypatch, capsys):
         (listening_pipes_on_the_game, '--listening-pipes'),
     ],
 )
+@pytest.mark.expected_log('ERROR', 'game.tools', 'is empty, so there is no sound cache')
 def test_without_a_disk_cache_each_game_flag_is_refused(handler, flag, monkeypatch, caplog):
     """On a game the refusal is logged as an error, naming the flag and the variable."""
     monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, '')

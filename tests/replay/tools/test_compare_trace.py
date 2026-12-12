@@ -33,7 +33,7 @@ import pygame
 import pytest
 
 from glitchygames.argument_types import percent_from_zero_to_one_hundred
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.engine import GameEngine
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.exit_codes import ExitCode
@@ -128,6 +128,8 @@ SAMPLE_POINT = (8, 100)
 STAND_IN_SIZE = (320, 240)
 # The frame stream token's length (compare.FRAME_STREAM_TOKEN_LENGTH), for parametrize ids
 FRAME_STREAM_TOKEN_LENGTH_FOR_TESTS = 32
+# How long a stand-in child may take to stream its frame and end, however loaded the machine
+CHILD_ENDS_WITHIN_SECONDS = 60.0
 # How long the end-to-end children may run
 CHILD_TIMEOUT_SECONDS = 120.0
 # Every frame time of a recording the watched replays present: exactly one paced frame, so the
@@ -1074,6 +1076,7 @@ def without_its_seed(*, old: Path, path: Path) -> Path:
     return path
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot compare')
 @pytest.mark.parametrize('refusal', REFUSALS, ids=[refusal.case for refusal in REFUSALS])
 def test_compare_trace_refuses_headless_audit_rebaseline_and_different_sizes(
     color_game, mocker, tmp_path, caplog, refusal
@@ -1199,8 +1202,27 @@ def raising_on_tick(*, scene_class: type[Scene], tick_number: int, error: BaseEx
     ('ending', 'exit_code'),
     [
         pytest.param('ends', ExitCode.SUCCESS, marks=pytest.mark.draws_frames),
-        ('fails-before-a-frame-is-shown', ExitCode.INTERNAL_ERROR),
-        pytest.param('interrupted', ExitCode.INTERRUPTED, marks=pytest.mark.draws_frames),
+        pytest.param(
+            'fails-before-a-frame-is-shown',
+            ExitCode.INTERNAL_ERROR,
+            marks=[
+                pytest.mark.expected_log(
+                    'ERROR', 'game.engine', 'Runtime error during game execution'
+                ),
+                pytest.mark.expected_log(
+                    'ERROR', 'game.engine', 'To report this, run the game again'
+                ),
+                pytest.mark.expected_log('ERROR', 'game.engine', 'Replay stopped at frame 0'),
+            ],
+        ),
+        pytest.param(
+            'interrupted',
+            ExitCode.INTERRUPTED,
+            marks=[
+                pytest.mark.draws_frames,
+                pytest.mark.expected_log('ERROR', 'game.engine', 'the run ended with INTERRUPTED'),
+            ],
+        ),
     ],
 )
 def test_the_child_is_reaped_when_the_replay_ends_or_fails(color_game, mocker, ending, exit_code):
@@ -1242,6 +1264,10 @@ def test_the_child_is_reaped_when_the_replay_ends_or_fails(color_game, mocker, e
     assert onion_skin.is_stopped
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'The teardown failed')
+@pytest.mark.expected_log(
+    'ERROR', 'game.engine', 'To report this, run the game again with --log-level info and include t'
+)
 @pytest.mark.draws_frames
 def test_a_failing_stop_still_runs_the_rest_of_the_teardown(color_game, mocker, caplog):
     """The child is stopped, and the replay is still reported, though stopping it raised."""
@@ -1394,11 +1420,15 @@ def test_the_frame_stream_option_is_hidden_on_both_front_ends():
     assert '--replay-frame-stream' not in command.format_help()
     assert '--replay-frame-stream' not in tool_summary(tool=replay_trace)
     assert '--compare-trace' in tool_summary(tool=replay_trace)
+    # The only other hidden option is font-cache-list's --declared-fonts, checked in
+    # test_font_cache_tools.py
     assert {tool.name for tool in TOOLS if any(option.hidden for option in tool.options)} == {
-        'replay-trace'
+        'replay-trace',
+        'font-cache-list',
     }
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
 def test_a_frame_stream_needs_headless(color_game, mocker, caplog):
     """The frame stream is a headless replay's: a watched one is refused."""
     status = constructed_exit_status(
@@ -1419,6 +1449,7 @@ def test_a_frame_stream_needs_headless(color_game, mocker, caplog):
 @pytest.mark.parametrize(
     'address', ['5', 'port:' + 'a' * 32, '5:short', '5:' + 'g' * 32, '70000:' + 'a' * 32]
 )
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
 def test_a_frame_stream_address_that_is_not_port_and_token_is_refused(
     color_game, mocker, caplog, address
 ):
@@ -1439,6 +1470,7 @@ def test_a_frame_stream_address_that_is_not_port_and_token_is_refused(
     assert '--replay-frame-stream takes PORT:TOKEN' in caplog.text
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot stream frames to port')
 def test_a_frame_stream_with_nobody_listening_is_refused(color_game, mocker, caplog):
     """No parent on the port: the child says so and exits before replaying anything."""
     with socket.create_server((compare.FRAME_STREAM_HOST, 0)) as unused:
@@ -1468,6 +1500,7 @@ def test_a_frame_stream_with_nobody_listening_is_refused(color_game, mocker, cap
     ],
     ids=['compare-alpha', 'replay-frame-stream'],
 )
+@pytest.mark.expected_log('WARNING', 'game.engine', 'is ignored without --')
 def test_without_a_replay_or_old_the_compare_options_are_ignored_with_a_warning(
     color_game, mocker, caplog, arguments, message
 ):
@@ -1488,6 +1521,9 @@ def test_without_a_replay_or_old_the_compare_options_are_ignored_with_a_warning(
     assert '--compare-trace is ignored' not in caplog.text
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.engine', '--compare-alpha is ignored without --compare-trace'
+)
 def test_a_compare_alpha_without_compare_trace_is_ignored_with_a_warning(
     color_game, mocker, caplog
 ):
@@ -1557,6 +1593,7 @@ SILENT_CHILDREN = (
 )
 
 
+@pytest.mark.expected_log('WARNING', 'game.replay', 'OLD could not be replayed')
 @pytest.mark.parametrize('child', SILENT_CHILDREN, ids=[child.name for child in SILENT_CHILDREN])
 def test_an_old_that_streams_nothing_is_labelled_and_nothing_is_drawn(
     color_game, mocker, caplog, child
@@ -1586,6 +1623,7 @@ def test_an_old_that_streams_nothing_is_labelled_and_nothing_is_drawn(
     assert 'OLD could not be replayed' in caplog.text
 
 
+@pytest.mark.expected_log('WARNING', 'game.replay', 'OLD ended at frame')
 def test_an_old_that_diverges_ends_there_with_its_output_logged(color_game, caplog):
     """OLD replayed on this code stops at its first divergence: it ends there, and says why."""
 
@@ -1732,11 +1770,15 @@ def test_frames_that_will_be_dropped_are_not_decoded(color_game, mocker):
 STALLING_CHILD = """\
 import socket, sys, time
 port, token = sys.argv[sys.argv.index('--replay-frame-stream') + 1].split(':')
-connection = socket.create_connection(('127.0.0.1', int(port)))
-connection.sendall(token.encode('ascii'))
+connection = socket.socket()
+# Room for the whole message, so one send hands it all to the system at once: by the time the
+# token is read, the frame is there too, however late the child is scheduled after (the read
+# timeout starts at the token)
+connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+connection.connect(('127.0.0.1', int(port)))
 # One frame (frame 0) at NEW's size, then nothing more, never closing
-connection.sendall(b''.join(number.to_bytes(4, 'little') for number in (0, 320, 240)))
-connection.sendall(bytes(320 * 240 * 3))
+header = b''.join(number.to_bytes(4, 'little') for number in (0, 320, 240))
+connection.sendall(token.encode('ascii') + header + bytes(320 * 240 * 3))
 time.sleep(60)
 """
 
@@ -1744,13 +1786,15 @@ OVERSIZED_CHILD = """\
 import socket, sys, time
 port, token = sys.argv[sys.argv.index('--replay-frame-stream') + 1].split(':')
 connection = socket.create_connection(('127.0.0.1', int(port)))
-connection.sendall(token.encode('ascii'))
-# A header claiming a 1000x1000 frame (not NEW's 320x240), and no pixels
-connection.sendall(b''.join(number.to_bytes(4, 'little') for number in (0, 1000, 1000)))
+# A header claiming a 1000x1000 frame (not NEW's 320x240), and no pixels: sent with the token in
+# one send, so it is there when the token is read (the read timeout starts at the token)
+header = b''.join(number.to_bytes(4, 'little') for number in (0, 1000, 1000))
+connection.sendall(token.encode('ascii') + header)
 time.sleep(60)
 """
 
 
+@pytest.mark.expected_log('WARNING', 'game.replay', 'OLD could not be replayed')
 def test_a_frame_of_another_size_than_new_ends_old_before_anything_is_read(
     color_game, mocker, caplog
 ):
@@ -1782,6 +1826,7 @@ def test_a_frame_of_another_size_than_new_ends_old_before_anything_is_read(
     assert onion_skin.process.returncode not in {None, ExitCode.SUCCESS}
 
 
+@pytest.mark.expected_log('WARNING', 'game.replay', 'OLD ended at frame')
 def test_an_old_that_stops_streaming_ends_there_and_the_replay_goes_on(color_game, mocker, caplog):
     """A child that stalls (alive, sending nothing) ends OLD there: stopped, not waited for."""
     mocker.patch.object(compare, 'CHILD_READ_TIMEOUT_SECONDS', 0.5)
@@ -1811,6 +1856,7 @@ def test_an_old_that_stops_streaming_ends_there_and_the_replay_goes_on(color_gam
 @pytest.mark.parametrize(
     'stranger_sends', [b'0' * FRAME_STREAM_TOKEN_LENGTH_FOR_TESTS, b''], ids=['wrong', 'nothing']
 )
+@pytest.mark.expected_log('WARNING', 'game.replay', 'Comparing with')
 def test_a_connection_without_the_token_is_refused(color_game, caplog, stranger_sends):
     """Only OLD's own child is read: another local connection, without the token, is closed."""
     onion_skin = OnionSkin(
@@ -1889,6 +1935,7 @@ def test_each_onion_skin_has_its_own_token(color_game):
     assert tokens[0].split(':')[1] != tokens[1].split(':')[1]
 
 
+@pytest.mark.expected_log('WARNING', 'game.replay', 'Comparing with')
 def test_sizes_that_cannot_be_compared_are_warned_about(color_game, tmp_path, caplog):
     """A header without a screen size (not the engine's recorder's) is let through, with a word."""
     unsized = tmp_path / 'unsized.jsonl.gz'
@@ -1906,39 +1953,59 @@ def test_sizes_that_cannot_be_compared_are_warned_about(color_game, tmp_path, ca
 
 # A child that connects late (after the test's stranger), streams one frame at NEW's size and
 # ends at once: it has ended before the stranger's token wait does
-QUICK_CHILD = """\
-import socket, sys, time
-time.sleep(0.3)
+def quick_child_after(go: Path) -> str:
+    """Return a child that waits for ``go`` to exist, then streams frame 0 and ends.
+
+    Returns:
+        The child's Python source.
+
+    """
+    return f"""\
+import pathlib, socket, sys, time
+go = pathlib.Path({str(go)!r})
+while not go.exists():
+    time.sleep(0.01)
 port, token = sys.argv[sys.argv.index('--replay-frame-stream') + 1].split(':')
-connection = socket.create_connection(('127.0.0.1', int(port)))
-connection.sendall(token.encode('ascii'))
-connection.sendall(b''.join(number.to_bytes(4, 'little') for number in (0, 320, 240)))
-connection.sendall(bytes(320 * 240 * 3))
+connection = socket.socket()
+# Room for the whole frame, so it is handed to the system and the child can end before anyone
+# accepts the connection
+connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+connection.connect(('127.0.0.1', int(port)))
+header = b''.join(number.to_bytes(4, 'little') for number in (0, 320, 240))
+connection.sendall(token.encode('ascii') + header + bytes(320 * 240 * 3))
 connection.close()
 """
 
 
+@pytest.mark.expected_log('WARNING', 'game.replay', 'Comparing with')
 def test_a_silent_connection_that_stays_open_is_refused_after_the_token_wait(
-    color_game, mocker, caplog
+    color_game, mocker, caplog, tmp_path
 ):
     """A connection sending nothing, never closing, is refused once its wait ends; then the child.
 
-    The child connected and ended during that wait: its connection, still waiting to be
-    accepted, is read all the same (an ended child is not one that never connected).
+    The child connected and ended while that connection waited first in line: its connection,
+    still waiting to be accepted, is read all the same (an ended child is not one that never
+    connected). The order is made, not hoped for: the child connects only once the stranger has,
+    and the onion skin starts accepting only once the child has ended (a 0.3-second head start and
+    a 2-second wait could lose to a slow start under load).
     """
-    mocker.patch.object(compare, 'TOKEN_TIMEOUT_SECONDS', 2.0)
+    mocker.patch.object(compare, 'TOKEN_TIMEOUT_SECONDS', 0.5)
+    go = tmp_path / 'go'
     onion_skin = OnionSkin(
         old_path=color_game.old,
         alpha_percent=DEFAULT_COMPARE_ALPHA_PERCENT,
-        game_command=[sys.executable, '-c', QUICK_CHILD],
+        game_command=[sys.executable, '-c', quick_child_after(go)],
         pause_at_frame=None,
     )
     try:
         onion_skin.begin()
         address = onion_skin.command[onion_skin.command.index('--replay-frame-stream') + 1]
         port, _ = address.split(':')
-        # Connects before the child (which waits first), and stays open, silent
+        # First in line, and stays open, silent
         with socket.create_connection((compare.FRAME_STREAM_HOST, int(port))):
+            go.touch()
+            process = required(onion_skin.process, what="the onion skin's child")
+            process.wait(timeout=CHILD_ENDS_WITHIN_SECONDS)
             onion_skin.draw(surface=surface_of(color=NEW_RED), frame_index=0)
     finally:
         onion_skin.stop()
@@ -1949,6 +2016,8 @@ def test_a_silent_connection_that_stays_open_is_refused_after_the_token_wait(
     assert onion_skin.process.returncode == ExitCode.SUCCESS
 
 
+@pytest.mark.expected_log('WARNING', 'game.replay', 'Comparing with')
+@pytest.mark.expected_log('WARNING', 'game.replay', 'OLD could not be replayed')
 def test_a_silent_stranger_does_not_stretch_the_wait_for_the_child(color_game, mocker, caplog):
     """The connect deadline holds through a stranger's token wait: it never adds to the wait."""
     mocker.patch.object(compare, 'CHILD_CONNECT_TIMEOUT_SECONDS', 0.5)
@@ -1976,6 +2045,8 @@ def test_a_silent_stranger_does_not_stretch_the_wait_for_the_child(color_game, m
     assert waited < compare.TOKEN_TIMEOUT_SECONDS / 2
 
 
+@pytest.mark.expected_log('WARNING', 'game.replay', 'Comparing with')
+@pytest.mark.expected_log('WARNING', 'game.replay', 'OLD could not be replayed')
 def test_a_stranger_refused_past_the_deadline_ends_the_wait_for_the_child(
     color_game, mocker, caplog
 ):
@@ -2350,7 +2421,8 @@ def test_live_play_frame_numbers_match_a_recording_of_the_same_run(color_game, m
         ),
     )
     assert live_run_succeeded(run=live), live.exit_status
-    assert recorded_frame_count(path=new) == live.engine.host.sources.frames_ended
+    host = required(live.engine.host, what="the live run's host")
+    assert recorded_frame_count(path=new) == host.sources.frames_ended
 
     replayed = watched_replay(
         mocker=mocker,
@@ -2437,6 +2509,7 @@ LIVE_REFUSALS = (
 )
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot play live against')
 @pytest.mark.parametrize('refusal', LIVE_REFUSALS, ids=[refusal.case for refusal in LIVE_REFUSALS])
 def test_live_play_refusals(color_game, mocker, tmp_path, caplog, refusal):
     """Each is refused before anything runs: no child, nothing recorded."""
@@ -2488,7 +2561,22 @@ def test_live_play_refusals(color_game, mocker, tmp_path, caplog, refusal):
 @pytest.mark.draws_frames
 @pytest.mark.parametrize(
     ('ending', 'exit_code'),
-    [('quits', None), ('fails', ExitCode.INTERNAL_ERROR), ('interrupted', ExitCode.INTERRUPTED)],
+    [
+        ('quits', None),
+        pytest.param(
+            'fails',
+            ExitCode.INTERNAL_ERROR,
+            marks=[
+                pytest.mark.expected_log(
+                    'ERROR', 'game.engine', 'Runtime error during game execution'
+                ),
+                pytest.mark.expected_log(
+                    'ERROR', 'game.engine', 'To report this, run the game again'
+                ),
+            ],
+        ),
+        ('interrupted', ExitCode.INTERRUPTED),
+    ],
 )
 def test_live_play_reaps_the_child_on_quit_and_on_failure(color_game, mocker, ending, exit_code):
     """However live play ends, OLD's child has ended and been waited for."""
@@ -2519,6 +2607,7 @@ def test_live_play_reaps_the_child_on_quit_and_on_failure(color_game, mocker, en
     assert onion_skin.is_stopped
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot compare with')
 @pytest.mark.parametrize('run_kind', ['live', 'watched-replay'])
 def test_compare_trace_is_refused_in_a_browser(color_game, mocker, caplog, run_kind):
     """start_async (a browser page) cannot start OLD's child: refused before anything starts."""

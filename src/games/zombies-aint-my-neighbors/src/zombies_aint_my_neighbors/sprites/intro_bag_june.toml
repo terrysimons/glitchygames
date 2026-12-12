@@ -1,34 +1,20 @@
-# Written by zombies_aint_my_neighbors.art.build from the intro's rig: edit the rig
-# and rebuild, never this file (plans/2026-11-14-zombies-aint-my-neighbors-2-character-bom.md)
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "intro_bag_june"
-description = "The intro: June sits up in a sleeping bag, VR headset on"
+description = """The intro: June sits up in a sleeping bag, VR headset on"""
 tags = ["intro", "kid"]
 frame_anchor = "bottom"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
 offset_y = 0
 width = 48
 height = 32
-
-[colors]
-"." = { red = 255, green = 0, blue = 255 }
-"O" = { red = 24, green = 16, blue = 32 }
-"a" = { red = 232, green = 182, blue = 140 }
-"b" = { red = 202, green = 150, blue = 110 }
-"c" = { red = 150, green = 102, blue = 70 }
-"h" = { red = 26, green = 26, blue = 40 }
-"g" = { red = 160, green = 240, blue = 255 }
-"G" = { red = 51, green = 214, blue = 255 }
-"d" = { red = 18, green = 140, blue = 196 }
-"D" = { red = 10, green = 84, blue = 128 }
-"j" = { red = 88, green = 88, blue = 104 }
-"J" = { red = 52, green = 52, blue = 64 }
-"k" = { red = 30, green = 30, blue = 40 }
-"r" = { red = 244, green = 206, blue = 46 }
-"w" = { red = 244, green = 244, blue = 236 }
-"m" = { red = 120, green = 124, blue = 146 }
 
 [[animation]]
 namespace = "sit"
@@ -39,76 +25,76 @@ loop = true
 namespace = "sit"
 frame_index = 0
 pixels = """
-................................................
-................................................
-................................................
-.....................OOOOOO.....................
-....................OhhhhhhO....................
-...................OhhhhhhhhO...................
-................O.OhhhhhhhhOOO.O................
-...............OmOhhhhhhhhhOOOOmO...............
-..............OmwmhhhhhhhhOOOOmwmO..............
-..............OmmmwwwwwwwwwwwwmmmO..............
-..............OmmmmmmmmmmmmmmmmmmO..............
-...............OmbhhhhhhhOOOOObmO...............
-................OOhhhhhhOOOOOOOO................
-..................OhhhhhOOOOOO..................
-.................OOOhhhOOOOOOOO.................
-...............OOjjjjhOOOOOJJJJOO...............
-..............OjjjjjjJJJJJJJJkkkkO..............
-.............OjjjjjJJJJJJJJJkkkkkkO.............
-......OOOOOOOOjjjjJJJJJJJJJkkkkkkkOOOOOOOO......
-.....OggggggggggggggggggggggggggggggggggggO.....
-....OggggggggggggggggggggggggggggggggggggggO....
-....OgggggggggggGGGGGGGGGGGddddddddddkdDDDDO....
-....OggggggggggGGGGGGGGGGGGddddddddddkDDDDDO....
-....OggggggggggGGGGGGGGGGGdddddddddddkDDDDDO....
-....OggddddddddddddddddddddddddddddddkdddDDO....
-....OggggggggGGGGGGGGGGGdddddddddddDDkDDDDDO....
-....OgggggggGGGGGGGGGGGdddddddddddDDDkDDDDDO....
-....OggggggGGGGGGGGGGGdddddddddddDDDDkDDDDDO....
-....OggddddddddddddddddddddddddddddddkdddDDO....
-....OggggGGGGGGGGGGGGdddddddddddDDDDDkDDDDDO....
-....OggggGGGGGGGGGGGdddddddddddDDDDDDkDDDDDO....
-.....OggGGGGGGGGGGGdddddddddddDDDDDDDDDDDDO.....
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+█████████████████████RRRRRR█████████████████████
+████████████████████RkkkkkKR████████████████████
+███████████████████RJkkkkKKlR███████████████████
+████████████████t█RJkKKKKllrNN█t████████████████
+███████████████tMtkKKllllllrNNtMt███████████████
+██████████████tMLMKlllllllrsssMLMt██████████████
+██████████████tMmMLLLLLLLLLLLLMmMS██████████████
+██████████████tMMnMMMMMMMMMMMMMMnS██████████████
+███████████████tnbkkkkkKKrSSSobnS███████████████
+████████████████toKKKkKlrNNNNNoS████████████████
+██████████████████RKKKllrNNNNN██████████████████
+█████████████████QqrKllrNNNqqqQ█████████████████
+███████████████QQGhhhlrqqqqHiiIQQ███████████████
+██████████████QGGhhhHHiiiiHiiIjjjQ██████████████
+█████████████QGhhhHHiiiiiiiIjjjjjjQ█████████████
+██████PPPPPPPphhhHiiiiiiiiIjjjjjjjpPPPPPPP██████
+█████PCdddddddddddddddddddddddddddddddddddP█████
+████PCddddddddddddddddddddddDDDDDDDDDDDDDeeP████
+████PdddddddddddDDDDDDDDDDeeEEEEEEEEEjEffFFp████
+████PddddddddddDeeeeeeeeeeEffffffffffjFFgggp████
+████PdddDDDDDDDeEEEEEEEEEEEffffffffffjFFgggp████
+████PddDeeeeeeEEEEEEEEEEEffffffffffFFjFFFggp████
+████PdddDDDDeeEEEEEEEEEEffffffffffFggjFFgggp████
+████PddddddDDeeeeeeeeeEEfffffffffFgggjgggggp████
+████PdddDDDeeEEEEEEEEEEffffffffffFFggjFFgggp████
+████PddDeeEEEEEEEEEEEEffffffffffFFFFFjFFFggp████
+████PdddDeEEEEEEEEEEEffffffffffFFFgggjFFgggp████
+████PdddDeeeeeeeeeeEEfffffffffFFgggggjFFgggp████
+█████PddDeeeeeeeeeeEffffffffffFgggggggFgggp█████
 """
 
 [[animation.frame]]
 namespace = "sit"
 frame_index = 1
 pixels = """
-................................................
-................................................
-................................................
-................................................
-.....................OOOOOO.....................
-....................OhhhhhhO....................
-...................OhhhhhhhhO...................
-................O.OhhhhhhhhOOO.O................
-...............OmOhhhhhhhhhOOOOmO...............
-..............OmwmhhhhhhhhOOOOmwmO..............
-..............OmmmwwwwwwwwwwwwmmmO..............
-..............OmmmmmmmmmmmmmmmmmmO..............
-...............OmbhhhhhhhOOOOObmO...............
-................OOhhhhhhOOOOOOOO................
-..................OhhhhhOOOOOO..................
-.................OOOhhhOOOOOOOO.................
-...............OOjjjjhOOOOOJJJJOO...............
-..............OjjjjjjJJJJJJJJkkkkO..............
-......OOOOOOOOjjjjjJJJJJJJJJkkkkkkOOOOOOOO......
-.....OggggggggggggggggggggggggggggggggggggO.....
-....OggggggggggggggggggggggggggggggggggggggO....
-....OgggggggggggGGGGGGGGGGGddddddddddkdDDDDO....
-....OggggggggggGGGGGGGGGGGGddddddddddkDDDDDO....
-....OggggggggggGGGGGGGGGGGdddddddddddkDDDDDO....
-....OggddddddddddddddddddddddddddddddkdddDDO....
-....OggggggggGGGGGGGGGGGdddddddddddDDkDDDDDO....
-....OgggggggGGGGGGGGGGGdddddddddddDDDkDDDDDO....
-....OggggggGGGGGGGGGGGdddddddddddDDDDkDDDDDO....
-....OggddddddddddddddddddddddddddddddkdddDDO....
-....OggggGGGGGGGGGGGGdddddddddddDDDDDkDDDDDO....
-....OggggGGGGGGGGGGGdddddddddddDDDDDDkDDDDDO....
-.....OggGGGGGGGGGGGdddddddddddDDDDDDDDDDDDO.....
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+█████████████████████RRRRRR█████████████████████
+████████████████████RkkkkkKR████████████████████
+███████████████████RJkkkkKKlR███████████████████
+████████████████t█RJkKKKKllrNN█t████████████████
+███████████████tMtkKKllllllrNNtMt███████████████
+██████████████tMLMKlllllllrsssMLMt██████████████
+██████████████tMmMLLLLLLLLLLLLMmMS██████████████
+██████████████tMMnMMMMMMMMMMMMMMnS██████████████
+███████████████tnbkkkkkKKrSSSobnS███████████████
+████████████████toKKKkKlrNNNNNoS████████████████
+██████████████████RKKKllrNNNNN██████████████████
+█████████████████QqrKllrNNNqqqQ█████████████████
+███████████████QQGhhhlrqqqqHiiIQQ███████████████
+██████████████QhhhhhHiiiiiiiIIjjjQ██████████████
+██████PPPPPPPPhhhhHHiiiiiiiIjjjjjjPPPPPPPP██████
+█████PCdddddddddddddddddddddddddddddddddddP█████
+████PCddddddddddddddddddddddDDDDDDDDDDDDDeeP████
+████PdddddddddddDDDDDDDDDDeeEEEEEEEEEjEffFFp████
+████PddddddddddDeeeeeeeeeeEffffffffffjFFgggp████
+████PdddDDDDDDDeEEEEEEEEEEEffffffffffjFFgggp████
+████PddDeeeeeeEEEEEEEEEEEffffffffffFFjFFFggp████
+████PdddDDDDeeEEEEEEEEEEffffffffffFggjFFgggp████
+████PddddddDDeeeeeeeeeEEfffffffffFgggjgggggp████
+████PdddDDDeeEEEEEEEEEEffffffffffFFggjFFgggp████
+████PddDeeEEEEEEEEEEEEffffffffffFFFFFjFFFggp████
+████PdddDeEEEEEEEEEEEffffffffffFFFgggjFFgggp████
+████PdddDeeeeeeeeeeEEfffffffffFFgggggjFFgggp████
+█████PddDeeeeeeeeeeEffffffffffFgggggggFgggp█████
 """
 
 [[animation]]
@@ -120,74 +106,277 @@ loop = false
 namespace = "startled"
 frame_index = 0
 pixels = """
-................................................
-.....................OOOOOO.....................
-....................OhhhhhhO....................
-...................OhhhhhhhhO...................
-................O.OhhhhhhhhOOO.O................
-...............OmOhhhhhhhhhOOOOmO...............
-..............OmwmhhhhhhhhOOOOmwmO..............
-..........OOOOOmmmwwwwwwwwwwwwmmmOOOOO..........
-.........OjabkOmmmmmmmmmmmmmmmmmmOjabkO.........
-.........OabbcOOmbhhhhhhhOOOOObmOOabbcO.........
-.........ObbcckOOOhhhhhhOOOOOOOOOjbbccO.........
-.........OjbcJkkO.OhhhhhOOOOOO.OjJJbckO.........
-..........OjJJkkOOOOhhhOOOOOOOOOjJJkkO..........
-...........OjJJkkjjjjhOOOOOJJJJjJJkkO...........
-...........OjJJJkkjjjJJJJJJJJkjJJJkkO...........
-............OjJJkkjJJJJJJJJJkkjJJkkO............
-.............OjJJkJJJJJJJJJkkkjJJkO.............
-.............OjJJkJJJJJJJJkkkkjJJkO.............
-......OOOOOOOOjjJJJJJJJJJkkkkkkkkkOOOOOOOO......
-.....OggggggggggggggggggggggggggggggggggggO.....
-....OggggggggggggggggggggggggggggggggggggggO....
-....OgggggggggggGGGGGGGGGGGddddddddddkdDDDDO....
-....OggggggggggGGGGGGGGGGGGddddddddddkDDDDDO....
-....OggggggggggGGGGGGGGGGGdddddddddddkDDDDDO....
-....OggddddddddddddddddddddddddddddddkdddDDO....
-....OggggggggGGGGGGGGGGGdddddddddddDDkDDDDDO....
-....OgggggggGGGGGGGGGGGdddddddddddDDDkDDDDDO....
-....OggggggGGGGGGGGGGGdddddddddddDDDDkDDDDDO....
-....OggddddddddddddddddddddddddddddddkdddDDO....
-....OggggGGGGGGGGGGGGdddddddddddDDDDDkDDDDDO....
-....OggggGGGGGGGGGGGdddddddddddDDDDDDkDDDDDO....
-.....OggGGGGGGGGGGGdddddddddddDDDDDDDDDDDDO.....
+████████████████████████████████████████████████
+█████████████████████RRRRRR█████████████████████
+████████████████████RkkkkkKR████████████████████
+███████████████████RJkkkkKKlR███████████████████
+████████████████t█RJkKKKKllrNN█t████████████████
+███████████████tMtkKKllllllrNNtMt███████████████
+██████████████tMLMKlllllllrsssMLMt██████████████
+██████████QOOQSMmMLLLLLLLLLLLLMmMSQOOQ██████████
+█████████QhabjqMMnMMMMMMMMMMMMMMnqhabjQ█████████
+█████████OaAbcoSnbkkkkkKKrSSSobnSoaAbco█████████
+█████████OAbccIqSoKKKkKlrNNNNNoSqhAbcco█████████
+█████████QhBciIjq█RKKKllrNNNNN█QhHiBcjq█████████
+██████████QhHiIjqQqrKllrNNNqqqQqhHIjjq██████████
+███████████QhHiIIHhhhlrqqqqHiiHhHijjq███████████
+███████████QhHiIIihhHHiiiiHHiiHHiIjjq███████████
+████████████QHiiIIHHiiiiiiHiIiHHIjjq████████████
+█████████████QHiIIIiiiiiiiIjjIiiIjq█████████████
+█████████████QhHiIIiiiiiiIjjjjiiIjq█████████████
+██████PPPPPPPphHiIIiiiiiIjjjjjjIjjpPPPPPPP██████
+█████PCdddddddddddddddddddddddddddddddddddP█████
+████PCddddddddddddddddddddddDDDDDDDDDDDDDeeP████
+████PdddddddddddDDDDDDDDDDeeEEEEEEEEEjEffFFp████
+████PddddddddddDeeeeeeeeeeEffffffffffjFFgggp████
+████PdddDDDDDDDeEEEEEEEEEEEffffffffffjFFgggp████
+████PddDeeeeeeEEEEEEEEEEEffffffffffFFjFFFggp████
+████PdddDDDDeeEEEEEEEEEEffffffffffFggjFFgggp████
+████PddddddDDeeeeeeeeeEEfffffffffFgggjgggggp████
+████PdddDDDeeEEEEEEEEEEffffffffffFFggjFFgggp████
+████PddDeeEEEEEEEEEEEEffffffffffFFFFFjFFFggp████
+████PdddDeEEEEEEEEEEEffffffffffFFFgggjFFgggp████
+████PdddDeeeeeeeeeeEEfffffffffFFgggggjFFgggp████
+█████PddDeeeeeeeeeeEffffffffffFgggggggFgggp█████
 """
 
 [[animation.frame]]
 namespace = "startled"
 frame_index = 1
 pixels = """
-.......OjabkO.......OhhhhhhO.......OjabkO.......
-.......OabbcO......OhhhhhhhhO......OabbcO.......
-.......ObbcckO..O.OhhhhhhhhOOO.O..OjbbccO.......
-.......OjbckkO.OmOhhhhhhhhhOOOOmO.OjJbckO.......
-........OjJJkkOmwmhhhhhhhhOOOOmwmOjJJkkO........
-........OjJJkkOmmmwwwwwwwwwwwwmmmOjJJkkO........
-.........OjJJkkmmmmmmmmmmmmmmmmmmjJJkkO.........
-.........OjJJkkOmbhhhhhhhOOOOObmOjJJkkO.........
-..........OjJJkkOOhhhhhhOOOOOOOOjJJkkO..........
-..........OjJJkkO.OhhhhhOOOOOO.OjJJkkO..........
-...........OjJJkkOOOhhhOOOOOOOOjJJkkO...........
-...........OjJJkkjjjjhOOOOOJJJJjJJkkO...........
-............OjJJkkjjjJJJJJJJJkjJJkkO............
-............OjJJkkjJJJJJJJJJkkjJJkkO............
-.............OjJJkJJJJJJJJJkkkjJJkO.............
-.............OjJJkJJJJJJJJkkkkjJJkO.............
-.............OjjJJJJJJJJJkkkkkkkkkO.............
-..............OJJJJJJJJkkkkkkkkkkO..............
-......OOOOOOOOOOOJJJJJkkkkkkkkkOOOOOOOOOOO......
-.....OggggggggggggggggggggggggggggggggggggO.....
-....OggggggggggggggggggggggggggggggggggggggO....
-....OgggggggggggGGGGGGGGGGGddddddddddkdDDDDO....
-....OggggggggggGGGGGGGGGGGGddddddddddkDDDDDO....
-....OggggggggggGGGGGGGGGGGdddddddddddkDDDDDO....
-....OggddddddddddddddddddddddddddddddkdddDDO....
-....OggggggggGGGGGGGGGGGdddddddddddDDkDDDDDO....
-....OgggggggGGGGGGGGGGGdddddddddddDDDkDDDDDO....
-....OggggggGGGGGGGGGGGdddddddddddDDDDkDDDDDO....
-....OggddddddddddddddddddddddddddddddkdddDDO....
-....OggggGGGGGGGGGGGGdddddddddddDDDDDkDDDDDO....
-....OggggGGGGGGGGGGGdddddddddddDDDDDDkDDDDDO....
-.....OggGGGGGGGGGGGdddddddddddDDDDDDDDDDDDO.....
+███████QhabjQ███████RkkKKKKR███████QhabjQ███████
+███████OaAbco██████RJJkKKKllR██████OaAbco███████
+███████OAbccjQ██t█RJkKKKlllrNN█t██QhAbcco███████
+███████QhBcIjq█tMtkKKllllllrNNtMt█QhiBcjq███████
+████████QhHijjQMLMKlllllllrsssMLMQhHiIjq████████
+████████QhHiIjqMmMLLLLLLLLLLLLMmMqhHIjjq████████
+█████████QHiijjMMnMMMMMMMMMMMMMMnhHijjq█████████
+█████████QhHiIjqnbkkkkkKKrSSSobnqhHIjjq█████████
+██████████QHiijjqoKKKkKlrNNNNNoqhHijjq██████████
+██████████QhHiIjq█RKKKllrNNNNN█QhHIjjq██████████
+███████████QHiijjQqrKllrNNNqqqQhhijjq███████████
+███████████QhHiIIihhhlrqqqqHiiHhHIjjq███████████
+████████████QHiiIihhHHiiiiHHiiHHijjq████████████
+████████████QhHiIIHHiiiiiiHiIiHHIjjq████████████
+█████████████QHiiIiiiiiiiiiIjIiiIjq█████████████
+█████████████QhHiIiiiiiiiIIjjIiiIjq█████████████
+█████████████QhHiiiiiiiIIjjjjjjjjjq█████████████
+██████████████QiiiiiiiIjjjjjjjjjjq██████████████
+██████PPPPPPPPppqiiiiIjjjjjjjjjqppPPPPPPPP██████
+█████PCdddddddddddddddddddddddddddddddddddP█████
+████PCddddddddddddddddddddddDDDDDDDDDDDDDeeP████
+████PdddddddddddDDDDDDDDDDeeEEEEEEEEEjEffFFp████
+████PddddddddddDeeeeeeeeeeEffffffffffjFFgggp████
+████PdddDDDDDDDeEEEEEEEEEEEffffffffffjFFgggp████
+████PddDeeeeeeEEEEEEEEEEEffffffffffFFjFFFggp████
+████PdddDDDDeeEEEEEEEEEEffffffffffFggjFFgggp████
+████PddddddDDeeeeeeeeeEEfffffffffFgggjgggggp████
+████PdddDDDeeEEEEEEEEEEffffffffffFFggjFFgggp████
+████PddDeeEEEEEEEEEEEEffffffffffFFFFFjFFFggp████
+████PdddDeEEEEEEEEEEEffffffffffFFFgggjFFgggp████
+████PdddDeeeeeeeeeeEEfffffffffFFgggggjFFgggp████
+█████PddDeeeeeeeeeeEffffffffffFgggggggFgggp█████
 """
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."a"]
+red = 232
+green = 182
+blue = 140
+
+[colors."A"]
+red = 217
+green = 166
+blue = 125
+
+[colors."b"]
+red = 202
+green = 150
+blue = 110
+
+[colors."B"]
+red = 176
+green = 126
+blue = 90
+
+[colors."c"]
+red = 150
+green = 102
+blue = 70
+
+[colors."C"]
+red = 179
+green = 241
+blue = 246
+
+[colors."d"]
+red = 160
+green = 240
+blue = 255
+
+[colors."D"]
+red = 106
+green = 227
+blue = 255
+
+[colors."e"]
+red = 51
+green = 214
+blue = 255
+
+[colors."E"]
+red = 34
+green = 177
+blue = 226
+
+[colors."f"]
+red = 18
+green = 140
+blue = 196
+
+[colors."F"]
+red = 14
+green = 112
+blue = 162
+
+[colors."g"]
+red = 10
+green = 84
+blue = 128
+
+[colors."G"]
+red = 121
+green = 119
+blue = 125
+
+[colors."h"]
+red = 88
+green = 88
+blue = 104
+
+[colors."H"]
+red = 70
+green = 70
+blue = 84
+
+[colors."i"]
+red = 52
+green = 52
+blue = 64
+
+[colors."I"]
+red = 41
+green = 41
+blue = 52
+
+[colors."j"]
+red = 30
+green = 30
+blue = 40
+
+[colors."J"]
+red = 118
+green = 113
+blue = 107
+
+[colors."k"]
+red = 72
+green = 70
+blue = 74
+
+[colors."K"]
+red = 26
+green = 26
+blue = 40
+
+[colors."l"]
+red = 22
+green = 21
+blue = 42
+
+[colors."L"]
+red = 244
+green = 244
+blue = 236
+
+[colors."m"]
+red = 147
+green = 148
+blue = 158
+
+[colors."M"]
+red = 120
+green = 124
+blue = 146
+
+[colors."n"]
+red = 99
+green = 102
+blue = 134
+
+[colors."N"]
+red = 24
+green = 16
+blue = 32
+
+[colors."o"]
+red = 49
+green = 33
+blue = 40
+
+[colors."O"]
+red = 81
+green = 55
+blue = 49
+
+[colors."p"]
+red = 21
+green = 30
+blue = 51
+
+[colors."P"]
+red = 18
+green = 47
+blue = 75
+
+[colors."q"]
+red = 25
+green = 19
+blue = 34
+
+[colors."Q"]
+red = 27
+green = 22
+blue = 36
+
+[colors."r"]
+red = 24
+green = 18
+blue = 34
+
+[colors."R"]
+red = 25
+green = 20
+blue = 36
+
+[colors."s"]
+red = 68
+green = 62
+blue = 73
+
+[colors."S"]
+red = 43
+green = 38
+blue = 55
+
+[colors."t"]
+red = 67
+green = 65
+blue = 83
+

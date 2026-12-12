@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import dataclasses
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -23,6 +24,7 @@ from nox.command import CommandFailed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
+    from types import ModuleType
 
 # Importing this file changes nothing in the process (tests import it:
 # test_importing_the_noxfile_leaves_the_environment_alone). Each session sets the environment of
@@ -35,6 +37,73 @@ nox.options.default_venv_backend = 'uv'
 # The docs site's configuration, named on every mkdocs command line: mkdocs.yml is a link to it,
 # which Windows may check out as a one-line text file (tests/test_workspace_config.py)
 _DOCS_CONFIGURATION = 'zensical.yml'
+# The font cache the test sessions fill before their tests (_fill_font_cache) and the suite
+# reads, read-only (tests/filled_font_cache.py: decision 14 of
+# plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md). GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER
+# names it, read by one reader the harness shares (tests/filled_font_cache_folder.py): unset or
+# empty, the repository's .cache/font-cache, which CircleCI keeps between runs
+# (continue_config.yml's restore-font-cache-* and save-font-cache-*); a folder outside the
+# checkout that survives runs on a machine that keeps no CircleCI cache (the Raspberry Pi jobs)
+_REPOSITORY = Path(__file__).resolve().parent
+# The one reader of the folder's variable, which the harness imports too: loaded from its file,
+# as nox puts no repository folder on sys.path and nothing is installed when the noxfile loads
+# (it uses the standard library only)
+_FILLED_FONT_CACHE_FOLDER_READER_PATH = _REPOSITORY / 'tests' / 'filled_font_cache_folder.py'
+
+
+def _filled_font_cache_folder_reader() -> ModuleType:
+    """Load tests/filled_font_cache_folder.py, the folder's one reader, from its file.
+
+    Returns:
+        The module.
+
+    Raises:
+        RuntimeError: If Python cannot load it.
+
+    """
+    specification = importlib.util.spec_from_file_location(
+        'filled_font_cache_folder', _FILLED_FONT_CACHE_FOLDER_READER_PATH
+    )
+    if specification is None or specification.loader is None:
+        message = f'Cannot load {_FILLED_FONT_CACHE_FOLDER_READER_PATH}'
+        raise RuntimeError(message)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+_FILLED_FONT_CACHE_FOLDER_READER = _filled_font_cache_folder_reader()
+DEFAULT_FILLED_FONT_CACHE_FOLDER: Path = (
+    _FILLED_FONT_CACHE_FOLDER_READER.DEFAULT_FILLED_FONT_CACHE_FOLDER
+)
+filled_font_cache_folder: Callable[..., Path] = (
+    _FILLED_FONT_CACHE_FOLDER_READER.filled_font_cache_folder
+)
+# What CircleCI's save keys the folder on (nox -s font-cache-manifest, after a fill that
+# succeeded): the fill tool's version and every file the folder holds, so whatever changes what
+# the fill downloads (a game's new declaration, a re-recorded golden, a new pin, a new fill tool)
+# makes a new key (Task 18 review, I1). From the repository, beside the folder
+FILLED_FONT_CACHE_MANIFEST = Path('.cache') / 'font-cache-manifest.txt'
+# The fill tool, by its sources (a folder: its own modules): its version in the manifest
+FONT_CACHE_FILL_TOOL_SOURCES = (
+    Path('src/glitchygames/fonts'),
+    Path('src/glitchygames/replay/tools/font_cache_tools.py'),
+)
+_FONT_CACHE_ROOT_VARIABLE = 'GLITCHYGAMES_FONT_CACHE_ROOT'
+# The sessions that run the engine's tests, each filling the font cache before them
+# (tests/test_ci_config.py finds every session running pytest and every CircleCI job running one
+# of these, which restores the cache before it and saves it after)
+FONT_CACHE_FILLING_SESSIONS = (
+    'test',
+    'test-random',
+    'test-markdown',
+    'performance-test',
+    'compare-drivers',
+    'test-linux-x11',
+)
+# The fill: with no game, every project game's declared fonts, the engine's core faces and every
+# font the goldens and bundled demos record (glitchygames/replay/tools/font_cache_tools.py)
+_FONT_CACHE_FILL = ('glitchygames', 'font-cache-fill')
 # The engine's pending ledger when [tool.glitchygames] names none (glitchygames/replay/tools/
 # settings.py: ProjectSettings.pending_ledger; tests/test_ci_config.py keeps the two equal)
 _DEFAULT_PENDING_LEDGER = '.glitchygames/pending-ledger.jsonl'
@@ -50,16 +119,23 @@ _CODE_DIRS = [
     'src/games/zombies-aint-my-neighbors',
     'src/demos/dt-demo',
     'src/demos/joystick-demo',
+    'src/demos/mascot-demo',
+    'src/demos/mascot-demo-art',
     'src/demos/sound-board-demo',
     'src/demos/text-input-demo',
     'src/apps/bitmappy',
     'scripts',
     'tests',
+    # The browser page's own modules, copied into each bundle (the owner, 2026-12-08)
+    'browser',
     # The website's CDK app and publisher: its own uv project (docs/specs/2026-10-27-glitchy-games-
     # website-design.md), formatted and linted by the same ruff rules
     'infra',
 ]
-# The source packages vulture and bandit scan: the engine's and each workspace member's
+# The source packages vulture and bandit scan: the engine's and each workspace member's (every
+# package in a member's src/ is its wheel's: tests/test_workspace_config.py). Listed here, not read
+# from scripts/workspace_packages.py, for the reason _MEMBER_DISTRIBUTIONS gives;
+# tests/test_workspace_config.py keeps it complete
 _SOURCE_PACKAGE_DIRS = [
     'src/glitchygames',
     'src/games/mr-muncher/src/mr_muncher',
@@ -73,6 +149,8 @@ _SOURCE_PACKAGE_DIRS = [
     'src/games/zombies-aint-my-neighbors/src/zombies_aint_my_neighbors',
     'src/demos/dt-demo/src/dt_demo',
     'src/demos/joystick-demo/src/joystick_demo',
+    'src/demos/mascot-demo/src/mascot_demo',
+    'src/demos/mascot-demo-art/src/mascot_demo_art',
     'src/demos/sound-board-demo/src/sound_board_demo',
     'src/demos/text-input-demo/src/text_input_demo',
     'src/apps/bitmappy/src/bitmappy',
@@ -89,6 +167,8 @@ _MEMBER_DISTRIBUTIONS = [
     'zombies-aint-my-neighbors',
     'dt-demo',
     'joystick-demo',
+    'mascot-demo',
+    'mascot-demo-art',
     'sound-board-demo',
     'text-input-demo',
     'bitmappy',
@@ -351,7 +431,9 @@ def lint_docs(session: nox.Session) -> None:
 _GIT_FETCH_STATUSES = [0, 1, 128]
 
 
-def _glitchygames(session: nox.Session, *arguments: str) -> None:
+def _glitchygames(
+    session: nox.Session, *arguments: str, environment: Mapping[str, str] | None = None
+) -> None:
     """Run the engine's ``glitchygames`` command in the project's environment (``uv run``).
 
     The measurement tools (``measure``, ``clear-published``: glitchygames/replay/tools/
@@ -362,7 +444,8 @@ def _glitchygames(session: nox.Session, *arguments: str) -> None:
     the bundled demos are found where the packages are installed (glitchygames/bundled_demos.py),
     so an editable install finds them in the repository and the ledger names them by their
     repository paths. The command runs in the repository, which it takes as the project
-    (its ``[tool.glitchygames]``: the games, the ledgers).
+    (its ``[tool.glitchygames]``: the games, the ledgers). ``environment`` adds variables (the
+    font cache fill's root).
     """
     session.run(
         'uv',
@@ -374,8 +457,147 @@ def _glitchygames(session: nox.Session, *arguments: str) -> None:
         external=True,
         # Unset (nox drops None): a session's own venv is not the project's, and uv would warn;
         # UV_NO_EDITABLE would make uv's sync of the project's environment build the packages
-        env={'VIRTUAL_ENV': None, 'UV_NO_EDITABLE': None},
+        env={'VIRTUAL_ENV': None, 'UV_NO_EDITABLE': None, **(environment or {})},
     )
+
+
+def _filled_font_cache_environment() -> dict[str, str]:
+    """Return the fill's environment for the tests' folder: its root, absolute.
+
+    Returns:
+        ``GLITCHYGAMES_FONT_CACHE_ROOT`` naming ``filled_font_cache_folder()``.
+
+    """
+    return {_FONT_CACHE_ROOT_VARIABLE: str(filled_font_cache_folder(environment=os.environ))}
+
+
+def font_cache_fill_tool_digest(*, project_root: Path) -> str:
+    """Return the fill tool's version: a SHA-256 of its sources' paths and text.
+
+    Read as text (line endings as Python reads them), so one checkout gives one digest.
+
+    Args:
+        project_root: The repository.
+
+    Returns:
+        The digest, in hex.
+
+    """
+    digest = hashlib.sha256()
+    for source in FONT_CACHE_FILL_TOOL_SOURCES:
+        path = project_root / source
+        files = sorted(path.glob('*.py')) if path.is_dir() else [path]
+        for file in files:
+            digest.update(file.relative_to(project_root).as_posix().encode())
+            digest.update(file.read_text(encoding='utf-8').encode())
+    return digest.hexdigest()
+
+
+def font_cache_manifest_lines(*, folder: Path, project_root: Path) -> list[str]:
+    """Return the manifest of a filled folder: the fill tool's version, then every file.
+
+    Args:
+        folder: The filled folder.
+        project_root: The repository (the fill tool's sources).
+
+    Returns:
+        ``fill-tool <digest>``, then each file's path in the folder (``/``-separated), sorted.
+
+    """
+    files = sorted(
+        path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()
+    )
+    return [f'fill-tool {font_cache_fill_tool_digest(project_root=project_root)}', *files]
+
+
+@nox.session(venv_backend='none', name='font-cache-manifest', default=False)
+def font_cache_manifest(session: nox.Session) -> None:
+    """Write what the filled font cache holds (``FILLED_FONT_CACHE_MANIFEST``): CircleCI's key.
+
+    CircleCI's save-font-cache-* runs it right after its own fill step (``nox -s font-cache``,
+    before the tests), and only when every step before succeeded: a failed fill fails that step,
+    so a partial folder is never saved, and the tests never decide it. Its checksum is the save's
+    key, so any change in what the fill left (or in the fill tool) saves
+    a new cache, which the next run's restore (by prefix: the newest) starts from. Fails when
+    the folder is not there.
+
+    Usage:
+        nox -s font-cache-manifest
+    """
+    folder = filled_font_cache_folder(environment=os.environ)
+    if not folder.is_dir():
+        session.error(f'No filled font cache at {folder}: the fill did not run (nox -s font-cache)')
+    lines = font_cache_manifest_lines(folder=folder, project_root=_REPOSITORY)
+    FILLED_FONT_CACHE_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    FILLED_FONT_CACHE_MANIFEST.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    session.log(f'{FILLED_FONT_CACHE_MANIFEST}: {len(lines) - 1} files; {lines[0]}')
+
+
+def _fill_font_cache(session: nox.Session, *, runner: Sequence[str] = ()) -> bool:
+    """Fill the tests' font cache before a session's tests: the only step that uses the network.
+
+    ``glitchygames font-cache-fill`` into ``filled_font_cache_folder()``, which the suite then
+    reads, read-only, with downloads off (tests/filled_font_cache.py). It is idempotent: a file
+    already kept is not fetched again, so with CircleCI's restored folder (or a local one) it
+    downloads only what a catalog change added. A failure (offline, a host down) does not stop
+    the tests: the tests needing a face it could not fetch fail naming the fill, and the session
+    then fails, saying so (``_font_cache_fill_failure``).
+
+    Args:
+        session: The session.
+        runner: What runs a program in the session's environment: nothing for the session's own
+            venv (``test``, ``performance-test``), ``uv run ...`` for another (``test-random``'s
+            throwaway one). ``compare-drivers`` runs the project's (``_glitchygames``).
+
+    Returns:
+        Whether the fill succeeded.
+
+    """
+    try:
+        session.run(
+            *runner,
+            *_FONT_CACHE_FILL,
+            env=_filled_font_cache_environment(),
+            external=bool(runner),
+        )
+    except CommandFailed:
+        session.log(_font_cache_fill_failure())
+        return False
+    return True
+
+
+def _font_cache_fill_failure() -> str:
+    """Say that the tests' font cache fill failed, and what to run.
+
+    Returns:
+        The message.
+
+    """
+    return (
+        f'The font cache fill failed (glitchygames font-cache-fill into '
+        f'{filled_font_cache_folder(environment=os.environ)}; its output names each font and '
+        'why): the tests needing '
+        'a font it could not fetch fail naming it. Connect and run nox -s font-cache'
+    )
+
+
+@nox.session(venv_backend='none', name='font-cache', default=False)
+def font_cache(session: nox.Session) -> None:
+    """Fill the font cache the tests read (``.cache/font-cache``): the test sessions' first step.
+
+    ``glitchygames font-cache-fill`` with no game: every project game's declared fonts, the
+    engine's core faces and every font the goldens and bundled demos record, into
+    ``filled_font_cache_folder()``, in the project's environment. Run it once before a plain
+    ``pytest``: the suite reads the folder read-only and never downloads, and a test needing a
+    face it lacks fails naming the fill (tests/filled_font_cache.py). Idempotent; the only step
+    that uses the network. ``nox -s test``, ``test-random``, ``test-markdown``,
+    ``compare-drivers`` and ``performance-test`` run it first themselves, and
+    ``test-linux-x11``'s container does.
+
+    Usage:
+        nox -s font-cache
+    """
+    _glitchygames(session, *_FONT_CACHE_FILL[1:], environment=_filled_font_cache_environment())
 
 
 def _pending_ledger_path() -> Path:
@@ -424,7 +646,12 @@ def replay_metrics(session: nox.Session) -> None:
         nox -s replay-metrics -- --force         # Measure everything again
         nox -s replay-metrics -- --allow-dirty   # A trial on uncommitted changes (rows say so)
         nox -s replay-metrics -- --only muncher  # Only recordings whose path contains "muncher"
+
+    First ``glitchygames font-cache-fill`` (a replay never downloads: each font the recordings
+    name must be on disk), into the font cache root the measurement reads
+    (``GLITCHYGAMES_FONT_CACHE_ROOT`` as the caller has it; unset, the platform cache folder).
     """
+    _glitchygames(session, *_FONT_CACHE_FILL[1:])
     _glitchygames(session, 'measure', *session.posargs)
 
 
@@ -455,11 +682,16 @@ def measure_staged(session: nox.Session) -> None:
     fails saying so, where a plain uv run would rewrite the lock, and pre-commit would then fail
     the hook for modifying files.
 
+    First ``glitchygames font-cache-fill``, into the root the measurement reads, as
+    ``replay-metrics`` does (the Raspberry Pi's measurement, ``measure-on-raspberry-pi``, runs this
+    session there, so it fills there too).
+
     Usage:
         git add ...                  # What the commit will hold
         nox -s measure-staged        # Measure it, unless this machine already has
         git commit
     """
+    _glitchygames(session, *_FONT_CACHE_FILL[1:])
     session.run(
         'uv', 'run', '--locked', 'python', '-m', 'scripts.measure_staged_replays', external=True
     )
@@ -489,7 +721,8 @@ def docs_deploy(session: nox.Session) -> None:
 
     ``--no-measure`` skips the measurement (CircleCI's deploy after a merge to main: its machines
     vary, so their timings would be noise in the run ledger); the published ledger and any
-    pending rows are still merged and published.
+    pending rows are still merged and published. A measurement is preceded by
+    ``glitchygames font-cache-fill``, as in ``replay-metrics``.
 
     Usage:
         nox -s docs-deploy                  # Measure, build (graphs included) and push gh-pages
@@ -517,6 +750,8 @@ def docs_deploy(session: nox.Session) -> None:
         success_codes=_GIT_FETCH_STATUSES if build_only else [0],
     )
     if measure:
+        # A replay never downloads: fill first, into the root the measurement reads
+        _glitchygames(session, *_FONT_CACHE_FILL[1:])
         _glitchygames(session, 'measure', '--skip-dirty')
     if build_only:
         # A local build builds no games itself (scripts/mkdocs_hooks.py): build them here, so
@@ -865,6 +1100,10 @@ def test(session: nox.Session) -> None:
     CircleCI both come from the workspace, job and machine, so a rerun repeats them); a number,
     that seed's shuffle. The order is logged before the run and after a failure, and written to
     test-results/test-order.txt.
+
+    First the font cache fill (``_fill_font_cache``), in this session's environment: the tests
+    read the folder it fills and never download. A failed fill still runs the tests, then fails
+    the session naming it.
     """
     # The installed copy is built (not editable), so it has no git checkout: the stamp gives it
     # HEAD's commit, which the replay-metrics tests' child rebaselines record and compare. It is
@@ -872,6 +1111,7 @@ def test(session: nox.Session) -> None:
     # loses its stamp to this session's removal nor packages this one (BUGS.md #224.47)
     _install_from_lockfile(session)
     _stamp_installed_engine(session)
+    filled = _fill_font_cache(session)
 
     # The SDL drivers are left to the suite (tests/sdl_defaults.py defaults both to dummy, and
     # outside CI tests/driver_comparison.py also runs the native driver and compares the
@@ -939,8 +1179,11 @@ def test(session: nox.Session) -> None:
         )
     except CommandFailed:
         failed = True
-    if failed:
+    measured_only_repository_files = _measured_only_repository_files(session)
+    if failed or not measured_only_repository_files:
         session.error(f'The tests failed. {description}')
+    if not filled:
+        session.error(_font_cache_fill_failure())
 
 
 # The test files that read Markdown (each names a Markdown file in its code), which a docs-only
@@ -948,9 +1191,11 @@ def test(session: nox.Session) -> None:
 # 2026-11-20). tests/test_ci_config.py holds the list to exactly the test files that name one,
 # less MARKDOWN_NAMED_BUT_NOT_READ_TEST_FILES
 MARKDOWN_TEST_FILES = (
+    'src/apps/bitmappy/tests/test_bitmappy_packaging.py',
     'tests/benchmarks/test_demo_player_benchmarks.py',
     'tests/replay/tools/test_performance_pages.py',
     'tests/test_ansible_ai_service.py',
+    'tests/test_argument_system_docs.py',
     'tests/test_ci_change_scope.py',
     'tests/test_ci_config.py',
     'tests/test_claude_md.py',
@@ -979,7 +1224,36 @@ MARKDOWN_NAMED_BUT_NOT_READ_TEST_FILES = {
     'tests/replay/test_frames_equal_a_full_repaint.py': (
         "names plans/future-work.md only in an exclusion's reason text; reads no Markdown"
     ),
+    'tests/test_font_catalog_tool.py': (
+        'names COPYRIGHT.md in a fixture URL and origin; reads no repository Markdown'
+    ),
+    'tests/test_pinned_font_licenses_attributes.py': (
+        'names COPYRIGHT.md as a tool-written license path; reads no repository Markdown'
+    ),
 }
+
+
+def _measured_only_repository_files(session: nox.Session) -> bool:
+    """Check the test session's coverage data names only the repository's files.
+
+    A test's module planted in its temp folder passes the local report, which still finds the
+    file, and stops CI's combine machine, which does not (tests/coverage_measured_files.py).
+    No data file (a run with coverage off) has nothing to check.
+
+    Args:
+        session: The test session.
+
+    Returns:
+        False when the check named a file outside the repository.
+
+    """
+    if not Path(COVERAGE_DATA_FILE).is_file():
+        return True
+    try:
+        session.run('python', '-m', MEASURED_FILES_MODULE, COVERAGE_DATA_FILE)
+    except CommandFailed:
+        return False
+    return True
 
 
 @nox.session(python=list(TEST_PYTHONS[-1:]), reuse_venv=False, name='test-markdown', default=False)
@@ -988,11 +1262,15 @@ def test_markdown(session: nox.Session) -> None:
 
     On the installed, stamped engine as the test session has it, the dummy drivers only, in the
     files' own order. Coverage is off: a part of the suite can't reach the 100% rule, and the
-    change touched no code.
+    change touched no code. The font cache fill comes first, as the test session's (some of these
+    run demos, which draw text); a failed fill fails the session after the tests, naming it.
     """
     _install_from_lockfile(session)
     _stamp_installed_engine(session)
+    filled = _fill_font_cache(session)
     session.run('pytest', *MARKDOWN_TEST_FILES, '--no-cov', '--dummy-only')
+    if not filled:
+        session.error(_font_cache_fill_failure())
 
 
 # The tests that time real work against a tolerance (tests/harness.py's wall_clock marker) run
@@ -1213,6 +1491,11 @@ COVERAGE_REQUIRED_PERCENT = 100
 # The audit of a split CI job's share records (every test file and dealt test run once), run
 # before its coverage is combined: python -m with the repository root as the working directory
 SPLIT_AUDIT_MODULE = 'tests.circleci_split_records'
+# The check that coverage measured only the repository's files (a test's planted module in its
+# temp folder fails the combine machine's report), run on the combined data after the tests, and
+# the data file pytest-cov and coverage combine write
+MEASURED_FILES_MODULE = 'tests.coverage_measured_files'
+COVERAGE_DATA_FILE = '.coverage'
 
 
 def locked_version(*, package: str, lock: str) -> str:
@@ -1255,6 +1538,7 @@ def coverage_combine(session: nox.Session) -> None:
     directory = session.posargs[0] if session.posargs else str(COVERAGE_DATA_DIRECTORY)
     session.run('python', '-m', SPLIT_AUDIT_MODULE, directory)
     session.run('coverage', 'combine', '--keep', directory)
+    session.run('python', '-m', MEASURED_FILES_MODULE, COVERAGE_DATA_FILE)
     session.run('coverage', 'html')
     session.run('coverage', 'report', f'--fail-under={COVERAGE_REQUIRED_PERCENT}')
 
@@ -1298,12 +1582,16 @@ def test_random(session: nox.Session) -> None:
     minutes, not a full CI run. A failure names its seed and the command that replays
     that order in one process (``-n 0``: across workers the seed fixes the order but not which
     worker runs which test).
+
+    First the font cache fill (``_fill_font_cache``), in the run's throwaway environment, as the
+    test session's; a failed fill fails the run after its tests, naming it.
     """
     if session.posargs:
         seed = int(session.posargs[0])
     else:
         seed = secrets.randbelow(RANDOM_ORDER_SEED_LIMIT)
     environment = (*SHUFFLED_RUN_ENVIRONMENT, SHUFFLED_RUN_PYTHON)
+    filled = _fill_font_cache(session, runner=environment)
     shuffled = (
         *environment,
         'pytest',
@@ -1361,6 +1649,8 @@ def test_random(session: nox.Session) -> None:
             f'nox -s test-random -- {seed}). SKIP=test-random git push skips the check; file '
             f'what it found in BUGS.md'
         )
+    if not filled:
+        session.error(_font_cache_fill_failure())
 
 
 # The Linux X11 test image and the X server it draws on (XQuartz's display :0, over TCP)
@@ -1490,6 +1780,12 @@ def _start_pulseaudio(session: nox.Session) -> bool:
 
 # The container's setup before its command: the locked dev dependencies into the venv volume
 _LINUX_X11_SYNC = 'uv sync --frozen --extra dev --all-packages --no-install-package taplo --quiet'
+# The container's font cache fill, into the mounted checkout's default folder, which its harness
+# reads (tests/filled_font_cache.py): as every test session, before the tests
+_LINUX_X11_FONT_CACHE_FILL = (
+    f'{_FONT_CACHE_ROOT_VARIABLE}="$PWD/{DEFAULT_FILLED_FONT_CACHE_FOLDER.as_posix()}" '
+    f'uv run {" ".join(_FONT_CACHE_FILL)}'
+)
 
 
 def _run_in_linux_x11_container(
@@ -1601,7 +1897,10 @@ def test_linux_x11(session: nox.Session) -> None:
     command = session.posargs or [
         'sh',
         '-c',
-        f'{_LINUX_X11_SYNC} && uv run pytest -p no:randomly -p no:cacheprovider',
+        (
+            f'{_LINUX_X11_SYNC} && {_LINUX_X11_FONT_CACHE_FILL} && '
+            'uv run pytest -p no:randomly -p no:cacheprovider'
+        ),
     ]
     audio_driver = 'pulseaudio' if _start_pulseaudio(session) else 'dummy'
     _run_in_linux_x11_container(session, command=command, audio_driver=audio_driver)
@@ -2756,7 +3055,8 @@ def compare_drivers(session: nox.Session) -> None:
     `test-linux-x11` does. Other arguments after `--` select tests, e.g. `nox -s
     compare-drivers -- tests/scenes`. The host runs use the project's own environment (`uv
     run`), as a developer's `uv run pytest` does; each names its driver, so none starts a
-    comparison of its own.
+    comparison of its own. The font cache fill (`nox -s font-cache`) runs first, in that
+    environment.
     """
     options = _compare_drivers_arguments(session)
     if options.skip_when_frames_cannot_change:
@@ -2764,6 +3064,9 @@ def compare_drivers(session: nox.Session) -> None:
         if reason is not None:
             session.log(reason)
             return
+    # The runs read the font cache the fill makes (tests/filled_font_cache.py), in the project's
+    # environment as they run; a failed fill stops the comparison, as a run would fail on it
+    _glitchygames(session, *_FONT_CACHE_FILL[1:], environment=_filled_font_cache_environment())
     output = _COMPARE_DRIVERS_OUTPUT
     with _only_comparison(session, lock_path=_COMPARE_DRIVERS_LOCK):
         _set_aside_previous_comparison(output=output, previous=_COMPARE_DRIVERS_PREVIOUS)
@@ -3025,6 +3328,24 @@ def timer_report(session: nox.Session) -> None:
     session.run('python', 'scripts/timer_report.py')
 
 
+@nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='font-sources', default=False)
+def font_sources(session: nox.Session) -> None:
+    """Fetch every remote font source of every font catalog and compare it with its pin.
+
+    Development only, run by hand: it uses the network, so it is in neither the pre-push gate
+    nor CI (a host's answer can change with nothing changed here, and tests never fetch).
+    scripts/check_font_sources.py prints one line per source (Fontsource files, GitHub release
+    assets and archive members, license artifacts with a URL origin) and fails when any differs
+    from its catalog pin. Run it after adding or changing a catalog's remote sources.
+
+    Usage:
+        nox -s font-sources                                   # Every font catalog under src/
+        nox -s font-sources -- --catalog path/to/catalog.toml # One catalog
+    """
+    _install_from_lockfile(session, all_extras=False)
+    session.run('python', '-m', 'scripts.check_font_sources', *session.posargs)
+
+
 # The only places with tests that take pytest-benchmark's ``benchmark`` fixture. performance-test
 # collects just these: given the whole suite, --benchmark-only collected every test and skipped
 # all the others. tests/test_benchmark_paths.py fails if a benchmark is added anywhere else
@@ -3042,8 +3363,12 @@ def performance_test(session: nox.Session) -> None:
     The results table goes to the log only. ``--benchmark-save`` wrote a run into the tracked
     ``.benchmarks/`` on every run, which nothing reads (plans/2026-11-04-performance-page-
     comparison.md, Step 3; the owner, 2026-11-23: no file a benchmark writes may get committed).
+    The font cache fill comes first (``_fill_font_cache``): the benchmarks run under the harness,
+    which reads the folder it fills.
     """
     _install_from_lockfile(session)
+    if not _fill_font_cache(session):
+        session.error(_font_cache_fill_failure())
 
     # Override addopts to avoid conflict with --cov flags from pyproject.toml. Its import mode
     # stays: pytest's default one changes sys.path as a tests package is entered

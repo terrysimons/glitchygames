@@ -8,11 +8,12 @@ correctly in parallel test environments with mocked display surfaces.
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING, override
 
 import pygame
 import pytest
 
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.transitions.base import Transition, TransitionState
 from glitchygames.transitions.elevator import ElevatorTransition
 from glitchygames.transitions.fade import (
@@ -21,6 +22,9 @@ from glitchygames.transitions.fade import (
 )
 from glitchygames.transitions.slide import SlideTransition
 from glitchygames.transitions.wipe import WipeTransition
+
+if TYPE_CHECKING:
+    from pygame.typing import Point, RectLike
 
 
 @pytest.fixture
@@ -342,13 +346,14 @@ class BlitAreaRecordingSurface(pygame.Surface):
     def __init__(self, size: tuple[int, int]) -> None:
         """Initialize the recording surface."""
         super().__init__(size)
-        self.blit_areas: list[pygame.Rect | None] = []
+        self.blit_areas: list[RectLike | None] = []
 
+    @override
     def blit(
         self,
         source: pygame.Surface,
-        dest: tuple[int, int] | pygame.Rect,
-        area: pygame.Rect | None = None,
+        dest: Point | RectLike = (0, 0),
+        area: RectLike | None = None,
         special_flags: int = 0,
     ) -> pygame.Rect:
         """Record the area argument, then blit normally."""
@@ -368,7 +373,7 @@ class TestElevatorTransitionClamp:
         for _ in range(20):
             transition.update(0.05)
             transition.render(screen)
-            area = screen.blit_areas[0]
+            area = pygame.Rect(required(screen.blit_areas[0], what='the area of the first blit'))
             assert 0 <= area.top <= transition._total_scroll
             screen.blit_areas.clear()
 

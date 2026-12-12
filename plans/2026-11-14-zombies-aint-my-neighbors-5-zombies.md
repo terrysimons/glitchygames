@@ -70,7 +70,7 @@ always comes back.
 | Touching shrinks both hitboxes by the 4 px margin (the engine's function shrinks one sprite's rect) | The plan named the engine's function; applying it to each sprite is its use | A touch that feels a few pixels too forgiving |
 | The neighborhood golden is recorded at 660 script frames (11 s; 812 with its tail), not 330 | At 330 (5.5 s) no TV has spawned (the first wait is at least 6 s), so the golden would not cover spawning; at 660 every TV's first zombie is in it (41.6 KB) | A larger fixture |
 | Knockout timers end within `TIME_TOLERANCE` (1e-9 s) of their time | Thirty frame times of 1/60 s add up to 0.49999..., so each 0.5 s step ran one frame long; regression tests pin each step to its exact frames | None |
-| Kid and zombie share one frame-showing path (`MirrorCache.show_frame`) | Mirroring and the hitbox's flip must agree; parallel copies drift | None |
+| Kid and zombie share one frame-showing path (`hit_effects.show_frame`, the engine's `mirrored`; `MirrorCache.show_frame` until 2026-11-24) | Mirroring and the hitbox's flip must agree; parallel copies drift | None |
 
 ## Found while building
 

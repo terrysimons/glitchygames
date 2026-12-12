@@ -58,7 +58,12 @@ then (`tests/world/test_golden_traces.py`).
   the engine's world-space changes.
 - Each test replays the same scripted run in-process, through the golden-trace harness
   (`src/glitchygames/replay/tools/golden_traces.py`), and compares every sprite's rect and
-  visibility, frame by frame.
+  visibility, frame by frame, and the draw order of the sprites visible in both runs, by the
+  replay's own rule (`draw_order_difference` in `src/glitchygames/replay/driver.py`).
+- `uv run python -m scripts.measure_golden_trace_draw_order [GAME_KEY ...]` measures that order
+  without failing anything: per game, the frames whose draw order differs (with the pair), the
+  frames whose whole group order differs (invisible sprites included) and the frames whose visible
+  sprites differ. Run it before changing how sprites are ordered.
 - A difference fails unless an `EXPECTED_DIFFERENCES` entry explains it, and an entry that
   explains nothing fails too, so the list cannot go stale.
 - Later games are covered by their golden replays instead.

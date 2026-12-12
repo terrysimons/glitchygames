@@ -39,6 +39,8 @@ from tests.workspace_sources import scanned_source_files, write_project_with_mem
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 SCRIPTS_DIRECTORY = 'scripts'
 
 OFFENDING_SOURCE = """\

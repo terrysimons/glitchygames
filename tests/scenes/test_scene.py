@@ -14,12 +14,14 @@ from glitchygames.backgrounds import (
     background_pattern_surface,
     set_active_default_background_pattern,
 )
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.color import BLUE, RED
 from glitchygames.engine_context import EngineContext
 from glitchygames.events import ALL_EVENTS, FPSEVENT, JOYBATTERYUPDATED, SDL_ONLY_EVENT_TYPE_NAMES
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.interfaces import SceneInterface
+from glitchygames.lighting.lights import DEFAULT_LIGHT_SET
+from glitchygames.lighting.scene import SceneLighting
 from glitchygames.opacity import OPAQUE, has_per_pixel_alpha
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.performance import adaptive_clamping as adaptive_clamping_module
@@ -89,9 +91,10 @@ class RecordingSprite(pygame.sprite.DirtySprite):
 
         """
         super().__init__()
-        self.image = pygame.Surface((8, 8))
-        self.image.fill(RED)
-        self.rect = self.image.get_rect()
+        image = pygame.Surface((8, 8))
+        image.fill(RED)
+        self.image = image
+        self.rect = image.get_rect()
         self.dirty = dirty
         self.is_active = is_active
         self.name = name
@@ -806,6 +809,73 @@ class TestSceneAnimatesByTime:
             scene.update()
 
         assert sprite.frame_manager.current_frame == 0
+
+    def test_a_playing_sprite_keeps_animating_once_drawn(self):
+        """A playing sprite whose dirty flag the draw cleared still advances, frame after frame.
+
+        LayeredDirty resets dirty 1 to 0 when it draws a sprite, so gating the update on dirty
+        froze any animation not pinned at dirty 2 after its first frame change.
+        """
+        scene = Scene()
+        sprite = self._two_frame_sprite(scene)
+        sprite.is_looping = True
+        sprite.dirty = 1
+        shown_frames = []
+        for _ in range(4):
+            sprite.dirty = 0  # what drawing it does
+            scene.dt_tick(0.1)
+            scene.update()
+            shown_frames.append(sprite.frame_manager.current_frame)
+
+        assert shown_frames == [1, 0, 1, 0]
+
+    def test_a_paused_clean_sprite_is_left_alone(self, mocker):
+        """A clean sprite that is not playing is still skipped: nothing of it changes."""
+        scene = Scene()
+        sprite = self._two_frame_sprite(scene)
+        sprite.pause()
+        sprite.dirty = 0
+        update = mocker.spy(sprite, 'update')
+
+        scene.dt_tick(0.1)
+        scene.update()
+
+        update.assert_not_called()
+
+
+class TestSceneLighting:
+    """Every scene has lighting, empty at first, lit by the engine's step after update()."""
+
+    def test_a_new_scene_has_lighting_without_lights(self):
+        """Scene.lighting exists from the start and lights nothing."""
+        scene = Scene()
+
+        assert isinstance(scene.lighting, SceneLighting)
+        assert scene.lighting.lights is None
+
+    def test_update_leaves_the_lighting_to_the_lighting_step(self, mocker):
+        """update() runs the frame's sprite updates only: lighting is a later step of its own."""
+        scene = Scene()
+        TestSceneAnimatesByTime._two_frame_sprite(scene)
+        scene.lighting.lights = DEFAULT_LIGHT_SET
+        light_sprites = mocker.spy(scene.lighting, 'light_sprites')
+
+        scene.update()
+
+        light_sprites.assert_not_called()
+
+    def test_the_lighting_step_lights_the_scenes_sprites(self, mocker):
+        """light_sprites() hands the scene's sprites to its lighting, which binds them."""
+        scene = Scene()
+        sprite = TestSceneAnimatesByTime._two_frame_sprite(scene)
+        scene.lighting.lights = DEFAULT_LIGHT_SET
+        light_sprites = mocker.spy(scene.lighting, 'light_sprites')
+
+        scene.light_sprites()
+
+        light_sprites.assert_called_once_with(sprites=scene.all_sprites)
+        assert sprite.lighting is not None
+        assert sprite.image is sprite.lit_frame_with_look()
 
 
 class TestSceneCleanup:
@@ -1682,17 +1752,6 @@ class TestLogJitterStats:
 
         mock_log.info.assert_called()
 
-    def test_log_jitter_stats_handles_exception_gracefully(self, mocker):
-        """Test that _log_jitter_stats handles exceptions without crashing."""
-        manager = SceneManager()
-        manager.fps_log_interval_ms = 'invalid'  # type: ignore[invalid-assignment]  # Will cause ValueError in float()
-
-        mock_timer = mocker.Mock()
-        mock_timer.ns_now.return_value = 1_000_000_000
-
-        # Should not raise
-        manager._log_jitter_stats(mock_timer, wake_ns=2000, deadline_ns=1000)
-
 
 class TestLogJitterInterval:
     """Test SceneManager._log_jitter_interval() method."""
@@ -1789,50 +1848,42 @@ class TestHandleFramePacing:
 
         mock_log_jitter.assert_called_once_with(mock_timer, 2_000_100, 2_000_000)
 
-    def test_handle_frame_pacing_fallback_with_target_fps(self, mocker):
-        """Test frame pacing falls back to clock.tick when no timer but target_fps > 0."""
-        manager = SceneManager()
-        manager.target_fps = 60
+    def test_a_manager_without_an_engine_paces_through_the_clock_door(self, mocker):
+        """The fallback timer waits with glitchygames.clock's delay, not a clock of its own.
 
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
+        A 50 ms period from tick 1000 ms waits 50 ms through ``clock.raw_delay``.
+        """
+        manager = SceneManager()
+        mocker.patch('glitchygames.clock.raw_ticks_milliseconds', return_value=1000)
+        delay = mocker.patch('glitchygames.clock.raw_delay')
 
         manager._handle_frame_pacing(
-            timer=None,
-            period_ns=0,
+            timer=manager.fallback_pacing_timer,
+            period_ns=50_000_000,
             prev_deadline_ns=None,
             paced_seconds=None,
         )
 
-        mock_clock_tick.assert_called_once_with(60)
+        delay.assert_called_once_with(50)
 
-    def test_handle_frame_pacing_fallback_unlimited_fps(self, mocker):
-        """Test frame pacing falls back to clock.tick() when no timer and target_fps is 0."""
+    def test_handle_frame_pacing_uncapped_with_a_timer_waits_for_nothing(self, mocker):
+        """A 0 ns period (target 0 FPS) has no deadline: the timer is neither asked nor slept."""
         manager = SceneManager()
         manager.target_fps = 0
-
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
+        mock_timer = mocker.Mock()
 
         manager._handle_frame_pacing(
-            timer=None,
-            period_ns=0,
-            prev_deadline_ns=None,
-            paced_seconds=None,
+            timer=mock_timer, period_ns=0, prev_deadline_ns=None, paced_seconds=None
         )
 
-        mock_clock_tick.assert_called_once_with()
+        mock_timer.compute_deadline.assert_not_called()
+        mock_timer.sleep_until_next.assert_not_called()
 
     def test_handle_frame_pacing_never_waits_for_an_unpaced_frame(self, mocker):
-        """paced_seconds 0.0 (a headless replay): no timer deadline and no clock tick."""
+        """paced_seconds 0.0 (a headless replay): no timer deadline and no sleep."""
         manager = SceneManager()
         manager.target_fps = 60
         mock_timer = mocker.Mock()
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
 
         manager._handle_frame_pacing(
             timer=mock_timer,
@@ -1846,16 +1897,12 @@ class TestHandleFramePacing:
 
         mock_timer.compute_deadline.assert_not_called()
         mock_timer.sleep_until_next.assert_not_called()
-        mock_clock_tick.assert_not_called()
 
-    def test_handle_frame_pacing_never_mixes_backends_for_a_sub_nanosecond_period(self, mocker):
-        """A positive period that rounds to 0 ns with a timer: no deadline and no clock tick."""
+    def test_handle_frame_pacing_waits_for_nothing_for_a_sub_nanosecond_period(self, mocker):
+        """A positive period that rounds to 0 ns with a timer: no deadline and no sleep."""
         manager = SceneManager()
         manager.target_fps = 60
         mock_timer = mocker.Mock()
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
 
         manager._handle_frame_pacing(
             timer=mock_timer, period_ns=0, prev_deadline_ns=None, paced_seconds=1e-10
@@ -1863,21 +1910,6 @@ class TestHandleFramePacing:
 
         mock_timer.compute_deadline.assert_not_called()
         mock_timer.sleep_until_next.assert_not_called()
-        mock_clock_tick.assert_not_called()
-
-    def test_handle_frame_pacing_without_a_timer_ticks_at_the_paced_period(self, mocker):
-        """A positive paced period replaces the target FPS for the pygame clock."""
-        manager = SceneManager()
-        manager.target_fps = 60
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
-
-        manager._handle_frame_pacing(
-            timer=None, period_ns=0, prev_deadline_ns=None, paced_seconds=0.25
-        )
-
-        mock_clock_tick.assert_called_once_with(4.0)
 
 
 class TestFinishFrameMeasurement:
@@ -1992,15 +2024,10 @@ class TestPostFpsEvent:
         assert posted[0].fps == pytest.approx(1.0 / 0.016)
 
     def test_post_fps_event_never_falls_back_to_the_clock(self, mocker):
-        """A zero frame time posts 0 FPS: pygame's pacing clock is never consulted.
-
-        The clock is real time a replay cannot serve (see SceneManager._post_fps_event).
-        """
+        """A zero frame time posts 0 FPS, never a real-time clock's (a replay cannot serve one)."""
         manager = SceneManager()
         manager.dt = 0  # dt is zero: no frame time to measure FPS from
 
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        manager.pacing_fallback_clock.get_fps.return_value = 60.0
         pygame.event.clear()  # the real queue: only this test's posts
 
         manager._post_fps_event()
@@ -2008,7 +2035,6 @@ class TestPostFpsEvent:
         posted = pygame.event.get(eventtype=FPSEVENT)
         assert len(posted) == 1
         assert posted[0].fps == 0.0
-        manager.pacing_fallback_clock.get_fps.assert_not_called()
 
 
 class TestTrackPerformance:
@@ -2045,21 +2071,6 @@ class TestTrackPerformance:
         assert recorded_values[0] != recorded_values[1]
         assert abs(recorded_values[0] - 400.0) < 1e-6
         assert abs(recorded_values[1] - 412.5) < 1e-6
-
-    def test_track_performance_does_not_call_clock_get_fps(self, mocker):
-        """Pygame's 10-frame clock counter is never consulted."""
-        manager = SceneManager()
-        manager.dt = 0.016
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        manager.pacing_fallback_clock.get_fps.return_value = 999.0
-        mock_get_fps = manager.pacing_fallback_clock.get_fps
-        track_fps_from_event = self._patch_performance_manager(mocker)
-
-        manager._track_performance(processing_time=0.008)
-
-        mock_get_fps.assert_not_called()
-        recorded_fps = track_fps_from_event.call_args.args[1]
-        assert abs(recorded_fps - 62.5) < 1e-6
 
     def test_track_performance_zero_dt_records_zero(self, mocker):
         """A zero dt records 0.0 rather than dividing by zero."""
@@ -2286,15 +2297,19 @@ class TestSceneManagerQuitGame:
 class TestSceneManagerGetattrDeeper:
     """Test SceneManager.__getattr__ proxy method."""
 
-    def test_getattr_proxies_event_method_to_active_scene(self, mocker):
+    def test_getattr_proxies_event_method_to_active_scene(self):
         """Test __getattr__ proxies on_*_event calls to active scene."""
+
+        class CustomEventScene(Scene):
+            def on_custom_test_event(self, event: object) -> None:
+                """A handler only this scene has."""
+
         manager = SceneManager()
-        scene = Scene()
-        scene.on_custom_test_event = mocker.Mock()  # type: ignore[unresolved-attribute]
+        scene = CustomEventScene()
         manager.active_scene = scene
 
         handler = manager.on_custom_test_event
-        assert handler is scene.on_custom_test_event  # type: ignore[unresolved-attribute]
+        assert handler == scene.on_custom_test_event
 
     def test_getattr_raises_for_non_event_attributes(self, mocker):
         """Test __getattr__ raises AttributeError for non-event attributes."""
@@ -2392,15 +2407,12 @@ class TestSceneManagerPostFpsEvent:
         """With a zero dt _post_fps_event posts 0 FPS, never pygame's clock.get_fps."""
         manager = SceneManager()
         manager.dt = 0
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        manager.pacing_fallback_clock.get_fps.return_value = 60.0
 
         pygame.event.clear()  # the real queue: only this test's posts
         manager._post_fps_event()
         posted = pygame.event.get(eventtype=FPSEVENT)
         assert len(posted) == 1
         assert posted[0].fps == 0.0
-        manager.pacing_fallback_clock.get_fps.assert_not_called()
 
 
 class TestSceneManagerUpdateDisplay:
@@ -2695,7 +2707,8 @@ class TestSceneRender:
         """render() clears to the background, draws the sprites, and keeps the changed rects."""
         scene = Scene()
         sprite = RecordingSprite(dirty=1)
-        sprite.rect.topleft = (40, 30)
+        sprite_rect = required(sprite.rect, what="the sprite's rect")
+        sprite_rect.topleft = (40, 30)
         scene.all_sprites.add(sprite)
         screen = pygame.display.get_surface()
         assert screen is not None
@@ -2710,7 +2723,7 @@ class TestSceneRender:
         del drawn_pixels  # release the display's pixel lock
         # The changed rects cover the sprite (a group's first draw reports the whole screen)
         assert scene.rects is not None
-        assert any(pygame.Rect(rect).contains(sprite.rect) for rect in scene.rects)
+        assert any(pygame.Rect(rect).contains(sprite_rect) for rect in scene.rects)
 
 
 class TestSceneOnKeyDownEventDeeper:
@@ -2887,7 +2900,9 @@ class TestSceneManagerCleanupAndSetup:
 
         manager._setup_new_scene(scene)
         scene.setup.assert_called_once()
-        assert scene.game_engine is manager._game_engine  # type: ignore[unresolved-attribute]
+        # The scene reaches the engine through its scene manager, not an attribute of its own
+        assert scene.scene_manager.game_engine is manager._game_engine
+        assert 'game_engine' not in vars(scene)
 
     def test_setup_new_scene_none(self):
         """Test _setup_new_scene does nothing with None scene."""
@@ -3097,6 +3112,9 @@ class TestSceneManagerGameEvents:
         manager.on_game_event(event)
         callback.assert_called_once_with(event)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', '(call self.register_game_event(<event subtype>, <event data>))'
+    )
     def test_on_game_event_unregistered(self, mocker):
         """Test on_game_event logs error for unregistered event."""
         manager = SceneManager()
@@ -3284,3 +3302,43 @@ class TestMissingDisplaySurfaceStopsTheScene:
 
         with pytest.raises(MissingValueError, match=f'^{re.escape(NO_DISPLAY_SURFACE)}$'):
             scene.background_pattern = BackgroundPattern.CHANNEL_THREE
+
+
+class _PlayerScene(Scene):
+    """A scene with a screen-space ``player`` sprite in the given dirty mode."""
+
+    def __init__(self, *, player_mode: int) -> None:
+        self.player_mode = player_mode
+        super().__init__()
+
+    def setup(self) -> None:
+        """Add the player, in its mode."""
+        self.player = RecordingSprite(name='player')
+        self.all_sprites.add(self.player)
+        self.player.dirty = self.player_mode
+
+
+class TestTransitionCaptureKeepsThePlayersMode:
+    """The screenshots of a transition hide the player, then give it back its own mode.
+
+    A player at 0 or 1 is marked to draw once (it was hidden, then shown); one pinned at 2 stays
+    pinned. The capture used to leave every player at 2
+    (bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md).
+    """
+
+    @pytest.mark.parametrize(('before', 'after'), [(0, 1), (1, 1), (2, 2)])
+    def test_both_players_keep_their_mode(self, mocker, before, after):
+        """The leaving and the arriving player end the capture in their own mode."""
+        scene_manager = SceneManager()
+        leaving = _PlayerScene(player_mode=before)
+        scene_manager.switch_to_scene(leaving)
+        leaving.player.dirty = before
+        arriving = _PlayerScene(player_mode=before)
+
+        scene_manager._start_transition(arriving, mocker.Mock())
+
+        assert scene_manager.active_scene is arriving
+        assert leaving.player.dirty == after
+        assert arriving.player.dirty == after
+        assert leaving.player.visible
+        assert arriving.player.visible

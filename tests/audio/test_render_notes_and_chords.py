@@ -23,7 +23,8 @@ def test_onsets_after_rests_land_on_exact_frames():
 
 def test_a_sound_lasts_until_its_last_note_releases():
     """Length is the last note's end plus the release."""
-    envelope = EnvelopeSpec(attack=0.0, decay=0.0, sustain=1.0, release=0.1)
+    # Sustain 0.4: the first note's release overlaps the second, and at full level they clip
+    envelope = EnvelopeSpec(attack=0.0, decay=0.0, sustain=0.4, release=0.1)
     samples = render_sound(notes_spec('A4:0.2 C5:0.3', envelope=envelope)).samples
     assert len(samples) == round(0.2 * SAMPLE_RATE) + round(0.3 * SAMPLE_RATE) + round(
         0.1 * SAMPLE_RATE
@@ -32,7 +33,8 @@ def test_a_sound_lasts_until_its_last_note_releases():
 
 def test_a_chords_spectrum_holds_each_pitch():
     """Each pitch of a chord stands out in the spectrum."""
-    instrument = Instrument(wave='sine', envelope=HELD_ENVELOPE)
+    # Normalized: three full-level sines sum past full scale and clip
+    instrument = Instrument(wave='sine', envelope=HELD_ENVELOPE, normalize=True)
     samples = render_sound(spec_for(instrument, chord=('C4', 'E4', 'G4'), length=1.0)).samples
     for frequency in (261.626, 329.628, 391.995):
         assert spectrum_peak_db(samples, frequency) > -3

@@ -208,10 +208,7 @@ class TestBitmapPixelSpritePixelColor:
     def test_pixel_color_setter_rgb_preserves_all_channels(self, default_pixel_sprite):
         """Test that RGB to RGBA conversion preserves all three color channels."""
         default_pixel_sprite.pixel_color = (10, 20, 30)
-        assert default_pixel_sprite.pixel_color[0] == 10
-        assert default_pixel_sprite.pixel_color[1] == 20
-        assert default_pixel_sprite.pixel_color[2] == 30
-        assert default_pixel_sprite.pixel_color[3] == 255  # type: ignore[index-out-of-bounds]
+        assert tuple(default_pixel_sprite.pixel_color) == (10, 20, 30, 255)
 
 
 class TestBitmapPixelSpriteUpdate:

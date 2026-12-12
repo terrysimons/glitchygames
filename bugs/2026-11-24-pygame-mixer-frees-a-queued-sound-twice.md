@@ -7,8 +7,8 @@
   second in the same process. The recording game's Mr. Muncher projector (a live voice) was never
   stopped, and the replay game's projector started on the same mixer channel while that channel
   still played one chunk with another queued.
-- **Status**: Fixed (2026-11-24, `fix/live-voices-keep-their-sounds`, the fix commit of
-  `feature/mascot-demo` on its own). The pygame-ce defect itself is open upstream (below).
+- **Status**: Fixed (2026-11-24): on main by #313 (the fix alone, from main), and the same fix on
+  `feature/mascot-demo`. The pygame-ce defect itself is open upstream (below).
 - **Priority**: High. Heap corruption in the engine's audio path: it crashed a golden test in up to
   half the group runs, and the corruption can also pass silently or hang.
 - **Root Cause**: pygame-ce 2.5.8's `endsound_callback` (`src_c/mixer.c`) runs

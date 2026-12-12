@@ -342,7 +342,6 @@ class NeighborhoodScene(RosterScene):
         self.music = music.StageMusic()
         # The sprites built ahead on the stage card (feature plan 9): every sprite comes from it
         self.kit = kit if kit is not None else SpriteKit()
-        self.mirror_cache = self.kit.mirror_cache
         self.yard_bounds = pygame.Rect(0, 0, YARD_WIDTH, YARD_HEIGHT)
         self.kids: dict[int, Kid] = {}
         self._yard_drawn = False

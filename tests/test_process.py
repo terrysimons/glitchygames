@@ -25,6 +25,8 @@ from glitchygames.process import ErrorOutput, OutputCapture, start_command, stop
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOPPED
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # SIGKILL's number on POSIX (Windows' signal module has no SIGKILL)
 SIGKILL_NUMBER = 9
 
@@ -588,6 +590,7 @@ class TestStopCommandEmptiesTheGroup:
 
         return killpg, calls
 
+    @pytest.mark.expected_log('WARNING', 'glitchygames.process', 'Process group')
     def test_a_member_left_after_a_gentle_stop_gets_the_grace_then_is_killed(self, mocker):
         """It may still be handling the signal: looked at for the grace, then killed."""
         child = mocker.Mock(pid=4242)
@@ -606,6 +609,7 @@ class TestStopCommandEmptiesTheGroup:
             (4242, SIGKILL_NUMBER),
         ]
 
+    @pytest.mark.expected_log('WARNING', 'glitchygames.process', 'Process group')
     def test_killing_after_a_gentle_stop_is_logged(self, mocker, caplog):
         """A member still tearing down loses its cleanup to the kill: said, so it can be found."""
         child = mocker.Mock(pid=4242)
@@ -625,6 +629,7 @@ class TestStopCommandEmptiesTheGroup:
             )
         ]
 
+    @pytest.mark.expected_log('WARNING', 'glitchygames.process', 'Process group')
     def test_a_group_that_outlives_the_kill_raises_naming_it(self, mocker):
         """Never a silent return: the error names the group and how to list what is left."""
         child = mocker.Mock(pid=4242)
@@ -642,6 +647,7 @@ class TestStopCommandEmptiesTheGroup:
 
         assert calls[-self.LOOKS_IN_A_GRACE :] == [(4242, SIGKILL_NUMBER)] * self.LOOKS_IN_A_GRACE
 
+    @pytest.mark.expected_log('WARNING', 'glitchygames.process', 'Process group')
     def test_the_error_names_each_survivor_by_pid_and_command_line(self, mocker):
         """What ps lists in the group is named, so the survivor can be found and stopped."""
         child = mocker.Mock(pid=4242)
@@ -666,6 +672,7 @@ class TestStopCommandEmptiesTheGroup:
             '4250 /bin/sleep 60; 4251 /usr/bin/python3 worker.py --role audio'
         )
 
+    @pytest.mark.expected_log('WARNING', 'glitchygames.process', 'Process group')
     def test_a_group_ps_lists_only_zombies_of_is_not_a_survivor(self, mocker):
         """Zombies run nothing: a group still answering with only zombies in it ends quietly.
 
@@ -775,7 +782,19 @@ class TestStopCommand:
 
     # By name, read in the test: the parameters are built at collection, also on Windows, whose
     # signal module has no SIGKILL (the class is skipped there, its parameters are not)
-    @pytest.mark.parametrize('first_signal_name', ['SIGTERM', 'SIGKILL'])
+    @pytest.mark.parametrize(
+        'first_signal_name',
+        [
+            # The gentle stop gives the member a grace, then kills it, and says so
+            pytest.param(
+                'SIGTERM',
+                marks=pytest.mark.expected_log(
+                    'WARNING', 'glitchygames.process', 'still has processes a grace after'
+                ),
+            ),
+            'SIGKILL',
+        ],
+    )
     def test_a_member_the_group_signal_missed_is_stopped_too(
         self, tmp_path, mocker, first_signal_name
     ):
@@ -878,6 +897,7 @@ class TestStopCommand:
         assert f'Process group {child.pid} still has processes' in str(raised.value)
         assert f'{member_pid} sleep 60' in str(raised.value)
 
+    @pytest.mark.expected_log('WARNING', 'glitchygames.process', 'Process group')
     def test_a_group_left_with_only_an_unreaped_zombie_counts_as_empty(self, mocker):
         """A zombie runs nothing: a group holding only zombies is not a group that survived.
 

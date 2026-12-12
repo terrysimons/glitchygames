@@ -135,6 +135,8 @@ if TYPE_CHECKING:
     from glitchygames.inner_game import InnerGame
     from glitchygames.replay.pacer import TickBudget
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Every golden, then every bundled demo: (console script, recording)
 RECORDINGS = every_golden_and_bundled_demo(project_root=PROJECT_ROOT)

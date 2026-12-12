@@ -48,6 +48,8 @@ from tests.workspace_sources import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Bitmappy's package when it was in the engine (it is the member src/apps/bitmappy now)
 BITMAPPY_PACKAGE = 'glitchygames.bitmappy'
@@ -179,8 +181,14 @@ def test_member_tests_get_the_tests_relaxations(member):
     # src/games/*/tests/**/*.py: one glob per layer (games, demos, apps)
     layer = repository_path(member.directory.parent)
     assert per_file_ignores[f'{layer}/*/tests/**/*.py'] == per_file_ignores['tests/**/*.py']
-    # ty leaves tests out (it misreads mocker.patch), a member's as tests/ (pre-flight C12)
-    assert f'{layer}/*/tests' in root_pyproject()['tool']['ty']['src']['exclude']
+    # ty checks a member's tests as it checks tests/: the member's path, which holds them, is
+    # included, and only a folder still on the way to zero findings is excluded, by name
+    # (plans/2026-11-26-ty-checks-the-tests.md; pre-flight C12 left all tests out because ty
+    # misread mocker.patch, which it no longer does)
+    ty_source = root_pyproject()['tool']['ty']['src']
+    assert 'tests' in ty_source['include']
+    assert repository_path(member.directory) in ty_source['include']
+    assert f'{layer}/*/tests' not in ty_source['exclude']
 
     environments = pyright_configuration()['executionEnvironments']
     roots = [environment['root'] for environment in environments]
@@ -205,6 +213,21 @@ def test_member_tests_get_the_tests_relaxations(member):
         # A src layout's packages are not at the member's root, where pyright looks first
         if import_root != member.directory:
             assert repository_path(import_root) in member_extra_paths
+
+
+def test_ty_excludes_only_member_tests_not_yet_checked():
+    """The ty exclude list names whole member test folders (and tool folders), nothing stale.
+
+    Each is a member's tests on the way to zero findings (plans/2026-11-26-ty-checks-the-tests.md);
+    one that reaches it comes off the list, so a name here must still be a member's tests.
+    """
+    member_tests = {repository_path(member.tests_directory) for member in MEMBERS}
+    # browser/boot.py is one top-level await (PyScript's), invalid syntax to a type checker; what
+    # it runs, browser/browser_boot.py, is checked (the owner put browser/ under both, 2026-12-08)
+    never_checkable = {'browser/boot.py'}
+    excluded = set(root_pyproject()['tool']['ty']['src']['exclude']) - {'.venv', '.nox'}
+    excluded -= never_checkable
+    assert excluded <= member_tests, sorted(excluded - member_tests)
 
 
 @pytest.mark.parametrize('member', MEMBERS, ids=member_name)
@@ -846,6 +869,92 @@ def test_the_src_layout_guard_names_each_package_outside_src(tmp_path):
     offences = members_with_packages_outside_src(members=[flat_member, src_member, mixed_member])
 
     assert offences == ['flat-game: flat_game', 'mixed-game: mixed_game']
+
+
+def test_every_package_in_a_members_src_is_its_wheels():
+    """No member keeps Python in its src/ that its wheel leaves out (a package, module or folder).
+
+    Every guard here (coverage, vulture, bandit, the declared imports) reads a member's packages
+    from its wheel's list, so a package kept beside them unshipped would be scanned by none: code
+    that is not shipped is a member of its own (the Mascot Demo's art code, mascot-demo-art; the
+    owner, 2026-11-24).
+    """
+    assert unshipped_packages_in_member_sources(members=MEMBERS) == []
+
+
+def unshipped_packages_in_member_sources(*, members: Sequence[WorkspaceMember]) -> list[str]:
+    """List each piece of Python in a member's ``src/`` that its wheel does not ship.
+
+    That is a top-level module (``src/tool.py``), or a folder holding a ``.py`` file at any depth
+    (a package, with or without ``__init__.py``); a folder of data alone is not.
+
+    Args:
+        members: The workspace's members.
+
+    Returns:
+        ``<distribution>: <path below the member>`` for each, in member order.
+
+    """
+    offences: list[str] = []
+    for member in members:
+        source_directory = member.directory / 'src'
+        if not source_directory.is_dir():
+            continue
+        shipped = set(member.package_directories)
+        offences.extend(
+            f'{member.distribution}: {candidate.relative_to(member.directory).as_posix()}'
+            for candidate in sorted(source_directory.iterdir())
+            if candidate not in shipped
+            and (
+                (candidate.is_file() and candidate.suffix == '.py')
+                or (candidate.is_dir() and any(candidate.rglob('*.py')))
+            )
+        )
+    return offences
+
+
+def test_the_unshipped_package_guard_names_python_the_wheel_leaves_out(tmp_path):
+    """An art package, a loose module and a folder of modules beside the shipped one are named.
+
+    A folder of data alone, and anything beside a flat member's package, are not.
+    """
+    src_member = WorkspaceMember(
+        directory=tmp_path / 'src' / 'games' / 'space-game',
+        distribution='space-game',
+        import_packages=('space_game',),
+        package_relative_paths=(Path('src') / 'space_game',),
+        console_scripts=(),
+    )
+    flat_member = WorkspaceMember(
+        directory=tmp_path / 'src' / 'games' / 'flat-game',
+        distribution='flat-game',
+        import_packages=('flat_game',),
+        console_scripts=(),
+    )
+    for package_directory in (
+        *src_member.package_directories,
+        src_member.directory / 'src' / 'space_game_art',
+        *flat_member.package_directories,
+    ):
+        package_directory.mkdir(parents=True)
+        (package_directory / '__init__.py').write_text('', encoding='utf-8')
+    source = src_member.directory / 'src'
+    # A loose module, and a folder of modules with no __init__.py (a namespace package)
+    (source / 'make_levels.py').write_text('', encoding='utf-8')
+    (source / 'level_tools' / 'deep').mkdir(parents=True)
+    (source / 'level_tools' / 'deep' / 'carve.py').write_text('', encoding='utf-8')
+    # Not Python: a folder of data, and a file that is not a module
+    (source / 'space_game_sheets').mkdir()
+    (source / 'space_game_sheets' / 'sheet.png').write_bytes(b'')
+    (source / 'NOTES.txt').write_text('', encoding='utf-8')
+
+    offences = unshipped_packages_in_member_sources(members=[src_member, flat_member])
+
+    assert offences == [
+        'space-game: src/level_tools',
+        'space-game: src/make_levels.py',
+        'space-game: src/space_game_art',
+    ]
 
 
 def load_noxfile_source_package_directories(*, project_root: Path) -> list[str]:

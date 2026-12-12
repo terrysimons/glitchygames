@@ -25,13 +25,16 @@ import os
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 from glitchygames.process import OutputCapture, run_command
 from tests.harness import OWN_CONFIG_FILE_NAME, give_project_its_own_config
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # How long a bare inner pytest run may take
 INNER_RUN_TIMEOUT_SECONDS = 120

@@ -35,7 +35,7 @@ def _make_frame(color, duration=0.5, width=FRAME_WIDTH, height=FRAME_HEIGHT):
 
 
 class _Canvas:
-    """Canvas stand-in with the state FrameOperationManager reads."""
+    """Canvas stand-in with the state FrameOperationManager reads, counting repaint requests."""
 
     def __init__(self, animated_sprite):
         self.animated_sprite = animated_sprite
@@ -46,12 +46,8 @@ class _Canvas:
         self.current_frame = 0
         self.redraw_count = 0
 
-
-class _RedrawingCanvas(_Canvas):
-    """Canvas stand-in that also counts forced redraws."""
-
-    def force_redraw(self):
-        """Count redraws."""
+    def request_redraw(self):
+        """Count repaint requests (the canvas repaints them once in its frame)."""
         self.redraw_count += 1
 
 
@@ -104,7 +100,7 @@ class _Editor:
 
     def __init__(self, animated_sprite):
         self.applying_undo_redo = False
-        self.canvas = _RedrawingCanvas(animated_sprite)
+        self.canvas = _Canvas(animated_sprite)
         self.selected_animation = 'idle'
         self.selected_frame = 0
         self.undo_redo_manager = UndoRedoManager(max_history=10)
@@ -188,25 +184,6 @@ class TestCopyPasteFrame:
         assert editor.undo_redo_manager.undo_frame('idle', 0) is True
         assert paint.undo_count == 1
 
-    def test_copy_with_nothing_selected_keeps_clipboard_empty(self, editor, manager):
-        """Copying with no selected animation leaves the clipboard empty."""
-        editor.selected_animation = None
-
-        manager.handle_copy_frame()
-
-        assert manager._frame_clipboard is None
-
-    def test_copy_without_canvas_or_selection_keeps_clipboard_empty(self, editor, manager):
-        """Copying with no canvas, or no selection attributes, leaves the clipboard empty."""
-        animated_canvas = editor.canvas
-        editor.canvas = None
-        manager.handle_copy_frame()
-        editor.canvas = animated_canvas
-        del editor.selected_animation
-        manager.handle_copy_frame()
-
-        assert manager._frame_clipboard is None
-
     def test_paste_with_empty_clipboard_changes_nothing(self, editor, manager):
         """Pasting before anything was copied pushes no command."""
         manager.handle_paste_frame()
@@ -214,14 +191,14 @@ class TestCopyPasteFrame:
         assert editor.undo_redo_manager.undo_stack == []
         assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
 
-    def test_copy_without_animated_sprite_keeps_clipboard_empty(self, editor, manager):
-        """Copying from a canvas with no animated sprite leaves the clipboard empty."""
-        editor.canvas.animated_sprite = None
-
-        manager.handle_copy_frame()
-
-        assert manager._frame_clipboard is None
-
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        "Animation 'missing' not found for copying",
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.frame_operations', "Frame 4 not found in animation 'idle"
+    )
     def test_copy_of_unknown_animation_or_frame_keeps_clipboard_empty(self, editor, manager):
         """Copying a missing animation or frame index leaves the clipboard empty."""
         editor.selected_animation = 'missing'
@@ -232,34 +209,33 @@ class TestCopyPasteFrame:
 
         assert manager._frame_clipboard is None
 
-    def test_paste_without_selection_attributes_changes_nothing(self, editor, manager):
-        """An editor with no frame selection cannot paste."""
-        manager.handle_copy_frame()
-        del editor.selected_frame
-
-        manager.handle_paste_frame()
-
-        assert editor.undo_redo_manager.undo_stack == []
-        assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
-
-    def test_paste_without_canvas_changes_nothing(self, editor, manager):
-        """Without a canvas nothing is pasted."""
-        manager.handle_copy_frame()
-        editor.canvas = None
-
-        manager.handle_paste_frame()
-
-        assert editor.undo_redo_manager.undo_stack == []
-        assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
-
     @pytest.mark.parametrize(
         ('selected_animation', 'selected_frame'),
-        [(None, 0), ('idle', None), ('missing', 0), ('idle', 7)],
+        [
+            pytest.param(
+                'missing',
+                0,
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'game.tools.bitmappy.frame_operations',
+                    "Animation 'missing' not found for pasting",
+                ),
+            ),
+            pytest.param(
+                'idle',
+                7,
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'game.tools.bitmappy.frame_operations',
+                    "Frame 7 not found in animation 'idle'",
+                ),
+            ),
+        ],
     )
     def test_paste_to_missing_target_changes_nothing(
         self, editor, manager, selected_animation, selected_frame
     ):
-        """A paste with no selection, an unknown animation or frame pushes no command."""
+        """A paste to an unknown animation or frame pushes no command."""
         manager.handle_copy_frame()
         editor.selected_animation = selected_animation
         editor.selected_frame = selected_frame
@@ -270,16 +246,11 @@ class TestCopyPasteFrame:
         assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
         assert editor.canvas.animated_sprite._animations['idle'][0].pixels == [RED] * PIXEL_COUNT
 
-    def test_paste_without_animated_sprite_changes_nothing(self, editor, manager):
-        """A canvas with no animated sprite cannot be pasted into."""
-        manager.handle_copy_frame()
-        editor.canvas.animated_sprite = None
-
-        manager.handle_paste_frame()
-
-        assert editor.undo_redo_manager.undo_stack == []
-        assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
-
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        'Cannot paste frame: dimension mismatch (clipboard: 2x2, target: 3x3)',
+    )
     def test_paste_into_different_size_frame_is_refused(self, editor, manager):
         """A frame of a different size is not pasted into."""
         manager.handle_copy_frame()
@@ -292,19 +263,6 @@ class TestCopyPasteFrame:
 
         assert editor.undo_redo_manager.undo_stack == []
         assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
-
-    def test_paste_into_canvas_without_redraw(self, editor, manager):
-        """A canvas without force_redraw still gets the paste."""
-        manager.handle_copy_frame()
-        editor.selected_frame = 1
-        editor.canvas = _Canvas(editor.canvas.animated_sprite)
-
-        manager.handle_paste_frame()
-
-        assert (
-            editor.canvas.animated_sprite._animations['idle'][1].get_pixel_data()
-            == [RED] * PIXEL_COUNT
-        )
 
 
 class TestSubmitPixelChanges:

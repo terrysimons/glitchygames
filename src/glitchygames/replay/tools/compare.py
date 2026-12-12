@@ -157,6 +157,7 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
+    from glitchygames.fonts.font_manager import TextFont
     from glitchygames.process import RunningProcess
 
 LOG = logging.getLogger('game.replay')
@@ -612,7 +613,7 @@ class OnionSkin:
         # True once OLD has no more frames to send (its stream ended, or it never streamed)
         self._has_ended = False
         self._is_stopped = False
-        self._font: pygame.font.Font | None = None
+        self._font: TextFont | None = None
         # Draws OLD's items over NEW, told apart by OLD's background colors, frame by frame
         # (rule 10)
         self._compositor = GhostCompositor(alpha_percent=alpha_percent)

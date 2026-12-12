@@ -6,7 +6,13 @@
   victory screens and Brave Adventurer's title) sizes and centers its rect from the text, so a
   recording holding one replays only on the platform it was made on. Also: Brave Adventurer's
   title cards, Bitmappy's slider tabs and `FontManager`'s fallback when a system font fails.
-- **Status**: Fixed (2026-11-27, `fix/default-font-users-use-bundled-vera`).
+- **Status**: Fixed (2026-11-27, `fix/default-font-users-use-bundled-vera`). Merged into
+  `feature/mascot-demo` (2026-11-28, the owner's choice): that branch's font system (one family,
+  level labels, every font option at every text site) already drew these sites in the bundled
+  Vera, at its own sizes and through `CenteredLineSprite`, and was kept; the guard below was kept
+  and found one more site there (`mascot-demo-art/sheet.py`'s contact sheet, now Vera Bold 23,
+  17 and 13), and the two AI behaviour recordings were rebaselined again (only the five game-over
+  text sprites changed).
 - **Priority**: Medium. Latent: no golden or bundled demo reaches a game-over screen today, so CI
   stayed green; the first golden that did would have failed on Windows (or on macOS and Linux,
   if recorded on Windows).

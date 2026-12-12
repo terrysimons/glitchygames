@@ -19,6 +19,18 @@ unpaced (`GameHost.run_async`, `src/glitchygames/host.py`).
 - `should_run_frames` goes on while a scene is active, no quit was requested and the doors do
   not ask to stop (`stop_requested`: a replay reached its end).
 
+## Before the first frame
+
+A live run's host gets the game ready before the loop starts (`GameEngine._run_game`, and
+`start_async` the same way): the CRT power-on plays, then the host's font step
+(`GameHost.prepare_fonts`, or `prepare_fonts_async` in a browser) fetches the declared fonts not on
+disk behind a loading screen, then the game is built and a requested recording starts. Neither
+runs inside a frame, so neither is recorded. The font step pumps the host's doors each loader
+frame and discards what it pumped (Esc cancels the downloads; a window close ends the run with
+nothing built); a
+missing font under `--missing-fonts error` ends it with `ExitCode.SERVICE_UNAVAILABLE`
+(`src/glitchygames/fonts/loader.py`). A replay has no host and runs neither.
+
 ## One frame step
 
 ```mermaid
@@ -74,7 +86,7 @@ flowchart TD
     sup["_run_supervisor_slot:<br/>control_events_for_frame() door"]
     services["_update_frame_services<br/>(shake, rumble)"]
     aim["aim the camera,<br/>position world sprites"]
-    render["update_screen, then _render_scene:<br/>Scene.update(), Scene.render(screen)"]
+    render["update_screen, then _render_scene:<br/>Scene.update(), Scene.light_sprites(),<br/>Scene.render(screen)"]
     shake["advance a still camera's shake"]
     present["_present_frame:<br/>presents_frames door"]
     switch["start a pending transition,<br/>or the requested scene switch"]
@@ -98,6 +110,13 @@ Points that matter for replay:
   advanced; its world sprites are still positioned for the render.
 - Presenting asks the doors (`presents_frames`): a watched replay's inner frames are not
   presented; the viewer's outer tick presents the latest one.
+- Lighting is one step of the render phase (`Scene.light_sprites()`, after `Scene.update()`,
+  before `Scene.render`; the owner's decision, 2026-11-24): each lit sprite is lit at most once
+  per frame, after all logic and movement, from where it is drawn. Until then, during `dt_tick`,
+  handlers and `update()`, a sprite's `image` is its unlit frame with its look; lighting changes
+  colors only, never alpha, so hitboxes and collision never need it. The step marks what it
+  relights dirty for the repaint below. The transition captures run the same three steps.
+  Contract: `src/glitchygames/lighting/scene.py`'s docstring.
 - An inner game (an Arcade tile, `src/glitchygames/inner_game.py`) runs this same frame step,
   unpaced, inside its own context, one `InnerGame.step()` a frame; its host decides when. A
   tile's `DemoPlayer` (`src/glitchygames/demo_player.py`) steps it as the recorded-frame pacer
@@ -115,9 +134,13 @@ dirty, and the background under where they were:
 - **Any other sprite** keeps pygame's default `dirty = 1` and is marked `dirty = 1` again whenever
   its picture or place changes (where it swaps its `image` or moves its `rect`); the group draws
   it and clears the mark. Hiding or showing needs nothing more: pygame's `visible` setter marks it.
-  Never clear the mark yourself after changing the picture (the group would never draw it), and
-  leave a hidden sprite at `dirty = 0` (the group clears a mark only when it draws, so a hidden
-  dirty sprite redraws its area every frame).
+  Never clear the mark yourself after changing the picture (the group would never draw it). A
+  hidden sprite at `dirty = 1` costs one needless repaint of its area (the group clears a 1
+  whether or not the sprite is shown); only one at `dirty = 2` repaints every frame.
+- **The engine's own marks** (a frame or look change, a tween step, world positioning, a forced
+  redraw) go through `glitchygames.dirty_marks.mark_dirty_for_redraw`, which marks a clean sprite
+  `dirty = 1` and never lowers a `dirty = 2` pin
+  (bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md).
 - **The scene** marks every sprite dirty once, on the frame after it becomes active or after
   `SceneManager._force_scene_redraw` (`Scene.dirty`), then not again; becoming active also
   repaints its whole background and presents the whole surface once.

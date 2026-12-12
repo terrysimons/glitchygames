@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
     from glitchygames.process import RunningProcess
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # How long a killed process may take to be reaped by launchd (or init)
 GONE_WITHIN_SECONDS = 10.0
 # How long the stand-in test may take to start its child, however loaded the machine

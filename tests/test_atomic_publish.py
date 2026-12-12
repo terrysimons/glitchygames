@@ -76,10 +76,13 @@ def string_texts(*, tree: ast.AST) -> list[str]:
     docstrings: set[int] = set()
     texts: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(
-            node, clean=False
+        if (
+            isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef))
+            and ast.get_docstring(node, clean=False)
+            and isinstance(first_statement := node.body[0], ast.Expr)
         ):
-            docstrings.add(id(node.body[0].value))
+            # A docstring is always the body's first statement, an expression
+            docstrings.add(id(first_statement.value))
         if isinstance(node, ast.JoinedStr) or (
             isinstance(node, ast.BinOp) and folded_text(node=node) is not None
         ):

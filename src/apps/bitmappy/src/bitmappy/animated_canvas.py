@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, Self, cast, override
 import pygame
 
 from glitchygames.checks import required
-from glitchygames.color import RGBA_COMPONENT_COUNT
+from glitchygames.color import (
+    RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
+)
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.input.state import current_input
 from glitchygames.render_target import display_surface
 from glitchygames.sprites import BitmappySprite, SpriteFactory
@@ -25,10 +29,11 @@ from .constants import (
     MIN_PIXEL_DISPLAY_SIZE,
 )
 from .panning import PanSession, can_pan_to, shift_pixels
+from .pixel_ops import brush_color_for
 from .pixel_sprite import BitmapPixelSprite
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from bitmappy.editor import BitmapEditorScene
     from glitchygames import events
@@ -108,6 +113,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Parent scene reference, set externally after construction
         self.parent_scene: BitmapEditorScene | None = None
+        # Called with each loaded sprite when the canvas has no parent scene; the editor sets
+        # it to its film strip coordinator's on_sprite_loaded
+        self.on_sprite_loaded: Callable[[AnimatedSprite], None] | None = None
 
         # Initialize sprite data and frame management
         self._initialize_sprite_data(animated_sprite)
@@ -126,6 +134,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Initialize hover tracking for canvas border effect
         self.is_hovered: bool = False
+
+        # True when a drag has painted the frame's pixels this frame: its picture (and so its
+        # film strip thumbnail and visible bounds) is rebuilt once, before the frame is drawn
+        # (rebuild_frame_painted_by_drag, from the editor's update)
+        self._drag_frame_painted: bool = False
+
+        # True while a repaint is asked for and not yet done (request_redraw): the canvas's
+        # update() does it, or the editor's last step of the frame (repaint_if_requested) for a
+        # request made after the canvas updated
+        self._repaint_requested: bool = False
 
         # Mini view reference for synchronized pixel updates (set externally)
         self.mini_view: AnimatedCanvasSprite | None = None
@@ -187,12 +205,24 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
     def _initialize_pixel_arrays(self) -> None:
         """Initialize pixel arrays and color settings."""
         # Initialize pixels with magenta as the transparent/background color (RGBA)
-        self.pixels = [(255, 0, 255, 255) for _ in range(self.pixels_across * self.pixels_tall)]
+        self.pixels = [TRANSPARENCY_KEY_COLOR] * (self.pixels_across * self.pixels_tall)
         self.background_color = (128, 128, 128)
         # Declared RGBA so apply_color can assign any color (BUGS.md #155 item 6)
         self.active_color: tuple[int, int, int, int] = (0, 0, 0, 255)
+        # The eraser: painting leaves the transparency key, whatever the active color
+        self.erasing = False
         # Set border thickness using the internal method
         self._update_border_thickness()
+
+    @property
+    def brush_color(self) -> tuple[int, int, int, int]:
+        """The color a click, a drag or a fill paints: the key while erasing, else the active color.
+
+        Returns:
+            tuple[int, int, int, int]: The RGBA color.
+
+        """
+        return brush_color_for(color=self.active_color, erasing=self.erasing)
 
     def _update_border_thickness(self) -> None:
         """Update border thickness based on pixel size.
@@ -330,24 +360,19 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         animation: str,
         frame_index: int,
         pixels: Sequence[tuple[int, ...]],
-    ) -> bool:
+    ) -> None:
         """Replace all of a frame's pixels, keeping the canvas and film strips in step.
+
+        The frame is one there now: the canvas's own (a pan in progress) or where a pan command
+        found its frame (``CanvasPanCommand``, which refuses a frame no longer in the sprite).
 
         Args:
             animation: The frame's animation.
             frame_index: The frame's index.
             pixels: The new pixels, row by row.
 
-        Returns:
-            True if the frame exists and was changed, False otherwise.
-
         """
-        frames = self.animated_sprite.animations
-        if animation not in frames or not 0 <= frame_index < len(frames[animation]):
-            self.log.warning('Frame %s[%s] not found - pixels not replaced', animation, frame_index)
-            return False
-
-        frames[animation][frame_index].set_pixel_data(pixels)
+        self.animated_sprite.animation_data[animation][frame_index].set_pixel_data(pixels)
         self.animated_sprite.clear_surface_cache()
 
         if animation == self.current_animation and frame_index == self.current_frame:
@@ -356,7 +381,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         if self.parent_scene:
             self.parent_scene.film_strip_coordinator.update_film_strips_for_animated_sprite_update()
-        return True
 
     def _initialize_canvas_surface(
         self,
@@ -396,7 +420,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Show the first frame
         self.show_frame(self.current_animation, self.current_frame)
 
-        # Force initial draw
+        # The first picture, painted now: the canvas has no image until it is
         self.dirty = 1
         self.force_redraw()
 
@@ -448,15 +472,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.animated_sprite._animations[current_animation],  # type: ignore[reportPrivateUsage]
         ):
             frame = self.animated_sprite._animations[current_animation][current_frame]  # type: ignore[reportPrivateUsage]
-            if hasattr(frame, 'get_pixel_data'):
-                pixels = frame.get_pixel_data()
-                self.log.debug(
-                    'Got pixels from frame.get_pixel_data(): %s pixels, first few: %s',
-                    len(pixels),
-                    pixels[:5],
-                )
-            else:
-                self.log.warning('Frame has no get_pixel_data method')
+            pixels = frame.get_pixel_data()
+            self.log.debug(
+                'Got pixels from frame.get_pixel_data(): %s pixels, first few: %s',
+                len(pixels),
+                pixels[:5],
+            )
         else:
             self.log.warning(
                 "Animation '%s' or frame %s not found",
@@ -589,9 +610,20 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         return not (
             self._loading_sprite
             or getattr(parent, 'applying_undo_redo', False)
-            or getattr(parent, '_creating_frame', False)
-            or getattr(parent, '_creating_animation', False)
+            or parent.selection_recording_paused
         )
+
+    def _selection_is_part_of_an_action(self) -> bool:
+        """Whether a selection not recorded belongs to a load or an action (not to an undo).
+
+        Returns:
+            True while a sprite loads or the editor's selection recording is paused.
+
+        """
+        parent = self.parent_scene
+        if parent is None or not hasattr(parent, 'undo_redo_manager'):
+            return False
+        return self._loading_sprite or parent.selection_recording_paused
 
     def show_frame(self, animation: str, frame: int) -> None:
         """Show a specific frame of the animated sprite."""
@@ -622,14 +654,15 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 # Track frame selection as a film strip operation instead of global
                 parent_scene = required(self.parent_scene, what='the parent scene')
                 parent_scene.film_strip_operation_tracker.add_frame_selection(animation, frame)
-            elif self._loading_sprite and hasattr(self.parent_scene, 'undo_redo_manager'):
-                # No undo step, but the next selection must go back to this frame of the loaded
-                # sprite, not to a frame of the previous one (BUGS.md #211 item 5)
+            elif self._selection_is_part_of_an_action():
+                # No undo step, but the next selection must go back to this frame (of the loaded
+                # sprite, the new animation or frame, or the start-up selection), not to the frame
+                # before it (BUGS.md #211 item 5)
                 parent_scene = required(self.parent_scene, what='the parent scene')
                 parent_scene.undo_redo_manager.set_current_frame(animation, frame)
 
-            # Force the canvas to redraw with the new frame
-            self.force_redraw()
+            # Repaint the canvas with the new frame
+            self.request_redraw()
 
             # Notify the parent scene about the frame change
             if hasattr(self, 'parent_scene') and self.parent_scene:
@@ -654,7 +687,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 self.pixels = getattr(
                     frame_obj,
                     'pixels',
-                    [(255, 0, 255)] * (self.pixels_across * self.pixels_tall),
+                    [TRANSPARENCY_KEY_COLOR] * (self.pixels_across * self.pixels_tall),
                 )
 
             # Mark the canvas dirty so it redraws
@@ -855,13 +888,37 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Rebuild the picture if dirty, and leave it marked: the group draws the new picture and
         # clears the mark (LayeredDirty.draw). Clearing it here kept the old picture on screen,
         # hidden while every scene marked every sprite dirty each frame
-        if self.dirty:
+        if self.dirty or self._repaint_requested:
             self.force_redraw()
 
     def force_redraw(self) -> None:
-        """Force a complete redraw of the canvas."""
-        # Use the interface-based rendering while maintaining existing behavior
+        """Repaint the whole canvas now and mark it to be drawn, so its picture reaches the screen.
+
+        The display draws only sprites marked dirty (LayeredDirty): a repaint left unmarked kept
+        the old picture on the screen whenever nothing else marked the canvas that frame (holding
+        M, O, the onion fader). An "always dirty" mark (2) is kept as it is. Code that changes the
+        canvas asks with request_redraw() instead; this is the repaint itself, for the canvas's
+        update() and the editor's last step of the frame.
+        """
+        self._repaint_requested = False
         self.image = self.canvas_renderer.force_redraw(self)
+        mark_dirty_for_redraw(self)
+
+    def request_redraw(self) -> None:
+        """Ask for the canvas to be repainted in this frame, once, however many times it is asked.
+
+        Marks the canvas and notes the request. Asked before the canvas updates (from an event),
+        its update() repaints it; asked after (the editor's late steps: controller moves, the
+        click timer, AI responses), the editor's last step of the frame does
+        (repaint_if_requested). Either way the change reaches the screen in its own frame.
+        """
+        self._repaint_requested = True
+        mark_dirty_for_redraw(self)
+
+    def repaint_if_requested(self) -> None:
+        """Repaint now if a repaint was asked for and not yet done (the editor's last step)."""
+        if self._repaint_requested:
+            self.force_redraw()
 
     @override
     def on_left_mouse_button_down_event(self, event: events.MouseButtonEvent) -> None:
@@ -886,7 +943,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             if is_control_click:
                 # Flood fill mode
                 self.log.info('Control-click detected - performing flood fill at (%s, %s)', x, y)
-                self._flood_fill(x, y, self.active_color)
+                self._flood_fill(x, y, self.brush_color)
             else:
                 # Normal click mode
                 # Mark that user is editing (manual frame selection)
@@ -896,10 +953,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 # The canvas should stay on the current frame, only the live preview should animate
 
                 # Use the interface to set the pixel
-                self.canvas_interface.set_pixel_at(x, y, self.active_color)
+                self.canvas_interface.set_pixel_at(x, y, self.brush_color)
 
-            # Force redraw the canvas to show the changes
-            self.force_redraw()
+            # Repaint the canvas to show the changes
+            self.request_redraw()
 
             # Note: Live preview functionality is now integrated into the film strip
         else:
@@ -945,7 +1002,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Fallback: use get_pixel_data() copy (rare)
         frame_pixels = self._drag_frame.get_pixel_data()
-        return frame_pixels[pixel_num] if pixel_num < len(frame_pixels) else (255, 0, 255, 255)
+        return frame_pixels[pixel_num] if pixel_num < len(frame_pixels) else TRANSPARENCY_KEY_COLOR
 
     def _update_drag_frame_pixel(self, pixel_num: int, color: tuple[int, ...]) -> None:
         """Update a single pixel in the drag frame with optimized paths.
@@ -958,12 +1015,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self._drag_frame is None:
             return
 
-        # Fast path: directly modify frame.pixels (avoids array copies)
+        # The frame's pixel list is written in place; its picture is rebuilt once this frame,
+        # by rebuild_frame_painted_by_drag
         if hasattr(self._drag_frame, 'pixels'):
             if pixel_num < len(self._drag_frame.pixels):
                 self._drag_frame.pixels[pixel_num] = color
-                if not hasattr(self._drag_frame, '_image_stale'):
-                    self._drag_frame._image_stale = True  # type: ignore[reportPrivateUsage]
             return
 
         # Fallback: slower get/set_pixel_data path
@@ -971,14 +1027,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if pixel_num < len(frame_pixels):
             frame_pixels[pixel_num] = color
             self._drag_frame.set_pixel_data(frame_pixels)
-            self._clear_surface_cache()
-
-    def _clear_surface_cache(self) -> None:
-        """Clear the surface cache entry for the current animation frame."""
-        if hasattr(self, 'animated_sprite') and hasattr(self.animated_sprite, '_surface_cache'):
-            cache_key = f'{self.current_animation}_{self.current_frame}'
-            if cache_key in self.animated_sprite._surface_cache:  # type: ignore[reportPrivateUsage]
-                del self.animated_sprite._surface_cache[cache_key]  # type: ignore[reportPrivateUsage]
+            # The frame's cached surfaces show its old pixels
+            self.animated_sprite.forget_frame_surfaces(self._drag_frame)
 
     def _rebuild_frame_image_from_pixels(self, frame: SpriteFrame) -> None:
         """Rebuild a frame's image surface from its pixel data.
@@ -990,23 +1040,36 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if not (hasattr(frame, 'pixels') and hasattr(frame, 'image')):
             return
 
-        # image, not _image: a frame sharing a compiled sprite's surface copies it first, so the
-        # edit reaches this frame only (glitchygames/sprites/compiled_sprites.py)
-        image = frame.image
-        width, height = image.get_size()
-        for i, pixel in enumerate(frame.pixels):
-            if i < width * height:
-                image.set_at((i % width, i // width), pixel)
+        # A new surface of the frame's own, built as a loaded frame's is, so it draws exactly
+        # the pixels; a surface shared with a compiled sprite is left alone
+        # (see glitchygames/sprites/compiled_sprites.py)
+        frame.set_pixel_data(frame.pixels)
 
-        # Clear stale flag since image is now up to date
-        if hasattr(frame, '_image_stale'):
-            del frame._image_stale  # type: ignore[reportPrivateUsage]
+    def rebuild_frame_painted_by_drag(self) -> None:
+        """Rebuild the dragged frame's picture once if a drag painted it since the last frame.
+
+        The editor calls this every frame before its sprites update and draw
+        (BitmapEditorScene.update), so however many drag events a frame holds, the frame's
+        picture is rebuilt once and nothing is drawn from a picture behind its pixels: the film
+        strip thumbnail and the frame's visible bounds show every painted pixel in the frame it
+        was painted.
+        """
+        if not self._drag_frame_painted:
+            return
+        self._drag_frame_painted = False
+        drag_frame = getattr(self, '_drag_frame', None)
+        if drag_frame is not None:
+            self._rebuild_frame_image_from_pixels(drag_frame)
+        if self.parent_scene is not None:
+            self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
 
     @override
     def on_left_mouse_drag_event(self, event: events.MouseMotionEvent, trigger: object) -> None:
         """Handle mouse drag events.
 
-        Optimized path that updates visuals but defers expensive ops.
+        Paints the pixel into the canvas and the frame's pixel list; the frame's picture is
+        rebuilt once a frame (rebuild_frame_painted_by_drag), and the stroke goes to undo as one
+        change on button up.
         """
         if not self.rect.collidepoint(event.pos):
             return
@@ -1026,29 +1089,23 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         pixel_key = (x, y)
         pixel_num = y * self.pixels_across + x
 
+        brush_color = self.brush_color
+
         # Store pixel change with old color (only once per unique pixel during drag)
         if pixel_key not in self._drag_pixels:
             old_color = self._get_old_pixel_color(pixel_num)
-            self._drag_pixels[pixel_key] = (x, y, old_color, self.active_color)
+            self._drag_pixels[pixel_key] = (x, y, old_color, brush_color)
 
         # Update pixel data for immediate visual feedback
-        self.pixels[pixel_num] = self.active_color
+        self.pixels[pixel_num] = brush_color
 
         # Update frame data immediately so renderer shows the change
-        self._update_drag_frame_pixel(pixel_num, self.active_color)
+        self._update_drag_frame_pixel(pixel_num, brush_color)
 
-        # Throttle full redraws during drag - only redraw every 3 drag events
-        if not hasattr(self, '_drag_redraw_counter'):
-            self._drag_redraw_counter = 0
-        self._drag_redraw_counter += 1
-
-        if self._drag_redraw_counter % 3 == 0:
-            if self._drag_frame is not None:
-                self._rebuild_frame_image_from_pixels(self._drag_frame)
-
-            self.dirty = 1
-            if hasattr(self, 'parent_scene') and self.parent_scene:
-                self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
+        # The canvas redraws this frame, and the frame's picture is rebuilt once before it is
+        # drawn, however many drag events this frame holds (rebuild_frame_painted_by_drag)
+        self._drag_frame_painted = True
+        self.dirty = 1
 
     def _flush_batched_drag_pixels(self) -> None:
         """Apply all batched pixel changes from a drag operation to the sprite frame."""
@@ -1070,7 +1127,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 frame_pixels[pixel_num] = new_color
 
         frame.set_pixel_data(frame_pixels)
-        self._clear_surface_cache()
+        # The frame's cached surfaces show its old pixels
+        self.animated_sprite.forget_frame_surfaces(frame)
 
     def _sync_drag_frame_surface(self) -> None:
         """Sync the drag frame surface from pixels when fast-path was used."""
@@ -1086,43 +1144,30 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def _submit_drag_pixel_changes_to_undo(self) -> None:
         """Submit batched drag pixel changes to the undo/redo system."""
-        if not (
-            hasattr(self, 'parent_scene')
-            and self.parent_scene
-            and hasattr(self.parent_scene, 'canvas_operation_tracker')
-            and not getattr(self.parent_scene, 'applying_undo_redo', False)
-        ):
-            return
-
-        if not self._drag_pixels:
+        # No editor while the canvas is built; an undo or redo being applied records nothing
+        parent_scene = self.parent_scene
+        if parent_scene is None or parent_scene.applying_undo_redo or not self._drag_pixels:
             return
 
         # Merge into the pending changes dict the click's pixel went into (through
         # canvas_interface.set_pixel_at), keeping each pixel's first old colour, so the click
         # and the drag become one stroke. The scene's submit takes the dict and drops the list
         # when the dict holds anything, so changes added to the list were lost (BUGS.md #101)
-        if not hasattr(self.parent_scene, 'current_pixel_changes_dict'):
-            self.parent_scene.current_pixel_changes_dict = {}
-        pending_changes = self.parent_scene.current_pixel_changes_dict
+        pending_changes = parent_scene.current_pixel_changes_dict
         for pixel_key, (x, y, drag_old_color, new_color) in self._drag_pixels.items():
             first_old_color = (
                 pending_changes[pixel_key][2] if pixel_key in pending_changes else drag_old_color
             )
             pending_changes[pixel_key] = (x, y, first_old_color, new_color)
 
-        if hasattr(self.parent_scene, '_submit_pixel_changes_if_ready'):
-            self.parent_scene._submit_pixel_changes_if_ready()  # type: ignore[reportPrivateUsage]
+        parent_scene._submit_pixel_changes_if_ready()  # type: ignore[reportPrivateUsage]
 
     def _cleanup_drag_state(self) -> None:
-        """Clear all drag-related state and ensure frame image is up to date."""
+        """Clear all drag-related state (the button-up flush or sync has rebuilt the frame)."""
         self._drag_active = False
         self._drag_pixels = {}  # Already typed in on_left_mouse_button_down_event
-        if hasattr(self, '_drag_redraw_counter'):
-            del self._drag_redraw_counter
+        self._drag_frame_painted = False
         if hasattr(self, '_drag_frame'):
-            if self._drag_frame is not None:
-                # The rebuild clears the frame's _image_stale flag
-                self._rebuild_frame_image_from_pixels(self._drag_frame)
             del self._drag_frame
 
     @override
@@ -1164,9 +1209,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
             # Check if the coordinates are within valid range
             if 0 <= x < self.pixels_across and 0 <= y < self.pixels_tall:
-                # Update hovered pixel for white border effect
-                self.hovered_pixel = (x, y)
-                self.dirty = 1  # Mark for redraw to show hover effect
+                # Outline the hovered pixel; motion within the pixel already outlined changes
+                # nothing, so it does not redraw the canvas
+                if self.hovered_pixel != (x, y):
+                    self.hovered_pixel = (x, y)
+                    self.dirty = 1
 
             # Mouse is over canvas but outside pixel grid - clear pixel hover
             elif hasattr(self, 'hovered_pixel') and self.hovered_pixel is not None:
@@ -1526,10 +1573,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.log.debug('Calling parent scene _on_sprite_loaded')
             LOG.debug('DEBUG: Calling parent scene _on_sprite_loaded')
             self.parent_scene.film_strip_coordinator.on_sprite_loaded(loaded_sprite)
-        elif hasattr(self, 'on_sprite_loaded') and self.on_sprite_loaded:  # type: ignore[attr-defined]
+        elif hasattr(self, 'on_sprite_loaded') and self.on_sprite_loaded:
             self.log.debug('Calling on_sprite_loaded callback')
             LOG.debug('DEBUG: Calling on_sprite_loaded callback')
-            self.on_sprite_loaded(loaded_sprite)  # type: ignore[attr-defined] # ty: ignore[not-callable]
+            self.on_sprite_loaded(loaded_sprite)
         else:
             LOG.debug(
                 'DEBUG: No callback found - hasattr(parent_scene):'
@@ -1573,6 +1620,27 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 loaded_sprite.current_frame,
             )
 
+    def reset_onion_skinning(self) -> None:
+        """Start the canvas sprite's onion skinning afresh, as every opened or new sprite does.
+
+        No frame is marked and onion skinning is turned off, so the first O shows it; no mark of
+        a previous sprite is kept (``OnionSkinningManager.reset_for_sprite``), and the marks
+        follow this sprite's frames (``follow_frames``). File >
+        Load, the Load dialog, a dropped file or PNG and an AI sprite all finish here
+        (``_finalize_sprite_loading``); a new canvas calls it too.
+        """
+        from .onion_skinning import get_onion_skinning_manager
+
+        onion_manager = get_onion_skinning_manager()
+        onion_manager.reset_for_sprite(
+            frame_counts={
+                animation: len(frames)
+                for animation, frames in self.animated_sprite.animations.items()
+            }
+        )
+        # Marks stay on their frames whatever inserts, deletes or moves frames from here on
+        onion_manager.follow_frames(source=self.animated_sprite)
+
     def _finalize_sprite_loading(self, loaded_sprite: AnimatedSprite, filename: str) -> None:
         """Finalize sprite loading process.
 
@@ -1581,14 +1649,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             filename: The filename that was loaded
 
         """
+        # The sprite's own onion skinning, never the previous sprite's marks
+        self.reset_onion_skinning()
+
         # Now copy the sprite data to canvas with the correct animation
         self._copy_sprite_to_canvas()
-        self.dirty = 1
-        self.force_redraw()
-
-        # Force a complete redraw
-        self.dirty = 1
-        self.force_redraw()
+        self.request_redraw()
 
         self.log.info('Successfully loaded animated sprite from %s', filename)
 
@@ -1681,7 +1747,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.pixel_height = pixel_size
 
         # Create new pixel arrays
-        self.pixels = [(255, 0, 255, 255)] * (
+        self.pixels = [TRANSPARENCY_KEY_COLOR] * (
             sprite_width * sprite_height
         )  # Initialize with magenta
 
@@ -1801,18 +1867,13 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         surface = pygame.Surface((self.pixels_across, self.pixels_tall), pygame.SRCALPHA)
-        magenta_keys = {(255, 0, 255), (255, 0, 255, 255)}
         for y in range(self.pixels_tall):
             for x in range(self.pixels_across):
                 pixel_num = y * self.pixels_across + x
                 if pixel_num >= len(self.pixels):
                     continue
-                color = self.pixels[pixel_num]
-                # Handle transparency key specially - keep it opaque
-                if color in magenta_keys:
-                    surface.set_at((x, y), (255, 0, 255, 255))
-                else:
-                    surface.set_at((x, y), color)
+                # Every pixel as it is: alpha 0 is transparent in the frame's image
+                surface.set_at((x, y), self.pixels[pixel_num])
         return surface
 
     def _update_animated_sprite_frame(self) -> None:
@@ -1848,12 +1909,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             for x in range(self.pixels_across):
                 pixel_num = y * self.pixels_across + x
                 if pixel_num < len(self.pixels):
-                    color = self.pixels[pixel_num]
-                    # Handle transparency key specially - make it transparent for film strip
-                    if color in {(255, 0, 255), (255, 0, 255, 255)}:
-                        surface.set_at((x, y), (255, 0, 255, 0))  # Transparent magenta
-                    else:
-                        surface.set_at((x, y), color)
+                    # Every pixel as it is: alpha 0 is transparent in the film strip
+                    surface.set_at((x, y), self.pixels[pixel_num])
         return surface
 
     def _flood_fill(

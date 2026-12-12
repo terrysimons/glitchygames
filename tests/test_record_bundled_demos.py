@@ -37,6 +37,7 @@ from glitchygames.ai_link import (
     service_locations,
 )
 from glitchygames.bundled_demos import console_script_in_module
+from glitchygames.events.base import KeyEvent
 from glitchygames.input.devices import JOYSTICK_KIND
 from glitchygames.replay.tools.golden_traces import (
     RANDOM_SEED,
@@ -45,9 +46,12 @@ from glitchygames.replay.tools.golden_traces import (
     press,
     release,
 )
+from glitchygames.scenes import Scene
 from glitchygames.ui import InputBox
 from tests.leaked_state_guard import environment_holds
 from tests.workspace_expectations import EXPECTED_BUNDLED_DEMOS
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 JOYSTICK_DRIVER_VARIABLES = ('SDL_JOYSTICK_HIDAPI', 'SDL_JOYSTICK_MFI', 'SDL_JOYSTICK_IOKIT')
 DEMO_NAME_FOR_SESSION_TESTS = 'session-test.jsonl.gz'
@@ -163,7 +167,13 @@ class StubSteering:
         """Start holding nothing."""
         self.held_key: int | None = None
 
-    def __call__(self, _scene: object) -> list[pygame.event.Event]:
+    def __call__(self, scene: Scene) -> list[pygame.event.Event]:
+        """Hold the up arrow, pressing it once.
+
+        Returns:
+            The press on the first call, nothing after.
+        """
+        del scene  # the stub steers the same way whatever the scene
         if self.held_key is not None:
             return []
         self.held_key = pygame.K_UP
@@ -174,9 +184,10 @@ def test_the_final_frame_releases_the_key_the_steering_holds():
     """Run to the last frame, the wrapped steering has released everything and pressed nothing."""
     steering = StubSteering()
     wrapper = ReleaseHeldKeyOnFinalFrame(steering=steering, final_frame=5)
+    scene = Scene()
     held: set[int] = set()
     for frame_number in range(1, 6):
-        for event in wrapper(None):
+        for event in wrapper(scene):
             if event.type == pygame.KEYDOWN:
                 held.add(event.key)
             else:
@@ -187,14 +198,14 @@ def test_the_final_frame_releases_the_key_the_steering_holds():
             assert held == {pygame.K_UP}
     assert held == set()
     assert steering.held_key is None
-    assert wrapper(None) == []
+    assert wrapper(scene) == []
 
 
 def test_the_final_frame_with_nothing_held_posts_nothing():
     """A steering between a release and a re-press has nothing to release on the last frame."""
     steering = StubSteering()
     wrapper = ReleaseHeldKeyOnFinalFrame(steering=steering, final_frame=1)
-    assert wrapper(None) == []
+    assert wrapper(Scene()) == []
 
 
 def test_the_mr_muncher_demo_script_is_the_golden_script_with_the_wrapped_steering():
@@ -287,7 +298,7 @@ def test_the_text_input_script_types_and_submits():
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_RETURN:
                 submitted = True
-            box.on_key_down_event(event)
+            box.on_key_down_event(KeyEvent(event.type, **event.dict))
     assert box.text == 'GLITCHYGAMES'
     assert submitted
     # The box is focused by Tab's release, before the first key typed into it

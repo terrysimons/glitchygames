@@ -20,7 +20,7 @@ camera that keeps the whole group on screen.
 | The gameplay scene | `NeighborhoodScene` (`neighborhood.py`), a `RosterScene`, built from the roster; built from options alone (as a recording's first scene is) it has the keyboard as P1 | Goldens build the first scene from options only (engine `GameEngine`, `replay_arguments` applies to later scenes) |
 | Kids | `Kid`, an `AnimatedSprite` world sprite (`kid.py`) loaded from the kid's TOML. Its own `dt_tick` advances the animation (and `update()` does nothing), as Papyrus's player does, so it never advances twice | The pose rule (CLAUDE.md, World Space) |
 | Animation choice | Idle when still, walk when moving, in the facing nearest the movement (the horizontal one when both are equal); an animation is only started when its name changes, since `play()` resets the frame timer | The engine's `play` gotcha |
-| Mirroring | Right uses the left animation, its frames flipped once each and cached by (sprite, animation, frame) in a cache the scene owns and hands to its kids; `hitbox_flip_x` set when facing right | BOM section 1; a module-level cache would trip the process-state guard |
+| Mirroring | Right uses the left animation mirrored by the engine's `mirrored` (2026-11-24: the engine flips each frame once and shares it between every sprite drawing it; it replaced the scene's flip cache and `hitbox_flip_x`) | BOM section 1; one mirror path for the image, hitbox and lighting |
 | White hit copies | Not yet: nothing hits a kid in this feature | They come with damage (BOM section 1 says when they are made, not that they exist before a hit can) |
 | Movement | 120 px a second (two and a half kid heights), from each player's own device: the keyboard player by WASD or the arrows (scancodes, the same place on every layout); a pad by its left stick (deadzone from the engine's `axis_deadzone`, 0.15 by default) or its d-pad, read on the controller layer when the pad has one, else the joystick layer (axes 0 and 1, hat 0) | Every input mode works, including the joystick mode scripted sessions force |
 | Diagonal speed | Normalised, so diagonals are no faster | Fair movement |
@@ -34,10 +34,11 @@ camera that keeps the whole group on screen.
 
 ## Tasks
 
-1. **`Kid` and the mirror cache** (`kid.py`): loading, facing, idle/walk choice, the mirrored
-   image and `hitbox_flip_x`, `dt_tick` advancing the animation. Tests: a kid moving right shows
-   the left frame mirrored (pixels), its hitbox flips; an unchanged animation is not restarted
-   (the walk cycle advances across ticks); the cache flips each frame once.
+1. **`Kid` and its mirror** (`kid.py`): loading, facing, idle/walk choice, the engine's
+   `mirrored` (the scene's flip cache until 2026-11-24), `dt_tick` advancing the animation.
+   Tests: a kid moving right shows the left frame mirrored (pixels), its hitbox flips; an
+   unchanged animation is not restarted (the walk cycle advances across ticks); kids of one look
+   flip each frame once between them.
 2. **Player input** (`controls.py`): a direction per device from the input snapshot and the
    device registry, keyboard and pad, both pad layers, deadzone, normalised diagonals. Tests,
    with stand-in pads: stick, d-pad, hat, keyboard, deadzone, joystick-mode fallback.

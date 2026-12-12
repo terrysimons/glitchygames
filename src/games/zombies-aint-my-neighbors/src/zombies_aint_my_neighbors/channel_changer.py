@@ -4,8 +4,8 @@ The props BOM's remote (feature plan 6) and laser pointer (feature plan 8): worl
 on the kid's hand point each frame the kid uses them (``hold``) and put away otherwise; they
 never move themselves. Both share one class (``HandProp``), told apart by their sprite file and
 their tips. A 12x12 canvas's grip (column 6, row 6; column 5 when mirrored) goes on the hand
-point; it mirrors with the kid's frame (through the scene's ``MirrorCache``, as the kid does);
-and its tip (``muzzle``) is where a zap, or a laser's light, leaves.
+point; it mirrors with the kid's frame (the engine's ``mirrored``, through ``show_frame``, as
+the kid does); and its tip (``muzzle``) is where a zap, or a laser's light, leaves.
 """
 
 from __future__ import annotations
@@ -16,13 +16,13 @@ from typing import TYPE_CHECKING, Any, Final, Self, override
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.world import CoordinateSpace
 from zombies_aint_my_neighbors.art.weapon_rig import GRIP, LASER_TIPS, REMOTE_TIPS, SIZE
+from zombies_aint_my_neighbors.hit_effects import show_frame
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     import pygame
 
-    from zombies_aint_my_neighbors.kid import MirrorCache
 
 SPRITES_DIRECTORY: Final = Path(__file__).resolve().parent / 'sprites'
 
@@ -37,22 +37,19 @@ class HandProp(AnimatedSprite):
         *,
         sprite_name: str,
         tips: Mapping[str, tuple[int, int]],
-        mirror_cache: MirrorCache,
         groups: pygame.sprite.LayeredDirty[Any] | None,
     ) -> None:
         """Load the prop, put away.
 
         Args:
-            sprite_name: Its sprite file's name (the mirror cache's key too).
+            sprite_name: Its sprite file's name.
             tips: Its tip's cell per facing (down, up, left, right).
-            mirror_cache: The scene's cache of mirrored frames.
             groups: The sprite group to join (a group of its own when None).
 
         """
         super().__init__(filename=str(SPRITES_DIRECTORY / f'{sprite_name}.toml'), groups=groups)
         self.sprite_name = sprite_name
         self.tips = tips
-        self.mirror_cache = mirror_cache
         self.world_x = 0.0
         self.world_y = 0.0
         self.hidden = True
@@ -81,7 +78,7 @@ class HandProp(AnimatedSprite):
         if name != self._started_animation:
             self.play(name)
             self._started_animation = name
-        self.mirror_cache.show_frame(sprite=self, sprite_name=self.sprite_name, mirrored=mirrored)
+        show_frame(sprite=self, mirrored=mirrored)
         self.tip_facing = 'right' if mirrored else drawn_facing
         self.hidden = not shown
 
@@ -107,25 +104,14 @@ class HandProp(AnimatedSprite):
 class ChannelChanger(HandProp):
     """A kid's TV remote (feature plan 6)."""
 
-    def __init__(
-        self, *, mirror_cache: MirrorCache, groups: pygame.sprite.LayeredDirty[Any] | None
-    ) -> None:
+    def __init__(self, *, groups: pygame.sprite.LayeredDirty[Any] | None) -> None:
         """Load the remote, put away."""
-        super().__init__(
-            sprite_name='channel_changer',
-            tips=REMOTE_TIPS,
-            mirror_cache=mirror_cache,
-            groups=groups,
-        )
+        super().__init__(sprite_name='channel_changer', tips=REMOTE_TIPS, groups=groups)
 
 
 class LaserPointer(HandProp):
     """A kid's laser pointer (feature plan 8)."""
 
-    def __init__(
-        self, *, mirror_cache: MirrorCache, groups: pygame.sprite.LayeredDirty[Any] | None
-    ) -> None:
+    def __init__(self, *, groups: pygame.sprite.LayeredDirty[Any] | None) -> None:
         """Load the laser pointer, put away."""
-        super().__init__(
-            sprite_name='laser_pointer', tips=LASER_TIPS, mirror_cache=mirror_cache, groups=groups
-        )
+        super().__init__(sprite_name='laser_pointer', tips=LASER_TIPS, groups=groups)

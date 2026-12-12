@@ -44,11 +44,11 @@ from tests.audio.library_support import start_mixer, stop_mixer
 from tests.audio.voice_support import (
     FRAME_SECONDS,
     GAME_SCENE,
-    PLAY_DEFAULTS,
     RecordingChannel,
     advance_frames,
     baked_sound,
     make_table,
+    play,
     start_reserved_mixer,
     unreserved_buses,
     unreserved_channel_ids,
@@ -93,15 +93,9 @@ def test_library_and_legacy_plays_never_cut_each_other():
 
     # 36 effects plays take the 28 channels the ui and music reservations leave and steal 8 of
     # them; the ui and music plays then take their reserved channels: 32 voices in all
-    handles = [table.play(short_sound, owner=GAME_SCENE, **PLAY_DEFAULTS) for _ in range(36)]
+    handles = [play(table, short_sound, owner=GAME_SCENE) for _ in range(36)]
     for bus, priority in (('ui', 80), ('ui', 80), ('music', 90), ('music', 90)):
-        handles.append(
-            table.play(
-                short_sound,
-                owner=GAME_SCENE,
-                **(PLAY_DEFAULTS | {'bus': bus, 'priority': priority}),
-            )
-        )
+        handles.append(play(table, short_sound, owner=GAME_SCENE, bus=bus, priority=priority))
     legacy_channels = [legacy_sound.play() for _ in range(8)]
 
     assert all(channel is not None and channel.get_busy() for channel in legacy_channels)
@@ -428,13 +422,9 @@ def play_long(table: VoiceTable, context: EngineContext | None = None) -> SoundH
         The handle.
     """
     if context is None:
-        return table.play(
-            baked_sound(seconds=LONG_SOUND_SECONDS), owner=GAME_SCENE, **PLAY_DEFAULTS
-        )
+        return play(table, baked_sound(seconds=LONG_SOUND_SECONDS), owner=GAME_SCENE)
     with context.active():
-        return table.play(
-            baked_sound(seconds=LONG_SOUND_SECONDS), owner=GAME_SCENE, **PLAY_DEFAULTS
-        )
+        return play(table, baked_sound(seconds=LONG_SOUND_SECONDS), owner=GAME_SCENE)
 
 
 def busy_channel_ids() -> list[int]:
@@ -710,6 +700,7 @@ class TestADefaultPartitionAfterTheDeclaration:
         with pytest.raises(ChannelsHeldError, match=r'channels 0-39.*finish them first'):
             reserve_channels(live_pool=4, library_channels=36, legacy_channels=8)
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.voices', "covers the inner games' channels")
     def test_a_larger_one_with_nothing_held_forgets_the_declaration(self, caplog):
         """The host declares again above it: until then an inner game fails; never silently."""
         declared_mixer()
@@ -1071,11 +1062,7 @@ class TestHeardSets:
         make_heard(context)
         play_long(table, context)
         with context.active():
-            table.play(
-                baked_sound(seconds=LONG_SOUND_SECONDS),
-                owner=GAME_SCENE,
-                **(PLAY_DEFAULTS | {'priority': 60}),
-            )
+            play(table, baked_sound(seconds=LONG_SOUND_SECONDS), owner=GAME_SCENE, priority=60)
         stolen = table.recently_stolen_channels()
         shown = [state.index for state in table.snapshot() if state.group == 'library']
         pygame.mixer.stop()
@@ -1134,18 +1121,14 @@ def _three_slot_answers(
         if context is not None:
             stack.enter_context(context.active())
         handles = [
-            table.play(baked_sound(seconds=0.1 * (index + 1)), owner=GAME_SCENE, **PLAY_DEFAULTS)
+            play(table, baked_sound(seconds=0.1 * (index + 1)), owner=GAME_SCENE)
             for index in range(3)
         ]
         answers: list[tuple[object, ...]] = []
         for frame in range(30):
             if frame == 2:
                 handles.extend(
-                    table.play(
-                        baked_sound(seconds=0.2),
-                        owner=GAME_SCENE,
-                        **(PLAY_DEFAULTS | {'priority': priority}),
-                    )
+                    play(table, baked_sound(seconds=0.2), owner=GAME_SCENE, priority=priority)
                     for priority in (60, 60, 10)
                 )
             table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())

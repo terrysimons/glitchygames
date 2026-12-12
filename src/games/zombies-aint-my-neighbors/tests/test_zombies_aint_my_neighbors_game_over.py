@@ -182,3 +182,18 @@ def test_setting_up_again_after_a_pause_keeps_its_sounds():
 
     assert scene.switch_off_sound is switch_off
     assert scene.game_over_music is sting
+
+
+@pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+def test_the_hud_and_its_text_follow_the_font_system(font_system):
+    """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+    from glitchygames.fonts import FontManager
+    from zombies_aint_my_neighbors.hud import Hud
+
+    FontManager.set_font_system(font_system=font_system)
+    groups = pygame.sprite.LayeredDirty()
+
+    hud = Hud(screen_width=800, screen_height=480, groups=groups)
+
+    assert hud._font.is_freetype is (font_system == 'freetype')
+    assert len(groups) > 0

@@ -11,9 +11,9 @@ pixel-art editor (Bitmappy), example games, and exact gameplay recording and rep
 
 - Engine: `src/glitchygames/`. Workspace members (plans/2026-10-24-workspace-packages.md): games
   in `src/games/` (paddleslap, brave-adventurer, clockwork-keep, mr-muncher, drawing-fire,
-  zombies-aint-my-neighbors), demos in `src/demos/` (dt, joystick, sound-board, text-input), apps
-  in `src/apps/` (bitmappy). Each is its own package with its own code, tests and golden replay
-  (recipe: docs/architecture/game_packages.md).
+  zombies-aint-my-neighbors), demos in `src/demos/` (dt, joystick, mascot, sound-board, text-input;
+  mascot-demo-art, the owl art, has no console script), apps in `src/apps/` (bitmappy): each its own
+  code and tests (recipe: docs/architecture/game_packages.md); each game also has a golden replay.
 - Nothing at the repository root is importable as the package: tests and tools import the
   installed engine. A script importing `scripts.*` runs as `uv run python -m scripts.<name>`.
 - Paths here are written from the repository root. Finished plans and resolved BUGS.md entries
@@ -80,11 +80,11 @@ Nox (`nox -l` lists all; each session's docstring explains it):
 ```bash
 uv run paddleslap            # also brave-adventurer, clockwork-keep, mr-muncher, drawing-fire,
                              # zombies-aint-my-neighbors
-uv run bitmappy              # dt-demo, joystick-demo, sound-board-demo, text-input-demo
+uv run bitmappy              # dt-demo, joystick-demo, mascot-demo, sound-board-demo, text-input-demo
 uv run glitchygames --help   # every recording/replay/measurement tool, with its options
 uv run paddleslap --record-trace run.jsonl.gz
 uv run paddleslap --replay-trace run.jsonl.gz --headless
-uv run glitchygames verify   # every game's goldens and bundled demos, headless
+uv run glitchygames verify   # every golden and bundled demo, headless (after nox -s font-cache)
 ```
 
 Every tool is described once in `src/glitchygames/replay/tools/registry.py` (`TOOLS`) and is both
@@ -112,11 +112,11 @@ read-only, but for `/sprite DESCRIPTION` (a recorded spawn event, `events/sprite
 `--log-level warning` by default; every start logs the options block at CRITICAL (secrets
 redacted). Argument rules: docs/architecture/argument_system.md.
 
-**SceneManager** (`src/glitchygames/scenes/__init__.py`): runs the frame loop. Each frame:
-begin (camera flags), logic (`Scene.dt_tick(dt)`), events, frame services (shake, rumble), camera
-aim (`Scene.camera_target()`), world-sprite positioning and culling, render (`Scene.update()`,
-then `LayeredDirty.draw()`), still-camera shake advance, present, `_finish_frame` (pacing). The
-active scene is always a `Scene` or None. Docs: docs/architecture/playback/how-a-frame-runs.md.
+**SceneManager** (`src/glitchygames/scenes/__init__.py`): runs the frame loop. Each frame: begin
+(camera flags), logic (`Scene.dt_tick(dt)`), events, frame services (shake, rumble), camera aim
+(`Scene.camera_target()`), world-sprite positioning and culling, render (`Scene.update()`,
+`light_sprites()`, `LayeredDirty.draw()`), still-camera shake advance, present, `_finish_frame`
+(pacing). The active scene is a `Scene` or None (docs/architecture/playback/how-a-frame-runs.md).
 
 **Game Host** (`src/glitchygames/host.py`): a transparent outer game on every live run;
 `HostSources` sits between the live doors and the recorder, so what the host adds or hides is
@@ -155,7 +155,7 @@ so replays serve the same values.
   `raw_*` are the engine's own.
 - Import the module (`from glitchygames import clock`, call `clock.raw_sleep(...)`), never a
   function by name, and never name a local `clock` where the module is imported (SceneManager's
-  pygame pacing clock is `pacing_fallback_clock`). `clock.py` is the only file that may use `time` or read `datetime` now.
+  pacing without an engine timer is `fallback_pacing_timer`). `clock.py` is the only file that may use `time` or read `datetime` now.
 - A function that waits or measures takes its sleep/counter as a parameter defaulting to None,
   resolved at call time. Tests pass a fake or patch `glitchygames.clock.<function>`, never `time`.
 
@@ -217,13 +217,13 @@ git, a git archive, or a build stamp; held by every recorded run.
   `ALIASES` are read-only. `tests/audio/test_instrument_catalog.py` renders and pitch-checks
   every entry.
 - `--sound-cache disk` is the default: compiled sounds are also files in the game's own folder
-  (`<root>/<game package>/sounds/<render version>/`), read back on later launches; a read writes
-  nothing. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root (unset: the platform cache folder;
-  empty: no disk layer, which the test harness sets; a test wanting the disk uses the
-  `disk_sound_cache` fixture). Compiled samples are shared process-wide (`ENGINE_SOUND_CACHE`).
-  Cache operations are one API, `audio/cache_inventory.py` (`inventory`, `clear`, `verify`,
-  `fill`); the `sound-cache-{list,size,verify,clear,fill}` tools only call it. The listening
-  WAVs (every instrument's range, the pipe demos and tunes) are `audio/listening/`, rendered by
+  (`<root>/<game package>/sounds/<render version>/`; engine sounds once in `<root>/engine/`), read
+  back on later launches; a read writes nothing. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root
+  (unset: the platform cache folder; empty: no disk layer, as the test harness sets; a test wanting
+  the disk uses `disk_sound_cache`). Samples are shared process-wide (`ENGINE_SOUND_CACHE`). Cache
+  operations are one API, `audio/cache_inventory.py` (`inventory`, `clear`, `verify`, `fill`); the
+  `sound-cache-{list,size,verify,clear,fill}` tools only call it. The listening WAVs (every
+  instrument's range, the pipe demos and tunes) are `audio/listening/`, rendered by
   `listening-instruments` and `listening-pipes` into `<root>/listening/<render version>/`.
 - Live sounds: `audio.sound(Instrument(..., live=True)).start(owner=...)` returns a
   `LiveSoundHandle` (`set`, `release`, `stop`, `cancel`); parameters and routes are in
@@ -234,15 +234,15 @@ git, a git archive, or a build stamp; held by every recorded run.
 may use only SceneManager services.
 
 **Debug Overlay** (`src/glitchygames/debug/`): `--debug-overlay` or F3, F4 cycles panels
-(hitboxes, physics, camera, performance, audio, AI). Drawn in `_present_frame`, never in
+(hitboxes, physics, camera, performance, audio, AI, lighting). Drawn in `_present_frame`, never in
 screenshots or traces. Scenes and sprites may add `debug_draw(surface, camera)`.
 
 **Scene backgrounds** (`src/glitchygames/backgrounds.py`): a scene with no background shows the
 default TV test pattern (or channel 3), never black, because black can't be told from "nothing
 rendered". Scenes that want black set `background_color` explicitly. The CRT power-on sequence
 (`crt_power_on.py`, sound in `crt_power_on_sound.py`) plays before every game, skipped on the
-dummy driver and before replays/recordings; its sounds compile once per process
-(`ENGINE_SOUND_CACHE`).
+dummy driver and before replays/recordings; its sounds compile once per machine (the disk
+cache's engine folder, guarded by tests/audio/test_engine_sound_renders.py; `ENGINE_SOUND_CACHE`).
 
 **Pixel snapping** (`pixel_snap.py`): `Scene.PIXEL_SNAP_MODE`, per-sprite `pixel_snap_mode`.
 
@@ -271,15 +271,15 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
   (`sprites/compiled_sprites.py`, `ENGINE_SPRITE_CACHE`, emptied by the harness around each test).
   A frame's `image` and `pixels` copy on first read; engine code reads `read_only_image`/
   `read_only_pixels`, never the public ones, or every sprite silently stops sharing. Never change
-  `drawn_frame_surface()` in place.
-- Sprite files are TOML only (character-to-colour map, optional per-colour alpha, magenta
-  255,0,255 as the transparency key, `[[animation]]` sections); see ANIMATION_README.md. Every
-  value is checked by type and range at load (`sprites/sprite_file_schema.py`, pydantic, strict;
-  unknown keys in known sections refused), and every shipped sprite is checked against it
-  (`glitchygames.testing.sprite_files.check_values_match_the_schema`).
-- Hitboxes (`collision/`) default to the image's visible pixels; TOML hitboxes win. A TOML
-  `AnimatedSprite`'s frames keep magenta opaque, so give it a `[sprite.hitbox]`. Use
-  `common_hitbox_x_range()` for standing support and `frame_anchor` for frames of different shapes.
+  `unlit_frame_surface()` in place.
+- Sprite files are TOML only, version 2 (glyph-to-color map, optional alpha, the key
+  `[colors."█"]` = (255, 0, 255, 0), `color_budget`/`color_palette`, `[[animation]]`, the
+  `[glitchygames]` header; older versions upgrade at load: `sprites/sprite_toml.py`); see
+  ANIMATION_README.md. Every value is checked at load (`sprites/sprite_file_schema.py`, strict),
+  shipped sprites too (`testing.sprite_files.check_values_match_the_schema`).
+- Hitboxes (`collision/`) default to the visible pixels, static and animated; TOML hitboxes win.
+  Only alpha 0 hides: opaque magenta is a color (an older file's opaque magenta is its key).
+  `common_hitbox_x_range()` for standing; `frame_anchor` for frames of different shapes.
 - Engine-level patterns must work for other genres (top-down RPG, shooter, puzzle, fighting), not
   just today's games: flag any that lock one out.
 
@@ -315,8 +315,8 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
   expectations (`tests/workspace_expectations.py`, edited when a game, golden, demo or console
   script is added). A test of the repository itself goes in its own file, never beside engine
   tests.
-- `tests/harness.py` defaults SDL to the dummy drivers; macOS joystick drivers are off, so tests
-  see only stand-in devices (`tests/input/stand_in_devices.py`).
+- `tests/harness.py` defaults SDL to dummy; macOS joystick drivers are off (stand-in devices only:
+  `tests/input/stand_in_devices.py`); fonts come read-only from what `nox -s font-cache` fills.
 - Driver comparison: outside CI, `pytest` also runs the drawing tests on the native driver and
   fails on any differing frame. A test that draws carries `@pytest.mark.draws_frames` (the plugin
   fails it otherwise); one whose frames vary also `frames_vary(reason=...)`.

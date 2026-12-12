@@ -142,7 +142,8 @@ class CanvasModeStrategy:
     In canvas mode, the D-pad moves the cursor with continuous movement,
     A starts painting/drag, shoulder buttons jump or paint 8 pixels along the fill direction,
     clicking the left stick switches the fill direction (horizontal or vertical),
-    B undoes, X redoes, and Y toggles frame visibility.
+    clicking the right stick turns the eraser on or off (painting then leaves the transparency
+    key), B undoes, X redoes, and Y toggles frame visibility.
     """
 
     def __init__(self, handler: ControllerEventHandler) -> None:
@@ -190,8 +191,8 @@ class CanvasModeStrategy:
             self._handle_shoulder_button(controller_id, is_left=True)
         elif button == pygame.CONTROLLER_BUTTON_RIGHTSHOULDER:
             self._handle_shoulder_button(controller_id, is_left=False)
-        elif button == pygame.CONTROLLER_BUTTON_LEFTSTICK:
-            self._handle_left_stick_click(controller_id)
+        elif button in {pygame.CONTROLLER_BUTTON_LEFTSTICK, pygame.CONTROLLER_BUTTON_RIGHTSTICK}:
+            self._handle_stick_click(controller_id, button)
         else:
             handler.log.debug(
                 'DEBUG: Controller %s: Button %s not handled in canvas mode',
@@ -273,6 +274,22 @@ class CanvasModeStrategy:
             controller_id,
         )
         handler.multi_controller_toggle_selected_frame_visibility(controller_id)
+
+    def _handle_stick_click(self, controller_id: int, button: int) -> None:
+        """Handle a stick click in canvas mode: left switches the fill direction, right the eraser.
+
+        Args:
+            controller_id: The controller ID.
+            button: CONTROLLER_BUTTON_LEFTSTICK or CONTROLLER_BUTTON_RIGHTSTICK.
+
+        """
+        if button == pygame.CONTROLLER_BUTTON_LEFTSTICK:
+            self._handle_left_stick_click(controller_id)
+            return
+        self.handler.log.debug(
+            'Controller %s: right stick click - toggling the eraser', controller_id
+        )
+        self.handler.editor.toggle_eraser()
 
     def _handle_left_stick_click(self, controller_id: int) -> None:
         """Switch the controller's fill direction, the line the shoulder buttons follow.
