@@ -7,16 +7,37 @@ import pytest
 from tests.wait_for_work import WAIT_SECONDS, wait_until
 
 
-def test_a_wait_ends_when_the_work_makes_the_condition_true():
-    """The wait returns on the work's own result, however late it comes."""
-    done = threading.Event()
-    worker = threading.Thread(target=done.set)
-    worker.start()
+def test_a_wait_keeps_polling_until_the_work_makes_the_condition_true():
+    """A condition false on its first polls and true on a later one ends the wait, however late."""
+    polls = []
 
-    wait_until(done.is_set, what='the worker finishing')
+    def true_on_the_third_poll() -> bool:
+        polls.append('polled')
+        return len(polls) >= 3
+
+    wait_until(true_on_the_third_poll, what='the worker finishing')
+
+    assert len(polls) == 3
+
+
+def test_a_wait_ends_on_a_worker_the_second_poll_releases():
+    """A worker gated on an Event the condition releases ends the wait only after a failed poll."""
+    release = threading.Event()
+    done = threading.Event()
+    worker = threading.Thread(target=lambda: (release.wait(), done.set()))
+    worker.start()
+    polls = []
+
+    def release_on_the_second_poll_then_check() -> bool:
+        polls.append('polled')
+        if len(polls) == 2:
+            release.set()
+        return done.is_set()
+
+    wait_until(release_on_the_second_poll_then_check, what='the worker finishing')
 
     worker.join()
-    assert done.is_set()
+    assert len(polls) >= 2
 
 
 def test_a_condition_already_true_returns_at_once():
