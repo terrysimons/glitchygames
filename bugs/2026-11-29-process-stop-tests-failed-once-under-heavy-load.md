@@ -3,7 +3,7 @@
 The title is the first reading, kept so links hold: load was not the cause. The runs that failed
 were launched with `cmd &`, so SIGINT was ignored for the whole run (root cause below).
 
-- **Status**: Fixed (2026-12-11, branch `fix/children-start-with-sigint-default`): root cause
+- **Status**: Fixed (2026-12-11, #356): root cause
   found and reproduced at any load; `start_command` starts its child with SIGINT and SIGTERM at
   their default, and the harness refuses a run started with either ignored. The fourth test's
   race (2026-12-02, below) was a different defect, found and fixed then.
