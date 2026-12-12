@@ -7,18 +7,21 @@ ends the whole group (a pytest run's xdist workers with it).
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
 import os
 import re
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - a stand-in child raises its TimeoutExpired; Popen names the type
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, TextIO, cast
+from typing import IO, Any, TextIO, cast
 
+import pydantic
 import pytest
 
 from glitchygames import process
@@ -42,6 +45,42 @@ CHILD_WITH_GRANDCHILD = (
 )
 # A child that writes 'out' to its standard output and 'err' to its standard error
 CHILD_WRITING_BOTH_STREAMS = "import sys; print('out', flush=True); print('err', file=sys.stderr)"
+# The kinds of file a caller may hand start_command (opened_file opens each)
+FILE_KINDS = ('open', 'named-temporary-file', 'temporary-file', 'spooled-temporary-file')
+
+
+def opened_file(*, kind: str, path: Path, stack: contextlib.ExitStack) -> IO[str]:
+    """Open a file of one of FILE_KINDS for writing and reading, closed when ``stack`` closes.
+
+    Returns:
+        The open file (``path`` names it for ``open``; the temporary ones go in its folder).
+
+    """
+    if kind == 'open':
+        return stack.enter_context(path.open('w+', encoding='utf-8'))
+    if kind == 'named-temporary-file':
+        return stack.enter_context(
+            tempfile.NamedTemporaryFile('w+', encoding='utf-8', dir=path.parent)
+        )
+    if kind == 'temporary-file':
+        return stack.enter_context(tempfile.TemporaryFile('w+', encoding='utf-8', dir=path.parent))
+    return stack.enter_context(
+        # Its dir is typed str (typeshed), where the other temporary files take a path
+        tempfile.SpooledTemporaryFile(mode='w+', encoding='utf-8', dir=str(path.parent))
+    )
+
+
+def read_back(*, file: IO[str]) -> str:
+    """Read what a child wrote to a file through its descriptor, from the start.
+
+    Returns:
+        The file's text.
+
+    """
+    file.seek(0)
+    return file.read()
+
+
 # A child that ignores SIGTERM (so only the kill ends it), then says it is ready
 CHILD_IGNORING_TERMINATE = (
     'import signal, time\n'
@@ -359,6 +398,54 @@ class TestStartCommand:
 
         assert answer.split() == [str(working_directory.resolve()), 'the', 'question']
         assert error_path.read_text(encoding='utf-8') == 'from the child\n'
+
+    @pytest.mark.parametrize('kind', FILE_KINDS)
+    def test_any_file_with_a_descriptor_takes_the_output_and_the_errors(self, tmp_path, kind):
+        """``output`` and ``error_file`` agree on what a file is: any with a real descriptor.
+
+        ``open()``, ``NamedTemporaryFile``, ``TemporaryFile``, and a ``SpooledTemporaryFile``
+        (moved to disk by the check, ``require_a_descriptor``): the child's standard output
+        lands in one and its standard error in the other.
+        """
+        with contextlib.ExitStack() as files:
+            output = opened_file(kind=kind, path=tmp_path / 'output.txt', stack=files)
+            error_file = opened_file(kind=kind, path=tmp_path / 'errors.txt', stack=files)
+            child = start_command(
+                command=[sys.executable, '-c', CHILD_WRITING_BOTH_STREAMS],
+                environment=os.environ,
+                output=output,
+                errors=ErrorOutput.TO_FILE,
+                options=process.StartOptions(error_file=error_file),
+            )
+            try:
+                child.wait(timeout=WAIT_SECONDS)
+            finally:
+                stop_command(process=child)
+            written = [read_back(file=file) for file in (output, error_file)]
+
+        assert written == ['out\n', 'err\n']
+
+    def test_an_error_file_without_a_descriptor_is_refused_when_the_options_are_made(self):
+        """No ``fileno`` at all, or one with no descriptor behind it: refused at once."""
+        for refused in (object(), io.StringIO()):
+            with pytest.raises(pydantic.ValidationError, match='needs a real descriptor'):
+                process.StartOptions.model_validate({'error_file': refused})
+
+    def test_an_output_without_a_descriptor_is_refused_before_anything_starts(
+        self, tmp_path, mocker
+    ):
+        """An in-memory file, or a closed one: refused before ``Popen``, as ``error_file`` is."""
+        popen = mocker.spy(subprocess, 'Popen')
+        closed = (tmp_path / 'closed.txt').open('w', encoding='utf-8')
+        closed.close()
+
+        for refused in (io.StringIO(), closed):
+            with pytest.raises(ValueError, match='needs a real descriptor'):
+                start_command(
+                    command=[sys.executable, '-c', 'pass'], environment=os.environ, output=refused
+                )
+
+        popen.assert_not_called()
 
     @pytest.mark.parametrize(
         ('errors', 'with_error_file', 'refusal'),

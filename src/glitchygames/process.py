@@ -27,7 +27,6 @@ plugin can import it at configuration time.
 from __future__ import annotations
 
 import contextlib
-import io
 import logging
 import os
 import signal
@@ -36,9 +35,9 @@ import sys
 import threading
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TextIO
+from typing import TYPE_CHECKING, Annotated, NamedTuple, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PlainValidator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
@@ -177,6 +176,55 @@ class ChildStreams(BaseModel):
     standard_error: int | None = None
 
 
+class FileWithDescriptor(Protocol):
+    """A file the child can write to: what ``subprocess`` needs of one, a real descriptor.
+
+    An open file (``open()``, ``Path.open()``), a ``tempfile.TemporaryFile`` or
+    ``NamedTemporaryFile``, a binary file: anything whose ``fileno()`` names an open descriptor.
+    ``start_command``'s ``output`` and ``StartOptions.error_file`` both take one, and both are
+    checked by ``require_a_descriptor`` before anything starts (an ``io.StringIO`` has
+    ``fileno`` but no descriptor, so it is refused).
+    """
+
+    def fileno(self) -> int:
+        """Return the file's descriptor (``OSError`` or ``ValueError`` when it has none)."""
+        ...
+
+
+def require_a_descriptor[File: FileWithDescriptor](value: File) -> File:
+    """Check that a file for a child has a real descriptor; return it unchanged.
+
+    Asks the file for its descriptor, as ``subprocess`` will: an object without ``fileno``, an
+    in-memory file (``io.StringIO``) or a closed one is refused here, before anything starts. A
+    ``tempfile.SpooledTemporaryFile`` is moved to disk by the call (its ``rollover``), which is
+    what the child needs anyway: it can only write to a descriptor.
+
+    Args:
+        value: The file.
+
+    Returns:
+        The same file.
+
+    Raises:
+        ValueError: If it has no descriptor.
+
+    """
+    try:
+        value.fileno()
+    except (AttributeError, OSError, ValueError) as refusal:
+        # AttributeError: no fileno at all (the types rule that out; an untyped caller may not);
+        # io.UnsupportedOperation (an in-memory file) is both OSError and ValueError; a closed
+        # file raises ValueError
+        message = f'a file for a child needs a real descriptor; {type(value).__name__}: {refusal}'
+        raise ValueError(message) from refusal
+    return value
+
+
+# StartOptions' error_file: a file checked by require_a_descriptor, not by isinstance (a
+# runtime-checkable Protocol misses NamedTemporaryFile's delegated fileno and admits StringIO)
+type ErrorFile = Annotated[FileWithDescriptor, PlainValidator(require_a_descriptor)]
+
+
 class StartOptions(BaseModel):
     """What else ``start_command`` sets up for a child (the defaults: nothing).
 
@@ -187,18 +235,17 @@ class StartOptions(BaseModel):
         input_piped: The child's standard input is a pipe this process writes (the returned
             process's ``stdin``); False leaves it this process's.
         error_file: The file the child's standard error goes to with
-            ``errors=ErrorOutput.TO_FILE``, and only then (an open text file). Here rather than
-            a parameter, to keep ``start_command`` within ruff's argument limit.
+            ``errors=ErrorOutput.TO_FILE``, and only then (``FileWithDescriptor``, checked when
+            the options are made). Here rather than a parameter, to keep ``start_command``
+            within ruff's argument limit.
         working_directory: The child's working directory (None: this process's).
 
     """
 
-    # A file is no pydantic type: arbitrary types are checked with isinstance, which is why the
-    # field is the concrete class open() returns (typing.TextIO is no runtime base of it)
-    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+    model_config = ConfigDict(frozen=True, extra='forbid')
 
     input_piped: bool = False
-    error_file: io.TextIOWrapper | None = None
+    error_file: ErrorFile | None = None
     working_directory: Path | None = None
 
 
@@ -540,7 +587,7 @@ def start_command(
     *,
     command: Sequence[str],
     environment: Mapping[str, str],
-    output: TextIO | None,
+    output: FileWithDescriptor | None,
     errors: ErrorOutput = ErrorOutput.WITH_OUTPUT,
     options: StartOptions = DEFAULT_START_OPTIONS,
 ) -> subprocess.Popen[str]:
@@ -553,11 +600,13 @@ def start_command(
     Args:
         command: The program and its arguments.
         environment: The child's whole environment, in place before its interpreter starts.
-        output: Where the child's standard output goes: an open file, or None for a pipe this
-            process reads (the returned process's ``stdout``).
+        output: Where the child's standard output goes: an open file (``FileWithDescriptor``),
+            or None for a pipe this process reads (the returned process's ``stdout``).
         errors: Where the child's standard error goes (``ErrorOutput``): merged into its
             standard output wherever that goes, to a pipe of its own (the returned process's
-            ``stderr``), or to ``options.error_file``.
+            ``stderr``), or to ``options.error_file``. With ``output=None`` and
+            ``ErrorOutput.PIPED`` the child has two output pipes: drain both (``communicate()``,
+            or a reader for each), or a child that fills the unread one blocks.
         options: A pipe to the child's standard input, its error file and its working
             directory (``StartOptions``; by default none, and this process's directory).
 
@@ -583,7 +632,8 @@ def start_command(
     only in runs launched with ``cmd &``, which the test harness refuses.
 
     ``errors=ErrorOutput.TO_FILE`` without ``options.error_file``, or an error file with another
-    ``errors``, raises ValueError before anything starts (``_error_stream``).
+    ``errors``, raises ValueError before anything starts (``_error_stream``), as does an
+    ``output`` without a real descriptor (``require_a_descriptor``).
 
     """
     if threading.current_thread() is not threading.main_thread():
@@ -594,12 +644,13 @@ def start_command(
         )
         raise StartOffTheMainThreadError(message)
     error_stream = _error_stream(errors=errors, error_file=options.error_file)
+    output_stream = subprocess.PIPE if output is None else require_a_descriptor(output).fileno()
     with _stop_signals_at_their_default():
         return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
             list(command),
             env=dict(environment),
             stdin=subprocess.PIPE if options.input_piped else None,
-            stdout=subprocess.PIPE if output is None else output,
+            stdout=output_stream,
             stderr=error_stream,
             text=True,
             cwd=options.working_directory,
@@ -608,13 +659,11 @@ def start_command(
         )
 
 
-def _error_stream(
-    *, errors: ErrorOutput, error_file: io.TextIOWrapper | None
-) -> int | io.TextIOWrapper:
-    """Return ``subprocess``'s stderr setting for ``errors``, the file itself for ``TO_FILE``.
+def _error_stream(*, errors: ErrorOutput, error_file: FileWithDescriptor | None) -> int:
+    """Return ``subprocess``'s stderr setting for ``errors``, the file's descriptor for ``TO_FILE``.
 
     Returns:
-        ``subprocess.STDOUT``, ``subprocess.PIPE``, or the error file.
+        ``subprocess.STDOUT``, ``subprocess.PIPE``, or the error file's descriptor.
 
     Raises:
         ValueError: If ``TO_FILE`` has no error file, or an error file comes with another
@@ -625,7 +674,7 @@ def _error_stream(
         if error_file is None:
             message = 'start_command: errors=ErrorOutput.TO_FILE needs options.error_file'
             raise ValueError(message)
-        return error_file
+        return error_file.fileno()
     if error_file is not None:
         message = (
             f'start_command: options.error_file is used only with errors=ErrorOutput.TO_FILE, '
