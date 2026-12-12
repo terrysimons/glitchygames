@@ -37,7 +37,11 @@ if TYPE_CHECKING:
 # Every install here runs its control script, on Windows too (tests/ai_service_stand_in.py)
 pytestmark = pytest.mark.usefixtures('stand_in_ai_control_scripts')
 
-WAIT_SECONDS = 10.0
+# Only a hang backstop: every wait here ends on the link's own work (its state, its thread, the
+# service's session), and running out says "hung", never a wrong result. Long, as each wait runs a
+# real control script, which a loaded machine starts slowly (bugs/2026-12-11-ai-link-stop-reported-
+# stopped-with-its-thread-alive.md: 10 s ran out at load 140)
+WAIT_SECONDS = 60.0
 KEY_PRESS = {
     'type': 'input_event',
     'event_type': pygame.KEYDOWN,
@@ -46,19 +50,14 @@ KEY_PRESS = {
 }
 
 
-def wait_until(condition: Any) -> bool:
-    """Wait for a condition the link's thread will make true, on a real clock.
-
-    Returns:
-        Whether it became true in time.
-
-    """
+def wait_until(condition: Any) -> None:
+    """Wait for a condition the link's thread will make true; fail as hung after WAIT_SECONDS."""
     deadline = clock.raw_counter_seconds() + WAIT_SECONDS
     while clock.raw_counter_seconds() < deadline:
         if condition():
-            return True
+            return
         clock.raw_sleep(0.01)
-    return False
+    pytest.fail(f'hung: the condition was not met within {WAIT_SECONDS} s')
 
 
 class FakeService:
@@ -149,7 +148,7 @@ def test_a_link_says_hello_with_its_token_and_connects(service, started_link):
 
     link = started_link(session_url=url)
 
-    assert wait_until(lambda: link.state is LinkState.CONNECTED)
+    wait_until(lambda: link.state is LinkState.CONNECTED)
     assert fake.heard[0] == {'type': 'hello', 'protocol_version': PROTOCOL_VERSION}
     assert fake.authorizations == [f'Bearer {SERVICE_KEY}']
 
@@ -160,7 +159,7 @@ def test_the_control_script_starts_the_service_as_the_link_starts(service, start
 
     link = started_link(session_url=url)
 
-    assert wait_until(lambda: link.state is LinkState.CONNECTED)
+    wait_until(lambda: link.state is LinkState.CONNECTED)
     assert (tmp_path / 'control-calls').read_text(encoding='utf-8').strip() == 'start'
 
 
@@ -215,7 +214,7 @@ def test_the_control_script_gets_the_folders_and_the_user_bus_and_nothing_else(
     )
     try:
         link.start()
-        assert wait_until(lambda: link.state is LinkState.RECONNECTING)
+        wait_until(lambda: link.state is LinkState.RECONNECTING)
     finally:
         link.stop()
 
@@ -239,7 +238,7 @@ def test_start_returns_before_the_service_does(tmp_path):
 
     assert link.state is LinkState.STARTING
     release.touch()
-    assert wait_until(lambda: link.state is LinkState.UNAVAILABLE)
+    wait_until(lambda: link.state is LinkState.UNAVAILABLE)
     link.stop()
 
 
@@ -250,7 +249,7 @@ def test_a_round_trip_completes(service, started_link, mocker):
 
     link = started_link(session_url=url)
 
-    assert wait_until(lambda: link.round_trips >= 2)
+    wait_until(lambda: link.round_trips >= 2)
     assert fake.heard[1]['type'] == 'ping'
 
 
@@ -258,7 +257,7 @@ def test_too_little_memory_means_no_ai_and_no_retry(started_link, tmp_path):
     """Not enough memory ends the attempt: nothing retries during play."""
     link = started_link(session_url='ws://127.0.0.1:9/v1/session', exit_code=EXIT_NOT_ENOUGH_MEMORY)
 
-    assert wait_until(lambda: link.state is LinkState.NOT_ENOUGH_MEMORY)
+    wait_until(lambda: link.state is LinkState.NOT_ENOUGH_MEMORY)
     assert (tmp_path / 'control-calls').read_text(encoding='utf-8').strip() == 'start'
 
 
@@ -266,7 +265,7 @@ def test_a_service_that_will_not_start_is_reported(started_link):
     """Any other failure means no AI this run too."""
     link = started_link(session_url='ws://127.0.0.1:9/v1/session', exit_code=1)
 
-    assert wait_until(lambda: link.state is LinkState.UNAVAILABLE)
+    wait_until(lambda: link.state is LinkState.UNAVAILABLE)
 
 
 def test_a_missing_key_does_not_escape_the_thread(tmp_path):
@@ -280,7 +279,7 @@ def test_a_missing_key_does_not_escape_the_thread(tmp_path):
 
     link.start()
 
-    assert wait_until(lambda: link.state is LinkState.UNAVAILABLE)
+    wait_until(lambda: link.state is LinkState.UNAVAILABLE)
     link.stop()
 
 
@@ -291,7 +290,7 @@ def test_a_refusal_stops_the_link_for_good(service, started_link):
 
     link = started_link(session_url=url)
 
-    assert wait_until(lambda: link.state is LinkState.REFUSED)
+    wait_until(lambda: link.state is LinkState.REFUSED)
     clock.raw_sleep(0.1)
     assert fake.sessions_opened == 1
 
@@ -304,8 +303,8 @@ def test_a_lost_connection_is_retried(service, started_link, mocker):
 
     link = started_link(session_url=url)
 
-    assert wait_until(lambda: fake.sessions_opened >= 2)
-    assert wait_until(lambda: link.state is LinkState.CONNECTED)
+    wait_until(lambda: fake.sessions_opened >= 2)
+    wait_until(lambda: link.state is LinkState.CONNECTED)
 
 
 def test_a_service_that_is_down_is_retried_without_error(started_link, mocker):
@@ -314,7 +313,7 @@ def test_a_service_that_is_down_is_retried_without_error(started_link, mocker):
 
     link = started_link(session_url='ws://127.0.0.1:9/v1/session')
 
-    assert wait_until(lambda: link.state is LinkState.RECONNECTING)
+    wait_until(lambda: link.state is LinkState.RECONNECTING)
 
 
 def refuse_every_connection_at_once(mocker: MockerFixture) -> Any:
@@ -345,13 +344,14 @@ def test_stop_ends_the_wait_to_reconnect(tmp_path, mocker):
         session_url='ws://127.0.0.1:9/v1/session',
     )
     link.start()
-    assert wait_until(lambda: link.state is LinkState.RECONNECTING)
+    wait_until(lambda: link.state is LinkState.RECONNECTING)
 
     link.stop()
 
     assert link._thread is not None
     link._thread.join(timeout=WAIT_SECONDS)
-    assert not link._thread.is_alive()
+    assert not link._thread.is_alive(), 'hung: the thread never ended after the stop'
+    assert link.state is LinkState.STOPPED
 
 
 def test_waiting_to_reconnect_uses_the_sleep_given(tmp_path, mocker):
@@ -387,12 +387,12 @@ def test_stop_closes_the_session_so_the_service_can_count_it(service, started_li
     """Closing is what tells the service one game has gone."""
     fake, url = service
     link = started_link(session_url=url)
-    assert wait_until(lambda: link.state is LinkState.CONNECTED)
+    wait_until(lambda: link.state is LinkState.CONNECTED)
 
     link.stop()
 
     assert link.state is LinkState.STOPPED
-    assert fake.sessions_closed.wait(timeout=WAIT_SECONDS)
+    assert fake.sessions_closed.wait(timeout=WAIT_SECONDS), 'hung: the session never closed'
 
 
 def test_stop_before_start_is_harmless(tmp_path):
@@ -425,13 +425,77 @@ def test_stop_during_a_retry_ends_the_thread(tmp_path):
     assert len(waits) == 1
 
 
+def test_stop_never_reports_stopped_while_its_thread_runs(tmp_path, mocker, caplog):
+    """A stop that gives up waiting says stopping, and stopped only once the thread has ended.
+
+    The thread is held in the control script, so the order is the script's, never the clock's
+    (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md).
+    """
+    release = tmp_path / 'release'
+    calls = install(root=tmp_path, exit_code=1, waits_for=release)
+    # The wait gives up at once: the thread is still in the script when it does
+    mocker.patch.object(ai_link, 'STOP_JOIN_SECONDS', 0.0)
+    link = AiLink(
+        locations=ServiceLocations.in_one_folder(root=tmp_path),
+        session_url='ws://127.0.0.1:9/v1/session',
+    )
+    link.start()
+    thread = link._thread
+    assert thread is not None
+    wait_until(calls.exists)
+
+    try:
+        with caplog.at_level(logging.WARNING, logger=ai_link.LOG.name):
+            link.stop()
+        alive_after_the_stop = thread.is_alive()
+        state_after_the_stop = link.state
+    finally:
+        # Released whatever is asserted, so no control script is left waiting
+        release.touch()
+
+    assert alive_after_the_stop
+    assert state_after_the_stop is not LinkState.STOPPED
+    assert state_after_the_stop is LinkState.STOPPING
+    assert any('did not end' in message for message in caplog.messages)
+    thread.join(timeout=WAIT_SECONDS)
+    assert not thread.is_alive(), 'hung: the control script was released and never returned'
+    # Its failure, reported after the stop, replaces nothing
+    assert link.state is LinkState.STOPPED
+
+
+def test_a_stop_before_the_control_script_runs_means_it_never_runs(tmp_path):
+    """A game that has gone must not start the service."""
+    calls = install(root=tmp_path)
+    link = AiLink(
+        locations=ServiceLocations.in_one_folder(root=tmp_path),
+        session_url='ws://127.0.0.1:9/v1/session',
+    )
+    link.stop()
+
+    link._run()  # Run directly: the stop then comes before the thread's work, deterministically
+
+    assert not calls.exists()
+    assert link.state is LinkState.STOPPED
+
+
+def test_nothing_replaces_stopping_once_a_stop_is_asked(tmp_path):
+    """A state the thread reports after the stop is dropped: stopping is the last word."""
+    link = AiLink(locations=ServiceLocations.in_one_folder(root=tmp_path))
+    link.stop()
+
+    link.state = LinkState.CONNECTED
+
+    assert link._state is LinkState.STOPPING
+    assert link.state is LinkState.STOPPED
+
+
 def test_messages_for_the_game_reach_the_inbox_in_order(service, started_link):
     """What isn't the session's own goes to the game, oldest first."""
     fake, url = service
     fake.to_send = [{'type': 'first'}, {'type': 'second'}]
 
     link = started_link(session_url=url)
-    assert wait_until(lambda: len(link._inbox) == 2)
+    wait_until(lambda: len(link._inbox) == 2)
 
     assert [message['type'] for message in link.take_messages()] == ['first', 'second']
     assert link.take_messages() == []
@@ -445,7 +509,7 @@ def test_a_bad_message_is_dropped_and_the_link_goes_on(service, started_link, ba
 
     link = started_link(session_url=url)
 
-    assert wait_until(lambda: len(link._inbox) == 1)
+    wait_until(lambda: len(link._inbox) == 1)
     assert link.take_messages() == [{'type': 'after'}]
     assert link.state is LinkState.CONNECTED
 

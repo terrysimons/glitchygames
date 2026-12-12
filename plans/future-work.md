@@ -834,6 +834,18 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   (`/opt/glitchygames/ai/bin/ai-service.sh stop || true` when the file is executable) at the start of that job,
   so its timings and its 1750 MiB test memory guard have the models' memory and cores.
 
+- **AI tests that wait on a deadline instead of the work's event**
+  (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md, its sweep): order each
+  by an event the work signals, with any deadline only a hang backstop that says "hung".
+  `tests/test_ai_link.py::test_a_round_trip_completes` polls `round_trips` (the link would need an
+  event per pong); `test_a_refusal_stops_the_link_for_good` asserts no second session after a
+  0.1 s sleep; `tests/test_ai_console.py`'s `wait_for`, `wait_until_the_request_reached`,
+  `wait_for_input` and four inline 10 s deadlines fail as a wrong result;
+  `tests/events/test_voice.py` and `src/apps/bitmappy/tests/test_bitmappy_voice.py` assert a real
+  thread started or stopped within 2 s. Also unverified there: what `ai-service.sh start` leaves
+  running when a game quits before its link opens a session (the link no longer launches it after
+  a stop, but one already running finishes).
+
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the
   AI on the rest). macOS has no hard CPU affinity: `thread_policy_set` with

@@ -8,11 +8,12 @@ checks it after all of its teardown (a fixture is too early: pytest undoes ``moc
 leak). Each kind of state (``watch_process_state``) is put back where it can be, so one leak fails
 one test.
 
-What it judges: the environment (names only are told, never values), key repeat, live threads, the
-global random states, the interpreter's settings (``SETTINGS``), logging and signal handlers. It
-does not judge what pytest or the harness puts back itself (warnings filters, sys.stdout, the SDL
-driver variables, faulthandler, child processes), nor what running an engine changes, which is
-reset (tests/engine_written_state.py).
+What it judges: the environment (names only are told, never values), key repeat, live threads (one
+whose owner's stop waits for it, ``NO_GRACE_THREAD_NAMES``, gets no grace), the global random
+states, the interpreter's settings (``SETTINGS``), logging and signal handlers. It does not judge
+what pytest or the harness puts back itself (warnings filters, sys.stdout, the SDL driver variables,
+faulthandler, child processes), nor what running an engine changes, which is reset
+(tests/engine_written_state.py).
 
 Limits: a fixture wider than one test must not hold a change of these states between its tests (its
 first test would be failed, and the state put back under it). The umask is not read (reading it
@@ -38,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pygame
 
-from glitchygames import clock
+from glitchygames import ai_link, clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,6 +58,11 @@ PYTEST_CURRENT_TEST = 'PYTEST_CURRENT_TEST'
 # for up to a second after its stop gave up). Windows needs longer: a connect to a closed loopback
 # port, which no stop can end, takes seconds there (CI job 4022)
 THREAD_GRACE_SECONDS = 5.0 if sys.platform == 'win32' else 0.5
+# Engine threads whose owner's stop waits for them to end, so they get no grace: one still running
+# when the check starts was never stopped, or its stop gave up and returned with it alive (the AI
+# link's did, and said it had stopped: bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-
+# thread-alive.md). The AI console's threads are not here: its stop never waits for them
+NO_GRACE_THREAD_NAMES = frozenset({ai_link.THREAD_NAME})
 # Key repeat as pygame starts: off
 NO_KEY_REPEAT = (0, 0)
 # What numpy.random's own functions draw from
@@ -147,6 +153,10 @@ def watch_key_repeat() -> LeakCheck:
 def watch_threads() -> LeakCheck:
     """Watch the threads Python started (a C thread's stand-in, ``_DummyThread``, has no end).
 
+    A thread named in NO_GRACE_THREAD_NAMES fails if it still runs as the check starts; the others
+    get THREAD_GRACE_SECONDS, together. Either kind is waited for up to the grace, so it is less
+    likely to reach the next test.
+
     Returns:
         The check; a thread cannot be ended, so the next test's watch starts with it.
 
@@ -159,10 +169,24 @@ def watch_threads() -> LeakCheck:
             for thread in threading.enumerate()
             if thread not in before and not isinstance(thread, threading._DummyThread)
         ]
+        unstopped = [
+            thread
+            for thread in started
+            if thread.name in NO_GRACE_THREAD_NAMES and thread.is_alive()
+        ]
         deadline = clock.raw_counter_seconds() + THREAD_GRACE_SECONDS
         for thread in started:
             thread.join(timeout=max(0.0, deadline - clock.raw_counter_seconds()))
-        return [f'the thread {thread.name!r} still runs' for thread in started if thread.is_alive()]
+        leaks = [
+            f'the thread {thread.name!r} still runs after the test (its stop waits for it, so it '
+            'was never stopped or its stop gave up)'
+            for thread in unstopped
+        ]
+        return leaks + [
+            f'the thread {thread.name!r} still runs'
+            for thread in started
+            if thread.is_alive() and thread not in unstopped
+        ]
 
     return check
 

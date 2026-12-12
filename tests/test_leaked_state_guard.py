@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 
-from glitchygames import clock
+from glitchygames import ai_link, clock
 from tests import leaked_state_guard
 from tests.harness import PROCESS_STATE_CHECK_KEY, end_of_item_leaks
 from tests.leaked_state_guard import (
@@ -44,6 +44,8 @@ from tests.test_engine_written_state import PLANTED as PLANTED_ENGINE_STATE
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+    from pytest_mock import MockerFixture
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0
@@ -92,6 +94,15 @@ PLANTED_LEAKS = {
         "threading.Thread(target=END_PLANTED_THREAD.wait, name='planted', daemon=True).start()",
         'True',
         "the thread 'planted' still runs",
+    ),
+    'an AI link thread': (
+        (
+            'threading.Thread('
+            f'target=END_PLANTED_THREAD.wait, name={ai_link.THREAD_NAME!r}, daemon=True'
+            ').start()'
+        ),
+        'True',
+        f'the thread {ai_link.THREAD_NAME!r} still runs after the test (its stop waits for it',
     ),
     'random': (
         'random.random()',
@@ -260,7 +271,7 @@ def planted_thread_ends() -> Generator[None]:
     yield
     END_PLANTED_THREAD.set()
     for thread in threading.enumerate():
-        if thread.name == 'planted':
+        if thread.name in {'planted', ai_link.THREAD_NAME}:
             thread.join()
 
 
@@ -468,6 +479,59 @@ def test_a_thread_that_ends_within_the_grace_is_not_a_leak():
     thread = threading.Thread(target=release.wait)
     thread.start()
     threading.Timer(0.01, release.set).start()
+
+    assert check() == []
+    assert not thread.is_alive()
+
+
+def thread_ending_as_the_grace_starts(*, name: str, mocker: MockerFixture) -> threading.Thread:
+    """Start a thread that ends as soon as the check first waits for a thread: within any grace.
+
+    Args:
+        name: The thread's name.
+        mocker: Patches Thread.join to release the thread first, then really join.
+
+    Returns:
+        The running thread.
+
+    """
+    release = threading.Event()
+    thread = threading.Thread(target=release.wait, name=name, daemon=True)
+    thread.start()
+    real_join = threading.Thread.join
+
+    def release_then_join(self: threading.Thread, timeout: float | None = None) -> None:
+        release.set()
+        real_join(self, timeout=timeout)
+
+    mocker.patch.object(threading.Thread, 'join', autospec=True, side_effect=release_then_join)
+    return thread
+
+
+def test_a_stopped_engine_thread_still_running_is_a_leak_with_no_grace(mocker):
+    """An AI link thread alive as the check starts fails, though it ends within the grace.
+
+    Its stop waits for it, so alive here means never stopped or a stop that gave up: the bug
+    bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md hid inside the grace.
+    """
+    check = watch_threads()
+    thread = thread_ending_as_the_grace_starts(name=ai_link.THREAD_NAME, mocker=mocker)
+
+    leaks = check()
+
+    assert not thread.is_alive()
+    assert leaks == [
+        (
+            f'the thread {ai_link.THREAD_NAME!r} still runs after the test (its stop waits for it, '
+            'so it was never stopped or its stop gave up)'
+        )
+    ]
+
+
+def test_another_thread_ending_within_the_grace_still_passes(mocker):
+    """The same thread under another name is waited for, and passes: only the named lose grace."""
+    check = watch_threads()
+    thread = thread_ending_as_the_grace_starts(name='planted-other', mocker=mocker)
 
     assert check() == []
     assert not thread.is_alive()
