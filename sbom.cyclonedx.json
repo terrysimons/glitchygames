@@ -6459,6 +6459,376 @@
       "version": "3.0.4"
     },
     {
+      "cpe": "cpe:2.3:a:python-mascot-demo:python-mascot-demo:1.0.0:*:*:*:*:*:*:*",
+      "name": "mascot-demo",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "python-package-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "python"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "python"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "python-uv-lock-entry"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo:python_mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo:python-mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo:python_mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot:python-mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot:python_mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot:python-mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot:python_mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo:python-mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo:python_mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo:python-mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo:python_mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo:mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo:mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo:mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo:mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot:python-mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot:python_mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot:mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot:mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:python-mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:python_mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot:mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot:mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo:mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo:mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo:mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo:mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot:mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot:mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:mascot-demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:mascot_demo:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/uv.lock"
+        }
+      ],
+      "purl": "pkg:pypi/mascot-demo@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "cpe": "cpe:2.3:a:python-mascot-demo-art:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*",
+      "name": "mascot-demo-art",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "python-package-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "python"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "python"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "python-uv-lock-entry"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo-art:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo_art:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo_art:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo-art:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo-art:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo_art:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo_art:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo-art:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo-art:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo_art:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo_art:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot-demo:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot_demo:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo-art:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo-art:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo_art:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo_art:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-mascot:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:python-mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:python_mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_mascot:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot-demo:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot_demo:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:mascot:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:mascot-demo-art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:mascot_demo_art:1.0.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/uv.lock"
+        }
+      ],
+      "purl": "pkg:pypi/mascot-demo-art@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
       "cpe": "cpe:2.3:a:python-mdurl:python-mdurl:0.1.2:*:*:*:*:*:*:*",
       "licenses": [
         {
@@ -16637,15 +17007,13 @@
       "version": "2.5.0"
     },
     {
-      "cpe": "cpe:2.3:a:python-tomli-w:python-tomli-w:1.2.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:python-tomlkit:python-tomlkit:0.15.3:*:*:*:*:*:*:*",
       "licenses": [
         {
-          "license": {
-            "name": "MIT License"
-          }
+          "expression": "MIT"
         }
       ],
-      "name": "tomli-w",
+      "name": "tomlkit",
       "properties": [
         {
           "name": "syft:package:foundBy",
@@ -16665,136 +17033,56 @@
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-tomli-w:python_tomli_w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python-tomlkit:python_tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_tomli_w:python-tomli-w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_tomlkit:python-tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_tomli_w:python_tomli_w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_tomlkit:python_tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-tomli:python-tomli-w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python-tomlkit:tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-tomli:python_tomli_w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_tomlkit:tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_tomli:python-tomli-w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:tomlkit:python-tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_tomli:python_tomli_w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:tomlkit:python_tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-tomli-w:tomli-w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:python-tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-tomli-w:tomli_w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:python_tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_tomli_w:tomli-w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:tomlkit:tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_tomli_w:tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli-w:python-tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli-w:python_tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli_w:python-tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli_w:python_tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:python-tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:python_tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-tomli:tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-tomli:tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_tomli:tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_tomli:tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli:python-tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli:python_tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli-w:tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli-w:tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli_w:tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli_w:tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:tomli_w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli:tomli-w:1.2.0:*:*:*:*:*:*:*"
-        },
-        {
-          "name": "syft:cpe23",
-          "value": "cpe:2.3:a:tomli:tomli_w:1.2.0:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:tomlkit:0.15.3:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:location:0:path",
           "value": "/uv.lock"
         }
       ],
-      "purl": "pkg:pypi/tomli-w@1.2.0",
+      "purl": "pkg:pypi/tomlkit@0.15.3",
       "type": "library",
-      "version": "1.2.0"
+      "version": "0.15.3"
     },
     {
       "cpe": "cpe:2.3:a:python-tornado:python-tornado:6.6.1:*:*:*:*:*:*:*",
@@ -18588,6 +18876,8 @@
         "pkg:pypi/httpx2@2.16.2",
         "pkg:pypi/hypothesis@6.170.17",
         "pkg:pypi/joystick-demo@1.0.0",
+        "pkg:pypi/mascot-demo-art@1.0.0",
+        "pkg:pypi/mascot-demo@1.0.0",
         "pkg:pypi/miniaudio@1.73",
         "pkg:pypi/mkdocs-autorefs@1.4.5",
         "pkg:pypi/mkdocs-gen-files@0.6.1",
@@ -18624,7 +18914,7 @@
         "pkg:pypi/speechrecognition@3.17.0",
         "pkg:pypi/taplo@0.9.3",
         "pkg:pypi/text-input-demo@1.0.0",
-        "pkg:pypi/tomli-w@1.2.0",
+        "pkg:pypi/tomlkit@0.15.3",
         "pkg:pypi/ty@0.0.107",
         "pkg:pypi/uvicorn@0.54.0",
         "pkg:pypi/vulture@2.16",
@@ -18881,6 +19171,14 @@
     {
       "dependsOn": [
         "pkg:pypi/gitdb@4.0.12"
+      ]
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/glitchygames@1.0.0",
+        "pkg:pypi/numpy@2.5.5",
+        "pkg:pypi/pydantic@2.14.4",
+        "pkg:pypi/pygame-ce@2.5.8"
       ]
     },
     {

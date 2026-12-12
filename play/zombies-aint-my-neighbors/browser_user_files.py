@@ -23,6 +23,8 @@ from pyodide.ffi import create_once_callable, create_proxy, to_js
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from pyodide.ffi import JsProxy
+
 LOG = logging.getLogger('game.browser')
 
 # How long a download's object URL is kept before it is released: the browser reads the file
@@ -72,7 +74,7 @@ class BrowserUserFiles:
         file_input.addEventListener('cancel', cancel_listener)
         file_input.click()
 
-    async def _copy_in(self, *, chosen_file: object, on_opened: Callable[[Path], None]) -> None:
+    async def _copy_in(self, *, chosen_file: JsProxy, on_opened: Callable[[Path], None]) -> None:
         contents = await chosen_file.arrayBuffer()
         # Only the name: a browser gives no directories, but the name is the player's text
         path = self.directory / Path(chosen_file.name).name

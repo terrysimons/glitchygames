@@ -878,6 +878,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#font" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Font
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#state-score-and-saves" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1869,6 +1880,8 @@
       
         
       
+        
+      
     
     
     
@@ -2236,6 +2249,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../glitchygames/lighting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.lighting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../glitchygames/movement/" class="md-nav__link">
         
   
@@ -2375,9 +2416,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../glitchygames/sprites/" class="md-nav__link">
+    
+    
+      
         
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../glitchygames/sprites/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -2391,7 +2450,57 @@
   
   
 
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    glitchygames.sprites
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/sprites/light-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light Data in Sprite Files
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -2877,6 +2986,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2946,6 +3059,62 @@
     
   
     joystick_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo_art/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo_art
   
 
     
@@ -3350,6 +3519,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#font" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Font
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#state-score-and-saves" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3611,6 +3791,7 @@ as the games do:</p>
 </tr>
 </tbody>
 </table>
+<p>Its text, like the games' <abbr title="Heads-up display: what a game draws over its world (score, lives)">HUD</abbr>, is drawn in the game's font (see <a href="#font">Font</a>).</p>
 <p>Starting a game sets <code>next_scene</code> to a new scene of that game, built with the run's options, in
 the same engine: the game then runs as it does from its own <code>main()</code>. Its game-over screen
 restarts that game, not the title screen. A recording made from the title screen holds the
@@ -4250,8 +4431,8 @@ game starts no shakes, and its rumble pulses run on their own.</p>
 render phase, reads it.</p>
 </div>
 <p><code>render()</code> replaces <code>Scene.render</code>: it fills the sky color, draws the <code>LayeredDirty</code> group,
-draws the pits, then any enemy that overlaps a pit and the player on top, then the <abbr title="Heads-up display: what a game draws over its world (score, lives)">HUD</abbr> (score top left, lives top right, each with
-a 1 px shadow), and sets <code>self.rects = None</code> so the whole screen is presented.</p>
+draws the pits, then any enemy that overlaps a pit and the player on top, then the <abbr title="Heads-up display: what a game draws over its world (score, lives)">HUD</abbr> (score top left, lives top right, each 10 px from the edges and with a 1 px shadow,
+in the game's font at 16 px; the lives label is held by its right edge), and sets <code>self.rects = None</code> so the whole screen is presented.</p>
 <h2 id="input">Input<a class="headerlink" href="#input" title="Permanent link">#</a></h2>
 <p>The engine delivers the events and keeps the <code>ActionMap</code>'s held state; the game's scene reads
 the map and drives its player. <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>, outside both boxes, is where the events come from:</p>
@@ -4346,6 +4527,51 @@ plays them on the library's channels:</p>
 <p>Each plays at the volume it always had (0.35, 0.25, 0.3, 0.4, 0.4), and its 16-bit samples are
 byte-identical to the synth-toolkit functions they replaced. Without an audio device the library
 still compiles them and a play is a silent no-op. The game has no live voices.</p>
+<h2 id="font">Font<a class="headerlink" href="#font" title="Permanent link">#</a></h2>
+<p>The title screen and both games draw every line of their own text in Tiny5 (<code>tiny5-regular</code>, by
+Stefan Schmidt, <abbr title="SIL Open Font License: the license most open fonts use">OFL</abbr>-1.1), a small proportional pixel face on an 8-pixel grid (eight font pixels
+per em, capitals five tall), chosen by the owner on 2026-12-07 because its pixels land on whole
+screen pixels at every multiple of 8. It is not bundled and not in the engine's catalog: the
+game's own catalog, <code>brave_adventurer_core/fonts/catalog.toml</code>, pins its Fontsource file
+(<code>tiny5@5.3.2</code>, latin) by SHA-256 and its license text and copyright line (committed under
+<code>brave_adventurer_core/fonts/licenses/tiny5/</code>, written by <code>scripts/font_catalog.py --catalog</code>).</p>
+<p><code>brave_adventurer_core/fonts.py</code> names it (<code>GAME_FONT_ID</code>) and gives it at a size (<code>game_font</code>,
+scaled by <code>--font-size</code> and <code>--font-dpi</code> as the engine's own text is). <code>game_font</code> names the
+game's catalog package to the font lookup (<code>font_config['game_package']</code>), so a scene built with
+no engine running (a test, a screenshot tool) still draws Tiny5. Every size is a multiple of
+8: the title at 48, the subtitle at 24, the card names at 32, and the card lines, the <abbr title="Heads-up display: what a game draws over its world (score, lives)">HUD</abbr> and the
+help line at 16; measured to fit the 800-pixel screen (the title is 462 wide, the help line 470).
+Text is drawn at its real size through the font call, never scaled as an image.</p>
+<p>Each class an entry hands the engine (<code>TitleScene</code>, <code>BraveAdventurerSceneBase</code>) sets three things:</p>
+<ul>
+<li><code>FONTS = GAME_FONTS</code>: Tiny5 and Vera. Press Start 2P, the pixel role's core face that the
+  fallback chain draws Tiny5's text in when Tiny5 cannot be had, is not declared: the chain finds
+  it anyway, and a declared face is required (once the engine stops bundling it, a failed
+  download of a face the game does not draw would refuse the start).</li>
+<li><code>SCREEN_FONT = GAME_FONT_ID</code>: the engine's pause and game-over screens draw in Tiny5 too, at
+  their sizes rounded to the 8-pixel grid's nearest multiple, ties up (<code>PAUSED</code> at 48 and its
+  hint at 16; <code>GAME OVER</code> at 32, the score, <code>HIGH SCORES</code>, the entries and the restart line at
+  16).</li>
+<li><code>FONT_CATALOG_PACKAGE = GAME_FONT_CATALOG_PACKAGE</code> (<code>brave_adventurer_core</code>): the launcher, the
+  classic edition and Papyrus are each in a package of their own, so each names the one catalog;
+  every entry and every replay reads it.</li>
+</ul>
+<p>On the first launch the engine downloads Tiny5 before the game is built, on the loading screen
+(<a href="../../glitchygames/fonts/">Fonts</a>), verifies it against the pinned SHA-256 and keeps it in
+the font cache; later launches read it from there. Tiny5 is redistributable, so no prompt asks
+first. If it cannot be had (no connection, a failed download, <code>--no-font-downloads</code>,
+<code>--headless</code>), the default <code>--missing-fonts error</code> stops the start and names the font and the
+fixes; with <code>--missing-fonts fallback</code> the game starts and draws its text in Press Start 2P. A
+recording's header pins Tiny5 by its file's SHA-256, so a replay draws exactly the recorded face;
+<code>uv run brave-adventurer --font-credits</code> lists it with its designer and copyright line, and
+<code>--font-cache-fill</code> fetches it. <code>--font-name</code> does not change Brave's text.</p>
+<p>Trying the download by hand, with a throwaway font cache:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">GLITCHYGAMES_FONT_CACHE_ROOT</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="k">)</span><span class="s2">"</span><span class="w">   </span><span class="c1"># an empty cache, only for this shell</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w"> </span>--no-font-downloads<span class="w"> </span>--missing-fonts<span class="w"> </span>fallback<span class="w">   </span><span class="c1"># Tiny5 absent: Press Start 2P</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w">                               </span><span class="c1"># downloads Tiny5 (no prompt), title in Tiny5</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w"> </span>--font-cache-list<span class="w">             </span><span class="c1"># what the cache now holds</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>rm<span class="w"> </span>-rf<span class="w"> </span><span class="s2">"</span><span class="nv">$GLITCHYGAMES_FONT_CACHE_ROOT</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="nb">unset</span><span class="w"> </span>GLITCHYGAMES_FONT_CACHE_ROOT
+</span></code></pre></div>
 <h2 id="state-score-and-saves">State, score and saves<a class="headerlink" href="#state-score-and-saves" title="Permanent link">#</a></h2>
 <table>
 <thead>
@@ -4448,15 +4674,15 @@ of its own, a recording replays it exactly:</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Game</label><label for="__tabbed_1_2">glitchygames</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w"> </span>--record-trace<span class="w"> </span>/tmp/session.jsonl.gz
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w"> </span>--replay-trace<span class="w"> </span>/tmp/session.jsonl.gz<span class="w">            </span><span class="c1"># watch it</span>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w"> </span>--replay-trace<span class="w"> </span>/tmp/session.jsonl.gz<span class="w"> </span>--headless<span class="w"> </span><span class="c1"># check it</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w"> </span>--record-trace<span class="w"> </span>/tmp/session.jsonl.gz
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w"> </span>--replay-trace<span class="w"> </span>/tmp/session.jsonl.gz<span class="w">            </span><span class="c1"># watch it</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>uv<span class="w"> </span>run<span class="w"> </span>brave-adventurer<span class="w"> </span>--replay-trace<span class="w"> </span>/tmp/session.jsonl.gz<span class="w"> </span>--headless<span class="w"> </span><span class="c1"># check it</span>
 </span></code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>glitchygames<span class="w"> </span>record-trace<span class="w"> </span>brave-adventurer<span class="w"> </span>/tmp/session.jsonl.gz
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>uv<span class="w"> </span>run<span class="w"> </span>glitchygames<span class="w"> </span>replay-trace<span class="w"> </span>/tmp/session.jsonl.gz<span class="w">            </span><span class="c1"># watch it</span>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>uv<span class="w"> </span>run<span class="w"> </span>glitchygames<span class="w"> </span>replay-trace<span class="w"> </span>/tmp/session.jsonl.gz<span class="w"> </span>--headless<span class="w"> </span><span class="c1"># check it</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>glitchygames<span class="w"> </span>record-trace<span class="w"> </span>brave-adventurer<span class="w"> </span>/tmp/session.jsonl.gz
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>uv<span class="w"> </span>run<span class="w"> </span>glitchygames<span class="w"> </span>replay-trace<span class="w"> </span>/tmp/session.jsonl.gz<span class="w">            </span><span class="c1"># watch it</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>uv<span class="w"> </span>run<span class="w"> </span>glitchygames<span class="w"> </span>replay-trace<span class="w"> </span>/tmp/session.jsonl.gz<span class="w"> </span>--headless<span class="w"> </span><span class="c1"># check it</span>
 </span></code></pre></div>
 </div>
 </div>
@@ -4482,7 +4708,7 @@ of its own, a recording replays it exactly:</p>
 <td>Golden trace</td>
 <td><code>tests/world/golden/brave_adventurer.jsonl.gz</code> (and <code>brave_adventurer_papyrus.jsonl.gz</code>)</td>
 <td><code>scripts/record_golden_traces.py</code>, before the world-space change</td>
-<td><code>tests/world/test_golden_traces.py</code> replays the script and compares every sprite's rect and visibility with that baseline; every difference must be explained by exactly one <code>ExpectedDifference</code> rule (engine culling, separate snapping, the pose fix, scarabs resting on their drawn underside, and the player falling into the screen-4 pit in its falling pose instead of its running pose)</td>
+<td><code>tests/world/test_golden_traces.py</code> replays the script and compares every sprite's rect and visibility, and the draw order of the sprites visible in both runs, with that baseline; every difference must be explained by exactly one <code>ExpectedDifference</code> rule (engine culling, separate snapping, the pose fix, scarabs resting on their drawn underside, and the player falling into the screen-4 pit in its falling pose instead of its running pose)</td>
 </tr>
 </tbody>
 </table>
@@ -4573,11 +4799,11 @@ data, terrain, background drawing, sounds and constants with the classic edition
 </tr>
 <tr>
 <td><code>GroundSegment</code> and <code>StoneWall</code> (variable-width primitives, which do not suit fixed pixel art)</td>
-<td>Sprites are scaled 2x (<code>SPRITE_SCALE</code>); <abbr title="Tom's Obvious, Minimal Language: the sprite and settings file format">TOML</abbr> hitboxes are in native pixels, so <code>scale</code> is set to 2</td>
+<td>Sprites are drawn at twice their former size (the 2026-11-23 8-bit+ rework) at <code>SPRITE_SCALE</code> = 1, the same on-screen size as before; <abbr title="Tom's Obvious, Minimal Language: the sprite and settings file format">TOML</abbr> hitboxes are in native pixels</td>
 </tr>
 <tr>
 <td>The four parallax draw functions and the pits</td>
-<td>The player stands on a fixed foot line, <code>PAPYRUS_PLAYER_HEIGHT</code> = 27 × 2 px below its snapped world y, instead of its hitbox bottom</td>
+<td>The player stands on a fixed foot line, <code>PAPYRUS_PLAYER_HEIGHT</code> = 54 px below its snapped world y, instead of its hitbox bottom</td>
 </tr>
 <tr>
 <td>The five sound effects (<code>sounds.py</code>)</td>
@@ -4708,10 +4934,10 @@ and it fills the base's voice hooks, which Papyrus leaves empty.</dd>
 <dt><code>PapyrusPlayer</code></dt>
 <dd>Has the same <code>PhysicsBody</code> and move methods as <code>Player</code>. Each <code>dt_tick</code>
 ticks physics, evaluates the <abbr title="Tom's Obvious, Minimal Language: the sprite and settings file format">TOML</abbr> state machine, advances the <abbr title="Tom's Obvious, Minimal Language: the sprite and settings file format">TOML</abbr> animation
-(<code>AnimatedSprite.update(self, dt)</code>), starts image from a fresh copy of the drawn frame
-(<code>refresh_drawn_image</code>), and
-mirrors image and hitbox when facing left (<code>hitbox_flip_x</code>), then refits the world-edge
-bound. That keeps the pose rule: the frame collision uses is the one drawn this frame.
+(<code>AnimatedSprite.update(self, dt)</code>), sets the engine's <code>mirrored</code> when facing left (the
+engine mirrors the image, the hitbox and the lighting together), then refits the world-edge
+bound, and hands its respawn fade (<code>fade_alpha</code>, which the scene tweens) to the engine's
+<code>alpha</code>. That keeps the pose rule: the frame collision uses is the one drawn this frame.
 <code>frame_anchor = FrameAnchor.BOTTOM</code> draws each frame lower by its <code>draw_offset</code>, so frames
 whose feet end on rows 24 to 27 all stand on the 27-row foot line. Its standing support uses
 the engine's <code>AnimatedSprite.common_hitbox_x_range()</code> (the x-span every frame's hitbox
@@ -4723,9 +4949,10 @@ advanced the animation would advance it twice: BUGS.md #115, resolved).</dd>
 <dt><code>sprite_utils.py</code></dt>
 <dd><code>prepare_papyrus_sprite()</code> converts every loaded frame from the
 magenta color key to per-pixel alpha and sets the engine's <code>AnimatedSprite.scale</code> to
-<code>SPRITE_SCALE</code>, which draws every frame, rect, hitbox and <code>draw_offset</code> at 2x (BUGS.md #144);
-<code>refresh_drawn_image()</code> copies the engine's drawn frame each tick, so the facing flip and the
-respawn fade never stack or reach the engine's cached surface.</dd>
+<code>SPRITE_SCALE</code>, which draws every frame, rect, hitbox and <code>draw_offset</code> at <code>SPRITE_SCALE</code> (1
+since the 2026-11-23 sprite rework; 2 before, BUGS.md #144). The facing flip and the respawn
+fade are the engine's look (<code>mirrored</code>, <code>alpha</code>), so they never stack or reach the engine's
+cached surface (<code>refresh_drawn_image</code> is gone).</dd>
 </dl>
 <table>
 <thead>
@@ -4936,7 +5163,7 @@ names; and its one browser page, the title screen, ships all four archives, the 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 27, 2026 12:04:32 UTC">November 27, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
   </span>
 
     

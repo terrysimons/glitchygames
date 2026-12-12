@@ -4,5 +4,10 @@
   "scene_class": "DrawingFireScene",
   "title": "Drawing Fire",
   "arguments": [],
-  "touch_controls": null
+  "touch_controls": null,
+  "font_download_wheels": [
+    "httpx2-2.16.2-py3-none-any.whl",
+    "httpx2_jsfetch-1.0-py3-none-any.whl",
+    "idna-3.20-py3-none-any.whl"
+  ]
 }

@@ -966,6 +966,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#before-the-first-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before the first frame
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#one-frame-step" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1642,6 +1653,8 @@
       
         
       
+        
+      
     
     
     
@@ -2009,6 +2022,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../../glitchygames/lighting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.lighting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../glitchygames/movement/" class="md-nav__link">
         
   
@@ -2148,9 +2189,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../../glitchygames/sprites/" class="md-nav__link">
+    
+    
+      
         
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../../glitchygames/sprites/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -2164,7 +2223,57 @@
   
   
 
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    glitchygames.sprites
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../glitchygames/sprites/light-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light Data in Sprite Files
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -2650,6 +2759,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2719,6 +2832,62 @@
     
   
     joystick_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../mascot_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../mascot_demo_art/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo_art
   
 
     
@@ -2900,6 +3069,17 @@
     <span class="md-ellipsis">
       
         The loop
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-the-first-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before the first frame
       
     </span>
   </a>
@@ -3098,6 +3278,16 @@ unpaced (<code>GameHost.run_async</code>, <code>src/glitchygames/host.py</code>)
 <li><code>should_run_frames</code> goes on while a scene is active, no quit was requested and the doors do
   not ask to stop (<code>stop_requested</code>: a replay reached its end).</li>
 </ul>
+<h2 id="before-the-first-frame">Before the first frame<a class="headerlink" href="#before-the-first-frame" title="Permanent link">#</a></h2>
+<p>A live run's host gets the game ready before the loop starts (<code>GameEngine._run_game</code>, and
+<code>start_async</code> the same way): the <abbr title="Cathode-ray tube: the old television the power-on sequence imitates">CRT</abbr> power-on plays, then the host's font step
+(<code>GameHost.prepare_fonts</code>, or <code>prepare_fonts_async</code> in a browser) fetches the declared fonts not on
+disk behind a loading screen, then the game is built and a requested recording starts. Neither
+runs inside a frame, so neither is recorded. The font step pumps the host's doors each loader
+frame and discards what it pumped (Esc cancels the downloads; a window close ends the run with
+nothing built); a
+missing font under <code>--missing-fonts error</code> ends it with <code>ExitCode.SERVICE_UNAVAILABLE</code>
+(<code>src/glitchygames/fonts/loader.py</code>). A replay has no host and runs neither.</p>
 <h2 id="one-frame-step">One frame step<a class="headerlink" href="#one-frame-step" title="Permanent link">#</a></h2>
 <pre class="mermaid"><code>flowchart TD
     hold{"hold_frame()?&lt;br/&gt;door"}
@@ -3146,7 +3336,7 @@ asked to exit.</p>
     sup["_run_supervisor_slot:&lt;br/&gt;control_events_for_frame() door"]
     services["_update_frame_services&lt;br/&gt;(shake, rumble)"]
     aim["aim the camera,&lt;br/&gt;position world sprites"]
-    render["update_screen, then _render_scene:&lt;br/&gt;Scene.update(), Scene.render(screen)"]
+    render["update_screen, then _render_scene:&lt;br/&gt;Scene.update(), Scene.light_sprites(),&lt;br/&gt;Scene.render(screen)"]
     shake["advance a still camera's shake"]
     present["_present_frame:&lt;br/&gt;presents_frames door"]
     switch["start a pending transition,&lt;br/&gt;or the requested scene switch"]
@@ -3168,6 +3358,13 @@ asked to exit.</p>
   advanced; its world sprites are still positioned for the render.</li>
 <li>Presenting asks the doors (<code>presents_frames</code>): a watched replay's inner frames are not
   presented; the viewer's outer tick presents the latest one.</li>
+<li>Lighting is one step of the render phase (<code>Scene.light_sprites()</code>, after <code>Scene.update()</code>,
+  before <code>Scene.render</code>; the owner's decision, 2026-11-24): each lit sprite is lit at most once
+  per frame, after all logic and movement, from where it is drawn. Until then, during <code>dt_tick</code>,
+  handlers and <code>update()</code>, a sprite's <code>image</code> is its unlit frame with its look; lighting changes
+  colors only, never alpha, so hitboxes and collision never need it. The step marks what it
+  relights dirty for the repaint below. The transition captures run the same three steps.
+  Contract: <code>src/glitchygames/lighting/scene.py</code>'s docstring.</li>
 <li>An inner game (an Arcade tile, <code>src/glitchygames/inner_game.py</code>) runs this same frame step,
   unpaced, inside its own context, one <code>InnerGame.step()</code> a frame; its host decides when. A
   tile's <code>DemoPlayer</code> (<code>src/glitchygames/demo_player.py</code>) steps it as the recorded-frame pacer
@@ -3184,9 +3381,13 @@ dirty, and the background under where they were:</p>
 <li><strong>Any other sprite</strong> keeps pygame's default <code>dirty = 1</code> and is marked <code>dirty = 1</code> again whenever
   its picture or place changes (where it swaps its <code>image</code> or moves its <code>rect</code>); the group draws
   it and clears the mark. Hiding or showing needs nothing more: pygame's <code>visible</code> setter marks it.
-  Never clear the mark yourself after changing the picture (the group would never draw it), and
-  leave a hidden sprite at <code>dirty = 0</code> (the group clears a mark only when it draws, so a hidden
-  dirty sprite redraws its area every frame).</li>
+  Never clear the mark yourself after changing the picture (the group would never draw it). A
+  hidden sprite at <code>dirty = 1</code> costs one needless repaint of its area (the group clears a 1
+  whether or not the sprite is shown); only one at <code>dirty = 2</code> repaints every frame.</li>
+<li><strong>The engine's own marks</strong> (a frame or look change, a tween step, world positioning, a forced
+  redraw) go through <code>glitchygames.dirty_marks.mark_dirty_for_redraw</code>, which marks a clean sprite
+  <code>dirty = 1</code> and never lowers a <code>dirty = 2</code> pin
+  (bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md).</li>
 <li><strong>The scene</strong> marks every sprite dirty once, on the frame after it becomes active or after
   <code>SceneManager._force_scene_redraw</code> (<code>Scene.dirty</code>), then not again; becoming active also
   repaints its whole background and presents the whole surface once.</li>
@@ -3335,7 +3536,7 @@ scope pushes <code>PlaybackSources</code> on top of the live doors for its frame
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 25, 2026 04:58:02 UTC">November 25, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
   </span>
 
     

@@ -2489,6 +2489,8 @@
       
         
       
+        
+      
     
     
     
@@ -2856,6 +2858,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../glitchygames/lighting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.lighting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../glitchygames/movement/" class="md-nav__link">
         
   
@@ -2995,9 +3025,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../glitchygames/sprites/" class="md-nav__link">
+    
+    
+      
         
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../glitchygames/sprites/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -3011,7 +3059,57 @@
   
   
 
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    glitchygames.sprites
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/sprites/light-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light Data in Sprite Files
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -3497,6 +3595,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -3566,6 +3668,62 @@
     
   
     joystick_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo_art/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo_art
   
 
     
@@ -5140,21 +5298,23 @@ compiles, and later calls are cache hits.</p>
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
 </span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">audio</span><span class="o">.</span><span class="n">sound</span><span class="p">(</span><span class="n">pulse</span><span class="p">,</span> <span class="n">pitch</span><span class="o">=</span><span class="s1">'C5'</span><span class="p">)</span>                                      <span class="c1"># one note</span>
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">audio</span><span class="o">.</span><span class="n">sound</span><span class="p">(</span><span class="n">pulse</span><span class="p">,</span> <span class="n">notes</span><span class="o">=</span><span class="s1">'B5:0.06 E6:0.18'</span><span class="p">)</span>                         <span class="c1"># a melody: the coin</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">audio</span><span class="o">.</span><span class="n">sound</span><span class="p">(</span><span class="n">pulse</span><span class="p">,</span> <span class="n">chord</span><span class="o">=</span><span class="p">(</span><span class="s1">'C4'</span><span class="p">,</span> <span class="s1">'E4'</span><span class="p">,</span> <span class="s1">'G4'</span><span class="p">),</span> <span class="n">length</span><span class="o">=</span><span class="mf">0.5</span><span class="p">)</span>            <span class="c1"># notes together</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">thick</span> <span class="o">=</span> <span class="n">Instrument</span><span class="p">(</span><span class="n">sources</span><span class="o">=</span><span class="p">{</span>
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    <span class="s1">'a'</span><span class="p">:</span> <span class="n">Wave</span><span class="p">(</span><span class="s1">'saw'</span><span class="p">),</span>
-</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>    <span class="s1">'b'</span><span class="p">:</span> <span class="n">Wave</span><span class="p">(</span><span class="s1">'saw'</span><span class="p">)</span><span class="o">.</span><span class="n">detuned</span><span class="p">(</span><span class="n">cents</span><span class="o">=</span><span class="mi">7</span><span class="p">),</span>
-</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>    <span class="s1">'grit'</span><span class="p">:</span> <span class="n">Noise</span><span class="p">(</span><span class="s1">'white'</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="mf">0.1</span><span class="p">),</span>
-</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="p">})</span>
-</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="n">audio</span><span class="o">.</span><span class="n">sound</span><span class="p">(</span><span class="n">thick</span><span class="p">,</span> <span class="n">pitch</span><span class="o">=</span><span class="n">Hz</span><span class="p">(</span><span class="mi">110</span><span class="p">))</span>                                   <span class="c1"># all three layers at 110 Hz</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">chords</span> <span class="o">=</span> <span class="n">Instrument</span><span class="p">(</span><span class="n">wave</span><span class="o">=</span><span class="s1">'pulse_25'</span><span class="p">,</span> <span class="n">envelope</span><span class="o">=</span><span class="s1">'pluck'</span><span class="p">,</span> <span class="n">normalize</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">audio</span><span class="o">.</span><span class="n">sound</span><span class="p">(</span><span class="n">chords</span><span class="p">,</span> <span class="n">chord</span><span class="o">=</span><span class="p">(</span><span class="s1">'C4'</span><span class="p">,</span> <span class="s1">'E4'</span><span class="p">,</span> <span class="s1">'G4'</span><span class="p">),</span> <span class="n">length</span><span class="o">=</span><span class="mf">0.5</span><span class="p">)</span>           <span class="c1"># notes together</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">thick</span> <span class="o">=</span> <span class="n">Instrument</span><span class="p">(</span><span class="n">sources</span><span class="o">=</span><span class="p">{</span>
+</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>    <span class="s1">'a'</span><span class="p">:</span> <span class="n">Wave</span><span class="p">(</span><span class="s1">'saw'</span><span class="p">),</span>
+</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>    <span class="s1">'b'</span><span class="p">:</span> <span class="n">Wave</span><span class="p">(</span><span class="s1">'saw'</span><span class="p">)</span><span class="o">.</span><span class="n">detuned</span><span class="p">(</span><span class="n">cents</span><span class="o">=</span><span class="mi">7</span><span class="p">),</span>
+</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>    <span class="s1">'grit'</span><span class="p">:</span> <span class="n">Noise</span><span class="p">(</span><span class="s1">'white'</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="mf">0.1</span><span class="p">),</span>
+</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="p">})</span>
+</span><span id="__span-3-13"><a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="n">audio</span><span class="o">.</span><span class="n">sound</span><span class="p">(</span><span class="n">thick</span><span class="p">,</span> <span class="n">pitch</span><span class="o">=</span><span class="n">Hz</span><span class="p">(</span><span class="mi">110</span><span class="p">))</span>                                   <span class="c1"># all three layers at 110 Hz</span>
 </span></code></pre></div>
 <ul>
 <li><code>notes</code> is a string of <code>pitch:seconds</code> tokens. <code>_:seconds</code> is a rest. It can also be a sequence
   of <code>(pitch, seconds)</code> pairs, where a pitch may be a note, <code>Hz</code>, <code>Midi</code> or scale step (§4.1). The
   notes are baked into one sound, sample-accurately.</li>
 <li><code>chord</code> plays its pitches together. In a baked sound they are rendered together into one
-  voice's audio.</li>
+  voice's audio. Their levels add: three notes at full level peak near 3 and clip (§6.5), so a
+  chord's instrument is normalized or its sources' levels lowered.</li>
 <li><code>transpose=semitones</code> shifts a <code>notes</code> or <code>chord</code> sound. <code>pitch</code> with <code>notes</code> or <code>chord</code> is a
   <code>ValueError</code> (use <code>transpose</code>).</li>
 <li>An <strong>unpitched</strong> instrument (noise, the <abbr title="Cathode-ray tube: the old television the power-on sequence imitates">CRT</abbr> static, an explosion) needs no pitch. If given, its
@@ -7436,7 +7596,7 @@ caching saves.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 15, 2026 23:25:25 UTC">November 15, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
   </span>
 
     

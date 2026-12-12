@@ -4,20 +4,69 @@ Pyodide's filesystem is in memory: files written under ``Path.home()`` (where gl
 keeps saves on this platform: ~/.local/share/<app>) vanish when the page reloads. IDBFS keeps a
 directory in IndexedDB, but only when told: ``FS.syncfs(True)`` loads it into memory before use,
 ``FS.syncfs(False)`` writes changes back. browser/boot.py mounts it before the game starts (over
-the saves' folder and the sound cache's), flushes after every save (glitchygames.state
-``observe_disk_save_changes``) and every burst of written sounds (glitchygames.audio.disk_cache
-``observe_sound_writes``, through ``flush_soon``), and when the page is hidden. Verified across
-reloads in Chromium and WebKit (../pygame-ce-wasm, results V1-*).
+the saves' folder, then ``mount_engine_caches``: the sound cache's and the font cache's roots),
+flushes after every save (glitchygames.state ``observe_disk_save_changes``), after every burst
+of written sounds and stored fonts (glitchygames.audio.disk_cache ``observe_sound_writes`` and
+glitchygames.fonts.font_cache ``observe_font_writes``, through ``flush_soon``), and when the
+page is hidden. Verified across reloads in Chromium and WebKit (../pygame-ce-wasm, results V1-*);
+the font cache across reloads in Chrome (Task 17 of
+plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md).
 """
 
 import asyncio
+import errno
+import os
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 import js
 import pyodide_js
-from pyodide.ffi import create_once_callable, create_proxy, jsnull
+from pyodide.ffi import JsException, create_once_callable, create_proxy, jsnull
 
 file_system = pyodide_js.FS
+
+# How IDBFS fails, from Pyodide 314.0.3's Emscripten (src/lib/libfs.js, libidbfs.js) and measured
+# in a page (fix round 3 of the Task 17 report):
+# - FS.mount throws FS.ErrnoError. Already mounted (EBUSY) or not a folder (ENOTDIR) arrive as
+#   pyodide.ffi.JsException; a folder that does not exist (ENOENT, thrown from FS.lookupPath)
+#   arrives as SystemError ("exception <class 'pyodide.ffi.JsProxy'> is not a BaseException
+#   subclass"), Pyodide's own mishandling of that throw. Reading a filesystem the page's FS does
+#   not have (a Pyodide that renamed IDBFS) is AttributeError.
+# - FS.syncfs reports almost every failure through its callback: an IndexedDB DOMException, an
+#   FS.ErrnoError, an Error or a plain string ("Unable to connect to IndexedDB"), each read as
+#   its text. Only IDBFS's first walk of a mounted folder (FS.readdir) is outside its try
+#   blocks: it throws out of FS.syncfs itself, JsException again.
+MOUNT_ERRORS: tuple[type[Exception], ...] = (JsException, SystemError, AttributeError)
+# FS.ErrnoError has no message (its class is only ``constructor(errno){this.errno=errno}``), so
+# its text is "[object Object]": error_text names it by its errno. Pyodide hands the object over
+# as it is only when IDBFS passes it to a syncfs callback. When it is thrown (every FS.mount
+# failure, and a syncfs that throws at once), Pyodide 314.0.3 replaces it with an Error of its
+# own that keeps no errno (measured: no errno, cause or reference to the thrown object), so
+# those reports can only say a JavaScript value was thrown.
+
+
+@runtime_checkable
+class NumberedError(Protocol):
+    """An error that carries an errno (FS.ErrnoError, as a syncfs callback receives it)."""
+
+    errno: object
+
+
+def error_text(error: object) -> str:
+    """Describe an error from Emscripten's file system for the log.
+
+    Args:
+        error: What was thrown or passed to a callback: an FS.ErrnoError (named by its errno),
+            or any other error or string (its text).
+
+    Returns:
+        The text.
+    """
+    if not isinstance(error, NumberedError) or not isinstance(error.errno, int):
+        return str(error)
+    number = error.errno
+    return f'ErrnoError {errno.errorcode.get(number, "unknown")} ({number}): {os.strerror(number)}'
+
 
 # Flushes started without waiting for them (flush_in_background). Kept until done: the event
 # loop holds only weak references to tasks, and one nobody holds can be collected mid-flush
@@ -39,13 +88,16 @@ async def _sync(*, populate: bool) -> str | None:
     def done(error: object = None) -> None:
         # Emscripten passes JS null (pyodide.ffi.jsnull in Python) on success
         if not future.done():
-            future.set_result(None if error is None or error is jsnull else str(error))
+            future.set_result(None if error is None or error is jsnull else error_text(error))
 
-    file_system.syncfs(populate, create_once_callable(done))
+    try:
+        file_system.syncfs(populate, create_once_callable(done))
+    except JsException as error:
+        return error_text(error)
     return await future
 
 
-async def mount_persistent_directory(path: str) -> dict:
+async def mount_persistent_directory(path: str) -> dict[str, object]:
     """Mount IDBFS at `path` and load what earlier page loads stored there.
 
     Returns:
@@ -53,12 +105,12 @@ async def mount_persistent_directory(path: str) -> dict:
     """
     # In memory (Pyodide's MEMFS): nothing here blocks
     Path(path).mkdir(parents=True, exist_ok=True)  # ruff: ignore[blocking-path-method-in-async-function]
-    report: dict = {'path': path}
+    report: dict[str, object] = {'path': path}
     try:
         file_system.mount(file_system.filesystems.IDBFS, js.Object.new(), path)
         report['mounted'] = True
-    except Exception as error:  # ruff: ignore[blind-except] - report every failure
-        report['mounted'] = f'FAILED: {type(error).__name__}: {error}'
+    except MOUNT_ERRORS as error:
+        report['mounted'] = f'FAILED: {type(error).__name__}: {error_text(error)}'
         return report
     report['load_error'] = await _sync(populate=True)
     return report
@@ -131,3 +183,58 @@ def flush_on_page_hide() -> None:
     handler = create_proxy(on_hide)
     js.window.addEventListener('pagehide', handler)
     js.document.addEventListener('visibilitychange', handler)
+
+
+def flush_after_cache_writes(_path: Path) -> None:
+    """Flush the engine's caches once a burst of written sounds or stored fonts is over."""
+    flush_soon()
+
+
+def cache_folders_to_mount(*, roots: list[Path | None]) -> list[Path]:
+    """Name the folders that hold these cache roots, each mounted once.
+
+    In the page both caches default to one folder (``~/.cache/glitchygames``): IDBFS cannot be
+    mounted twice over one path, and a mount inside a mounted folder would split that folder's
+    files between two stores, so a root at or inside an earlier one is held by its mount, and a
+    root that holds earlier ones takes their place.
+
+    Args:
+        roots: The cache roots, in mount order; None (a disabled cache) is passed over.
+
+    Returns:
+        The folders to mount, in order: each root is at or inside exactly one, and none is inside
+            another.
+    """
+    folders: list[Path] = []
+    for root in roots:
+        if root is None or any(root.is_relative_to(folder) for folder in folders):
+            continue
+        folders = [folder for folder in folders if not folder.is_relative_to(root)]
+        folders.append(root)
+    return folders
+
+
+async def mount_engine_caches() -> list[dict[str, object]]:
+    """Mount the sound cache's and the font cache's roots on IDBFS, then observe their writes.
+
+    Each folder is loaded (what earlier visits stored, so a font is downloaded once, not per
+    visit: decision 11 of the font library's sub-plan 3), and each written sound and stored font
+    asks for a flush (``flush_soon``: one write-back per burst).
+
+    Returns:
+        Each mount's report, for the log.
+    """
+    from glitchygames.audio.disk_cache import observe_sound_writes, sound_cache_root
+    from glitchygames.fonts.font_cache import font_cache_root, observe_font_writes
+
+    sound_root = sound_cache_root()
+    font_root = font_cache_root()
+    reports = [
+        await mount_persistent_directory(str(folder))
+        for folder in cache_folders_to_mount(roots=[sound_root, font_root])
+    ]
+    if sound_root is not None:
+        observe_sound_writes(observer=flush_after_cache_writes)
+    if font_root is not None:
+        observe_font_writes(observer=flush_after_cache_writes)
+    return reports

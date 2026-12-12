@@ -880,6 +880,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#a-games-default-resolution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A game's default resolution
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1718,6 +1729,8 @@
       
         
       
+        
+      
     
     
     
@@ -2085,6 +2098,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../glitchygames/lighting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.lighting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../glitchygames/movement/" class="md-nav__link">
         
   
@@ -2224,9 +2265,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../glitchygames/sprites/" class="md-nav__link">
+    
+    
+      
         
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../glitchygames/sprites/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -2240,7 +2299,57 @@
   
   
 
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    glitchygames.sprites
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/sprites/light-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light Data in Sprite Files
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -2726,6 +2835,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2795,6 +2908,62 @@
     
   
     joystick_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo_art/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo_art
   
 
     
@@ -3021,6 +3190,17 @@
     <span class="md-ellipsis">
       
         Pattern: Game with Custom Options
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-games-default-resolution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A game's default resolution
       
     </span>
   </a>
@@ -3335,6 +3515,87 @@ anything runs: the process exits <code>ExitCode.OPTIONS_REFUSED</code> with a me
 (<code>reserved_flag_refusal</code>), not argparse's traceback. It fails every run of that game, not
 only the tool's.</p>
 </div>
+<h3 id="a-games-default-resolution">A game's default resolution<a class="headerlink" href="#a-games-default-resolution" title="Permanent link">#</a></h3>
+<p>A game that wants another window size declares it on its scene class, like <code>TARGET_FPS</code>:</p>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyGame</span><span class="p">(</span><span class="n">Scene</span><span class="p">):</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">DEFAULT_RESOLUTION</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1920</span><span class="p">,</span> <span class="mi">1080</span><span class="p">)</span>  <span class="c1"># (width, height); anything else is refused</span>
+</span></code></pre></div>
+<p><code>GameEngine.initialize_arguments</code> makes it <code>--resolution</code>'s default for that game, so an explicit
+<code>-r/--resolution</code> still wins and a game that declares nothing keeps 800x480. A value that is
+neither a pair of integers nor a <code>FitScreen</code> raises <code>TypeError</code>, and a side that is not positive
+raises <code>ValueError</code>. The resolution a run used is what a recording's header stores
+(<code>options['resolution']</code>), and a replay opens its window at the recorded <code>screen_size</code> whatever the
+game's default now is, so recordings made at any default replay at their own size.</p>
+<h4 id="a-default-that-fits-the-screen">A default that fits the screen<a class="headerlink" href="#a-default-that-fits-the-screen" title="Permanent link">#</a></h4>
+<p>A fixed size larger than the player's screen opens a window larger than the screen, which runs
+off its edge. pygame's windowed <code>SCALED</code> scales only by whole factors, with nearest filtering
+(<code>SDL_RenderSetIntegerScale</code>), so nothing is resampled: the Mascot demo's old 1920x1080 opened at
+scale 1 on a 1728x1117-point screen, 1920 points wide, cut off (measured on the cocoa driver,
+2026-11-24; 800x480 opened at 2x, 1600x960, and a resize adds bars, never a fractional stretch). A
+game can instead declare the largest window of an aspect ratio that fits:</p>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">glitchygames.screen_fit</span><span class="w"> </span><span class="kn">import</span> <span class="n">FitScreen</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyGame</span><span class="p">(</span><span class="n">Scene</span><span class="p">):</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>    <span class="n">DEFAULT_RESOLUTION</span> <span class="o">=</span> <span class="n">FitScreen</span><span class="p">(</span><span class="n">aspect</span><span class="o">=</span><span class="p">(</span><span class="mi">16</span><span class="p">,</span> <span class="mi">9</span><span class="p">))</span>  <span class="c1"># a frozen pydantic model</span>
+</span></code></pre></div>
+<ul>
+<li><code>--help</code> says <code>(default: fits the screen at 16:9)</code>; an explicit <code>--resolution</code> still wins.</li>
+<li>The engine resolves it once, right after <code>pygame.init()</code> and before the window opens
+  (<code>GameEngine._resolve_a_fitted_resolution</code>), and from then on <code>options['resolution']</code> holds the
+  size like any other <code>--resolution</code>: the startup options block and a recording's header show it.</li>
+<li>The fit is display 0's desktop (<code>pygame.display.get_desktop_sizes()[0]</code>, where pygame opens the
+  window) less a stated margin. pygame-ce 2.5.8 reports neither the desktop's usable area
+  (<code>SDL_GetDisplayUsableBounds</code>) nor the title bar's height (<code>SDL_GetWindowBordersSize</code>): neither
+  <code>pygame.display</code>, <code>pygame._sdl2</code> nor <code>pygame.Window</code> has them, and reaching them would take
+  ctypes against pygame's bundled <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>, which the engine does not do. So 96 pixels of height are
+  kept free for a menu bar or taskbar and the title bar (<code>SCREEN_FIT_VERTICAL_MARGIN</code>; a 14-inch
+  MacBook Pro's usable area is 1728x1084 points and its title bar about 28), none of the width.
+  The size is the largest exact multiple of the aspect inside that area with both sides even.</li>
+<li><abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s dummy and offscreen drivers (<code>--headless</code>, the tests) have no real desktop: there the fit is
+  that of a 1920x1080 reference desktop (<code>REFERENCE_DESKTOP_SIZE</code>), so tests and recordings are the
+  same on every machine.</li>
+<li>A replay never fits again: the recorded options hold the size, and the window opens at the
+  recording's <code>screen_size</code> as for any recording.</li>
+<li>The window opens at the asked-for size on every platform. A 2019 rule that forced 800x480 on
+  32-bit ARM Linux (<code>armv7l</code>, for the Raspberry Pi touchscreen) was removed on 2026-11-24, to be
+  retested on modern OSes.</li>
+<li>A window wider or taller than display 0's desktop runs off its edge, so the engine logs one
+  WARNING per distinct window size, as the window opens and on every resize event
+  (<code>WINDOWRESIZED</code>, <code>WINDOWSIZECHANGED</code>), naming the window's size, the desktop's and the remedy:
+  <code>--resolution WIDTHxHEIGHT</code> or a fitted default (<code>FitScreen</code>). Both sizes are in the same units
+  (points on macOS: <code>pygame.display.get_window_size()</code> and <code>get_desktop_sizes()</code>, measured with a
+  hidden cocoa window). It never warns on the dummy or offscreen driver nor in a headless run. A
+  window dragged to another display is still checked against display 0: pygame-ce 2.5.8 does not
+  say which display holds a window.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Desktop (display 0)</th>
+<th>16:9 fit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1728x1117 (a 14-inch MacBook Pro, in points)</td>
+<td>1728x972</td>
+</tr>
+<tr>
+<td>1920x1080 (and the dummy driver)</td>
+<td>1728x972</td>
+</tr>
+<tr>
+<td>2560x1440</td>
+<td>2368x1332</td>
+</tr>
+<tr>
+<td>800x480</td>
+<td>672x378</td>
+</tr>
+</tbody>
+</table>
+<p>The module docstring of <code>src/glitchygames/screen_fit.py</code> is the contract.</p>
 <h2 id="options-dictionary-flow">OPTIONS Dictionary Flow<a class="headerlink" href="#options-dictionary-flow" title="Permanent link">#</a></h2>
 <p>After parsing, the <code>Namespace</code> is converted to a plain dict and propagated to
 every component that needs it. Each engine keeps its own (<code>engine.options</code>), and its scene
@@ -3346,7 +3607,8 @@ class keeps none: it is shared by every context.</p>
     PARSE["parser.parse_args()"] --&gt; VARS["vars(args)\nNamespace -&gt; dict"]
     VARS --&gt; OPT["engine.options (the engine's own)"]
 
-    OPT --&gt; FPS["options['target_fps'] resolved\n(--target-fps, else the game's TARGET_FPS, else 60.01)"]
+    OPT --&gt; RES["options['resolution'] defaulted\n(--resolution, else the game's DEFAULT_RESOLUTION, else 800x480;\na FitScreen resolved after pygame.init())"]
+    RES --&gt; FPS["options['target_fps'] resolved\n(--target-fps, else the game's TARGET_FPS, else 60.01)"]
     FPS --&gt; SM_OPT["manager.engine_options = engine.options\n(the game_engine setter)"]
     SM_OPT --&gt; SCENE_INIT["Scene.__init__(options=engine.options)"]
     SCENE_INIT --&gt; SELF_OPT["self.options = options"]
@@ -3371,12 +3633,12 @@ again with --log-level info and include the output." The <code>glitchygames</cod
 <code>--log-level</code>, so its own tool crashes do not say it.</p>
 <p>Every engine start (<code>start()</code> or <code>start_async()</code>) logs the run's whole options dictionary once,
 at CRITICAL, so it shows at every level ("for now": plans/future-work.md):</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>game.engine - CRITICAL - Options for Paddle Slap (secrets redacted):
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    allow_dirty             = False
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    ...
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    log_level               = 'warning'
-</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    ...
-</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    replay_trace            = 'src/games/paddleslap/tests/fixtures/replays/golden.jsonl.gz'
+<div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>game.engine - CRITICAL - Options for Paddle Slap (secrets redacted):
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    allow_dirty             = False
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    ...
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    log_level               = 'warning'
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    ...
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    replay_trace            = 'src/games/paddleslap/tests/fixtures/replays/golden.jsonl.gz'
 </span></code></pre></div>
 <p>Names are sorted, one <code>name = value</code> per line, aligned, with values as Python writes them; a
 nested mapping is indented below its name. Path options (the tools' and the engine's, the set a
@@ -3396,7 +3658,7 @@ each with its type and default, then its help text.</p>
 <li><code>-f, --target-fps TARGET_FPS</code> (<code>float</code>): cap the framerate (default: the game's TARGET_FPS, else 60.01; 0 = uncapped)</li>
 <li><code>--fps-log-interval-ms FPS_LOG_INTERVAL_MS</code> (<code>float</code>): how often to log the <abbr title="Frames per second">FPS</abbr> counter in ms (default: 1000)</li>
 <li><code>-w, --windowed, --no-windowed</code> (<code>bool</code>): run in a window; --no-windowed runs fullscreen (default: windowed)</li>
-<li><code>-r, --resolution RESOLUTION</code> (<code>str</code>): the resolution to use (default: 800x480)</li>
+<li><code>-r, --resolution RESOLUTION</code> (<code>str</code>): the resolution to use (default: 800x480, or the game's DEFAULT_RESOLUTION, shown as its own in that game's <code>--help</code>: a size, or "fits the screen at 16:9" for a <a href="#a-default-that-fits-the-screen"><code>FitScreen</code></a>)</li>
 <li><code>--use-gfxdraw</code> (<code>store_true</code>, default <code>False</code>): not used yet: stored, but nothing draws with pygame.gfxdraw because of it</li>
 <li><code>--update-type {update,flip}</code> (<code>choice</code>): update or flip (default: update)</li>
 <li><code>--timer-backend {auto,fast,pygame}</code> (<code>choice</code>): timer backend for draw loop pacing (default: auto, the fast backend with this machine's sleep delay measured, so each sleep wakes in time; fast assumes sleeps wake on time; pygame is the legacy backend)</li>
@@ -3470,11 +3732,13 @@ says where the rest come from.</p>
 <li><code>--headless</code> (<code>store_true</code>, default <code>False</code>): run on <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s dummy video and audio drivers: no window, no sound. With --replay-trace the replay also runs unpaced and prints its report to stdout (exit 0 when it matches, 1 when it diverges, 65 for a truncated recording)</li>
 </ul>
 <h4 id="tool-flags">Tool flags<a class="headerlink" href="#tool-flags" title="Permanent link">#</a></h4>
-<p>Every recording, replay, measurement and sound-cache tool is described once, in <code>TOOLS</code> in
-<code>src/glitchygames/replay/tools/registry.py</code>, and <code>add_game_flags()</code> adds each tool's flag and its
-options to this Diagnostics group (which is why the group holds 59 options: <code>--verify</code>,
-<code>--measure</code>, <code>--report</code>, <code>--compare-trace</code>, <code>--sound-render</code>, <code>--input-script</code>, <code>--only</code>,
-<code>--force</code> and the rest). The same table builds the <code>glitchygames</code> subcommands, so a tool is the
+<p>Every recording, replay, measurement, sound tool, sound-cache and font-cache tool
+(<code>font-cache-list</code>, <code>font-cache-verify</code>, <code>font-cache-clear</code>, <code>font-cache-fill</code>, <code>font-credits</code>)
+is described once, in <code>TOOLS</code> in <code>src/glitchygames/replay/tools/registry.py</code>, and
+<code>add_game_flags()</code> adds each tool's flag and its options to this Diagnostics group: 60 tool
+options (<code>--verify</code>, <code>--measure</code>, <code>--report</code>, <code>--compare-trace</code>, <code>--sound-render</code>,
+<code>--input-script</code>, <code>--only</code>, <code>--force</code>, <code>--accept-terms</code> and the rest, the two hidden ones
+included), beside the engine's own diagnostics. The same table builds the <code>glitchygames</code> subcommands, so a tool is the
 same command either way; the tool table, the options and the exit codes are in
 <a href="../gameplay_replay/">Gameplay Recording and Replay</a>, and the project settings the subcommands
 read are <code>[tool.glitchygames]</code> in <code>pyproject.toml</code> (its <code>games</code>, <code>golden-globs</code>,
@@ -3482,11 +3746,11 @@ read are <code>[tool.glitchygames]</code> in <code>pyproject.toml</code> (its <c
 <div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">On a game</label><label for="__tabbed_1_2">As a subcommand</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>paddleslap<span class="w"> </span>--verify
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>uv<span class="w"> </span>run<span class="w"> </span>paddleslap<span class="w"> </span>--verify
 </span></code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>run<span class="w"> </span>glitchygames<span class="w"> </span>verify<span class="w"> </span>--game<span class="w"> </span>paddleslap
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>uv<span class="w"> </span>run<span class="w"> </span>glitchygames<span class="w"> </span>verify<span class="w"> </span>--game<span class="w"> </span>paddleslap
 </span></code></pre></div>
 </div>
 </div>
@@ -3498,12 +3762,15 @@ on in the current engine context and, when it is off, why. Each is local to the 
 never sets one.</p>
 <ul>
 <li><code>--lucid-circuit, --no-lucid-circuit</code> (<code>bool</code>, default on): Lucid Circuit, the local <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr>: it needs the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes</li>
+<li><code>--font-downloads, --no-font-downloads</code> (<code>bool</code>, default on): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; in the browser too, where the page's player is asked first (Download / Play without) and the fonts are kept in IndexedDB</li>
 </ul>
 <div class="admonition note">
 <p class="admonition-title">Wanted and possible, no more</p>
 <p>Whether a run may use a feature is the feature's own gate. Lucid Circuit's is
 <code>reason_lucid_circuit_is_off()</code> in <code>src/glitchygames/ai_link.py</code>: the engine's <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> link and
-Bitmappy's <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> ask it, and each run it is off in logs why at INFO.</p>
+Bitmappy's <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> ask it, and each run it is off in logs why at INFO.
+Font downloads' is <code>reason_font_downloads_are_off()</code> in <code>src/glitchygames/fonts/downloads.py</code>
+(the variable, a replay, <code>--headless</code>, then the flag).</p>
 </div>
 <p>A feature switch is never a constant, and a flag is never read as a module is imported:
 <code>tests/test_feature_flag_source_guard.py</code> scans the engine's and every member's source for both.</p>
@@ -3513,20 +3780,20 @@ Bitmappy's <abbr title="Artificial intelligence: here, the local AI service's la
 <a href="../event_system/#one-device-one-event-layer">Event System</a>).</p>
 <ul>
 <li><code>--input-mode {auto,joystick,controller}</code> (<code>choice</code>): Which gamepads the game sees (default: auto, every device; a mapped pad sends controller events, any other device joystick events; joystick: every device sends joystick events; controller: mapped pads only)</li>
-<li><code>--axis-deadzone</code> (<code>unit_interval</code>): Gamepad axis deadzone from 0.0 to 1.0: an axis position nearer its center reads as centered (default: 0.15). One value for every device and both event layers (a deadzone belongs to the physical stick, which <code>--input-mode</code> can read on either layer). A trigger axis is bound with <code>bind(controller_axis=..., trigger=True)</code>: the joystick layer's -1.0 (rest) to 1.0 is stretched to 0.0 to 1.0 before the deadzone and the threshold, so it reads as on the controller layer (BUGS.md #248) A game's maps follow it when built with <code>ActionMap.from_engine_options(options)</code>, as every bundled game's are; a player's deadzone saved with a map (<code>ActionMap.to_dict</code>) wins over it on load unless the game passes <code>deadzone=</code> to <code>from_dict</code></li>
+<li><code>--axis-deadzone</code> (<code>unit_interval</code>): Gamepad axis deadzone from 0.0 to 1.0: an axis position nearer its center reads as centered (default: 0.15). One value for every device and both event layers (a deadzone belongs to the physical stick, which <code>--input-mode</code> can read on either layer). A trigger axis is bound with <code>bind(controller_axis=..., trigger=True)</code>: the joystick layer's -1.0 (rest) to 1.0 is stretched to 0.0 to 1.0 before the deadzone and the threshold, so it reads as on the controller layer (BUGS.md #248) A game's maps follow it when built with <code>ActionMap.from_engine_options(options)</code>, as every bundled game's are; a player's deadzone saved with a map (<code>ActionMap.to_dict</code>) wins over it on load unless the game passes <code>deadzone=</code> to <code>from_dict</code>. It decides gameplay, and a recording holds the sticks' raw positions, so the recording also holds the deadzone and its replay plays under the recorded one whatever <code>--axis-deadzone</code> the replay is given (it is not in <code>REPLAY_LOCAL_OPTIONS</code>; tested by <code>TestRecordedAxisDeadzone</code> in <code>tests/world/test_gameplay_replay.py</code>)</li>
 </ul>
 <h4 id="font-options">Font Options<a class="headerlink" href="#font-options" title="Permanent link">#</a></h4>
 <p>Added by <code>FontManager.args()</code> in <code>src/glitchygames/fonts/font_manager.py</code>.</p>
 <ul>
-<li><code>--font-name FONT_NAME</code> (<code>str</code>): Font to use (default: the bundled Vera; the bundled variants are Vera, VeraBd, VeraIt and VeraBI; any other name is looked up among the system's fonts)</li>
-<li><code>--font-size FONT_SIZE</code> (<code>int</code>): size of the default font, used by text that asks for no font of its own (default: 14)</li>
+<li><code>--font-name FONT_NAME</code> (<code>str</code>): Font to use (default: the bundled Vera; the bundled variants are Vera, VeraBd, VeraIt and VeraBI; any other catalog id, such as <code>noto-sans-regular</code>, resolves through the font catalog (the game's own <code>fonts/catalog.toml</code> first, then the engine's, see the Fonts page); any other name is looked up among the system's fonts). It reaches the text sites that draw through <code>bundled_font</code> (<code>glitchygames.fonts.font_manager</code>) and the widgets: the pause and game-over screens, HUDs, the debug overlay and Bitmappy's menus (Bitmappy no longer forces Vera); a site that wants bold gets the bold face of the named family (VeraBd for Vera), or the system font asked bold</li>
+<li><code>--font-size FONT_SIZE</code> (<code>int</code>): size of the default font, and the scale of every other engine text size, in proportion to 14 (<code>--font-size 28</code> draws text twice as large) (default: 14). Sites whose layout is built for one size (Zombies and Mr. Muncher) keep absolute sizes and ignore it</li>
 <li><code>--font-bold</code> (<code>store_true</code>, default <code>False</code>): draw text bold</li>
 <li><code>--font-italic</code> (<code>store_true</code>, default <code>False</code>): draw text italic</li>
 <li><code>--font-antialias</code>, <code>--no-font-antialias</code> (<code>BooleanOptionalAction</code>): antialias text (default: True). freetype fonts carry it; every <code>pygame.font</code> render call passes <code>FontManager.antialias()</code>, except the channel 3 screen's digit, which stays hard-edged on purpose</li>
-<li><code>--font-dpi FONT_DPI</code> (<code>int</code>): the resolution, in dots per inch, font sizes are scaled at (a size is in pixels at 72) (default: 72)</li>
+<li><code>--font-dpi FONT_DPI</code> (<code>int</code>): the resolution, in dots per inch, font sizes are scaled at (a size is in pixels at 72) (default: 72). It reaches every <code>bundled_font</code> and <code>FontManager</code> font, absolute sizes included (not the channel 3 digit)</li>
 </ul>
 <p>The style options reach every font <code>FontManager</code> loads; a font configuration that gives its own <code>font_bold</code>, <code>font_italic</code>, <code>font_antialias</code> or <code>font_dpi</code> overrides them. All four are in the font cache key.
-- <code>--font-system {pygame,freetype}</code> (<code>choice</code>, default <code>freetype</code>): Font system to use: freetype (enhanced, default) or pygame (built-in)</p>
+- <code>--font-system {auto,pygame,freetype}</code> (<code>choice</code>, default <code>auto</code>): <code>auto</code> leaves each site on the renderer it always used: <code>TextSprite</code> and the other widgets draw with freetype (<code>FontManager.get_font()</code>), and the games', screens', overlay's and demos' lines (<code>bundled_font</code>, a <code>TextFont</code>) with pygame.font; the option itself changes nothing by default (the fonts' own default-look fixes are listed in the README's Font Options). <code>pygame</code> or <code>freetype</code> forces every site. Under <code>pygame</code> a <code>bundled_font</code> line is padded to one pixel more than the font's height (<code>pad_to_line_height</code>), so text sprites are that pixel taller. Under <code>freetype</code> a line is laid out on pygame.font's height and ascent but is as wide as both pygame.font's advance and freetype's ink (freetype does not kern as SDL_ttf does), so no glyph is clipped and a text sprite's rect can be a pixel or two wider or taller than under <code>auto</code>. The Zombies channel 3 screen's digit always uses pygame.font</p>
 <h4 id="game-options">Game Options<a class="headerlink" href="#game-options" title="Permanent link">#</a></h4>
 <p>Added by <code>GameEventManager.args()</code> in <code>src/glitchygames/events/game.py</code>.</p>
 <ul>
@@ -3537,6 +3804,18 @@ Bitmappy's <abbr title="Artificial intelligence: here, the local AI service's la
   (<code>glitchygames.state.high_scores</code>) does with a saved entry it cannot read: refuse it (keep the
   file as it is, save nothing; the game-over screen still shows the run's score) or drop it with
   a warning</li>
+<li><code>--missing-fonts {error,fallback}</code> (<code>choice</code>, default <code>error</code>): what the game does when a font
+  it declares (<code>Scene.FONTS</code>, and a <code>--font-name</code> that is a catalog id) is still missing after
+  the wrapper's loading screen: no connection, a failed download, Esc during loading, or
+  downloads off (<code>--no-font-downloads</code>, <code>--headless</code>, <code>GLITCHYGAMES_FONT_DOWNLOADS=never</code>).
+  <code>error</code> stops the game before its first frame: the loading screen names each font, why, and
+  the three fixes (connect and launch again, <code>&lt;game&gt; --font-cache-fill</code>, <code>&lt;game&gt; --missing-fonts
+  fallback</code>) until the player dismisses it, or, with no window anyone can answer (<code>--headless</code>,
+  the dummy driver), the log and standard error say it; the game then exits with
+  <code>ExitCode.SERVICE_UNAVAILABLE</code>, so <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> fails. <code>fallback</code> starts the game, each missing font
+  logged once and drawn by the fallback font. The owner's decision 15 (2026-12-06); the loader is
+  <code>src/glitchygames/fonts/loader.py</code>, whose docstring is the contract. A replay never runs the
+  loader and never takes a recorded value of this option (<code>REPLAY_LOCAL_OPTIONS</code>)</li>
 </ul>
 <h4 id="midi-options">Midi Options<a class="headerlink" href="#midi-options" title="Permanent link">#</a></h4>
 <p>Added by <code>MidiEventManager.args()</code> in <code>src/glitchygames/events/midi.py</code>. <abbr title="Musical Instrument Digital Interface">MIDI</abbr> starts only when a
@@ -3609,8 +3888,11 @@ leaves them out.</p>
 <p>Added by <code>BitmapEditorScene.args()</code> in <code>src/apps/bitmappy/src/bitmappy/editor.py</code>; the heading is
 <code>&lt;NAME&gt; v&lt;VERSION&gt; Options</code>.</p>
 <ul>
-<li><code>-v, --version</code> (<code>store_true</code>, default <code>False</code>): print the game version and exit</li>
+<li><code>-v, --version</code> (<code>version</code> action): print the game version and exit</li>
 <li><code>-s, --size SIZE</code> (<code>str</code>): the canvas size in pixels, WIDTHxHEIGHT (default: 32x32)</li>
+<li><code>--file FILE</code> (<code>str</code>, default none): a sprite file (our sprite format or a PNG) to open when the
+  editor starts, through the same call as File &gt; Load, so a bad path is reported in the editor's
+  text box and the editor still starts</li>
 </ul>
 <h4 id="other-games">Other games<a class="headerlink" href="#other-games" title="Permanent link">#</a></h4>
 <p>The other games add their own options the same way:</p>
@@ -3637,6 +3919,11 @@ leaves them out.</p>
 <td>Sound Board Demo</td>
 <td><code>src/demos/sound-board-demo/src/sound_board_demo/__init__.py</code></td>
 <td><code>-v, --version</code></td>
+</tr>
+<tr>
+<td>Mascot Demo</td>
+<td><code>src/demos/mascot-demo/src/mascot_demo/game.py</code></td>
+<td><code>-v, --version</code>, <code>--fireflies N</code> (default <code>6</code>, at least 1: how many fireflies live in the clearing, each a light; gameplay, recorded), <code>--firefly-flight</code> / <code>--no-firefly-flight</code> (default <code>--no-firefly-flight</code>: the fireflies stand at their homes, as before flight; with the flag they wander; the G key switches it while playing; gameplay: recorded, replays the same), <code>--forest-floor-light {on,off}</code> (default <code>on</code>: whether the floor where the fireflies fly is lit; off leaves it unlit, not absent; graphics only, never the game; the F key switches it while playing), <code>--forest-light-pools {floor,off}</code> (default <code>floor</code>: the floor light lit from light pools, each light's pool cached by what the light is and drawn where it is; off relights it by its light key; graphics only), <code>--forest-lighting {off,a,b}</code> (default <code>b</code>: how much of the forest the lights reach; graphics only; the L key cycles it), <code>--light-combine {per-pixel,per-patch,patch-average}</code> (default <code>per-patch</code>: how each lamp's lit pixels become lights; graphics only; the C key cycles it)</td>
 </tr>
 <tr>
 <td>Clockwork Keep</td>
@@ -3684,60 +3971,60 @@ help text, is listed in <a href="#complete-flag-reference">Complete Flag Referen
 <h2 id="how-to-add-arguments-to-a-new-event-manager">How to Add Arguments to a New Event Manager<a class="headerlink" href="#how-to-add-arguments-to-a-new-event-manager" title="Permanent link">#</a></h2>
 <p>If you are adding arguments to a currently-empty event manager group, follow the
 existing pattern:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># In src/glitchygames/events/mouse.py</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nd">@classmethod</span>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">args</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="n">parser</span><span class="p">:</span> <span class="n">argparse</span><span class="o">.</span><span class="n">ArgumentParser</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">argparse</span><span class="o">.</span><span class="n">ArgumentParser</span><span class="p">:</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">group</span> <span class="o">=</span> <span class="n">parser</span><span class="o">.</span><span class="n">add_argument_group</span><span class="p">(</span><span class="s1">'Mouse Options'</span><span class="p">)</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="n">group</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>        <span class="s1">'--mouse-sensitivity'</span><span class="p">,</span>
-</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>        <span class="nb">type</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span>
-</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>        <span class="n">default</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span>
-</span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>        <span class="n">help</span><span class="o">=</span><span class="s1">'Mouse sensitivity multiplier (default: 1.0)'</span><span class="p">,</span>
-</span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>    <span class="p">)</span>
-</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>
-</span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>    <span class="k">return</span> <span class="n">parser</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># In src/glitchygames/events/mouse.py</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="nd">@classmethod</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">args</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="n">parser</span><span class="p">:</span> <span class="n">argparse</span><span class="o">.</span><span class="n">ArgumentParser</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">argparse</span><span class="o">.</span><span class="n">ArgumentParser</span><span class="p">:</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">group</span> <span class="o">=</span> <span class="n">parser</span><span class="o">.</span><span class="n">add_argument_group</span><span class="p">(</span><span class="s1">'Mouse Options'</span><span class="p">)</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="n">group</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>        <span class="s1">'--mouse-sensitivity'</span><span class="p">,</span>
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>        <span class="nb">type</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span>
+</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>        <span class="n">default</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span>
+</span><span id="__span-7-11"><a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>        <span class="n">help</span><span class="o">=</span><span class="s1">'Mouse sensitivity multiplier (default: 1.0)'</span><span class="p">,</span>
+</span><span id="__span-7-12"><a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>    <span class="p">)</span>
+</span><span id="__span-7-13"><a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>
+</span><span id="__span-7-14"><a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>    <span class="k">return</span> <span class="n">parser</span>
 </span></code></pre></div>
 <p>The engine already calls your manager's <code>args()</code> method — you just need to
 add <code>add_argument()</code> calls to the existing group.</p>
 <h2 id="how-to-create-a-new-game-with-arguments">How to Create a New Game with Arguments<a class="headerlink" href="#how-to-create-a-new-game-with-arguments" title="Permanent link">#</a></h2>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">glitchygames.engine</span><span class="w"> </span><span class="kn">import</span> <span class="n">GameEngine</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">glitchygames.scenes</span><span class="w"> </span><span class="kn">import</span> <span class="n">Scene</span>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>
-</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyGame</span><span class="p">(</span><span class="n">Scene</span><span class="p">):</span>
-</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>    <span class="n">NAME</span> <span class="o">=</span> <span class="s1">'My Game'</span>
-</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>    <span class="n">VERSION</span> <span class="o">=</span> <span class="s1">'1.0'</span>
-</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>
-</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>    <span class="nd">@classmethod</span>
-</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">args</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="n">parser</span><span class="p">):</span>
-</span><span id="__span-6-11"><a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">        </span><span class="sd">"""Add game-specific arguments.</span>
-</span><span id="__span-6-12"><a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a>
-</span><span id="__span-6-13"><a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="sd">        Args:</span>
-</span><span id="__span-6-14"><a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="sd">            parser: An argument group (not the root parser).</span>
-</span><span id="__span-6-15"><a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="sd">        """</span>
-</span><span id="__span-6-16"><a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a>        <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
-</span><span id="__span-6-17"><a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>            <span class="s1">'-v'</span><span class="p">,</span> <span class="s1">'--version'</span><span class="p">,</span>
-</span><span id="__span-6-18"><a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a>            <span class="n">action</span><span class="o">=</span><span class="s1">'version'</span><span class="p">,</span>
-</span><span id="__span-6-19"><a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a>            <span class="n">version</span><span class="o">=</span><span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="bp">cls</span><span class="o">.</span><span class="n">NAME</span><span class="si">}</span><span class="s1"> </span><span class="si">{</span><span class="bp">cls</span><span class="o">.</span><span class="n">VERSION</span><span class="si">}</span><span class="s1">'</span><span class="p">,</span>
-</span><span id="__span-6-20"><a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a>            <span class="n">help</span><span class="o">=</span><span class="s1">'print the game version and exit'</span><span class="p">,</span>
-</span><span id="__span-6-21"><a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a>        <span class="p">)</span>
-</span><span id="__span-6-22"><a id="__codelineno-6-22" name="__codelineno-6-22" href="#__codelineno-6-22"></a>        <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
-</span><span id="__span-6-23"><a id="__codelineno-6-23" name="__codelineno-6-23" href="#__codelineno-6-23"></a>            <span class="s1">'--difficulty'</span><span class="p">,</span>
-</span><span id="__span-6-24"><a id="__codelineno-6-24" name="__codelineno-6-24" href="#__codelineno-6-24"></a>            <span class="n">choices</span><span class="o">=</span><span class="p">[</span><span class="s1">'easy'</span><span class="p">,</span> <span class="s1">'medium'</span><span class="p">,</span> <span class="s1">'hard'</span><span class="p">],</span>
-</span><span id="__span-6-25"><a id="__codelineno-6-25" name="__codelineno-6-25" href="#__codelineno-6-25"></a>            <span class="n">default</span><span class="o">=</span><span class="s1">'medium'</span><span class="p">,</span>
-</span><span id="__span-6-26"><a id="__codelineno-6-26" name="__codelineno-6-26" href="#__codelineno-6-26"></a>            <span class="n">help</span><span class="o">=</span><span class="s1">'game difficulty level'</span><span class="p">,</span>
-</span><span id="__span-6-27"><a id="__codelineno-6-27" name="__codelineno-6-27" href="#__codelineno-6-27"></a>        <span class="p">)</span>
-</span><span id="__span-6-28"><a id="__codelineno-6-28" name="__codelineno-6-28" href="#__codelineno-6-28"></a>
-</span><span id="__span-6-29"><a id="__codelineno-6-29" name="__codelineno-6-29" href="#__codelineno-6-29"></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">options</span><span class="p">):</span>
-</span><span id="__span-6-30"><a id="__codelineno-6-30" name="__codelineno-6-30" href="#__codelineno-6-30"></a>        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">options</span><span class="o">=</span><span class="n">options</span><span class="p">)</span>
-</span><span id="__span-6-31"><a id="__codelineno-6-31" name="__codelineno-6-31" href="#__codelineno-6-31"></a>        <span class="c1"># Access your arguments via self.options</span>
-</span><span id="__span-6-32"><a id="__codelineno-6-32" name="__codelineno-6-32" href="#__codelineno-6-32"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">difficulty</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s1">'difficulty'</span><span class="p">]</span>
-</span><span id="__span-6-33"><a id="__codelineno-6-33" name="__codelineno-6-33" href="#__codelineno-6-33"></a>
-</span><span id="__span-6-34"><a id="__codelineno-6-34" name="__codelineno-6-34" href="#__codelineno-6-34"></a>
-</span><span id="__span-6-35"><a id="__codelineno-6-35" name="__codelineno-6-35" href="#__codelineno-6-35"></a><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
-</span><span id="__span-6-36"><a id="__codelineno-6-36" name="__codelineno-6-36" href="#__codelineno-6-36"></a>    <span class="n">GameEngine</span><span class="p">(</span><span class="n">game</span><span class="o">=</span><span class="n">MyGame</span><span class="p">)</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">glitchygames.engine</span><span class="w"> </span><span class="kn">import</span> <span class="n">GameEngine</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">glitchygames.scenes</span><span class="w"> </span><span class="kn">import</span> <span class="n">Scene</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyGame</span><span class="p">(</span><span class="n">Scene</span><span class="p">):</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>    <span class="n">NAME</span> <span class="o">=</span> <span class="s1">'My Game'</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="n">VERSION</span> <span class="o">=</span> <span class="s1">'1.0'</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>    <span class="nd">@classmethod</span>
+</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">args</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="n">parser</span><span class="p">):</span>
+</span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="w">        </span><span class="sd">"""Add game-specific arguments.</span>
+</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>
+</span><span id="__span-8-13"><a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="sd">        Args:</span>
+</span><span id="__span-8-14"><a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="sd">            parser: An argument group (not the root parser).</span>
+</span><span id="__span-8-15"><a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="sd">        """</span>
+</span><span id="__span-8-16"><a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a>        <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+</span><span id="__span-8-17"><a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a>            <span class="s1">'-v'</span><span class="p">,</span> <span class="s1">'--version'</span><span class="p">,</span>
+</span><span id="__span-8-18"><a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a>            <span class="n">action</span><span class="o">=</span><span class="s1">'version'</span><span class="p">,</span>
+</span><span id="__span-8-19"><a id="__codelineno-8-19" name="__codelineno-8-19" href="#__codelineno-8-19"></a>            <span class="n">version</span><span class="o">=</span><span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="bp">cls</span><span class="o">.</span><span class="n">NAME</span><span class="si">}</span><span class="s1"> </span><span class="si">{</span><span class="bp">cls</span><span class="o">.</span><span class="n">VERSION</span><span class="si">}</span><span class="s1">'</span><span class="p">,</span>
+</span><span id="__span-8-20"><a id="__codelineno-8-20" name="__codelineno-8-20" href="#__codelineno-8-20"></a>            <span class="n">help</span><span class="o">=</span><span class="s1">'print the game version and exit'</span><span class="p">,</span>
+</span><span id="__span-8-21"><a id="__codelineno-8-21" name="__codelineno-8-21" href="#__codelineno-8-21"></a>        <span class="p">)</span>
+</span><span id="__span-8-22"><a id="__codelineno-8-22" name="__codelineno-8-22" href="#__codelineno-8-22"></a>        <span class="n">parser</span><span class="o">.</span><span class="n">add_argument</span><span class="p">(</span>
+</span><span id="__span-8-23"><a id="__codelineno-8-23" name="__codelineno-8-23" href="#__codelineno-8-23"></a>            <span class="s1">'--difficulty'</span><span class="p">,</span>
+</span><span id="__span-8-24"><a id="__codelineno-8-24" name="__codelineno-8-24" href="#__codelineno-8-24"></a>            <span class="n">choices</span><span class="o">=</span><span class="p">[</span><span class="s1">'easy'</span><span class="p">,</span> <span class="s1">'medium'</span><span class="p">,</span> <span class="s1">'hard'</span><span class="p">],</span>
+</span><span id="__span-8-25"><a id="__codelineno-8-25" name="__codelineno-8-25" href="#__codelineno-8-25"></a>            <span class="n">default</span><span class="o">=</span><span class="s1">'medium'</span><span class="p">,</span>
+</span><span id="__span-8-26"><a id="__codelineno-8-26" name="__codelineno-8-26" href="#__codelineno-8-26"></a>            <span class="n">help</span><span class="o">=</span><span class="s1">'game difficulty level'</span><span class="p">,</span>
+</span><span id="__span-8-27"><a id="__codelineno-8-27" name="__codelineno-8-27" href="#__codelineno-8-27"></a>        <span class="p">)</span>
+</span><span id="__span-8-28"><a id="__codelineno-8-28" name="__codelineno-8-28" href="#__codelineno-8-28"></a>
+</span><span id="__span-8-29"><a id="__codelineno-8-29" name="__codelineno-8-29" href="#__codelineno-8-29"></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">options</span><span class="p">):</span>
+</span><span id="__span-8-30"><a id="__codelineno-8-30" name="__codelineno-8-30" href="#__codelineno-8-30"></a>        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">options</span><span class="o">=</span><span class="n">options</span><span class="p">)</span>
+</span><span id="__span-8-31"><a id="__codelineno-8-31" name="__codelineno-8-31" href="#__codelineno-8-31"></a>        <span class="c1"># Access your arguments via self.options</span>
+</span><span id="__span-8-32"><a id="__codelineno-8-32" name="__codelineno-8-32" href="#__codelineno-8-32"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">difficulty</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s1">'difficulty'</span><span class="p">]</span>
+</span><span id="__span-8-33"><a id="__codelineno-8-33" name="__codelineno-8-33" href="#__codelineno-8-33"></a>
+</span><span id="__span-8-34"><a id="__codelineno-8-34" name="__codelineno-8-34" href="#__codelineno-8-34"></a>
+</span><span id="__span-8-35"><a id="__codelineno-8-35" name="__codelineno-8-35" href="#__codelineno-8-35"></a><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+</span><span id="__span-8-36"><a id="__codelineno-8-36" name="__codelineno-8-36" href="#__codelineno-8-36"></a>    <span class="n">GameEngine</span><span class="p">(</span><span class="n">game</span><span class="o">=</span><span class="n">MyGame</span><span class="p">)</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
 </span></code></pre></div>
 <p>Your arguments will automatically appear under <strong>"My Game v1.0 Options"</strong> in
 the <code>--help</code> output, separate from all engine-level flags.</p>
@@ -3761,7 +4048,7 @@ the <code>--help</code> output, separate from all engine-level flags.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 25, 2026 05:53:19 UTC">November 25, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
   </span>
 
     

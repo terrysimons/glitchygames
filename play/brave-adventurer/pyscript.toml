@@ -3,7 +3,7 @@ packages = [
   "./wheels/pygame_ce-2.5.8.post1-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
   "numpy",
   "pydantic",
-  "tomli-w",
+  "tomlkit",
 ]
 
 [files]
@@ -12,7 +12,9 @@ packages = [
 "./brave_adventurer.zip" = "./*"
 "./brave_adventurer_papyrus.zip" = "./*"
 "./brave_adventurer_modes.zip" = "./*"
+"./browser_boot.py" = "./browser_boot.py"
 "./browser_storage.py" = "./browser_storage.py"
 "./browser_clipboard.py" = "./browser_clipboard.py"
 "./browser_user_files.py" = "./browser_user_files.py"
+"./browser_font_client.py" = "./browser_font_client.py"
 "./boot_config.json" = "./boot_config.json"

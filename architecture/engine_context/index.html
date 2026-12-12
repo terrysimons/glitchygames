@@ -1629,6 +1629,8 @@
       
         
       
+        
+      
     
     
     
@@ -1996,6 +1998,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../glitchygames/lighting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.lighting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../glitchygames/movement/" class="md-nav__link">
         
   
@@ -2135,9 +2165,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../glitchygames/sprites/" class="md-nav__link">
+    
+    
+      
         
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../glitchygames/sprites/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -2151,7 +2199,57 @@
   
   
 
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    glitchygames.sprites
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/sprites/light-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light Data in Sprite Files
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -2637,6 +2735,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2706,6 +2808,62 @@
     
   
     joystick_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo_art/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo_art
   
 
     
@@ -3173,6 +3331,36 @@ item 1).</p>
 <td><code>FontManager.OPTIONS</code> (a view of it), <code>FontManager.set_font_system</code>, <code>get_font_system</code></td>
 </tr>
 <tr>
+<td><code>'glitchygames.fonts.font_manager.resolved_paths'</code></td>
+<td><code>src/glitchygames/fonts/font_manager.py</code></td>
+<td><code>bundled_font_path</code> (each font name's resolved file per game package: the game's catalog first, then the engine's)</td>
+</tr>
+<tr>
+<td><code>'glitchygames.fonts.font_manager.system_font_fallbacks'</code></td>
+<td><code>src/glitchygames/fonts/font_manager.py</code></td>
+<td><code>font_source_file</code>, <code>FontManager.font</code>, <code>FontManager.pygame_font</code>, <code>FontManager.text_font</code> (the system fonts whose load failed, drawn from the game's <code>vera</code> file instead; remembered for the life of the context)</td>
+</tr>
+<tr>
+<td><code>'glitchygames.fonts.font_manager.ink_extents'</code></td>
+<td><code>src/glitchygames/fonts/font_manager.py</code></td>
+<td><code>ink_extent_with_shaped_lines</code>, <code>ink_extent_key</code> (measured ink extents per font file, size, style and font system)</td>
+</tr>
+<tr>
+<td><code>'glitchygames.fonts.shaping.fonts'</code></td>
+<td><code>src/glitchygames/fonts/shaping.py</code></td>
+<td><code>shaped_font</code>, <code>render_shaped_line</code> (the fonts the shaping helper opens per file, size, script and direction)</td>
+</tr>
+<tr>
+<td><code>'glitchygames.ui.checkerboard.transparency_backdrop'</code></td>
+<td><code>src/glitchygames/ui/checkerboard.py</code></td>
+<td><code>transparency_shows_as_magenta</code>, <code>show_transparency_as_magenta</code> (whether transparency shows as the checkerboard or as magenta)</td>
+</tr>
+<tr>
+<td><code>'glitchygames.audio.live.live_streams'</code></td>
+<td><code>src/glitchygames/audio/live.py</code></td>
+<td><code>live_streams_holding_chunks</code>, <code>take_unreleased_live_stream_reports</code> (the context's live sound streams and their unreleased reports)</td>
+</tr>
+<tr>
 <td><code>'glitchygames.sprites.bitmappy_sprite.singletons'</code></td>
 <td><code>src/glitchygames/sprites/bitmappy_sprite.py</code></td>
 <td><code>Singleton()</code>, <code>SingletonBitmappySprite()</code>, <code>FocusableSingletonBitmappySprite()</code> (one per class per engine context)</td>
@@ -3206,6 +3394,16 @@ item 1).</p>
 <td><code>'glitchygames.audio.voices.inner_channels'</code></td>
 <td><code>src/glitchygames/audio/voices.py</code></td>
 <td><code>inner_context_partition</code>, <code>take_heard_set</code>, <code>give_back_heard_set</code>, <code>heard_set_start</code>, <code>release_inner_context_channels</code>, <code>plain_plays_followed</code>, <code>plain_play_channel_indices</code>, <code>stop_plain_plays_and_mute_the_live_pool</code>, <code>current_inner_context_channel_indices</code> (an inner context's channels: its partition, live pool, heard set while heard, and the plain plays it started while heard)</td>
+</tr>
+<tr>
+<td><code>'glitchygames.lighting.materials.glow_declarations'</code></td>
+<td><code>src/glitchygames/lighting/materials.py</code></td>
+<td><code>set_emissive</code>, <code>glow_declarations</code>, <code>material_parameters_for</code> (the glow a game declares per sprite file and class)</td>
+</tr>
+<tr>
+<td><code>'glitchygames.lighting.ambient.ambient_declarations'</code></td>
+<td><code>src/glitchygames/lighting/ambient.py</code></td>
+<td><code>set_ambient</code>, <code>ambient_declarations</code>, <code>ambient_for</code> (the ambient a game declares per sprite file and class in place of the scene's; presentation only)</td>
 </tr>
 <tr>
 <td><code>'glitchygames.feature_flags.options'</code></td>
@@ -3301,9 +3499,9 @@ goes through <code>events.set_event_types_allowed</code>, which changes nothing 
 private queue is all it reads). What an inner game can still change in the process (each in
 <code>plans/future-work.md</code>): <code>pygame.mixer.music</code> (no game uses it), <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s key repeat (the text-input
 demo's tile changes the outer game's), text input start and stop (the engine's text widgets),
-the mouse cursor's visibility (Bitmappy's canvas), pygame's default font resolution (an inner
-<code>FontManager</code> sets it from its <code>--font-dpi</code>), <code>SDL_MOUSE_FOCUS_CLICKTHROUGH</code> when unset
-(<code>os.environ.setdefault</code>). (An inner game registers nothing with <code>pygame.register_quit</code>: pygame
+the mouse cursor's visibility (Bitmappy's canvas), <code>SDL_MOUSE_FOCUS_CLICKTHROUGH</code> when unset
+(<code>os.environ.setdefault</code>). pygame's default font resolution is no longer one of them (#346): each
+font gets its context's <code>--font-dpi</code> as its own resolution. (An inner game registers nothing with <code>pygame.register_quit</code>: pygame
 can't undo it, so only the host's own engine does.) The proof is
 <code>tests/test_every_recording_replays_inside_an_inner_game.py</code>: every golden and bundled demo,
 replayed as an inner game beside another, unevenly interleaved, inside an outer window of
@@ -3438,7 +3636,11 @@ or the slot's owner function instead, and so does any code that writes.</p>
   member; module- or class-level mutable state that is neither a slot nor listed with its audit
   row and reason fails the suite.</li>
 <li><code>tests/test_shared_font_cache_guard.py</code>: nothing changes a cached font's style in place, so the
-  process-wide font caches (audit row R9) stay safe to share.</li>
+  process-wide font caches (audit row R9) stay safe to share. Every entry of the font cache made
+  from a file is keyed on that file (<code>font_cache_key</code>, the file from <code>font_source_file</code>, Vera
+  fallback included), so a game whose catalog overrides a name never reaches another game's
+  font: <code>tests/fonts/test_font_manager.py</code>'s
+  <code>test_every_cached_font_is_keyed_on_the_file_it_was_made_from</code>.</li>
 <li><code>tests/test_suite_collection.py</code>: no living document writes a read-only view.</li>
 </ul>
 <p>Each game's performance report covers that game alone (its context's <code>AdaptiveClamping()</code>); an
@@ -3584,7 +3786,7 @@ a build in the browser (Pyodide).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 25, 2026 05:53:19 UTC">November 25, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
   </span>
 
     

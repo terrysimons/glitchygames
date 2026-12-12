@@ -852,6 +852,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sprites-and-why-the-hitboxes-did-not-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sprites, and why the hitboxes did not change
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-pose-rule-and-hitboxes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1864,6 +1875,8 @@
       
         
       
+        
+      
     
     
     
@@ -2231,6 +2244,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../glitchygames/lighting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.lighting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../glitchygames/movement/" class="md-nav__link">
         
   
@@ -2370,9 +2411,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../glitchygames/sprites/" class="md-nav__link">
+    
+    
+      
         
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../glitchygames/sprites/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -2386,7 +2445,57 @@
   
   
 
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    glitchygames.sprites
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/sprites/light-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light Data in Sprite Files
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -2872,6 +2981,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2941,6 +3054,62 @@
     
   
     joystick_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo_art/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo_art
   
 
     
@@ -3291,6 +3460,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sprites-and-why-the-hitboxes-did-not-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sprites, and why the hitboxes did not change
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-pose-rule-and-hitboxes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3530,8 +3710,11 @@ Tinker, a goggled mechanic, climbing three floors of a clockwork tower: jump fro
 platform, collect cogs for points, and ride the elevator at the top of a floor to the next one.
 The last floor has no elevator: standing on its top platform, under the victory cog, wins the
 game.</p>
-<p>Everything is drawn from pygame primitives (no image files), every sound is synthesized, and the
-game is small enough to read in one sitting (about 2,800 lines in
+<p>The game ships no image files (no PNGs or other pictures): its game objects are 8-bit+ sprites in the
+glitchygames sprite format (<abbr title="Tom's Obvious, Minimal Language: the sprite and settings file format">TOML</abbr> text) in <code>src/games/clockwork-keep/src/clockwork_keep/sprites/</code>,
+loaded with the engine's sprite loader, and everything procedural is still drawn in code (the clock's
+rotating hands, the tower's scrolling walls and windows, the furnace glow, the pipes, the pendulum
+chains and the <abbr title="Heads-up display: what a game draws over its world (score, lives)">HUD</abbr>). Every sound is synthesized, and the game is small enough to read in one sitting (about 2,900 lines in
 <code>src/games/clockwork-keep/src/clockwork_keep/</code>). It is also one of the engine's reference games: its
 golden trace and golden replay pin world space, transitions, pausing and replay, so the page
 below shows both how the game works and which engine features it leans on.</p>
@@ -4010,22 +4193,22 @@ over.</p>
 <tbody>
 <tr>
 <td><code>Platform</code></td>
-<td>12 px tall metal bar in the floor's theme colors, drawn once</td>
+<td>12 px tall metal bar: its floor's 20 px tile (<code>platforms.toml</code>: <code>boiler</code>, <code>gear</code>, <code>clock</code>, one rivet each) repeated across the width, built once</td>
 <td>One-way support: the Tinker jumps up through it and lands on top of it</td>
 </tr>
 <tr>
 <td><code>Elevator</code></td>
-<td>60 x 8 px car with caution stripes and an up arrow</td>
+<td>60 x 8 px car with caution stripes and an up arrow (<code>elevator.toml</code>)</td>
 <td>Supports like a platform; interact while standing on it rides to the next floor</td>
 </tr>
 <tr>
 <td><code>MovingGear</code></td>
-<td><code>size</code> x <code>size/4</code> bar with teeth along its top, <code>dirty = 2</code></td>
+<td><code>size</code> x <code>size/4</code> bar with teeth along its top (<code>moving_gear.toml</code>: an 8 px tile repeated across the width, its top 3 and bottom 3 rows kept at any height), <code>dirty = 2</code></td>
 <td>Moves on <code>center + range * sin(timer * speed)</code> each <code>dt_tick</code> and records <code>moved_x</code> / <code>moved_y</code></td>
 </tr>
 <tr>
 <td><code>CogCollectible</code></td>
-<td>16 px cog, redrawn each tick with spinning teeth</td>
+<td>16 px cog (<code>cogs.toml</code>: <code>bronze</code>, <code>silver</code>, <code>gold</code>, eight frames each, one tooth step), the frame picked each tick from the spin angle</td>
 <td>Bobs 3 px; picked up when its collision rect overlaps the Tinker's</td>
 </tr>
 </tbody>
@@ -4074,6 +4257,24 @@ airborne Tinker never jumps again.</p>
 <p>An <code>AnimationStateMachine</code> picks the pose from the body's animation context: <code>idle</code>, <code>running</code>
 (<code>abs(velocity_x) &gt; 0.1</code>), <code>jumping</code> (<code>velocity_y &lt; -10</code>) and <code>falling</code> (<code>velocity_y &gt; 50</code> and not
 on the ground).</p>
+<h3 id="sprites-and-why-the-hitboxes-did-not-change">Sprites, and why the hitboxes did not change<a class="headerlink" href="#sprites-and-why-the-hitboxes-did-not-change" title="Permanent link">#</a></h3>
+<p>The owner's decision (2026-11-23): the game objects are drawn as 8-bit+ pixel art saved as sprite
+files (the glitchygames format, <abbr title="Tom's Obvious, Minimal Language: the sprite and settings file format">TOML</abbr> text; still no image files) and loaded, instead of being
+drawn from primitives. Gameplay did not change, so each sprite's visible pixels (the engine's
+default hitbox, measured on the image the object blits the frame into) cover exactly the rect the
+primitive drawing covered, pose by pose:</p>
+<ul>
+<li>The Tinker has 4 states and 2 facings (<code>idle_right</code>, <code>running_left</code>, ...; the left frames are
+  drawn lit from the upper left, not mirrored). The running animation holds the 11 (leg, arm)
+  offset pairs the swing makes (<code>drawing.TINKER_RUNNING_POSES</code>): the frame is picked from the same
+  sine the primitives were drawn from, because the hitbox's left and right edges move with each
+  pair (22 to 26 px wide).</li>
+<li>Platforms, the elevator car and the moving gear are solid rects: every pixel is opaque, so the
+  hitbox is the whole rect. The platform and gear are tiles repeated to the width (and the gear's
+  height).</li>
+<li>A cog is 16 x 16 in every frame at every angle.</li>
+<li>Pinned by <code>TestSpriteFootprints</code> (the old drawing's measured rects).</li>
+</ul>
 <h3 id="the-pose-rule-and-hitboxes">The pose rule and hitboxes<a class="headerlink" href="#the-pose-rule-and-hitboxes" title="Permanent link">#</a></h3>
 <p>The Tinker's hitbox is its image's visible pixels (the engine's default: transparent pixels
 trimmed, measured on every query). The figure's transparent margin moves with its pose and
@@ -4082,7 +4283,7 @@ order:</p>
 <ol>
 <li>Fit the wall bounds to the current hitbox, then <code>physics.tick(dt)</code>.</li>
 <li>Evaluate the state machine.</li>
-<li>Draw the pose (<code>_draw_pose</code>: clear the image, <code>draw_tinker(...)</code>).</li>
+<li>Draw the pose (<code>_draw_pose</code>: clear the image, <code>draw_tinker(...)</code>, which blits the Tinker's sprite frame).</li>
 <li>Refit the wall bounds to the new hitbox and apply them again, so turning toward a wall never
    puts the hitbox inside it (BUGS.md #64, <code>TestPoseBeforeCollision</code>).</li>
 </ol>
@@ -4454,8 +4655,8 @@ The game itself does not play it; see <a href="../../architecture/gameplay_repla
   <code>scripts/golden_inputs.py</code>, fixed dt 1/60) recorded before the world-space change. It
   jumps for a cog, walks both ways, is placed on the first elevator at frame 330 (reaching it
   takes more platforming than the script holds), presses W at frame 350, rides frames 352-592,
-  then walks and pauses (frames 740-790) on Gear Works. Each sprite's rect and visibility must
-  match the baseline frame by frame; six <code>ExpectedDifference</code> entries explain every difference
+  then walks and pauses (frames 740-790) on Gear Works. Each sprite's rect and visibility, and the
+  draw order of the sprites visible in both runs, must match the baseline frame by frame; six <code>ExpectedDifference</code> entries explain every difference
   (engine culling, separate snapping of sprite and camera, and the pose fix's 2 px on frame 0 and
   during the ride).</li>
 <li><strong>Golden replay</strong> (<code>src/games/clockwork-keep/tests/fixtures/replays/golden.jsonl.gz</code>, 532 frames): the
@@ -4557,7 +4758,15 @@ the coverage gate; add <code>--dummy-only</code> to skip the native-driver compa
 </tr>
 <tr>
 <td><code>src/games/clockwork-keep/src/clockwork_keep/drawing.py</code></td>
-<td>Primitive drawing: the Tinker, platforms, elevator, cogs, the three backgrounds, <code>clock_hand_angles</code></td>
+<td>Drawing: blits of the sprites (<code>draw_tinker</code>, <code>draw_platform</code>, <code>draw_elevator</code>, <code>draw_moving_gear</code>, <code>draw_cog_collectible</code>), the three backgrounds (the dial, background gears and chain links are sprite blits; the hands, walls, windows, pipes and glow are drawn in code), <code>clock_hand_angles</code></td>
+</tr>
+<tr>
+<td><code>src/games/clockwork-keep/src/clockwork_keep/sprite_art.py</code></td>
+<td>Loads a sprite file's frames as surfaces (<code>load_animation_frames</code>, <code>load_static_surface</code>) and fits a tile to a size (<code>fitted_surface</code>)</td>
+</tr>
+<tr>
+<td><code>src/games/clockwork-keep/src/clockwork_keep/sprites/*.toml</code></td>
+<td>The 8-bit+ sprites, package data: <code>tinker</code>, <code>cogs</code>, <code>platforms</code>, <code>elevator</code>, <code>moving_gear</code>, <code>background_gear</code>, <code>chain_link</code>, <code>clock_face</code></td>
 </tr>
 <tr>
 <td><code>src/games/clockwork-keep/src/clockwork_keep/sounds.py</code></td>
@@ -4604,6 +4813,10 @@ the coverage gate; add <code>--dummy-only</code> to skip the native-driver compa
 <td>The game's tests</td>
 </tr>
 <tr>
+<td><code>src/games/clockwork-keep/tests/test_clockwork_keep_package_data.py</code></td>
+<td>The sprites ship inside the package, labeled 8-bit+, and no image file does</td>
+</tr>
+<tr>
 <td><code>src/games/clockwork-keep/pyproject.toml</code>, <code>README.md</code></td>
 <td>The member: distribution <code>clockwork-keep</code>, its console script</td>
 </tr>
@@ -4629,7 +4842,7 @@ the coverage gate; add <code>--dummy-only</code> to skip the native-driver compa
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 27, 2026 12:04:32 UTC">November 27, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
   </span>
 
     

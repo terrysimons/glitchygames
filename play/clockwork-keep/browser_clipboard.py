@@ -13,11 +13,15 @@ start a process (glitchygames/clipboard.py). Measured 2026-10-24 in Chromium 141
 """
 
 import logging
+from typing import TYPE_CHECKING, override
 
 import js
 from pyodide.ffi import create_proxy
 
 from glitchygames.clipboard import InProcessClipboard
+
+if TYPE_CHECKING:
+    from pyodide.ffi import JsProxy
 
 LOG = logging.getLogger('game.browser')
 
@@ -32,7 +36,7 @@ class BrowserClipboard(InProcessClipboard):
         self._write_refused_listener = create_proxy(self._on_write_refused)
         js.document.addEventListener('paste', self._paste_listener)
 
-    def _on_paste(self, event: object) -> None:
+    def _on_paste(self, event: JsProxy) -> None:
         text = event.clipboardData.getData('text/plain')
         if text:
             self.text = text
@@ -42,6 +46,7 @@ class BrowserClipboard(InProcessClipboard):
             'The browser refused the system clipboard (%s): copied text pastes in the game', error
         )
 
+    @override
     def copy(self, text: str) -> None:
         """Keep ``text``, and put it on the system clipboard where the browser allows it."""
         super().copy(text)

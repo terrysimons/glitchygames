@@ -1837,6 +1837,8 @@
       
         
       
+        
+      
     
     
     
@@ -2204,6 +2206,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../glitchygames/lighting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.lighting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../glitchygames/movement/" class="md-nav__link">
         
   
@@ -2343,9 +2373,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../glitchygames/sprites/" class="md-nav__link">
+    
+    
+      
         
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../glitchygames/sprites/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -2359,7 +2407,57 @@
   
   
 
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    glitchygames.sprites
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/sprites/light-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light Data in Sprite Files
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -2845,6 +2943,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2914,6 +3016,62 @@
     
   
     joystick_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mascot_demo_art/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mascot_demo_art
   
 
     
@@ -3836,18 +3994,26 @@ in <code>Game.dt_tick</code>. <code>HorizontalPaddle</code> is not used by Paddl
 <tr>
 <td><code>VerticalPaddle</code> ×2</td>
 <td>Screen (no <code>COORDINATE_SPACE</code>)</td>
-<td>20×100 white rectangle; left at x = 0, right at x = screen width − 20, vertically centred</td>
+<td>20×100 steel bat drawn from <code>sprites/paddle_left.toml</code> / <code>paddle_right.toml</code>; left at x = 0, right at x = screen width − 20, vertically centred</td>
 <td>The paddle itself: <code>dt_tick</code> rounds its float <code>_sub_pixel_y</code> into <code>rect.y</code>, then clamps it to the screen (stopping it at an edge)</td>
 </tr>
 <tr>
 <td><code>BallSprite</code></td>
 <td>World (<code>CoordinateSpace.WORLD</code>)</td>
-<td>20×20 image with colour key 0 and a filled circle of radius 5 in the middle; colour set through the <code>color</code> property, which redraws the circle</td>
+<td>20×20 image with colour key 0 and a spinning sphere (<code>sprites/ball.toml</code>) in a radius-5 circle in the middle; colour set through the <code>color</code> property, which redraws the sprite multiplied by it</td>
 <td>The engine: each frame <code>position_world_sprites</code> writes <code>rect</code> from the snapped <code>world_x</code>/<code>world_y</code></td>
 </tr>
 </tbody>
 </table>
 <dl>
+<dt>The sprite files</dt>
+<dd>The paddles and the ball take an optional <code>sprite_file</code> (engine <code>SpriteFileLook</code>,
+<code>src/glitchygames/game_objects/sprite_file_look.py</code>); PaddleSlap passes the three 8-bit+ files in
+<code>src/games/paddleslap/src/paddleslap/sprites/</code> (package data, so they ship in the wheel). The
+engine draws the file's first animation scaled to the object's own size, playing by the
+object's <code>dt_tick</code> time and tinted by the object's <code>color</code>; rects, sizes, collision (the ball's
+opaque pixels are the same radius-5 circle) and motion are unchanged. An object given no file
+draws the plain rectangle or circle, as every other user of these classes does.</dd>
 <dt>The camera never moves</dt>
 <dd><code>Game</code> sets no follow target and no <code>camera_target()</code>, so the
 camera stays at the origin: world and screen coordinates are the same and the balls are drawn
@@ -3869,8 +4035,9 @@ default too) rounds its sub-pixel position for drawing and for collision alike.<
 the engine's test pattern.</dd>
 <dt>Dirty rendering</dt>
 <dd>All sprites live in one <code>pygame.sprite.LayeredDirty</code> (<code>all_sprites</code>). The ball and the
-paddles set <code>dirty = 1</code> in every <code>dt_tick</code>, so they are redrawn every frame (the ball's
-constructor also sets <code>dirty = 2</code>, which its first tick replaces).</dd>
+paddles mark themselves dirty in every <code>dt_tick</code>, so they are redrawn every frame (the
+ball's constructor pins it at <code>dirty = 2</code>, which its ticks keep: the engine's marks never
+lower a pin, <code>glitchygames.dirty_marks</code>).</dd>
 <dt>Pose</dt>
 <dd>Neither sprite changes its image with its state (a ball's image changes only when its
 colour is set), so the pose rule has nothing to order here. Collision resolution, the other half
@@ -4326,7 +4493,7 @@ caches it.</p>
 <tr>
 <td><code>tests/world/golden/paddleslap.jsonl.gz</code></td>
 <td>Golden trace: the scripted run recorded before the world-space change, by <code>scripts/record_golden_traces.py</code></td>
-<td><code>tests/world/test_golden_traces.py</code> compares every sprite's rect and visibility frame by frame; each difference must be explained by one <code>ExpectedDifference</code></td>
+<td><code>tests/world/test_golden_traces.py</code> compares every sprite's rect and visibility, and the draw order of the sprites visible in both runs, frame by frame; each difference must be explained by one <code>ExpectedDifference</code></td>
 </tr>
 <tr>
 <td><code>src/games/paddleslap/tests/fixtures/replays/golden.jsonl.gz</code></td>
@@ -4431,7 +4598,7 @@ quits diverges.</p>
 </tr>
 <tr>
 <td><code>src/glitchygames/scenes/builtin_scenes/game_over_scene.py</code></td>
-<td><code>GameOverScene</code>, <code>TextSprite</code></td>
+<td><code>GameOverScene</code>, <code>CenteredLineSprite</code></td>
 </tr>
 <tr>
 <td><code>src/glitchygames/input/action_map.py</code></td>
@@ -4479,7 +4646,7 @@ quits diverges.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 27, 2026 12:04:32 UTC">November 27, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
   </span>
 
     
