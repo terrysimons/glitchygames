@@ -30,6 +30,7 @@ import pytest
 
 from glitchygames.logical_names import MEMBER_LAYERS
 from glitchygames.process import OutputCapture, run_command
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,7 +43,9 @@ ENGINE_PACKAGE = 'glitchygames'
 
 # The child: import each module, and after each name what it changed. Arguments: the result
 # file, then the packages
-PROBE = """\
+PROBE = (
+    PUBLISH_FILE_SOURCE
+    + """\
 import importlib
 import importlib.util
 import json
@@ -110,11 +113,12 @@ for package_name in packages:
         except Exception as error:
             failures.append([module.name, repr(error)])
         note_changes(module.name)
-with open(result_path, 'w', encoding='utf-8') as result_file:
-    json.dump(
-        {'changes': changes, 'third_party': third_party, 'failures': failures}, result_file
-    )
+publish_file(
+    result_path,
+    json.dumps({'changes': changes, 'third_party': third_party, 'failures': failures}),
+)
 """
+)
 
 
 def run_probe(
