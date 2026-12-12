@@ -7,8 +7,7 @@
   840 s, and the failures read as ordinary test failures.
 - **Status**: Mitigated (2026-12-11): a failure that spanned a sleep is now named, and the gate is
   kept awake where it can be. A sleep still fails such tests (nothing can stop a lid-close sleep
-  on battery); the tests themselves had no defect and are unchanged. The pull request is cited
-  here once it exists.
+  on battery); the tests themselves had no defect and are unchanged. Pull request: #354.
 - **Priority**: Medium: a void gate run cost a push and a triage, and could send the next one
   chasing a flake that is not there.
 - **Root Cause**: The Mac went to sleep (Clamshell Sleep, on battery at 3%) and then hibernated
