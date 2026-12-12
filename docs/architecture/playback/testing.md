@@ -181,21 +181,35 @@ wall-clock deadlines (`bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md`).
   starts, as each of its reports is made, and when the session starts. It reads the gap between
   a clock that counts sleep and one that does not: on macOS, `CLOCK_MONOTONIC_RAW` less
   `CLOCK_UPTIME_RAW`; on Linux, `CLOCK_BOOTTIME` less `CLOCK_MONOTONIC`. It does not detect a
-  sleep on Windows, where it registers nothing.
-- A failing report (a failure, or an error in setup or teardown) whose test spanned at least
-  `SLEEP_THRESHOLD_SECONDS` of sleep gets a "host sleep" section: "the host slept during this
-  test (N s): rerun it". It stays a failure. A passing test gets nothing.
+  sleep on Windows, where it registers nothing. Where those clocks cannot be read (a Python
+  without the constant, a sandbox refusing the clock) it registers nothing and says so in one
+  line at the start of the run.
+- A failing report (a failure, or an error in setup or teardown) whose window, from that test's
+  own setup to the report, holds at least `SLEEP_THRESHOLD_SECONDS` of sleep gets the note,
+  "the host slept during this test (N s): rerun it". A sleep before the test started (during
+  an earlier test, or between tests) notes nothing. It stays a failure; a passing, skipped or
+  xfail test gets nothing.
+- Where the note appears: in the terminal's failure output, as a "host sleep" section (so not
+  with `--tb=no`, `--tb=line` or `--show-capture=no`), and in the JUnit XML as the test's
+  `host_sleep_seconds` property.
 - A run that spanned a sleep ends with one line, starting "host sleep:", that says how long the
-  host slept and how many failing reports carry the note. Under pytest-xdist each worker notes
-  its own reports, and only the controller writes the line.
+  host slept and how many failing tests carry the note ("no failing test spanned it" when
+  none). Under pytest-xdist each worker notes its own reports, and only the controller writes
+  the line.
 - **The gate stays awake where it can.** On macOS, if `caffeinate` is on PATH, every pytest run
   of `test`, `test-random`, `compare-drivers`, `performance-test` and `test-markdown`, and the
-  Docker runs of `test-linux-x11` and `test-linux-ci`, runs under `caffeinate -i -s`
+  Docker runs of `test-linux-x11` and `test-linux-ci`, runs with `caffeinate -i -s` held for it
   (`noxfile._run_awake`). That covers the pre-push hooks, which run test-random and
   compare-drivers through nox. `-i` stops idle sleep, and `-s` stops system sleep on AC power
   only. **Neither stops a lid-close sleep on battery**, which is what happened on 2026-12-11; the
   plugin's note is what names that case. Elsewhere the commands run exactly as before.
-  `tests/test_ci_config.py` fails on any pytest run in `noxfile.py` that bypasses `_run_awake`.
+  - How: a shell starts `caffeinate -i -s -w <its own pid>` in the background and then becomes
+    the command (`exec`). So the process nox starts, interrupts and stops is pytest itself, as
+    without caffeinate, and caffeinate ends when pytest ends, however it ends.
+  - A session with its own environment runs that environment's pytest by its path, and fails
+    if it is not installed there, rather than running another pytest found on PATH.
+  - `tests/test_ci_config.py` fails on any pytest run in `noxfile.py` that bypasses
+    `_run_awake`.
 - A gate run that the plugin says spanned a sleep is not evidence about the code: rerun the
   noted tests, or the gate.
 

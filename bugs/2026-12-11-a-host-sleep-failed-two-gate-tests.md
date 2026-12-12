@@ -5,9 +5,10 @@
   (`ServiceHome.run`, `subprocess.run(..., timeout=60)`, `TimeoutExpired`) and
   `tests/test_ai_link.py::test_a_round_trip_completes` (a 10 s `wait_until`). The run reported
   840 s, and the failures read as ordinary test failures.
-- **Status**: Fixed in the test tooling (2026-12-11, `fix/tests-name-a-host-sleep`): the gate stays
-  awake where it can, and a failure that spanned a sleep says so. The tests themselves had no
-  defect and are unchanged.
+- **Status**: Mitigated (2026-12-11): a failure that spanned a sleep is now named, and the gate is
+  kept awake where it can be. A sleep still fails such tests (nothing can stop a lid-close sleep
+  on battery); the tests themselves had no defect and are unchanged. The pull request is cited
+  here once it exists.
 - **Priority**: Medium: a void gate run cost a push and a triage, and could send the next one
   chasing a flake that is not there.
 - **Root Cause**: The Mac went to sleep (Clamshell Sleep, on battery at 3%) and then hibernated
@@ -15,7 +16,12 @@
   step; on the wake, `communicate()` found it already passed and raised. On macOS
   `time.monotonic()` is `mach_absolute_time()`, which stops while the system sleeps but keeps
   running through sleep entry, hibernation and restore, while user processes are frozen.
-- **Evidence** (triage report: the Ledger's `item-llama-server-timeout-triage-report.md`):
+  Not verified (the triage's own caveat): why the shell made no progress in the 34.8 s
+  (absolute) between the child's start and the kernel's sleep. That time falls in the
+  sleep-entry step after a DarkWake, with the load at about 140 on 16 cores, where processes are
+  throttled or frozen; no dump was taken in that run, so it is inferred from the timestamps.
+- **Evidence** (from the triage of 2026-12-11, a local record outside the repository; the
+  figures that matter are copied here):
   - The failure record's Popen shows `returncode: -9` with empty `stdout_seq` and `stderr_seq`: the
     child was still alive at the deadline and had printed nothing. Fault injection matched this
     to "frozen or blocked before any output", not to a background child holding the pipes
@@ -34,26 +40,33 @@
     the gap between a clock that counts sleep and one that does not (macOS:
     `CLOCK_MONOTONIC_RAW` less `CLOCK_UPTIME_RAW`; Linux: `CLOCK_BOOTTIME` less
     `CLOCK_MONOTONIC`; undetected on Windows). It reads the gap when each test's setup starts
-    and as each report is made. A failing report whose window holds a sleep gets a "host sleep"
-    section, "the host slept during this test (N s): rerun it". The failure stays a failure. A
-    run that spanned a sleep ends with one "host sleep:" line.
+    and as each report is made. A failing report whose own test's window holds a sleep gets a
+    "host sleep" section, "the host slept during this test (N s): rerun it", and the test a
+    `host_sleep_seconds` JUnit property. The failure stays a failure. A run that spanned a sleep
+    ends with one "host sleep:" line. Unreadable clocks register nothing and say so once.
   - `noxfile._run_awake`: on macOS with caffeinate, every pytest run of test, test-random,
     compare-drivers, performance-test and test-markdown, and the Docker runs of test-linux-x11
-    and test-linux-ci, runs under `caffeinate -i -s`. It cannot stop a lid-close sleep on
-    battery, which is what happened here: the plugin names that case.
+    and test-linux-ci, runs with `caffeinate -i -s -w <its pid>` held for it (a shell starts
+    caffeinate, then execs the command, so nox's signals reach pytest itself). It cannot stop a
+    lid-close sleep on battery, which is what happened here: the plugin names that case.
 - **Test gap**: A test run could span a system sleep and no one would be told. Nothing compared
   the host's sleep counter across a test or a run, and the gate did nothing to keep the host
   awake.
-- **Invariant**: `tests/test_host_sleep_guard.py`. A stand-in reader that reports a sleep on
-  every read gives a failing call and a setup error the note, gives a passing test none, and
-  ends the run with one line, in process and under pytest-xdist (the note travels from a
-  worker). A reader that never reports a sleep notes nothing. With no reader (Windows) no guard
-  is registered. The real detector reads this host's clocks. Planting "note every report" and
-  "no session line" fails it.
-  `tests/test_ci_config.py::test_every_pytest_run_in_the_noxfile_stays_awake` fails on any
-  `session.run` naming pytest that bypasses `_run_awake` (only infra-test's own project is
-  listed, with why). `test_the_pre_push_suite_runs_stay_awake_on_a_mac` checks the commands
-  test-random and performance-test run.
+- **Invariant**: a note is given only when the reading grew within that test's own window
+  (`tests/test_host_sleep_guard.py`).
+  - A scripted reader (fixed readings) puts a sleep between two tests: the later failure gets no
+    note; inside the failing test: it does.
+  - A reader that sleeps on every read notes a call failure and setup and teardown errors,
+    leaves passing, skipped and xfail tests alone, writes the JUnit property and ends the run
+    with one line, in process and under pytest-xdist. A reader that never sleeps notes nothing.
+  - No reader (Windows): no guard. Unreadable clocks: no guard, one line. The real detector
+    reads this host's clocks.
+  - Planted defects each fail it: the session's window for the test's, the report wrapper made
+    inner (trylast), teardown not noted, no trial read, no JUnit property on a teardown report.
+  - `tests/test_ci_config.py::test_every_pytest_run_in_the_noxfile_stays_awake` fails on any
+    `session.run` running pytest (by the string, or a starred name assigned a command holding
+    it) that bypasses `_run_awake`; `test_every_suite_session_stays_awake_on_a_mac` checks the
+    commands of test, test-random, performance-test, test-markdown and compare-drivers' runs.
 - **Files**: `tests/host_sleep_guard.py`, `tests/test_host_sleep_guard.py`, `conftest.py`,
   `noxfile.py`, `tests/test_ci_config.py`, `docs/architecture/playback/testing.md`,
   `plans/future-work.md`.
@@ -68,4 +81,7 @@
   not have survived 7.5 hours of sleep, and it would hide real hangs for longer. Uncovered:
   Windows has no detector (the module docstring names the equivalent pair,
   `QueryInterruptTime` and `QueryUnbiasedInterruptTime`). The services/ai-service project's own
-  suite does not load the root conftest, so it has no detector either.
+  suite does not load the root conftest, so it has no detector either. Possibly undetected
+  (unverified): the suite in Docker on a Mac (`test-linux-ci`, `test-linux-x11`). Inside Docker
+  Desktop's VM a Mac sleep may not be a guest suspend, so `CLOCK_BOOTTIME - CLOCK_MONOTONIC` may
+  not grow; caffeinate still keeps the Mac awake for those runs.

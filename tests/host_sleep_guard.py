@@ -8,12 +8,16 @@ said the host had slept, so the failures read as ordinary test failures.
 
 This plugin reads how long the host has slept at the start of each test (its setup) and again
 as each of its reports is made (setup, call, teardown), and once at the start of the session.
-A failing report whose window holds at least ``SLEEP_THRESHOLD_SECONDS`` of sleep gets a section,
-"the host slept during this test (N s): rerun it". The failure stays a failure: it is not made a
-pass, a skip or a rerun, because a sleep does not prove the test would have passed. A session
-that spanned a sleep writes one line at its end. Under pytest-xdist each worker annotates its
-own tests' reports (the section travels with the report to the controller) and only the
-controller writes the session line.
+A failing report (a failure, or an error in setup or teardown) whose window, from that test's
+own setup to the report, holds at least ``SLEEP_THRESHOLD_SECONDS`` of sleep gets a section,
+"the host slept during this test (N s): rerun it", and the test a ``host_sleep_seconds`` property
+in the JUnit XML. A sleep before the test's setup (during an earlier test, or between tests)
+notes nothing. The failure stays a failure: it is not made a pass, a skip or a rerun, because a
+sleep does not prove the test would have passed. Skipped and xfail reports are left as they are.
+A session that spanned a sleep writes one line at its end. Where the clocks cannot be read (a
+missing constant, a sandbox refusing the clock) the plugin registers nothing and says so once.
+Under pytest-xdist each worker annotates its own tests' reports (the section travels with the
+report to the controller) and only the controller writes the session line.
 
 How the sleep is read: the gap between a clock that counts time asleep and one that does not.
 That gap grows only while the host sleeps, costs two clock reads (no child process, no
@@ -42,12 +46,16 @@ Docs: docs/architecture/playback/testing.md ("A host sleep").
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import os
 import sys
 import time
 from typing import TYPE_CHECKING
 
 import pytest
+
+from tests.original_standard_error import original_standard_error
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -58,6 +66,8 @@ SLEEP_THRESHOLD_SECONDS = 1.0
 REPORT_SECTION = 'host sleep'
 # The name the guard is registered under
 PLUGIN_NAME = 'host_sleep_guard'
+# The property a noted test gets in the JUnit XML (pytest writes a test's user_properties there)
+JUNIT_PROPERTY = 'host_sleep_seconds'
 # How long the host had slept when the test's setup started
 TEST_START = pytest.StashKey[float]()
 
@@ -114,21 +124,40 @@ def failure_note(*, slept_seconds: float) -> str:
     return f'the host slept during this test ({slept_seconds:.1f} s): rerun it'
 
 
-def session_line(*, slept_seconds: float, annotated_failures: int) -> str:
+def session_line(*, slept_seconds: float, noted_tests: int) -> str:
     """Return the line a run that spanned a sleep ends with.
 
     Args:
         slept_seconds: How long the host slept during the run.
-        annotated_failures: How many failing reports were made during a sleep's test.
+        noted_tests: How many failing tests carry the note (a test failing in its call and its
+            teardown counts once).
+
+    Returns:
+        The line.
+
+    """
+    opening = f'host sleep: the host slept {slept_seconds:.1f} s during this run'
+    if not noted_tests:
+        return f'{opening}; no failing test spanned it'
+    return (
+        f'{opening}, and {noted_tests} failing test(s) spanned it ("{REPORT_SECTION}" section): '
+        'a deadline in host time may have run out asleep; rerun them'
+    )
+
+
+def undetected_line(*, error: Exception) -> str:
+    """Return the line a run writes, once, when the host's clocks cannot be read.
+
+    Args:
+        error: What reading them raised.
 
     Returns:
         The line.
 
     """
     return (
-        f'host sleep: the host slept {slept_seconds:.1f} s during this run, and '
-        f'{annotated_failures} failing report(s) spanned it ("{REPORT_SECTION}" section): '
-        'a deadline in host time may have run out asleep; rerun them'
+        f'host sleep: not detected on this host (its clocks could not be read: {error!r}); '
+        'failing tests carry no host-sleep note\n'
     )
 
 
@@ -145,7 +174,8 @@ class HostSleepGuard:
         """
         self.read_slept_seconds = read_slept_seconds
         self.session_start: float | None = None
-        self.annotated_failures = 0
+        # The failing tests whose reports carry the note, by node id
+        self.noted_tests: set[str] = set()
 
     def slept_since(self, *, start: float) -> float:
         """Return how long the host slept since a reading.
@@ -175,14 +205,20 @@ class HostSleepGuard:
         item.stash[TEST_START] = self.read_slept_seconds()
         return (yield)
 
-    @pytest.hookimpl(wrapper=True)
+    # tryfirst: the outermost wrapper, so it sees the report as pytest's skipping plugin left it
+    # (a failing xfail test is already "skipped"); an inner wrapper would note an xfail
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_makereport(
         self, item: pytest.Item
     ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
         """Give a failing report the note when the host slept since the test started.
 
+        The note is a ``REPORT_SECTION`` section (the terminal's failure output) and a
+        ``JUNIT_PROPERTY`` user property (the JUnit XML: pytest writes the user properties of
+        the test's teardown report there, a copy of the test's list made with that report).
+
         Returns:
-            The report, with a ``REPORT_SECTION`` section when the host slept.
+            The report, with the note when the host slept.
 
         Yields:
             To the report's making.
@@ -194,12 +230,18 @@ class HostSleepGuard:
             slept = self.slept_since(start=start)
             if slept:
                 report.sections.append((REPORT_SECTION, failure_note(slept_seconds=slept)))
+                # The test's list, which its teardown report copies (pytest's JUnit XML reads
+                # that report), and this report's own copy (a teardown error's report is that one)
+                note_property = (JUNIT_PROPERTY, round(slept, 1))
+                item.user_properties.append(note_property)
+                if report.user_properties is not item.user_properties:
+                    report.user_properties.append(note_property)
         return report
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        """Count the failing reports that carry the note (its own, or a worker's)."""
+        """Count the failing tests whose reports carry the note (its own, or a worker's)."""
         if report.failed and any(name == REPORT_SECTION for name, _ in report.sections):
-            self.annotated_failures += 1
+            self.noted_tests.add(report.nodeid)
 
     def pytest_terminal_summary(
         self, terminalreporter: pytest.TerminalReporter, config: pytest.Config
@@ -210,15 +252,46 @@ class HostSleepGuard:
         slept = self.slept_since(start=self.session_start)
         if slept:
             terminalreporter.write_line(
-                session_line(slept_seconds=slept, annotated_failures=self.annotated_failures),
+                session_line(slept_seconds=slept, noted_tests=len(self.noted_tests)),
                 yellow=True,
                 bold=True,
             )
 
 
+def say_once(*, config: pytest.Config, line: str) -> None:
+    """Write a line to the standard error the run started with, from the controller only.
+
+    Args:
+        config: The run's configuration.
+        line: The line, ending in a newline.
+
+    """
+    if hasattr(config, 'workerinput'):
+        return
+    descriptor = original_standard_error(config=config)
+    try:
+        with contextlib.suppress(OSError):
+            os.write(descriptor, line.encode(errors='replace'))
+    finally:
+        os.close(descriptor)
+
+
 def pytest_configure(config: pytest.Config) -> None:
-    """Register the guard where the host's sleep can be read; elsewhere, nothing."""
-    reader = host_sleep_reader()
-    if reader is None or config.pluginmanager.has_plugin(PLUGIN_NAME):
+    """Register the guard where the host's sleep can be read; elsewhere, nothing.
+
+    One reading is taken first: a Python without a clock's constant (``AttributeError``) or a
+    sandbox that refuses a clock (``OSError``) registers nothing and says so once, rather than
+    failing every test's report. Windows (no reader) registers nothing silently: documented.
+    """
+    if config.pluginmanager.has_plugin(PLUGIN_NAME):
+        return
+    try:
+        reader = host_sleep_reader()
+        if reader is not None:
+            reader()
+    except (AttributeError, OSError) as error:
+        say_once(config=config, line=undetected_line(error=error))
+        return
+    if reader is None:
         return
     config.pluginmanager.register(HostSleepGuard(read_slept_seconds=reader), name=PLUGIN_NAME)

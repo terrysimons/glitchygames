@@ -106,6 +106,12 @@ _MEMBER_DISTRIBUTIONS = [
 # that case in the failing tests' reports
 _STAY_AWAKE_PROGRAM = 'caffeinate'
 _STAY_AWAKE_OPTIONS = ('-i', '-s')
+# How the command runs awake, under sh: caffeinate ($1) starts in the background asserting on
+# behalf of the shell's own pid (-w "$$"), and the shell then becomes the command (exec), so the
+# process nox started, signals and stops is the command itself, as without caffeinate (a
+# caffeinate in front would take nox's final SIGKILL and leave pytest running). caffeinate ends
+# when that pid ends, however it ends; the command's exit status is the session's
+_STAY_AWAKE_SCRIPT = f'"$1" {" ".join(_STAY_AWAKE_OPTIONS)} -w "$$" & shift; exec "$@"'
 
 
 def _stay_awake_program(*, platform: str = sys.platform) -> str | None:
@@ -136,20 +142,26 @@ def _run_awake(
 
     The one path by which every suite-running session (test, test-random, compare-drivers,
     performance-test, test-markdown, and the Docker runs of test-linux-x11 and test-linux-ci)
-    runs its pytest: on macOS with caffeinate, the command runs under ``caffeinate -i -s``, which
-    passes on its exit status; elsewhere it is run exactly as given. tests/test_ci_config.py
-    holds every pytest run in this file to this path (infra-test's own project excepted). Under
-    caffeinate the command is external to nox (caffeinate is not in the session's venv);
-    caffeinate finds a venv's program on the PATH nox gives it. It cannot stop a lid-close sleep
-    on battery (tests/host_sleep_guard.py names that case).
+    runs its pytest; tests/test_ci_config.py holds every pytest run in this file to it
+    (infra-test's own project excepted). Elsewhere than macOS, or without caffeinate, the
+    command is run exactly as given. On macOS with caffeinate it runs through
+    ``_STAY_AWAKE_SCRIPT``: nox's Ctrl-C, SIGTERM and SIGKILL reach the command itself, and
+    caffeinate ends with it.
+
+    A command that is not external is resolved in the session's own environment first, as nox
+    does (``session.bin_paths``), and the session fails if it is not there: under sh, a missing
+    venv pytest would otherwise silently run another one on PATH (the project's editable one,
+    where ``nox -s test`` promises the built wheel). It cannot stop a lid-close sleep on battery
+    (tests/host_sleep_guard.py names that case).
 
     Args:
         session: The nox session.
         command: The command, as ``session.run`` takes it.
         env: ``session.run``'s environment overrides.
         success_codes: ``session.run``'s exit codes that count as success.
-        external: ``session.run``'s ``external`` (True under caffeinate, whatever is given).
-        platform: ``sys.platform`` (``_stay_awake_program``).
+        external: ``session.run``'s ``external`` (the sh that runs it awake is always external).
+        platform: ``sys.platform`` (``_stay_awake_program``); given only by tests, to run the
+            macOS path on any host.
 
     Returns:
         What ``session.run`` returns.
@@ -158,10 +170,24 @@ def _run_awake(
     program = _stay_awake_program(platform=platform)
     if program is None:
         return session.run(*command, env=env, success_codes=success_codes, external=external)
+    first, *rest = command
+    bin_paths = session.bin_paths
+    if external is not True and bin_paths:
+        resolved = shutil.which(first, path=os.pathsep.join(bin_paths))
+        if resolved is None:
+            session.error(
+                f"{first} is not installed in the session's environment ({', '.join(bin_paths)}): "
+                'refusing to run another one from PATH'
+            )
+        first = resolved
     return session.run(
+        'sh',
+        '-c',
+        _STAY_AWAKE_SCRIPT,
+        'sh',
         program,
-        *_STAY_AWAKE_OPTIONS,
-        *command,
+        first,
+        *rest,
         env=env,
         success_codes=success_codes,
         external=True,
