@@ -30,13 +30,13 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] — runs the eng
 import sys
 import threading
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, TextIO
 
 from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
-    from pathlib import Path
     from types import FrameType
 
     # A signal's handling, as signal.getsignal reports it (None: set outside Python)
@@ -165,6 +165,32 @@ class ChildStreams(BaseModel):
     standard_input: int | None = None
     standard_output: int | None = None
     standard_error: int | None = None
+
+
+class StartOptions(BaseModel):
+    """How ``start_command`` connects a child beyond its output file (the defaults: not at all).
+
+    For a long-lived child this process talks to (scripts/ai_behaviour/paired.py's workers).
+
+    Attributes:
+        input_piped: The child's standard input is a pipe this process writes (the returned
+            process's ``stdin``); False leaves it this process's.
+        output_piped: The child's standard output is a pipe this process reads (the returned
+            process's ``stdout``), and ``start_command``'s ``output`` file then takes its
+            standard error alone (``errors`` must be left at ``WITH_OUTPUT``).
+        working_directory: The child's working directory (None: this process's).
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    input_piped: bool = False
+    output_piped: bool = False
+    working_directory: Path | None = None
+
+
+# start_command's default: no pipes, this process's working directory (frozen, so shared safely)
+DEFAULT_START_OPTIONS = StartOptions()
 
 
 def child_streams(*, capture_output: OutputCapture, writes_input: bool) -> ChildStreams:
@@ -503,6 +529,7 @@ def start_command(
     environment: Mapping[str, str],
     output: TextIO,
     errors: ErrorOutput = ErrorOutput.WITH_OUTPUT,
+    options: StartOptions = DEFAULT_START_OPTIONS,
 ) -> subprocess.Popen[str]:
     """Start a command (an argument list, never a shell) as a child process; do not wait.
 
@@ -517,6 +544,8 @@ def start_command(
             unless ``errors`` pipes it.
         errors: Where the child's standard error goes: with its output, or to a pipe of its
             own (``ErrorOutput.PIPED``: read it from the returned process's ``stderr``).
+        options: Pipes to the child's standard input and output, and its working directory
+            (``StartOptions``; by default none, and this process's directory).
 
     Returns:
         The running process (``wait()`` for its ``returncode``).
@@ -524,6 +553,8 @@ def start_command(
     Raises:
         StartOffTheMainThreadError: If called from a thread other than the main one (nothing is
             started).
+        ValueError: If ``options.output_piped`` is asked with ``errors=ErrorOutput.PIPED``
+            (nothing would go to ``output``; nothing is started).
 
     The child starts with the stop signals (``STOP_SIGNALS``: SIGINT, SIGTERM) at their default,
     whatever this process had, so ``stop_command``'s first signal is acted on. A run launched
@@ -547,13 +578,21 @@ def start_command(
             'their default through handlers, which only the main thread can set'
         )
         raise StartOffTheMainThreadError(message)
+    if options.output_piped and errors is ErrorOutput.PIPED:
+        message = (
+            'start_command: output_piped sends standard error to the output file, so errors '
+            'must stay ErrorOutput.WITH_OUTPUT'
+        )
+        raise ValueError(message)
     with _stop_signals_at_their_default():
         return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
             list(command),
             env=dict(environment),
-            stdout=output,
-            stderr=ERROR_STREAMS[errors],
+            stdin=subprocess.PIPE if options.input_piped else None,
+            stdout=subprocess.PIPE if options.output_piped else output,
+            stderr=output if options.output_piped else ERROR_STREAMS[errors],
             text=True,
+            cwd=options.working_directory,
             # POSIX only (Windows ignores it): stop_command terminates a Windows child alone
             start_new_session=True,
         )

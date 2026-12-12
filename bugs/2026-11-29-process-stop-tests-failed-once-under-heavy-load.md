@@ -124,12 +124,16 @@ started it, and the tests could not tell that apart from load.
 - **The defect class**: a child we stop with a signal never inherits that signal ignored.
   Covered: every `start_command` child (the engine's, the scripts', the driver comparison's
   native run and image re-run), and, through the harness's refusal, every child a test starts
-  its own way. Already immune: `tests/test_process.py`'s own SIGINT-stop children and Bitmappy's
-  editor (they set their handlers), and every SIGKILL stop. Uncovered:
-  `scripts/ai_behaviour/paired.py`, a hand-run script whose worker is a raw `Popen` (pipes)
-  stopped with `stop_command`'s SIGTERM: under an inherited ignored SIGTERM it loses its cleanup
-  to the SIGKILL a grace later. A blocked (not ignored) SIGINT or SIGTERM in a launcher's mask
-  would break the same stops; nothing blocks them today, and nothing checks it.
+  its own way. `scripts/ai_behaviour/paired.py`'s workers too (2026-12-12, the owner's call):
+  their raw `Popen` (since #158) was there only because `start_command` had no pipes to a
+  child's input and output, so `start_command` gained `StartOptions` (piped input, piped output
+  with standard error to the output file, a working directory) and the worker starts through it;
+  its launch allowance is gone (`tests/test_child_launches_go_through_process.py`), and
+  `tests/test_ai_behaviour.py` checks a worker started under a launcher ignoring SIGINT and
+  SIGTERM gets both at their default (it failed before the move). Already immune:
+  `tests/test_process.py`'s own SIGINT-stop children and Bitmappy's editor (they set their
+  handlers), and every SIGKILL stop. Uncovered: a blocked (not ignored) SIGINT or SIGTERM in a
+  launcher's mask would break the same stops; nothing blocks them today, and nothing checks it.
 
 ## What happened
 

@@ -249,6 +249,62 @@ class TestStartCommand:
         assert child.stderr is not None
         assert child.stderr.closed
 
+    def test_a_child_with_piped_input_and_output_answers_over_them_from_its_directory(
+        self, tmp_path
+    ):
+        """``StartOptions``: a line written to its input comes back on its output.
+
+        Its standard error goes to the output file alone, and it runs in the directory given
+        (scripts/ai_behaviour/paired.py's workers, each in its own version's tree).
+        """
+        source = (
+            'import os, sys\n'
+            "print('from the child', file=sys.stderr, flush=True)\n"
+            'print(os.getcwd(), sys.stdin.readline().strip(), flush=True)\n'
+        )
+        working_directory = tmp_path / 'tree'
+        working_directory.mkdir()
+        output_path = tmp_path / 'errors.txt'
+        with output_path.open('w', encoding='utf-8') as output:
+            child = start_command(
+                command=[sys.executable, '-c', source],
+                environment=os.environ,
+                output=output,
+                options=process.StartOptions(
+                    input_piped=True, output_piped=True, working_directory=working_directory
+                ),
+            )
+            try:
+                assert child.stdin is not None
+                assert child.stdout is not None
+                child.stdin.write('the question\n')
+                child.stdin.flush()
+                answer = child.stdout.readline()
+                child.wait(timeout=WAIT_SECONDS)
+            finally:
+                stop_command(process=child)
+
+        assert answer.split() == [str(working_directory.resolve()), 'the', 'question']
+        assert output_path.read_text(encoding='utf-8') == 'from the child\n'
+
+    def test_piped_output_with_piped_errors_is_refused_before_any_start(self, tmp_path, mocker):
+        """Standard error would have nowhere to go: refused, and nothing is started."""
+        popen = mocker.spy(subprocess, 'Popen')
+
+        with (
+            (tmp_path / 'output.txt').open('w', encoding='utf-8') as output,
+            pytest.raises(ValueError, match=r'errors must stay ErrorOutput\.WITH_OUTPUT'),
+        ):
+            start_command(
+                command=[sys.executable, '-c', 'pass'],
+                environment=os.environ,
+                output=output,
+                errors=ErrorOutput.PIPED,
+                options=process.StartOptions(output_piped=True),
+            )
+
+        popen.assert_not_called()
+
     def test_the_child_gets_the_given_environment(self, tmp_path):
         """The environment is the child's whole environment."""
         output_path = tmp_path / 'output.txt'
