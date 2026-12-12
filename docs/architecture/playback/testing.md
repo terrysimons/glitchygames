@@ -169,6 +169,36 @@ test, instead of the kernel killing the job silently (`tests/memory_guard.py`;
 - It matters for playback because the golden replays and the tools' tests start child processes,
   and the container's figure counts them.
 
+## A host sleep
+
+**Intent:** a gate run that spans a system sleep says so, instead of reporting the deadlines
+that ran out while the host slept as ordinary failures. On 2026-12-11 a pre-push
+`nox -s test-random` run went through a lid-close sleep and a hibernate, and two tests failed on
+wall-clock deadlines (`bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md`).
+
+- **The plugin** (`tests/host_sleep_guard.py`, in the root `conftest.py`;
+  `tests/test_host_sleep_guard.py`) reads how long the host has slept when each test's setup
+  starts, as each of its reports is made, and when the session starts. It reads the gap between
+  a clock that counts sleep and one that does not: on macOS, `CLOCK_MONOTONIC_RAW` less
+  `CLOCK_UPTIME_RAW`; on Linux, `CLOCK_BOOTTIME` less `CLOCK_MONOTONIC`. It does not detect a
+  sleep on Windows, where it registers nothing.
+- A failing report (a failure, or an error in setup or teardown) whose test spanned at least
+  `SLEEP_THRESHOLD_SECONDS` of sleep gets a "host sleep" section: "the host slept during this
+  test (N s): rerun it". It stays a failure. A passing test gets nothing.
+- A run that spanned a sleep ends with one line, starting "host sleep:", that says how long the
+  host slept and how many failing reports carry the note. Under pytest-xdist each worker notes
+  its own reports, and only the controller writes the line.
+- **The gate stays awake where it can.** On macOS, if `caffeinate` is on PATH, every pytest run
+  of `test`, `test-random`, `compare-drivers`, `performance-test` and `test-markdown`, and the
+  Docker runs of `test-linux-x11` and `test-linux-ci`, runs under `caffeinate -i -s`
+  (`noxfile._run_awake`). That covers the pre-push hooks, which run test-random and
+  compare-drivers through nox. `-i` stops idle sleep, and `-s` stops system sleep on AC power
+  only. **Neither stops a lid-close sleep on battery**, which is what happened on 2026-12-11; the
+  plugin's note is what names that case. Elsewhere the commands run exactly as before.
+  `tests/test_ci_config.py` fails on any pytest run in `noxfile.py` that bypasses `_run_awake`.
+- A gate run that the plugin says spanned a sleep is not evidence about the code: rerun the
+  noted tests, or the gate.
+
 ## A CI job split across machines
 
 **Intent:** one CircleCI job ran past CircleCI's one-hour job limit running the whole suite on
