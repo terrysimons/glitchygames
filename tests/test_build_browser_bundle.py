@@ -1862,14 +1862,17 @@ BROWSER_RUN_TICK_LIMIT: Final[int] = 200
 # _thread's starters for threads (Timer, executors, asyncio.to_thread, run_in_executor),
 # Popen.__init__ for subprocess, asyncio's subprocesses and glitchygames.process, BaseProcess.start
 # for multiprocessing (Process, Pool, every context, ProcessPoolExecutor), os's starters by name,
-# and the C launchers below them (_posixsubprocess.fork_exec, which spawn and forkserver call
-# directly, and Windows' _winapi.CreateProcess). BROWSER_STARTER_CALLS proves each listed API hits
-# one.
+# multiprocessing.util.spawnv_passfds (the resource tracker and the forkserver, above its import of
+# _posixsubprocess, which win32 lacks), and the C launchers below them (_posixsubprocess.fork_exec
+# and Windows' _winapi.CreateProcess). BROWSER_STARTER_CALLS proves each listed API hits one, and
+# each refusal is reached by a row or is a backstop in BROWSER_BACKSTOP_REFUSALS.
 #
 # Mode 'game': import the game's module, then do as browser/boot.py does (sys.argv the game's
 # command, GameEngine(game=...), start_async on outer ticks); QUIT is posted after run_ticks
-# ticks. Mode 'refusals': run each of the given calls and say whether it was refused. The last
-# line printed is the result as JSON.
+# ticks. Mode 'refusals': run each of the given calls and say whether it was refused, the refusal
+# it reached, or the exception it ended in if none. With model_a_host_without_posixsubprocess,
+# _posixsubprocess is made unimportable before the fake, as on win32, so a POSIX host checks the
+# path a Windows host takes. The last line printed is the result as JSON.
 #
 # Not run: boot.py's install steps (observe_disk_save_changes, install_clipboard,
 # install_user_files, browser_font_client.install_from_boot_config, install_masterhub_bridge,
@@ -1882,8 +1885,8 @@ settings = json.loads(sys.argv[1])
 standard_library = sysconfig.get_paths()['stdlib']
 import pygame
 import _thread, asyncio, concurrent.futures, concurrent.futures.process, concurrent.futures.thread
-import importlib, multiprocessing, multiprocessing.pool, multiprocessing.process, os, subprocess
-import threading
+import importlib, multiprocessing, multiprocessing.pool, multiprocessing.process
+import multiprocessing.util, os, subprocess, threading
 
 launchers = []
 for launcher_module, launcher in (('_posixsubprocess', 'fork_exec'), ('_winapi', 'CreateProcess')):
@@ -1891,6 +1894,11 @@ for launcher_module, launcher in (('_posixsubprocess', 'fork_exec'), ('_winapi',
         launchers.append((importlib.import_module(launcher_module), launcher))
     except ImportError:
         pass
+if settings['model_a_host_without_posixsubprocess']:
+    # As on win32, where _posixsubprocess does not exist: its launcher can't be patched and an
+    # import of it fails
+    launchers = [entry for entry in launchers if entry[0].__name__ != '_posixsubprocess']
+    sys.modules['_posixsubprocess'] = None
 
 modules_at_the_fake = set(sys.modules)
 sys.platform = settings['platform']
@@ -1898,14 +1906,23 @@ if settings['search_directory']:
     sys.path.insert(0, settings['search_directory'])
 
 started = []
+# The refusal each start reached, by name, in the order of started
+reached = []
 
 
-def refuse(kind):
+def refusal_name(owner, name):
+    if isinstance(owner, types.ModuleType):
+        return f'{owner.__name__}.{name}'
+    return f'{owner.__module__}.{owner.__qualname__}.{name}'
+
+
+def refuse(kind, refusal):
     def refused(*arguments, **keywords):
         stack = traceback.extract_stack()[:-1]
         callers = [frame for frame in stack if not frame.filename.startswith(standard_library)]
         caller = (callers or stack)[-1]
         started.append(f'{kind} from {caller.filename}:{caller.lineno} ({caller.name})')
+        reached.append(refusal)
         if kind == 'process':
             raise OSError(38, 'a browser page cannot start a process')
         raise RuntimeError("can't start new thread")
@@ -1918,7 +1935,14 @@ thread_starts = [(threading.Thread, 'start')] + [
     for name in ('start_new_thread', 'start_new', 'start_joinable_thread')
     if hasattr(_thread, name)
 ]
-process_starts = [(subprocess.Popen, '__init__'), (multiprocessing.process.BaseProcess, 'start')]
+# multiprocessing.util.spawnv_passfds launches the resource tracker and the forkserver (both look
+# it up by that name when called). It is refused above its own import of _posixsubprocess, which
+# SemLock's POSIX branch, chosen by the faked platform when it is called, reaches on any host
+process_starts = [
+    (subprocess.Popen, '__init__'),
+    (multiprocessing.process.BaseProcess, 'start'),
+    (multiprocessing.util, 'spawnv_passfds'),
+]
 process_starts += [
     (os, name)
     for name in dir(os)
@@ -1927,9 +1951,12 @@ process_starts += [
 ]
 process_starts += launchers
 for owner, name in thread_starts:
-    setattr(owner, name, refuse('thread'))
+    setattr(owner, name, refuse('thread', refusal_name(owner, name)))
 for owner, name in process_starts:
-    setattr(owner, name, refuse('process'))
+    setattr(owner, name, refuse('process', refusal_name(owner, name)))
+installed_refusals = sorted(
+    refusal_name(owner, name) for owner, name in thread_starts + process_starts
+)
 # The modules the refusals patch and the ones the checked calls go through: each must have been
 # imported before the fake, on the desktop's platform
 desktop_modules = {
@@ -1952,14 +1979,28 @@ if settings['mode'] == 'refusals':
         'threading': threading,
     }
     refused = {}
+    reached_refusal = {}
+    not_refused_endings = {}
     for key, statement in settings['calls'].items():
         before = len(started)
+        ending = 'no exception'
         try:
             exec(statement, dict(names))
-        except Exception:
-            pass
+        except Exception as error:
+            ending = f'{type(error).__name__}: {error}'
         refused[key] = len(started) > before
-    print(json.dumps({'refused': refused, 'imported_after_the_fake': imported_after_the_fake}))
+        if refused[key]:
+            reached_refusal[key] = reached[before]
+        else:
+            not_refused_endings[key] = ending
+    result = {
+        'refused': refused,
+        'reached_refusal': reached_refusal,
+        'not_refused_endings': not_refused_endings,
+        'installed_refusals': installed_refusals,
+        'imported_after_the_fake': imported_after_the_fake,
+    }
+    print(json.dumps(result))
     raise SystemExit(0)
 
 game_class = getattr(importlib.import_module(settings['module']), settings['scene_class'])
@@ -2007,17 +2048,28 @@ class BrowserRefusals(BaseModel):
 
     # Each call's key, and whether the call was refused as a start
     refused: dict[str, bool]
+    # Each refused call's key and the refusal it reached first (``module.name`` or
+    # ``module.Class.name``)
+    reached_refusal: dict[str, str]
+    # Each call not refused and the exception it ended in (``Type: message``, or 'no exception')
+    not_refused_endings: dict[str, str]
+    # Every refusal the probe installed on this host, by the same names
+    installed_refusals: list[str]
     # The modules the refusals patch or the calls go through that were first imported after
     # the platform was faked
     imported_after_the_fake: list[str]
 
 
-def run_the_page_probe(*, settings: dict[str, object]) -> str:
+def run_the_page_probe(
+    *, settings: dict[str, object], model_a_host_without_posixsubprocess: bool = False
+) -> str:
     """Run ``BROWSER_RUN_PROBE`` in a child Python and return its last line.
 
     Args:
         settings: The probe's settings (its mode and that mode's values); the browser's
             platform is added here.
+        model_a_host_without_posixsubprocess: Make ``_posixsubprocess`` unimportable before the
+            fake, as on win32, so this host takes the path a Windows host takes.
 
     Returns:
         The probe's last printed line, its result as JSON.
@@ -2030,7 +2082,11 @@ def run_the_page_probe(*, settings: dict[str, object]) -> str:
             sys.executable,
             '-c',
             BROWSER_RUN_PROBE,
-            json.dumps({'platform': BROWSER_PLATFORM, **settings}),
+            json.dumps({
+                'platform': BROWSER_PLATFORM,
+                'model_a_host_without_posixsubprocess': model_a_host_without_posixsubprocess,
+                **settings,
+            }),
         ],
         environment=os.environ,
         timeout_seconds=120,
@@ -2071,17 +2127,21 @@ def run_on_the_browsers_platform(
     return BrowserRun.model_validate_json(last_line)
 
 
-def refusals_on_the_browsers_platform(*, calls: dict[str, str]) -> BrowserRefusals:
+def refusals_on_the_browsers_platform(
+    *, calls: dict[str, str], model_a_host_without_posixsubprocess: bool = False
+) -> BrowserRefusals:
     """Run each call under the page probe's refusals and say which were refused.
 
     Args:
         calls: Each call's key and its statement (run with the probe's modules in scope).
+        model_a_host_without_posixsubprocess: Run as a host without ``_posixsubprocess`` (win32).
 
     Returns:
-        Which calls were refused.
+        Which calls were refused, the refusal each reached, and how the others ended.
     """
     last_line = run_the_page_probe(
-        settings={'mode': 'refusals', 'search_directory': '', 'calls': calls}
+        settings={'mode': 'refusals', 'search_directory': '', 'calls': calls},
+        model_a_host_without_posixsubprocess=model_a_host_without_posixsubprocess,
     )
     return BrowserRefusals.model_validate_json(last_line)
 
@@ -2095,8 +2155,9 @@ MISSING_PROGRAM: Final[str] = '/nonexistent/glitchygames-page-probe-check'
 # such name os has; ``{name}`` is the name), the bare name (STARTERS_BY_BARE_NAME) or
 # ``*.name`` (STARTERS_ON_ANY_RECEIVER). Each must be refused by the page probe. A fork that slips
 # past the probe ends its child at once. The comments name the refusal each row reaches first
-# (measured on macOS, 2026-12-08; the multiprocessing rows may differ by platform): a row is the
-# only proof of its refusal where it says so, so keep it even when its API looks covered by another
+# (measured on macOS, 2026-12-08; the pool rows re-measured 2026-12-11 on macOS, with and without
+# _posixsubprocess): a row is the only proof of its refusal where it says so, so keep it even when
+# its API looks covered by another. test_every_refusal_the_page_probe_installs_is_reached checks it
 BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
     # Thread.start
     'threading.Thread': 'threading.Thread(target=print).start()',
@@ -2106,8 +2167,10 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
     '_thread.start_new': '_thread.start_new(print, ())',
     # BaseProcess.start: the only row that reaches it (Pool and ProcessPoolExecutor stop earlier)
     'multiprocessing.Process': 'multiprocessing.Process(target=print).start()',
-    # _posixsubprocess.fork_exec: multiprocessing's resource tracker, launched before any worker;
-    # with that refusal gone they fall to their first thread or to BaseProcess.start
+    # multiprocessing.util.spawnv_passfds, the only rows that reach it: the first lock's SemLock
+    # takes its POSIX branch under the faked platform and launches the resource tracker before any
+    # worker, on every host (a host without _posixsubprocess, win32, included); with that refusal
+    # gone they fall to _posixsubprocess.fork_exec, or on win32 to ModuleNotFoundError, unrefused
     'multiprocessing.Pool': 'multiprocessing.Pool(1)',
     'futures.ProcessPoolExecutor': 'concurrent.futures.ProcessPoolExecutor().submit(print)',
     # Thread.start (the executor's first worker)
@@ -2206,6 +2269,49 @@ def starter_calls_on_this_platform() -> dict[str, str]:
     return calls
 
 
+# The refusals the page probe installs that no row of BROWSER_STARTER_CALLS reaches, each with why
+# it is kept: a backstop below a refusal that fires first. Every other installed refusal must be
+# reached by a row, and a backstop a row reaches is stale (measured on macOS, 2026-12-11, with and
+# without _posixsubprocess; Windows by the reasons)
+BROWSER_BACKSTOP_REFUSALS: Final[dict[str, str]] = {
+    '_posixsubprocess.fork_exec': (
+        'POSIX only; its callers, Popen.__init__ and multiprocessing.util.spawnv_passfds, are'
+        ' refused above it, so it catches only a launch that bypasses both'
+    ),
+    '_winapi.CreateProcess': (
+        'Windows only; Popen.__init__ and BaseProcess.start are refused above it, and the pools'
+        ' stop at spawnv_passfds, so it catches only a launch that bypasses them'
+    ),
+    '_thread.start_joinable_thread': (
+        'threading.Thread.start calls it and is refused above it; no listed API calls it by name'
+    ),
+}
+
+
+def refusal_coverage_problems(
+    *, installed: set[str], reached: set[str], backstops: set[str]
+) -> list[str]:
+    """Say which installed refusals are unproven: neither reached nor a backstop, or stale.
+
+    Args:
+        installed: The refusals the probe installed on this host.
+        reached: The refusals at least one row reached.
+        backstops: The refusals listed as backstops (some are not installed on every host).
+
+    Returns:
+        One line per problem, empty when every installed refusal is proven or a backstop.
+    """
+    unreached = [
+        f'{refusal}: installed but reached by no row and not a listed backstop'
+        for refusal in sorted(installed - reached - backstops)
+    ]
+    stale = [
+        f'{refusal}: listed as a backstop but reached by a row'
+        for refusal in sorted(backstops & reached)
+    ]
+    return unreached + stale
+
+
 def test_every_listed_start_api_has_a_call_in_the_page_probes_check():
     """A start API added to the static guard's lists needs a call the page probe must refuse."""
     assert set(BROWSER_STARTER_CALLS) == listed_starters()
@@ -2218,7 +2324,53 @@ def test_the_page_probe_refuses_every_listed_start_api():
     refusals = refusals_on_the_browsers_platform(calls=calls)
 
     assert set(refusals.refused) == set(calls)
+    assert refusals.not_refused_endings == {}
     assert [key for key, refused in refusals.refused.items() if not refused] == []
+
+
+def test_the_page_probe_refuses_every_listed_start_api_on_a_host_without_posixsubprocess():
+    """A host without ``_posixsubprocess`` (win32) has every listed start API refused too.
+
+    Under the faked platform a pool's first SemLock takes its POSIX branch and launches the
+    resource tracker; on win32 the launch's ``import _posixsubprocess`` failed before any refusal,
+    so the pool rows were not refused (#347's Windows CI run, 47 of 50).
+    """
+    calls = starter_calls_on_this_platform()
+
+    refusals = refusals_on_the_browsers_platform(
+        calls=calls, model_a_host_without_posixsubprocess=True
+    )
+
+    assert set(refusals.refused) == set(calls)
+    assert refusals.not_refused_endings == {}
+    assert refusals.imported_after_the_fake == []
+
+
+def test_every_refusal_the_page_probe_installs_is_reached_or_a_listed_backstop():
+    """Each refusal is proven by a row that reaches it, or is a backstop listed with its reason."""
+    refusals = refusals_on_the_browsers_platform(calls=starter_calls_on_this_platform())
+
+    problems = refusal_coverage_problems(
+        installed=set(refusals.installed_refusals),
+        reached=set(refusals.reached_refusal.values()),
+        backstops=set(BROWSER_BACKSTOP_REFUSALS),
+    )
+
+    assert problems == []
+
+
+def test_the_refusal_coverage_check_flags_an_unreached_refusal_and_a_stale_backstop():
+    """The check can fail both ways: unreached and unlisted, or listed yet reached."""
+    problems = refusal_coverage_problems(
+        installed={'reached.start', 'unreached.start', 'stale.start', 'backstop.start'},
+        reached={'reached.start', 'stale.start'},
+        backstops={'stale.start', 'backstop.start', 'other_platform.start'},
+    )
+
+    assert problems == [
+        'unreached.start: installed but reached by no row and not a listed backstop',
+        'stale.start: listed as a backstop but reached by a row',
+    ]
 
 
 def test_the_page_probe_imports_what_it_patches_before_it_fakes_the_page():
@@ -2237,6 +2389,11 @@ def test_a_call_that_starts_nothing_is_not_counted_as_refused():
     refusals = refusals_on_the_browsers_platform(calls={'print': 'print()', 'missing': 'nothing'})
 
     assert refusals.refused == {'print': False, 'missing': False}
+    assert refusals.reached_refusal == {}
+    assert refusals.not_refused_endings == {
+        'print': 'no exception',
+        'missing': "NameError: name 'nothing' is not defined",
+    }
 
 
 @pytest.mark.parametrize('game', sorted(GAMES))
