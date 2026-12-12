@@ -1116,6 +1116,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-host-sleep" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A host sleep
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-ci-job-split-across-machines" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1175,6 +1186,17 @@
     <span class="md-ellipsis">
       
         Memory by test file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#timing-the-ai-link-against-the-games-quit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Timing the AI link against the game's quit
       
     </span>
   </a>
@@ -3180,6 +3202,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-host-sleep" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A host sleep
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-ci-job-split-across-machines" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3239,6 +3272,17 @@
     <span class="md-ellipsis">
       
         Memory by test file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#timing-the-ai-link-against-the-games-quit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Timing the AI link against the game's quit
       
     </span>
   </a>
@@ -3490,6 +3534,51 @@ test, instead of the kernel killing the job silently (<code>tests/memory_guard.p
 <li>It matters for playback because the golden replays and the tools' tests start child processes,
   and the container's figure counts them.</li>
 </ul>
+<h2 id="a-host-sleep">A host sleep<a class="headerlink" href="#a-host-sleep" title="Permanent link">#</a></h2>
+<p><strong>Intent:</strong> a gate run that spans a system sleep says so, instead of reporting the deadlines
+that ran out while the host slept as ordinary failures. On 2026-12-11 a pre-push
+<code>nox -s test-random</code> run went through a lid-close sleep and a hibernate, and two tests failed on
+wall-clock deadlines (<code>bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md</code>).</p>
+<ul>
+<li><strong>The plugin</strong> (<code>tests/host_sleep_guard.py</code>, in the root <code>conftest.py</code>;
+  <code>tests/test_host_sleep_guard.py</code>) reads how long the host has slept when each test's setup
+  starts, as each of its reports is made, and when the session starts. It reads the gap between
+  a clock that counts sleep and one that does not: on macOS, <code>CLOCK_MONOTONIC_RAW</code> less
+  <code>CLOCK_UPTIME_RAW</code>; on Linux, <code>CLOCK_BOOTTIME</code> less <code>CLOCK_MONOTONIC</code>. It does not detect a
+  sleep on Windows, where it registers nothing. Where those clocks cannot be read (a Python
+  without the constant, a sandbox refusing the clock) it registers nothing and says so in one
+  line at the start of the run.</li>
+<li>A failing report (a failure, or an error in setup or teardown) whose window, from that test's
+  own setup to the report, holds at least <code>SLEEP_THRESHOLD_SECONDS</code> of sleep gets the note,
+  "the host slept during this test (N s): rerun it". A sleep before the test started (during
+  an earlier test, or between tests) notes nothing. It stays a failure; a passing, skipped or
+  xfail test gets nothing.</li>
+<li>Where the note appears: in the terminal's failure output, as a "host sleep" section (so not
+  with <code>--tb=no</code>, <code>--tb=line</code> or <code>--show-capture=no</code>), and in the JUnit XML as the test's
+  <code>host_sleep_seconds</code> property.</li>
+<li>A run that spanned a sleep ends with one line, starting "host sleep:", that says how long the
+  host slept and how many failing tests carry the note ("no failing test spanned it" when
+  none). Under pytest-xdist each worker notes its own reports, and only the controller writes
+  the line.</li>
+<li><strong>The gate stays awake where it can.</strong> On macOS, if <code>caffeinate</code> is on PATH, every pytest run
+  of <code>test</code>, <code>test-random</code>, <code>compare-drivers</code>, <code>performance-test</code> and <code>test-markdown</code>, and the
+  Docker runs of <code>test-linux-x11</code> and <code>test-linux-ci</code>, runs with <code>caffeinate -i -s</code> held for it
+  (<code>noxfile._run_awake</code>). That covers the pre-push hooks, which run test-random and
+  compare-drivers through nox. <code>-i</code> stops idle sleep, and <code>-s</code> stops system sleep on AC power
+  only. <strong>Neither stops a lid-close sleep on battery</strong>, which is what happened on 2026-12-11; the
+  plugin's note is what names that case. Elsewhere (or without caffeinate) nothing keeps the
+  host awake, and the commands run as given, under the environment rule below.</li>
+<li>How: a shell starts <code>caffeinate -i -s -w &lt;its own pid&gt;</code> in the background and then becomes
+    the command (<code>exec</code>). So the process nox starts, interrupts and stops is pytest itself, as
+    without caffeinate, and caffeinate ends when pytest ends, however it ends.</li>
+<li>On every OS, a session with its own environment fails if pytest is not installed there,
+    rather than running another pytest found on PATH (off the Mac through nox's
+    <code>external='error'</code>; on the Mac it is looked up there and run by its path).</li>
+<li><code>tests/test_ci_config.py</code> fails on any pytest run in <code>noxfile.py</code> that bypasses
+    <code>_run_awake</code>.</li>
+<li>A gate run that the plugin says spanned a sleep is not evidence about the code: rerun the
+  noted tests, or the gate.</li>
+</ul>
 <h2 id="a-ci-job-split-across-machines">A <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> job split across machines<a class="headerlink" href="#a-ci-job-split-across-machines" title="Permanent link">#</a></h2>
 <p><strong>Intent:</strong> one CircleCI job ran past CircleCI's one-hour job limit running the whole suite on
 one machine (Linux, jobs 3705 and 3707), so the Linux test job runs on six machines and the
@@ -3673,6 +3762,28 @@ branches' history had to be rewritten.</p>
   <code>traced</code>, <code>per-test</code>). The November 2026 triage it came from is
   <code>bugs/2026-11-17-linux-test-memory-guard-stops.md</code>.</li>
 </ul>
+<h2 id="timing-the-ai-link-against-the-games-quit">Timing the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> link against the game's quit<a class="headerlink" href="#timing-the-ai-link-against-the-games-quit" title="Permanent link">#</a></h2>
+<p><strong>Intent:</strong> when a test of a game with <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> fails as if the link's control script had not run, see
+when each step happened, and show a timing dependency on purpose
+(<code>bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md</code>).</p>
+<ul>
+<li><code>scripts/triage_ai_link_timing.py</code> is a pytest plugin loaded on request, never by default:
+  <code>GLITCHYGAMES_TRIAGE_AI_LINK_LOG=timeline.jsonl PYTHONPATH=. uv run pytest -p
+  scripts.triage_ai_link_timing -n 0 &lt;tests&gt;</code>. Its docstring lists every event it records.</li>
+<li>Per test that starts a link, one <abbr title="JavaScript Object Notation">JSON</abbr> line: the link's start (with the load average), the
+  control script's launch and return, <code>AiLink.stop()</code> and the state it left (<code>stopping</code>, with
+  every thread's stack, when its thread still ran), <code>GameEngine.start()</code>'s return with whether
+  the script had written its calls file, and three launches of the same script once the game
+  has gone.</li>
+<li><code>GLITCHYGAMES_TRIAGE_AI_LINK_DELAY_SECONDS</code> delays each launch on the link's thread (fault
+  injection: 1.5 s reproduced the 2026-12-11 failure before its fix);
+  <code>GLITCHYGAMES_TRIAGE_REPEAT=N</code> runs each selected test N times, for xdist to spread.</li>
+<li>The guard for the class: <code>tests/leaked_state_guard.py</code> waits for any <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> link thread still
+  running when a test ends until it ends (<code>WAITED_FOR_THREAD_NAMES</code>), so none reaches the next test,
+  and fails the test only if it is still running after <code>HANG_BACKSTOP_SECONDS</code>, told as hung with
+  every thread's stack. The <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> test files make the link's stop wait the same way: in a test, its
+  1 s wait would be a deadline, not a product timing.</li>
+</ul>
 
 
 
@@ -3693,7 +3804,7 @@ branches' history had to be rewritten.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 22:22:58 UTC">December 12, 2026</span>
   </span>
 
     

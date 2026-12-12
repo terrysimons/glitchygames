@@ -5295,10 +5295,15 @@ frames, as <code>--script-only</code> and every bundled demo do), <code>polled_i
 session, given as <code>DeviceDescriptor</code>s) are plugged in from the session's start and opened
 through the real devices door, so the game sees them as real pads, the recording's header holds
 them and its replay opens them again (a replay never sees real hardware). The script moves them
-with their events (<code>JOYAXISMOTION</code>, <code>JOYBUTTONDOWN</code>/<code>UP</code>, <code>JOYHATMOTION</code> by <code>instance_id</code>),
-which a game that polls (<code>current_input()</code>) sees only with <code>polled_input</code>. The golden-trace
-harness takes the same option (<code>GoldenTraceEngine(..., stand_in_devices=...)</code>). It has three
-cases:</p>
+with their events (<code>JOYAXISMOTION</code>, <code>JOYBUTTONDOWN</code>/<code>UP</code>, <code>JOYHATMOTION</code> by <code>instance_id</code>, and
+for a mapped pad its controller layer's <code>CONTROLLERAXISMOTION</code>, <code>CONTROLLERBUTTONDOWN</code>/<code>UP</code>; each
+event moves only its own layer of the snapshot), which a game that polls (<code>current_input()</code>)
+sees only with <code>polled_input</code>. Stand-ins plugged in at the start are numbered 0..n-1 as <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>
+numbers devices, so a lone pad given at device index 1 is found at 0. The golden-trace
+harness takes the same option (<code>GoldenTraceEngine(..., stand_in_devices=...)</code>, and
+<code>golden_game(..., input_mode=..., stand_in_devices=...)</code> for a game's own tests; <code>golden_game</code>
+runs in <code>--input-mode joystick</code> with no devices by default, as every golden was recorded). It has
+three cases:</p>
 <ul>
 <li>None (the default): the machine's real devices, as any run has.</li>
 <li>An empty tuple: no devices at all. The session runs on stand-in doors around an empty
@@ -5593,7 +5598,7 @@ play: they have no hitbox and change nothing the game does.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 22:23:11 UTC">December 12, 2026</span>
   </span>
 
     

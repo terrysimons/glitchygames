@@ -3838,26 +3838,31 @@ which reads and writes the file; drag and drop is all the editor's (<code>FileIO
         DROP_FILE["Dropped file"] --&gt; WHERE{"Where?"}
         WHERE --&gt;|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
         WHERE --&gt;|"Canvas: .toml"| CLOAD
-        WHERE --&gt;|"Canvas: .png"| CONVERT["_convert_png_to_bitmappy()\nPNG -&gt; TOML"]
+        WHERE --&gt;|"Canvas: .png"| CONVERT["convert_png_to_bitmappy()\nPNG -&gt; TOML"]
         CONVERT --&gt; CLOAD
     end</code></pre>
 <h2 id="multi-controller-system">Multi-Controller System<a class="headerlink" href="#multi-controller-system" title="Permanent link">#</a></h2>
-<p>Up to 4 color-coded controllers can operate simultaneously. Each controller
+<p>Up to 4 color-coded controllers can operate simultaneously: mapped game controllers only, from
+the engine's device list (<code>Scene.input_devices</code>), each read on <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s controller layer (its
+triggers 0 released to 32767 pulled, its buttons by <code>CONTROLLER_BUTTON_*</code>), never the joystick
+layer. A joystick <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> has no mapping for, or any device under <code>--input-mode joystick</code>, takes no
+slot and does nothing, logged once as a warning. Each controller
 independently switches between film strip, canvas and slider (A, R, G, B) modes using the
 triggers: L2 steps forward, R2 steps back (R2 does nothing in film strip mode). B undoes
 and X redoes in film strip and canvas modes. A controller is assigned on its first button press
-and takes the next color (Red, Green, Blue, Yellow, in activation order) when its Start button
-activates it, so pressing Start again re-colors it. The full button list, known issues and
+and takes the first free color (the first of Red, Green, Blue, Yellow no other controller
+holds) on its first A or Start,
+whichever comes first; each later Start moves it to the next free color (A never re-colors it). The full button list, known issues and
 workarounds are in <code>CONTROLLER_CONTROLS_README.md</code> at the repository root; the code is
 <code>src/apps/bitmappy/src/bitmappy/controllers/</code>.</p>
 <pre class="mermaid"><code>flowchart TD
     subgraph Assignment["Controller Assignment"]
         CONNECT["Controller connected"] --&gt; FIRST["First button press\nMultiControllerManager.assign_controller()"]
-        FIRST --&gt; START["Start in film strip mode:\nactivate and take the next color"]
-        START --&gt; RED["1st activation: Red"]
-        START --&gt; GREEN["2nd: Green"]
-        START --&gt; BLUE["3rd: Blue"]
-        START --&gt; YELLOW["4th: Yellow"]
+        FIRST --&gt; START["First A or Start in film strip mode:\ntake the first free color"]
+        START --&gt; RED["Red, if free"]
+        START --&gt; GREEN["else Green"]
+        START --&gt; BLUE["else Blue"]
+        START --&gt; YELLOW["else Yellow"]
     end
 
     subgraph Modes["Mode Switching per Controller (ModeSwitcher)"]
@@ -3915,7 +3920,7 @@ workarounds are in <code>CONTROLLER_CONTROLS_README.md</code> at the repository 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 05:14:13 UTC">December 12, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 22:23:11 UTC">December 12, 2026</span>
   </span>
 
     
