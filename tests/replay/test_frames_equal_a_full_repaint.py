@@ -35,6 +35,7 @@ from glitchygames.replay.tools.children import (
     game_entry_point,
     headless_replay_arguments,
 )
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.workspace_goldens import every_golden_and_bundled_demo
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -78,6 +79,8 @@ from glitchygames.testing.full_repaint import (
 )
 
 _exclusions = {exclusions!r}
+_publisher = {{}}
+exec({publisher_source!r}, _publisher)
 
 
 def _excluded_areas(scene):
@@ -98,10 +101,10 @@ def _write_result():
     # A child the game starts may inherit this handler (a fork): only the game's process writes
     if _os.getpid() != _game_process:
         return
-    with open({result_path!r}, 'w', encoding='utf-8') as result_file:
-        _json.dump(
-            {{'counts': _comparison.counts(), 'mismatches': _comparison.mismatches}}, result_file
-        )
+    _publisher['publish_file'](
+        {result_path!r},
+        _json.dumps({{'counts': _comparison.counts(), 'mismatches': _comparison.mismatches}}),
+    )
 
 
 _atexit.register(_write_result)
@@ -126,7 +129,11 @@ def repaint_command(*, console_script: str, recording: Path, result_path: Path) 
         message = f'not a python -c command: {flag!r}'
         raise ValueError(message)
     exclusions = {name: area for name, (area, _reason) in EXCLUSIONS.items()}
-    prelude = PRELUDE.format(exclusions=exclusions, result_path=str(result_path))
+    prelude = PRELUDE.format(
+        exclusions=exclusions,
+        result_path=str(result_path),
+        publisher_source=PUBLISH_FILE_SOURCE,
+    )
     return [interpreter, CODE_FLAG, f'{prelude}\n{code}', *arguments]
 
 

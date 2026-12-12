@@ -35,6 +35,7 @@ from scripts.patch_pre_push_hook import (
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command, start_command, stop_command
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 
 if TYPE_CHECKING:
     from typing import TextIO
@@ -202,15 +203,15 @@ def stand_in_pre_commit(*, folder: Path, result_file: Path) -> Path:
     """
     burst = folder / 'burst.py'
     burst.write_text(
-        'import os, sys\n'
+        PUBLISH_FILE_SOURCE + 'import os, sys\n'
         f'stream = sys.stdout if os.environ["BURST_STREAM"] == "stdout" else sys.stderr\n'
         'try:\n'
         f'    stream.buffer.write(b"x" * {BURST_BYTES})\n'
         '    stream.buffer.flush()\n'
         'except BlockingIOError:\n'
-        f'    open({str(result_file)!r}, "w").write("BlockingIOError")\n'
+        f'    publish_file({str(result_file)!r}, "BlockingIOError")\n'
         '    os._exit(1)\n'
-        f'open({str(result_file)!r}, "w").write("written")\n',
+        f'publish_file({str(result_file)!r}, "written")\n',
         encoding='utf-8',
     )
     stand_in = folder / 'python-stand-in'
