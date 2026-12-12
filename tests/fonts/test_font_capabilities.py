@@ -42,16 +42,16 @@ def fresh_capabilities() -> Iterator[None]:
     front_end_capabilities.cache_clear()
 
 
-def test_this_desktop_build_loads_woff2_and_shapes_text():
-    """On this desktop build both answers are True.
+def test_this_desktop_build_shapes_text():
+    """On this desktop build text is shaped.
 
-    It holds for a pygame-ce wheel built with HarfBuzz and brotli (the macOS, Linux and Windows
-    desktop wheels, 2026-12-05). The Raspberry Pi wheels are unverified: a to-do in
-    plans/future-work.md runs this on the Pis.
+    It holds for a pygame-ce wheel built with HarfBuzz (the macOS, Linux and Windows desktop
+    wheels, 2026-12-05). The Raspberry Pi wheels are unverified: a to-do in plans/future-work.md
+    runs this on the Pis.
     """
     capabilities = front_end_capabilities()
 
-    assert capabilities == FrontEndCapabilities(loads_woff2=True, shapes_text=True)
+    assert capabilities == FrontEndCapabilities(shapes_text=True)
 
 
 def test_the_answer_is_probed_once_per_process(mocker: MockerFixture):
@@ -64,22 +64,29 @@ def test_the_answer_is_probed_once_per_process(mocker: MockerFixture):
     assert font_spy.call_count == 0
 
 
-def test_a_freetype_failure_on_woff2_means_it_does_not_load(mocker: MockerFixture):
-    """With freetype refusing the WOFF2 file, loads_woff2 is False and shaping is unaffected."""
-    real_font = pygame.freetype.Font
+def test_the_probe_never_opens_a_woff2_file(mocker: MockerFixture):
+    """No font constructor is given a WOFF2 file while the probe runs.
 
-    def refuse_woff2(file, *args, **kwargs):
-        if str(file).endswith('.woff2'):
-            message = 'WOFF2 not supported'
-            raise pygame.error(message)
-        return real_font(file, *args, **kwargs)
+    Regression (#346): opening the probe's WOFF2 file with pygame.freetype.Font crashed the
+    interpreter with a segmentation fault on CircleCI's Windows machines (Python 3.15.2), in
+    glitchygames font-cache-fill and in every pytest worker the harness warmed. No except clause
+    catches that, so the probe must not open a WOFF2 file in process at all.
+    """
+    pygame_font = mocker.spy(pygame.font, 'Font')
+    freetype_font = mocker.spy(pygame.freetype, 'Font')
 
-    mocker.patch('pygame.freetype.Font', side_effect=refuse_woff2)
+    front_end_capabilities()
 
-    capabilities = front_end_capabilities()
+    opened = [
+        str(call.args[0]) for call in (*pygame_font.call_args_list, *freetype_font.call_args_list)
+    ]
+    assert opened, 'the probe opened no font at all: this check measured nothing'
+    assert [path for path in opened if path.lower().endswith('.woff2')] == []
 
-    assert capabilities.loads_woff2 is False
-    assert capabilities.shapes_text is True
+
+def test_the_capabilities_have_no_woff2_answer():
+    """The capability object says nothing about WOFF2: the engine never prefers it (#346)."""
+    assert set(FrontEndCapabilities.model_fields) == {'shapes_text'}
 
 
 def test_a_missing_set_script_means_text_is_not_shaped(mocker: MockerFixture):
@@ -103,7 +110,6 @@ def test_a_missing_set_script_means_text_is_not_shaped(mocker: MockerFixture):
     capabilities = front_end_capabilities()
 
     assert capabilities.shapes_text is False
-    assert capabilities.loads_woff2 is True
 
 
 def test_shaping_makes_the_probe_word_narrower_than_without():
@@ -124,7 +130,7 @@ def test_shaping_makes_the_probe_word_narrower_than_without():
     assert shaped_width < unshaped_width
 
 
-PROBE_FONT_IDS = ('probe-ttf', 'probe-woff2')
+PROBE_FONT_IDS = ('probe-ttf',)
 
 
 def test_the_probe_is_not_in_the_engine_catalog():

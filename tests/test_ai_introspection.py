@@ -7,7 +7,7 @@ import enum
 import functools
 import importlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
 import pygame
@@ -793,7 +793,10 @@ def test_text_that_cannot_be_a_path_is_sent_as_it_is():
 
         # Sent as it is or relative, never with the folders above the package
         assert isinstance(read, str)
-        assert read in {odd, odd.removeprefix(f'{ENGINE_PACKAGE.parent}/')}
+        # The relative spelling as the product makes it, below the folder above the package, in
+        # forward slashes: a path operation, as Windows' separator there is a backslash
+        relative = PurePath(odd).relative_to(ENGINE_PACKAGE.parent).as_posix()
+        assert read in {odd, relative}
 
 
 def test_no_home_folder_still_reads(mocker):

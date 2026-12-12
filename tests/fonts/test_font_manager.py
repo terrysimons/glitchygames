@@ -736,6 +736,17 @@ class TestFontStyleOptions:
         assert isinstance(pygame_font, pygame.font.Font)
         assert pygame_font.size(SAMPLE_TEXT) == rendered_size(font_file=DEFAULT_FONT_FILE, size=28)
 
+    def test_the_dpi_leaves_freetypes_process_default_alone(self):
+        """The dpi is each font's own: a later font made without one is not scaled by it.
+
+        pygame.freetype has one default resolution per process; a FontManager that set it from
+        --font-dpi made every later font made without a resolution draw at that dpi (#346).
+        """
+        engine_font_manager('--font-dpi', '144')
+
+        assert pygame.freetype.get_default_resolution() == BASE_FONT_DPI
+        assert pygame.freetype.Font(DEFAULT_FONT_FILE, 14).resolution == BASE_FONT_DPI
+
     def test_a_font_a_caller_configures_gets_the_engine_style(self):
         """A configuration naming only a font and size still follows --font-bold."""
         engine_font_manager('--font-bold')

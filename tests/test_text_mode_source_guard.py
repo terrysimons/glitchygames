@@ -72,6 +72,10 @@ ALLOWED_BINARY = {
         1,
         'reads a JSON placement for pydantic, which takes bytes; line ends are JSON whitespace',
     ),
+    ('glitchygames/fonts/catalog.py', 'require_font_file'): (
+        1,
+        "reads a font file's first four bytes to match them against the font formats' signatures",
+    ),
     ('glitchygames/fonts/font_cache.py', 'checked_content'): (
         1,
         "hashes a font file's or license artifact's bytes (every lookup and the cache's verify)",

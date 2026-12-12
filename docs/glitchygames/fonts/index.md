@@ -264,8 +264,8 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
     with the reason, and leaves it out of the total size. Every host a
     committed catalog downloads from must be one measured readable or unreadable
     (`tests/test_font_catalog_browser_hosts.py`); measure a new host in a real browser first.
-  - **Formats.** The browser plans TTF, never WOFF2 (its FreeType has no brotli: the capability
-    probe says so, `resolver.preferred_formats`).
+  - **Formats.** The browser plans TTF, never WOFF2 (`resolver.preferred_formats`: no front end
+    prefers WOFF2 today, and the browser's FreeType has no brotli to read it).
   - **Gamepads.** A mapped gamepad answers every font screen, in the browser and on the
     desktop: A or Start says yes (Download, Download it, Play with substitute fonts), B or Back
     no (Play without, Plain font), Y is "don't ask again" (the desktop's consent prompt), and
@@ -509,23 +509,30 @@ game.
 ### The capability probe
 
 `glitchygames.fonts.capabilities.front_end_capabilities()` probes the running pygame build once per
-process and returns a frozen `FrontEndCapabilities`: `loads_woff2` (both `pygame.font` and
-`pygame.freetype` open a WOFF2 file) and `shapes_text` (an Arabic word renders narrower with
-`set_script('Arab')` and right-to-left direction than without). Any error while probing, including
-`TypeError` and `ValueError`, means False. A missing probe file is a packaging defect and
-propagates.
+process and returns a frozen `FrontEndCapabilities`: `shapes_text` (an Arabic word renders
+narrower with `set_script('Arab')` and right-to-left direction than without). Any error while
+probing, including `TypeError` and `ValueError`, means False. A missing probe file is a packaging
+defect and propagates.
 
-The probe's two files are listed in the probe's own catalog,
-`src/glitchygames/fonts/probe/catalog.toml` (`probe-ttf`, `probe-woff2`), not in the engine
+There is no WOFF2 probe (the owner, 2026-12-09, #346). It opened a bundled WOFF2 file with
+`pygame.font.Font` and `pygame.freetype.Font`, and on CircleCI's Windows machines (Python 3.15.2)
+the `pygame.freetype.Font` call crashed the interpreter ("Fatal Python error: pygame_parachute:
+Segmentation Fault"), in `glitchygames font-cache-fill` and in every test worker. A crash is not
+an exception, so no `except` could turn it into "WOFF2 does not load". Why FreeType crashes there
+is unverified. Cataloging WOFF2 is a follow-up (plans/future-work.md) that brings back a
+crash-safe probe: on the desktop it runs in a child process, where a crash means "no WOFF2"; the
+browser has no processes, so there it runs in the page.
+
+The probe's file is listed in the probe's own catalog,
+`src/glitchygames/fonts/probe/catalog.toml` (`probe-ttf`), not in the engine
 catalog: nobody selects the probe, and the engine catalog rejects an entry declaring no scripts.
-The probe catalog is still checked for hashes, sizes and licenses, and each file for a glyph of every
-character of the probe word (`PROBE_TEXT`). The probe font, family "GlitchyGames Probe", is cut from
-Noto Sans Arabic to the letters of the probe word (OFL-1.1, no Reserved Font Name, so subsetting
-is allowed); its license text is `probe/OFL.txt`.
+The probe catalog is still checked for hashes, sizes and licenses, and the file for a glyph of
+every character of the probe word (`PROBE_TEXT`). The probe font, family "GlitchyGames Probe",
+is cut from Noto Sans Arabic to the letters of the probe word (OFL-1.1, no Reserved Font Name, so
+subsetting is allowed); its license text is `probe/OFL.txt`.
 
-The resolver reads the probe: `preferred_formats()` is `woff2, ttf, otf, woff` where WOFF2 loads
-and `ttf, otf, woff` where it does not, so desktop takes the smaller WOFF2 file of an entry that has
-both, and WOFF2 is never chosen where it cannot load.
+The resolver does not read the probe: `preferred_formats()` is `ttf, otf, woff` on every front
+end, so WOFF2 is never chosen, even for an entry that lists one first.
 
 ### Text box spacing
 

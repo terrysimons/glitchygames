@@ -143,19 +143,19 @@ local branches are deleted. The decisions made on the way, for the record:
   with `--axis-deadzone` as the fallback. Per-layer options (`--controller-deadzone`,
   `--joystick-deadzone`) were considered and rejected: the same stick would get two deadzones
   depending on the input mode.
-- **Name event 1543: SDL's joystick battery update** (the owner, 2026-12-07; engine only, found
-  by the Bitmappy replug triage on a real DualSense, macOS). 1543 is 0x607,
-  `SDL_JOYBATTERYUPDATED` (SDL 2.24+: a joystick's battery level changed; SDL's own fields are
-  `which` and `level`). pygame-ce 2.5.8 (SDL 2.32.10) has no constant for it and passes it with
-  no fields (`event_name` says "Unknown"), so it reaches `GameEngine.process_unimplemented_event`
-  and is counted as unhandled; it arrives once each time a pad is set up. To do: name it
-  (`JOY_BATTERY_UPDATED = 0x607`, citing SDL_events.h) in place of
-  `UNKNOWN_SDL2_EVENT_TYPE_1543` (`src/glitchygames/engine/game_engine.py`, exported from
-  `engine/__init__.py`), and handle it as a no-op, or as a re-read of the level through
-  `Joystick.get_power_level()` (which `JoystickEventProxy` already reads once at setup,
-  `src/glitchygames/events/joystick.py`); drop the "Unknown" debug block in
-  `process_unimplemented_event` and correct its test (`tests/engine/test_game_engine.py`,
-  `test_event_type_1543_debug_logging`). Check whether a later pygame-ce names it first.
+- ~~**Name event 1543: SDL's joystick battery update**~~ **Done** 2026-12-07 (the owner;
+  `fix/engine-names-joystick-battery-event`; bugs/2026-12-07-joystick-battery-event-counted-as-unhandled.md).
+  1543 is 0x607, `SDL_JOYBATTERYUPDATED`; pygame-ce 2.5.8 has no name for it and passes it with no
+  fields. It is now `events.JOYBATTERYUPDATED` (`SDL_ONLY_EVENT_TYPE_NAMES`, events/base.py),
+  handled as a no-op, recorded under its name, blocked during replays; the "Unknown" debug block
+  and `UNKNOWN_SDL2_EVENT_TYPE_1543` are gone. Still to do, only if wanted: re-read the level
+  (`Joystick.get_power_level()`, which `JoystickEventProxy` reads once at setup) through the
+  devices door and tell the scene (a feature, not built). Other SDL types pygame-ce does not
+  name that reached the engine unnamed in a real-SDL probe (pushed with `SDL_PushEvent`):
+  `SDL_DISPLAYEVENT` 0x150, `SDL_TEXTEDITING_EXT` 0x305, `SDL_SENSORUPDATE` 0x1200,
+  `SDL_DOLLARGESTURE` 0x800, `SDL_DOLLARRECORD` 0x801; each is counted as unhandled if it ever
+  arrives. Name and route them (one line each in `SDL_ONLY_EVENT_TYPE_NAMES`) when a hand test
+  shows one.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 
@@ -196,6 +196,7 @@ local branches are deleted. The decisions made on the way, for the record:
 
 | Item | Where | Notes |
 |---|---|---|
+| The 100% branch-coverage gate can pass falsely: on Python 3.15, coverage.py 7.17.3's default core (`sys.monitoring`) records branch arcs that never ran, depending on test order. Confirmed (2026-12-09, #346): run in one process in this order, `test_bitmappy_undo_redo_expected_behavior.py`'s `test_edits_across_frames`, then `test_edits_across_animations`, then `test_bitmappy_undo_redo_manager.py`'s `test_a_frame_not_followed_is_named_by_its_key` record `503->507` in `UndoRedoManager._label_of` (the fallback no test reached: an instrumented run of all 41,890 tests hit it 0 times) and the impossible `504->506`; any other order, or `COVERAGE_CORE=ctrace`, records neither. So the local gate said 100% while macOS CI's shuffled run failed at 99.99%. Python 3.15.2 behaves like 3.15.1 | coverage.py's `sys.monitoring` core; seen in `src/apps/bitmappy/src/bitmappy/history/undo_redo.py` (`_label_of`) | The real gap is now tested (#346: "Tests: a frame step's log names its frame by place, or by key once it is gone"). Other real gaps may be hidden the same way and surface later in CI's shuffled order. Known workaround, not decided: run the gate with `COVERAGE_CORE=ctrace` (slower, a config change: the owner's call). The owner, 2026-12-09: note it, do not report it upstream. Not known: why `sys.monitoring` records these arcs, or CI's exact order. |
 | Undoing an animation delete loses its per-frame hitboxes and rebuilds frames on surfaces without SRCALPHA (alpha lost); frame-add and animation-create undo captures still copy `frame.pixels`, which is fragile | `src/apps/bitmappy/src/bitmappy/history/commands.py` | Found while fixing BUGS.md #53; same family as #51/#53. |
 | `CollisionManager.check_overlap` computes each sprite's rect once per pass, so a callback that moves a sprite leaves later pairs using its old rect | `src/glitchygames/collision/layers.py` (documented in the docstring) | Harmless in PaddleSlap; matters for generic reuse. |
 | Frame-anchor reference cache doesn't notice a frame hitbox edited in place (only frame add/remove/replace) | `src/glitchygames/sprites/animated.py` (documented) | Nothing edits in place today. |
@@ -227,7 +228,7 @@ local branches are deleted. The decisions made on the way, for the record:
 | Stand-in pads log a misleading WARNING "Device enumeration ... is not in the recording" on a second `joystick_count` or on `name_for_index` | `src/glitchygames/input/stand_in_devices.py`, `src/glitchygames/input/devices.py` (~1371) | Found in Arcade sub-plan 2 (Task 7, the joystick demo's `pad`). The answer is right; the warning is noise. A stand-in registry should answer repeated enumerations without falling to the "not recorded" path. |
 | The joystick demo would raise if a device connected while another scene was active | `src/demos/joystick-demo/src/joystick_demo/__init__.py` | Found in Arcade sub-plan 2. Matters once the Arcade hosts the demo beside other scenes. |
 | ~~Bitmappy's Arcade tile diverges at frame 0: it sizes its film strip from `pygame.display.get_surface()`, which inside a tile is the Arcade's window, not the tile's 800x480 render target (`FilmStripSprite#0` rect expected `[350, 24, 450, 124]`, got width 6914 or 930)~~ | `src/apps/bitmappy/src/bitmappy/film_strip_coordinator.py:348` (also `animated_canvas.py:1628`, `controllers/visual_indicators.py:326`) | Found 2026-11-12 by the ten-tile check of the full-Arcade spike ported to main (Arcade sub-plan 3); the other nine tiles match their solo replays exactly. Left failing for now (the owner, 2026-11-12). The two fixes on the table each bend a rule: an engine answer for `get_surface` while a tile's context is active (no pygame shims), or Bitmappy reading its scene's screen (no game changes). Held by a strict xfail in `tests/test_every_recording_replays_inside_an_inner_game.py` (Arcade sub-plan 3, Task 4), which runs the tiles inside a 1280x720 outer window: the test display (800x600) is as wide as the demo and hid it (width 930 there). **Fixed** 2026-11-20 (`fix/bitmappy-reads-its-own-screen`; bugs/2026-11-20-bitmappy-tile-read-the-hosts-window.md): the owner chose Bitmappy reading its own screen through the engine's `display_surface()` ("this particular situation warrants fixing bitmappy not to use pygame calls directly"); no pygame function is replaced. The strict xfail is removed, and a guard keeps every game, demo and app off `pygame.display.get_surface()`. |
-| A tile changes the outer game's key repeat (and other window and process settings): the text-input demo's tile leaves SDL's key repeat at `(200, 200)` where the outer game had `(0, 0)` (`pygame.key.get_repeat()`, one per process). The demo's `setup()` calls `pygame.key.set_repeat(350)` and the engine's `InputBox.on_key_up_event` calls `pygame.key.set_repeat(200)` on every key release while the box is active; the outer game (the Arcade) would then get repeated KEYDOWNs for its own held keys. A replay is unaffected (it serves recorded events). The same holds, unmeasured, for SDL's other one-per-process settings an inner game can still reach (found by the branch's final review, 2026-11-12): text input start and stop (the engine's text widgets, `src/glitchygames/ui/text_widgets.py:1218, 1260, 1274, 1328, 1503, 1509`: a tile's active text box would turn the outer game's IME text input on or off), the mouse cursor's visibility (Bitmappy's canvas, `src/apps/bitmappy/src/bitmappy/animated_canvas.py:1153, 1175`), pygame's default font resolution (`pygame.freetype.set_default_resolution` in `FontManager.__init__`, `src/glitchygames/fonts/font_manager.py:307`, from the inner game's `--font-dpi`: the last `FontManager` made wins) and `os.environ.setdefault('SDL_MOUSE_FOCUS_CLICKTHROUGH', '1')` (`src/glitchygames/engine/game_engine.py:1571`, harmless once the outer engine set it) | `src/glitchygames/ui/inputs.py:195` (the engine's), `src/demos/text-input-demo/src/text_input_demo/__init__.py:69` (the demo's; no game changes), also `src/glitchygames/ui/text_widgets.py` (1220, 1262, 1275, 1329, 1504, 1511) | Found 2026-11-12 by Arcade sub-plan 3's Task 4 (the plan's Review Focus 4): `test_a_tile_leaves_the_outer_key_repeat_as_it_was[text-input-demo/typing.jsonl.gz]`, a strict xfail naming this entry; every other recording leaves it. The repeat belongs to the context that owns the window: an inner context should keep its own (a slot) and never call SDL's, the way it keeps no caption and never changes SDL's blocked event types (`events.set_event_types_allowed`); the same for text input, the cursor's visibility (a Bitmappy call: the engine would need a door for it, since no game file changes) and the font resolution. The engine's own widgets setting the repeat on every key release is worth a look on its own. |
+| A tile changes the outer game's key repeat (and other window and process settings): the text-input demo's tile leaves SDL's key repeat at `(200, 200)` where the outer game had `(0, 0)` (`pygame.key.get_repeat()`, one per process). The demo's `setup()` calls `pygame.key.set_repeat(350)` and the engine's `InputBox.on_key_up_event` calls `pygame.key.set_repeat(200)` on every key release while the box is active; the outer game (the Arcade) would then get repeated KEYDOWNs for its own held keys. A replay is unaffected (it serves recorded events). The same holds, unmeasured, for SDL's other one-per-process settings an inner game can still reach (found by the branch's final review, 2026-11-12): text input start and stop (the engine's text widgets, `src/glitchygames/ui/text_widgets.py:1218, 1260, 1274, 1328, 1503, 1509`: a tile's active text box would turn the outer game's IME text input on or off), the mouse cursor's visibility (Bitmappy's canvas, `src/apps/bitmappy/src/bitmappy/animated_canvas.py:1153, 1175`) and `os.environ.setdefault('SDL_MOUSE_FOCUS_CLICKTHROUGH', '1')` (`src/glitchygames/engine/game_engine.py:1571`, harmless once the outer engine set it) | `src/glitchygames/ui/inputs.py:195` (the engine's), `src/demos/text-input-demo/src/text_input_demo/__init__.py:69` (the demo's; no game changes), also `src/glitchygames/ui/text_widgets.py` (1220, 1262, 1275, 1329, 1504, 1511) | Found 2026-11-12 by Arcade sub-plan 3's Task 4 (the plan's Review Focus 4): `test_a_tile_leaves_the_outer_key_repeat_as_it_was[text-input-demo/typing.jsonl.gz]`, a strict xfail naming this entry; every other recording leaves it. The repeat belongs to the context that owns the window: an inner context should keep its own (a slot) and never call SDL's, the way it keeps no caption and never changes SDL's blocked event types (`events.set_event_types_allowed`); the same for text input, the cursor's visibility (a Bitmappy call: the engine would need a door for it, since no game file changes). pygame's default font resolution, once on this list, is no longer set by the engine (#346). The engine's own widgets setting the repeat on every key release is worth a look on its own. |
 | The pending replay ledger is rewritten in place, its only copy of unpublished rows, so a crash or a full disk mid-write loses them | `src/glitchygames/replay/tools/measure.py` (`pending_path.write_text`) | Found 2026-11-17 sweeping for siblings of bugs/2026-11-17-ai-console-history-seen-part-written.md. Write it aside then into place (`output_files.write_aside_then_replace`). |
 | Zombies' neighborhood golden does not follow its planned route exactly: the route planner plans open-loop at exactly 1/60 s with no input lag, while the recorder keeps real frame times and input reaches the kids a frame after it is posted | `scripts/plan_neighborhood_route.py`, `src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_golden_route.py` (`test_the_committed_route_is_still_the_plan`) | Found 2026-11-19 by feature 13's Task 3 (plans/2026-11-19-zombies-aint-my-neighbors-13-attract-demo.md), where the same flaw made the demo's first recording rescue one neighbor and never clear (the demo now steers live). The golden still reaches stage 2 (tested), but the route test checks only the plan, not the recording. Steer it live as the demo does, or model the lag and frame times, then re-record (a reviewed step). |
 | `test_the_trimmer_hands_freed_heap_back_to_the_system` released too little heap twice on CircleCI's Linux machine 1, fixed order: 13.8 MB and 11.7 MB against the 32 MB it requires, at an RSS of about 470-480 MB (jobs 4720 and 4726, #269 and #270, 2026-11-22). It passed in the 37 Linux runs before it and on #269 once main was merged in (1386fcb2) | `tests/test_garbage_collection.py` | Not reproduced. Machine 1's whole file sequence (with the extra `tests/sprites/test_compiled_sprites.py`) replayed serially in a fresh `cimg/python:3.15.2` container (arm64, 2 GB, coverage on), with the test instrumented to record RSS, `mallinfo2`, the brk and the 16k blocks' addresses at four steps (start, allocated, freed, trimmed): 16302 of 16384 blocks sat back to back and the trim released 64.4 MB, so heap holes left by earlier tests did not scatter them (the fragmentation hypothesis). Not measured: CI's amd64 heap layout, its host's transparent huge pages and its kernel. If it fails again: replay under amd64 emulation, or print the same four-step record from CI's machine itself. |
@@ -298,6 +299,20 @@ arc was lost. What follows is left.
   member from its folder. Member runs should read the root's coverage settings.
 
 ## Engine context (2026-10-28, sub-plan 2)
+
+- **Process-wide pygame settings the leaked-state guard does not watch yet** (found 2026-12-10,
+  #346, when it began watching `pygame.freetype`'s default resolution). The guard is
+  `tests/leaked_state_guard.py` (`watch_process_state`, its `SETTINGS`; tested by
+  `tests/test_leaked_state_guard.py`'s `PLANTED_LEAKS`); what running an engine changes is reset by
+  `tests/engine_written_state.py` instead. Not yet watched or reset, so a test that changes one
+  passes it to every later test on its worker: `pygame.mixer.set_reserved` (`audio/voices.py`),
+  `pygame.mouse.set_visible` (Bitmappy's `animated_canvas.py`), `pygame.mouse.set_cursor` and
+  `pygame.display.set_icon` (`engine/game_engine.py`), and text input start and stop
+  (`pygame.key.start_text_input` / `stop_text_input`, `ui/text_widgets.py`). Each needs a reader, a planted-leak case, and a
+  check that no current test leaks it. pygame-ce 2.5.8 reads only the mouse's
+  (`mouse.get_visible`, `mouse.get_cursor`); text input, the icon and the reserved channel count
+  have no reader (`set_text_input_rect`, `set_icon` and `set_reserved` only), so for those the
+  guard would track its own record of the calls, or the reset would set them back each test.
 
 - **Dig into the scene manager's `options` versus `engine_options`** (the owner, 2026-10-28:
   "dig into options vs engine_options on the manager later on"). Sub-plan 2
@@ -497,6 +512,19 @@ Found while fixing that review (2026-10-27):
 
 - [ ] **A replay touches nothing real** (clipboard, the player's files, the sound cache): decided, not
   built: [the plan](2026-11-24-replays-touch-nothing-real.md).
+- [ ] **In-process replays: review leftovers** (fix/shared-in-process-replay-helper, 2026-12-07;
+  bugs/2026-12-07-in-process-replays-discarded-their-exit-code.md):
+  - A mirror measurement child cut short (`ReplayCutShortError`) exits Python's 1, whatever the
+    replay's code was (MISSING_INPUT reads as `failed (1)`; the name is only in the traceback
+    tail). Catch it at each `--child`/`--once` entry (`churn`, `clone_loop`, `clone_speed`,
+    `state_size`) and exit with `error.exit_code` after printing the message.
+  - `tests/replay/tools/test_children.py::test_in_process_replays_one_after_another_each_end_with_their_own_exit_code`
+    proves the third replay still matches, but asserts nothing direct about the child's state
+    after the runs (no current engine context left, signal handlers restored): add those checks
+    so a future leak is named where it happens.
+  - Not yet run by anyone: `scripts/ai_behaviour/capture.py` on a real diverging recording end
+    to end (its tests patch the entry point), and `scripts/frame_phase_probe.py` on a desktop
+    run that ends with an exit code other than SUCCESS.
 - [ ] **Every format's version number is a member of a string enumeration** (the owner, 2026-11-25: "Any
   formats we create need to have their integer based version #s in a string enumeration for
   ease-of-refactor"). Members named for what changed; files keep the same integers, so nothing committed
@@ -1868,6 +1896,17 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
     describes ("the latest main that successfully raced the docs"); the alternative is to deploy
     the newest `main` commit whose macOS job passed (ask CircleCI's API), at the cost of the docs
     lagging a merge behind.
+- **After the hybrid test split's first CI runs (2026-12-10, `ci/hybrid-test-split`), check
+  three things** (`tests/circleci_test_split.py`; the bug record's addendum,
+  `bugs/2026-11-23-heavy-tests-share-one-ci-machine.md`):
+  - The Linux machines' memory-guard peaks: about 320 MiB less a machine is expected (macOS
+    measure). Whether to lower `GLITCHYGAMES_TEST_RSS_LIMIT_MB` from 1500 is the owner's call.
+  - The six Linux and three Windows machines' test times, against each other: the balance is
+    per file now, measured only by splitting CircleCI's past per-file timings largest first.
+    A file that unbalances a machine joins `DEALT_TEST_FILES` (and needs a `heavy_replay`
+    test, or the static guard's rule widened).
+  - That `circleci tests split --timings-type=filename` finds timings for the names given (no
+    "no timing" lines in `test-results/test-split-messages-<pid>.txt`), on Linux and Windows.
 
 ## Upstream issues to file
 
@@ -3168,9 +3207,30 @@ breaks; it is only growth. Not built, because the safe rule needs decisions:
 **To do after sub-plan 3's branch is pushed (the owner, 2026-12-08): WOFF2 in the catalog.** The
 owner said yes (2026-12-08) to cataloging WOFF2 with sub-plan 3's browser work. It was not done:
 that task's brief planned TTF for the browser and was followed, so no WOFF2 file is cataloged
-(master decision 6). The owner's yes stands, and it is a follow-up once this branch is pushed. It needs the catalog tool to write two files
-per entry (today it writes one), and it changes what the desktop draws (the resolver prefers
-WOFF2 where an entry has one).
+(master decision 6). The owner's yes stands, and it is a follow-up once this branch is pushed. It
+needs the catalog tool to write two files per entry (today it writes one), it changes what the
+desktop draws, and it needs a crash-safe WOFF2 probe first:
+
+- Why there is none today: the in-process probe (`capabilities._loads_woff2`, opening the
+  probe's bundled `probe.woff2` with `pygame.font.Font`, then `pygame.freetype.Font`) crashed the
+  interpreter on CircleCI's Windows machines (Python 3.15.2): "Fatal Python error:
+  pygame_parachute: Segmentation Fault" at the `pygame.freetype.Font(woff2_path, ...)` line, with
+  `pygame.font.Font` on the line before having opened the file. It ran in `glitchygames
+  font-cache-fill` (through `resolver.preferred_formats` to `front_end_capabilities`) and in every
+  pytest worker (`tests/harness.py`'s autouse `front_end_probe_is_warm`). Why FreeType crashes
+  there is unverified (pygame-ce's Windows wheel and its FreeType/brotli build are the first
+  suspects). The owner had the probe removed (2026-12-09, #346, "Fonts: remove the WOFF2 probe
+  that crashed Windows"): `FrontEndCapabilities` lost `loads_woff2`, `probe.woff2` and its
+  `probe-woff2` entry went, and `preferred_formats()` is `ttf, otf, woff` everywhere, guarded by
+  `test_the_probe_never_opens_a_woff2_file` and
+  `test_preferred_formats_are_ttf_otf_woff_and_never_woff2`.
+- What the follow-up brings back: on the desktop, the probe runs in a child process (its exit is
+  the answer; a crash means "no WOFF2"), once per machine and pygame build (a cached answer is
+  worth it: a child process per start is slow); in the browser, which has no processes, it runs
+  in the page (that FreeType has no brotli, so it answers no). Then the resolver may prefer
+  WOFF2 again where the probe says it loads. The probe file's cutting command is in
+  `fonts/probe/OFL.txt`. Before turning it on, run the child probe on CircleCI Windows and the
+  Pis.
 
 **Done (the owner, 2026-12-08): `browser/` is under ruff and both type checkers.** The page's
 modules are in ruff's include, basedpyright's include and ty's src (noxfile `_CODE_DIRS` formats
@@ -3283,8 +3343,8 @@ first:**
   brackets are not mirrored, and a run holding two shaping scripts is shaped in the first
   (`fonts/shaping.py`'s docstring).
 - Check the capability probe on the Raspberry Pis' pygame-ce wheels: run
-  `tests/fonts/test_font_capabilities.py::test_this_desktop_build_loads_woff2_and_shapes_text`
-  on each Pi (it asserts both answers True, which holds for a HarfBuzz and brotli build).
+  `tests/fonts/test_font_capabilities.py::test_this_desktop_build_shapes_text` on each Pi (it
+  asserts text is shaped, which holds for a HarfBuzz build).
 - Ink extents are measured at run time, once per engine context for each font file, size, style
   and font system (`INK_EXTENTS_SLOT`; the presentation forms are not measured: the owner,
   2026-12-06): about 34 ms for Noto Sans at 14 pt in `pygame.freetype`, 11 ms for the Arabic

@@ -18,15 +18,15 @@ text = "OFL.txt"
 [[font.required_artifacts]]
 kind = "license-text"
 origin = "OFL.txt"
-sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
-bytes = 5560
+sha256 = "b97d3d61be83192eae9a6ab12df159f2a7502ce4e13f618a2c35e35575156155"
+bytes = 5633
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
 origin = "OFL.txt"
-sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
-bytes = 5560
+sha256 = "b97d3d61be83192eae9a6ab12df159f2a7502ce4e13f618a2c35e35575156155"
+bytes = 5633
 shown_to_players = false
 
 [[font.files]]
@@ -37,40 +37,3 @@ bytes = 4536
 [[font.files.sources]]
 kind = "bundled"
 path = "probe.ttf"
-
-[[font]]
-id = "probe-woff2"
-family = "GlitchyGames Probe"
-designer = "Monotype Design Team"
-description = "A tiny WOFF2 probe the engine loads to learn whether this build reads WOFF2 files; never shown to players."
-weight = 400
-italic = false
-kinds = ["readable"]
-scripts = []
-
-[font.license]
-spdx = "OFL-1.1"
-text = "OFL.txt"
-
-[[font.required_artifacts]]
-kind = "license-text"
-origin = "OFL.txt"
-sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
-bytes = 5560
-shown_to_players = false
-
-[[font.required_artifacts]]
-kind = "copyright"
-origin = "OFL.txt"
-sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
-bytes = 5560
-shown_to_players = false
-
-[[font.files]]
-format = "woff2"
-sha256 = "adf7692310a86a22658a8f397bec75d3a08401acfb02c707511ceb65c5e59203"
-bytes = 2320
-
-[[font.files.sources]]
-kind = "bundled"
-path = "probe.woff2"

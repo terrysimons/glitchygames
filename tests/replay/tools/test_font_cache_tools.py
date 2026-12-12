@@ -35,6 +35,7 @@ from glitchygames.fonts.catalog import (
     UrlSource,
     download_url,
     engine_catalog,
+    load_catalog,
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
 from glitchygames.fonts.fetch import FontClient, font_client
@@ -44,6 +45,7 @@ from glitchygames.fonts.font_cache import (
     cached_font_path,
     ensure_cached,
 )
+from glitchygames.fonts.font_licenses import verify_artifact
 from glitchygames.fonts.loader import CONSENT_FILE_NAME
 from glitchygames.fonts.resolver import game_catalog
 from glitchygames.replay.tools import command, font_cache_tools
@@ -58,6 +60,7 @@ from glitchygames.replay.tools.font_cache_tools import (
 from glitchygames.replay.tools.registry import tool_named, tool_summary
 from glitchygames.scenes import Scene
 from tests.fonts.catalog_checks import filled_engine_face_path, store_filled_engine_faces
+from tests.fonts.font_fixtures import write_pinned_artifact, write_text_as_windows_does
 from tests.fonts.font_hosts import GITLAB_HOST, FontHosts
 from tests.stand_in_games import (
     NEVER_ENDING_GAME_SOURCE,
@@ -71,6 +74,8 @@ from tests.stand_in_games import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
     from glitchygames.fonts.catalog import FontEntry
 
@@ -313,7 +318,7 @@ def stand_in_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterato
     (folder / '__init__.py').write_text('', encoding='utf-8')
     (folder / 'game.py').write_text(GAME_MODULE_TEXT, encoding='utf-8')
     (folder / 'fonts' / 'catalog.toml').write_text(GAME_CATALOG_TEXT, encoding='utf-8')
-    (folder / 'fonts' / 'CREDIT.txt').write_text(CREDIT_TEXT, encoding='utf-8')
+    write_pinned_artifact(path=folder / 'fonts' / 'CREDIT.txt', text=CREDIT_TEXT)
     monkeypatch.syspath_prepend(str(tmp_path / 'packages'))
     yield PACKAGE
     for module_name in (f'{PACKAGE}.game', PACKAGE):
@@ -1250,6 +1255,26 @@ def test_fill_with_no_game_fills_every_file_the_recordings_pin_of_one_face(
 
 
 # --- font-credits ---
+
+
+@pytest.fixture
+def windows_text_mode(mocker: MockerFixture) -> None:
+    """Make text-mode writes end lines with CRLF, as on Windows (asked before other fixtures)."""
+    write_text_as_windows_does(mocker=mocker)
+
+
+def test_the_stand_in_credit_passes_its_pin_where_text_mode_writes_crlf(
+    windows_text_mode: None, stand_in_package: str, tmp_path: Path
+):
+    """The stand-in game's CREDIT.txt is written as the bytes its catalog pins, on any OS."""
+    del windows_text_mode
+    catalog = load_catalog(path=tmp_path / 'packages' / stand_in_package / 'fonts' / 'catalog.toml')
+    entry = required(catalog.entry(font_id=CREDITED_ID), what='the credited stand-in face')
+    (artifact,) = entry.required_artifacts
+
+    assert verify_artifact(
+        entry=entry, artifact=artifact, path=catalog.directory / artifact.origin
+    ) == (CREDIT_TEXT.encode('utf-8'), None)
 
 
 def test_credits_on_the_game_show_its_faces_credit_text(stand_in_package, capsys):

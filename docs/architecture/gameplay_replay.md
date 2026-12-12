@@ -666,6 +666,23 @@ all, since its frame times come from the recording, never waits (no start screen
 a divergence or the end; its key events stay blocked), prints its report to stdout instead of
 logging it, and exits with its result as above.
 
+### A headless replay in a tool's own process
+
+A tool that hooks a replay as it runs (it wraps `ReplaySources.end_frame` to read each frame)
+replays in its own process through
+`glitchygames.replay.tools.children.replay_recording_in_this_process(console_script=..., path=...,
+game_arguments=())`. It runs the game's console script with the arguments a child replay gets
+(`--replay-trace PATH --headless --log-level warning`, then `game_arguments`), puts `sys.argv`
+back however the run ends, and returns the replay's `ExitCode`; a status no `ExitCode` names
+raises `UnknownExitStatusError`. Anything but `SUCCESS` means the run ended before the recording
+did (a headless replay stops at its first divergence), so the caller must fail or say so:
+`scripts/ai_behaviour/capture.py` raises naming the recording, the mirror measurements'
+`replay_with_hook` (`scripts/mirror_measurements/common.py`) raises `ReplayCutShortError`, and
+`tests/replay/removed_sprites_watch.py` exits with the code. It is the only code that loads and
+calls a console script's entry point in place, and no code suppresses a game run's `SystemExit`
+(`tests/test_in_process_exit_code_guard.py`;
+bugs/2026-12-07-in-process-replays-discarded-their-exit-code.md).
+
 ## The determinism audit (`--audit`)
 
 `--replay-trace PATH --audit` does not replay in-process. It runs the same command again, with

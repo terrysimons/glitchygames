@@ -113,7 +113,7 @@ def sprite_name(path: Path) -> str:
         The name.
 
     """
-    return tomllib.loads(path.read_bytes().decode('utf-8'))['sprite']['name']
+    return tomllib.loads(path.read_text(encoding='utf-8'))['sprite']['name']
 
 
 def folded(name: str) -> str:

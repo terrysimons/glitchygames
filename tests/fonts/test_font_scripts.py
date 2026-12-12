@@ -232,3 +232,20 @@ def test_every_script_code_has_a_plain_name_in_the_same_order():
 def test_scripts_are_named_in_plain_words_in_the_tables_order(scripts, words):
     """A code the table lacks is named by its code, after the named ones."""
     assert scripts_in_plain_words(scripts=scripts) == words
+
+
+def test_covered_scripts_refuses_a_file_that_is_no_font_before_freetype_opens_it(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """A file with no font signature is a clean error, never handed to FreeType.
+
+    FreeType's failure path for such a file crashed a pytest worker natively on Windows (#346).
+    """
+    corrupt = tmp_path / 'corrupt.ttf'
+    corrupt.write_bytes(b'not a font')
+    font_factory = mocker.Mock()
+
+    with pytest.raises(ValueError, match='is not a font file'):
+        covered_scripts(font_path=corrupt, font_factory=font_factory)
+
+    font_factory.assert_not_called()

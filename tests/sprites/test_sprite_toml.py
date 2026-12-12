@@ -2,6 +2,7 @@
 
 import ast
 import difflib
+import errno
 import re
 import sys
 import tomllib
@@ -1355,6 +1356,31 @@ def test_text_to_save_over_reads_a_sprite_file_and_nothing_else(tmp_path):
     not_toml = tmp_path / 'broken.toml'
     not_toml.write_text('[sprite\n', encoding='utf-8')
     assert sprite_toml.text_to_save_over(path=not_toml) is None
+
+
+def test_text_to_save_over_a_folder_is_none_where_opening_one_is_refused(tmp_path, mocker):
+    """Windows refuses to open a folder with PermissionError (Errno 13), not IsADirectoryError."""
+    mocker.patch(
+        'pathlib.Path.read_text',
+        autospec=True,
+        side_effect=PermissionError(errno.EACCES, 'Permission denied'),
+    )
+
+    assert sprite_toml.text_to_save_over(path=tmp_path) is None
+
+
+def test_text_to_save_over_a_file_it_may_not_read_says_so(tmp_path, mocker):
+    """A sprite file that exists but cannot be read (locked, no permission) is an error to see."""
+    sprite_file = tmp_path / 'sprite.toml'
+    sprite_file.write_text(COMMENTED_SPRITE_TEXT, encoding='utf-8')
+    mocker.patch(
+        'pathlib.Path.read_text',
+        autospec=True,
+        side_effect=PermissionError(errno.EACCES, 'Permission denied'),
+    )
+
+    with pytest.raises(PermissionError):
+        sprite_toml.text_to_save_over(path=sprite_file)
 
 
 def test_every_color_but_the_key_removed_leaves_the_key_alone_in_colors():

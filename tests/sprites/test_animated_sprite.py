@@ -5079,7 +5079,7 @@ class TestSharedFrames:
     )
     def test_cached_and_uncached_loads_agree_for_every_shipped_sprite(self, sprite_file):
         """The conservation property: a load from the cache is the sprite the loader makes."""
-        text = sprite_file.read_bytes().decode('utf-8')
+        text = sprite_file.read_text(encoding='utf-8')
         cached = AnimatedSprite(groups=None)
         cached.load_text(text=text, source_name=str(sprite_file))
         uncached = AnimatedSprite(groups=None)

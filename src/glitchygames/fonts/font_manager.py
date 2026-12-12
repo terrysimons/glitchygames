@@ -1356,9 +1356,9 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         font_options['font_system'] = font_system
         log.info('Font system initialized: %s', font_system)
 
-        # pygame's one default resolution per process, not this context's: the last
-        # FontManager made sets it (audit S8, plans/2026-10-25-engine-context.md)
-        pygame.freetype.set_default_resolution(font_options['font_dpi'])
+        # --font-dpi reaches each font as its own resolution (_styled_freetype_font,
+        # _freetype_font_constructor), never pygame's one default per process, which every
+        # other context's fonts would draw at (audit S8, plans/2026-10-25-engine-context.md)
 
         # Ideas:
         #

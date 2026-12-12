@@ -59,7 +59,7 @@ import pygame
 from glitchygames.checks import required
 from glitchygames.engine import GameEngine, RunningGame
 from glitchygames.engine_context import current_context
-from glitchygames.events import AUDIO_EVENTS, WINDOW_EVENTS
+from glitchygames.events import AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
 from glitchygames.input.input_devices import InputMode
 from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_registry
 from glitchygames.logical_names import logical_name
@@ -101,6 +101,7 @@ ENVIRONMENT_EVENT_TYPES: tuple[int, ...] = (
     pygame.VIDEORESIZE,
     pygame.JOYDEVICEADDED,
     pygame.JOYDEVICEREMOVED,
+    *SDL_ONLY_EVENT_TYPE_NAMES,
     pygame.CONTROLLERDEVICEADDED,
     pygame.CONTROLLERDEVICEREMOVED,
     pygame.KEYMAPCHANGED,

@@ -1366,6 +1366,25 @@ class TestEventSystemUtilities:
         with pytest.raises(UnhandledEventError, match='Unhandled event'):
             unhandled_event(game, event)
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.events', 'Unhandled Event: JOYBATTERYUPDATED HashableEvent('
+    )
+    def test_unhandled_event_names_an_sdl_only_type_by_the_engines_name(self, caplog):
+        """Neither the error nor the --debug-events warning says 'Unknown' for a named type."""
+        event = HashableEvent(events_base.JOYBATTERYUPDATED)
+
+        with pytest.raises(UnhandledEventError, match='Unhandled event: JOYBATTERYUPDATED'):
+            unhandled_event(
+                GameWithOptions(options={'debug_events': False, 'no_unhandled_events': True}),
+                event,
+            )
+        with caplog.at_level(logging.WARNING, logger='game.events'):
+            unhandled_event(
+                GameWithOptions(options={'debug_events': True, 'no_unhandled_events': False}),
+                event,
+            )
+        assert 'Unhandled Event: JOYBATTERYUPDATED' in caplog.text
+
     def test_unhandled_event_with_missing_options(self, mocker):
         """Test unhandled_event with missing options."""
         game = GameWithOptions(options={})  # Missing options

@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import sys
 from fractions import Fraction
+from pathlib import Path
 
 import pygame
 import pytest
 
+from glitchygames import backgrounds as backgrounds_module
 from glitchygames.backgrounds import (
     BAR_BLUE,
     BAR_GREY,
@@ -28,16 +30,19 @@ from glitchygames.backgrounds import (
     paint_default_background,
     set_active_default_background_pattern,
 )
+from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.fonts import resolver as resolver_module
 from glitchygames.fonts.catalog import engine_catalog
 from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
 from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
+from tests.display_canvas import CANVAS_PATTERN
 from tests.fonts.test_font_manager import engine_catalog_with_corrupt_file, run_engine_of
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PATTERN_SIZE = (800, 600)
 ODD_SIZES = [(1, 1), (7, 3), (13, 29), (641, 479)]
 
@@ -292,6 +297,130 @@ class TestCacheAndDefault:
     def test_the_choices_are_the_option_values(self):
         """The patterns' values are the --default-background choices."""
         assert [pattern.value for pattern in BackgroundPattern] == ['test-pattern', 'channel-3']
+
+    @pytest.mark.parametrize('test_order', ['first', 'second'])
+    def test_every_test_starts_with_no_pattern_an_earlier_test_drew(self, test_order):
+        """The harness empties the pattern cache after each test: no earlier test's pattern stays.
+
+        Each cached pattern is a whole surface at its size, and a run's tests use many display
+        sizes: kept for the whole run, the cache's surfaces held 25 MiB on #346's Linux CI share
+        (2026-12-10), memory the job's guard counts. What a test may start with is the canvas
+        at the display's size, which the harness shows as each test is set up.
+        """
+        # The pattern cache (backgrounds._drawn_pattern_surface), which the harness empties
+        pattern_cache = backgrounds_module._drawn_pattern_surface
+        display_surface = required(pygame.display.get_surface(), what='the test display')
+        entries_at_start = pattern_cache.cache_info().currsize
+        hits_before = pattern_cache.cache_info().hits
+
+        background_pattern_surface(pattern=CANVAS_PATTERN, size=display_surface.get_size())
+
+        # At most one entry, and it is the canvas at this size (asking for it was a hit)
+        assert entries_at_start <= 1, test_order
+        assert pattern_cache.cache_info().currsize == 1, test_order
+        assert pattern_cache.cache_info().hits == hits_before + entries_at_start, test_order
+
+        # A pattern no harness step draws, left cached for the next test
+        background_pattern_surface(pattern=BackgroundPattern.TEST_PATTERN, size=(123, 45))
+        assert pattern_cache.cache_info().currsize == 2, test_order
+
+
+# Inner tests, run in this order through the harness: what each test leaves in the pattern cache
+# decides what the next starts with. The harness's canvas is the canvas pattern at the test
+# display's size, shown at every setup
+INNER_PATTERN_CACHE_TESTS = """
+from glitchygames import backgrounds
+from glitchygames.backgrounds import (
+    BackgroundPattern,
+    background_pattern_surface,
+    clear_background_pattern_cache,
+)
+from tests.display_canvas import CANVAS_PATTERN, TEST_DISPLAY_SIZE
+
+PATTERN_CACHE = backgrounds._drawn_pattern_surface
+# The canvas surface test 1 saw: the cache's own object, so a redraw is a different one
+canvas_seen_by_the_test_drawing_nothing = []
+
+
+def holds_at_most_the_canvas():
+    entries = PATTERN_CACHE.cache_info().currsize
+    hits = PATTERN_CACHE.cache_info().hits
+    canvas()
+    return entries == 0 or (entries == 1 and PATTERN_CACHE.cache_info().hits == hits + 1)
+
+
+def canvas():
+    return background_pattern_surface(pattern=CANVAS_PATTERN, size=TEST_DISPLAY_SIZE)
+
+
+def test_1_draws_nothing():
+    canvas_seen_by_the_test_drawing_nothing.append(canvas())
+
+
+def test_2_starts_with_the_canvas_still_cached():
+    # Its setup showed the canvas from the cache: the same surface, not drawn again
+    assert PATTERN_CACHE.cache_info().currsize == 1
+    assert canvas() is canvas_seen_by_the_test_drawing_nothing[0]
+
+
+def test_3_draws_another_pattern_beside_the_canvas():
+    background_pattern_surface(pattern=BackgroundPattern.TEST_PATTERN, size=(123, 45))
+
+
+def test_4_starts_with_at_most_the_canvas():
+    assert holds_at_most_the_canvas()
+
+
+def test_5_leaves_only_another_pattern():
+    clear_background_pattern_cache()
+    background_pattern_surface(pattern=BackgroundPattern.TEST_PATTERN, size=(123, 45))
+
+
+def test_6_starts_with_at_most_the_canvas():
+    assert holds_at_most_the_canvas()
+"""
+INNER_RUN_TIMEOUT_SECONDS = 120.0
+
+
+def test_the_harness_keeps_only_its_canvas_in_the_pattern_cache(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test that drew nothing leaves the canvas cached; any other pattern goes after its test.
+
+    The canvas stays so the next setup does not draw it again (the channel 3 canvas costs about
+    34 ms); every other pattern goes, so a run that cycles through display sizes does not keep
+    their surfaces (25 MiB on #346's Linux CI share, 2026-12-10).
+    """
+    monkeypatch.setenv('PYTHONPATH', str(PROJECT_ROOT))
+    monkeypatch.setenv('SDL_VIDEODRIVER', 'dummy')
+    monkeypatch.setenv('SDL_AUDIODRIVER', 'dummy')
+    monkeypatch.delenv('GLITCHYGAMES_TEST_CANVAS', raising=False)
+    tests_file = pytester.makepyfile(test_pattern_cache=INNER_PATTERN_CACHE_TESTS)
+
+    # As tests/test_harness_every_item_starts_on_the_canvas.py runs its sequence: the project's
+    # settings without its addopts, the harness as a plugin, in this order, in one process
+    result = pytester.runpytest_subprocess(
+        '-c',
+        str(PROJECT_ROOT / 'pyproject.toml'),
+        '--rootdir',
+        str(pytester.path),
+        '--confcutdir',
+        str(pytester.path),
+        '-p',
+        'tests.harness',
+        '-p',
+        'no:cacheprovider',
+        '-p',
+        'no:xdist',
+        '-p',
+        'no:randomly',
+        '-o',
+        'addopts=',
+        str(tests_file),
+        timeout=INNER_RUN_TIMEOUT_SECONDS,
+    )
+
+    result.assert_outcomes(passed=6)
 
 
 class TestEngineContextIsolation:

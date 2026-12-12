@@ -16,6 +16,7 @@ import shutil
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 from scripts import measure_staged_replays
 from scripts.measure_staged_replays import measure_staged
 
@@ -390,15 +391,21 @@ def test_no_git_hook_measures_a_commit_into_the_repository():
     """It runs by hand only: no commit carries replay-ledger rows (the owner, 2026-11-22).
 
     The rows were too many files for git; they move to S3 (plans/future-work.md). No hook may run
-    this session, and the hooks install no pre-commit stage at all.
+    this session. The commit stage holds only the large-file check (the owner, 2026-12-10).
     """
     configuration = (measure_staged_replays.PROJECT_ROOT / '.pre-commit-config.yaml').read_text(
         encoding='utf-8'
     )
+    commit_hooks = [
+        hook['id']
+        for repository in yaml.safe_load(configuration)['repos']
+        for hook in repository['hooks']
+        if 'pre-commit' in hook.get('stages', [])
+    ]
 
     assert 'entry: uv run --locked --extra dev nox -s measure-staged' not in configuration
     assert 'id: replay-metrics' not in configuration
-    assert 'stages: [pre-commit]' not in configuration
+    assert commit_hooks == ['check-added-large-files']
 
 
 def test_main_measures_this_repository_into_its_ledger_directory(mocker):
@@ -414,15 +421,21 @@ def test_main_measures_this_repository_into_its_ledger_directory(mocker):
     )
 
 
-def test_installing_the_hooks_installs_only_the_pre_push_stage():
-    """pre-commit install sets up the pre-push checks alone; direnv runs it on a fresh clone."""
+def test_installing_the_hooks_installs_the_commit_and_pre_push_stages():
+    """pre-commit install sets up the commit's large-file check and the pre-push checks.
+
+    Pre-push alone from 2026-11-22 (no measuring hook) until the large-file check (the owner,
+    2026-12-10). direnv runs it when either shim is missing: a fresh clone, or one from before
+    the commit stage came back.
+    """
     root = measure_staged_replays.PROJECT_ROOT
     configuration = (root / '.pre-commit-config.yaml').read_text(encoding='utf-8')
     environment = (root / '.envrc').read_text(encoding='utf-8')
 
-    assert 'default_install_hook_types: [pre-push]' in configuration
+    assert 'default_install_hook_types: [pre-commit, pre-push]' in configuration
     assert 'pre-commit install' in environment
-    assert '"$hooks_directory/pre-commit"' not in environment
+    assert '! -x "$hooks_directory/pre-push"' in environment
+    assert '! -x "$hooks_directory/pre-commit"' in environment
 
 
 def test_an_unmeasured_listing_that_fails_measures_so_the_failure_is_said(

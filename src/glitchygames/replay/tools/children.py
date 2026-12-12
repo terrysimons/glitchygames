@@ -28,6 +28,13 @@ which has no executable at all. The replay pytest plugin has always started game
 (or rebaseline) headless through a console script; the replay pytest plugin
 (glitchygames/testing/replays.py), the bundled demos' test and the measurement run use them.
 
+``replay_recording_in_this_process`` is the one exception to "a child process": it runs the same
+headless replay in this process, for a tool that hooks the replay as it runs (the AI behaviour
+snapshots, the mirror measurements, the removed-sprites watch), and returns the replay's
+``ExitCode``, so a replay cut short by a divergence is never mistaken for a whole one
+(bugs/2026-12-07-in-process-replays-discarded-their-exit-code.md). It is the only code that loads
+and calls an entry point in place (tests/test_in_process_exit_code_guard.py).
+
 Moved from glitchygames/testing/replays.py (Part 3, Stage D, Task D1), unchanged in behavior:
 that module imports pytest, and the ``glitchygames`` command must not. Importing this module
 never imports pytest; it imports pygame (through ``glitchygames.replay``), a required
@@ -46,6 +53,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from glitchygames.bundled_demos import CONSOLE_SCRIPTS_GROUP
+from glitchygames.exit_codes import ExitCode
 from glitchygames.logical_names import module_for_logical_module
 from glitchygames.process import (
     OutputCapture,
@@ -86,6 +94,32 @@ type GameForm = Literal['script', 'entry-point', 'console-script', 'module']
 
 class UnknownGameError(LookupError):
     """``GAME`` names no game in any of the forms ``resolve_game`` reads (``GAME_FORMS``)."""
+
+
+class UnknownExitStatusError(ValueError):
+    """A game run in this process ended with a status no ``ExitCode`` names.
+
+    A game's own ``sys.exit('message')``, ``sys.exit(True)`` or ``sys.exit(99)``: Python would
+    exit 1 or 99, which would read as ``REPLAY_DIVERGED`` or as nothing, so it is raised instead
+    of being guessed at.
+
+    Attributes:
+        status: The status the run ended with.
+
+    """
+
+    def __init__(self, *, console_script: str, status: object) -> None:
+        """Name the console script and the status.
+
+        Args:
+            console_script: The game's console script.
+            status: The status its run ended with.
+
+        """
+        super().__init__(
+            f'{console_script} ended with exit status {status!r}, which no ExitCode names'
+        )
+        self.status = status
 
 
 @dataclasses.dataclass(frozen=True)
@@ -460,6 +494,49 @@ def replay_recording_headless(
         timeout_seconds=REPLAY_TIMEOUT_SECONDS,
         capture_output=OutputCapture.TOGETHER,
     )
+
+
+def replay_recording_in_this_process(
+    *, console_script: str, path: Path, game_arguments: Sequence[str] = ()
+) -> ExitCode:
+    """Replay a recording headless through a game's console script, in this process.
+
+    The game runs as ``replay_recording_headless``'s child would (``headless_replay_arguments``,
+    then ``game_arguments``), but here, so a caller can hook the replay as it runs (wrap
+    ``ReplaySources.end_frame``). Its entry point ends with SystemExit carrying the replay's exit
+    code (or returns it, as a console script's wrapper reads it); that code is returned, never
+    swallowed: a headless replay stops at its first divergence (replay/driver.py, rule 8), so
+    anything but ``SUCCESS`` means the run ended before the recording did. ``sys.argv`` is
+    restored however the run ends. The engine's own teardown (``GameEngine.start``'s
+    ``_shutdown``) leaves the process ready for the next replay; the caller restores its hooks.
+
+    Args:
+        console_script: The game's console script (``[project.scripts]``).
+        path: The recording.
+        game_arguments: More arguments for the game, after the replay's.
+
+    Returns:
+        The replay's ``ExitCode`` (no status is ``SUCCESS``, as Python's exit reads it).
+
+    Raises:
+        UnknownExitStatusError: If the run ended with a status no ``ExitCode`` names.
+
+    """
+    entry_point = game_entry_point(console_script=console_script)
+    saved_argv = sys.argv
+    sys.argv = [console_script, *headless_replay_arguments(recording=path), *game_arguments]
+    try:
+        status: object = entry_point.load()()
+    except SystemExit as stop:
+        status = stop.code
+    finally:
+        sys.argv = saved_argv
+    if status is None:
+        return ExitCode.SUCCESS
+    # A bool is an int to Python, but sys.exit(True) names no ExitCode
+    if isinstance(status, int) and not isinstance(status, bool) and status in ExitCode:
+        return ExitCode(status)
+    raise UnknownExitStatusError(console_script=console_script, status=status)
 
 
 def rebaseline_recording_headless(

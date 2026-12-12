@@ -1285,14 +1285,20 @@ def text_to_save_over(*, path: Path) -> str | None:
         path: The file the save writes.
 
     Returns:
-        The file's text, or None when there is nothing to keep: no such file, or one that is
-        not UTF-8 TOML (it is replaced by a new file, as before).
+        The file's text, or None when there is nothing to keep: no such file, a folder, or a
+        file that is not UTF-8 TOML (it is replaced by a new file, as before). A file that
+        exists but cannot be read (no permission, locked) raises its OSError: the save must not
+        silently drop its comments.
 
     """
+    # Asked first: opening a folder is IsADirectoryError on POSIX but PermissionError on
+    # Windows, which must still surface for a file that cannot be read
+    if path.is_dir():
+        return None
     try:
         text = path.read_text(encoding='utf-8')
         tomllib.loads(text)
-    except FileNotFoundError, IsADirectoryError, UnicodeDecodeError, tomllib.TOMLDecodeError:
+    except FileNotFoundError, UnicodeDecodeError, tomllib.TOMLDecodeError:
         return None
     return text
 

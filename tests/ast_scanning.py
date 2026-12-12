@@ -8,7 +8,10 @@ finds every import of a workspace member, for the guards that the engine's sourc
 (tests/test_workspace_config.py) and the engine's tests (tests/test_suite_collection.py) import
 none. ``writing_calls`` finds every call that writes a file in place (``write_text``,
 ``write_bytes``, a writing ``open``), for the guards that durable files are written whole
-(tests/test_ledger_write_source_guard.py).
+(tests/test_ledger_write_source_guard.py). ``swallowing_handlers`` finds every handler that
+catches BaseException without raising it again, for the base-exception guard
+(tests/test_base_exception_handler_source_guard.py) and the in-process exit code guard
+(tests/test_in_process_exit_code_guard.py), which scan different files.
 
 ``import_closure`` follows what loads with a module, read from source without importing any of
 it (``module_level_imports``: the approach of the font loader's import invariant,
@@ -367,6 +370,20 @@ IN_PLACE_WRITE_METHODS = frozenset({'write_text', 'write_bytes'})
 WRITING_MODE_CHARACTERS = frozenset('wax+')
 
 
+def called_name(*, function: ast.expr) -> str:
+    """Return the name a call is made by: ``open`` for ``open(...)``, ``load`` for ``x.load()``.
+
+    Returns:
+        The name or attribute called, or ``''`` for anything else (a call of a call, a subscript).
+
+    """
+    if isinstance(function, ast.Attribute):
+        return function.attr
+    if isinstance(function, ast.Name):
+        return function.id
+    return ''
+
+
 def opens_for_writing(*, call: ast.Call) -> bool:
     """Return whether a call writes a file: ``write_text``, ``write_bytes`` or a writing ``open``.
 
@@ -377,7 +394,7 @@ def opens_for_writing(*, call: ast.Call) -> bool:
 
     """
     function = call.func
-    name = function.attr if isinstance(function, ast.Attribute) else getattr(function, 'id', '')
+    name = called_name(function=function)
     if name in IN_PLACE_WRITE_METHODS:
         return True
     if name != 'open':
@@ -432,8 +449,12 @@ def _skips_line_end_translation(*, call: ast.Call) -> bool:
 
     """
     function = call.func
-    name = function.attr if isinstance(function, ast.Attribute) else getattr(function, 'id', '')
-    owner = getattr(function.value, 'id', '') if isinstance(function, ast.Attribute) else ''
+    name = called_name(function=function)
+    owner = (
+        function.value.id
+        if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name)
+        else ''
+    )
     if (owner, name) in BINARY_TOML_CALLS or name in BYTE_METHODS:
         return True
     for keyword in call.keywords:
@@ -787,3 +808,58 @@ def thread_and_process_starts(*, module_name: str, source: str) -> list[StartSit
 
     visit(ast.parse(source), ())
     return sites
+
+
+def catches_everything(handler: ast.ExceptHandler) -> bool:
+    """Tell whether a handler catches BaseException: bare, by name, or in a tuple.
+
+    Returns:
+        True when it does.
+
+    """
+    if handler.type is None:
+        return True
+    names = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    return any(ast.unparse(name) in {'BaseException', 'builtins.BaseException'} for name in names)
+
+
+def ends_by_raising_again(handler: ast.ExceptHandler) -> bool:
+    """Tell whether a handler's last statement is a bare ``raise`` (or raises the caught name).
+
+    Returns:
+        True when it does.
+
+    """
+    last = handler.body[-1]
+    if not isinstance(last, ast.Raise):
+        return False
+    return last.exc is None or (
+        handler.name is not None
+        and isinstance(last.exc, ast.Name)
+        and last.exc.id == handler.name
+        and last.cause is None
+    )
+
+
+def swallowing_handlers(*, source: str) -> list[int]:
+    """Return the lines of handlers and suppressions that can swallow a BaseException.
+
+    Returns:
+        Each offending ``except`` or ``suppress`` line, in order.
+
+    """
+    lines = []
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.ExceptHandler)
+            and catches_everything(node)
+            and not ends_by_raising_again(node)
+        ):
+            lines.append(node.lineno)
+        if (
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func) in {'contextlib.suppress', 'suppress'}
+            and any(ast.unparse(argument) == 'BaseException' for argument in node.args)
+        ):
+            lines.append(node.lineno)
+    return sorted(lines)

@@ -64,7 +64,8 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
    asset or a file inside a release zip, and Fontsource's CDN (the engine's four Noto script
    faces, and a game's own face); a mirror of our own is a to-do. "We don't want to be in the business of distributing a bunch of fonts"
    (the owner, 2026-12-06): the package, binaries and browser bundles carry Vera only (and the
-   capability probe's two small files, which nothing draws with); every other face, the core
+   capability probe's small file, which nothing draws with; its WOFF2 file went with the WOFF2
+   probe, #346); every other face, the core
    included, is downloaded on first use (sub-plan 3), the browser too.
 4. **The cache**: fonts live in one engine-managed folder outside any game, beside the sound
    cache. A cached file whose SHA-256 differs from the manifest is treated as missing and fetched
@@ -75,15 +76,18 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
    don't (the owner, 2026-12-05). Every process-wide cache of something drawn with a resolved
    font is keyed on that font's file (the font cache, the background pattern cache).
 6. **Formats**: TTF, OTF and WOFF load in the browser build; WOFF2 does not (its FreeType has no
-   brotli). Desktop pygame-ce 2.5.8 loads WOFF2 in both renderers (measured 2026-12-05), and
-   WOFF2 is about a third the size of the TTF (Fontsource's Abel: 9.6 KB, against 12.5 KB WOFF and
-   29 KB TTF), so desktop fetches WOFF2 where offered. The core's pins are TTF files from
-   upstream (no WOFF2 is cataloged yet); the resolver prefers WOFF2 when an entry has one. The
-   owner said yes (2026-12-08) to cataloging WOFF2 with sub-plan 3's browser work; it was not
-   done (that task's brief planned TTF for the browser and was followed), so WOFF2 is not done.
-   The owner's yes stands, and WOFF2 is a follow-up after sub-plan 3's branch is pushed (the
-   owner, 2026-12-08): it needs the catalog tool to write two files per entry, and it changes
-   what the desktop draws (plans/future-work.md).
+   brotli). Desktop pygame-ce 2.5.8 loads WOFF2 in both renderers on macOS (measured 2026-12-05),
+   and WOFF2 is about a third the size of the TTF (Fontsource's Abel: 9.6 KB, against 12.5 KB
+   WOFF and 29 KB TTF). Today nothing prefers WOFF2: `preferred_formats()` is `ttf, otf, woff` on
+   every front end, and no WOFF2 is cataloged (the core's pins are TTF files from upstream). The
+   in-process WOFF2 probe was removed (the owner, 2026-12-09, #346): its `pygame.freetype.Font`
+   call on the probe's WOFF2 file crashed the interpreter with a segmentation fault on CircleCI's
+   Windows machines (Python 3.15.2), which no `except` can catch; why is unverified. The owner
+   said yes (2026-12-08) to cataloging WOFF2, and that yes stands as a follow-up after sub-plan
+   3's branch is pushed (plans/future-work.md): it brings back a crash-safe probe (in a child
+   process on the desktop, where a crash means "no WOFF2"; in the page in the browser, which has
+   no processes), needs the catalog tool to write two files per entry, and changes what the
+   desktop draws.
 7. **Layers per front end**: what each front end (desktop, browser) can do is factored into its
    own layer, not scattered through the font code.
 8. **Browser compatibility is a property, not a filter**: a compelling desktop-only font is
@@ -227,14 +231,15 @@ The engine never reads font files it has not cataloged, except a game's own (lay
 
 Probed once per process from the running build, never assumed from the platform name:
 
-- Formats: whether WOFF2 loads (a tiny bundled WOFF2 sample, a few kilobytes, tried with each
-  renderer); TTF, OTF and WOFF are required. The probe's files are listed in the probe's own
-  catalog (`fonts/probe/catalog.toml`), not the engine's: it is not a selectable font (the owner
-  and the controller, 2026-12-05).
+- Formats: TTF, OTF and WOFF are required; WOFF2 is not probed today (decision 6: the in-process
+  probe crashed on Windows and was removed, 2026-12-09, #346; a crash-safe one comes back with
+  cataloging WOFF2). The probe's file is listed in the probe's own catalog
+  (`fonts/probe/catalog.toml`), not the engine's: it is not a selectable font (the owner and the
+  controller, 2026-12-05).
 - Shaping: whether `pygame.font` shapes (its `set_script`, and SDL_ttf's HarfBuzz). Bidirectional
   reordering in Python is needed regardless (SDL_ttf 2.x has none; sub-plan 6).
-- The result picks the format the fetcher asks for (WOFF2 on desktop when offered, else TTF/OTF/
-  WOFF) and which renderer draws a script. Desktop and browser are the two front ends today; the
+- The result picks which renderer draws a script; the fetcher asks for TTF, OTF or WOFF, in that
+  order, on every front end. Desktop and browser are the two front ends today; the
   probe is tested with each answer (both branches) on desktop by doubles, and the browser's answers
   are checked in sub-plan 4's browser build and run.
 
@@ -308,7 +313,7 @@ Probed once per process from the running build, never assumed from the platform 
 
 ### Builds
 
-- The engine wheel ships Vera, the capability probe's two small files and the catalog; nothing
+- The engine wheel ships Vera, the capability probe's small file and the catalog; nothing
   else (decision 12).
 - The browser bundle and the Bitmappy binary carry Vera only; they download what a game declares
   at run time (the browser's three client wheels ship in the bundle and install after Download),
@@ -376,7 +381,8 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    and the resolver's first steps (game fonts, cache, core, fallback). Unblocks everything; useful
    offline at once.
 2. **Done 2026-12-05.** **Front-end capabilities and rendering by script** (plan: `plans/2026-12-05-font-library-2-capabilities-and-scripts.md`): the probe (its own
-   catalog, `fonts/probe/catalog.toml`), the resolver's WOFF2 preference, `pygame.font` shaping for
+   catalog, `fonts/probe/catalog.toml`), the resolver's WOFF2 preference (both WOFF2 parts removed
+   2026-12-09, #346: decision 6), `pygame.font` shaping for
    Arabic, Devanagari and Thai (Hebrew for direction) at every text site, and run-time ink spacing
    for the new scripts. Decided on the way: stored ink extents moved to sub-plan 5 (measured at
    run time, once per font, until CJK faces make that slow), the probe's browser check moved to
@@ -442,11 +448,11 @@ Each gets its own implementation plan, linking back here; ordered by what they u
   a test reaching the fetcher fails.
 - A fetched file with the wrong hash is discarded and the next source tried; all failing, the
   fallback draws.
-- The capability probe's both answers (WOFF2 or not; shaping or not) pick the right format and
-  renderer.
+- The capability probe's both answers (shaping or not) pick the right renderer; no probe opens a
+  WOFF2 file in process, and `preferred_formats()` never lists WOFF2 (#346).
 - Arabic, Devanagari and Thai sample strings render joined and reordered on a shaping build
   (pixel checks against reference renders, the same way the sound renders are guarded).
-- A browser bundle carries Vera only (and the capability probe's two small files), none in
+- A browser bundle carries Vera only (and the capability probe's small file), none in
   WOFF2 (decision 12); every other face is downloaded in the page.
 - The bar's fill is bytes received over the catalog's total for the missing fonts, ending full;
   the spinner turns while no byte arrives and stops once the bar moves.
