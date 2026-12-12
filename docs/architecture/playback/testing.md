@@ -372,5 +372,8 @@ when each step happened, and show a timing dependency on purpose
 - `GLITCHYGAMES_TRIAGE_AI_LINK_DELAY_SECONDS` delays each launch on the link's thread (fault
   injection: 1.5 s reproduced the 2026-12-11 failure before its fix);
   `GLITCHYGAMES_TRIAGE_REPEAT=N` runs each selected test N times, for xdist to spread.
-- A test's own guard against the class: `tests/leaked_state_guard.py` fails a test that leaves an
-  AI link thread running when the test ends, with no grace, as its stop waits for it.
+- The guard for the class: `tests/leaked_state_guard.py` waits for any AI link thread still
+  running when a test ends until it ends (`WAITED_FOR_THREAD_NAMES`), so none reaches the next test,
+  and fails the test only if it is still running after `HANG_BACKSTOP_SECONDS`, told as hung with
+  every thread's stack. The AI test files make the link's stop wait the same way: in a test, its
+  1 s wait would be a deadline, not a product timing.

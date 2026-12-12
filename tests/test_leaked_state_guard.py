@@ -102,7 +102,7 @@ PLANTED_LEAKS = {
             ').start()'
         ),
         'True',
-        f'the thread {ai_link.THREAD_NAME!r} still runs after the test (its stop waits for it',
+        f'hung: the thread {ai_link.THREAD_NAME!r} did not end within',
     ),
     'random': (
         'random.random()',
@@ -307,6 +307,7 @@ def test_a_leak_fails_the_test_that_made_it_and_only_that_one(
     """Its error names it and the state; the test after it finds the state as it was."""
     leak, clean, told = PLANTED_LEAKS[kind]
     mocker.patch.object(leaked_state_guard, 'THREAD_GRACE_SECONDS', SHORT_GRACE_SECONDS)
+    mocker.patch.object(leaked_state_guard, 'HANG_BACKSTOP_SECONDS', SHORT_GRACE_SECONDS)
     monkeypatch.setenv(EXISTING_VARIABLE, EXISTING_VALUE)
 
     result = run_inner_tests(
@@ -484,57 +485,80 @@ def test_a_thread_that_ends_within_the_grace_is_not_a_leak():
     assert not thread.is_alive()
 
 
-def thread_ending_as_the_grace_starts(*, name: str, mocker: MockerFixture) -> threading.Thread:
-    """Start a thread that ends as soon as the check first waits for a thread: within any grace.
+class StandInThread:
+    """A thread as the guard sees it: a name, a join and whether it is alive."""
 
-    Args:
-        name: The thread's name.
-        mocker: Patches Thread.join to release the thread first, then really join.
+    def __init__(self, *, name: str, ends_when_joined: bool) -> None:
+        """Start alive.
+
+        Args:
+            name: Its name.
+            ends_when_joined: Whether a join ends it (else it never ends).
+
+        """
+        self.name = name
+        self.ends_when_joined = ends_when_joined
+        self.alive = True
+        self.join_timeouts: list[float | None] = []
+
+    def join(self, timeout: float | None = None) -> None:
+        """Note the wait, and end if this thread ends when joined."""
+        self.join_timeouts.append(timeout)
+        if self.ends_when_joined:
+            self.alive = False
+
+    def is_alive(self) -> bool:
+        """Return whether it still runs.
+
+        Returns:
+            Whether it does.
+
+        """
+        return self.alive
+
+
+def check_stand_in_threads(*, threads: list[StandInThread], mocker: MockerFixture) -> list[str]:
+    """Run the thread check on stand-in threads, on a clock that never moves.
 
     Returns:
-        The running thread.
+        What the check told.
 
     """
-    release = threading.Event()
-    thread = threading.Thread(target=release.wait, name=name, daemon=True)
-    thread.start()
-    real_join = threading.Thread.join
-
-    def release_then_join(self: threading.Thread, timeout: float | None = None) -> None:
-        release.set()
-        real_join(self, timeout=timeout)
-
-    mocker.patch.object(threading.Thread, 'join', autospec=True, side_effect=release_then_join)
-    return thread
+    check = watch_threads()
+    mocker.patch.object(threading, 'enumerate', return_value=threads)
+    mocker.patch.object(clock, 'raw_counter_seconds', return_value=100.0)
+    return check()
 
 
-def test_a_stopped_engine_thread_still_running_is_a_leak_with_no_grace(mocker):
-    """An AI link thread alive as the check starts fails, though it ends within the grace.
+def test_an_ai_link_thread_is_waited_for_until_it_ends_not_given_a_grace(mocker):
+    """Its stop waits for it, so it is waited for up to the hang backstop, not the short grace.
 
-    Its stop waits for it, so alive here means never stopped or a stop that gave up: the bug
-    bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md hid inside the grace.
+    A grace would be a wall-clock deadline: a healthy, slow stop would fail as a leak
+    (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md).
     """
-    check = watch_threads()
-    thread = thread_ending_as_the_grace_starts(name=ai_link.THREAD_NAME, mocker=mocker)
+    link_thread = StandInThread(name=ai_link.THREAD_NAME, ends_when_joined=True)
+    other_thread = StandInThread(name='planted-other', ends_when_joined=True)
 
-    leaks = check()
+    leaks = check_stand_in_threads(threads=[link_thread, other_thread], mocker=mocker)
 
-    assert not thread.is_alive()
-    assert leaks == [
-        (
-            f'the thread {ai_link.THREAD_NAME!r} still runs after the test (its stop waits for it, '
-            'so it was never stopped or its stop gave up)'
-        )
-    ]
+    assert leaks == []
+    assert link_thread.join_timeouts == [leaked_state_guard.HANG_BACKSTOP_SECONDS]
+    assert other_thread.join_timeouts == [leaked_state_guard.THREAD_GRACE_SECONDS]
 
 
-def test_another_thread_ending_within_the_grace_still_passes(mocker):
-    """The same thread under another name is waited for, and passes: only the named lose grace."""
-    check = watch_threads()
-    thread = thread_ending_as_the_grace_starts(name='planted-other', mocker=mocker)
+def test_an_ai_link_thread_that_never_ends_fails_as_hung_with_the_stacks(mocker):
+    """Past the backstop it is told as hung, with every thread's stack to say where it stuck."""
+    link_thread = StandInThread(name=ai_link.THREAD_NAME, ends_when_joined=False)
 
-    assert check() == []
-    assert not thread.is_alive()
+    leaks = check_stand_in_threads(threads=[link_thread], mocker=mocker)
+
+    assert leaks[0] == (
+        f'hung: the thread {ai_link.THREAD_NAME!r} did not end within '
+        f'{leaked_state_guard.HANG_BACKSTOP_SECONDS} s of the test (its stop waits for it)'
+    )
+    assert leaks[1].startswith("every thread's stack:\n")
+    assert 'test_an_ai_link_thread_that_never_ends_fails_as_hung_with_the_stacks' in leaks[1]
+    assert len(leaks) == 2
 
 
 def test_only_pytests_own_variable_is_not_judged(monkeypatch):

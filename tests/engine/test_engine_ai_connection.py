@@ -32,7 +32,13 @@ from glitchygames.scenes import Scene, SceneManager
 from glitchygames.testing.keys import qwerty_scancode
 from tests.ai_service_stand_in import install
 from tests.replay.replay_helpers import rewrite_recording
-from tests.test_ai_link import KEY_PRESS, WAIT_SECONDS, FakeService
+from tests.test_ai_link import (
+    KEY_PRESS,
+    WAIT_SECONDS,
+    FakeService,
+    make_stop_wait_a_hang_backstop,
+    refuse_every_connection_at_once,
+)
 
 # These runs can't be --headless, which turns AI off, so on the dummy driver SCALED asks for a
 # renderer it doesn't have (BUGS.md #178 item 32). Expected here, and harmless to what's tested
@@ -48,6 +54,8 @@ ARGUMENTS = ['--windowed', '--resolution', '320x240', '--log-level', 'warning']
 # Paced, as uncapped frames would run out before the link had a moment to connect. A run that
 # gets its proposal ends long before this: it only bounds a broken link, at about 10 s
 MAXIMUM_FRAMES = 1200
+# The watching scenes' pace
+SCENE_FRAMES_PER_SECOND = 120.0
 # Why a run that ends on the AI's key presents a different number of frames each time
 PROPOSAL_ARRIVES_IN_REAL_TIME = (
     "the run quits on the frame the AI's key arrives, sent over a real socket from the link's "
@@ -64,7 +72,7 @@ class ProposalWatchingScene(Scene):
     """Quits once it's received the AI's key press, or after too many frames."""
 
     NAME = 'Proposal Watching Scene'
-    TARGET_FPS = 120.0
+    TARGET_FPS = SCENE_FRAMES_PER_SECOND
     keys_received: ClassVar[list[int]] = []
     maximum_frames: ClassVar[int] = MAXIMUM_FRAMES
 
@@ -86,6 +94,12 @@ class ProposalWatchingScene(Scene):
     @override
     def on_key_up_event(self: Self, event: Any) -> None:
         """Nothing here reads a release."""
+
+
+@pytest.fixture(autouse=True)
+def stop_waits_as_a_hang_backstop(monkeypatch):
+    """Make every link's stop here wait for its thread, bounded only as a hang."""
+    make_stop_wait_a_hang_backstop(monkeypatch=monkeypatch)
 
 
 @pytest.fixture
@@ -227,21 +241,6 @@ def test_a_proposal_reaches_the_scene_and_the_session_ends_with_the_run(
     assert fake_service.sessions_closed.wait(timeout=WAIT_SECONDS), 'hung: the session never closed'
 
 
-def link_has_tried_to_connect(*, scene: Scene) -> bool:
-    """Return whether the run's link has run its control script and tried to connect.
-
-    Args:
-        scene: The running scene.
-
-    Returns:
-        Whether it has; a run with no link (a replay) has nothing to wait for.
-
-    """
-    engine = scene.scene_manager.game_engine
-    link = None if engine is None else engine.ai_link
-    return link is None or link.state is LinkState.RECONNECTING
-
-
 class LinkWatchingScene(ProposalWatchingScene):
     """Quits once the link has tried to connect, so its control script has run.
 
@@ -253,28 +252,32 @@ class LinkWatchingScene(ProposalWatchingScene):
 
     NAME = 'Link Watching Scene'
     tried_to_connect: ClassVar[bool] = False
+    # A hang backstop, not a deadline: WAIT_SECONDS of frames at the scene's own rate
+    HANG_BACKSTOP_FRAMES = int(WAIT_SECONDS * SCENE_FRAMES_PER_SECOND)
 
     @override
     def dt_tick(self: Self, dt: float) -> None:
         """Quit on the frame the link reports it tried to connect."""
         super().dt_tick(dt)
         engine = self.scene_manager.game_engine
-        if (
-            engine is not None
-            and engine.ai_link is not None
-            and link_has_tried_to_connect(scene=self)
-        ):
+        link = None if engine is None else engine.ai_link
+        if link is not None and link.state is LinkState.RECONNECTING:
             type(self).tried_to_connect = True
             self.scene_manager.quit()
 
 
 @pytest.mark.draws_frames
 @pytest.mark.frames_vary(reason=LINK_TRIES_IN_REAL_TIME)
-def test_a_service_that_never_answers_leaves_the_game_running(installed, monkeypatch):
-    """Nothing listening is only a state: the run plays out, and ends as it would have."""
+def test_a_service_that_never_answers_leaves_the_game_running(installed, monkeypatch, mocker):
+    """Nothing listening is only a state: the run plays out, and ends as it would have.
+
+    Refused at once, as a closed port refuses on a Mac: on Windows a real refused connect takes
+    seconds (CI job 4022), which no backstop here should have to cover.
+    """
     links_connect_to(url=NOTHING_LISTENING_URL, monkeypatch=monkeypatch)
+    refuse_every_connection_at_once(mocker)
     LinkWatchingScene.keys_received = []
-    LinkWatchingScene.maximum_frames = MAXIMUM_FRAMES
+    LinkWatchingScene.maximum_frames = LinkWatchingScene.HANG_BACKSTOP_FRAMES
     LinkWatchingScene.tried_to_connect = False
     with command_line(ARGUMENTS):
         engine = GameEngine(game=LinkWatchingScene)
@@ -282,7 +285,7 @@ def test_a_service_that_never_answers_leaves_the_game_running(installed, monkeyp
     engine.start()
 
     assert LinkWatchingScene.tried_to_connect, (
-        f'hung: the link never tried to connect in {MAXIMUM_FRAMES} frames'
+        f'hung: the link never tried to connect in {LinkWatchingScene.HANG_BACKSTOP_FRAMES} frames'
     )
     assert installed.read_text(encoding='utf-8').strip() == 'start'
     assert LinkWatchingScene.keys_received == []
@@ -318,12 +321,7 @@ def test_a_run_with_ai_replays_exactly_with_no_service(scene, fake_service, tmp_
 
 
 class TypingScene(ProposalWatchingScene):
-    """Opens the console at frame 5, types while a real key is held, closes it, then quits.
-
-    Its frames count from the one where the link has tried to connect, so the run never quits
-    with the link's control script still running
-    (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md).
-    """
+    """Opens the console at frame 5, types while a real key is held, closes it, then quits."""
 
     NAME = 'Typing Scene'
     KEYS: ClassVar[dict[int, list[tuple[int, int, str]]]] = {
@@ -338,17 +336,12 @@ class TypingScene(ProposalWatchingScene):
     }
     releases_received: ClassVar[list[int]] = []
     console_frames: ClassVar[int] = 0
-    # Frames since the link tried to connect (each instance counts its own)
-    script_frames = 0
 
     @override
     def dt_tick(self: Self, dt: float) -> None:
-        """Post this frame's keys, as a player would press them, once the link has tried."""
+        """Post this frame's keys, as a player would press them."""
         super().dt_tick(dt)
-        if not link_has_tried_to_connect(scene=self):
-            return
-        self.script_frames += 1
-        for event_type, key, unicode in self.KEYS.get(self.script_frames, []):
+        for event_type, key, unicode in self.KEYS.get(self.frames_run, []):
             post_input_event(
                 pygame.event.Event(
                     event_type,
@@ -366,17 +359,23 @@ class TypingScene(ProposalWatchingScene):
 
 
 @pytest.mark.draws_frames
-@pytest.mark.frames_vary(reason=LINK_TRIES_IN_REAL_TIME)
-def test_typing_in_the_console_reaches_neither_the_game_nor_the_recording(tmp_path, monkeypatch):
+def test_typing_in_the_console_reaches_neither_the_game_nor_the_recording(
+    tmp_path, monkeypatch, mocker
+):
     """The whole path on a real engine: the game sees one clean press and release of its own key.
 
-    The recording then replays exactly, with no AI, no console and no service.
+    The recording then replays exactly, with no AI, no console and no service. The link is made,
+    with its console, but its thread is not started: the console's typing never reads it, and a
+    thread running a real child process beside the frames would end the run at no fixed frame
+    (or quit with its control script still running), so the drawn frames could not be compared
+    between drivers.
     """
     root = tmp_path / 'install'
     root.mkdir()
     install(root=root)
     monkeypatch.setenv(INSTALL_ROOT_ENVIRONMENT_VARIABLE, str(root))
     links_connect_to(url=NOTHING_LISTENING_URL, monkeypatch=monkeypatch)
+    link_start = mocker.patch.object(AiLink, 'start', autospec=True)
     recording = tmp_path / 'typed.jsonl.gz'
     TypingScene.keys_received = []
     TypingScene.releases_received = []
@@ -384,9 +383,7 @@ def test_typing_in_the_console_reaches_neither_the_game_nor_the_recording(tmp_pa
     with command_line([*ARGUMENTS, '--record-trace', str(recording)]):
         GameEngine(game=TypingScene).start()
 
-    assert pygame.K_F13 in TypingScene.keys_received, (
-        f'hung: the link never tried to connect in {MAXIMUM_FRAMES} frames'
-    )
+    link_start.assert_called_once()
     assert TypingScene.keys_received == [pygame.K_w, pygame.K_F13]
     assert TypingScene.releases_received == [pygame.K_w]
 

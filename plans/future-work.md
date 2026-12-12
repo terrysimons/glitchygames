@@ -842,9 +842,16 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   0.1 s sleep; `tests/test_ai_console.py`'s `wait_for`, `wait_until_the_request_reached`,
   `wait_for_input` and four inline 10 s deadlines fail as a wrong result;
   `tests/events/test_voice.py` and `src/apps/bitmappy/tests/test_bitmappy_voice.py` assert a real
-  thread started or stopped within 2 s. Also unverified there: what `ai-service.sh start` leaves
-  running when a game quits before its link opens a session (the link no longer launches it after
-  a stop, but one already running finishes).
+  thread started or stopped within 2 s.
+
+- **A game that quits during its link's launch still starts the AI service** (triage item 4.2 of
+  bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md): the link checks the
+  stop before it launches `ai-service.sh start`, but a launch already under way at the stop (a
+  fork slowed by load) completes after the game has gone, and no session ever opens. Check
+  against the real service whether it then keeps its models loaded: rule 6 of `ai_link.py` says
+  the service stops them when the last session closes, and here none ever opened. If it does,
+  decide the remedy (the service stopping models that no session has claimed within a time, or the
+  link asking the service to stop when it was the one that started it and no session opened).
 
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the

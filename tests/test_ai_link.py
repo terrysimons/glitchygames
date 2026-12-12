@@ -50,6 +50,22 @@ KEY_PRESS = {
 }
 
 
+def make_stop_wait_a_hang_backstop(*, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make a link's stop wait for its thread as long as any wait here: only a hang ends it.
+
+    The product's STOP_JOIN_SECONDS (1 s) keeps a game's quit quick; in a test, a stop that gave up
+    after it would be a wall-clock deadline failing as a wrong result (STOPPING where STOPPED was
+    asserted). A test of the stop giving up patches it itself.
+    """
+    monkeypatch.setattr(ai_link, 'STOP_JOIN_SECONDS', WAIT_SECONDS)
+
+
+@pytest.fixture(autouse=True)
+def stop_waits_as_a_hang_backstop(monkeypatch):
+    """Make every link's stop here wait for its thread, bounded only as a hang."""
+    make_stop_wait_a_hang_backstop(monkeypatch=monkeypatch)
+
+
 def wait_until(condition: Any) -> None:
     """Wait for a condition the link's thread will make true; fail as hung after WAIT_SECONDS."""
     deadline = clock.raw_counter_seconds() + WAIT_SECONDS
@@ -344,8 +360,8 @@ def test_stop_ends_the_wait_to_reconnect(tmp_path, mocker):
     """A game quitting with nothing listening is not held up, and leaves no thread behind."""
     install(root=tmp_path)
     refuse_every_connection_at_once(mocker)
-    # Far longer than stop's own wait for the thread
-    mocker.patch.object(ai_link, 'RECONNECT_DELAY_SECONDS', 30.0)
+    # Far longer than stop's own wait for the thread, so only an interrupted wait passes
+    mocker.patch.object(ai_link, 'RECONNECT_DELAY_SECONDS', 10 * WAIT_SECONDS)
     link = AiLink(
         locations=ServiceLocations.in_one_folder(root=tmp_path),
         session_url='ws://127.0.0.1:9/v1/session',
@@ -466,7 +482,7 @@ def test_stop_never_reports_stopped_while_its_thread_runs(tmp_path, mocker, capl
     assert any('did not end' in message for message in caplog.messages)
     thread.join(timeout=WAIT_SECONDS)
     assert not thread.is_alive(), 'hung: the control script was released and never returned'
-    # Its failure, reported after the stop, replaces nothing
+    # Ended: the state is STOPPED, whatever the thread reported on its way out
     assert link.state is LinkState.STOPPED
 
 
@@ -486,7 +502,11 @@ def test_a_stop_before_the_control_script_runs_means_it_never_runs(tmp_path):
 
 
 def test_nothing_replaces_stopping_once_a_stop_is_asked(tmp_path):
-    """A state the thread reports after the stop is dropped: stopping is the last word."""
+    """A state the thread reports after the stop is dropped: stopping is the last word.
+
+    Read privately: the drop is visible publicly only while the thread still runs, and a held
+    thread reports nothing to drop.
+    """
     link = AiLink(locations=ServiceLocations.in_one_folder(root=tmp_path))
     link.stop()
 
@@ -494,6 +514,30 @@ def test_nothing_replaces_stopping_once_a_stop_is_asked(tmp_path):
 
     assert link._state is LinkState.STOPPING
     assert link.state is LinkState.STOPPED
+
+
+def test_a_stopped_link_never_starts_again(tmp_path):
+    """Starting a stopped link starts no thread and runs no control script: it stays STOPPED."""
+    calls = install(root=tmp_path)
+    link = AiLink(locations=ServiceLocations.in_one_folder(root=tmp_path))
+    link.stop()
+
+    link.start()
+
+    assert link._thread is None
+    assert link.state is LinkState.STOPPED
+    assert not calls.exists()
+
+
+@pytest.mark.parametrize('state', [LinkState.STOPPING, LinkState.STOPPED])
+def test_only_stop_reports_stopping_or_stopped(tmp_path, state):
+    """STOPPED is a fact the thread's end makes, never a state set by hand."""
+    link = AiLink(locations=ServiceLocations.in_one_folder(root=tmp_path))
+
+    with pytest.raises(ValueError, match=f'Only stop\\(\\) reports {state.value}'):
+        link.state = state
+
+    assert link.state is LinkState.NOT_STARTED
 
 
 def test_messages_for_the_game_reach_the_inbox_in_order(service, started_link):

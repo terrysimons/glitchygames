@@ -25,14 +25,16 @@ The rules:
    an unbounded backlog, and the newest proposal is the one worth having.
 6. The service stops the models when the last session closes, a crashed game's included. Nothing
    here has to, and ``stop`` only closes this game's session.
-7. ``STOPPED`` is a fact, never a request: the link reports it only once its thread has ended.
-   ``stop`` waits ``STOP_JOIN_SECONDS`` at most (a teardown must not hang on a control script that
-   takes its time); a thread still running then is ``STOPPING``, and a warning says so. It is not
-   waited for again, nor its control script killed (that could leave the service half started):
-   it changes nothing once stopping, and the state reads ``STOPPED`` the moment it ends. A stop that
-   comes before the thread runs the control script means the script never runs: a game that has
-   gone must not start the service
-   (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md).
+7. ``STOPPED`` is a fact, never a request: the link reports it only once its thread has ended, and
+   only ``stop`` produces it or ``STOPPING``. ``stop`` waits ``STOP_JOIN_SECONDS`` at most (a
+   teardown must not hang on a control script that takes its time); a thread still running then is
+   ``STOPPING``, and a warning says so. It is not waited for again, nor its control script killed
+   (that could leave the service half started), and the state reads ``STOPPED`` the moment it ends.
+   Once stopping, the thread reports no new state and starts nothing new, but a step already under
+   way finishes: a stop that comes before the thread reaches its launch means the control script
+   never runs, while a launch already under way (a fork slowed by load) still completes after the
+   stop, and so still starts the service for a game that has gone. A stopped link never starts
+   again (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md).
 
 Where the service is: ``service_locations()``, which every module and script follows
 (plans/lucid-circuit-linux.md, 6.1). A Mac has one folder; Linux has two roots, the programs
@@ -237,6 +239,10 @@ class LinkState(StrEnum):
     STOPPED = 'stopped'
 
 
+# The states only stop() reports (rule 7)
+STOP_STATES = frozenset({LinkState.STOPPING, LinkState.STOPPED})
+
+
 class AiLink:
     """One game's session with the local AI service."""
 
@@ -281,13 +287,23 @@ class AiLink:
 
     @state.setter
     def state(self, state: LinkState) -> None:
-        """Report a new state, unless the link has been asked to stop: nothing replaces that."""
+        """Report a new state, unless the link has been asked to stop: nothing replaces that.
+
+        Raises:
+            ValueError: For ``STOPPING`` or ``STOPPED``, which only ``stop`` reports (rule 7).
+
+        """
+        if state in STOP_STATES:
+            message = f'Only stop() reports {state.value}'
+            raise ValueError(message)
         with self._state_lock:
             if not self._stopping.is_set():
                 self._state = state
 
     def start(self) -> None:
-        """Start the link's thread and return at once. A stopped link stays stopped."""
+        """Start the link's thread and return at once. A stopped link starts nothing (rule 7)."""
+        if self._stopping.is_set():
+            return
         self.state = LinkState.STARTING
         self._thread = threading.Thread(target=self._run, name=THREAD_NAME, daemon=True)
         self._thread.start()
@@ -298,8 +314,9 @@ class AiLink:
         The state is ``STOPPED`` once the thread has ended, and ``STOPPING`` until then (rule 7).
         """
         with self._state_lock:
-            self._stopping.set()
+            # STOPPING first: a reader seeing the stop asked sees it too (the getter takes no lock)
             self._state = LinkState.STOPPING
+            self._stopping.set()
         if self._thread is None:
             return
         self._thread.join(timeout=STOP_JOIN_SECONDS)
@@ -329,7 +346,7 @@ class AiLink:
         A daemon thread's exception would only print: AI failing must not disturb the game at all.
         """
         try:
-            # A game that has gone must not start the service (rule 7)
+            # A game that has gone must not start the service, if the stop comes in time (rule 7)
             if self._stopping.is_set():
                 return
             if self._start_service():

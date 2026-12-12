@@ -6,7 +6,7 @@ What it is: a pytest plugin, kept from the triage of the flaky
 starts an AI link it records, in seconds since the link's ``start()``:
 
 - ``link_start``: the engine starts the link (its thread starts at once), with the load average
-  and the wall-clock time;
+  (None on Windows, which has none) and the wall-clock time;
 - ``run_command_enter`` / ``run_command_return``: the link's thread runs ``ai-service.sh start``
   (fork, exec and the script itself);
 - ``link_stop_enter`` / ``link_stop_return``: the teardown's ``AiLink.stop()`` and its bounded wait,
@@ -39,6 +39,7 @@ from __future__ import annotations
 import faulthandler
 import json
 import os
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -141,7 +142,8 @@ def timed_link_start(*, timeline: Timeline, links: list[ai_link.AiLink]) -> Call
 
     def start(self: ai_link.AiLink) -> None:
         links.append(self)
-        timeline.note('link_start', load=os.getloadavg()[0], wall=str(clock.wall_clock_time()))
+        load = None if sys.platform == 'win32' else os.getloadavg()[0]
+        timeline.note('link_start', load=load, wall=str(clock.wall_clock_time()))
         real_start(self)
 
     return start
@@ -173,7 +175,7 @@ def timed_link_stop(*, timeline: Timeline) -> Callable[..., None]:
 
 
 def timed_run_command[**Parameters, Result](
-    real_run_command: Callable[Parameters, Result], *, timeline: Timeline
+    *, real_run_command: Callable[Parameters, Result], timeline: Timeline
 ) -> Callable[Parameters, Result]:
     """Wrap ``process.run_command`` to time a control script's launch, delaying it if asked.
 
@@ -247,7 +249,9 @@ def ai_link_timeline(monkeypatch: pytest.MonkeyPatch) -> Iterator[Timeline]:
     monkeypatch.setattr(ai_link.AiLink, 'start', timed_link_start(timeline=timeline, links=links))
     monkeypatch.setattr(ai_link.AiLink, 'stop', timed_link_stop(timeline=timeline))
     monkeypatch.setattr(
-        process, 'run_command', timed_run_command(real_run_command, timeline=timeline)
+        process,
+        'run_command',
+        timed_run_command(real_run_command=real_run_command, timeline=timeline),
     )
     monkeypatch.setattr(GameEngine, 'start', timed_engine_start(timeline=timeline))
     yield timeline
