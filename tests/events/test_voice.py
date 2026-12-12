@@ -174,13 +174,13 @@ class TestProbeMicrophoneBackend:
         mock_mic_cls.__name__ = 'CustomBackend'
 
         manager = VoiceEventManager.__new__(VoiceEventManager)
-        mocker.patch.object(type(manager), 'log')
+        log = mocker.patch.object(type(manager), 'log')
 
         manager._probe_microphone_backend(mock_mic_cls)
 
-        manager.log.info.assert_called_once()  # type: ignore[unresolved-attribute]
+        log.info.assert_called_once()
         # Log uses %s format: ("Voice backend selected: %s", backend_name)
-        format_args = manager.log.info.call_args[0]  # type: ignore[unresolved-attribute]
+        format_args = log.info.call_args[0]
         assert 'Voice backend selected' in format_args[0]
         assert format_args[1] == 'CustomBackend'
 
@@ -192,13 +192,13 @@ class TestProbeMicrophoneBackend:
         mock_mic_cls.__name__ = 'FailingBackend'
 
         manager = VoiceEventManager.__new__(VoiceEventManager)
-        mocker.patch.object(type(manager), 'log')
+        log = mocker.patch.object(type(manager), 'log')
 
         manager._probe_microphone_backend(mock_mic_cls)
 
-        manager.log.exception.assert_called_once()  # type: ignore[unresolved-attribute]
+        log.exception.assert_called_once()
         # Log uses %s format: ("Voice backend probe failed for %s", backend_name)
-        format_args = manager.log.exception.call_args[0]  # type: ignore[unresolved-attribute]
+        format_args = log.exception.call_args[0]
         assert 'Voice backend probe failed' in format_args[0]
         assert format_args[1] == 'FailingBackend'
 
@@ -253,12 +253,12 @@ class TestSetupMicrophone:
         mock_sr.Microphone.side_effect = OSError('No audio device')
 
         manager = VoiceEventManager.__new__(VoiceEventManager)
-        mocker.patch.object(type(manager), 'log')
+        log = mocker.patch.object(type(manager), 'log')
 
         manager._setup_microphone()
 
         assert manager.microphone is None
-        manager.log.error.assert_called_once()  # type: ignore[unresolved-attribute]
+        log.warning.assert_called_once()
 
     def test_setup_microphone_not_available(self, mocker):
         """Test _setup_microphone when speech recognition is not available."""
@@ -278,12 +278,12 @@ class TestSetupMicrophone:
         mock_sr.Microphone.side_effect = AttributeError('missing attribute')
 
         manager = VoiceEventManager.__new__(VoiceEventManager)
-        mocker.patch.object(type(manager), 'log')
+        log = mocker.patch.object(type(manager), 'log')
 
         manager._setup_microphone()
 
         assert manager.microphone is None
-        manager.log.error.assert_called_once()  # type: ignore[unresolved-attribute]
+        log.warning.assert_called_once()
 
     def test_setup_microphone_success(self, mocker):
         """Test _setup_microphone succeeds when microphone initializes properly."""
@@ -293,17 +293,22 @@ class TestSetupMicrophone:
         mock_sr.Microphone.return_value = mock_microphone
 
         manager = VoiceEventManager.__new__(VoiceEventManager)
-        mocker.patch.object(type(manager), 'log')
+        log = mocker.patch.object(type(manager), 'log')
 
         manager._setup_microphone()
 
         assert manager.microphone is mock_microphone
-        manager.log.info.assert_called_once()  # type: ignore[unresolved-attribute]
+        log.info.assert_called_once()
 
 
 class TestListenLoop:
     """Test _listen_loop edge cases and speech recognition paths."""
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'glitchygames.events.voice',
+        'Cannot start listen loop: speech recognition not available',
+    )
     def test_listen_loop_no_speech_recognition(self, mocker):
         """Test _listen_loop exits immediately when speech recognition unavailable."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=False)
@@ -320,6 +325,9 @@ class TestListenLoop:
         with pytest.raises(MissingValueError, match=r'^the speech_recognition package is missing$'):
             manager._listen_and_process_once(source=object())
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.events.voice', 'Cannot start listen loop: microphone not available'
+    )
     def test_listen_loop_no_microphone(self, mocker):
         """Test _listen_loop exits when microphone is None."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=True)
@@ -422,6 +430,9 @@ class TestListenLoop:
         assert mock_recognizer.recognize_google.call_count == 2
         command_callback.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.events.voice', 'Speech recognition service error', count=2
+    )
     def test_listen_loop_handles_request_error(self, mocker):
         """Test _listen_loop handles RequestError and waits before retrying."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=True)
@@ -502,6 +513,9 @@ class TestListenLoop:
         assert call_count[0] == 2
         mock_recognizer.recognize_google.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.events.voice', 'Error in voice recognition loop', count=2
+    )
     def test_listen_loop_handles_oserror(self, mocker):
         """Test _listen_loop handles OSError and sleeps before retrying."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=True)
@@ -568,6 +582,9 @@ class TestListenLoop:
 class TestStartStopListening:
     """Test start_listening and stop_listening edge cases."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.events.voice', 'Voice recognition is already listening'
+    )
     def test_start_listening_already_listening(self, mocker):
         """Test start_listening when already listening logs warning."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=True)
@@ -586,6 +603,12 @@ class TestStartStopListening:
         # Should not have created a thread
         assert manager.listen_thread is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.events.voice', 'Cannot start listening: microphone not available'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.events.voice', 'Failed to initialize microphone'
+    )
     def test_start_listening_no_microphone(self, mocker):
         """Test start_listening logs error when microphone not available."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=True)
@@ -601,6 +624,11 @@ class TestStartStopListening:
 
         assert manager.is_listening is False
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.events.voice',
+        'Cannot start listening: speech recognition not available',
+    )
     def test_start_listening_no_speech_recognition(self, mocker):
         """Test start_listening warns when speech recognition unavailable."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=False)
@@ -611,6 +639,9 @@ class TestStartStopListening:
 
         assert manager.is_listening is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.events.voice', 'Voice recognition thread did not stop cleanly'
+    )
     def test_stop_listening_thread_alive_after_join(self, mocker):
         """Test stop_listening warns when thread does not stop cleanly."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=False)
@@ -739,6 +770,9 @@ class TestIsAvailable:
 
         assert manager.is_available() is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.events.voice', 'Failed to initialize microphone'
+    )
     def test_is_available_false_when_no_microphone(self, mocker):
         """Test is_available returns False when microphone is None."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=True)
@@ -971,6 +1005,11 @@ class TestVoiceRecognitionManagerNegative:
         assert 'test command' in manager.commands
         assert manager.commands['test command'] == callback
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.events.voice',
+        'Cannot start listening: speech recognition not available',
+    )
     def test_start_listening_without_speech_recognition(self, mocker):
         """Test that start_listening fails gracefully without speech recognition."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=False)
@@ -1047,11 +1086,11 @@ class TestVoiceRecognitionManagerWithMicrophoneFailure:
         assert not manager.is_available()
         assert not manager.is_listening
 
-        # Verify the ERROR log message was called
-        voice_logger.error.assert_called_once()
-        # Check that the log message contains the expected content
-        call_args = voice_logger.error.call_args[0][0]
+        # A missing microphone is optional hardware: one warning
+        voice_logger.warning.assert_called_once()
+        call_args = voice_logger.warning.call_args[0][0]
         assert 'Failed to initialize microphone' in call_args
+        voice_logger.error.assert_not_called()
 
     def test_start_listening_with_microphone_failure(self, mocker, voice_logger):
         """Test that start_listening fails when microphone is not available."""
@@ -1071,13 +1110,12 @@ class TestVoiceRecognitionManagerWithMicrophoneFailure:
         manager.start_listening()
         assert not manager.is_listening
 
-        # Verify the ERROR log messages were called (should be called twice)
-        assert voice_logger.error.call_count == 2
-        # Check that both log messages contain the expected content
-        call_args_list = [call[0][0] for call in voice_logger.error.call_args_list]
-        assert any('Failed to initialize microphone' in msg for msg in call_args_list)
-        assert any(
-            'Cannot start listening: microphone not available' in msg for msg in call_args_list
+        # The missing microphone warns once; asking to listen without one is an error
+        voice_logger.warning.assert_called_once()
+        assert 'Failed to initialize microphone' in voice_logger.warning.call_args[0][0]
+        voice_logger.error.assert_called_once()
+        assert (
+            'Cannot start listening: microphone not available' in voice_logger.error.call_args[0][0]
         )
 
 
@@ -1174,6 +1212,11 @@ class TestVoiceRecognitionManagerPositive:
         assert manager.microphone is not None, 'Microphone should be available'
         assert manager.is_available()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.events.voice',
+        'Cannot start listening: speech recognition not available',
+    )
     def test_start_listening_without_speech_recognition_expected(self, mocker):
         """Without speech_recognition installed, start_listening does not start listening.
 
@@ -1211,11 +1254,11 @@ class TestVoiceRecognitionManagerPositive:
         assert manager.microphone is None
         assert not manager.is_available()
 
-        # Verify the ERROR log message was called
-        voice_logger.error.assert_called_once()
-        # Check that the log message contains the expected content
-        call_args = voice_logger.error.call_args[0][0]
+        # A missing microphone is optional hardware: one warning
+        voice_logger.warning.assert_called_once()
+        call_args = voice_logger.warning.call_args[0][0]
         assert 'Failed to initialize microphone' in call_args
+        voice_logger.error.assert_not_called()
 
     def test_voice_manager_without_speech_recognition(self, mocker):
         """Test VoiceRecognitionManager when speech recognition is not available."""
@@ -1316,13 +1359,12 @@ class TestVoiceRecognitionManagerPositive:
         manager.start_listening()
         assert not manager.is_listening
 
-        # Verify the ERROR log messages were called (should be called twice)
-        assert voice_logger.error.call_count == 2
-        # Check that both log messages contain the expected content
-        call_args_list = [call[0][0] for call in voice_logger.error.call_args_list]
-        assert any('Failed to initialize microphone' in msg for msg in call_args_list)
-        assert any(
-            'Cannot start listening: microphone not available' in msg for msg in call_args_list
+        # The missing microphone warns once; asking to listen without one is an error
+        voice_logger.warning.assert_called_once()
+        assert 'Failed to initialize microphone' in voice_logger.warning.call_args[0][0]
+        voice_logger.error.assert_called_once()
+        assert (
+            'Cannot start listening: microphone not available' in voice_logger.error.call_args[0][0]
         )
 
     def test_stop_listening(self, mocker):

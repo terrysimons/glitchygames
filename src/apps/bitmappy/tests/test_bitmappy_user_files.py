@@ -9,7 +9,7 @@ from glitchygames.user_files import install_user_files
 
 # A real sprite file from Bitmappy's sprite library (package data), named 'bttlaxe.get' in its
 # [sprite] table
-SPRITE_FILE = SPRITE_CONFIG_DIR / 'battle_axe.toml'
+SPRITE_FILE = SPRITE_CONFIG_DIR / 'battle_axe.8-bit+.sprite.gg.toml'
 
 
 class RecordingUserFiles:

@@ -20,7 +20,7 @@ per-pixel alpha image blits through alpha blending; an image in another format i
 every blit).
 
 It imports only the standard library, pygame and glitchygames, so the same file runs in the
-browser bundle (scripts/measure_browser_frames.py copies it there, and browser/boot.py calls
+browser bundle (scripts/measure_browser_frames.py copies it there, and browser/browser_boot.py calls
 ``install_in_browser``) and on the desktop:
 
     uv run python -m scripts.frame_phase_probe zombies-aint-my-neighbors --seconds 8 \
@@ -503,7 +503,7 @@ def summarize_ticks(*, ticks: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 
 def install_in_browser(*, settings: dict[str, Any], emit: Callable[[str], None]) -> FrameProbe:
-    """Install a probe from boot_config.json's ``frame_probe`` settings (browser/boot.py).
+    """Install a probe from boot_config.json's ``frame_probe`` settings (browser_boot.py).
 
     Args:
         settings: ``measure_seconds``, ``warmup_seconds`` and ``scene_name`` (optional).

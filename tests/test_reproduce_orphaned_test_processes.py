@@ -28,8 +28,14 @@ from glitchygames.exit_codes import ExitCode
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from glitchygames.process import RunningProcess
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # How long a killed process may take to be reaped by launchd (or init)
 GONE_WITHIN_SECONDS = 10.0
+# How long the stand-in test may take to start its child, however loaded the machine
+CHILD_STARTED_WITHIN_SECONDS = 60.0
 # A stand-in test: a child in a session of its own (naming the test's tmp_path, as a test's
 # children do), its pid written to child.pid, then a wait; its cleanup ends the child
 STAND_IN_TEST = textwrap.dedent(
@@ -151,11 +157,33 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
     """Giving up still sweeps: the script must not leave the orphans it measures (final review).
 
     The stand-in starts its child, never writes ``child.pid`` (the ``game`` moment), and waits;
-    the script gives up after its (shortened) wait, stops the run and sweeps before the run's
-    temporary directory is removed.
+    the script gives up, stops the run and sweeps before the run's temporary directory is
+    removed. It gives up once the stand-in's child exists, not after a fixed wait: a 5-second wait
+    lost to a slow start under heavy load, giving up before the child it must sweep was started
+    (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md, its 2026-12-02
+    recurrence). The give-up after a real timeout is tested by
+    test_a_run_that_never_reaches_the_moment_is_reported.
     """
-    mocker.patch.object(reproducer, 'MOMENT_TIMEOUT_SECONDS', 5.0)
     child_pid_path = tmp_path / 'stand-in-child.pid'
+
+    def give_up_once_the_child_has_started(
+        *, when: str, run: RunningProcess[str], temporary: Path
+    ) -> bool:
+        """Never reach the moment: give up once the stand-in's child exists, at any load.
+
+        Returns:
+            False: the moment never comes.
+
+        """
+        del when, temporary
+        deadline = time.monotonic() + CHILD_STARTED_WITHIN_SECONDS
+        while not child_pid_path.exists():
+            if run.poll() is not None or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        return False
+
+    mocker.patch.object(reproducer, 'reach_the_moment', give_up_once_the_child_has_started)
     test_path = tmp_path / 'test_never_ready.py'
     test_path.write_text(
         textwrap.dedent(
@@ -181,6 +209,9 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
     status = main(['stop-command', 'game', '--test', str(test_path)])
 
     assert status == ExitCode.INTERNAL_ERROR
+    assert child_pid_path.exists(), (
+        f'the stand-in never started its child within {CHILD_STARTED_WITHIN_SECONDS} s'
+    )
     child_pid = int(child_pid_path.read_text(encoding='utf-8'))
     # A killed process lingers as a zombie until launchd (or init) reaps it: wait for it to go
     deadline = time.monotonic() + GONE_WITHIN_SECONDS

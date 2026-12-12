@@ -500,7 +500,13 @@ class TestSpriteLibraryBenchmarks:
 
     @pytest.mark.parametrize(
         'sprite_name',
-        ['battle_axe.toml', 'berry_bush.toml', 'big_heart.toml', 'book.toml', 'colors.toml'],
+        [
+            'battle_axe.8-bit+.sprite.gg.toml',
+            'berry_bush.8-bit+.sprite.gg.toml',
+            'big_heart.8-bit+.sprite.gg.toml',
+            'book.8-bit+.sprite.gg.toml',
+            'colors.8-bit+.sprite.gg.toml',
+        ],
     )
     def test_sprite_load_and_render(self, benchmark, sprite_name):
         """Load a library sprite and blit it onto a fresh surface."""

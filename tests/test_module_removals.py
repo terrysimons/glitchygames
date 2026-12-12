@@ -26,6 +26,8 @@ from tests.module_removals import (
     LoadInProgress,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # A stand-in module's name: nothing imports it
@@ -77,6 +79,7 @@ def test_a_patch_dict_end_records_what_it_removed_and_where(recorder, mocker, re
     assert removal.whole_dictionary
     assert removal.on_main_thread
     assert removal.thread_name == threading.main_thread().name
+    assert removal.thread_ident == threading.get_ident()
     assert removal.test_node_id == request.node.nodeid
     assert any(line.startswith(f'{__file__}:') for line in removal.stack)
     assert len(removal.stack) <= STACK_LINES_KEPT
@@ -861,3 +864,66 @@ def test_a_removal_is_placed_among_the_load_probes_events(recorder, mocker, stan
 
     assert "between the load probe's events: after #41, up to still running" in running
     assert "between the load probe's events: after #41, up to #43" in ended
+
+
+def test_a_pytester_restore_names_its_thread_and_carries_a_stack(recorder):
+    """The same for the other whole-dictionary restore, run for real on a named thread."""
+    snapshot = SysModulesSnapshot()
+    idents: list[int] = []
+
+    def restore_from_a_thread() -> None:
+        idents.append(threading.get_ident())
+        snapshot.restore()
+
+    thread = threading.Thread(target=restore_from_a_thread, name='the-restoring-thread')
+    thread.start()
+    thread.join()
+
+    removal = recorder.removals()[0]
+    assert removal.made_by.startswith('pytester SysModulesSnapshot.restore')
+    assert removal.thread_name == 'the-restoring-thread'
+    assert removal.thread_ident == idents[0]
+    assert removal.stack[0].endswith(' restore_from_a_thread')
+
+
+RESTORES_ITS_OWN_IMPORT = 'import sys\nsys.restore_hook()\n'
+
+
+@pytest.mark.parametrize('restore_by', ['patch-dict-stop', 'pytester-snapshot'])
+def test_a_restore_during_an_import_is_marked_mid_import_and_still_fails_the_import(
+    recorder, tmp_path, monkeypatch, mocker, restore_by
+):
+    """The triage reproduction: a restore run by a module's own body breaks its import, unchanged.
+
+    The recording marks every whole-dictionary entry it made as overlapping that import, on the
+    same thread, and the KeyError is importlib's own.
+    """
+    package = tmp_path / 'restore_mid_import_package'
+    package.mkdir()
+    (package / '__init__.py').write_text('')
+    (package / 'leaf.py').write_text(RESTORES_ITS_OWN_IMPORT)
+    monkeypatch.syspath_prepend(tmp_path)
+    if restore_by == 'patch-dict-stop':
+        patcher = mocker.mock_module.patch.dict(sys.modules)
+        patcher.start()
+        restore = patcher.stop
+    else:
+        restore = SysModulesSnapshot().restore
+    monkeypatch.setattr(sys, 'restore_hook', restore, raising=False)
+
+    with pytest.raises(KeyError, match=r'restore_mid_import_package\.leaf'):
+        importlib.import_module('restore_mid_import_package.leaf')
+
+    assert 'restore_mid_import_package' not in sys.modules
+    during = LoadInProgress(module='restore_mid_import_package.leaf', same_thread=True)
+    entries = recorder.removals()
+    assert entries
+    for removal in entries:
+        assert removal.whole_dictionary
+        assert during in removal.may_overlap
+        assert 'MAY OVERLAP AN IMPORT' in module_removals.removal_report(removal)
+    made_by = {removal.made_by.partition(' (')[0] for removal in entries}
+    if restore_by == 'patch-dict-stop':
+        assert made_by == {'patch.dict(sys.modules) ending'}
+    else:
+        assert made_by == {'pytester SysModulesSnapshot.restore'}

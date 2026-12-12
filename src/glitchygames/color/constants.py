@@ -23,7 +23,12 @@ MAX_PER_PIXEL_ALPHA = 254
 ALPHA_TRANSPARENCY_THRESHOLD = 128
 
 # --- Transparency key ---
-# Magenta (255, 0, 255) is used as the transparency key color
+# The transparency key: magenta at alpha 0. Only alpha 0 hides a pixel (sprite clean-up Task 5b);
+# every transparent pixel a sprite loads holds this color, and a save writes it with the key's
+# glyph, TRANSPARENCY_KEY_GLYPH in the animated sprite module
+TRANSPARENCY_KEY_COLOR = (255, 0, 255, 0)
+# Magenta's red, green and blue: the key's color, and what sprite format version 0 and 1 files
+# write the key as (opaque magenta, which those versions read as the key on any glyph)
 MAGENTA_TRANSPARENCY_KEY = (255, 0, 255)
 
 _default_colors: Default = Default()

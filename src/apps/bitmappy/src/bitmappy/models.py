@@ -5,18 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel
-
-
-class MockEvent(BaseModel):
-    """Lightweight mock event for internal file-loading calls."""
-
-    text: str
-
-
-class GGUnhandledMenuItemError(Exception):
-    """Glitchy Games Unhandled Menu Item Error."""
-
 
 @dataclass
 class AIRequest:

@@ -16,6 +16,7 @@ import pytest
 from glitchygames.audio.disk_cache import (
     SOUND_CACHE_ROOT_VARIABLE,
     DiskSoundCache,
+    engine_sounds_directory,
     sounds_directory,
 )
 from glitchygames.audio.effects import Effect, Tone
@@ -138,6 +139,30 @@ def test_list_names_every_folder_then_the_total(cache_root, capsys):
     assert lines[1].endswith('(stale)')
     assert not lines[2].endswith('(stale)')
     assert lines[3].startswith('total: 3 folders')
+
+
+def _write_engine_sounds(root: Path, *, version: int, count: int) -> None:
+    """Write ``count`` sounds into the engine folder for a render version, as an engine would."""
+    directory = engine_sounds_directory(root=root, render_version=version)
+    cache = DiskSoundCache(directory=directory, limit_bytes=64 * 1024 * 1024)
+    for index in range(count):
+        cache.write(
+            identity_key=f'{index:02x}' + 'e' * 30,
+            samples_int16=np.zeros(100, dtype=np.int16),
+            peak=0.5,
+            sample_rate=RATE,
+        )
+
+
+def test_list_names_the_engine_folder_beside_the_games(cache_root, capsys):
+    """The engine folder is listed under its own name, beside the games'."""
+    _write_engine_sounds(cache_root, version=CURRENT, count=2)
+    _write_sounds(cache_root, game=THIS_GAME, version=CURRENT, count=1)
+
+    assert command.main(['sound-cache-list']) == ExitCode.SUCCESS
+
+    names = [line.split(':')[0] for line in capsys.readouterr().out.splitlines()]
+    assert f'engine render {CURRENT}' in names
 
 
 def test_size_counts_every_sound_and_the_stale_bytes_apart(cache_root, capsys):
@@ -355,6 +380,9 @@ def test_clear_listening_removes_only_the_listening_files(cache_root, capsys):
     assert len(list(cache_root.rglob('*.wav'))) == 6
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', "--sound-cache-clear --listening: the listening WAVs are no game's; cle"
+)
 def test_clear_listening_for_a_game_is_refused(cache_root, tmp_path, capsys):
     """The listening files are no game's: --listening with --game, or on a game, is refused."""
     game = _game_script(tmp_path, name='game', exit_code=ExitCode.SUCCESS)
@@ -431,17 +459,24 @@ def test_clear_on_the_game_removes_only_its_folders(cache_root, options, left, c
 
 
 def test_fill_on_the_game_writes_its_sounds_into_its_folder(cache_root, capsys):
-    """Its declared sound plus the CRT power-on's six, in its own folder."""
+    """Its declared sound in its own folder; the CRT power-on's six in the engine folder."""
     ENGINE_SOUND_CACHE.clear()
 
     status = sound_cache_fill_on_the_game(options={}, game=GameWithOneSound)
 
     assert status == ExitCode.SUCCESS
     folder = sounds_directory(root=cache_root, game=THIS_GAME, render_version=CURRENT)
-    assert len(list(folder.rglob('*.wav'))) == 1 + 6
-    assert capsys.readouterr().out.startswith(f'{THIS_GAME}: 7 sounds written, 0 already kept')
+    assert len(list(folder.rglob('*.wav'))) == 1
+    engine_folder = engine_sounds_directory(root=cache_root, render_version=CURRENT)
+    assert len(list(engine_folder.rglob('*.wav'))) == 6
+    output = capsys.readouterr().out
+    assert output.startswith(f'{THIS_GAME}: 7 sounds written, 0 already kept')
+    # Where they went: the game's folder and, for the engine's own, the engine folder
+    assert str(folder) in output
+    assert str(engine_folder) in output
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', 'is empty, so there is no sound cache')
 @pytest.mark.parametrize('handler', GAME_HANDLERS, ids=lambda handler: handler.__name__)
 def test_every_game_flag_without_a_disk_cache_is_refused(handler, monkeypatch, caplog):
     """The refusal is logged as an error, naming the flag and the variable."""

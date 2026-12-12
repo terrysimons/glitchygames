@@ -21,8 +21,8 @@
   check" item 1 narrowed to the pure-math spaces and the NES palette). Part 1:
   [sprites as text](2026-11-17-sprite-color-profiles-1-sprite-text.md), shipped in #220, its
   record kept by #234.
-- **Branch:** a new branch from main, `feature/sprite-color-profiles-2-converter` (part 1's branch
-  merged as #220, so nothing is stacked).
+- **Branch:** `feature/mascot-demo` (the owner, 2026-11-23: "Keep it on this branch"), stacked on
+  `docs/spare-credits-exploration-plan`, so the Mascot demo uses the converter as it lands.
 
 **Goal:** Profiles (how many colors one sprite may use) and color spaces (which colors exist) as
 engine data; a sprite file's `profile` and `color_space` kept by the sprite; and a converter, sprite
@@ -61,6 +61,11 @@ type-check as 3.14, the browser builds' Pyodide, so use only what 3.14 has), pyd
   `uv run ty check`, then the tests. Engine change: every game's, the demos' and Bitmappy's sprite
   tests run with it (`uv run pytest --dummy-only src/games src/demos src/apps tests/sprites
   tests/test_workspace_sprite_files.py`).
+- Converted files carry the format header (`[glitchygames]`, `kind = "sprite"`, the current
+  `version`; `sprites/sprite_toml.py`, docs/glitchygames/sprites/index.md): the converter writes
+  through `write_sprite_toml`, which always writes it, and reads through `parse_sprite_toml`, which
+  upgrades an older file. A key or table only the converter's output uses (a future `enhance` or
+  `[ramps]`) raises the version, with a converter from the version before it.
 - No file in the repository changes unless a task names it: no shipped sprite gains a `profile`
   or `color_space` key in this part (open question 3).
 
@@ -258,8 +263,11 @@ These answers win over the question text below wherever they differ.
    the keys of the profile and color-space registry. Each registry entry carries its
    human-readable label, derived from the id ("8-bit+ · 9-bit RGB" on screen and in the docs);
    no label is ever stored in a file, so rewording one changes no file.
-3. **No labels on shipped sprites in this part.** `art.build` labels the Zombies sprites in the
-   step that holds the game to its profile.
+3. **Every shipped sprite is labeled `8-bit+`** (the owner, 2026-11-23, replacing 2026-11-20's
+   "no labels on shipped sprites in this part"): 8-bit+, the NES's whole 64-color master palette,
+   is the default profile, and every shipped sprite fits it, Zombies included (its art generator
+   writes the label, so its output still equals the committed files). Test and QuickLook fixtures
+   stay as they are.
 4. **Bitmappy: a warning only.** It keeps both keys through save and logs when a save no longer
    conforms. A palette-limited canvas is a later part.
 5. **Snapping:** grid spaces (`rgb24`, `rgb15`, `rgb12`, `rgb9`, `rgb6`, `web-safe`) snap each
@@ -271,6 +279,31 @@ These answers win over the question text below wherever they differ.
    `mega-drive`), a measured list from a credited source beside `nes`. The rule: grid spaces are
    pure math, snapped per channel; hardware palettes are measured lists, searched perceptually.
 7. **Yes, the `convert-sprite` tool** (Task 7).
+
+### Decided by the owner (2026-11-23), while building the Mascot demo's owls
+
+1. **Built on `feature/mascot-demo`**, not a branch of its own.
+2. **Every profile × color space**, for every owl in the Mascot demo, **converted at run time**:
+   the demo commits only each owl's original file and a copy named for its profile and color
+   space (`nixie-16-bit-plus-rgba32.toml`), and converts on the fly to the one chosen.
+3. **See-through areas in spaces with no partial alpha are dithered, not dropped.** A large
+   translucent area (fog, a ghost) becomes a pattern of opaque and transparent pixels, a
+   checkerboard at half opacity (the 16-bit-era trick), so it still reads; thin rims (a 1-pixel
+   glow or halo) keep the half-opacity rule. (The designer's refinement, to confirm: the pattern is
+   an ordered 4 × 4 Bayer threshold on each pixel's alpha, so denser fog stays denser and half
+   opacity is exactly the checkerboard. The builder defines "large" and "thin" and tests both
+   with Kelvin's fog and a halo.)
+4. **Shipped sprites below 8-bit+ are redrawn as full 8-bit+ art** (the owner, 2026-11-23:
+   "for anything that is using a tiny amount of colors, let's actually rework those to be
+   8-bit+", "anything below 8-bit+", Zombies included, on this branch). Each keeps its frames,
+   timing, animation names, silhouette and hitboxes; it may be drawn larger for detail ("You can
+   make the sprites larger, too"): Brave Adventurer's and Drawing Fire's sprites, drawn at 2x
+   today, are redrawn at twice the resolution and drawn at 1x, the same size on screen; Zombies,
+   drawn at 1x, keeps its size. Golden replays whose drawn frames change are re-recorded
+   deliberately.
+5. **The glyph generator is built first, on the same branch** (the 2026-11-16 design in
+   `plans/future-work.md`), so profiles above 64 colors (16-bit+, High Color, True Color) can hold
+   their colors; until a sprite has more than 64 colors, those profiles convert as relabels.
 
 ### The questions as asked
 
@@ -543,7 +576,9 @@ deliberately, the project's rule on goldens).
   animation names, intervals, loops, hitboxes, tags, transitions and game tables are equal. A
   snap-only conversion leaves every pixel block byte-identical.
 - **Transparency:** the pixels that were transparent are exactly those that are transparent after;
-  an opaque pixel never becomes transparent, except through the on/off rule, tested at alpha 127,
+  an opaque pixel never becomes transparent, except through the on/off rule (and, for large
+  translucent areas, the 2026-11-23 dither, which is deterministic and turns half opacity into an
+  exact checkerboard), tested at alpha 127,
   128 and 255 (`save-sparkle.toml`'s 128 becomes opaque, flame's alpha 0 becomes the key in
   `rgb24`, stays as written in `rgba32`).
 - **The key is not a color:** never snapped (a key stays magenta in `nes`, which has no magenta),
@@ -649,16 +684,16 @@ existing check).
 
 - The named hardware palettes (C64, CGA, ZX Spectrum, Game Boy and phosphor tints), community
   palettes, the measured 9-bit table: the later part of this branch, each with its credited source.
-- The glyph generator (the master's non-goal): converting down never needs more than 64 glyphs.
-- Wiring a converted sprite into a game, palette swaps, cycling, fades, #61's engine swatches.
+- Wiring a converted sprite into a game (except the Mascot demo's run-time switching, decision
+  2026-11-23 #2), palette swaps, cycling, fades, #61's engine swatches.
 - The AI service's route and the tools (parts 3 and 4); the console (part 5).
 - A Bitmappy profile display or a palette-limited canvas (open question 4).
 
 ## Left to the builder
 
 - The measurement of conversion time and, from it, whether Task 6 sweeps the full matrix.
-- Whether Ward weighting beats closest-pair on Dex (decision 8), decided by looking at the output,
-  recorded either way.
+- Whether Ward weighting beats closest-pair on Dex and the Mascot demo's owls (decision 8),
+  decided by looking at the output, recorded either way.
 - Names of private helpers and the order of commits within a task.
 
 ## Audit 2026-11-20

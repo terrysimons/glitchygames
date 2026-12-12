@@ -1,7 +1,7 @@
 """Tests for tests/host_sleep_guard.py: a failing test whose window held a host sleep says so.
 
 The host's sleep is a stand-in reader (a clock that reports a sleep on every read, or never, or
-a scripted list of readings), so nothing here sleeps the machine; one test reads the real clocks
+one an inner test sets forward), so nothing here sleeps the machine; one test reads the real clocks
 to show the detector works here.
 """
 
@@ -115,35 +115,21 @@ class SleepingClock:
         return self.total
 
 
-class ScriptedClock:
-    """A stand-in for the host's sleep reader returning fixed readings, one per read, in order."""
+class SettableClock:
+    """A stand-in for the host's sleep reader whose sleep an inner test sets (``seconds``)."""
 
-    def __init__(self, *, readings: list[float]) -> None:
-        """Hold the readings.
-
-        Args:
-            readings: Each read's value, in order; a read past the last fails the inner run.
-
-        """
-        self.readings = list(readings)
-        self.reads = 0
+    def __init__(self) -> None:
+        """Start at no sleep."""
+        self.seconds = 0.0
 
     def __call__(self) -> float:
-        """Return the next reading.
+        """Return the sleep so far, however often it is read.
 
         Returns:
             Seconds.
 
-        Raises:
-            LookupError: When every reading was read (the plugin read more often than scripted).
-
         """
-        if self.reads >= len(self.readings):
-            message = f'read {self.reads + 1} of {len(self.readings)} scripted readings'
-            raise LookupError(message)
-        reading = self.readings[self.reads]
-        self.reads += 1
-        return reading
+        return self.seconds
 
 
 class ReportCollector:
@@ -266,49 +252,91 @@ def test_a_noted_test_carries_the_sleep_in_the_junit_report(pytester, monkeypatc
     assert JUNIT_PROPERTY not in testcases['test_passes']
 
 
-# The inner run for the window tests: one passing test, then one failing in its call
+# A test failing in its call and again in its teardown (pytest's JUnit XML then writes it twice)
+DOUBLE_FAILURE_TESTS = """
+import pytest
+
+
+@pytest.fixture
+def broken_teardown():
+    yield
+    raise RuntimeError('the teardown failed')
+
+
+def test_fails_twice(broken_teardown):
+    raise AssertionError('a deadline ran out')
+"""
+
+
+def test_a_test_failing_twice_carries_the_junit_property_once(pytester, monkeypatch):
+    """A call failure and a teardown error in one test: no JUnit testcase holds it twice."""
+    monkeypatch.setattr(
+        'tests.host_sleep_guard.host_sleep_reader',
+        lambda: SleepingClock(step=SLEEP_PER_READ_SECONDS),
+    )
+    pytester.makepyfile(test_inner_run=DOUBLE_FAILURE_TESTS)
+
+    result = pytester.runpytest_inprocess(*INNER_RUN_ARGUMENTS, '--junitxml=j.xml')
+
+    result.assert_outcomes(failed=1, errors=1)
+    junit = (pytester.path / 'j.xml').read_text(encoding='utf-8')
+    testcases = [
+        chunk for chunk in junit.split('<testcase ')[1:] if ' name="test_fails_twice"' in chunk
+    ]
+    assert testcases
+    assert all(chunk.count(f'<property name="{JUNIT_PROPERTY}"') == 1 for chunk in testcases)
+
+
+# The inner run for the window tests: test_one passes, test_two fails. The host "sleeps" when a
+# test body sets the plugin's own reader (a SettableClock) forward, so the window is set by where
+# the sleep happens, not by how often the plugin reads
 WINDOW_TESTS = """
-def test_one():
-    pass
+from tests.host_sleep_guard import PLUGIN_NAME
+
+SLEEP_IN = {sleep_in!r}
 
 
-def test_two():
+def sleep(request):
+    request.config.pluginmanager.get_plugin(PLUGIN_NAME).read_slept_seconds.seconds = 100.0
+
+
+def test_one(request):
+    if SLEEP_IN == 'test_one':
+        sleep(request)
+
+
+def test_two(request):
+    if SLEEP_IN == 'test_two':
+        sleep(request)
     raise AssertionError('a real failure')
 """
-# The plugin's reads in that run, in order: the trial read at configure, the session's start,
-# test_one's setup, test_two's setup, test_two's failing call report, the terminal summary
-WINDOW_READS = ('trial', 'session', 'one setup', 'two setup', 'two call', 'summary')
 
 
 def run_window_tests(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, *, readings: list[float]
-) -> tuple[pytest.RunResult, dict[tuple[str, str | None], pytest.TestReport], ScriptedClock]:
-    """Run WINDOW_TESTS with the plugin reading ``readings`` (one per WINDOW_READS entry).
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, *, sleep_in: str
+) -> tuple[pytest.RunResult, dict[tuple[str, str | None], pytest.TestReport]]:
+    """Run WINDOW_TESTS with the host sleeping 100 s during the test named ``sleep_in``.
 
     Returns:
-        The run's result, its reports by (test name, phase), and the clock (its read count).
+        The run's result, and its reports by (test name, phase).
 
     """
-    clock = ScriptedClock(readings=readings)
-    monkeypatch.setattr('tests.host_sleep_guard.host_sleep_reader', lambda: clock)
-    pytester.makepyfile(test_inner_run=WINDOW_TESTS)
+    monkeypatch.setattr('tests.host_sleep_guard.host_sleep_reader', SettableClock)
+    pytester.makepyfile(test_inner_run=WINDOW_TESTS.format(sleep_in=sleep_in))
     collector = ReportCollector()
     result = pytester.runpytest_inprocess(*INNER_RUN_ARGUMENTS, plugins=[collector])
-    return result, collector.by_phase(), clock
+    return result, collector.by_phase()
 
 
-def test_a_sleep_before_a_test_started_does_not_note_its_failure(pytester, monkeypatch):
-    """A sleep between test_one's setup and test_two's setup is not test_two's.
+def test_a_sleep_during_an_earlier_test_does_not_note_a_later_failure(pytester, monkeypatch):
+    """The host slept during test_one, which passed: test_two's real failure gets no note.
 
     A real failure after a sleep earlier in the run must not be waved off as "rerun it"; the run
     still ends with the session line.
     """
-    result, reports, clock = run_window_tests(
-        pytester, monkeypatch, readings=[0.0, 0.0, 0.0, 100.0, 100.0, 100.0]
-    )
+    result, reports = run_window_tests(pytester, monkeypatch, sleep_in='test_one')
 
     result.assert_outcomes(passed=1, failed=1)
-    assert clock.reads == len(WINDOW_READS)
     assert host_sleep_sections(reports['test_two', 'call']) == []
     assert 'host sleep: the host slept 100.0 s during this run; no failing test spanned it' in (
         result.outlines
@@ -316,13 +344,10 @@ def test_a_sleep_before_a_test_started_does_not_note_its_failure(pytester, monke
 
 
 def test_a_sleep_inside_a_test_notes_its_failure(pytester, monkeypatch):
-    """A sleep between test_two's setup and its call report is test_two's."""
-    result, reports, clock = run_window_tests(
-        pytester, monkeypatch, readings=[0.0, 0.0, 0.0, 0.0, 100.0, 100.0]
-    )
+    """The host slept during test_two itself: its failure gets the note."""
+    result, reports = run_window_tests(pytester, monkeypatch, sleep_in='test_two')
 
     result.assert_outcomes(passed=1, failed=1)
-    assert clock.reads == len(WINDOW_READS)
     assert host_sleep_sections(reports['test_two', 'call']) == [failure_note(slept_seconds=100.0)]
 
 

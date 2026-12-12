@@ -342,7 +342,7 @@ uv run glitchygames-client "16x16 mushroom" \
 
 ### Terminal Preview
 
-When the response includes TOML content, the client automatically displays a colorized ASCII preview of the sprite in the terminal. Static sprites show a single preview; animated sprites show all frames grouped by animation sequence. Without `-o`, the TOML itself is printed to stdout.
+When the response includes TOML content, the client automatically displays a colorized ASCII preview of the sprite in the terminal. Static sprites show a single preview; animated sprites show all frames grouped by animation sequence. Each pixel is a block in the color it shows over a two-tone checkerboard, as in Bitmappy's canvas: a transparent pixel shows its check, a translucent one its color blended over the check, an opaque one its own color (magenta included). Without color support (not a terminal, or `NO_COLOR` set) the pixels print as their glyphs. Without `-o`, the TOML itself is printed to stdout.
 
 ### Exit Codes
 

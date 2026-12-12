@@ -32,6 +32,13 @@ built by the same functions (``event_batch_records``, ``recorded_frame``).
   whether it paced its frames, versions, ``measured_at``, ``rebaselined_from``, the hash
   scheme); one entry for a fresh recording, and a rebaseline puts its own in front
   (glitchygames/recording_history.py).
+  And ``fonts`` (``FONTS_HEADER_FIELD``, ``fonts_header``): every font the game declares
+  (``resolver.declared_font_ids``) as it resolved at the game's start, one ``FontRecord`` each
+  (``font_id``, and either ``sha256``, the catalog SHA-256 of the file its own face was drawn
+  from, or ``fallback_id``, the face the fallback chain drew it with; glitchygames/fonts/
+  fallback.py). A replay pins them or refuses (glitchygames/replay/driver.py, rule 1). It needed
+  no format version: a header field is never compared, and a recording without it (every one
+  made before it) pins nothing.
 - Exactly one frame line per main-loop frame, numbered 0, 1, 2, ... in order: transition
   frames, paused frames, frames where nothing changed, and a final frame whose active scene
   is None (``scene: null``, no sprites) included.
@@ -266,6 +273,7 @@ from glitchygames.events.base import (
     NAMED_CUSTOM_EVENT_TYPES,
     event_type_name,
 )
+from glitchygames.fonts.fallback import recorded_font
 from glitchygames.input.state import IDLE_INPUT, snapshot_changes
 from glitchygames.recording_history import (
     AUDIO_SECONDS_FIELD,
@@ -363,6 +371,10 @@ RECORDED_AT_HEADER_FIELD = 'recorded_at'
 # records to this process's ids (``custom_event_type_remap``; BUGS.md #211.1). A recording
 # without it was made with ``LEGACY_CUSTOM_EVENT_TYPES``
 CUSTOM_EVENT_TYPES_HEADER_FIELD = 'custom_event_types'
+# The declared fonts as they resolved at the game's start (``fonts_header``; resolver.FontRecord):
+# a replay pins them or refuses (glitchygames/replay/driver.py, rule 1). Absent in a recording
+# made before it, which pins nothing
+FONTS_HEADER_FIELD = 'fonts'
 
 # Event record fields and origins
 EVENT_TYPE_FIELD = 'type'
@@ -1137,6 +1149,25 @@ def event_origin(*, event: pygame.event.Event, pending: list[tuple[int, dict[str
     if post is not None or event.type >= pygame.USEREVENT:
         return INTERNAL_ORIGIN
     return EXTERNAL_ORIGIN
+
+
+def fonts_header(*, font_ids: Iterable[str], game_package: str | None) -> list[dict[str, Any]]:
+    """Return the header's ``FONTS_HEADER_FIELD`` value: each declared font as it resolves now.
+
+    Args:
+        font_ids: The game's declared fonts (``resolver.declared_font_ids``), in order.
+        game_package: The game's top-level package (``resolver.game_font_package``), or None.
+
+    Returns:
+        One ``FontRecord`` per id, JSON-safe (``font_id``, ``sha256``, ``fallback_id``), in order:
+        the face's own file by its SHA-256, or the fallback face that draws it
+        (``fallback.recorded_font``).
+
+    """
+    return [
+        recorded_font(font_id=font_id, game_package=game_package).model_dump(mode='json')
+        for font_id in font_ids
+    ]
 
 
 def custom_event_types_header() -> dict[str, int]:

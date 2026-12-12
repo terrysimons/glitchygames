@@ -44,6 +44,10 @@ pitch = "C4"
 envelope = "pluck"
 filter = { type = "high_pass", cutoff = 900.0 }
 
+# Normalized: its chord's three notes at full level would sum past full scale and clip
+[instruments.tone]
+normalize = true
+
 [instruments.tone.sources.main]
 wave = "organ_pad"
 

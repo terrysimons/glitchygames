@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from src.apps.bitmappy.tests.sprite_library_support import SPRITE_LIBRARY_FILE_COUNT
+
 import bitmappy
 from bitmappy import SPRITE_CONFIG_DIR, utils
-
-# The sprite library's size when it moved with Bitmappy (2026-10-26)
-SPRITE_LIBRARY_FILE_COUNT = 71
 
 
 def test_the_sprite_library_is_package_data():

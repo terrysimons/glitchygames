@@ -75,5 +75,7 @@ def hide_test_windows() -> bool:
     """
     if not hides_test_windows(environment=os.environ):
         return False
-    pygame.display.set_mode = hidden_set_mode(pygame.display.set_mode)
+    # The only way to hide windows games open themselves (SDL2 has no setting for it): a ty
+    # suppression, the owner's yes, 2026-11-29
+    pygame.display.set_mode = hidden_set_mode(pygame.display.set_mode)  # ty: ignore[invalid-assignment]
     return True

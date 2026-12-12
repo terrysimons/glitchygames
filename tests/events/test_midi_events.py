@@ -15,6 +15,7 @@ import pytest
 
 from glitchygames.events import (
     HashableEvent,
+    MidiEvent,
     MidiEvents,
     MidiEventStubs,
     UnhandledEventError,
@@ -89,13 +90,13 @@ class TestMidiEvents:
         scene = Scene(options=dict(EVENT_TEST_OPTIONS))
         manager = MidiEventManager(game=scene)
 
-        event = HashableEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127)
         # Should raise UnhandledEventError (no logging before raise)
         with pytest.raises(UnhandledEventError, match='Unhandled event'):
             manager.on_midi_in_event(event)
         with pytest.raises(UnhandledEventError, match='Unhandled event'):
             manager.on_midi_out_event(
-                HashableEvent(pygame.MIDIOUT, device_id=1, status=144, data1=60, data2=127),
+                MidiEvent(pygame.MIDIOUT, device_id=1, status=144, data1=60, data2=127),
             )
 
     def test_midi_in_event(self):
@@ -104,7 +105,7 @@ class TestMidiEvents:
         manager = MidiEventManager(game=scene)
 
         # Test MIDI input
-        event = HashableEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127)
         manager.on_midi_in_event(event)
         assert len(scene.midi_events_received) == 1
         assert scene.midi_events_received[0][0] == 'midi_in'
@@ -120,7 +121,7 @@ class TestMidiEvents:
         manager = MidiEventManager(game=scene)
 
         # Test MIDI output
-        event = HashableEvent(pygame.MIDIOUT, device_id=1, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIOUT, device_id=1, status=144, data1=60, data2=127)
         manager.on_midi_out_event(event)
         assert len(scene.midi_events_received) == 1
         assert scene.midi_events_received[0][0] == 'midi_out'
@@ -137,7 +138,7 @@ class TestMidiEvents:
 
         # Test note on events (status 144 = 0x90)
         for note in range(60, 72):  # C4 to C5
-            event = HashableEvent(pygame.MIDIIN, device_id=1, status=144, data1=note, data2=127)
+            event = MidiEvent(pygame.MIDIIN, device_id=1, status=144, data1=note, data2=127)
             manager.on_midi_in_event(event)
             assert len(scene.midi_events_received) == 1
             assert scene.midi_events_received[0][0] == 'note_on'
@@ -153,7 +154,7 @@ class TestMidiEvents:
 
         # Test note off events (status 128 = 0x80)
         for note in range(60, 72):  # C4 to C5
-            event = HashableEvent(pygame.MIDIIN, device_id=1, status=128, data1=note, data2=0)
+            event = MidiEvent(pygame.MIDIIN, device_id=1, status=128, data1=note, data2=0)
             manager.on_midi_in_event(event)
             assert len(scene.midi_events_received) == 1
             assert scene.midi_events_received[0][0] == 'note_off'
@@ -170,7 +171,7 @@ class TestMidiEvents:
         # Test control change events (status 176 = 0xB0)
         mocker.patch('glitchygames.events.base.LOG.error')  # Suppress log messages
         for controller in range(1, 128):  # All MIDI controllers
-            event = HashableEvent(
+            event = MidiEvent(
                 pygame.MIDIIN,
                 device_id=1,
                 status=176,
@@ -189,7 +190,7 @@ class TestMidiEvents:
         # Test program change events (status 192 = 0xC0)
         mocker.patch('glitchygames.events.base.LOG.error')  # Suppress log messages
         for program in range(128):  # All MIDI programs
-            event = HashableEvent(pygame.MIDIIN, device_id=1, status=192, data1=program, data2=0)
+            event = MidiEvent(pygame.MIDIIN, device_id=1, status=192, data1=program, data2=0)
             with pytest.raises(UnhandledEventError):
                 stub.on_midi_in_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -202,7 +203,7 @@ class TestMidiEvents:
         # Test pitch bend events (status 224 = 0xE0)
         mocker.patch('glitchygames.events.base.LOG.error')  # Suppress log messages
         for bend in range(0, 16384, 1024):  # Various pitch bend values
-            event = HashableEvent(
+            event = MidiEvent(
                 pygame.MIDIIN,
                 device_id=1,
                 status=224,
@@ -221,7 +222,7 @@ class TestMidiEvents:
         # Test aftertouch events (status 208 = 0xD0)
         mocker.patch('glitchygames.events.base.LOG.error')  # Suppress log messages
         for pressure in range(128):  # All pressure values
-            event = HashableEvent(pygame.MIDIIN, device_id=1, status=208, data1=pressure, data2=0)
+            event = MidiEvent(pygame.MIDIIN, device_id=1, status=208, data1=pressure, data2=0)
             with pytest.raises(UnhandledEventError):
                 stub.on_midi_in_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -235,7 +236,7 @@ class TestMidiEvents:
         mocker.patch('glitchygames.events.base.LOG.error')  # Suppress log messages
         for note in range(60, 72):  # C4 to C5
             for pressure in range(0, 128, 16):  # Various pressure values
-                event = HashableEvent(
+                event = MidiEvent(
                     pygame.MIDIIN,
                     device_id=1,
                     status=160,
@@ -267,7 +268,7 @@ class TestMidiEvents:
 
         mocker.patch('glitchygames.events.base.LOG.error')  # Suppress log messages
         for status, data1, data2 in system_events:
-            event = HashableEvent(
+            event = MidiEvent(
                 pygame.MIDIIN,
                 device_id=1,
                 status=status,
@@ -287,7 +288,7 @@ class TestMidiEvents:
         mocker.patch('glitchygames.events.base.LOG.error')  # Suppress log messages
         for device_id in range(5):
             # Test MIDI input
-            event = HashableEvent(
+            event = MidiEvent(
                 pygame.MIDIIN,
                 device_id=device_id,
                 status=144,
@@ -299,7 +300,7 @@ class TestMidiEvents:
             # Expected to call unhandled_event and raise UnhandledEventError
 
             # Test MIDI output
-            event = HashableEvent(
+            event = MidiEvent(
                 pygame.MIDIOUT,
                 device_id=device_id,
                 status=144,
@@ -321,7 +322,7 @@ class TestMidiEvents:
         mocker.patch('glitchygames.events.base.LOG.error')  # Suppress log messages
         for velocity in velocities:
             # Test note on with different velocities
-            event = HashableEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=velocity)
+            event = MidiEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=velocity)
             with pytest.raises(UnhandledEventError):
                 stub.on_midi_in_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -345,7 +346,7 @@ class TestMidiEventProxyForwarding:
         game = MidiRecordingScene()
         manager = MidiEventManager(game=game)
 
-        event = HashableEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127)
         manager.on_midi_in_event(event)
 
         assert game.midi_events_received == [('midi_in', event)]
@@ -355,7 +356,7 @@ class TestMidiEventProxyForwarding:
         game = MidiRecordingScene()
         manager = MidiEventManager(game=game)
 
-        event = HashableEvent(pygame.MIDIOUT, device_id=1, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIOUT, device_id=1, status=144, data1=60, data2=127)
         manager.on_midi_out_event(event)
 
         assert game.midi_events_received == [('midi_out', event)]
@@ -368,7 +369,7 @@ class TestMidiEventProxyMissingHandlers:
         """Test proxy does nothing when game lacks on_midi_in_event."""
         manager = MidiEventManager(game=GameWithoutMidiHandlers())
 
-        event = HashableEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127)
 
         # Should not raise
         manager.on_midi_in_event(event)
@@ -377,7 +378,7 @@ class TestMidiEventProxyMissingHandlers:
         """Test proxy does nothing when game lacks on_midi_out_event."""
         manager = MidiEventManager(game=GameWithoutMidiHandlers())
 
-        event = HashableEvent(pygame.MIDIOUT, device_id=1, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIOUT, device_id=1, status=144, data1=60, data2=127)
 
         # Should not raise
         manager.on_midi_out_event(event)
@@ -492,6 +493,16 @@ SYNTH_OUTPUT = MidiPortInfo(interface='CoreMIDI', name='Synth', is_input=False, 
 class TestNamedMidiPorts:
     """A named port opens through the devices door, and nothing else asks about MIDI."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
     def test_a_named_input_port_opens_one_proxy(self):
         """--midi-input Keys gives one proxy keyed (MIDI_INPUT_KIND, 0) that reaches the port."""
         devices = install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT])
@@ -507,6 +518,21 @@ class TestNamedMidiPorts:
         assert [event.data1 for event in devices.read_midi_input()] == [60]
         assert proxy.get_device_info() == (b'CoreMIDI', b'Keys', 1, 0, 1)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(1) is not in the recording;',
+    )
     def test_a_named_output_port_opens_one_proxy(self):
         """--midi-output Synth gives one proxy keyed (MIDI_OUTPUT_KIND, 1); writes are dropped."""
         devices = install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT, SYNTH_OUTPUT])
@@ -518,6 +544,19 @@ class TestNamedMidiPorts:
         proxy.write_short(0x90, 60, 100)
         assert proxy.get_device_info() == (b'CoreMIDI', b'Synth', 0, 1, 1)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.midi', "MIDI midi_input port 'Nope' is not present: skipped"
+    )
     def test_a_named_port_that_is_absent_is_logged_and_skipped(self, caplog):
         """--midi-input Nope: no proxy, one warning naming it, the other port still opens."""
         devices = install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT])
@@ -531,6 +570,19 @@ class TestNamedMidiPorts:
         # The absence is an ordinary answer, recorded
         assert devices.take_enumeration_answers()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.midi', "MIDI midi_input port 'Synth' is not present: skipped"
+    )
     def test_an_input_name_does_not_match_an_output_only_port(self, caplog):
         """The kind decides: an output port is not found as an input."""
         install_stand_in_devices(descriptors=[], midi_ports=[SYNTH_OUTPUT])
@@ -540,6 +592,21 @@ class TestNamedMidiPorts:
         assert manager.ports == {}
         assert 'Synth' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.midi',
+        "MIDI midi_input port 'Keys' could not be opened: PortMidi: cannot open",
+    )
     def test_a_port_that_fails_to_open_is_logged_and_skipped(self, mocker, caplog):
         """A pygame.error from the open is treated as an absent port."""
         devices = install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT])
@@ -553,6 +620,11 @@ class TestNamedMidiPorts:
         assert 'Keys' in caplog.text
         assert 'cannot open' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.midi',
+        "MIDI midi_input port 'Keys' could not be looked up: PortMidi is gone",
+    )
     def test_a_port_that_cannot_be_looked_up_is_logged_and_skipped(self, mocker, caplog):
         """A pygame.error from the door while listing ports is logged, naming the port."""
         devices = install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT])
@@ -566,6 +638,9 @@ class TestNamedMidiPorts:
         assert 'Keys' in caplog.text
         assert 'PortMidi is gone' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.midi', "MIDI midi_input port 'Keys' could not be opened: PortMidi: Device"
+    )
     def test_a_portmidi_constructor_failure_is_skipped_and_recorded(self, mocker, caplog):
         """PortMidi's Input raises a plain Exception (bytes): skipped, logged, answer recorded."""
         midi_module = mocker.Mock()
@@ -584,6 +659,16 @@ class TestNamedMidiPorts:
         errors = [a.error for a in sources.devices().take_enumeration_answers() if a.error]
         assert errors == ['PortMidi: Device already open']
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
     def test_naming_a_port_twice_opens_it_once(self):
         """The same name twice is one proxy."""
         install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT])
@@ -599,6 +684,17 @@ class TestNamedMidiPorts:
         assert manager.ports == {}
         assert devices.take_enumeration_answers() == []
 
+    @pytest.mark.expected_log('ERROR', 'game.events', 'No proxies for <class')
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
     def test_the_proxy_no_longer_reaches_pygame_midi(self):
         """A game cannot go around the door through a proxy to pygame.midi."""
         install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT])
@@ -608,12 +704,22 @@ class TestNamedMidiPorts:
         with pytest.raises(AttributeError):
             operator.attrgetter('Input')(proxy)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
     def test_an_event_reaches_the_game_once_through_the_manager_not_the_proxy(self):
         """The manager gives an event to its game; a proxy has no handler of its own to run."""
         install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT])
         game = MidiRecordingScene()
         manager = MidiEventManager(game=game, input_names=['Keys'])
-        event = HashableEvent(pygame.MIDIIN, vice_id=0, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIIN, vice_id=0, status=144, data1=60, data2=127)
 
         manager.on_midi_in_event(event)
         manager.on_midi_out_event(event)
@@ -623,11 +729,21 @@ class TestNamedMidiPorts:
         assert not issubclass(proxy_class, MidiEvents)
         assert {'on_midi_in_event', 'on_midi_out_event'}.isdisjoint(vars(proxy_class))
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording;',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_info(0) is not in the recording;',
+    )
     def test_an_event_for_a_game_without_handlers_is_skipped_with_a_port_open(self):
         """A game with no MIDI handlers is skipped, not raised on."""
         install_stand_in_devices(descriptors=[], midi_ports=[KEYS_INPUT])
         manager = MidiEventManager(game=GameWithoutMidiHandlers(), input_names=['Keys'])
-        event = HashableEvent(pygame.MIDIIN, vice_id=0, status=144, data1=60, data2=127)
+        event = MidiEvent(pygame.MIDIIN, vice_id=0, status=144, data1=60, data2=127)
 
         manager.on_midi_in_event(event)
         manager.on_midi_out_event(event)

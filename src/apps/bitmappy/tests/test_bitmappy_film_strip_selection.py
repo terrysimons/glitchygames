@@ -56,7 +56,7 @@ def click_frame(editor, *, animation_name, frame_index):
     film_strip_sprite = editor.film_strip_sprites[animation_name]
     frame_rect = film_strip_sprite.film_strip_widget.frame_layouts[animation_name, frame_index]
     film_strip_sprite.on_left_mouse_button_down_event(
-        events.HashableEvent(
+        events.MouseButtonEvent(
             pygame.MOUSEBUTTONDOWN,
             pos=(
                 film_strip_sprite.rect.x + frame_rect.centerx,
@@ -245,7 +245,7 @@ class TestFilmStripSelection:
         local_x, local_y = find_empty_strip_position(film_strip_widget)
 
         film_strip_sprite.on_left_mouse_button_down_event(
-            events.HashableEvent(
+            events.MouseButtonEvent(
                 pygame.MOUSEBUTTONDOWN,
                 pos=(film_strip_sprite.rect.x + local_x, film_strip_sprite.rect.y + local_y),
                 button=1,

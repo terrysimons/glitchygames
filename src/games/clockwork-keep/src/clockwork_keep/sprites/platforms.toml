@@ -1,0 +1,297 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "platforms"
+description = """A floor platform tile (20 px, one rivet) for each floor: boiler, gear and clock; tiled to the platform width"""
+tags = ["terrain", "platform"]
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+
+[[animation]]
+namespace = "boiler"
+frame_interval = 1.0
+loop = true
+
+[[animation.frame]]
+namespace = "boiler"
+frame_index = 0
+pixels = """
+aaaaaaaaaaaaaaaaaaab
+cccccccccccccccccccd
+ddddddddddddddddddde
+ffffffffffffffffffff
+deegegegehhhgegegegi
+dgigggeghjklgigggegi
+ggggggeghkklfggggegi
+eegggggghllffggggggf
+egigggigiffffigggigf
+ggigigigigiggigigigf
+ffmfmffffffffmfmfffn
+nnnnnnnnnnnnnnnnnnnn
+"""
+
+[[animation]]
+namespace = "gear"
+frame_interval = 1.0
+loop = true
+
+[[animation.frame]]
+namespace = "gear"
+frame_index = 0
+pixels = """
+ooooooooooooooooooop
+qqqqqqqqqqqqqqqqqqqr
+rrrrrrrrrrrrrrrrrrrs
+tttttttttttttttttttt
+rssuuususvvvusuuusuw
+ussuuusuvxyzusuuusuw
+suwuuusuvyyztwuuusuw
+ssuuuuuuvzzttuuuuuut
+suuuuuwuwttttuuuuwut
+uuwuwuwtwuwuuwuwuwtt
+ttAAAtttAttttAAAtttB
+BBBBBBBBBBBBBBBBBBBB
+"""
+
+[[animation]]
+namespace = "clock"
+frame_interval = 1.0
+loop = true
+
+[[animation.frame]]
+namespace = "clock"
+frame_index = 0
+pixels = """
+CCCCCCCCCCCCCCCCCCCD
+EEEEEEEEEEEEEEEEEEEF
+FFFFFFFFFFFFFFFFFFFG
+HHHHHHHHHHHHHHHHHHHH
+FGGIGIGIGJJJIGIGIGIK
+FGGIIIGIJLMNIGIIIGIK
+GIIIIIGIJMMNHIIIIGIK
+GGIIIIIIJNNHHIIIIIIH
+GIIIIIKIKHHHHIIIIKIH
+IIKIKIKIKIKIIKIKIKIH
+HHOHOHHHHHHHHOHOHHHP
+PPPPPPPPPPPPPPPPPPPP
+"""
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."a"]
+red = 192
+green = 148
+blue = 100
+
+[colors."b"]
+red = 169
+green = 126
+blue = 80
+
+[colors."c"]
+red = 146
+green = 104
+blue = 62
+
+[colors."d"]
+red = 123
+green = 86
+blue = 51
+
+[colors."e"]
+red = 106
+green = 72
+blue = 43
+
+[colors."f"]
+red = 62
+green = 39
+blue = 23
+
+[colors."g"]
+red = 94
+green = 63
+blue = 37
+
+[colors."h"]
+red = 54
+green = 44
+blue = 40
+
+[colors."i"]
+red = 79
+green = 52
+blue = 30
+
+[colors."j"]
+red = 168
+green = 148
+blue = 132
+
+[colors."k"]
+red = 126
+green = 108
+blue = 96
+
+[colors."l"]
+red = 88
+green = 74
+blue = 66
+
+[colors."m"]
+red = 44
+green = 26
+blue = 16
+
+[colors."n"]
+red = 26
+green = 14
+blue = 9
+
+[colors."o"]
+red = 186
+green = 186
+blue = 198
+
+[colors."p"]
+red = 160
+green = 160
+blue = 172
+
+[colors."q"]
+red = 136
+green = 136
+blue = 147
+
+[colors."r"]
+red = 113
+green = 113
+blue = 124
+
+[colors."s"]
+red = 96
+green = 96
+blue = 106
+
+[colors."t"]
+red = 55
+green = 55
+blue = 67
+
+[colors."u"]
+red = 84
+green = 84
+blue = 94
+
+[colors."v"]
+red = 46
+green = 46
+blue = 56
+
+[colors."w"]
+red = 71
+green = 71
+blue = 81
+
+[colors."x"]
+red = 160
+green = 160
+blue = 176
+
+[colors."y"]
+red = 112
+green = 112
+blue = 128
+
+[colors."z"]
+red = 76
+green = 76
+blue = 90
+
+[colors."A"]
+red = 40
+green = 40
+blue = 51
+
+[colors."B"]
+red = 26
+green = 26
+blue = 34
+
+[colors."C"]
+red = 240
+green = 222
+blue = 160
+
+[colors."D"]
+red = 218
+green = 199
+blue = 133
+
+[colors."E"]
+red = 196
+green = 176
+blue = 108
+
+[colors."F"]
+red = 173
+green = 153
+blue = 91
+
+[colors."G"]
+red = 153
+green = 133
+blue = 76
+
+[colors."H"]
+red = 96
+green = 78
+blue = 37
+
+[colors."I"]
+red = 137
+green = 117
+blue = 64
+
+[colors."J"]
+red = 84
+green = 66
+blue = 28
+
+[colors."K"]
+red = 117
+green = 98
+blue = 51
+
+[colors."L"]
+red = 220
+green = 190
+blue = 100
+
+[colors."M"]
+red = 176
+green = 146
+blue = 64
+
+[colors."N"]
+red = 130
+green = 104
+blue = 44
+
+[colors."O"]
+red = 74
+green = 59
+blue = 27
+
+[colors."P"]
+red = 52
+green = 40
+blue = 18
+

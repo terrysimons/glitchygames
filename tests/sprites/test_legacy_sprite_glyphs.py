@@ -11,7 +11,7 @@ import pygame
 import pytest
 from scripts.raw_sprite_loader import BitmappyLegacySprite
 
-from glitchygames.sprites import SPRITE_GLYPHS
+from glitchygames.sprites import CORE_SPRITE_GLYPHS
 
 # Constants for test values
 MAX_RGB_VALUE = 255
@@ -58,7 +58,7 @@ class TestLegacySpriteGlyphs:
         config = legacy_sprite.deflate()
 
         # Check that it uses universal character set
-        glyphs = SPRITE_GLYPHS
+        glyphs = CORE_SPRITE_GLYPHS
         sections = config.sections()
 
         # Should have sprite section
@@ -107,7 +107,7 @@ class TestLegacySpriteGlyphs:
         config = legacy_sprite.deflate()
 
         # Check that it uses universal character set
-        glyphs = SPRITE_GLYPHS
+        glyphs = CORE_SPRITE_GLYPHS
         sections = config.sections()
 
         # Should have 4 color sections (one for each unique color)
@@ -172,7 +172,7 @@ class TestLegacySpriteGlyphs:
         # One color, so exactly one color section: the first glyph, mapped to red
         sections = config.sections()
         color_sections = [s for s in sections if s != 'sprite']
-        assert color_sections == [SPRITE_GLYPHS[0]], 'Should have exactly one color section'
+        assert color_sections == [CORE_SPRITE_GLYPHS[0]], 'Should have exactly one color section'
         glyph = color_sections[0]
         assert (
             config.getint(glyph, 'red'),
@@ -220,7 +220,7 @@ class TestLegacySpriteGlyphs:
             assert len(row) == TEST_PATTERN_SIZE, 'Each row should have 3 characters'
 
         # Check that characters are from universal set
-        glyphs = SPRITE_GLYPHS
+        glyphs = CORE_SPRITE_GLYPHS
         for row in rows:
             for char in row:
                 assert char in glyphs, f"Character '{char}' should be in universal glyphs"
@@ -244,7 +244,7 @@ class TestLegacySpriteGlyphs:
         assert config.get('sprite', 'name') == 'test_empty'
 
         # Should have no color sections
-        glyphs = SPRITE_GLYPHS
+        glyphs = CORE_SPRITE_GLYPHS
         sections = config.sections()
         color_sections = [s for s in sections if len(s) == 1 and s in glyphs]
         assert len(color_sections) == 0, 'Should have no color sections'
@@ -269,7 +269,7 @@ class TestLegacySpriteGlyphs:
         config = legacy_sprite.deflate()
 
         # Should have 4 color sections
-        glyphs = SPRITE_GLYPHS
+        glyphs = CORE_SPRITE_GLYPHS
         sections = config.sections()
         color_sections = [s for s in sections if len(s) == 1 and s in glyphs]
 
@@ -286,7 +286,7 @@ class TestLegacySpriteGlyphs:
                 break
 
         assert black_char is not None, 'Black color (0,0,0) should be mapped to a character'
-        assert black_char in SPRITE_GLYPHS, (
+        assert black_char in CORE_SPRITE_GLYPHS, (
             f'Black should map to a universal character, got {black_char}'
         )
 
@@ -310,7 +310,7 @@ class TestLegacySpriteGlyphs:
         config = legacy_sprite.deflate()
 
         # Check that characters are assigned in universal order
-        glyphs = SPRITE_GLYPHS
+        glyphs = CORE_SPRITE_GLYPHS
         sections = config.sections()
         color_sections = [s for s in sections if len(s) == 1 and s in glyphs]
 
@@ -340,7 +340,7 @@ class TestLegacySpriteGlyphs:
         config = legacy_sprite.deflate()
 
         # Check that it uses universal character set
-        glyphs = SPRITE_GLYPHS
+        glyphs = CORE_SPRITE_GLYPHS
         sections = config.sections()
 
         # Should have sprite section and color sections

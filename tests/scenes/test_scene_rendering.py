@@ -16,6 +16,7 @@ import pygame
 import pytest
 
 from glitchygames.backgrounds import BackgroundPattern, background_pattern_surface
+from glitchygames.checks import required
 from glitchygames.opacity import OPAQUE, has_per_pixel_alpha
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.testing.full_repaint import differing_area
@@ -74,8 +75,9 @@ def _solid_sprite(
 
     """
     sprite = SolidSprite()
-    sprite.image = pygame.Surface(rect[2:])
-    sprite.image.fill(color)
+    image = pygame.Surface(rect[2:])
+    image.fill(color)
+    sprite.image = image
     sprite.rect = pygame.Rect(rect)
     sprite._layer = layer
     sprite.dirty = 1
@@ -276,8 +278,8 @@ class TestSceneRendering:
         assert always_sprite.dirty == 2
 
         # A clean sprite whose image changed is not redrawn; the always-dirty one is
-        once_sprite.image.fill(MARKER_COLOR)
-        always_sprite.image.fill(MARKER_COLOR)
+        required(once_sprite.image, what="the sprite's image").fill(MARKER_COLOR)
+        required(always_sprite.image, what="the sprite's image").fill(MARKER_COLOR)
         scene.render(display)
         assert _rgb_at(display, (1, 1)) == SPRITE_COLOR
         assert _rgb_at(display, (11, 1)) == MARKER_COLOR
@@ -419,7 +421,7 @@ class TestSceneRenderingEdgeCases:
         scene.all_sprites.add(sprite)
         scene.render(display)
 
-        sprite.rect.x = 300
+        required(sprite.rect, what="the sprite's rect").x = 300
         sprite.dirty = 1
         scene.render(display)
 
@@ -493,8 +495,9 @@ class TestSceneBackgroundOpacity:
         """
         scene = _scene_with_background(BACKGROUND)
         translucent_sprite = SolidSprite()
-        translucent_sprite.image = pygame.Surface((20, 10), pygame.SRCALPHA)
-        translucent_sprite.image.fill((*TRANSLUCENT_SPRITE_COLOR, TRANSLUCENT_SPRITE_ALPHA))
+        translucent_image = pygame.Surface((20, 10), pygame.SRCALPHA)
+        translucent_image.fill((*TRANSLUCENT_SPRITE_COLOR, TRANSLUCENT_SPRITE_ALPHA))
+        translucent_sprite.image = translucent_image
         translucent_sprite.rect = pygame.Rect(100, 100, 20, 10)
         translucent_sprite.dirty = 1
         scene.all_sprites.add(translucent_sprite)

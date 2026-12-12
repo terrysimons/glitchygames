@@ -184,10 +184,7 @@ class SliderOperations:
         controller_id: int,
     ) -> None:
         """Stop continuous slider adjustment."""
-        if (
-            hasattr(self.handler, 'slider_continuous_adjustments')
-            and controller_id in self.handler.slider_continuous_adjustments
-        ):
+        if controller_id in self.handler.slider_continuous_adjustments:
             del self.handler.slider_continuous_adjustments[controller_id]
             self.handler.log.debug(
                 'DEBUG: Stopped continuous slider adjustment for controller %s',
@@ -196,9 +193,6 @@ class SliderOperations:
 
     def update_slider_continuous_adjustments(self) -> None:
         """Update continuous slider adjustments with acceleration."""
-        if not hasattr(self.handler, 'slider_continuous_adjustments'):
-            return
-
         current_time = clock.elapsed_seconds()
 
         for controller_id, adjustment_data in list(

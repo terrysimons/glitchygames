@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Self, override
 import pygame
 from pygame import Rect
 
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.sprites import (
     BitmappySprite,
 )
@@ -116,7 +117,7 @@ class ButtonSprite(BitmappySprite):
         """
         self.rect.x = new_x
         self.text.x = new_x  # Position relative to button
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @property
     def y(self: Self) -> int:
@@ -138,7 +139,7 @@ class ButtonSprite(BitmappySprite):
         """
         self.rect.y = new_y
         self.text.y = new_y  # Position relative to button
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @override
     def update_nested_sprites(self: Self) -> None:
@@ -161,7 +162,7 @@ class ButtonSprite(BitmappySprite):
         # The label covers the button, so it carries the button's color (BUGS.md #165)
         self.text.background_color = self.background_color
         super().on_left_mouse_button_down_event(event)
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @override
     def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
@@ -175,7 +176,7 @@ class ButtonSprite(BitmappySprite):
         # The label covers the button, so it carries the button's color (BUGS.md #165)
         self.text.background_color = self.background_color
         super().on_left_mouse_button_up_event(event)
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
 
 class CheckboxSprite(ButtonSprite):
@@ -247,4 +248,4 @@ class CheckboxSprite(ButtonSprite):
         # The base handlers dispatch the on_left_mouse_button_up_event callback, so a callback
         # can react to the toggle (BUGS.md #165)
         super().on_left_mouse_button_up_event(event)
-        self.dirty = 1
+        mark_dirty_for_redraw(self)

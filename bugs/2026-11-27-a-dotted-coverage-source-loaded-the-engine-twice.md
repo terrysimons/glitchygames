@@ -6,7 +6,14 @@
   and pit-edge checks, and the launcher recording diverging. Without it, or with `--cov=glitchygames`,
   all pass. First seen by session -99 on 7a3348672 (2026-11-26).
 - **Status**: Guarded (2026-11-27, `fix/each-engine-module-loaded-once`): the run now stops at its
-  start with the cause. The splitting itself is coverage's.
+  start with the cause. The splitting itself is coverage's. 2026-11-28, on `feature/mascot-demo`
+  (the owner's choice): the early import there reaches numpy (`sprites/frame_surface.py`), which
+  cannot load twice, so the harness's own import failed with numpy's "cannot load module more
+  than once per process" before `pytest_sessionstart` could look. The cause is now checked
+  first: importing `tests/module_copies_guard.py` (the harness does, before the engine) reads the
+  running coverage's sources and stops on a dotted project source, naming it (SystemExit with
+  USAGE_ERROR, as pytest turns a `pytest.exit` during a plugin's import into an import error).
+  The session-start check for copies stays for any other cause.
 - **Priority**: Low for CI (its runs name packages, never a dotted source); high for whoever
   measures one module, because the failures look like real gameplay bugs.
 - **Root Cause**: coverage 7.17.3 resolves a dotted source with `find_spec`, which imports the

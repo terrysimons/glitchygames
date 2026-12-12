@@ -40,12 +40,16 @@ from __future__ import annotations
 import ast
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests.ast_scanning import PROJECT_ROOT
 from tests.workspace_sources import scanned_source_files
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # pygame-ce pygame.font.Font's style setters (rule 1)
 FONT_STYLE_SETTERS = frozenset({

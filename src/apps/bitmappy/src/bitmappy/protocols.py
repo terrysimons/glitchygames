@@ -1,8 +1,15 @@
 """Protocols for the Bitmappy editor subsystem interfaces.
 
 Defines the EditorContext protocol that captures what extracted subsystem managers
-(ControllerEventHandler, AIManager, FileIOManager, FilmStripCoordinator, etc.)
+(ControllerEventHandler, FileIOManager, FilmStripCoordinator, etc.)
 need from the editor. This makes cross-class dependencies explicit and type-safe.
+
+A manager that needs only a few of the editor's members declares a narrower protocol of just
+those (``AIEditorContext`` for AIManager, ``FileIOEditorContext`` for FileIOManager): the editor
+satisfies it structurally, and a test's
+stand-in can too, without standing in for the whole editor
+(plans/2026-11-26-ty-checks-the-tests.md, step 2). Members a manager only reads are properties,
+so a class that keeps them as attributes, or as narrower types, still satisfies the protocol.
 """
 
 from __future__ import annotations
@@ -11,6 +18,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import logging
+    from collections.abc import Iterable, Mapping, Sequence
+    from contextlib import AbstractContextManager
 
     import pygame
 
@@ -29,7 +38,9 @@ if TYPE_CHECKING:
     from bitmappy.history.undo_redo import UndoRedoManager
     from bitmappy.indicators.collision import VisualCollisionManager
     from bitmappy.scroll_arrow import ScrollArrowSprite
-    from glitchygames.events import HashableEvent
+    from glitchygames.events import DropFileEvent, HashableEvent
+    from glitchygames.sprites import AnimatedSprite
+    from glitchygames.sprites.frame import SpriteFrame
     from glitchygames.ui import ColorWellSprite, SliderSprite, TabControlSprite
 
 
@@ -91,11 +102,14 @@ class EditorContext(Protocol):
     pixel_change_timer: float | None
     # True while an undo or redo applies its change, so the change is not tracked as a new one
     applying_undo_redo: bool
+    # True while an action (adding or deleting an animation, adding a frame, start-up) selects a
+    # frame as part of itself: that selection is not an undo step of its own
+    selection_recording_paused: bool
 
     # ── Selection state ──────────────────────────────────────────────────
 
-    selected_animation: str | None
-    selected_frame: int | None
+    selected_animation: str
+    selected_frame: int
     selected_frame_visible: bool
     film_strip_scroll_offset: int
     max_visible_strips: int
@@ -155,12 +169,24 @@ class EditorContext(Protocol):
         """Set the drawing color: the sliders, the color well and the canvas color."""
         ...
 
+    def toggle_eraser(self) -> None:
+        """Turn the eraser on or off: painting leaves the transparency key while it is on."""
+        ...
+
     def update_film_strip_visibility(self) -> None:
         """Update which film strips are visible based on scroll offset."""
         ...
 
     def update_scroll_arrows(self) -> None:
         """Update scroll arrow visibility based on scroll position."""
+        ...
+
+    def frames_by_animation(self) -> Mapping[str, Sequence[SpriteFrame]]:
+        """The edited sprite's frames by animation, as they are now (the live lists)."""
+        ...
+
+    def selection_not_recorded(self) -> AbstractContextManager[None]:
+        """Pause recording frame selections as undo steps for the length of a ``with`` block."""
         ...
 
     def on_film_strip_frame_selected(
@@ -189,3 +215,256 @@ class EditorContext(Protocol):
         ...
 
     # Note: undo/redo system initialization is handled by EditorSetup delegate
+
+
+class TextBox(Protocol):
+    """A text box whose text a manager reads and replaces (the editor's MultiLineTextBox)."""
+
+    @property
+    def text(self) -> str:
+        """The box's text."""
+        ...
+
+    @text.setter
+    def text(self, value: str) -> None: ...
+
+
+class AICanvas(Protocol):
+    """What AIManager reads from the editor's canvas (AnimatedCanvasSprite satisfies it)."""
+
+    @property
+    def animated_sprite(self) -> AnimatedSprite | None:
+        """The sprite the canvas edits."""
+        ...
+
+    @property
+    def pixels(self) -> Sequence[tuple[int, ...]]:
+        """The canvas's pixels, row by row."""
+        ...
+
+    @property
+    def pixels_across(self) -> int:
+        """The canvas's width in pixels."""
+        ...
+
+    @property
+    def pixels_tall(self) -> int:
+        """The canvas's height in pixels."""
+        ...
+
+    def on_load_file_event(self, event: HashableEvent | str) -> None:
+        """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
+        ...
+
+    def request_redraw(self) -> None:
+        """Ask for the canvas to be repainted in this frame."""
+        ...
+
+
+class AIEditorContext(Protocol):
+    """What AIManager needs from the editor: its canvas, its debug text box and its sprites.
+
+    The canvas and the text box may be absent while the editor is being built.
+    """
+
+    @property
+    def canvas(self) -> AICanvas | None:
+        """The canvas, or None before it exists."""
+        ...
+
+    @property
+    def debug_text(self) -> TextBox | None:
+        """The AI's text box, or None before it exists."""
+        ...
+
+    @property
+    def all_sprites(self) -> Iterable[Any]:
+        """The scene's sprites (marked to redraw after a sprite loads)."""
+        ...
+
+
+class WorkerQueue[ItemT](Protocol):
+    """A queue between the editor and the AI worker (multiprocessing.Queue satisfies it)."""
+
+    def put(self, obj: ItemT, *, block: bool = True, timeout: float | None = None) -> None:
+        """Put an item on the queue."""
+        ...
+
+    def get_nowait(self) -> ItemT:
+        """Take an item without waiting (queue.Empty when there is none)."""
+        ...
+
+    def close(self) -> None:
+        """Close the queue: nothing more is put on it from this process."""
+        ...
+
+
+class FrameCanvas(Protocol):
+    """What a film strip sprite needs of its canvas: its size, and showing a frame.
+
+    AnimatedCanvasSprite satisfies it.
+    """
+
+    @property
+    def pixels_across(self) -> int:
+        """The canvas's width in pixels."""
+        ...
+
+    @property
+    def pixels_tall(self) -> int:
+        """The canvas's height in pixels."""
+        ...
+
+    def show_frame(self, animation: str, frame: int, /) -> None:
+        """Show a frame of an animation on the canvas."""
+        ...
+
+
+class QueueReader[ItemT](Protocol):
+    """Where the AI worker takes its requests from: a queue's blocking get.
+
+    ``multiprocessing.Queue`` (the editor's) and ``queue.Queue`` satisfy it.
+    """
+
+    def get(self) -> ItemT:
+        """Take the next item, waiting for one."""
+        ...
+
+
+class QueueWriter[ItemT](Protocol):
+    """Where the AI worker sends its responses: a queue's put."""
+
+    def put(self, item: ItemT, /) -> None:
+        """Put an item on the queue."""
+        ...
+
+
+class WorkerProcess(Protocol):
+    """The AI worker process (multiprocessing.Process satisfies it)."""
+
+    @property
+    def pid(self) -> int | None:
+        """The process id, once started."""
+        ...
+
+    def start(self) -> None:
+        """Start the process."""
+        ...
+
+    def is_alive(self) -> bool:
+        """Whether the process is running."""
+        ...
+
+    def join(self, timeout: float | None = None) -> None:
+        """Wait for the process to end, at most ``timeout`` seconds."""
+        ...
+
+    def terminate(self) -> None:
+        """Ask the process to stop (SIGTERM)."""
+        ...
+
+    def kill(self) -> None:
+        """Stop the process (SIGKILL)."""
+        ...
+
+
+class DropTarget(Protocol):
+    """A film strip that may take a dropped file (FilmStripSprite satisfies it)."""
+
+    def on_drop_file_event(self, event: DropFileEvent) -> bool:
+        """Take the dropped file if it was dropped on this strip.
+
+        Returns:
+            True when the strip took the drop.
+
+        """
+        ...
+
+
+class DropCanvas(Protocol):
+    """What FileIOManager reads from the editor's canvas: where it is and its size in pixels."""
+
+    @property
+    def rect(self) -> pygame.Rect | pygame.FRect | None:
+        """Where the canvas is on the screen (a drop over it loads the file)."""
+        ...
+
+    @property
+    def pixels_across(self) -> int:
+        """The canvas's width in pixels (a dropped PNG is scaled to it)."""
+        ...
+
+    @property
+    def pixels_tall(self) -> int:
+        """The canvas's height in pixels."""
+        ...
+
+
+class AnimationSource(Protocol):
+    """A loaded sprite's animations by name (AnimatedSprite satisfies it)."""
+
+    @property
+    def animations(self) -> Mapping[str, Sequence[SpriteFrame]]:
+        """Each animation's frames, by name."""
+        ...
+
+
+class MiniView(Protocol):
+    """The canvas's mini view: its pixels, its dirty mark and a redraw (AnimatedCanvasSprite)."""
+
+    pixels: list[tuple[int, ...]]
+    dirty: int
+
+    def force_redraw(self) -> None:
+        """Repaint the mini view now."""
+        ...
+
+
+class LoadingCanvas(Protocol):
+    """The sprite FileIOManager loads a dropped file into (AnimatedCanvasSprite satisfies it)."""
+
+    pixels: list[tuple[int, ...]]
+
+    @property
+    def animated_sprite(self) -> AnimationSource | None:
+        """The sprite the canvas edits, once one is loaded."""
+        ...
+
+    @property
+    def mini_view(self) -> MiniView | None:
+        """The canvas's mini view, when it has one."""
+        ...
+
+    def on_load_file_event(self, event: HashableEvent | str) -> None:
+        """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
+        ...
+
+    def _update_border_thickness(self) -> None:
+        """Fit the canvas's border to its new size."""
+        ...
+
+    def request_redraw(self) -> None:
+        """Ask for the canvas to be repainted in this frame."""
+        ...
+
+
+class FileIOEditorContext(Protocol):
+    """What FileIOManager needs from the editor: its canvas, its film strips and its sprites.
+
+    The canvas may be absent while the editor is being built.
+    """
+
+    @property
+    def canvas(self) -> DropCanvas | None:
+        """The canvas, or None before it exists."""
+        ...
+
+    @property
+    def film_strip_sprites(self) -> Mapping[str, DropTarget]:
+        """The film strips, by animation name (each may take a dropped file)."""
+        ...
+
+    @property
+    def all_sprites(self) -> Iterable[Any]:
+        """The scene's sprites (the one that loads files is the canvas sprite)."""
+        ...

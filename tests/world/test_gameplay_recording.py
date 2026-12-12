@@ -47,6 +47,8 @@ from glitchygames.recording import (
     DT_FIELD,
     EVENT_BATCHES_FIELD,
     EXTERNAL_ORIGIN,
+    FONTS_HEADER_FIELD,
+    GAME_HEADER_FIELD,
     INPUT_CHANGES_FIELD,
     INTERNAL_ORIGIN,
     MIDI_PORTS_HEADER_FIELD,
@@ -71,6 +73,7 @@ from glitchygames.replay.tools.golden_traces import (
 from glitchygames.scene_start import SceneStart
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import active_sources, install_sources
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.state import DiskSaveManager, MemorySaveManager
 from glitchygames.state.sandbox import open_saves
 from glitchygames.supervision import BREAKPOINT_KIND
@@ -190,7 +193,7 @@ class Script:
         return frame_number
 
 
-class Marker(pygame.sprite.DirtySprite):
+class Marker(RootSprite):
     """A small sprite that moves one pixel right every logic frame."""
 
     def __init__(self, *, x: int) -> None:
@@ -201,6 +204,11 @@ class Marker(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Do nothing: Scene.update() calls this on every sprite, and this one has none."""
+
+
+def open_the_recording_tests_saves() -> None:
+    """Open the recording test's save store, as a game's action does."""
+    open_saves(app_name='recording-test')
 
 
 class ScriptedTransition(FadeTransition):
@@ -756,6 +764,9 @@ class TestRecordingThroughTheEngine:
         assert result.is_complete
         assert [frame['frame'] for frame in result.trace['frames']] == [0]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.recording', 'could not be written: No space left on device'
+    )
     @pytest.mark.draws_frames
     def test_a_recording_that_fails_part_way_ends_the_run_cannot_write_output(
         self, mocker, tmp_path, caplog
@@ -790,6 +801,7 @@ class TestRecordingThroughTheEngine:
         # One line, not a traceback
         assert failures[0].exc_info is None
 
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written: Input/output error')
     @pytest.mark.draws_frames
     def test_a_recording_that_fails_to_close_ends_the_run_cannot_write_output(
         self, mocker, tmp_path
@@ -884,7 +896,7 @@ class TestRecordingThroughTheEngine:
         recording_path = tmp_path / 'session.jsonl.gz'
         with engine_run_environment(mocker):
             Script.action_frame = 0
-            Script.action = lambda: open_saves(app_name='recording-test')
+            Script.action = open_the_recording_tests_saves
             _schedule_quit_in_arrival()
             run_engine('--record-trace', str(recording_path), '--random-seed', str(RANDOM_SEED))
         frames = read_trace_result(path=recording_path).trace['frames']
@@ -1118,12 +1130,22 @@ def test_recording_matches_the_golden_harness_frames(mocker, tmp_path):
     ] == [(pygame.KEYDOWN, pygame.K_UP), (pygame.KEYUP, pygame.K_UP)]
 
 
+class FontDeclaringDepartureScene(DepartureRecordedScene):
+    """DepartureRecordedScene declaring one engine face, so a header's fonts name it."""
+
+    NAME = 'Font-declaring departure'
+    FONTS: ClassVar[Sequence[str]] = ('lexend-regular',)
+
+
 @contextlib.contextmanager
-def constructed_engine(*arguments: str) -> Generator[GoldenTraceEngine]:
-    """Construct (not start) an engine with DepartureRecordedScene as its game.
+def constructed_engine(
+    *arguments: str, game: type[Scene] = DepartureRecordedScene
+) -> Generator[GoldenTraceEngine]:
+    """Construct (not start) an engine with DepartureRecordedScene, or the given game, as its game.
 
     Args:
         *arguments: Extra command-line arguments.
+        game: The engine's game; its scene is not built.
 
     Yields:
         The engine.
@@ -1132,25 +1154,62 @@ def constructed_engine(*arguments: str) -> Generator[GoldenTraceEngine]:
     GoldenTraceSceneManager.install()
     try:
         with command_line(['--log-level', 'warning', *arguments]):
-            yield GoldenTraceEngine(game=DepartureRecordedScene)
+            yield GoldenTraceEngine(game=game)
     finally:
         GoldenTraceSceneManager.uninstall()
+
+
+class TestTheRecordingHeader:
+    """What a recording's header says about its game."""
+
+    def test_a_constructed_engines_header_names_its_game_and_the_fonts_it_declares(self):
+        """The header describes the game from its class, known before the scene is built.
+
+        It read ``type(running_game.instance)``, which is ``NoneType`` until the scene is
+        built: an engine recording before its build named ``builtins:NoneType`` as its game,
+        and once the header listed declared fonts it stopped on ``NoneType.FONTS``.
+        """
+        with constructed_engine(game=FontDeclaringDepartureScene) as engine:
+            assert engine.running_game.instance is None
+            header = engine.trace_recording_header()
+
+        assert header['game_class'] == FontDeclaringDepartureScene.__name__
+        assert header['game_module'] == FontDeclaringDepartureScene.__module__
+        assert header[GAME_HEADER_FIELD] == logical_name(scene_class=FontDeclaringDepartureScene)
+        # Its own declared face (the engine's default face is listed too)
+        recorded_font_ids = [entry['font_id'] for entry in header[FONTS_HEADER_FIELD]]
+        assert 'lexend-regular' in recorded_font_ids
 
 
 class TestRecordingEdgeCases:
     """Recording set-up that the normal run does not reach."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'pygame was initialized before the engine, so SDL may own SIGINT and SI',
+    )
     def test_the_engine_turns_off_sdls_signal_handlers(self, monkeypatch):
         """SDL must not turn SIGINT/SIGTERM into QUIT events: the engine owns the signals."""
         monkeypatch.delenv('SDL_NO_SIGNAL_HANDLERS', raising=False)
         with constructed_engine():
             assert os.environ['SDL_NO_SIGNAL_HANDLERS'] == '1'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'pygame was initialized before the engine, so SDL may own SIGINT and SI',
+    )
     def test_a_preset_sdl_signal_handler_hint_is_kept(self, monkeypatch):
         monkeypatch.setenv('SDL_NO_SIGNAL_HANDLERS', '0')
         with constructed_engine():
             assert os.environ['SDL_NO_SIGNAL_HANDLERS'] == '0'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'pygame was initialized before the engine, so SDL may own SIGINT and SI',
+    )
     @pytest.mark.parametrize('hint', [None, '0'], ids=['hint unset', 'hint 0'])
     def test_pygame_initialized_before_the_engine_is_warned_about(
         self, mocker, caplog, monkeypatch, hint
@@ -1178,6 +1237,12 @@ class TestRecordingEdgeCases:
             pass
         assert 'SDL may own SIGINT and SIGTERM' not in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'pygame was initialized before the engine, so SDL may own SIGINT and SI',
+        count=2,
+    )
     def test_a_second_engine_still_warns_about_a_pygame_started_without_the_hint(
         self, mocker, caplog, monkeypatch
     ):
@@ -1374,6 +1439,7 @@ class TestRecordingEdgeCases:
         ]
         assert MIDI_PORTS_HEADER_FIELD not in read_trace_result(path=without_port).trace
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --record-trace')
     def test_an_unwritable_recording_is_refused_before_the_game_runs(
         self, mocker, tmp_path, caplog
     ):

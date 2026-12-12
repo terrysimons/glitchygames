@@ -9,7 +9,8 @@ leak). Each kind of state (``watch_process_state``) is put back where it can be,
 one test.
 
 What it judges: the environment (names only are told, never values), key repeat, live threads, the
-global random states, the interpreter's settings (``SETTINGS``), logging and signal handlers. It
+global random states, the interpreter's settings and pygame.freetype's default resolution
+(``SETTINGS``), logging and signal handlers. It
 does not judge what pytest or the harness puts back itself (warnings filters, sys.stdout, the SDL
 driver variables, faulthandler, child processes), nor what running an engine changes, which is
 reset (tests/engine_written_state.py).
@@ -37,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pygame
+import pygame.freetype
 
 from glitchygames import clock
 
@@ -264,7 +266,8 @@ def attribute(owner: object, name: str) -> tuple[Callable[[], Any], Callable[[An
     return (lambda: getattr(owner, name), lambda value: setattr(owner, name, value))
 
 
-# The interpreter's settings: each one's name, what reads it and what puts it back
+# The interpreter's settings, and pygame's one per process: each one's name, what reads it and what
+# puts it back
 SETTINGS: tuple[tuple[str, Callable[[], Any], Callable[[Any], None]], ...] = (
     # Which object os.environ is: comparing two would decode every variable
     (
@@ -280,6 +283,12 @@ SETTINGS: tuple[tuple[str, Callable[[], Any], Callable[[Any], None]], ...] = (
     ('the working directory', current_directory, put_back_directory),
     ('whether the garbage collector runs', gc.isenabled, put_back_collecting),
     ('the garbage collector thresholds', gc.get_threshold, put_back_thresholds),
+    # Every freetype font made without a resolution draws at it (it needs no freetype.init)
+    (
+        "pygame.freetype's default resolution",
+        pygame.freetype.get_default_resolution,
+        pygame.freetype.set_default_resolution,
+    ),
 )
 
 

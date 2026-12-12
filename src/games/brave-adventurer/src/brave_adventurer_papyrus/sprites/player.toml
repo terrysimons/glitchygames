@@ -1,31 +1,19 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "brave_adventurer"
-description = "Egyptian adventurer at 20x28, scaled 2x at runtime to 40x56"
+description = """Egyptian adventurer at 40x56, 8-bit+ art drawn for 1x"""
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
 offset_y = 0
-width = 20
-height = 27
+width = 40
+height = 54
 
-
-[colors]
-"█" = { red = 255, green = 0, blue = 255 }
-"H" = { red = 40, green = 30, blue = 20 }
-"h" = { red = 60, green = 45, blue = 30 }
-"S" = { red = 180, green = 130, blue = 80 }
-"s" = { red = 150, green = 110, blue = 65 }
-"E" = { red = 30, green = 20, blue = 10 }
-"C" = { red = 220, green = 220, blue = 200 }
-"c" = { red = 190, green = 190, blue = 170 }
-"B" = { red = 160, green = 100, blue = 40 }
-"b" = { red = 130, green = 80, blue = 30 }
-"G" = { red = 180, green = 160, blue = 50 }
-"F" = { red = 140, green = 100, blue = 55 }
-"f" = { red = 120, green = 85, blue = 45 }
-"R" = { red = 160, green = 40, blue = 30 }
-
-# Idle - 2 frames
 [[animation]]
 namespace = "idle"
 frame_interval = 0.6
@@ -34,84 +22,137 @@ loop = true
 [[animation.frame]]
 namespace = "idle"
 pixels = """
-██████HHHHHH████████
-█████HHHHHHHH███████
-████HHHHHHHHHH██████
-████HhHHHHHhHH██████
-█████hSSSSSSh███████
-████sSSSSSSSss██████
-████sSSESSESs███████
-████sSSSSSSSs███████
-█████sSSSSs█████████
-██████SSSS██████████
-█████RGGGGGR████████
-████RGGGGGGR████████
-████CCCCCCCC████████
-███sCCCCCCCCs███████
-███sCCCCCCCCs███████
-███sCCCCCCCCs███████
-████CCCCCCCC████████
-████BBBBBBBB████████
-████bCCCCCCb████████
-█████CCCCCC█████████
-██████CCCC██████████
-█████SS██SS█████████
-████SS████SS████████
-████SS████SS████████
-████Ss████sS████████
-████FF████FF████████
-████ff████ff████████
-████████████████████
+█████████████ABAAAAAAAC█████████████████
+███████████AADBADABADAEEE███████████████
+███████████BDAEBABEBABCEC███████████████
+█████████BEDABBEBBCEAECBBCF█████████████
+█████████BBBAECEBECEBECEBCG█████████████
+████████ABEEBEFCECFCECFCECFG████████████
+████████EBEEEEFCBCFEECCCEEGG████████████
+█████████FCCHIHIJJKIHIHCCFG█████████████
+██████████GHLLLMMMMMMMNHCG██████████████
+██████████HLLLMMMMMMMNNNHI██████████████
+█████████LLLOOOLLLLLLLLPPPQR████████████
+████████LSLOOLLLLLLMMMMMPQNR████████████
+████████LSOOLQTTUMMUTTRNPPR█████████████
+████████MOLLLMVTMMMMVTNPQR██████████████
+████████QLLMMMMMMMNNNPPQQR██████████████
+█████████NMMMMMMNNWPPQRRR███████████████
+█████████UUMMMMNNNPPQR██████████████████
+███████████UMNNNPXXXR███████████████████
+████████████QNNPPQQR████████████████████
+████████████QNPPPQQR████████████████████
+███████████KYYYYZZZZIIK█████████████████
+█████████KKIIHHHHHaaHaJb████████████████
+█████████KJZYZZZZZIIIIJb████████████████
+████████KJHIHHaaaaacccJb████████████████
+████████deffdfffffdfggdh████████████████
+████████geffdefgggiegdih████████████████
+███████NjjjegkeeeegjfgddQ███████████████
+██████NMjjeedfffffdfgddiLU██████████████
+██████PMjjefdjggggieddiiMU██████████████
+██████PMjeefieggggiediilMR██████████████
+██████UNeefgiggggdlddillMR██████████████
+███████RefgglfddddlfiillR███████████████
+████████dfgdlfddddhgillh████████████████
+████████dgggldddddliillh████████████████
+████████mnnmmmmZHmmmmmmo████████████████
+████████mmmmmmmHHmmmmmmo████████████████
+████████pnegidfdldglhhmo████████████████
+█████████pegigfdldglhho█████████████████
+██████████gegfjgigfihh██████████████████
+███████████ddgedldglh███████████████████
+███████████hidfihidlh███████████████████
+████████████hdhhhhdh████████████████████
+███████████QPR████RMR███████████████████
+█████████MMLR██████PLNU█████████████████
+█████████MLMR██████PLLU█████████████████
+████████MOMR████████NMMR████████████████
+████████MLNR████████NMNR████████████████
+████████NMNR████████NMNR████████████████
+████████PNPR████████PNPR████████████████
+████████PNPR████████PNPR████████████████
+████████qrqs████████qrqs████████████████
+████████qqqs████████qqqs████████████████
+████████trqs████████trqs████████████████
+█████████ss██████████ss█████████████████
+████████████████████████████████████████
+████████████████████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 3
+offset_x = 6
 offset_y = 0
-width = 11
-height = 27
-
+width = 22
+height = 54
 
 [[animation.frame]]
 namespace = "idle"
 pixels = """
-██████HHHHHH████████
-█████HHHHHHHH███████
-████HHHHHHHHHH██████
-████HhHHHHHhHH██████
-█████hSSSSSSh███████
-████sSSSSSSSss██████
-████sSSESSESs███████
-████sSSSSSSSs███████
-█████sSSSSs█████████
-██████SSSS██████████
-█████RGGGGGR████████
-████RGGGGGGR████████
-████CCCCCCCC████████
-██ssCCCCCCCCss██████
-███sCCCCCCCCs███████
-███sCCCCCCCCs███████
-████CCCCCCCC████████
-████BBBBBBBB████████
-████bCCCCCCb████████
-█████CCCCCC█████████
-██████CCCC██████████
-█████SS██SS█████████
-████SS████SS████████
-████SS████SS████████
-████Ss████sS████████
-████FF████FF████████
-████ff████ff████████
-████████████████████
+█████████████ABAAAAAAAC█████████████████
+███████████AADBADABADAEEE███████████████
+███████████BDAEBABEBABCEC███████████████
+█████████BEDABBEBBCEAECBBCF█████████████
+█████████BBBAECEBECEBECEBCG█████████████
+████████ABEEBEFCECFCECFCECFG████████████
+████████EBEEEEFCBCFEECCCEEGG████████████
+█████████FCCHIHIJJKIHIHCCFG█████████████
+██████████GHLLLMMMMMMMNHCG██████████████
+██████████HLLLMMMMMMMNNNHI██████████████
+█████████LLLOOOLLLLLLLLPPPQR████████████
+████████LSLOOLLLLLLMMMMMPQNR████████████
+████████LSOOLQTTUMMUTTRNPPR█████████████
+████████MOLLLMVTMMMMVTNPQR██████████████
+████████QLLMMMMMMMNNNPPQQR██████████████
+█████████NMMMMMMNNWPPQRRR███████████████
+█████████UUMMMMNNNPPQR██████████████████
+███████████UMNNNPXXXR███████████████████
+████████████QNNPPQQR████████████████████
+████████████QNPPPQQR████████████████████
+███████████KYYYYZZZZIIK█████████████████
+█████████KKIIHHHHHaaHaJb████████████████
+█████████KJZYZZZZZIIIIJb████████████████
+████████KJHIHHaaaaacccJb████████████████
+████████deffdfffffdfggdh████████████████
+████████geffdefgggiegdih████████████████
+████NNNPjjjegkeeeegjfgddMNPU████████████
+████QLMMjjeedfffffdfgddiLLMR████████████
+█████UMNjjefdjggggieddiiLMR█████████████
+██████QNjeefieggggiediilMR██████████████
+██████RNeefgiggggdlddillNR██████████████
+███████RefgglfddddlfiillR███████████████
+████████dfgdlfddddhgillh████████████████
+████████dgggldddddliillh████████████████
+████████mnnmmmmZHmmmmmmo████████████████
+████████mmmmmmmHHmmmmmmo████████████████
+████████pnegidfdldglhhmo████████████████
+█████████pegigfdldglhho█████████████████
+██████████gegfjgigfihh██████████████████
+███████████ddgedldglh███████████████████
+███████████hidfihidlh███████████████████
+████████████hdhhhhdh████████████████████
+███████████QPR████RMR███████████████████
+█████████MMLR██████PLNU█████████████████
+█████████MLMR██████PLLU█████████████████
+████████MOMR████████NMMR████████████████
+████████MLNR████████NMNR████████████████
+████████NMNR████████NMNR████████████████
+████████PNPR████████PNPR████████████████
+████████PNPR████████PNPR████████████████
+████████qrqs████████qrqs████████████████
+████████qqqs████████qqqs████████████████
+████████trqs████████trqs████████████████
+█████████ss██████████ss█████████████████
+████████████████████████████████████████
+████████████████████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 2
+offset_x = 4
 offset_y = 0
-width = 12
-height = 27
+width = 24
+height = 54
 
-
-# Running - 4 frames
 [[animation]]
 namespace = "running"
 frame_interval = 0.15
@@ -120,164 +161,271 @@ loop = true
 [[animation.frame]]
 namespace = "running"
 pixels = """
-██████HHHHHH████████
-█████HHHHHHHH███████
-████HHHHHHHHHH██████
-████HhHHHHHhHH██████
-█████hSSSSSSh███████
-████sSSSSSSSss██████
-████sSSESSESs███████
-████sSSSSSSSs███████
-█████sSSSSs█████████
-██████SSSS██████████
-█████RGGGGGR████████
-████RGGGGGGR████████
-█ssCCCCCCCCCC███████
-███sCCCCCCCCCss█████
-███sCCCCCCCCs███████
-████CCCCCCCC████████
-████BBBBBBBB████████
-████bCCCCCCb████████
-█████CCCCCC█████████
-████SS████SS████████
-███SS██████SS███████
-██SS████████SS██████
-██Ss████████sS██████
-██FF████████FF██████
-██ff████████ff██████
-████████████████████
-████████████████████
-████████████████████
+█████████████ABAAAAAAAC█████████████████
+███████████AADBADABADAEEE███████████████
+███████████BDAEBABEBABCEC███████████████
+█████████BEDABBEBBCEAECBBCF█████████████
+█████████BBBAECEBECEBECEBCG█████████████
+████████ABEEBEFCECFCECFCECFG████████████
+████████EBEEEEFCBCFEECCCEEGG████████████
+█████████FCCHIHIJJKIHIHCCFG█████████████
+██████████GHLLLMMMMMMMNHCG██████████████
+██████████HLLLMMMMMMMNNNHI██████████████
+█████████LLLOOOLLLLLLLLPPPQR████████████
+████████LSLOOLLLLLLMMMMMPQNR████████████
+████████LSOOLQTTUMMUTTRNPPR█████████████
+████████MOLLLMVTMMMMVTNPQR██████████████
+████████QLLMMMMMMMNNNPPQQR██████████████
+█████████NMMMMMMNNWPPQRRR███████████████
+█████████UUMMMMNNNPPQR██████████████████
+███████████UMNNNPXXXR███████████████████
+████████████QNNPPQQR████████████████████
+████████████QNPPPQQR████████████████████
+███████████KYYYYZZZZIIK█████████████████
+█████████KKIIHHHHHaaHaJb████████████████
+█████████KJZYZZZZZIIIIJb████████████████
+████████KJHIHHaaaaacccJb████████████████
+██NNNPdfffffdfffffdfgggdh███████████████
+██QQUMPkffffdeggggieggdiil██████████████
+█████UQkjjeegkeeefdjffgdhgNPPR██████████
+██████QQeeefdfffffdgggdihNMURR██████████
+██████RQeeffieggggieddilhRU█████████████
+███████ReffgifddddlfdillR███████████████
+████████dfgdldddddliillh████████████████
+████████dggdlfddddlgillh████████████████
+████████mnnmmmmZHmmmmmmo████████████████
+████████mmmmmmmHHmmmmmmo████████████████
+████████pnfdldgihiglhhmo████████████████
+█████████pedligihidlhho█████████████████
+██████████ffidfdldgihh██████████████████
+██████████gghhhhhhhhhh██████████████████
+█████████NPR████████RNQ█████████████████
+███████MNMR██████████QLNU███████████████
+███████NMRR██████████QQLU███████████████
+█████MMLR██████████████NMPU█████████████
+█████MLNR██████████████QMMR█████████████
+████MLMR████████████████PMNR████████████
+████NMNR████████████████PNPR████████████
+████PNPR████████████████QNPR████████████
+████qrqs████████████████qrqs████████████
+████qqqs████████████████qqqs████████████
+████trqs████████████████trqs████████████
+█████ss██████████████████ss█████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 1
+offset_x = 2
 offset_y = 0
-width = 14
-height = 25
-
+width = 28
+height = 50
 
 [[animation.frame]]
 namespace = "running"
 pixels = """
-██████HHHHHH████████
-█████HHHHHHHH███████
-████HHHHHHHHHH██████
-████HhHHHHHhHH██████
-█████hSSSSSSh███████
-████sSSSSSSSss██████
-████sSSESSESs███████
-████sSSSSSSSs███████
-█████sSSSSs█████████
-██████SSSS██████████
-█████RGGGGGR████████
-████RGGGGGGR████████
-███sCCCCCCCCs███████
-███sCCCCCCCCs███████
-███sCCCCCCCCs███████
-████CCCCCCCC████████
-████BBBBBBBB████████
-████bCCCCCCb████████
-█████CCCCCC█████████
-█████SS██SS█████████
-█████SS██SS█████████
-████Ss████sS████████
-████FF████FF████████
-████ff████ff████████
-████████████████████
-████████████████████
-████████████████████
-████████████████████
+█████████████ABAAAAAAAC█████████████████
+███████████AADBADABADAEEE███████████████
+███████████BDAEBABEBABCEC███████████████
+█████████BEDABBEBBCEAECBBCF█████████████
+█████████BBBAECEBECEBECEBCG█████████████
+████████ABEEBEFCECFCECFCECFG████████████
+████████EBEEEEFCBCFEECCCEEGG████████████
+█████████FCCHIHIJJKIHIHCCFG█████████████
+██████████GHLLLMMMMMMMNHCG██████████████
+██████████HLLLMMMMMMMNNNHI██████████████
+█████████LLLOOOLLLLLLLLPPPQR████████████
+████████LSLOOLLLLLLMMMMMPQNR████████████
+████████LSOOLQTTUMMUTTRNPPR█████████████
+████████MOLLLMVTMMMMVTNPQR██████████████
+████████QLLMMMMMMMNNNPPQQR██████████████
+█████████NMMMMMMNNWPPQRRR███████████████
+█████████UUMMMMNNNPPQR██████████████████
+███████████UMNNNPXXXR███████████████████
+████████████QNNPPQQR████████████████████
+████████████QNPPPQQR████████████████████
+███████████KYYYYZZZZIIK█████████████████
+█████████KKIIHHHHHaaHaJb████████████████
+█████████KJZYZZZZZIIIIJb████████████████
+████████KJHIHHaaaaacccJb████████████████
+███████NfeffdfffffdfggdiQ███████████████
+██████NMeeffdeggggiegdilLU██████████████
+██████PMjjjegkeeefdjfgddMU██████████████
+██████PMjjefdfffffiggdiiMR██████████████
+██████UNjeffieggggiediilMR██████████████
+███████ReffgieddddlfiillR███████████████
+████████dfgdldddddhiillh████████████████
+████████dggglfddddlgillh████████████████
+████████mnnmmmmZHmmmmmmo████████████████
+████████mmmmmmmHHmmmmmmo████████████████
+████████pnfdldgihiglhhmo████████████████
+█████████pedligihidlhho█████████████████
+██████████ffidfdldgihh██████████████████
+██████████ggldhhhhglhh██████████████████
+██████████PMNR████PNNR██████████████████
+██████████PNPR████QNNR██████████████████
+██████████NMNR████QLMU██████████████████
+█████████NMNR██████UMNR█████████████████
+█████████PNR████████QNR█████████████████
+████████PMNR████████QNPR████████████████
+████████qrqs████████qrqs████████████████
+████████qqqs████████qqqs████████████████
+████████trqs████████trqs████████████████
+█████████ss██████████ss█████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 3
+offset_x = 6
 offset_y = 0
-width = 11
-height = 24
-
+width = 22
+height = 48
 
 [[animation.frame]]
 namespace = "running"
 pixels = """
-██████HHHHHH████████
-█████HHHHHHHH███████
-████HHHHHHHHHH██████
-████HhHHHHHhHH██████
-█████hSSSSSSh███████
-████sSSSSSSSss██████
-████sSSESSESs███████
-████sSSSSSSSs███████
-█████sSSSSs█████████
-██████SSSS██████████
-█████RGGGGGR████████
-████RGGGGGGR████████
-███sCCCCCCCCCss█████
-█ssCCCCCCCCs████████
-███sCCCCCCCCs███████
-████CCCCCCCC████████
-████BBBBBBBB████████
-████bCCCCCCb████████
-█████CCCCCC█████████
-██████SS██SS████████
-███████SS██SS███████
-████████Ss███sS█████
-████████FF████FF████
-████████ff████ff████
-████████████████████
-████████████████████
-████████████████████
-████████████████████
+█████████████ABAAAAAAAC█████████████████
+███████████AADBADABADAEEE███████████████
+███████████BDAEBABEBABCEC███████████████
+█████████BEDABBEBBCEAECBBCF█████████████
+█████████BBBAECEBECEBECEBCG█████████████
+████████ABEEBEFCECFCECFCECFG████████████
+████████EBEEEEFCBCFEECCCEEGG████████████
+█████████FCCHIHIJJKIHIHCCFG█████████████
+██████████GHLLLMMMMMMMNHCG██████████████
+██████████HLLLMMMMMMMNNNHI██████████████
+█████████LLLOOOLLLLLLLLPPPQR████████████
+████████LSLOOLLLLLLMMMMMPQNR████████████
+████████LSOOLQTTUMMUTTRNPPR█████████████
+████████MOLLLMVTMMMMVTNPQR██████████████
+████████QLLMMMMMMMNNNPPQQR██████████████
+█████████NMMMMMMNNWPPQRRR███████████████
+█████████UUMMMMNNNPPQR██████████████████
+███████████UMNNNPXXXR███████████████████
+████████████QNNPPQQR████████████████████
+████████████QNPPPQQR████████████████████
+███████████KYYYYZZZZIIK█████████████████
+█████████KKIIHHHHHaaHaJb████████████████
+█████████KJZYZZZZZIIIIJb████████████████
+████████KJHIHHaaaaacccJb████████████████
+███████PeeffdfffffdggddihlNPPR██████████
+█████PPeefffdeggggieddilhlUURR██████████
+██NNPMdejjeegkefffdjggNR████████████████
+██QUUNijeeffdfffffigddNNR███████████████
+█████RRkeffgieggggifdihMNR██████████████
+███████RffggifddddlfiihhRR██████████████
+████████dggdldddddhiiilh████████████████
+████████iggdlfddddlgiilh████████████████
+████████mnnmmmmZHmmmmmmo████████████████
+████████mmmmmmmHHmmmmmmo████████████████
+████████pnfdldgihiglhhmo████████████████
+█████████pedligihidlhho█████████████████
+██████████dfigfdldgihh██████████████████
+███████████hldgihhhhhh██████████████████
+████████████RNNR████RNQ█████████████████
+█████████████QNNR████QLPU███████████████
+█████████████QQMU████UUMMU██████████████
+███████████████PMR█████RRU██████████████
+███████████████UNNR███████QQR███████████
+████████████████QNNR██████RRNR██████████
+████████████████qrqs████████qrt█████████
+████████████████qqqs████████qqrt████████
+████████████████trqs████████trqs████████
+█████████████████ss██████████ts█████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 1
+offset_x = 2
 offset_y = 0
-width = 15
-height = 24
-
+width = 30
+height = 48
 
 [[animation.frame]]
 namespace = "running"
 pixels = """
-██████HHHHHH████████
-█████HHHHHHHH███████
-████HHHHHHHHHH██████
-████HhHHHHHhHH██████
-█████hSSSSSSh███████
-████sSSSSSSSss██████
-████sSSESSESs███████
-████sSSSSSSSs███████
-█████sSSSSs█████████
-██████SSSS██████████
-█████RGGGGGR████████
-████RGGGGGGR████████
-█ssCCCCCCCCs████████
-███sCCCCCCCCCss█████
-███sCCCCCCCCs███████
-████CCCCCCCC████████
-████BBBBBBBB████████
-████bCCCCCCb████████
-█████CCCCCC█████████
-████SS██SS██████████
-███SS██SS███████████
-██Ss██Ss████████████
-██FF██FF████████████
-██ff██ff████████████
-████████████████████
-████████████████████
-████████████████████
-████████████████████
+█████████████ABAAAAAAAC█████████████████
+███████████AADBADABADAEEE███████████████
+███████████BDAEBABEBABCEC███████████████
+█████████BEDABBEBBCEAECBBCF█████████████
+█████████BBBAECEBECEBECEBCG█████████████
+████████ABEEBEFCECFCECFCECFG████████████
+████████EBEEEEFCBCFEECCCEEGG████████████
+█████████FCCHIHIJJKIHIHCCFG█████████████
+██████████GHLLLMMMMMMMNHCG██████████████
+██████████HLLLMMMMMMMNNNHI██████████████
+█████████LLLOOOLLLLLLLLPPPQR████████████
+████████LSLOOLLLLLLMMMMMPQNR████████████
+████████LSOOLQTTUMMUTTRNPPR█████████████
+████████MOLLLMVTMMMMVTNPQR██████████████
+████████QLLMMMMMMMNNNPPQQR██████████████
+█████████NMMMMMMNNWPPQRRR███████████████
+█████████UUMMMMNNNPPQR██████████████████
+███████████UMNNNPXXXR███████████████████
+████████████QNNPPQQR████████████████████
+████████████QNPPPQQR████████████████████
+███████████KYYYYZZZZIIK█████████████████
+█████████KKIIHHHHHaaHaJb████████████████
+█████████KJZYZZZZZIIIIJb████████████████
+████████KJHIHHaaaaacccJb████████████████
+██NNNPdfffffdfffffdgggPR████████████████
+██QQUMPkffffdeggggiedddR████████████████
+█████UQkjjeegkefffdjfgiihdNPPR██████████
+██████QQeeefdfffffigggdlhPMURR██████████
+██████RQeeffieggggieddiihRU█████████████
+███████ReffgifddddlfdillR███████████████
+████████dfgdldddddliillh████████████████
+████████dggdlfddddlgillh████████████████
+████████mnnmmmmZHmmmmmmo████████████████
+████████mmmmmmmHHmmmmmmo████████████████
+████████pnfdldgihiglhhmo████████████████
+█████████pedligihidlhho█████████████████
+██████████ffidfdldgihh██████████████████
+██████████gghhhhhiglh███████████████████
+█████████NPR████QNPR████████████████████
+███████MNMR████PNPR█████████████████████
+███████NMRR████NMRR█████████████████████
+█████MNMR████NNMR███████████████████████
+█████NMR█████PMR████████████████████████
+████PMNR████PMNR████████████████████████
+████qrqs████qrqs████████████████████████
+████qqqs████qqqs████████████████████████
+████trqs████trqs████████████████████████
+█████ss██████ss█████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 1
+offset_x = 2
 offset_y = 0
-width = 14
-height = 24
+width = 28
+height = 48
 
-
-# Jumping - 1 frame
 [[animation]]
 namespace = "jumping"
 frame_interval = 0.3
@@ -286,44 +434,70 @@ loop = false
 [[animation.frame]]
 namespace = "jumping"
 pixels = """
-██ss██████████ss████
-███ss████████ss█████
-████sHHHHHHss███████
-█████HHHHHHHH███████
-████HHHHHHHHHH██████
-████HhHHHHHhHH██████
-█████hSSSSSSh███████
-████sSSSSSSSss██████
-████sSSESSESs███████
-████sSSSSSSSs███████
-█████sSSSSs█████████
-██████SSSS██████████
-█████RGGGGGR████████
-████RGGGGGGR████████
-ss████CCCCCCCC██ss██
-s█████CCCCCCCC████s█
-██████CCCCCCCC██████
-████BBBBBBBB████████
-████bCCCCCCb████████
-█████CCCCCC█████████
-█████SSSSSS█████████
-████SSSSSSSS████████
-██████FFFF██████████
-██████ffff██████████
-████████████████████
-████████████████████
-████████████████████
-████████████████████
+████MMP██████████████████████MNU████████
+████POLNU██████████████████MNMMR████████
+█████QUMR█████████████████NLMRR█████████
+███████QNR███████████████QMRR███████████
+███████RRNEBABEBABEEBENNQ█R█████████████
+█████████RBADAEBABEBABCMMR██████████████
+██████████BAAAEBDBEAABECEF██████████████
+█████████EBBABCEBECEBECCECG█████████████
+█████████BEBBECEBECEBECEBCG█████████████
+████████BAEEACFEECCCEEFCBCFF████████████
+████████EBCEECFCECFCECFCEFGG████████████
+█████████FCCHIHIJJKIHIHCCFG█████████████
+██████████GHLLLMMMMMMNNHCG██████████████
+██████████HLLLMMMMMMMNNNHI██████████████
+█████████LLLOOOLLLLLLLLPPPQR████████████
+████████LSLOOLLLLLLMMMMMPQNR████████████
+████████LSOOLQTTUMMUTTRNPPR█████████████
+████████MOLLLMVTMMMMVTNPQR██████████████
+████████QLLMMMMMMMNNNPPQQR██████████████
+█████████NMMMMMMNNWPPQRRR███████████████
+█████████UUMMMMNNNPPQR██████████████████
+███████████UMNNNPXXXR███████████████████
+████████████QNNPPQQR████████████████████
+████████████QNPPPQQR████████████████████
+███████████KYYYYZZZZIIK█████████████████
+█████████KKIIHHHHHaaHaJb████████████████
+████████KJJZYZZZZZIIIIJb████████████████
+████████bbcaHHaaaaacccJb████████████████
+█NPU████████leffffdefgggifl█████NNNU████
+MLMR████████leffggieggggdjgh████QQUMU███
+NMR█████████djeeffdfffffiddh███████RNR██
+QU██████████ikffggieggddlgih████████RR██
+████████████ijfggdlfddiihdlh████████████
+████████████iffggdlddiiihhh█████████████
+█████████nnmmmmZHmmmmmmo████████████████
+████████nnnnmmmHHmmmmmmo████████████████
+████████pnegidfdhiglhhmo████████████████
+█████████pegldgihidlhho█████████████████
+██████████ffigfdldgihh██████████████████
+██████████ggldgihiglhh██████████████████
+██████████PMMMNNNNNNNR██████████████████
+█████████MMNNNNNNPPPPQR█████████████████
+████████NLLMMMNNNNNNNNPR████████████████
+████████QUURNNNNPPPPRRRR████████████████
+████████████qrrrrqqs████████████████████
+████████████qrrrqqts████████████████████
+████████████qrrrqqqs████████████████████
+█████████████ttssss█████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
 """
 
 [animation.frame.hitbox]
 offset_x = 0
 offset_y = 0
-width = 19
-height = 24
+width = 38
+height = 48
 
-
-# Falling - 1 frame
 [[animation]]
 namespace = "falling"
 frame_interval = 0.3
@@ -332,43 +506,308 @@ loop = false
 [[animation.frame]]
 namespace = "falling"
 pixels = """
-██████HHHHHH████████
-█████HHHHHHHH███████
-████HHHHHHHHHH██████
-████HhHHHHHhHH██████
-█████hSSSSSSh███████
-████sSSSSSSSss██████
-████sSSESSESs███████
-████sSSSSSSSs███████
-█████sSSSSs█████████
-██████SSSS██████████
-█████RGGGGGR████████
-████RGGGGGGR████████
-ss████CCCCCCCC██ss██
-s█████CCCCCCCC████s█
-s█████CCCCCCCC█████s
-██████CCCCCCCC██████
-████BBBBBBBB████████
-████bCCCCCCb████████
-█████CCCCCC█████████
-████SS████SS████████
-███SS██████SS███████
-██SS████████SS██████
-█Ss██████████sS█████
-█FF██████████FF█████
-█ff██████████ff█████
-████████████████████
-████████████████████
-████████████████████
+█████████████ABAAAAAAAC█████████████████
+███████████AADBADABADAEEE███████████████
+███████████BDAEBABEBABCEC███████████████
+█████████BEDABBEBBCEAECBBCF█████████████
+█████████BBBAECEBECEBECEBCG█████████████
+████████ABEEBEFCECFCECFCECFG████████████
+████████EBEEEEFCBCFEECCCEEGG████████████
+█████████FCCHIHIJJKIHIHCCFG█████████████
+██████████GHLLLMMMMMMMNHCG██████████████
+██████████HLLLMMMMMMMNNNHI██████████████
+█████████LLLOOOLLLLLLLLPPPQR████████████
+████████LSLOOLLLLLLMMMMMPQNR████████████
+████████LSOOLQTTUMMUTTRNPPR█████████████
+████████MOLLLMVTMMMMVTNPQR██████████████
+████████QLLMMMMMMMNNNPPQQR██████████████
+█████████NMMMMMMNNWPPQRRR███████████████
+█████████UUMMMMNNNPPQR██████████████████
+███████████UMNNNPXXXR███████████████████
+████████████QNNPPQQR████████████████████
+████████████QNPPPQQR████████████████████
+███████████KYYYYZZZZIIK█████████████████
+█████████KKIIHHHHHaaHaJb████████████████
+████████KJJZYZZZZZIIIIJb████████████████
+████████bbcaHHaaaaacccJb████████████████
+█MNU████████leffffdffffgidl█████NNNQ████
+MLMR████████ieffffiegggggjgh████QQQMU███
+MLR█████████dkjeeegkffffdedh███████UMU██
+NU██████████djefffdfffggidih████████UMR█
+NR██████████dkefggiegggdlgih█████████RNR
+UR██████████ikfggdlfddddhdlh██████████RR
+████████████ifggddldiiiihllh████████████
+████████████ijggddlfiiilhhh█████████████
+█████████nnmmmmZHmmmmmmo████████████████
+████████nnnnmmmHHmmmmmmo████████████████
+████████pnegidfdhiglhhmo████████████████
+█████████pegldgihidlhho█████████████████
+██████████ffigfdldgihh██████████████████
+██████████gghhhhhhhhhh██████████████████
+█████████NPR████████RNQ█████████████████
+███████MNMR██████████QLNU███████████████
+███████NMRR██████████QQMU███████████████
+█████MNMR██████████████PMPU█████████████
+█████NMRR██████████████UUMU█████████████
+███MNMR██████████████████UMQR███████████
+███NMR████████████████████QNR███████████
+██PMNR████████████████████QNNR██████████
+██qrqs████████████████████qrqs██████████
+██qqqs████████████████████qqqs██████████
+██trqs████████████████████trqs██████████
+███ss██████████████████████ss███████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
+████████████████████████████████████████
 """
 
 [animation.frame.hitbox]
 offset_x = 0
 offset_y = 0
-width = 20
-height = 25
+width = 40
+height = 50
 
-# Animation state transitions -- driven by physics context
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."A"]
+red = 85
+green = 66
+blue = 85
+
+[colors."B"]
+red = 66
+green = 50
+blue = 70
+
+[colors."C"]
+red = 34
+green = 26
+blue = 44
+
+[colors."D"]
+red = 104
+green = 82
+blue = 100
+
+[colors."E"]
+red = 50
+green = 38
+blue = 57
+
+[colors."F"]
+red = 22
+green = 17
+blue = 32
+
+[colors."G"]
+red = 10
+green = 8
+blue = 20
+
+[colors."H"]
+red = 171
+green = 119
+blue = 29
+
+[colors."I"]
+red = 201
+green = 153
+blue = 41
+
+[colors."J"]
+red = 174
+green = 50
+blue = 44
+
+[colors."K"]
+red = 143
+green = 33
+blue = 36
+
+[colors."L"]
+red = 232
+green = 170
+blue = 110
+
+[colors."M"]
+red = 211
+green = 144
+blue = 91
+
+[colors."N"]
+red = 190
+green = 118
+blue = 72
+
+[colors."O"]
+red = 242
+green = 192
+blue = 135
+
+[colors."P"]
+red = 159
+green = 95
+blue = 62
+
+[colors."Q"]
+red = 128
+green = 72
+blue = 52
+
+[colors."R"]
+red = 70
+green = 36
+blue = 40
+
+[colors."S"]
+red = 252
+green = 214
+blue = 160
+
+[colors."T"]
+red = 14
+green = 9
+blue = 13
+
+[colors."U"]
+red = 99
+green = 54
+blue = 46
+
+[colors."V"]
+red = 240
+green = 232
+blue = 214
+
+[colors."W"]
+red = 150
+green = 86
+blue = 56
+
+[colors."X"]
+red = 142
+green = 64
+blue = 58
+
+[colors."Y"]
+red = 241
+green = 213
+blue = 106
+
+[colors."Z"]
+red = 227
+green = 185
+blue = 63
+
+[colors."a"]
+red = 139
+green = 88
+blue = 21
+
+[colors."b"]
+red = 110
+green = 24
+blue = 32
+
+[colors."c"]
+red = 104
+green = 64
+blue = 20
+
+[colors."d"]
+red = 158
+green = 152
+blue = 172
+
+[colors."e"]
+red = 224
+green = 220
+blue = 221
+
+[colors."f"]
+red = 206
+green = 202
+blue = 208
+
+[colors."g"]
+red = 182
+green = 177
+blue = 190
+
+[colors."h"]
+red = 80
+green = 74
+blue = 108
+
+[colors."i"]
+red = 132
+green = 126
+blue = 152
+
+[colors."j"]
+red = 238
+green = 235
+blue = 232
+
+[colors."k"]
+red = 252
+green = 250
+blue = 242
+
+[colors."l"]
+red = 106
+green = 100
+blue = 130
+
+[colors."m"]
+red = 86
+green = 53
+blue = 30
+
+[colors."n"]
+red = 112
+green = 70
+blue = 38
+
+[colors."o"]
+red = 40
+green = 24
+blue = 24
+
+[colors."p"]
+red = 63
+green = 38
+blue = 27
+
+[colors."q"]
+red = 106
+green = 75
+blue = 42
+
+[colors."r"]
+red = 134
+green = 99
+blue = 55
+
+[colors."s"]
+red = 48
+green = 32
+blue = 26
+
+[colors."t"]
+red = 77
+green = 54
+blue = 34
+
+
 [[transition]]
 from = "idle"
 to = "running"
@@ -399,9 +838,6 @@ from = "jumping"
 to = "idle"
 when = "on_ground"
 
-# The falling transitions come last so they are evaluated after every other rule from the same
-# state, exactly as when they were added in code after the TOML rules were loaded.
-# The 10.0 below mirrors FALLING_VELOCITY_THRESHOLD in constants.py (a test keeps them in sync).
 [[transition]]
 from = "idle"
 to = "falling"
@@ -412,7 +848,6 @@ from = "jumping"
 to = "falling"
 when = "velocity_y > 10.0 and not on_ground"
 
-# Running off a ledge falls
 [[transition]]
 from = "running"
 to = "falling"

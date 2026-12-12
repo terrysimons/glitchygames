@@ -41,7 +41,7 @@ import pygame
 import pygame.freetype
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.fonts import font_manager
+from glitchygames.fonts.resolver import resolve_font_file
 
 # The texts measured: both games' HUD texts as their first frames show them, the numbers around
 # them, Clockwork Keep's floor names (clockwork_keep/levels.py; the engine never imports a game)
@@ -94,7 +94,7 @@ class MeasuredFont(BaseModel):
 
     Attributes:
         name: The report's name for it.
-        bundled_font_name: Its bundled file's name (``font_manager.BUNDLED_FONT_FILE_NAMES``), or
+        bundled_font_name: Its engine catalog id (``fonts/catalog.toml``: 'vera', 'verabd'), or
             None for pygame's default font (freesansbold).
         point_size: The size it is opened at.
 
@@ -112,11 +112,17 @@ class MeasuredFont(BaseModel):
         Returns:
             The font.
 
+        Raises:
+            ValueError: If the bundled font name is not in the engine's font catalog.
+
         """
         if self.bundled_font_name is None:
             return pygame.font.Font(None, self.point_size)
-        file_name = font_manager.BUNDLED_FONT_FILE_NAMES[self.bundled_font_name]
-        return pygame.font.Font(font_manager.BUNDLED_FONT_DIRECTORY / file_name, self.point_size)
+        font_path = resolve_font_file(font_name=self.bundled_font_name, game_package=None)
+        if font_path is None:
+            message = f'{self.bundled_font_name!r} is not in the engine font catalog'
+            raise ValueError(message)
+        return pygame.font.Font(font_path, self.point_size)
 
 
 # The fonts measured, in report order

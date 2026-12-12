@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 from glitchygames.process import OutputCapture, run_command
 from tests.git_environment import GIT_REPOSITORY_VARIABLES, clear_git_repository_variables
 from tests.leaked_state_guard import environment_holds
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 
 def test_no_repository_variable_reaches_a_test():

@@ -1,8 +1,8 @@
 """Tests for film strip tool functionality, coverage, and edge cases."""
 
+import contextlib
 import math
 from types import SimpleNamespace
-from typing import cast
 
 import pygame
 import pytest
@@ -12,6 +12,7 @@ from src.apps.bitmappy.tests.film_strip_support import (
 )
 
 from bitmappy import film_strip
+from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.film_strip import (
     ANIMATION_NAME_MAX_LENGTH,
     CURSOR_BLINK_INTERVAL_MS,
@@ -21,7 +22,7 @@ from bitmappy.film_strip import (
     FilmTabWidget,
 )
 from glitchygames import clock, sources
-from glitchygames.events import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
@@ -77,7 +78,7 @@ def key_down_event(*, key, unicode=''):
         HashableEvent: The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=0, scancode=0)
+    return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=0, scancode=0)
 
 
 def drawn_tab_colors(*, surface, tab):
@@ -252,26 +253,6 @@ class TestFilmStripFunctionality:
         # Should not crash when no sprite is set
         strip._initialize_preview_animations()
 
-    def test_initialize_preview_animations_frames_no_duration(self):
-        """Test _initialize_preview_animations with frames that don't have duration attribute."""
-        strip = film_strip.FilmStripWidget(0, 0, 100, 100)
-        mock_sprite = make_real_animated_sprite()
-
-        # Create frames without duration attribute by using simple objects
-        frames_without_duration = []
-        for _ in range(ANIMATION_COUNT):
-            frame = type('Frame', (), {})()  # Simple object with no duration attribute
-            frame.image = pygame.Surface((32, 32), pygame.SRCALPHA)  # type: ignore[unresolved-attribute]
-            # No duration attribute
-            frames_without_duration.append(frame)
-
-        mock_sprite._animations['no_duration'] = frames_without_duration
-        strip.set_animated_sprite(mock_sprite)
-
-        # Should use default 1.0 duration
-        expected_durations = [DEFAULT_DURATION, DEFAULT_DURATION, DEFAULT_DURATION]
-        assert strip.preview_frame_durations['no_duration'] == expected_durations
-
     def test_update_animations_no_sprite(self):
         """Test update_animations when no animated sprite is set."""
         strip = film_strip.FilmStripWidget(0, 0, 100, 100)
@@ -284,29 +265,6 @@ class TestFilmStripFunctionality:
         # Should return 0 for missing animation
         result = strip.get_current_preview_frame('nonexistent_animation')
         assert result == 0
-
-    def test_get_frame_image_no_image_with_pixel_data(self):
-        """Test _get_frame_image builds the image from pixel data when the frame has none."""
-        # Production code calls frame.get_size() after get_pixel_data(), so both are needed
-        frame = type('Frame', (), {})()
-        frame.get_pixel_data = lambda: [(255, 0, 0)] * 100  # type: ignore[unresolved-attribute]
-        frame.get_size = lambda: (10, 10)  # type: ignore[unresolved-attribute]
-
-        result = film_strip.FilmStripWidget._get_frame_image(frame)  # type: ignore[arg-type]
-
-        assert result is not None
-        assert result.get_size() == (10, 10)
-        assert rgb_at(result, (0, 0)) == (255, 0, 0)
-        assert rgb_at(result, (9, 9)) == (255, 0, 0)
-
-    def test_get_frame_image_no_image_no_pixel_data(self):
-        """Test _get_frame_image when frame has no image and no pixel data."""
-        # Create a frame without image or pixel data
-        frame = type('Frame', (), {})()
-        # No get_pixel_data method
-
-        result = film_strip.FilmStripWidget._get_frame_image(frame)  # type: ignore[arg-type]
-        assert result is None  # Should return None
 
     def test_update_layout_with_parent_canvas(self, mocker):
         """Test update_layout when parent canvas exists with film strip sprite."""
@@ -660,18 +618,6 @@ class TestFilmStripInitializePreviewAnimations:
         widget._initialize_preview_animations()
         assert widget.preview_frame_durations['walk'] == [FRAME_DURATION, FRAME_DURATION_FAST]
 
-    def test_frame_without_duration_uses_default(self, mocker):
-        """Test frame without duration attribute uses default 1.0."""
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        sprite = AnimatedSprite()
-        # Create a mock frame without duration
-        mock_frame = mocker.Mock()
-        del mock_frame.duration
-        sprite._animations = {'test': [mock_frame]}
-        widget.animated_sprite = sprite
-        widget._initialize_preview_animations()
-        assert widget.preview_frame_durations['test'] == [1.0]
-
     def test_animation_speed_initialized_to_one(self):
         """Test animation speed is initialized to 1.0."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
@@ -782,6 +728,11 @@ class TestFilmStripGetCurrentPreviewFrame:
         widget.preview_frame_durations['walk'] = [FRAME_DURATION, FRAME_DURATION]
         assert widget.get_current_preview_frame('walk') == 1
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.film_strip',
+        "FilmStripWidget: CRITICAL - No frame durations for animation 'walk",
+    )
     def test_empty_durations_returns_zero(self):
         """Test empty frame durations returns frame 0."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
@@ -1191,40 +1142,6 @@ class TestFilmStripGetFrameImage:
         result = FilmStripWidget._get_frame_image(frame)
         assert result is surface
 
-    def test_get_frame_image_stale_with_pixels(self):
-        """Test _get_frame_image rebuilds from pixels when stale."""
-        surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
-        frame = SpriteFrame(surface)
-        frame._image_stale = True  # type: ignore[unresolved-attribute]
-        pixel_data = cast(
-            'list[tuple[int, ...]]',
-            [(255, 0, 0, 255)] * (SURFACE_SIZE * SURFACE_SIZE),
-        )
-        frame.pixels = pixel_data
-        result = FilmStripWidget._get_frame_image(frame)
-        assert result is not None
-        assert result.get_size() == (SURFACE_SIZE, SURFACE_SIZE)
-
-    def test_get_frame_image_no_image_with_pixel_data(self):
-        """Test _get_frame_image builds the image from get_pixel_data when there is none."""
-        frame = SimpleNamespace(
-            image=None,
-            get_pixel_data=lambda: [(255, 0, 0, 255)] * (SURFACE_SIZE * SURFACE_SIZE),
-            get_size=lambda: (SURFACE_SIZE, SURFACE_SIZE),
-        )
-
-        result = FilmStripWidget._get_frame_image(frame)  # type: ignore[arg-type]
-
-        assert result is not None
-        assert result.get_size() == (SURFACE_SIZE, SURFACE_SIZE)
-        assert tuple(result.get_at((SURFACE_SIZE - 1, SURFACE_SIZE - 1))) == (255, 0, 0, 255)
-
-    def test_get_frame_image_no_data_returns_none(self, mocker):
-        """Test _get_frame_image returns None when no data is available."""
-        frame = mocker.Mock(spec=[])
-        result = FilmStripWidget._get_frame_image(frame)
-        assert result is None
-
 
 class TestFilmStripHandleClick:
     """Test handle_click method."""
@@ -1432,6 +1349,11 @@ class TestFilmStripHandleKeyboardInput:
         assert result is False
         assert len(widget.editing_text) == 50
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.film_strip',
+        'FilmStripWidget: No parent_scene found! Cannot rename animation.',
+    )
     def test_keyboard_enter_without_parent_scene(self):
         """Test Enter key with new name but no parent scene just clears edit mode."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
@@ -1518,6 +1440,7 @@ class TestFilmStripRemoveFrame:
         # accesses self.parent_scene.canvas.animated_sprite.animations.keys()
         parent_scene = mocker.Mock()
         parent_scene.canvas.animated_sprite.animations = {'idle': []}
+        parent_scene.selection_not_recorded = contextlib.nullcontext
         widget_with_multi_frame_sprite.parent_scene = parent_scene
         widget_with_multi_frame_sprite._remove_frame('idle', 2)
         assert widget_with_multi_frame_sprite.current_frame < 2
@@ -2250,7 +2173,7 @@ class TestToggleOnionSkinning:
         mock_parent = mocker.Mock()
         widget.parent_scene = mock_parent
         widget._toggle_onion_skinning('idle', 0)
-        mock_parent.canvas.force_redraw.assert_called_once()
+        mock_parent.canvas.request_redraw.assert_called_once()
 
 
 class TestStopAnimationBeforeDeletion:
@@ -2435,42 +2358,6 @@ class TestUpdateLayout:
         widget.update_layout()
         widget.layout.calculate_layout.assert_called_once()
         widget.layout.create_film_tabs.assert_called_once()
-
-
-class TestConvertMagentaToTransparent:
-    """Test _convert_magenta_to_transparent static method."""
-
-    def test_magenta_pixels_processed(self):
-        """Test magenta pixels are handled by the conversion method."""
-        surface = pygame.Surface((2, 2), pygame.SRCALPHA)
-        surface.fill((255, 0, 255, 255))
-        result = FilmStripWidget._convert_magenta_to_transparent(surface)
-        assert result is not None
-        assert result.get_size() == (2, 2)
-        # Every magenta pixel becomes (255, 0, 255, 0): magenta, fully transparent
-        assert {tuple(result.get_at((x, y))) for x in range(2) for y in range(2)} == {
-            (255, 0, 255, 0),
-        }
-
-    def test_non_magenta_pixels_processed(self):
-        """Test non-magenta pixels are processed without error."""
-        surface = pygame.Surface((2, 2), flags=0, depth=32)
-        surface.fill((100, 200, 50))
-        result = FilmStripWidget._convert_magenta_to_transparent(surface)
-        assert result is not None
-        assert result.get_size() == (2, 2)
-        # Other colours are kept, fully opaque
-        assert tuple(result.get_at((1, 1))) == (100, 200, 50, 255)
-
-    def test_rgba_surface_processed(self):
-        """Test RGBA surfaces are processed correctly."""
-        surface = pygame.Surface((2, 2), pygame.SRCALPHA)
-        surface.fill((100, 200, 50, 128))
-        result = FilmStripWidget._convert_magenta_to_transparent(surface)
-        assert result is not None
-        assert result.get_size() == (2, 2)
-        # A translucent pixel keeps its alpha
-        assert tuple(result.get_at((0, 0))) == (100, 200, 50, 128)
 
 
 class TestRenderingMethods:
@@ -2790,21 +2677,6 @@ class TestGetFrameImageForRendering:
         result = widget._get_frame_image_for_rendering(frame, is_selected=False)
         assert result is surface
 
-    def test_falls_back_to_get_frame_image(self, mocker):
-        """Test falls back to get_frame_image when image is None."""
-        from bitmappy.film_strip_animation import FilmStripAnimation
-
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        frame = mocker.Mock()
-        frame.image = None
-        mocker.patch.object(
-            FilmStripAnimation,
-            'get_frame_image',
-            return_value=None,
-        )
-        result = widget._get_frame_image_for_rendering(frame, is_selected=False)
-        assert result is None
-
 
 class TestFilmStripHasValidCanvasSprite:
     """Test _has_valid_canvas_sprite method."""
@@ -3022,28 +2894,6 @@ class TestFilmStripDumpDebugState:
         widget._dump_animation_debug_state(0.016)
 
 
-class TestFilmStripConvertMagentaToTransparent:
-    """Test _convert_magenta_to_transparent method."""
-
-    def test_convert_magenta_rgb_to_transparent(self):
-        """Test converts magenta RGB pixels to transparent."""
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        surface = pygame.Surface((2, 2), pygame.SRCALPHA)
-        surface.fill((255, 0, 255))  # Magenta
-        result = widget._convert_magenta_to_transparent(surface)
-        assert isinstance(result, pygame.Surface)
-        assert result.get_at((0, 0)).a == 0
-
-    def test_convert_non_magenta_unchanged(self):
-        """Test non-magenta pixels remain unchanged."""
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        surface = pygame.Surface((2, 2), pygame.SRCALPHA)
-        surface.fill((255, 0, 0, 255))  # Red, not magenta
-        result = widget._convert_magenta_to_transparent(surface)
-        assert isinstance(result, pygame.Surface)
-        assert tuple(result.get_at((1, 0))) == (255, 0, 0, 255)
-
-
 class TestFilmStripRenderingHelpers:
     """Test rendering helper methods."""
 
@@ -3133,7 +2983,7 @@ class TestFilmStripToggleOnionSkinning:
             widget._toggle_onion_skinning('idle', 0)
 
     def test_toggle_onion_skinning_with_parent_and_canvas(self, mocker):
-        """Test _toggle_onion_skinning with parent scene and canvas triggers force_redraw."""
+        """Test _toggle_onion_skinning with parent scene and canvas asks the canvas to repaint."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         widget.parent_scene = mocker.Mock()
         widget.parent_scene.canvas = mocker.Mock()
@@ -3150,8 +3000,9 @@ class TestFilmStripToggleOnionSkinning:
 
         widget._toggle_onion_skinning('idle', 0)
         assert widget.force_redraw is True
-        widget.parent_scene.canvas.force_redraw.assert_called_once()
+        widget.parent_scene.canvas.request_redraw.assert_called_once()
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.film_strip', 'Failed to toggle onion skinning')
     def test_toggle_onion_skinning_exception_handled(self, mocker):
         """Test _toggle_onion_skinning handles exceptions gracefully (line 1624-1625)."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
@@ -3165,56 +3016,6 @@ class TestFilmStripToggleOnionSkinning:
         )
         # Should not raise - exception is caught and logged
         widget._toggle_onion_skinning('idle', 0)
-
-
-class TestFilmStripGetFrameImageStale:
-    """Test _get_frame_image with stale image path (lines 499-528)."""
-
-    def test_get_frame_image_stale_with_pixels_and_image(self):
-        """Test _get_frame_image returns surface from pixel data when image is stale."""
-        frame = SpriteFrame(pygame.Surface((2, 2), pygame.SRCALPHA), duration=0.5)
-        frame._image_stale = True  # type: ignore[unresolved-attribute]
-        frame.pixels = [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 0, 255)]
-
-        result = FilmStripWidget._get_frame_image(frame)
-        assert isinstance(result, pygame.Surface)
-        assert result.get_size() == (2, 2)
-
-    def test_get_frame_image_stale_without_image_uses_sqrt_fallback(self, mocker):
-        """Test _get_frame_image falls back to sqrt when no image (lines 506-516)."""
-        # Create a mock frame that has _image_stale=True, pixels, but no image/get_size
-        frame = mocker.Mock(spec=[])
-        frame._image_stale = True  # type: ignore[unresolved-attribute]
-        frame.pixels = [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 0, 255)]
-        frame.image = None
-        frame._image = None
-
-        result = FilmStripWidget._get_frame_image(frame)
-        assert isinstance(result, pygame.Surface)
-
-    def test_get_frame_image_normal_path_no_image(self, mocker):
-        """Test _get_frame_image returns None when no image or pixel data (line 546)."""
-        # Use a mock that has no image and no get_pixel_data
-        frame = mocker.Mock(spec=[])
-        frame._image_stale = False
-        frame.image = None
-
-        result = FilmStripWidget._get_frame_image(frame)
-        assert result is None
-
-    def test_get_frame_image_stale_with_internal_image(self):
-        """Test _get_frame_image uses _image when image is None but _image exists (line 503-504)."""
-        frame = SpriteFrame(pygame.Surface((3, 3), pygame.SRCALPHA), duration=0.5)
-        frame._image_stale = True  # type: ignore[unresolved-attribute]
-        pixel_data = cast('list[tuple[int, ...]]', [(255, 0, 0, 255)] * 9)
-        frame.pixels = pixel_data
-        # Set image to None but _image to a valid surface
-        frame.image = None  # type: ignore[invalid-assignment]
-        frame._image = pygame.Surface((3, 3), pygame.SRCALPHA)
-
-        result = FilmStripWidget._get_frame_image(frame)
-        assert isinstance(result, pygame.Surface)
-        assert result.get_size() == (3, 3)
 
 
 class TestFilmStripRenderEditingLabel:
@@ -3353,6 +3154,38 @@ class TestFilmStripDrawMultiControllerIndicators:
             (0, 255, 0),
             (0, 0, 255),
             (255, 255, 0),
+        ]
+
+    def test_controller_order_follows_the_palette(self, mocker):
+        """Indicators are ordered by the controller palette itself, whatever its order.
+
+        The palette reversed (yellow, blue, green, red) draws them in that order after the
+        keyboard: the order is read from MultiControllerManager.CONTROLLER_COLORS, not a copy.
+        """
+        mocker.patch.object(
+            MultiControllerManager,
+            'CONTROLLER_COLORS',
+            [(255, 255, 0), (0, 0, 255), (0, 255, 0), (255, 0, 0)],
+        )
+        widget = self.make_widget_with_one_frame()
+        render_surface = pygame.Surface((WIDGET_WIDTH, WIDGET_HEIGHT), pygame.SRCALPHA)
+        controller_selections = [
+            {'controller_id': 0, 'frame': 0, 'color': (255, 0, 0)},
+            {'controller_id': 1, 'frame': 0, 'color': (0, 255, 0)},
+            {'controller_id': 2, 'frame': 0, 'color': (0, 0, 255)},
+            {'controller_id': 3, 'frame': 0, 'color': (255, 255, 0)},
+        ]
+
+        widget.renderer.draw_multi_controller_indicators(
+            render_surface, 'idle', 0, controller_selections
+        )
+
+        assert self.indicator_colors(surface=render_surface, centers_x=(66, 74, 82, 90, 98)) == [
+            (255, 255, 255),
+            (255, 255, 0),
+            (0, 0, 255),
+            (0, 255, 0),
+            (255, 0, 0),
         ]
 
     def test_unknown_controller_color_sorts_last(self):
@@ -3585,7 +3418,10 @@ class TestFilmStripRemoveFrameScrollAdjust:
         widget.set_animated_sprite(sprite)
         widget.scroll_offset = 100  # Set a large scroll offset
 
-        widget.parent_scene = mocker.Mock(spec=[])
+        # Removing a frame pauses selection recording (one undo step), nothing else of the scene
+        widget.parent_scene = mocker.Mock(
+            spec=['selection_not_recorded'], selection_not_recorded=contextlib.nullcontext
+        )
 
         widget._remove_frame('idle', 0)
         # After removal, 5 frames remain (> 4), scroll should be clamped
@@ -3601,7 +3437,10 @@ class TestFilmStripRemoveFrameScrollAdjust:
         widget.set_animated_sprite(sprite)
         widget.scroll_offset = 50
 
-        widget.parent_scene = mocker.Mock(spec=[])
+        # Removing a frame pauses selection recording (one undo step), nothing else of the scene
+        widget.parent_scene = mocker.Mock(
+            spec=['selection_not_recorded'], selection_not_recorded=contextlib.nullcontext
+        )
 
         widget._remove_frame('idle', 0)
         # After removal, 2 frames remain (<= 4), scroll resets to 0
@@ -3782,7 +3621,6 @@ class TestFilmStripRenderPreviewEdgeCases:
 
         # Create a mock frame with no image to trigger placeholder
         mock_frame = mocker.Mock(spec=[])
-        mock_frame._image_stale = False
         mock_frame.image = None
         mock_frame.duration = 0.5
         sprite._animations['idle'] = [mock_frame]
@@ -3824,7 +3662,6 @@ class TestFilmStripRenderFrameThumbnailEdgeCases:
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         # Use a mock frame that has no image and no pixel data
         frame = mocker.Mock(spec=[])
-        frame._image_stale = False
         frame.image = None
 
         result = widget.render_frame_thumbnail(frame)

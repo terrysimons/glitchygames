@@ -7,7 +7,10 @@ plans/2026-11-14-sound-cache-on-first-use.md (built before M2, opt-in). The rule
    rate that any WAV reader opens. The caller names the directory: one per game, versioned by
    the audio render version (``<cache>/<game>/sounds/<render_version>/``, ``sounds_directory``),
    so a render change never reads an old file and a game's limit and pruning touch only its own
-   files (the owner, 2026-11-15; the engine's own sounds are kept once per game, about 0.5 MB).
+   files (the owner, 2026-11-15). The engine's own sounds (``engine_sound``) are kept once for
+   every game in the engine folder beside the games', ``<cache>/engine/sounds/<render_version>/``
+   (``engine_sounds_directory``, its own limit; plans/2026-12-03-engine-sound-cache.md), so no
+   game may be named ``engine``.
 2. Each file also carries the compile's exact peak, a little-endian float64 in a private RIFF
    chunk (``gGpk``, which WAV readers skip), because a sound's peak must never depend on the
    cache and 16-bit samples alone cannot give it back. Float samples are not kept.
@@ -61,7 +64,6 @@ import operator
 import os
 import re
 import struct
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -70,7 +72,8 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.state.paths import get_cache_directory
+from glitchygames import browser_platform, clock
+from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -107,9 +110,6 @@ def _notify_sound_written(*, path: Path) -> None:
         observer(path)
 
 
-# sys.platform in the browser (Pyodide): one Python process per page, so no write lock (rule 5a)
-BROWSER_PLATFORM: Final[str] = 'emscripten'
-
 # RIFF layout (little-endian throughout, as WAV requires)
 RIFF_TAG: Final[bytes] = b'RIFF'
 WAVE_TAG: Final[bytes] = b'WAVE'
@@ -138,16 +138,23 @@ GAME_FOLDER_NAME: Final[re.Pattern[str]] = re.compile(r'[A-Za-z0-9_.-]+')
 WRITE_LOCK_TIMEOUT_SECONDS: Final[float] = 5.0
 
 log: logging.Logger = logging.getLogger('game.audio.disk_cache')
-# Rule 6: where the cache lives, and the app name its platform folder is named after (one cache
-# per machine, shared by every game: a sound's identity names everything that makes it)
+# Rule 6: where the cache lives (the app name its platform folder is named after is
+# state.paths.CACHE_APP_NAME: one cache per machine, shared by every game)
 SOUND_CACHE_ROOT_VARIABLE: Final[str] = 'GLITCHYGAMES_SOUND_CACHE_ROOT'
-CACHE_APP_NAME: Final[str] = 'glitchygames'
 SOUNDS_FOLDER: Final[str] = 'sounds'
 # The listening WAVs' folder under the root, beside the games' (glitchygames/audio/listening):
 # <root>/listening/<render version>/, no size limit, never pruned
 LISTENING_FOLDER = 'listening'
 # The disk layer's size limit, pruned to at startup (impl spec 6.4, the owner's 64 MB)
 DISK_CACHE_LIMIT_BYTES: Final[int] = 64 * 1024 * 1024
+# A temporary file older than this is a killed writer's, removed by a prune; a newer one may be
+# another process's write in progress (a write takes milliseconds; the lock waits 5 seconds)
+STALE_TEMPORARY_FILE_SECONDS: Final[float] = 60.0
+# The engine's own sounds' folder under the root, beside the games' (rule 1): shared by every game
+ENGINE_CACHE_FOLDER: Final[str] = 'engine'
+# Its size limit: the CRT power-on's sounds are 403 KiB at one rate, so 8 MiB holds them at the
+# four rates games use about five times over, with room for the engine's sounds to come
+ENGINE_DISK_CACHE_LIMIT_BYTES: Final[int] = 8 * 1024 * 1024
 
 
 def sound_cache_root() -> Path | None:
@@ -175,13 +182,29 @@ def sounds_directory(*, root: Path, game: str, render_version: int) -> Path:
         ``<root>/<game>/sounds/<render_version>``.
 
     Raises:
-        ValueError: The game name is empty, ``.`` or ``..``, or has anything but letters,
-            digits, ``_``, ``-`` and ``.``.
+        ValueError: The game name is empty, ``.`` or ``..``, has anything but letters, digits,
+            ``_``, ``-`` and ``.``, or is ``engine`` (the engine's folder).
     """
     if GAME_FOLDER_NAME.fullmatch(game) is None or game in {'.', '..'}:
         message = f'a game cache folder is one plain name (letters, digits, _ - .), got {game!r}'
         raise ValueError(message)
+    if game == ENGINE_CACHE_FOLDER:
+        message = f'no game may be named {game!r}: it is the engine folder, shared by every game'
+        raise ValueError(message)
     return root / game / SOUNDS_FOLDER / str(render_version)
+
+
+def engine_sounds_directory(*, root: Path, render_version: int) -> Path:
+    """Name the folder the engine's own sounds of one render version live in (rule 1).
+
+    Args:
+        root: The cache root (``sound_cache_root``).
+        render_version: The audio render version.
+
+    Returns:
+        ``<root>/engine/sounds/<render_version>``.
+    """
+    return root / ENGINE_CACHE_FOLDER / SOUNDS_FOLDER / str(render_version)
 
 
 class CachedSamples(BaseModel):
@@ -259,7 +282,8 @@ class DiskSoundCache:
         """
         path = self.path_for(identity_key=identity_key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        if sys.platform == BROWSER_PLATFORM:
+        # The browser (Pyodide) runs one Python process per page, so no write lock (rule 5a)
+        if browser_platform.in_browser():
             yield True
             return
         # Here, not at the top: the browser bundle does not install filelock (rule 5a)
@@ -326,11 +350,19 @@ class DiskSoundCache:
         return sum(path.stat().st_size for path in self._sound_files())
 
     def prune(self) -> None:
-        """Remove temporary files, then the oldest written sounds until under the limit."""
+        """Remove stale temporary files, then the oldest written sounds until under the limit.
+
+        Only a temporary file older than ``STALE_TEMPORARY_FILE_SECONDS`` is a killed writer's: a
+        newer one may be another process's write in progress, which the engine folder, shared by
+        every game, must keep (plans/2026-12-03-engine-sound-cache.md).
+        """
         if not self._directory.is_dir():
             return
+        stale_before = clock.raw_wall_clock_time().timestamp() - STALE_TEMPORARY_FILE_SECONDS
         for leftover in self._directory.glob(f'*/*{TEMPORARY_MARKER}*'):
-            leftover.unlink(missing_ok=True)
+            with contextlib.suppress(FileNotFoundError):
+                if leftover.stat().st_mtime < stale_before:
+                    leftover.unlink(missing_ok=True)
         files = sorted(
             ((path.stat().st_mtime, path.stat().st_size, path) for path in self._sound_files()),
             key=operator.itemgetter(0),

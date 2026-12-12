@@ -3,11 +3,16 @@
 import logging
 import tempfile
 from pathlib import Path
-from typing import cast
 
 import pydantic
 import pygame
 import pytest
+from src.apps.bitmappy.tests.training_library_support import (
+    HAS_ALPHA_ANIMATED,
+    HAS_ALPHA_STATIC,
+    HAS_ALPHA_VERSION_ONE,
+    OPAQUE_MAGENTA_COLOR,
+)
 
 from bitmappy import editor as bitmappy
 from bitmappy.ai_worker import (
@@ -20,6 +25,7 @@ from bitmappy.models import AIRequest
 from bitmappy.pixel_sprite import BitmapPixelSprite
 from bitmappy.scroll_arrow import ScrollArrowSprite
 from bitmappy.sprite_inspection import (
+    SPRITE_CONFIG_DIR,
     _get_sprite_color_count,
     _pixels_have_alpha,
     _process_config_file,
@@ -31,10 +37,14 @@ from bitmappy.training_library import (
     ai_training_library,
     install_training_library,
 )
+from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.engine.game_engine import exit_on_signal
 from glitchygames.exit_codes import ExitCode
+from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites.bitmappy_sprite import BitmappySprite
 from glitchygames.sprites.file_format import detect_file_format
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.sprite_text import sprite_from_text
 
 LOG = logging.getLogger('test.bitmappy_coverage')
 
@@ -56,20 +66,6 @@ class TestBitmappyFunctionality:
             assert isinstance(editor_class, type)
         # editor re-exports AnimatedCanvasSprite from its own module
         assert bitmappy.AnimatedCanvasSprite is AnimatedCanvasSprite
-
-    def test_bitmappy_exceptions(self):
-        """Test bitmappy exception classes.
-
-        Raises:
-            GGUnhandledMenuItemError: Raised intentionally to test the exception class.
-
-        """
-        from bitmappy.models import GGUnhandledMenuItemError
-
-        # Test exception can be raised
-        msg = 'Test error'
-        with pytest.raises(GGUnhandledMenuItemError):
-            raise GGUnhandledMenuItemError(msg)
 
     def test_bitmappy_ai_classes(self):
         """Test bitmappy AI classes."""
@@ -224,33 +220,73 @@ class TestPixelsHaveAlpha:
 
     def test_rgb_pixels_no_alpha(self):
         """RGB-only pixels return False."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0), (0, 255, 0)])
+        pixels = [(255, 0, 0), (0, 255, 0)]
         assert _pixels_have_alpha(pixels) is False
 
     def test_rgba_all_opaque(self):
         """All-opaque RGBA pixels return False."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0, 255), (0, 255, 0, 255)])
+        pixels = [(255, 0, 0, 255), (0, 255, 0, 255)]
         assert _pixels_have_alpha(pixels) is False
 
     def test_rgba_with_transparency(self):
         """Non-opaque RGBA pixel returns True."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0, 255), (0, 255, 0, 127)])
+        pixels = [(255, 0, 0, 255), (0, 255, 0, 127)]
         assert _pixels_have_alpha(pixels) is True
 
     def test_single_fully_transparent_pixel(self):
         """Single pixel with alpha=0 returns True."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0, 0)])
+        pixels = [(0, 0, 0, 0)]
         assert _pixels_have_alpha(pixels) is True
 
     def test_mixed_rgb_and_rgba(self):
         """Mix of RGB and RGBA pixels, only RGBA checked for alpha."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0), (0, 0, 0, 200)])
+        pixels = [(255, 0, 0), (0, 0, 0, 200)]
         assert _pixels_have_alpha(pixels) is True
 
     def test_alpha_254_detected(self):
         """Alpha=254 (just below opaque) returns True."""
-        pixels = cast('list[tuple[int, ...]]', [(100, 100, 100, 254)])
+        pixels = [(100, 100, 100, 254)]
         assert _pixels_have_alpha(pixels) is True
+
+
+class TestTheLoadedSpriteSummary:
+    """The summary logged for each sprite read: its visible colors and its kind of alpha."""
+
+    @staticmethod
+    def test_a_translucent_sprite_reports_per_pixel_alpha_and_its_colors(tmp_path, caplog):
+        """Two visible colors, one translucent, on the transparency key: 2 colors, per-pixel."""
+        sprite_file = tmp_path / 'translucent.toml'
+        sprite_file.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+            '[sprite]\nname = "translucent"\npixels = """\n#o█\n"""\n\n'
+            '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n\n'
+            '[colors."o"]\nred = 200\ngreen = 100\nblue = 50\nalpha = 128\n\n'
+            '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n',
+            encoding='utf-8',
+        )
+
+        with caplog.at_level(logging.DEBUG, logger='game.tools.bitmappy'):
+            assert _process_config_file(sprite_file) is not None
+
+        assert 'Colors: 2, Alpha: per-pixel' in caplog.text
+
+    @staticmethod
+    def test_an_opaque_sprite_reports_indexed_alpha(tmp_path, caplog):
+        """Opaque colors only: indexed."""
+        sprite_file = tmp_path / 'opaque.toml'
+        sprite_file.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+            '[sprite]\nname = "opaque"\npixels = """\n#.\n"""\n\n'
+            '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n\n'
+            '[colors."."]\nred = 255\ngreen = 255\nblue = 255\n\n'
+            '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n',
+            encoding='utf-8',
+        )
+
+        with caplog.at_level(logging.DEBUG, logger='game.tools.bitmappy'):
+            assert _process_config_file(sprite_file) is not None
+
+        assert 'Colors: 2, Alpha: indexed' in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -259,39 +295,34 @@ class TestPixelsHaveAlpha:
 
 
 class TestGetSpriteColorCount:
-    """Tests for _get_sprite_color_count function."""
+    """_get_sprite_color_count counts the distinct colors a sprite's visible pixels draw."""
 
-    def test_no_color_map_attributes(self):
-        """Sprite with neither color_map nor _color_map returns 0."""
-        sprite = object()
-        assert _get_sprite_color_count(sprite) == 0  # type: ignore[invalid-argument-type]
+    @staticmethod
+    def test_an_animated_sprite_counts_every_frame_and_not_the_key():
+        """Black and translucent orange over two frames, and the key: 2 colors."""
+        sprite = sprite_from_text(
+            text=(
+                '[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\nname = "two"\n\n'
+                '[[animation]]\nnamespace = "idle"\nframe_interval = 0.5\nloop = true\n\n'
+                '[[animation.frame]]\nnamespace = "idle"\nframe_index = 0\n'
+                'pixels = """\n#█\n"""\n\n'
+                '[[animation.frame]]\nnamespace = "idle"\nframe_index = 1\n'
+                'pixels = """\n#o\n"""\n\n'
+                '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n\n'
+                '[colors."o"]\nred = 200\ngreen = 100\nblue = 50\nalpha = 128\n\n'
+                '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n'
+            ),
+            source_name='two',
+        )
 
-    def test_color_map_attribute(self, mocker):
-        """Sprite with color_map returns its length."""
-        sprite = mocker.MagicMock()
-        sprite.color_map = {'#': (0, 0, 0), '.': (255, 255, 255), 'X': (255, 0, 0)}
-        # Remove _color_map so hasattr check for color_map comes first
-        del sprite._color_map
-        assert _get_sprite_color_count(sprite) == 3
-
-    def test_private_color_map_attribute(self, mocker):
-        """Sprite with _color_map (no public) returns its length."""
-        sprite = mocker.MagicMock(spec=[])
-        sprite._color_map = {'a': (0, 0, 0), 'b': (255, 255, 255)}
         assert _get_sprite_color_count(sprite) == 2
 
-    def test_empty_color_map(self, mocker):
-        """Empty color_map returns 0."""
-        sprite = mocker.MagicMock()
-        sprite.color_map = {}
-        del sprite._color_map
-        assert _get_sprite_color_count(sprite) == 0
+    @staticmethod
+    def test_a_static_sprite_counts_its_pixels():
+        """A BitmappySprite keeps no color map: its pixels are counted, a hidden one not."""
+        sprite = BitmappySprite(width=3, height=1)
+        sprite.pixels = [(0, 0, 0, 255), (0, 0, 0, 255), (255, 0, 255, 0)]
 
-    def test_color_map_preferred_over_private(self, mocker):
-        """color_map is checked before _color_map."""
-        sprite = mocker.MagicMock()
-        sprite.color_map = {'#': (0, 0, 0)}
-        sprite._color_map = {'a': (0, 0, 0), 'b': (1, 1, 1)}
         assert _get_sprite_color_count(sprite) == 1
 
 
@@ -387,6 +418,30 @@ blue = 0
         assert 'pixels' in sprite_data
         Path(temp_file.name).unlink()
 
+    def test_a_sprite_file_this_engine_cannot_read_is_refused_naming_the_file(self, tmp_path):
+        """The header is read first: a newer version says to update glitchygames."""
+        path = tmp_path / 'future.toml'
+        path.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 3\n\n[sprite]\nname = "x"\n',
+            encoding='utf-8',
+        )
+
+        with pytest.raises(ValueError, match=r'future\.toml: version 3 is newer than this engine'):
+            parse_toml_sprite_data(path)
+
+    def test_a_version_one_file_reads_like_a_version_zero_file(self, tmp_path):
+        """The header is not part of the sprite data the AI examples are built from."""
+        path = tmp_path / 'headed.toml'
+        path.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "x"\npixels = "#"\n',
+            encoding='utf-8',
+        )
+
+        _config_data, sprite_data = parse_toml_sprite_data(path)
+
+        assert sprite_data['name'] == 'x'
+        assert sprite_data['sprite_type'] == 'static'
+
     def test_parse_animated_sprite(self):
         """Parses a TOML file with animation data."""
         toml_content = b"""
@@ -441,6 +496,40 @@ blue = 0
         assert sprite_data['has_alpha'] is True
         Path(temp_file.name).unlink()
 
+    @pytest.mark.parametrize(
+        ('text', 'expected'),
+        [
+            (HAS_ALPHA_STATIC.format(colors=''), False),
+            (HAS_ALPHA_STATIC.format(colors=OPAQUE_MAGENTA_COLOR), False),
+            (HAS_ALPHA_STATIC.format(colors='[colors."a"]\nred = 10\nalpha = 128\n'), True),
+            (HAS_ALPHA_STATIC.format(colors='[colors."a"]\nred = 10\nalpha = 0\n'), True),
+            (HAS_ALPHA_ANIMATED.format(colors=''), False),
+            (HAS_ALPHA_ANIMATED.format(colors='[colors."a"]\nred = 10\nalpha = 137\n'), True),
+            (HAS_ALPHA_VERSION_ONE.format(colors=''), False),
+            (HAS_ALPHA_VERSION_ONE.format(colors='[colors."a"]\nred = 10\nalpha = 128\n'), True),
+        ],
+        ids=[
+            'only the key',
+            'opaque magenta is a color',
+            'a translucent color',
+            'a glyph other than the key at alpha 0',
+            'animated, only the key',
+            'animated, a translucent color',
+            'version 1, its magenta key',
+            'version 1, a translucent color',
+        ],
+    )
+    def test_has_alpha_means_a_color_other_than_the_key_is_not_opaque(
+        self, tmp_path, text, expected
+    ):
+        """The key alone, every sprite's since version 2, is not alpha; static or animated."""
+        path = tmp_path / 'example.toml'
+        path.write_text(text, encoding='utf-8')
+
+        _config_data, sprite_data = parse_toml_sprite_data(path)
+
+        assert sprite_data['has_alpha'] is expected
+
     def test_parse_missing_sprite_section(self):
         """TOML without [sprite] section still parses."""
         toml_content = b"""
@@ -472,10 +561,18 @@ blue = 0
 class TestProcessConfigFile:
     """Tests for _process_config_file function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', '[Errno 2] No such file or directory'
+    )
     def test_file_not_found_handled(self):
         """A missing file gives no example."""
         assert _process_config_file(Path('/nonexistent/sprite.toml')) is None
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        'Could not create colorized output for training_test.toml: mocked',
+    )
     def test_valid_toml_file_becomes_an_example(self, mocker, tmp_path):
         """A valid TOML sprite file is read as one example, named from the file."""
         sprite_file = tmp_path / 'training_test.toml'
@@ -496,6 +593,11 @@ class TestProcessConfigFile:
         assert example['name'] == 'training_test'
         assert example['format'] == 'toml'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        'Could not create colorized output for vanishing.toml: gone',
+    )
     def test_file_vanishing_before_the_colorized_output_keeps_the_example(
         self,
         mocker,
@@ -520,6 +622,7 @@ class TestProcessConfigFile:
         assert example['name'] == 'vanishing'
         assert 'Could not create colorized output for vanishing.toml: gone' in caplog.text
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Error loading sprite config')
     def test_malformed_file_gives_no_example(self, mocker, tmp_path, caplog):
         """A file that is not valid TOML is skipped with a warning."""
         sprite_file = tmp_path / 'broken.toml'
@@ -546,6 +649,7 @@ BLOCK_SPRITE_TOML = (
 class TestLoadAiTrainingData:
     """Tests for load_ai_training_data function: one frozen library, installed once."""
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Sprite config directory not found')
     def test_missing_directory_installs_an_empty_library(self, mocker):
         """No sprite directory: an empty library with no format is installed."""
         mocker.patch(
@@ -559,6 +663,7 @@ class TestLoadAiTrainingData:
         assert library.training_format is None
         assert ai_training_library() is library
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'No sprite config files found')
     def test_empty_directory_installs_an_empty_library(self, mocker, tmp_path):
         """A directory without sprite files gives no examples and no format."""
         mocker.patch('bitmappy.sprite_inspection.SPRITE_CONFIG_DIR', tmp_path)
@@ -624,13 +729,13 @@ class TestLoadAiTrainingData:
         example = library.examples[0]
 
         with pytest.raises(pydantic.ValidationError, match='frozen'):
-            library.training_format = None  # pyright: ignore[reportAttributeAccessIssue]
+            library.training_format = None  # pyright: ignore[reportAttributeAccessIssue] # ty: ignore[invalid-assignment]
         with pytest.raises(TypeError):
-            example['name'] = 'renamed'  # pyright: ignore[reportIndexIssue]
+            example['name'] = 'renamed'  # pyright: ignore[reportIndexIssue] # ty: ignore[invalid-assignment]
         with pytest.raises(TypeError):
             example['colors']['#'] = {}  # pyright: ignore[reportIndexIssue]
         with pytest.raises(AttributeError):
-            library.examples.append(example)  # pyright: ignore[reportAttributeAccessIssue]
+            library.examples.append(example)  # pyright: ignore[reportAttributeAccessIssue] # ty: ignore[missing-attribute]
         assert [item['name'] for item in library.examples] == ['block']
 
     def test_readers_get_writable_copies(self, mocker, tmp_path):
@@ -644,7 +749,32 @@ class TestLoadAiTrainingData:
         copies[0]['colors']['#'] = {}
 
         assert library.examples[0]['name'] == 'block'
+        # The color as the file has it
         assert dict(library.examples[0]['colors']['#']) == {'red': 0, 'green': 0, 'blue': 0}
+
+    def test_every_shipped_example_loads_with_has_alpha_as_its_frames_draw(self):
+        """The packaged library: no file is lost, and has_alpha matches the drawn pixels.
+
+        Has alpha means some pixel is translucent (alpha 1-254) or invisible without being the
+        transparency key; the key, which every sprite declares since version 2, is not alpha.
+        The pixels come from the engine's own load, not from the colors has_alpha is read from.
+        """
+        sprite_files = sorted(SPRITE_CONFIG_DIR.glob('*.toml'))
+
+        library = load_ai_training_data()
+
+        assert len(library.examples) == len(sprite_files)
+        for sprite_file, example in zip(sprite_files, library.examples, strict=True):
+            sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
+            draws_alpha = any(
+                pixel != TRANSPARENCY_KEY_COLOR
+                and len(pixel) == RGBA_COMPONENT_COUNT
+                and pixel[3] != MAX_COLOR_CHANNEL_VALUE
+                for frames in sprite.animations.values()
+                for frame in frames
+                for pixel in frame.read_only_pixels
+            )
+            assert example['has_alpha'] is draws_alpha, sprite_file.name
 
     def test_a_library_refuses_examples_that_are_not_frozen(self):
         """Built directly, a library refuses plain dicts: only TrainingLibrary.of freezes them."""
@@ -1570,20 +1700,27 @@ class TestAnimatedCanvasSpriteDragMethods:
         canvas._update_drag_frame_pixel(5, (255, 0, 0, 255))
         frame.set_pixel_data.assert_called_once()
 
-    def test_clear_surface_cache(self, mock_groups, mocker):
-        """Clears cache entry for current animation frame."""
+    def test_the_slow_path_forgets_the_drag_frames_surfaces(self, mock_groups, mocker):
+        """A pixel written through set_pixel_data drops that frame's cached surfaces."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        canvas.animated_sprite._surface_cache = {'idle_0': mocker.MagicMock()}
-        canvas._clear_surface_cache()
-        assert 'idle_0' not in canvas.animated_sprite._surface_cache
+        frame = mocker.MagicMock(spec=['get_pixel_data', 'set_pixel_data'])
+        frame.get_pixel_data.return_value = [(0, 0, 0, 255)] * (32 * 32)
+        canvas._drag_frame = frame
 
-    def test_clear_surface_cache_no_cache(self, mock_groups, mocker):
-        """Does nothing when no surface cache exists."""
+        canvas._update_drag_frame_pixel(5, (255, 0, 0, 255))
+
+        canvas.animated_sprite.forget_frame_surfaces.assert_called_once_with(frame)
+
+    def test_the_fast_path_leaves_the_cache_to_the_flush(self, mock_groups, mocker):
+        """A pixel written into frame.pixels forgets nothing yet: the drag's flush does."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        if hasattr(canvas.animated_sprite, '_surface_cache'):
-            del canvas.animated_sprite._surface_cache
-        canvas._clear_surface_cache()
-        # Should not raise
+        frame = mocker.MagicMock()
+        frame.pixels = [(0, 0, 0, 255)] * (32 * 32)
+        canvas._drag_frame = frame
+
+        canvas._update_drag_frame_pixel(5, (255, 0, 0, 255))
+
+        canvas.animated_sprite.forget_frame_surfaces.assert_not_called()
 
     def test_rebuild_frame_image_from_pixels(self, mock_groups, mocker):
         """Rebuilds frame image from pixel data."""
@@ -1607,14 +1744,12 @@ class TestAnimatedCanvasSpriteDragMethods:
         canvas._rebuild_frame_image_from_pixels(frame)
         # Should not raise
 
-    def test_rebuild_frame_image_clears_stale_flag(self, mock_groups, mocker):
-        """Clears _image_stale flag after rebuild."""
+    def test_rebuild_frame_image_draws_the_frame_pixels(self, mock_groups, mocker):
+        """The rebuilt image draws the pixels written into the frame's pixel list."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
         frame = SpriteFrame(pygame.Surface((4, 4)))
         frame.pixels = [(255, 0, 0, 255)] * 16
-        frame._image_stale = True
         canvas._rebuild_frame_image_from_pixels(frame)
-        assert not hasattr(frame, '_image_stale')
         assert tuple(frame.image.get_at((3, 3)))[:3] == (255, 0, 0)
 
     def test_flush_batched_drag_pixels(self, mock_groups, mocker):
@@ -1753,20 +1888,15 @@ class TestAnimatedCanvasSpriteDragCleanup:
         """Cleans up all drag-related state."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
         frame = SpriteFrame(pygame.Surface((4, 4)))
-        frame.pixels = [(255, 0, 0, 255)] * 16
-        frame._image_stale = True
         canvas._drag_frame = frame
         canvas._drag_active = True
         canvas._drag_pixels = {(0, 0): (0, 0, (0, 0, 0), (255, 0, 0))}
-        canvas._drag_redraw_counter = 10
+        canvas._drag_frame_painted = True
         canvas._cleanup_drag_state()
         assert canvas._drag_active is False
         assert canvas._drag_pixels == {}
-        assert not hasattr(canvas, '_drag_redraw_counter')
+        assert canvas._drag_frame_painted is False
         assert not hasattr(canvas, '_drag_frame')
-        # The frame's image was rebuilt from its pixels
-        assert tuple(frame.image.get_at((3, 3)))[:3] == (255, 0, 0)
-        assert not hasattr(frame, '_image_stale')
 
     def test_cleanup_drag_state_no_drag_frame(self, mock_groups, mocker):
         """Cleanup works even without a drag frame."""

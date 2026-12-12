@@ -12,13 +12,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from scripts import create
 
 from glitchygames.templates import game
 
 if TYPE_CHECKING:
-    import pytest
     from pytest_mock import MockerFixture
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 
 def test_list_prints_every_template(capsys: pytest.CaptureFixture[str]):

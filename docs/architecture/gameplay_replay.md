@@ -2,7 +2,8 @@
 
 GlitchyGames can record a play session and replay it exactly through the real engine. Same
 engine version and same recording give bit-identical sprite traces: every frame's sprite
-`rect` and `visible` match the recording. Audio is played during a replay but is not compared.
+`rect` and `visible`, and the order the visible sprites are drawn in, match the recording. Audio
+is played during a replay but is not compared.
 
 This page covers recording, exact replay, watching a replay (with step back and bookmarks),
 headless runs, the determinism audit, golden replays and rebaselining them, the tools any game
@@ -303,7 +304,9 @@ Draw random numbers only after `super().__init__()`: the capture begins there.
 ## Replay (`--replay-trace PATH`)
 
 At startup the replay reads the recording, applies its recorded options and seeds the random
-streams with its seed. It refuses, logging the reason and exiting with one of the
+streams with its seed. A recorded `font_system: freetype` replays as `auto` unless the header
+holds `font_system_meaning: three-value` (recordings made before `--font-system` had `auto`
+record `freetype` for what is now `auto`; `recording-file.md` has the field). It refuses, logging the reason and exiting with one of the
 [exit codes](#exit-codes), when:
 
 - the recording is of another game (the header's `game` and each scene start's `scene` name
@@ -328,7 +331,28 @@ streams with its seed. It refuses, logging the reason and exiting with one of th
   [`--rebaseline`](#rebaselining-rebaseline-new) does, and only it;
 - its window does not open at the recorded display size: `UNUSABLE_INPUT` (65), with one line
   naming both sizes (`Cannot replay PATH: it was recorded on a 800x600 display, but the window
-  opened at 800x480 (the window manager chose another size); refusing to replay it`).
+  opened at 800x480 (the window manager chose another size); refusing to replay it`);
+- a font it was drawn with cannot be drawn so now: `UNUSABLE_INPUT` (65), before any frame and
+  with no connection opened, naming each font and the fix for its cause (a replay never
+  downloads): `font-cache-fill` when a catalog lists the file (or fallback face) but it is not on
+  disk, `--replay-trace OLD --rebaseline NEW --headless` when no catalog lists it any more (a
+  catalog upgrade). A rebaseline draws a font no catalog lists any more with today's file, warns
+  once naming the font and both answers, and writes NEW's `fonts` from what it resolved (the
+  owner, 2026-12-06); a file or face a catalog lists but that is not on disk refuses the
+  rebaseline too, naming `font-cache-fill`, and so does a declared font the rebaseline resolves
+  afresh (an unlisted pin, or one OLD has no record of) whose file today is not on disk, so NEW
+  never records a fallback face by accident. A pin of a font the game no longer declares is
+  dropped from NEW, with one warning.
+  The header's `fonts` names every font the game declares as it resolved at the recorded start:
+  by its id and the SHA-256 of the file drawn, or by the fallback face that drew it. The replay
+  pins those answers in its own engine context (`resolver.pin_fonts`), so each font is drawn as
+  recorded whatever the font cache holds now: a font recorded with a fallback face is drawn with
+  that face even after the font is downloaded. A recorded file is found by its face's id and
+  hash in the game's catalog, then the engine's, cached or bundled; a recorded fallback face must
+  be on disk too. A recording without `fonts` (every one made before it, the goldens included)
+  pins nothing. An Arcade tile's pins are its own context's: they never answer for another game.
+  In-game playback scopes (instant replay, demos, ghosts) pin nothing: they run inside the live
+  game and draw with its fonts.
 
 Games read the display's size (PaddleSlap places its paddles at half the screen height), so the
 replay opens its window at the size the recorded display had (the header's `screen_size`), not
@@ -344,8 +368,21 @@ replays with one warning too: it has no input snapshots, so polled input reads a
 
 Each frame, the replay serves the recorded events, `dt`, input, devices, saves and clocks. Then
 it compares the frame with the recording: the active scene's class, then each recorded sprite in
-draw order (present, `rect`, `visible`), along with the frame's internal events, control events
-and pump count. The first difference stops a headless replay, as does the last recorded frame;
+draw order (present, `rect`, `visible`), then the draw order itself, along with the frame's
+internal events, control events and pump count. The draw order is the order of the visible
+sprites in the scene's group, which draws them back to front; a sprite with `visible` false
+draws nothing, so where it sits in the group is not compared. It matters wherever a game sorts
+its sprites by depth: in the Mascot demo's forest the owl is drawn in front of a trunk when its
+feet are below the trunk's foot, and a replay that drew it behind would show another picture
+with every `rect` the same (the owner, 2026-11-24). The order is compared only when every
+sprite's presence, `rect` and `visible` match, and a difference names the first two sprites
+drawn the other way round, with each one's place among the frame's visible sprites:
+
+```text
+Replay diverged at frame 120: sprite Owl#0 draw order expected Owl#0 before Trunk#3 (visible places 4, 5), got Trunk#3 before Owl#0 (visible places 4, 6)
+```
+
+The first difference stops a headless replay, as does the last recorded frame;
 a [watched replay](#watching-a-replay) pauses there instead. Closing the window stops any
 replay. Then it reports how it went (logged, or printed to stdout under
 [`--headless`](#headless-runs-headless)). A sprite divergence lists that sprite in
@@ -686,7 +723,7 @@ the code it exits with as `Exiting with OPTIONS_REFUSED (64)`, at INFO (shown wi
 | 64 | `OPTIONS_REFUSED` | The engine refuses the options given (a combination it will not run) |
 | 65 | `UNUSABLE_INPUT` | The recording or input data is unusable (another game's recording, an unsupported format version, a corrupt or unreadable file, a malformed response) |
 | 66 | `MISSING_INPUT` | The input file does not exist |
-| 69 | `SERVICE_UNAVAILABLE` | A required service (the local AI service) is not installed, cannot be reached, or answered an error |
+| 69 | `SERVICE_UNAVAILABLE` | Something the run requires is unavailable: a service (the local AI service) is not installed, cannot be reached, or answered an error, or a font the game declares is still missing after its loading screen (`--missing-fonts error`) |
 | 70 | `INTERNAL_ERROR` | An uncaught exception during a run or its teardown (logged with its traceback, after the teardown), or an audit that could not run |
 | 73 | `CANNOT_WRITE_OUTPUT` | An output file or directory cannot be created or written (a rebaseline's new recording could not be moved into place) |
 | 129 | `HANGUP` | Stopped by SIGHUP (Unix only) |
@@ -964,12 +1001,13 @@ Each tool is reachable two ways, with the same name and the same options:
   the game as a child process with the tool's flag. Arguments after a bare `--` go to that game
   unchanged (`glitchygames record-trace paddleslap run.jsonl.gz -- --resolution 640x480`).
   `--project-root DIR` is, for the tools that read the project's settings (`verify`, `measure`,
-  `unmeasured`, `clear-published`, `performance-pages`, `sound-cache-fill`), the project they
-  work on (default: the
+  `unmeasured`, `clear-published`, `performance-pages`, `sound-cache-fill`, `font-cache-fill`),
+  the project they work on (default: the
   nearest directory at or above the current one whose `pyproject.toml` has
   `[tool.glitchygames]`, else the nearest with a `pyproject.toml`, else the current directory);
-  for `record-trace`, `replay-trace`, `record-golden-trace`, `record-session` and the other
-  `sound-cache-*` tools, the directory the game runs in (default: the current directory);
+  for `record-trace`, `replay-trace`, `record-golden-trace`, `record-session`, the other
+  `sound-cache-*` and `font-cache-*` tools and `font-credits`, the directory the game runs in
+  (default: the current directory);
   `report`, `sound-render`, `sound-migrate`, `listening-instruments` and `listening-pipes` read
   only what they are given.
 
@@ -999,7 +1037,12 @@ own git repository.
 | `sound-cache-size` | no | `--sound-cache-size` | `glitchygames sound-cache-size [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-verify` | no | `--sound-cache-verify` (exit 65 for a damaged file) | `glitchygames sound-cache-verify [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-clear` | no | `--sound-cache-clear [--stale-only]` (`--listening` is refused: those files are no game's) | `glitchygames sound-cache-clear [--stale-only] [--listening] [--game GAME ...]` (default: the whole cache root; `--listening`: the listening WAVs instead of the games' sounds, never with `--game`) |
-| `sound-cache-fill` | no | `--sound-cache-fill` (the game's declared sounds and the CRT power-on's) | `glitchygames sound-cache-fill [--game GAME ...]` (default: `[tool.glitchygames] games`) |
+| `sound-cache-fill` | no | `--sound-cache-fill` (the game's declared sounds into its folder, and the engine's own, the CRT power-on's, once into the engine folder) | `glitchygames sound-cache-fill [--game GAME ...]` (default: `[tool.glitchygames] games`) |
+| `font-cache-list` | no | `--font-cache-list` (the game's own faces: its declared fonts and its own catalog's) | `glitchygames font-cache-list [--game GAME ...]` (default: the whole font cache root) |
+| `font-cache-verify` | no | `--font-cache-verify` (exit 65 for a damaged file; removes nothing) | `glitchygames font-cache-verify [--game GAME ...]` (default: the whole font cache root, pinned against the engine's catalog) |
+| `font-cache-clear` | no | `--font-cache-clear` (the game's own faces, but those another project game declares and the engine's core faces; the remembered font consent stays) | `glitchygames font-cache-clear [--game GAME ...]` (default: every face in the font cache root) |
+| `font-cache-fill` | no | `--font-cache-fill [--accept-terms FACE_ID ...]` (the game's declared fonts and the engine's core faces, even with `--no-font-downloads`; a fetch-only face only when `--accept-terms` names it; exit 64 with no disk cache or `GLITCHYGAMES_FONT_DOWNLOADS=never`, 69 when a font could not be made ready, each named) | `glitchygames font-cache-fill [--accept-terms FACE_ID ...] [--game GAME ...]` (default: `[tool.glitchygames] games`, then every font the project's goldens and bundled demos record, fallback faces included) |
+| `font-credits` | no | `--font-credits` (each face with its designer and copyright line, and under it the text of any credit its license asks to show players; exit 65 for a face no catalog holds) | `glitchygames font-credits [--game GAME ...]` (default: every engine face) |
 | `listening-instruments` | no | `--listening-instruments [--family FAMILY] [--only TEXT]` (the same files as the command: they are no game's) | `glitchygames listening-instruments [--family FAMILY] [--only TEXT]` (each catalog instrument across its range, into the listening folder; prints each file's path) |
 | `listening-pipes` | no | `--listening-pipes [--only TEXT]` | `glitchygames listening-pipes [--only TEXT]` (the pipe demos and tunes, into the listening folder; prints each file's path) |
 
@@ -1011,7 +1054,10 @@ own git repository.
 - **Rebaseline and audit are options of `replay-trace`** (`--rebaseline NEW`, `--audit`), since
   they take the same recording and find the game the same way; so is the onion skin
   (`--compare-trace OLD`, above). `--replay-frame-stream PORT:TOKEN` is a hidden option the
-  onion skin gives OLD's child; it is in neither front end's help.
+  onion skin gives OLD's child; it is in neither front end's help. So is `--declared-fonts`:
+  a game's `--font-cache-clear` runs each other project game with `--font-cache-list
+  --declared-fonts`, which prints only that game's declared font ids, one per line, and keeps
+  those faces.
 - **One tool at a time:** a game given two tool flags is refused (exit 64), and so is a tool
   missing a required option (`--input-script`, `--frame-count`).
 - **Reserved names.** Every tool's flag and option is added to every game's parser, so a game
@@ -1125,7 +1171,9 @@ by the tool that writes it, or reported; it is never a traceback.
 start (`GAME --verify`, `GAME --measure`, one per game): a game still running after it is
 stopped (asked first, so it can stop its own replays, then killed), reaped, and failed with a
 line naming the game and the timeout (exit 70). Each recording's replay inside it has its own
-timeout too. It guards against a console script that is no game (an editor or a server among
+timeout too. A game's `--font-cache-clear` uses the same timeout for each other game it starts
+to ask which fonts it declares (`GAME --font-cache-list --declared-fonts`): one that does not
+answer in time is stopped and the clear removes nothing (exit 70). It guards against a console script that is no game (an editor or a server among
 `[project.scripts]`, which `games` defaults to) hanging the run; it has no flag, since only the
 command starts a game per child (`--game` names the games instead, or set `games`).
 

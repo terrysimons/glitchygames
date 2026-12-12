@@ -10,13 +10,20 @@
     "src/games/zombies-aint-my-neighbors",
     "src/demos/dt-demo",
     "src/demos/joystick-demo",
+    "src/demos/mascot-demo",
+    "src/demos/mascot-demo-art",
     "src/demos/sound-board-demo",
     "src/demos/text-input-demo",
     "src/apps/bitmappy",
     "tests",
-    "scripts"
+    "scripts",
+    // The browser page's own modules (the owner, 2026-12-08); Pyodide's modules are stubbed in
+    // typings/
+    "browser"
   ],
-  "exclude": ["**/__pycache__"],
+  // browser/boot.py is one top-level await (PyScript's), invalid syntax to a type checker; all it
+  // runs is browser/browser_boot.py, which is checked
+  "exclude": ["**/__pycache__", "browser/boot.py"],
   "stubPath": "typings",
   "defineConstant": { "DEBUG": true },
   // The browser builds' Python (Pyodide 314): see requires-python in pyproject.toml
@@ -66,6 +73,16 @@
       "extraPaths": ["src", "scripts"]
     },
     {
+      // The page's modules import frame_phase_probe by its own name: a measurement build copies
+      // scripts/frame_phase_probe.py beside them
+      "root": "browser",
+      "extraPaths": ["scripts"],
+      // Pyodide's modules (js, pyodide, pyodide_js, micropip) exist only in the page: typings/
+      // stubs them, and they have no source to find here. Off for browser/ only (the owner,
+      // 2026-12-09); every other root keeps the rule
+      "reportMissingModuleSource": false
+    },
+    {
       "root": "tests",
       "extraPaths": [
         ".",
@@ -78,6 +95,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -118,6 +137,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -162,6 +183,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -206,6 +229,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -250,6 +275,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -294,6 +321,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -338,6 +367,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -382,6 +413,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -426,6 +459,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -458,6 +493,90 @@
       "extraPaths": ["src", "src/demos/joystick-demo/src"]
     },
     {
+      "root": "src/demos/mascot-demo/tests",
+      "extraPaths": [
+        ".",
+        "src",
+        "src/games/mr-muncher/src",
+        "src/games/brave-adventurer/src",
+        "src/games/clockwork-keep/src",
+        "src/games/paddleslap/src",
+        "src/games/drawing-fire/src",
+        "src/games/zombies-aint-my-neighbors/src",
+        "src/demos/dt-demo/src",
+        "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
+        "src/demos/sound-board-demo/src",
+        "src/demos/text-input-demo/src",
+        "src/apps/bitmappy/src"
+      ],
+      "reportArgumentType": false,
+      "reportFunctionMemberAccess": false,
+      "reportGeneralTypeIssues": false,
+      "reportIncompatibleMethodOverride": false,
+      "reportReturnType": false,
+      "reportUnnecessaryTypeIgnoreComment": false,
+      "reportUnknownMemberType": false,
+      "reportUnknownVariableType": false,
+      "reportUnknownArgumentType": false,
+      "reportUnknownParameterType": false,
+      "reportPrivateUsage": false,
+      "reportAttributeAccessIssue": false,
+      "reportOptionalMemberAccess": false,
+      "reportMissingTypeArgument": false,
+      "reportUnusedCallResult": false,
+      "reportImplicitOverride": false,
+      "reportImplicitStringConcatenation": false,
+      "reportMissingParameterType": false,
+      "reportUninitializedInstanceVariable": false,
+      "reportUnknownLambdaType": false,
+      "reportUnusedVariable": false,
+      "reportUnusedFunction": false
+    },
+    {
+      "root": "src/demos/mascot-demo-art/tests",
+      "extraPaths": [
+        ".",
+        "src",
+        "src/games/mr-muncher/src",
+        "src/games/brave-adventurer/src",
+        "src/games/clockwork-keep/src",
+        "src/games/paddleslap/src",
+        "src/games/drawing-fire/src",
+        "src/games/zombies-aint-my-neighbors/src",
+        "src/demos/dt-demo/src",
+        "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
+        "src/demos/sound-board-demo/src",
+        "src/demos/text-input-demo/src",
+        "src/apps/bitmappy/src"
+      ],
+      "reportArgumentType": false,
+      "reportFunctionMemberAccess": false,
+      "reportGeneralTypeIssues": false,
+      "reportIncompatibleMethodOverride": false,
+      "reportReturnType": false,
+      "reportUnnecessaryTypeIgnoreComment": false,
+      "reportUnknownMemberType": false,
+      "reportUnknownVariableType": false,
+      "reportUnknownArgumentType": false,
+      "reportUnknownParameterType": false,
+      "reportPrivateUsage": false,
+      "reportAttributeAccessIssue": false,
+      "reportOptionalMemberAccess": false,
+      "reportMissingTypeArgument": false,
+      "reportUnusedCallResult": false,
+      "reportImplicitOverride": false,
+      "reportImplicitStringConcatenation": false,
+      "reportMissingParameterType": false,
+      "reportUninitializedInstanceVariable": false,
+      "reportUnknownLambdaType": false,
+      "reportUnusedVariable": false,
+      "reportUnusedFunction": false
+    },
+    {
       "root": "src/demos/sound-board-demo/tests",
       "extraPaths": [
         ".",
@@ -470,6 +589,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -510,6 +631,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -538,6 +661,14 @@
       "reportUnusedFunction": false
     },
     {
+      "root": "src/demos/mascot-demo",
+      "extraPaths": ["src", "src/demos/mascot-demo/src"]
+    },
+    {
+      "root": "src/demos/mascot-demo-art",
+      "extraPaths": ["src", "src/demos/mascot-demo-art/src"]
+    },
+    {
       "root": "src/demos/sound-board-demo",
       "extraPaths": ["src", "src/demos/sound-board-demo/src"]
     },
@@ -558,6 +689,8 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/mascot-demo-art/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"

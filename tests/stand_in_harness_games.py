@@ -50,6 +50,7 @@ from glitchygames.input.state import current_input
 from glitchygames.replay.tools.golden_traces import InputScript, press, release
 from glitchygames.scenes import Scene
 from glitchygames.sources import active_sources
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.transitions.elevator import ElevatorTransition
 from tests.input.stand_in_devices import STAND_IN_STICK
 
@@ -91,7 +92,7 @@ CLIMBER_COLOR = (230, 180, 60)
 FLOOR_COLORS = ((40, 30, 60), (30, 60, 40))
 
 
-class Climber(pygame.sprite.DirtySprite):
+class Climber(RootSprite):
     """A small screen-space sprite the tower floors move with the arrow and jump keys."""
 
     def __init__(self) -> None:
@@ -103,12 +104,6 @@ class Climber(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Scene.update() calls this on every sprite; this sprite has no nested sprites."""
-
-    def on_mouse_motion_event(self, event: pygame.event.Event) -> None:
-        """The mouse manager calls this on the sprite under the pointer; it ignores it.
-
-        On a real display the pointer can move over the test's window (x11 sends the motion).
-        """
 
 
 class TowerFloorScene(Scene):
@@ -222,7 +217,7 @@ STEER_DOWN_FRAME = 30
 STEER_DOWN_RELEASE_FRAME = 60
 
 
-class Paddle(pygame.sprite.DirtySprite):
+class Paddle(RootSprite):
     """A paddle the steered-paddle scene moves with the arrow keys."""
 
     def __init__(self) -> None:
@@ -234,9 +229,6 @@ class Paddle(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Scene.update() calls this on every sprite; this sprite has no nested sprites."""
-
-    def on_mouse_motion_event(self, event: pygame.event.Event) -> None:
-        """The mouse manager calls this on the sprite under the pointer; it ignores it."""
 
 
 class SteeredPaddleScene(Scene):
@@ -312,7 +304,7 @@ HUNDREDTHS = 100
 PLAYING_PROBE_STEP = 2
 
 
-class SoundProbe(pygame.sprite.DirtySprite):
+class SoundProbe(RootSprite):
     """A small sprite whose place shows a value the scene read of the audio engine."""
 
     def __init__(self) -> None:
@@ -325,9 +317,6 @@ class SoundProbe(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Scene.update() calls this on every sprite; this sprite has no nested sprites."""
-
-    def on_mouse_motion_event(self, event: pygame.event.Event) -> None:
-        """The mouse manager calls this on the sprite under the pointer; it ignores it."""
 
 
 class SoundingRallyScene(Scene):
@@ -392,7 +381,7 @@ PAD_READOUT_SIZE = (6, 6)
 PAD_READOUT_COLOR = (120, 220, 160)
 
 
-class PadReadoutMarker(pygame.sprite.DirtySprite):
+class PadReadoutMarker(RootSprite):
     """A small sprite whose place shows the stand-in pad's axis 0."""
 
     def __init__(self) -> None:
@@ -405,9 +394,6 @@ class PadReadoutMarker(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Scene.update() calls this on every sprite; this sprite has no nested sprites."""
-
-    def on_mouse_motion_event(self, event: pygame.event.Event) -> None:
-        """The mouse manager calls this on the sprite under the pointer; it ignores it."""
 
 
 class PadReadoutScene(Scene):

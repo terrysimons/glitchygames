@@ -39,6 +39,8 @@ class MouseSprite(pygame.sprite.DirtySprite):
         self.image = pygame.Surface(rect[2:])
         self.rect = pygame.Rect(rect)
         self._layer = layer
+        # A scene offers the focus to sprites whose focusable is true (Scene._get_focusable_sprites)
+        self.focusable = False
         self.received: list[tuple[str, tuple[object, ...]]] = []
 
 
@@ -88,14 +90,24 @@ class SpriteWithoutHandlers(pygame.sprite.DirtySprite):
         self.rect = pygame.Rect(rect)
 
 
-def _mouse_event(pos: tuple[int, int], *, button: int = 1) -> events.HashableEvent:
+def _mouse_event(pos: tuple[int, int], *, button: int = 1) -> events.MouseButtonEvent:
     """Return a real mouse-button event at pos.
 
     Returns:
-        events.HashableEvent: The event.
+        events.MouseButtonEvent: The event.
 
     """
-    return events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=pos, button=button)
+    return events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=pos, button=button)
+
+
+def _motion_event(pos: tuple[int, int]) -> events.MouseMotionEvent:
+    """Return a real mouse motion event at pos, the left button held (a drag's event).
+
+    Returns:
+        events.MouseMotionEvent: The event.
+
+    """
+    return events.MouseMotionEvent(pygame.MOUSEMOTION, pos=pos, rel=(0, 0), buttons=(1, 0, 0))
 
 
 def _sprite_around(pos: tuple[int, int], *, layer: int = 0) -> MouseSprite:
@@ -127,7 +139,7 @@ class TestOnMouseDragEvent:
         under_sprite = _sprite_around((50, 50))
         elsewhere_sprite = _sprite_elsewhere()
         scene.all_sprites.add(under_sprite, elsewhere_sprite)
-        event = _mouse_event((50, 50))
+        event = _motion_event((50, 50))
         trigger = _mouse_event((50, 50))
 
         scene.on_mouse_drag_event(event, trigger)
@@ -141,7 +153,7 @@ class TestOnMouseDragEvent:
         first_sprite = _sprite_around((50, 50))
         second_sprite = _sprite_around((50, 50), layer=1)
         scene.all_sprites.add(first_sprite, second_sprite)
-        event = _mouse_event((50, 50))
+        event = _motion_event((50, 50))
         trigger = _mouse_event((50, 50))
 
         scene.on_mouse_drag_event(event, trigger)
@@ -155,7 +167,7 @@ class TestOnMouseDragEvent:
         elsewhere_sprite = _sprite_elsewhere()
         scene.all_sprites.add(elsewhere_sprite)
 
-        scene.on_mouse_drag_event(_mouse_event((50, 50)), _mouse_event((50, 50)))
+        scene.on_mouse_drag_event(_motion_event((50, 50)), _mouse_event((50, 50)))
 
         assert elsewhere_sprite.received == []
 
@@ -211,7 +223,7 @@ class TestOnLeftMouseDragEvent:
         under_sprite = _sprite_around((50, 50))
         elsewhere_sprite = _sprite_elsewhere()
         scene.all_sprites.add(under_sprite, elsewhere_sprite)
-        event = _mouse_event((50, 50))
+        event = _motion_event((50, 50))
         trigger = _mouse_event((50, 50))
 
         scene.on_left_mouse_drag_event(event, trigger)
@@ -225,7 +237,7 @@ class TestOnLeftMouseDragEvent:
         top_sprite = _sprite_around((50, 50), layer=2)
         bottom_sprite = _sprite_around((50, 50), layer=1)
         scene.all_sprites.add(top_sprite, bottom_sprite)
-        event = _mouse_event((50, 50))
+        event = _motion_event((50, 50))
         trigger = _mouse_event((50, 50))
 
         scene.on_left_mouse_drag_event(event, trigger)
@@ -239,7 +251,7 @@ class TestOnLeftMouseDragEvent:
         elsewhere_sprite = _sprite_elsewhere()
         scene.all_sprites.add(elsewhere_sprite)
 
-        scene.on_left_mouse_drag_event(_mouse_event((50, 50)), _mouse_event((50, 50)))
+        scene.on_left_mouse_drag_event(_motion_event((50, 50)), _mouse_event((50, 50)))
 
         assert elsewhere_sprite.received == []
 
@@ -295,7 +307,7 @@ class TestOnMiddleMouseDragEvent:
         under_sprite = _sprite_around((200, 300))
         elsewhere_sprite = _sprite_elsewhere()
         scene.all_sprites.add(under_sprite, elsewhere_sprite)
-        event = _mouse_event((200, 300))
+        event = _motion_event((200, 300))
         trigger = _mouse_event((200, 300))
 
         scene.on_middle_mouse_drag_event(event, trigger)
@@ -309,7 +321,7 @@ class TestOnMiddleMouseDragEvent:
         first_sprite = _sprite_around((200, 300))
         second_sprite = _sprite_around((200, 300), layer=1)
         scene.all_sprites.add(first_sprite, second_sprite)
-        event = _mouse_event((200, 300))
+        event = _motion_event((200, 300))
         trigger = _mouse_event((200, 300))
 
         scene.on_middle_mouse_drag_event(event, trigger)
@@ -323,7 +335,7 @@ class TestOnMiddleMouseDragEvent:
         elsewhere_sprite = _sprite_elsewhere()
         scene.all_sprites.add(elsewhere_sprite)
 
-        scene.on_middle_mouse_drag_event(_mouse_event((200, 300)), _mouse_event((200, 300)))
+        scene.on_middle_mouse_drag_event(_motion_event((200, 300)), _mouse_event((200, 300)))
 
         assert elsewhere_sprite.received == []
 
@@ -379,7 +391,7 @@ class TestOnRightMouseDragEvent:
         under_sprite = _sprite_around((300, 400))
         elsewhere_sprite = _sprite_elsewhere()
         scene.all_sprites.add(under_sprite, elsewhere_sprite)
-        event = _mouse_event((300, 400))
+        event = _motion_event((300, 400))
         trigger = _mouse_event((300, 400))
 
         scene.on_right_mouse_drag_event(event, trigger)
@@ -393,7 +405,7 @@ class TestOnRightMouseDragEvent:
         first_sprite = _sprite_around((300, 400))
         second_sprite = _sprite_around((300, 400), layer=1)
         scene.all_sprites.add(first_sprite, second_sprite)
-        event = _mouse_event((300, 400))
+        event = _motion_event((300, 400))
         trigger = _mouse_event((300, 400))
 
         scene.on_right_mouse_drag_event(event, trigger)
@@ -407,7 +419,7 @@ class TestOnRightMouseDragEvent:
         elsewhere_sprite = _sprite_elsewhere()
         scene.all_sprites.add(elsewhere_sprite)
 
-        scene.on_right_mouse_drag_event(_mouse_event((300, 400)), _mouse_event((300, 400)))
+        scene.on_right_mouse_drag_event(_motion_event((300, 400)), _mouse_event((300, 400)))
 
         assert elsewhere_sprite.received == []
 

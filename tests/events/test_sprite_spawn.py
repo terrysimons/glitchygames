@@ -125,6 +125,11 @@ def test_a_spawn_under_the_pause_screen_goes_to_the_paused_game():
     assert _spawned_sprites(pause) == []
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.events.sprite_spawn',
+    "Not added: spawned sprite 'bar' is not valid TOML: Expected ']' at",
+)
 def test_a_spawn_that_cannot_build_adds_nothing_and_logs_once(caplog):
     """One warning line naming the sprite, no traceback; the game goes on."""
     scene = Scene(options={})
@@ -170,6 +175,7 @@ def test_a_raw_event_scene_still_gets_the_spawn_added(mocker):
     assert scene.raw_events == []
 
 
+@pytest.mark.expected_log('WARNING', 'game.engine', "Spawned sprite 'bar' not added: no scene yet")
 def test_a_spawn_with_no_scene_yet_is_logged_and_dropped(mocker, caplog):
     """Nowhere to add it: one warning naming the sprite, and the event still counts as handled."""
     engine = _make_engine(mocker)

@@ -93,6 +93,11 @@ def test_game_over_condition():
 REFUSED_TABLE = {'scores': [{'score': 50}, {'floor': 3}]}
 
 
+@pytest.mark.expected_log(
+    'ERROR',
+    'glitchygames.state.high_scores',
+    'High score not saved, the saved table was left as it is: The high_scores save holds an inv',
+)
 def test_a_refused_high_score_table_still_shows_this_rally_and_saves_nothing(caplog):
     """The default policy leaves the file as it is, logs once, and the screen gets the rally."""
     saves = saves_holding(REFUSED_TABLE)
@@ -107,6 +112,11 @@ def test_a_refused_high_score_table_still_shows_this_rally_and_saves_nothing(cap
     assert len([record for record in caplog.records if record.levelno == logging.ERROR]) == 1
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.state.high_scores',
+    "Dropping an invalid high score from high_scores: {'floor': 3}",
+)
 def test_dropping_invalid_high_scores_saves_the_rally_among_the_valid_ones():
     """--invalid-high-scores drop: the unreadable entry goes, the rest and the rally stay."""
     saves = saves_holding(REFUSED_TABLE)

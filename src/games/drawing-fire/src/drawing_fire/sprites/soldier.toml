@@ -1,25 +1,12 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "soldier"
-description = "A pencil-drawn stick-figure soldier, drawn in the Pencil Platoon livery, which the livery swatches recolour for any other army"
-
-[colors]
-"█" = { red = 255, green = 0, blue = 255 }
-"o" = { red = 58, green = 58, blue = 64 }
-"k" = { red = 224, green = 190, blue = 160 }
-"h" = { red = 242, green = 194, blue = 48 }
-"H" = { red = 161, green = 129, blue = 32 }
-"u" = { red = 214, green = 168, blue = 40 }
-"U" = { red = 143, green = 112, blue = 27 }
-
-# The livery swatches: each part's first colour is its base, the rest are shades that keep their ratio
-# (each shade is 2/3 of its base, rounded to whole channel values)
-[swatches.livery.helmet]
-colors = ["h", "H"]
-role = "primary"
-
-[swatches.livery.uniform]
-colors = ["u", "U"]
-role = "secondary"
+description = """A pencil-drawn stick-figure soldier, drawn in the Pencil Platoon livery, which the livery swatches recolour for any other army"""
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "stand"
@@ -29,28 +16,50 @@ loop = true
 [[animation.frame]]
 namespace = "stand"
 pixels = """
-████████████████
-████████████████
-████████████████
-████████████████
-██████oooo██████
-█████ohhhho█████
-█████ohhhho█████
-█████oHHHHo█████
-██████okko██████
-███████oo███████
-█████ouuuuo█████
-████oouuuuoo████
-████o█ouuo█o████
-█████ouuUuo█████
-█████oUUUUo█████
-██████oooo██████
-█████oo██oo█████
-█████o████o█████
-█████o████o█████
-█████o████o█████
-████oo████oo████
-████oo████oo████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████oooooooo████████████
+████████████Xbbbbbbo████████████
+██████████oXiihhhfedoo██████████
+██████████obihhhfedcbo██████████
+██████████obhfeeedcbbo██████████
+██████████obfedcccbabo██████████
+██████████oacbaaaaaaao██████████
+██████████oobaaaaaaaZo██████████
+████████████oaxxZkaZ████████████
+████████████oovvtvZo████████████
+██████████████ossZ██████████████
+██████████████XBBo██████████████
+██████████ooGGHHFuFEoo██████████
+██████████XBuFGGEFEDBo██████████
+████████oXXBFEuIDEDCBooo████████
+████████oZZoEDuFCDBBZooo████████
+████████ok██oBGFBBBZ██ko████████
+████████ov██XBGFBBBo██vo████████
+██████████oXGGFIAAFEoo██████████
+██████████oBuFEDAAEDBo██████████
+██████████oADCBAAABAAo██████████
+██████████ooCBAAAAAAZo██████████
+████████████OOOKKOOO████████████
+████████████MMMJJMMM████████████
+██████████oXXZ████oooo██████████
+██████████oZZo████oooo██████████
+██████████oZ████████oo██████████
+██████████oo████████oo██████████
+██████████oo████████oo██████████
+██████████oo████████oo██████████
+██████████OM████████OM██████████
+██████████OM████████OM██████████
+████████OMMM████████OMMM████████
+████████OMMM████████OMMM████████
+████████NMMM████████NMMM████████
+████████LLLL████████LLLL████████
 """
 
 [[animation]]
@@ -61,55 +70,99 @@ loop = true
 [[animation.frame]]
 namespace = "walk"
 pixels = """
-████████████████
-████████████████
-████████████████
-████████████████
-██████oooo██████
-█████ohhhho█████
-█████ohhhho█████
-█████oHHHHo█████
-██████okko██████
-███████oo███████
-█████ouuuuo█████
-████oouuuuoo████
-████o█ouuo█o████
-█████ouuUuo█████
-█████oUUUUo█████
-██████oooo██████
-█████oo██oo█████
-████oo█████o████
-████o██████o████
-███oo██████oo███
-███o████████o███
-██oo████████oo██
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████oooooooo████████████
+████████████Xbbbbbbo████████████
+██████████oXiihhhfedoo██████████
+██████████obihhhfedcbo██████████
+██████████obhfeeedcbbo██████████
+██████████obfedcccbabo██████████
+██████████oacbaaaaaaao██████████
+██████████oobaaaaaaaZo██████████
+████████████oaxxZkaZ████████████
+████████████oovvtvZo████████████
+██████████████ossZ██████████████
+██████████████XBBo██████████████
+██████████ooGGHHFuFEoo██████████
+██████████XBuFGGEFEDBo██████████
+████████oXXBFEuIDEDCBooo████████
+████████oZZoEDuFCDBBZooo████████
+████████ok██oBGFBBBZ██ko████████
+████████ov██XBGFBBBo██vo████████
+██████████oXGGFIAAFEoo██████████
+██████████oBuFEDAAEDBo██████████
+██████████oADCBAAABAAo██████████
+██████████ooCBAAAAAAZo██████████
+████████████OOOKKOOO████████████
+████████████MMMJJMMM████████████
+██████████oXXZ████oooo██████████
+██████████XZZo████oooo██████████
+████████oXXZ██████████oo████████
+████████oZZo██████████oo████████
+████████oZ████████████oo████████
+████████Xo████████████oo████████
+██████OMMM████████████OMMM██████
+██████OMMM████████████MMMM██████
+██████OM████████████████OM██████
+██████OM████████████████OM██████
+████NMMM████████████████NMMM████
+████LLLL████████████████LLLL████
 """
 
 [[animation.frame]]
 namespace = "walk"
 pixels = """
-████████████████
-████████████████
-████████████████
-████████████████
-██████oooo██████
-█████ohhhho█████
-█████ohhhho█████
-█████oHHHHo█████
-██████okko██████
-███████oo███████
-█████ouuuuo█████
-████oouuuuoo████
-████o█ouuo█o████
-█████ouuUuo█████
-█████oUUUUo█████
-██████oooo██████
-█████oo█oo██████
-██████o█o███████
-██████o█oo██████
-██████oo█o██████
-██████o██oo█████
-█████oo██oo█████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████oooooooo████████████
+████████████Xbbbbbbo████████████
+██████████oXiihhhfedoo██████████
+██████████obihhhfedcbo██████████
+██████████obhfeeedcbbo██████████
+██████████obfedcccbabo██████████
+██████████oacbaaaaaaao██████████
+██████████oobaaaaaaaZo██████████
+████████████oaxxZkaZ████████████
+████████████oovvtvZo████████████
+██████████████ossZ██████████████
+██████████████XBBo██████████████
+██████████ooGGHHFuFEoo██████████
+██████████XBuFGGEFEDBo██████████
+████████oXXBFEuIDEDCBooo████████
+████████oZZoEDuFCDBBZooo████████
+████████ok██oBGFBBBZ██ko████████
+████████ov██XBGFBBBo██vo████████
+██████████oXGGFIAAFEoo██████████
+██████████oBuFEDAAEDBo██████████
+██████████oADCBAAABAAo██████████
+██████████ooCBAAAAAAZo██████████
+████████████OOOKKOOO████████████
+████████████MMMJJMMM████████████
+██████████oXXZ██oYYo████████████
+██████████oooo██oZZo████████████
+████████████oo██oZ██████████████
+████████████oo██oo██████████████
+████████████oo██oooo████████████
+████████████oo██oooo████████████
+████████████OMMM██OM████████████
+████████████OMMM██OM████████████
+████████████OM████OMMM██████████
+████████████OM████OMMM██████████
+██████████NMMM████NMMM██████████
+██████████LLLL████LLLL██████████
 """
 
 [[animation]]
@@ -120,26 +173,229 @@ loop = false
 [[animation.frame]]
 namespace = "down"
 pixels = """
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-████████████████
-█oooo███████████
-ohhhhooooooooo██
-oHHHHkuuuuuuuuoo
-oooookUUUUUUUUoo
-█████ooooooooo██
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+██oooooooo██████████████████████
+██Xbbbbbbo██████████████████████
+oXhhhhhfedoooooooooooooooooo████
+obfeeeeedcbsBBBBBBBBBBBBBBBo████
+oacbaaaaaaxkGGGGGGGGGGGGGuFEoooo
+oabaaaaaaaxvuFFFFFFFFFFFFFEDBYYo
+oaaaaaaaasxvDCBBBBBBBBBBBBBAAYYo
+ooooooooookvCBAAAAAAAAAAAAAAZooo
+██████████osAAAAAAAAAAAAAAAZ████
+██████████oooooooooooooooooo████
 """
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."a"]
+red = 73
+green = 58
+blue = 14
+
+[colors."b"]
+red = 102
+green = 81
+blue = 20
+
+[colors."c"]
+red = 131
+green = 105
+blue = 26
+
+[colors."d"]
+red = 160
+green = 128
+blue = 32
+
+[colors."e"]
+red = 189
+green = 151
+blue = 37
+
+[colors."f"]
+red = 218
+green = 175
+blue = 43
+
+[colors."h"]
+red = 242
+green = 194
+blue = 48
+
+[colors."i"]
+red = 254
+green = 204
+blue = 50
+
+[colors."A"]
+red = 64
+green = 50
+blue = 12
+
+[colors."B"]
+red = 90
+green = 71
+blue = 17
+
+[colors."C"]
+red = 116
+green = 91
+blue = 22
+
+[colors."D"]
+red = 141
+green = 111
+blue = 26
+
+[colors."E"]
+red = 167
+green = 131
+blue = 31
+
+[colors."F"]
+red = 190
+green = 150
+blue = 36
+
+[colors."u"]
+red = 214
+green = 168
+blue = 40
+
+[colors."G"]
+red = 235
+green = 185
+blue = 44
+
+[colors."H"]
+red = 255
+green = 200
+blue = 48
+
+[colors."s"]
+red = 120
+green = 80
+blue = 72
+
+[colors."t"]
+red = 160
+green = 112
+blue = 94
+
+[colors."v"]
+red = 196
+green = 146
+blue = 118
+
+[colors."k"]
+red = 224
+green = 190
+blue = 160
+
+[colors."x"]
+red = 238
+green = 208
+blue = 178
+
+[colors."Z"]
+red = 22
+green = 22
+blue = 28
+
+[colors."Y"]
+red = 36
+green = 36
+blue = 42
+
+[colors."o"]
+red = 58
+green = 58
+blue = 64
+
+[colors."X"]
+red = 88
+green = 88
+blue = 96
+
+[colors."L"]
+red = 40
+green = 28
+blue = 24
+
+[colors."M"]
+red = 70
+green = 46
+blue = 34
+
+[colors."N"]
+red = 104
+green = 70
+blue = 48
+
+[colors."O"]
+red = 140
+green = 98
+blue = 64
+
+[colors."I"]
+red = 120
+green = 92
+blue = 30
+
+[colors."J"]
+red = 200
+green = 160
+blue = 50
+
+[colors."K"]
+red = 246
+green = 214
+blue = 110
+
+
+[swatches.livery.helmet]
+colors = ["h", "a", "b", "c", "d", "e", "f", "i"]
+role = "primary"
+
+[swatches.livery.uniform]
+colors = ["u", "A", "B", "C", "D", "E", "F", "G", "H"]
+role = "secondary"

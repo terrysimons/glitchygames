@@ -122,7 +122,8 @@ class VoiceEventManager(ResourceManager):
         else:
             self.recognizer = None
             self.microphone = None
-            self.log.warning('Speech recognition not available - voice commands disabled')
+            # The speech package is optional: without it voice commands are simply off
+            self.log.info('Speech recognition not available - voice commands disabled')
 
         # Register default commands
         self._register_default_commands()
@@ -161,7 +162,8 @@ class VoiceEventManager(ResourceManager):
             self.microphone = sr.Microphone()
             self.log.info('Microphone initialized successfully')
         except OSError, AttributeError:
-            self.log.error('Failed to initialize microphone')  # ruff: ignore[error-instead-of-exception]
+            # Optional hardware: voice input stays off
+            self.log.warning('Failed to initialize microphone')
             self.microphone = None
 
     def _register_default_commands(self) -> None:

@@ -230,12 +230,13 @@ class HostSleepGuard:
             slept = self.slept_since(start=start)
             if slept:
                 report.sections.append((REPORT_SECTION, failure_note(slept_seconds=slept)))
-                # The test's list, which its teardown report copies (pytest's JUnit XML reads
-                # that report), and this report's own copy (a teardown error's report is that one)
+                # Once per test: on the test's list, which its teardown report copies (pytest's
+                # JUnit XML reads that report), and on this report's own copy (a teardown error's
+                # report is that one), each unless a failure earlier in the test put it there
                 note_property = (JUNIT_PROPERTY, round(slept, 1))
-                item.user_properties.append(note_property)
-                if report.user_properties is not item.user_properties:
-                    report.user_properties.append(note_property)
+                for properties in (item.user_properties, report.user_properties):
+                    if not any(name == JUNIT_PROPERTY for name, _ in properties):
+                        properties.append(note_property)
         return report
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:

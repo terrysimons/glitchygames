@@ -1,7 +1,7 @@
 """Helpers for the voice table's tests: baked sounds, a reserved mixer, a table, channel spies."""
 
 import itertools
-from typing import ClassVar
+from typing import ClassVar, TypedDict, Unpack
 
 import numpy as np
 import pygame
@@ -9,7 +9,7 @@ import pygame
 from glitchygames.audio.buses import BusTree
 from glitchygames.audio.library import Sound
 from glitchygames.audio.spec import PlaybackDefaults
-from glitchygames.audio.voices import ChannelPartition, VoiceTable, reserve_channels
+from glitchygames.audio.voices import ChannelPartition, SoundHandle, VoiceTable, reserve_channels
 from tests.audio.library_support import start_mixer
 
 SAMPLE_RATE = 44100
@@ -20,16 +20,42 @@ LIBRARY_CHANNELS = 32
 LEGACY_CHANNELS = 8
 GAME_SCENE = 'game scene'
 OTHER_SCENE = 'other scene'
-PLAY_DEFAULTS = {
-    'volume': 1.0,
-    'pan': 0.0,
-    'bus': 'effects',
-    'priority': 50,
-    'loop': False,
-    'persist': False,
-}
 
 _identity_numbers = itertools.count()
+# The spec's playback defaults, the ones a sound played without its own takes
+_PLAYBACK = PlaybackDefaults()
+
+
+class PlayChanges(TypedDict, total=False):
+    """Playback arguments a test changes: each key replaces the spec's default."""
+
+    volume: float
+    pan: float
+    bus: str
+    priority: int
+    loop: bool
+    persist: bool
+
+
+def play(
+    table: VoiceTable, sound: Sound, *, owner: object, **changes: Unpack[PlayChanges]
+) -> SoundHandle:
+    """Play a sound on the table with the spec's playback defaults, each overridable by name.
+
+    Returns:
+        The sound's handle.
+
+    """
+    return table.play(
+        sound,
+        volume=changes.get('volume', _PLAYBACK.volume),
+        pan=changes.get('pan', _PLAYBACK.pan),
+        bus=changes.get('bus', _PLAYBACK.bus),
+        priority=changes.get('priority', _PLAYBACK.priority),
+        loop=changes.get('loop', _PLAYBACK.loop),
+        persist=changes.get('persist', False),
+        owner=owner,
+    )
 
 
 def baked_sound(*, seconds: float, name: str = 'tone') -> Sound:
@@ -159,6 +185,26 @@ class RecordingChannel(pygame.mixer.Channel):
         """Record, then unpause."""
         RecordingChannel.calls.append((self.id, 'unpause', ()))
         return super().unpause()
+
+
+def volumes_set(calls) -> list[tuple[int, tuple[float, float]]]:
+    """The recorded set_volume calls, as (channel index, (left, right)).
+
+    Returns:
+        The calls, oldest first.
+
+    Raises:
+        TypeError: A recorded call's arguments are not two floats.
+
+    """
+    volumes: list[tuple[int, tuple[float, float]]] = []
+    for index, arguments in calls_named(calls, 'set_volume'):
+        left, right = arguments
+        if not isinstance(left, float) or not isinstance(right, float):
+            msg = f'set_volume on channel {index} was not given two floats: {arguments}'
+            raise TypeError(msg)
+        volumes.append((index, (left, right)))
+    return volumes
 
 
 def calls_named(calls, name: str) -> list[tuple[int, tuple[object, ...]]]:

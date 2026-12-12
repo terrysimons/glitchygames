@@ -171,10 +171,11 @@ class Midi(int):
             The validated MIDI note number.
 
         Raises:
-            ValueError: If the number is not an int or is outside 0 to 127.
+            ValueError: If the number is a bool (an int to Python, never a note) or is outside 0
+                to 127.
 
         """
-        if isinstance(number, bool) or not isinstance(number, int):  # pyright: ignore[reportUnnecessaryIsInstance] - callers may pass anything at runtime
+        if isinstance(number, bool):
             message = f'Midi needs an int from 0 to 127, got {number!r}'
             raise ValueError(message)  # ruff: ignore[type-check-without-type-error] - contract is ValueError
         if not MIDI_LOWEST <= number <= MIDI_HIGHEST:
@@ -218,7 +219,7 @@ class Note:
             ValueError: If the name is not a valid note name or cents is not finite.
 
         """
-        match = NOTE_NAME_PATTERN.fullmatch(name) if isinstance(name, str) else None  # pyright: ignore[reportUnnecessaryIsInstance] - callers may pass anything at runtime
+        match = NOTE_NAME_PATTERN.fullmatch(name)
         if match is None:
             message = f"Invalid note name {name!r}; expected e.g. 'C4', 'F#4' or 'Bb3'"
             raise ValueError(message)

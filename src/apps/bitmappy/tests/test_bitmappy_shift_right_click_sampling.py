@@ -51,7 +51,7 @@ def _right_click_up(position):
         events.HashableEvent: The event.
 
     """
-    return events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=3)
+    return events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=3)
 
 
 def _slider_color(editor):

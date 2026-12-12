@@ -8,12 +8,12 @@ and hit-testing helpers.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pygame
 
 from glitchygames.checks import required
-from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import relative_font, render_label
 
 if TYPE_CHECKING:
     from bitmappy.film_strip import FilmStripWidget
@@ -31,11 +31,9 @@ def render_label_text(
 ) -> tuple[pygame.Surface, pygame.Rect]:
     """Render film strip label text with whichever font system FontManager uses.
 
-    pygame.freetype fonts (the default) take ``fgcolor`` and a per-call ``size`` and
-    return ``(surface, rect)``; pygame.font fonts (``--font-system pygame``) take
-    ``antialias`` and ``color``, have a fixed size and return only the
-    surface. Telling them apart by ``render_to`` (only freetype has it) matches
-    ``glitchygames.ui.text_widgets``.
+    The font is the engine's, at ``LABEL_FONT_SIZE`` relative to --font-size (a freetype
+    per-call ``size=`` bypassed the option and does not exist on pygame.font fonts), and the
+    surface is as tall as the font's line, so centered labels share one baseline.
 
     Args:
         text: The text to render.
@@ -45,15 +43,7 @@ def render_label_text(
         The rendered text surface and its rect.
 
     """
-    font = FontManager.get_font()
-    if hasattr(font, 'render_to'):
-        text_surface, text_rect = cast(
-            'tuple[pygame.Surface, pygame.Rect]',
-            font.render(text, fgcolor=color, size=LABEL_FONT_SIZE),
-        )
-        return text_surface, text_rect
-    pygame_font = cast('pygame.font.Font', font)
-    text_surface = pygame_font.render(text, antialias=FontManager.antialias(), color=color)
+    text_surface = render_label(font=relative_font(size=LABEL_FONT_SIZE), text=text, color=color)
     return text_surface, text_surface.get_rect()
 
 

@@ -15,12 +15,16 @@ from __future__ import annotations
 import ast
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests.ast_scanning import PROJECT_ROOT
 from tests.test_pump_seam_guard import _event_module_aliases, _is_pygame_event_module
 from tests.workspace_sources import scanned_source_files
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # The files allowed to call them, by the key scanned_source_files gives (relative to the engine)
 ALLOWED_FILES = frozenset({'events/base.py', 'replay/input_blocking.py'})

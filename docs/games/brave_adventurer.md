@@ -61,6 +61,8 @@ as the games do:
 | start the chosen game | Space or Return | A or Start | release, after a press on this screen (as the pause and game-over screens go on), so the game never gets that release |
 | quit | Q | B or Back | press (Esc does nothing here, on press or release: the browser's touch Pause button sends it) |
 
+Its text, like the games' HUD, is drawn in the game's font (see [Font](#font)).
+
 Starting a game sets `next_scene` to a new scene of that game, built with the run's options, in
 the same engine: the game then runs as it does from its own `main()`. Its game-over screen
 restarts that game, not the title screen. A recording made from the title screen holds the
@@ -455,8 +457,8 @@ Two things follow from this order:
     render phase, reads it.
 
 `render()` replaces `Scene.render`: it fills the sky color, draws the `LayeredDirty` group,
-draws the pits, then any enemy that overlaps a pit and the player on top, then the HUD (score top left, lives top right, each with
-a 1 px shadow), and sets `self.rects = None` so the whole screen is presented.
+draws the pits, then any enemy that overlaps a pit and the player on top, then the HUD (score top left, lives top right, each 10 px from the edges and with a 1 px shadow,
+in the game's font at 16 px; the lives label is held by its right edge), and sets `self.rects = None` so the whole screen is presented.
 
 ## Input
 
@@ -535,6 +537,58 @@ Each plays at the volume it always had (0.35, 0.25, 0.3, 0.4, 0.4), and its 16-b
 byte-identical to the synth-toolkit functions they replaced. Without an audio device the library
 still compiles them and a play is a silent no-op. The game has no live voices.
 
+## Font
+
+The title screen and both games draw every line of their own text in Tiny5 (`tiny5-regular`, by
+Stefan Schmidt, OFL-1.1), a small proportional pixel face on an 8-pixel grid (eight font pixels
+per em, capitals five tall), chosen by the owner on 2026-12-07 because its pixels land on whole
+screen pixels at every multiple of 8. It is not bundled and not in the engine's catalog: the
+game's own catalog, `brave_adventurer_core/fonts/catalog.toml`, pins its Fontsource file
+(`tiny5@5.3.2`, latin) by SHA-256 and its license text and copyright line (committed under
+`brave_adventurer_core/fonts/licenses/tiny5/`, written by `scripts/font_catalog.py --catalog`).
+
+`brave_adventurer_core/fonts.py` names it (`GAME_FONT_ID`) and gives it at a size (`game_font`,
+scaled by `--font-size` and `--font-dpi` as the engine's own text is). `game_font` names the
+game's catalog package to the font lookup (`font_config['game_package']`), so a scene built with
+no engine running (a test, a screenshot tool) still draws Tiny5. Every size is a multiple of
+8: the title at 48, the subtitle at 24, the card names at 32, and the card lines, the HUD and the
+help line at 16; measured to fit the 800-pixel screen (the title is 462 wide, the help line 470).
+Text is drawn at its real size through the font call, never scaled as an image.
+
+Each class an entry hands the engine (`TitleScene`, `BraveAdventurerSceneBase`) sets three things:
+
+- `FONTS = GAME_FONTS`: Tiny5 and Vera. Press Start 2P, the pixel role's core face that the
+  fallback chain draws Tiny5's text in when Tiny5 cannot be had, is not declared: the chain finds
+  it anyway, and a declared face is required (once the engine stops bundling it, a failed
+  download of a face the game does not draw would refuse the start).
+- `SCREEN_FONT = GAME_FONT_ID`: the engine's pause and game-over screens draw in Tiny5 too, at
+  their sizes rounded to the 8-pixel grid's nearest multiple, ties up (`PAUSED` at 48 and its
+  hint at 16; `GAME OVER` at 32, the score, `HIGH SCORES`, the entries and the restart line at
+  16).
+- `FONT_CATALOG_PACKAGE = GAME_FONT_CATALOG_PACKAGE` (`brave_adventurer_core`): the launcher, the
+  classic edition and Papyrus are each in a package of their own, so each names the one catalog;
+  every entry and every replay reads it.
+
+On the first launch the engine downloads Tiny5 before the game is built, on the loading screen
+([Fonts](../glitchygames/fonts/index.md)), verifies it against the pinned SHA-256 and keeps it in
+the font cache; later launches read it from there. Tiny5 is redistributable, so no prompt asks
+first. If it cannot be had (no connection, a failed download, `--no-font-downloads`,
+`--headless`), the default `--missing-fonts error` stops the start and names the font and the
+fixes; with `--missing-fonts fallback` the game starts and draws its text in Press Start 2P. A
+recording's header pins Tiny5 by its file's SHA-256, so a replay draws exactly the recorded face;
+`uv run brave-adventurer --font-credits` lists it with its designer and copyright line, and
+`--font-cache-fill` fetches it. `--font-name` does not change Brave's text.
+
+Trying the download by hand, with a throwaway font cache:
+
+```bash
+export GLITCHYGAMES_FONT_CACHE_ROOT="$(mktemp -d)"   # an empty cache, only for this shell
+uv run brave-adventurer --no-font-downloads --missing-fonts fallback   # Tiny5 absent: Press Start 2P
+uv run brave-adventurer                               # downloads Tiny5 (no prompt), title in Tiny5
+uv run brave-adventurer --font-cache-list             # what the cache now holds
+rm -rf "$GLITCHYGAMES_FONT_CACHE_ROOT"; unset GLITCHYGAMES_FONT_CACHE_ROOT
+```
+
 ## State, score and saves
 
 | State | Where | Rule |
@@ -591,7 +645,7 @@ Two kinds of golden test pin the game's behavior frame by frame:
 | Golden | File | Made by | What it checks |
 |---|---|---|---|
 | Golden replay | `src/games/brave-adventurer/tests/fixtures/replays/golden-classic.jsonl.gz` (and `golden-papyrus.jsonl.gz`), both replayed through the launcher, `brave-adventurer`, which starts the game each header names | `scripts/record_scripted_session.py --game brave_adventurer --frames 400` through the real engine loop: the first 400 frames of the golden input script (screens 0 and 1, the pause and resume), then a controls tail (walk left, jump with Space, quit with Q): 472 frames | Replayed in a child process with `--replay-trace PATH --headless` by the replay pytest plugin; any divergence fails. `tests/replay/test_golden_replays.py` also checks that every bound control is exercised, or listed with the reason it is not (no gamepad on the dummy driver) |
-| Golden trace | `tests/world/golden/brave_adventurer.jsonl.gz` (and `brave_adventurer_papyrus.jsonl.gz`) | `scripts/record_golden_traces.py`, before the world-space change | `tests/world/test_golden_traces.py` replays the script and compares every sprite's rect and visibility with that baseline; every difference must be explained by exactly one `ExpectedDifference` rule (engine culling, separate snapping, the pose fix, scarabs resting on their drawn underside, and the player falling into the screen-4 pit in its falling pose instead of its running pose) |
+| Golden trace | `tests/world/golden/brave_adventurer.jsonl.gz` (and `brave_adventurer_papyrus.jsonl.gz`) | `scripts/record_golden_traces.py`, before the world-space change | `tests/world/test_golden_traces.py` replays the script and compares every sprite's rect and visibility, and the draw order of the sprites visible in both runs, with that baseline; every difference must be explained by exactly one `ExpectedDifference` rule (engine culling, separate snapping, the pose fix, scarabs resting on their drawn underside, and the player falling into the screen-4 pit in its falling pose instead of its running pose) |
 
 The golden script (`brave_adventurer_script()` in `scripts/golden_inputs.py`) runs right
 over screens 0 and 1 jumping for the higher scarabs, pauses and resumes (frames 0 to 399: all
@@ -629,8 +683,8 @@ data, terrain, background drawing, sounds and constants with the classic edition
 | Shared with the classic edition (`brave_adventurer_core`, unchanged) | Changed in Papyrus |
 |---|---|
 | `LEVEL_1` and `ScreenData` (re-exported by its `levels.py`) | The player, the three enemies and the gold scarab are `AnimatedSprite`s loaded from TOML files in `sprites/` |
-| `GroundSegment` and `StoneWall` (variable-width primitives, which do not suit fixed pixel art) | Sprites are scaled 2x (`SPRITE_SCALE`); TOML hitboxes are in native pixels, so `scale` is set to 2 |
-| The four parallax draw functions and the pits | The player stands on a fixed foot line, `PAPYRUS_PLAYER_HEIGHT` = 27 × 2 px below its snapped world y, instead of its hitbox bottom |
+| `GroundSegment` and `StoneWall` (variable-width primitives, which do not suit fixed pixel art) | Sprites are drawn at twice their former size (the 2026-11-23 8-bit+ rework) at `SPRITE_SCALE` = 1, the same on-screen size as before; TOML hitboxes are in native pixels |
+| The four parallax draw functions and the pits | The player stands on a fixed foot line, `PAPYRUS_PLAYER_HEIGHT` = 54 px below its snapped world y, instead of its hitbox bottom |
 | The five sound effects (`sounds.py`) | Animation state machines come from the TOML `[[transition]]` sections (the player's, the cobra's timed strike) |
 | Physics, camera, layer, parallax, scoring and color constants (re-exported by its `constants.py`) | Its own save namespace (`brave-adventurer-papyrus`) and scene `NAME` |
 | The controls (move, jump, pause, quit) | No voice assistant and no mic binding |
@@ -761,10 +815,10 @@ classDiagram
 `PapyrusPlayer`
 :   Has the same `PhysicsBody` and move methods as `Player`. Each `dt_tick`
     ticks physics, evaluates the TOML state machine, advances the TOML animation
-    (`AnimatedSprite.update(self, dt)`), starts image from a fresh copy of the drawn frame
-    (`refresh_drawn_image`), and
-    mirrors image and hitbox when facing left (`hitbox_flip_x`), then refits the world-edge
-    bound. That keeps the pose rule: the frame collision uses is the one drawn this frame.
+    (`AnimatedSprite.update(self, dt)`), sets the engine's `mirrored` when facing left (the
+    engine mirrors the image, the hitbox and the lighting together), then refits the world-edge
+    bound, and hands its respawn fade (`fade_alpha`, which the scene tweens) to the engine's
+    `alpha`. That keeps the pose rule: the frame collision uses is the one drawn this frame.
     `frame_anchor = FrameAnchor.BOTTOM` draws each frame lower by its `draw_offset`, so frames
     whose feet end on rows 24 to 27 all stand on the 27-row foot line. Its standing support uses
     the engine's `AnimatedSprite.common_hitbox_x_range()` (the x-span every frame's hitbox
@@ -778,9 +832,10 @@ The Papyrus enemies and gold scarab
 `sprite_utils.py`
 :   `prepare_papyrus_sprite()` converts every loaded frame from the
     magenta color key to per-pixel alpha and sets the engine's `AnimatedSprite.scale` to
-    `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at 2x (BUGS.md #144);
-    `refresh_drawn_image()` copies the engine's drawn frame each tick, so the facing flip and the
-    respawn fade never stack or reach the engine's cached surface.
+    `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (1
+    since the 2026-11-23 sprite rework; 2 before, BUGS.md #144). The facing flip and the respawn
+    fade are the engine's look (`mirrored`, `alpha`), so they never stack or reach the engine's
+    cached surface (`refresh_drawn_image` is gone).
 
 | Papyrus TOML sprite | Animations | Hitbox | State machine |
 |---|---|---|---|

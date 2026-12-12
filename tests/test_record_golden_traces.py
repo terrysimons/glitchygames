@@ -20,6 +20,8 @@ from scripts import record_golden_traces
 
 from glitchygames.process import OutputCapture, run_command
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CHILD_TIMEOUT_SECONDS = 60.0
 # A child that imports the harness's scripts and prints every member package it then holds

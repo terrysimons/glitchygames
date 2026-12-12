@@ -14,6 +14,7 @@ import pytest
 from glitchygames.effects.shake import Shake, ShakeStyle
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes import scene as scene_module
+from glitchygames.sprites import RootSprite
 from glitchygames.testing.full_repaint import (
     KEPT_MISMATCHES,
     NAMED_SPRITES,
@@ -31,8 +32,15 @@ SPRITE_RECT = (100, 100, 20, 10)
 STRAIGHT_DRAWN_AREA = pygame.Rect(0, 0, 50, 8)
 
 
-class SolidSprite(pygame.sprite.DirtySprite):
+class SolidSprite(RootSprite):
     """A dirty sprite of one color (``Scene.update`` calls ``update_nested_sprites``)."""
+
+    def __init__(self) -> None:
+        """A SPRITE_COLOR picture at SPRITE_RECT."""
+        super().__init__()
+        self.image = pygame.Surface(SPRITE_RECT[2:])
+        self.image.fill(SPRITE_COLOR)
+        self.rect = pygame.Rect(SPRITE_RECT)
 
     def update_nested_sprites(self) -> None:
         """Update no nested sprites (this sprite has none)."""
@@ -46,9 +54,6 @@ class SpriteScene(Scene):
         super().__init__()
         self.background_color = BACKGROUND
         self.sprite = SolidSprite()
-        self.sprite.image = pygame.Surface(SPRITE_RECT[2:])
-        self.sprite.image.fill(SPRITE_COLOR)
-        self.sprite.rect = pygame.Rect(SPRITE_RECT)
         self.all_sprites.add(self.sprite)
 
 
@@ -296,9 +301,6 @@ def test_many_sprites_over_a_difference_are_grouped_by_class(manager):
     extras = []
     for _ in range(NAMED_SPRITES):
         extra = SolidSprite()
-        extra.image = pygame.Surface(SPRITE_RECT[2:])
-        extra.image.fill(SPRITE_COLOR)
-        extra.rect = pygame.Rect(SPRITE_RECT)
         # Visible, under the changed sprite: a hidden sprite would stay dirty in LayeredDirty
         # (its flag is cleared only when drawn) and redraw the area every frame
         scene.all_sprites.add(extra, layer=-1)

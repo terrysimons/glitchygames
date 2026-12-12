@@ -18,12 +18,16 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.settings import (
     is_absolute_path,
     load_project_settings,
     recording_renames_problems,
 )
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RECORDING_SUFFIX = '.jsonl.gz'

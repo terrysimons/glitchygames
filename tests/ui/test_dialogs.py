@@ -21,7 +21,9 @@ from pathlib import Path, PureWindowsPath
 import pygame
 import pytest
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.checks import required
+from glitchygames.events import KeyEvent, MouseButtonEvent, TextInputEvent
+from glitchygames.fonts import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.scenes import Scene
 from glitchygames.ui import ConfirmDialog, InputDialog
@@ -143,8 +145,8 @@ def previous_scene():
     """
     scene = _PreviousScene(groups=pygame.sprite.LayeredDirty())
     sprite = pygame.sprite.DirtySprite(scene.all_sprites)
-    sprite.image = pygame.Surface((4, 4))
-    sprite.rect = sprite.image.get_rect()
+    image = pygame.Surface((4, 4))
+    sprite.image, sprite.rect = image, image.get_rect()
     sprite.dirty = 0
     return scene
 
@@ -155,7 +157,7 @@ def _key_down(key, unicode='', mod=0):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
+    return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
 
 
 def _key_up(key, mod=0):
@@ -164,7 +166,7 @@ def _key_up(key, mod=0):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYUP, key=key, mod=mod)
+    return KeyEvent(pygame.KEYUP, key=key, mod=mod)
 
 
 def _mouse_up(position):
@@ -173,7 +175,7 @@ def _mouse_up(position):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1)
+    return MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1)
 
 
 def _type_text(scene, text):
@@ -226,7 +228,7 @@ class TestInputConfirmationDialogScene:
         """The scene builds a real InputDialog, half the screen's size, centred on it."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)
 
-        screen_rect = pygame.display.get_surface().get_rect()
+        screen_rect = required(pygame.display.get_surface(), what='the display').get_rect()
         assert isinstance(scene.dialog, InputDialog)
         assert scene.dialog.rect.size == (screen_rect.width // 2, screen_rect.height // 2)
         assert scene.dialog.rect.center == screen_rect.center
@@ -280,7 +282,7 @@ class TestInputConfirmationDialogScene:
         """Drawing the scene's sprites puts the dialog's border at its rect on the display."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)
         scene.setup()
-        screen = pygame.display.get_surface()
+        screen = required(pygame.display.get_surface(), what='the display')
         # LayeredDirty's first draw paints its background over the whole screen
         background = pygame.Surface(screen.get_size())
         background.fill(MARKER_COLOR)
@@ -369,7 +371,7 @@ class TestSaveDialogScene:
         scene = SaveDialogScene(previous_scene=previous_scene)
 
         for character in 'new_file':
-            scene.on_text_input_event(HashableEvent(pygame.TEXTINPUT, text=character))
+            scene.on_text_input_event(TextInputEvent(pygame.TEXTINPUT, text=character))
 
         assert not scene.dialog.input_box.text
 
@@ -615,7 +617,9 @@ class TestDialogSceneSetupCleanupDismiss:
         input_box.parent = scene
 
         with caplog.at_level(logging.INFO, logger='game.ui.dialogs'):
-            input_box.on_input_box_submit_event(input_box)
+            input_box.on_input_box_submit_event(
+                KeyEvent(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode='\r', scancode=40)
+            )
 
         assert 'Got text input from: TestInput: test value' in caplog.text
 
@@ -708,7 +712,10 @@ class TestDeleteAnimationDialogScene:
         message = "Type 'idle' to confirm deletion:"
         assert dialog.dialog.dialog_text_sprite.text_box.text == message
         assert dialog.dialog.rect.size == (500, 200)
-        assert dialog.dialog.rect.center == pygame.display.get_surface().get_rect().center
+        assert (
+            dialog.dialog.rect.center
+            == required(pygame.display.get_surface(), what='the display').get_rect().center
+        )
         assert calls == []
 
     def test_delete_animation_confirm_matching_name(self, previous_scene):
@@ -727,6 +734,9 @@ class TestDeleteAnimationDialogScene:
         assert calls == ['confirm']
         assert dialog.scene_manager.active_scene is previous_scene
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.ui.dialogs', "Typed name 'wrong' does not match 'idle'"
+    )
     def test_delete_animation_confirm_non_matching_name(self, previous_scene):
         """Test confirm with non-matching name clears input."""
         calls = []
@@ -741,7 +751,8 @@ class TestDeleteAnimationDialogScene:
         dialog.on_confirm_event(_mouse_up((0, 0)))
 
         assert calls == []
-        assert not dialog.dialog.input_box.text
+        input_box = dialog.dialog.input_box  # read after the confirm, which cleared it
+        assert not input_box.text
         assert dialog.scene_manager.active_scene is not previous_scene
 
     def test_delete_animation_cancel_with_callback(self, previous_scene):
@@ -876,6 +887,7 @@ class TestDeleteFrameDialogScene:
         assert calls == ['confirm']
         assert dialog.scene_manager.active_scene is previous_scene
 
+    @pytest.mark.expected_log('WARNING', 'game.ui.dialogs', "Typed text 'no' does not match 'YES'")
     def test_delete_frame_confirm_wrong_text(self, previous_scene):
         """Test confirm with wrong text clears input."""
         calls = []
@@ -887,7 +899,8 @@ class TestDeleteFrameDialogScene:
         dialog.on_confirm_event(_mouse_up((0, 0)))
 
         assert calls == []
-        assert not dialog.dialog.input_box.text
+        input_box = dialog.dialog.input_box  # read after the confirm, which cleared it
+        assert not input_box.text
         assert dialog.scene_manager.active_scene is not previous_scene
 
     def test_delete_frame_cancel(self, previous_scene):
@@ -1257,6 +1270,21 @@ class TestDismissWithPreviousSceneSprites:
 
         assert sprite.dirty == 1
 
+    def test_dismiss_keeps_a_pinned_previous_scene_sprite_pinned(self, previous_scene):
+        """A previous scene's sprite at dirty 2 is still redrawn every frame after the dialog.
+
+        bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+        """
+        (sprite,) = previous_scene.all_sprites.sprites()
+        sprite.dirty = 2
+        dialog = InputConfirmationDialogScene(
+            previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
+        )
+
+        dialog.dismiss()
+
+        assert sprite.dirty == 2
+
 
 class TestBaseOnConfirmEventIsinstance:
     """Test InputConfirmationDialogScene.on_confirm_event isinstance branches (lines 242-254)."""
@@ -1355,6 +1383,20 @@ def _create_confirm_dialog(confirm_callback=None, cancel_callback=None, groups=N
         width=TEST_CONFIRM_DIALOG_WIDTH,
         height=TEST_CONFIRM_DIALOG_HEIGHT,
         groups=groups if groups is not None else pygame.sprite.LayeredDirty(),
+    )
+
+
+def _lit_in(surface, area):
+    """Count the white-ish pixels (the text color) in an area.
+
+    Returns:
+        int: The number of pixels whose three channels are all above 200.
+    """
+    return sum(
+        1
+        for x in range(area.left, area.right)
+        for y in range(area.top, area.bottom)
+        if min(surface.get_at((x, y))[:3]) > 200
     )
 
 
@@ -1487,6 +1529,34 @@ class TestConfirmDialogRender:
         right_half = pygame.Rect(middle, 20, middle, yes_rect.top - 20)
         assert _text_pixel_count(dialog.image, left_half) > 0
         assert _text_pixel_count(dialog.image, right_half) > 0
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_render_draws_its_texts_under_either_font_system(self, font_system):
+        """Gap: the texts asked a freetype font for a per-call size.
+
+        That raised TypeError under --font-system pygame (a pygame.font font has no such argument).
+        """
+        FontManager.set_font_system(font_system=font_system)
+        dialog = _create_confirm_dialog()
+
+        dialog.render()
+
+        for button_rect in (dialog.yes_button_rect, dialog.no_button_rect):
+            inside = button_rect.inflate(-6, -6)
+            assert _lit_in(dialog.image, inside) > 0
+
+    def test_the_texts_follow_font_size(self, mocker):
+        """The message and labels are sized from --font-size, as every engine font is."""
+        small = _create_confirm_dialog()
+        small.render()
+        mocker.patch.dict(FontManager.OPTIONS, {'font_size': 28})
+        large = _create_confirm_dialog()
+
+        large.render()
+
+        assert _lit_in(large.image, large.image.get_rect()) > _lit_in(
+            small.image, small.image.get_rect()
+        )
 
     def test_render_sets_dirty_to_zero(self):
         """Test render sets dirty to 0 after rendering."""

@@ -15,9 +15,11 @@ import pygame
 import pytest
 
 from glitchygames.events import (
-    HashableEvent,
+    MouseButtonEvent,
     MouseEvents,
     MouseEventStubs,
+    MouseMotionEvent,
+    MouseWheelEvent,
     UnhandledEventError,
 )
 from glitchygames.events.mouse import (
@@ -32,6 +34,9 @@ from glitchygames.events.mouse import (
 )
 from glitchygames.scenes import Scene
 from glitchygames.sprites import AnimatedSprite
+
+# The button press a drag or drop handler is given as its trigger
+DRAG_TRIGGER = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
 
 # Options of a strict game: unhandled events raise UnhandledEventError
 STRICT_EVENT_OPTIONS = {'debug_events': False, 'no_unhandled_events': True}
@@ -192,7 +197,7 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test method calls
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -204,7 +209,7 @@ class TestMouseEventsInterface:
         """A button down given to the manager reaches the scene's button down handler."""
         manager = MouseEventManager(game=mouse_scene)
 
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
         manager.on_mouse_button_down_event(event)
 
         assert mouse_scene.arguments_of('on_mouse_button_down_event') == [(event,)]
@@ -214,7 +219,7 @@ class TestMouseEventsInterface:
         """A button up given to the manager reaches the scene's button up handler."""
         manager = MouseEventManager(game=mouse_scene)
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=1, pos=(100, 100))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=1, pos=(100, 100))
         manager.on_mouse_button_up_event(event)
 
         assert mouse_scene.arguments_of('on_mouse_button_up_event') == [(event,)]
@@ -224,7 +229,7 @@ class TestMouseEventsInterface:
         """A motion given to the manager reaches the scene's motion handler."""
         manager = MouseEventManager(game=mouse_scene)
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
         manager.on_mouse_motion_event(event)
 
         assert mouse_scene.arguments_of('on_mouse_motion_event') == [(event,)]
@@ -236,7 +241,7 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test mouse wheel
-        event = HashableEvent(pygame.MOUSEWHEEL, x=0, y=1)
+        event = MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1)
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -249,11 +254,11 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test mouse drag
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_mouse_drag_event(event, trigger='test_trigger')
+            stub.on_mouse_drag_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_mouse_drop_event(self, mocker):
@@ -262,11 +267,11 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test mouse drop
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=1, pos=(100, 100))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=1, pos=(100, 100))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_mouse_drop_event(event, trigger='test_trigger')
+            stub.on_mouse_drop_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_left_mouse_drag_event(self, mocker):
@@ -275,11 +280,11 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test left mouse drag
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_left_mouse_drag_event(event, trigger='test_trigger')
+            stub.on_left_mouse_drag_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_left_mouse_drop_event(self, mocker):
@@ -288,11 +293,11 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test left mouse drop
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=1, pos=(100, 100))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=1, pos=(100, 100))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_left_mouse_drop_event(event, trigger='test_trigger')
+            stub.on_left_mouse_drop_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_middle_mouse_drag_event(self, mocker):
@@ -301,11 +306,11 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test middle mouse drag
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_middle_mouse_drag_event(event, trigger='test_trigger')
+            stub.on_middle_mouse_drag_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_middle_mouse_drop_event(self, mocker):
@@ -314,11 +319,11 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test middle mouse drop
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=2, pos=(100, 100))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=2, pos=(100, 100))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_middle_mouse_drop_event(event, trigger='test_trigger')
+            stub.on_middle_mouse_drop_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_right_mouse_drag_event(self, mocker):
@@ -327,11 +332,11 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test right mouse drag
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(10, 10))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_right_mouse_drag_event(event, trigger='test_trigger')
+            stub.on_right_mouse_drag_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_right_mouse_drop_event(self, mocker):
@@ -340,11 +345,11 @@ class TestMouseEventsInterface:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test right mouse drop
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=3, pos=(100, 100))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=3, pos=(100, 100))
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_right_mouse_drop_event(event, trigger='test_trigger')
+            stub.on_right_mouse_drop_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
 
@@ -434,7 +439,7 @@ class TestCollisionHelper:
         """collided_sprites should return empty list when no sprites collide."""
         mouse_scene.all_sprites.add(RecordingSprite(rect=pygame.Rect(0, 0, 10, 10)))
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(0, 0))
         result = collided_sprites(mouse_scene, event=event, index=-1)
 
         assert result == []
@@ -446,7 +451,7 @@ class TestCollisionHelper:
         elsewhere_sprite = RecordingSprite(rect=pygame.Rect(300, 300, 20, 20))
         mouse_scene.all_sprites.add(lower_sprite, upper_sprite, elsewhere_sprite)
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(0, 0))
         result = collided_sprites(mouse_scene, event=event, index=-1)
 
         assert result == [upper_sprite]
@@ -458,7 +463,7 @@ class TestCollisionHelper:
         elsewhere_sprite = RecordingSprite(rect=pygame.Rect(300, 300, 20, 20))
         mouse_scene.all_sprites.add(lower_sprite, upper_sprite, elsewhere_sprite)
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(0, 0))
         result = collided_sprites(mouse_scene, event=event, index=None)
 
         assert result == [lower_sprite, upper_sprite]
@@ -468,7 +473,7 @@ class TestCollidedSpritesNoCollision:
     """Test collided_sprites function with no collision."""
 
     def test_no_collision(self, mouse_scene):
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 200))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 200))
         result = collided_sprites(mouse_scene, event)
         assert result == []
 
@@ -486,8 +491,8 @@ class TestMouseEventProxyDropEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_LEFT)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_LEFT)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_LEFT)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_LEFT)
         proxy.on_mouse_drop_event(event, trigger)
 
         assert mouse_scene.handler_calls == [
@@ -501,8 +506,8 @@ class TestMouseEventProxyDropEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_WHEEL)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_WHEEL)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_WHEEL)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_WHEEL)
         proxy.on_mouse_drop_event(event, trigger)
 
         assert mouse_scene.handler_calls == [
@@ -515,8 +520,8 @@ class TestMouseEventProxyDropEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_RIGHT)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_RIGHT)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_RIGHT)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_RIGHT)
         proxy.on_mouse_drop_event(event, trigger)
 
         assert mouse_scene.handler_calls == [
@@ -529,8 +534,8 @@ class TestMouseEventProxyDropEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_WHEEL_SCROLL_UP)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_WHEEL_SCROLL_UP)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_WHEEL_SCROLL_UP)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_WHEEL_SCROLL_UP)
         proxy.on_mouse_drop_event(event, trigger)
 
         assert mouse_scene.handler_calls == [('on_mouse_drop_event', (event, trigger))]
@@ -540,8 +545,10 @@ class TestMouseEventProxyDropEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_WHEEL_SCROLL_DOWN)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_WHEEL_SCROLL_DOWN)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_WHEEL_SCROLL_DOWN)
+        trigger = MouseButtonEvent(
+            pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_WHEEL_SCROLL_DOWN
+        )
         proxy.on_mouse_drop_event(event, trigger)
 
         assert mouse_scene.handler_calls == [('on_mouse_drop_event', (event, trigger))]
@@ -562,8 +569,8 @@ class TestMouseEventProxyDropEvent:
 
         scene = LeftDropScene()
         proxy = MouseEventManager(game=scene).proxies[0]
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_LEFT)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_LEFT)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_LEFT)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_LEFT)
 
         proxy.on_mouse_drop_event(event, trigger)
 
@@ -587,12 +594,12 @@ class TestMouseEventProxyDropEvent:
         """
         manager = MouseEventManager(game=mouse_scene)
         manager.on_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=button)
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=button)
         )
         manager.on_mouse_motion_event(
-            HashableEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(1, 1, 1))
+            MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(1, 1, 1))
         )
-        release = HashableEvent(pygame.MOUSEBUTTONUP, pos=(6, 6), button=button)
+        release = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(6, 6), button=button)
 
         manager.on_mouse_button_up_event(release)
 
@@ -613,8 +620,8 @@ class TestMouseEventProxyDragEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_LEFT)
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_LEFT)
         proxy.on_mouse_drag_event(event, trigger)
 
         assert mouse_scene.handler_calls == [
@@ -627,8 +634,8 @@ class TestMouseEventProxyDragEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_WHEEL)
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_WHEEL)
         proxy.on_mouse_drag_event(event, trigger)
 
         assert mouse_scene.handler_calls == [
@@ -641,8 +648,8 @@ class TestMouseEventProxyDragEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_RIGHT)
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_BUTTON_RIGHT)
         proxy.on_mouse_drag_event(event, trigger)
 
         assert mouse_scene.handler_calls == [
@@ -655,8 +662,8 @@ class TestMouseEventProxyDragEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_WHEEL_SCROLL_UP)
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_WHEEL_SCROLL_UP)
         proxy.on_mouse_drag_event(event, trigger)
 
         assert mouse_scene.handler_calls == [('on_mouse_drag_event', (event, trigger))]
@@ -666,8 +673,10 @@ class TestMouseEventProxyDragEvent:
         manager = MouseEventManager(game=mouse_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_WHEEL_SCROLL_DOWN)
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
+        trigger = MouseButtonEvent(
+            pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=MOUSE_WHEEL_SCROLL_DOWN
+        )
         proxy.on_mouse_drag_event(event, trigger)
 
         assert mouse_scene.handler_calls == [('on_mouse_drag_event', (event, trigger))]
@@ -712,10 +721,10 @@ class TestMouseEventProxyDragEvent:
 
         scene = DragScene()
         manager = MouseEventManager(game=scene)
-        motion = HashableEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 1, 1))
+        motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 1, 1))
 
         manager.on_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=button)
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=button)
         )
         manager.on_mouse_motion_event(motion)
 
@@ -738,7 +747,7 @@ class TestMouseEventProxyMotionWithCollision:
 
         manager = MouseEventManager(game=mouse_scene)
 
-        motion_event = HashableEvent(
+        motion_event = MouseMotionEvent(
             pygame.MOUSEMOTION,
             pos=(100, 100),
             rel=(10, 10),
@@ -761,7 +770,7 @@ class TestMouseEventProxyMotionWithCollision:
         mouse_scene.all_sprites.add(lower_sprite, upper_sprite)
 
         manager = MouseEventManager(game=mouse_scene)
-        motion_event = HashableEvent(
+        motion_event = MouseMotionEvent(
             pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0)
         )
         manager.on_mouse_motion_event(motion_event)
@@ -780,9 +789,9 @@ class TestMouseEventProxyMotionWithCollision:
         sprite = RecordingSprite(rect=pygame.Rect(90, 90, 20, 20))
         mouse_scene.all_sprites.add(sprite)
         manager = MouseEventManager(game=mouse_scene)
-        onto_sprite = HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1))
-        within_sprite = HashableEvent(pygame.MOUSEMOTION, pos=(101, 100), rel=(1, 0))
-        off_sprite = HashableEvent(pygame.MOUSEMOTION, pos=(300, 300), rel=(199, 200))
+        onto_sprite = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1))
+        within_sprite = MouseMotionEvent(pygame.MOUSEMOTION, pos=(101, 100), rel=(1, 0))
+        off_sprite = MouseMotionEvent(pygame.MOUSEMOTION, pos=(300, 300), rel=(199, 200))
 
         manager.on_mouse_motion_event(onto_sprite)
         manager.on_mouse_motion_event(within_sprite)
@@ -803,8 +812,8 @@ class TestMouseEventProxyMotionWithCollision:
         second_sprite = RecordingSprite(rect=pygame.Rect(20, 0, 20, 20))
         mouse_scene.all_sprites.add(first_sprite, second_sprite)
         manager = MouseEventManager(game=mouse_scene)
-        onto_first = HashableEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
-        onto_second = HashableEvent(pygame.MOUSEMOTION, pos=(30, 10), rel=(20, 0))
+        onto_first = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 10), rel=(1, 1))
+        onto_second = MouseMotionEvent(pygame.MOUSEMOTION, pos=(30, 10), rel=(20, 0))
 
         manager.on_mouse_motion_event(onto_first)
         manager.on_mouse_motion_event(onto_second)
@@ -848,8 +857,9 @@ class TestMouseEventProxyMotionWithCollision:
             def on_mouse_drag_event(self, event, trigger):
                 self.drags.append(trigger.button)
                 if len(self.drags) == 1:
+                    assert self.mouse_proxy is not None
                     self.mouse_proxy.on_mouse_button_down_event(
-                        HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(6, 6), button=3)
+                        MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(6, 6), button=3)
                     )
 
             def on_left_mouse_drag_event(self, event, trigger):
@@ -859,11 +869,11 @@ class TestMouseEventProxyMotionWithCollision:
         manager = MouseEventManager(game=scene)
         scene.mouse_proxy = manager.proxies[0]
         manager.on_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1)
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1)
         )
 
         manager.on_mouse_motion_event(
-            HashableEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(1, 0, 0))
+            MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(1, 0, 0))
         )
 
         assert scene.drags == [1]
@@ -880,10 +890,10 @@ class TestMouseEventProxyMotionWithCollision:
         manager = MouseEventManager(game=mouse_scene)
 
         manager.on_mouse_motion_event(
-            HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
+            MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
         )
         manager.on_mouse_motion_event(
-            HashableEvent(pygame.MOUSEMOTION, pos=(300, 300), rel=(1, 1), buttons=(0, 0, 0))
+            MouseMotionEvent(pygame.MOUSEMOTION, pos=(300, 300), rel=(1, 1), buttons=(0, 0, 0))
         )
 
         assert manager.proxies[0].previous_focus is sprite
@@ -900,11 +910,11 @@ class TestMouseEventProxyMotionWithCollision:
         manager = MouseEventManager(game=mouse_scene)
 
         manager.on_mouse_motion_event(
-            HashableEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
+            MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
         )
         assert manager.proxies[0].current_focus is sprite
         manager.on_mouse_motion_event(
-            HashableEvent(pygame.MOUSEMOTION, pos=(300, 300), rel=(1, 1), buttons=(0, 0, 0))
+            MouseMotionEvent(pygame.MOUSEMOTION, pos=(300, 300), rel=(1, 1), buttons=(0, 0, 0))
         )
 
         assert manager.proxies[0].current_focus is None
@@ -922,7 +932,7 @@ class TestMouseEventProxyButtonUpScrollWheel:
         """Button up with scroll-up button should pass without error."""
         manager = MouseEventManager(game=mouse_scene)
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=MOUSE_WHEEL_SCROLL_UP)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=MOUSE_WHEEL_SCROLL_UP)
         manager.on_mouse_button_up_event(event)
 
         assert mouse_scene.handler_calls == [('on_mouse_button_up_event', (event,))]
@@ -931,7 +941,7 @@ class TestMouseEventProxyButtonUpScrollWheel:
         """Button up with scroll-down button should pass without error."""
         manager = MouseEventManager(game=mouse_scene)
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=MOUSE_WHEEL_SCROLL_DOWN)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=MOUSE_WHEEL_SCROLL_DOWN)
         manager.on_mouse_button_up_event(event)
 
         assert mouse_scene.handler_calls == [('on_mouse_button_up_event', (event,))]
@@ -976,7 +986,7 @@ class TestMouseEventProxyButtonDownRuntimeError:
         proxy = manager.proxies[0]
         proxy.mouse_state = RaisingKeysDict()
 
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=MOUSE_BUTTON_LEFT)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=MOUSE_BUTTON_LEFT)
         # Should not raise
         proxy.on_mouse_button_down_event(event)
 
@@ -996,7 +1006,7 @@ class TestMouseEventProxyLeftButtonDownRuntimeError:
         proxy = manager.proxies[0]
         proxy.mouse_state = RaisingKeysDict()
 
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=MOUSE_BUTTON_LEFT)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=MOUSE_BUTTON_LEFT)
         # Should not raise
         proxy.on_left_mouse_button_down_event(event)
 
@@ -1015,7 +1025,7 @@ class TestMouseEventProxyMiddleButtonHandlers:
         """Middle button up should forward to game."""
         proxy = MouseEventManager(game=mouse_scene).proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_WHEEL)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_WHEEL)
         proxy.on_middle_mouse_button_up_event(event)
 
         assert mouse_scene.handler_calls == [('on_middle_mouse_button_up_event', (event,))]
@@ -1024,7 +1034,7 @@ class TestMouseEventProxyMiddleButtonHandlers:
         """Middle button down should forward to game."""
         proxy = MouseEventManager(game=mouse_scene).proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=MOUSE_BUTTON_WHEEL)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=MOUSE_BUTTON_WHEEL)
         proxy.on_middle_mouse_button_down_event(event)
 
         assert mouse_scene.handler_calls == [('on_middle_mouse_button_down_event', (event,))]
@@ -1037,7 +1047,7 @@ class TestMouseEventProxyRightButtonHandlers:
         """Right button up should forward to game."""
         proxy = MouseEventManager(game=mouse_scene).proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_RIGHT)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=MOUSE_BUTTON_RIGHT)
         proxy.on_right_mouse_button_up_event(event)
 
         assert mouse_scene.handler_calls == [('on_right_mouse_button_up_event', (event,))]
@@ -1046,7 +1056,7 @@ class TestMouseEventProxyRightButtonHandlers:
         """Right button down should forward to game."""
         proxy = MouseEventManager(game=mouse_scene).proxies[0]
 
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=MOUSE_BUTTON_RIGHT)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=MOUSE_BUTTON_RIGHT)
         proxy.on_right_mouse_button_down_event(event)
 
         assert mouse_scene.handler_calls == [('on_right_mouse_button_down_event', (event,))]
@@ -1071,7 +1081,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_button_down_left(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONDOWN,
             button=MOUSE_BUTTON_LEFT,
             pos=(100, 200),
@@ -1084,7 +1094,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_button_down_right(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONDOWN,
             button=MOUSE_BUTTON_RIGHT,
             pos=(100, 200),
@@ -1097,7 +1107,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_button_down_middle(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONDOWN,
             button=MOUSE_BUTTON_WHEEL,
             pos=(100, 200),
@@ -1110,7 +1120,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_button_down_scroll_up(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONDOWN,
             button=MOUSE_WHEEL_SCROLL_UP,
             pos=(100, 200),
@@ -1124,7 +1134,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_button_down_scroll_down(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONDOWN,
             button=MOUSE_WHEEL_SCROLL_DOWN,
             pos=(100, 200),
@@ -1138,7 +1148,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_button_up_left(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONUP,
             button=MOUSE_BUTTON_LEFT,
             pos=(100, 200),
@@ -1151,7 +1161,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_button_up_right(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONUP,
             button=MOUSE_BUTTON_RIGHT,
             pos=(100, 200),
@@ -1164,7 +1174,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_button_up_middle(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONUP,
             button=MOUSE_BUTTON_WHEEL,
             pos=(100, 200),
@@ -1178,7 +1188,7 @@ class TestMouseEventProxyDelegation:
     def test_on_mouse_button_up_triggers_drop_if_dragging(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
         proxy.mouse_dragging = True
-        event = HashableEvent(
+        event = MouseButtonEvent(
             pygame.MOUSEBUTTONUP,
             button=MOUSE_BUTTON_LEFT,
             pos=(100, 200),
@@ -1190,19 +1200,19 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_wheel_event(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(pygame.MOUSEWHEEL, x=0, y=1)
+        event = MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1)
         proxy.on_mouse_wheel_event(event)
         assert mouse_scene.handler_calls == [('on_mouse_wheel_event', (event,))]
 
     def test_on_mouse_drag_event_left(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        motion_event = HashableEvent(
+        motion_event = MouseMotionEvent(
             pygame.MOUSEMOTION,
             pos=(150, 250),
             rel=(5, 5),
             buttons=(1, 0, 0),
         )
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_LEFT, pos=(100, 200))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_LEFT, pos=(100, 200))
         proxy.on_mouse_drag_event(motion_event, trigger)
         assert mouse_scene.called_handler_names() == [
             'on_mouse_drag_event',
@@ -1211,32 +1221,36 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_drag_event_right(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        motion_event = HashableEvent(
+        motion_event = MouseMotionEvent(
             pygame.MOUSEMOTION,
             pos=(150, 250),
             rel=(5, 5),
             buttons=(0, 0, 1),
         )
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_RIGHT, pos=(100, 200))
+        trigger = MouseButtonEvent(
+            pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_RIGHT, pos=(100, 200)
+        )
         proxy.on_mouse_drag_event(motion_event, trigger)
         assert mouse_scene.arguments_of('on_right_mouse_drag_event') == [(motion_event, trigger)]
 
     def test_on_mouse_drag_event_middle(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        motion_event = HashableEvent(
+        motion_event = MouseMotionEvent(
             pygame.MOUSEMOTION,
             pos=(150, 250),
             rel=(5, 5),
             buttons=(0, 1, 0),
         )
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_WHEEL, pos=(100, 200))
+        trigger = MouseButtonEvent(
+            pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_WHEEL, pos=(100, 200)
+        )
         proxy.on_mouse_drag_event(motion_event, trigger)
         assert mouse_scene.arguments_of('on_middle_mouse_drag_event') == [(motion_event, trigger)]
 
     def test_on_mouse_drop_event_left(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=MOUSE_BUTTON_LEFT, pos=(100, 200))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_LEFT, pos=(90, 190))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=MOUSE_BUTTON_LEFT, pos=(100, 200))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_LEFT, pos=(90, 190))
         proxy.on_mouse_drop_event(event, trigger)
         assert mouse_scene.called_handler_names() == [
             'on_mouse_drop_event',
@@ -1246,21 +1260,21 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_drop_event_right(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=MOUSE_BUTTON_RIGHT, pos=(100, 200))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_RIGHT, pos=(90, 190))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=MOUSE_BUTTON_RIGHT, pos=(100, 200))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_RIGHT, pos=(90, 190))
         proxy.on_mouse_drop_event(event, trigger)
         assert mouse_scene.arguments_of('on_right_mouse_drop_event') == [(event, trigger)]
 
     def test_on_mouse_drop_event_middle(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=MOUSE_BUTTON_WHEEL, pos=(100, 200))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_WHEEL, pos=(90, 190))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=MOUSE_BUTTON_WHEEL, pos=(100, 200))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_WHEEL, pos=(90, 190))
         proxy.on_mouse_drop_event(event, trigger)
         assert mouse_scene.arguments_of('on_middle_mouse_drop_event') == [(event, trigger)]
 
     def test_on_mouse_focus_event(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(1, 1), buttons=(0, 0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(1, 1), buttons=(0, 0, 0))
         sprite = RecordingSprite(rect=pygame.Rect(90, 190, 20, 20))
         proxy.on_mouse_focus_event(event, sprite)
         assert proxy.current_focus is sprite
@@ -1269,7 +1283,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_unfocus_event(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(1, 1), buttons=(0, 0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(1, 1), buttons=(0, 0, 0))
         sprite = RecordingSprite(rect=pygame.Rect(90, 190, 20, 20))
         proxy.current_focus = sprite
         proxy.on_mouse_unfocus_event(event, sprite)
@@ -1279,7 +1293,7 @@ class TestMouseEventProxyDelegation:
 
     def test_on_mouse_unfocus_event_none(self, mouse_scene):
         proxy = MouseEventManager.MouseEventProxy(game=mouse_scene)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(1, 1), buttons=(0, 0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(1, 1), buttons=(0, 0, 0))
         proxy.on_mouse_unfocus_event(event, None)
         assert proxy.previous_focus is None
 
@@ -1337,7 +1351,7 @@ class TestMouseEventManagerRouting:
         )
         manager = MouseEventManager(game=mouse_scene)
 
-        motion_event = HashableEvent(
+        motion_event = MouseMotionEvent(
             pygame.MOUSEMOTION,
             pos=(100, 100),
             rel=(10, 10),
@@ -1346,11 +1360,11 @@ class TestMouseEventManagerRouting:
         manager.on_mouse_motion_event(motion_event)
         assert mouse_scene.arguments_of('on_mouse_motion_event') == [(motion_event,)]
 
-        down_event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 100), button=1)
+        down_event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 100), button=1)
         manager.on_mouse_button_down_event(down_event)
         assert mouse_scene.arguments_of('on_mouse_button_down_event') == [(down_event,)]
 
-        up_event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(100, 100), button=1)
+        up_event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(100, 100), button=1)
         manager.on_mouse_button_up_event(up_event)
         assert mouse_scene.arguments_of('on_mouse_button_up_event') == [(up_event,)]
         # No motion came while the button was down, so nothing was dragged or dropped
@@ -1361,7 +1375,7 @@ class TestMouseEventManagerRouting:
         """Left down should call generic scene handler first, then left-specific."""
         manager = MouseEventManager(game=mouse_scene)
 
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=1)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=1)
         manager.on_mouse_button_down_event(event)
 
         assert mouse_scene.called_handler_names() == [
@@ -1373,7 +1387,7 @@ class TestMouseEventManagerRouting:
         """Left up should call left-specific then generic scene handler."""
         manager = MouseEventManager(game=mouse_scene)
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=1)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(10, 10), button=1)
         manager.on_mouse_button_up_event(event)
 
         assert mouse_scene.called_handler_names() == [
@@ -1385,7 +1399,7 @@ class TestMouseEventManagerRouting:
         """Right button down should hit right-specific, not middle."""
         manager = MouseEventManager(game=mouse_scene)
 
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=3)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=3)
         manager.on_mouse_button_down_event(event)
 
         assert mouse_scene.arguments_of('on_right_mouse_button_down_event') == [(event,)]
@@ -1394,8 +1408,8 @@ class TestMouseEventManagerRouting:
     def test_middle_mouse_down_up_order_generic_then_specific(self, mouse_scene):
         """Middle button down: generic then specific; up: specific then generic."""
         manager = MouseEventManager(game=mouse_scene)
-        middle_down = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(1, 1), button=2)
-        middle_up = HashableEvent(pygame.MOUSEBUTTONUP, pos=(1, 1), button=2)
+        middle_down = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(1, 1), button=2)
+        middle_up = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(1, 1), button=2)
         manager.on_mouse_button_down_event(middle_down)
         manager.on_mouse_button_up_event(middle_up)
 
@@ -1409,7 +1423,7 @@ class TestMouseEventManagerRouting:
     def test_right_mouse_up_order_specific_then_generic(self, mouse_scene):
         """Right button up should be specific then generic."""
         manager = MouseEventManager(game=mouse_scene)
-        right_up = HashableEvent(pygame.MOUSEBUTTONUP, pos=(2, 2), button=3)
+        right_up = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(2, 2), button=3)
         manager.on_mouse_button_up_event(right_up)
 
         assert mouse_scene.called_handler_names() == [
@@ -1420,7 +1434,7 @@ class TestMouseEventManagerRouting:
     def test_right_mouse_down_order_generic_then_specific(self, mouse_scene):
         """Right button down should be generic then specific."""
         manager = MouseEventManager(game=mouse_scene)
-        right_down = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(3, 3), button=3)
+        right_down = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(3, 3), button=3)
         manager.on_mouse_button_down_event(right_down)
 
         assert mouse_scene.called_handler_names() == [
@@ -1431,9 +1445,9 @@ class TestMouseEventManagerRouting:
     def test_drag_drop_lifecycle_middle(self, mouse_scene):
         """Middle button drag/drop lifecycle triggers generic drag/drop."""
         manager = MouseEventManager(game=mouse_scene)
-        down = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=2)
-        motion = HashableEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 1, 0))
-        up = HashableEvent(pygame.MOUSEBUTTONUP, pos=(7, 7), button=2)
+        down = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=2)
+        motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 1, 0))
+        up = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(7, 7), button=2)
         manager.on_mouse_button_down_event(down)
         manager.on_mouse_motion_event(motion)
         manager.on_mouse_button_up_event(up)
@@ -1446,9 +1460,9 @@ class TestMouseEventManagerRouting:
     def test_drag_drop_lifecycle_right(self, mouse_scene):
         """Right button drag/drop lifecycle triggers generic drag/drop."""
         manager = MouseEventManager(game=mouse_scene)
-        down = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=3)
-        motion = HashableEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 0, 1))
-        up = HashableEvent(pygame.MOUSEBUTTONUP, pos=(7, 7), button=3)
+        down = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=3)
+        motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 0, 1))
+        up = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(7, 7), button=3)
         manager.on_mouse_button_down_event(down)
         manager.on_mouse_motion_event(motion)
         manager.on_mouse_button_up_event(up)
@@ -1461,8 +1475,8 @@ class TestMouseEventManagerRouting:
     def test_button4_5_scroll_mapping_on_mousedown(self, mouse_scene):
         """Legacy scroll buttons 4/5 should route to scroll up/down handlers."""
         manager = MouseEventManager(game=mouse_scene)
-        button_4 = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(0, 0), button=4)
-        button_5 = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(0, 0), button=5)
+        button_4 = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(0, 0), button=4)
+        button_5 = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(0, 0), button=5)
         manager.on_mouse_button_down_event(button_4)
         manager.on_mouse_button_down_event(button_5)
 
@@ -1480,7 +1494,7 @@ class TestMouseEventManagerRouting:
 
         # Seed current focus
         proxy.current_focus = old_target
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0))
 
         proxy.on_mouse_focus_event(event, entering_focus=new_target)
 
@@ -1499,7 +1513,7 @@ class TestMouseEventManagerRouting:
 
         target = RecordingSprite(rect=pygame.Rect(0, 0, 10, 10))
         proxy.current_focus = target
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0))
 
         proxy.on_mouse_unfocus_event(event, leaving_focus=target)
 
@@ -1513,7 +1527,7 @@ class TestMouseEventManagerRouting:
         proxy = manager.proxies[0]
 
         proxy.current_focus = None
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0))
 
         # Should not raise
         proxy.on_mouse_unfocus_event(event, leaving_focus=None)
@@ -1526,7 +1540,7 @@ class TestMouseEventManagerRouting:
         manager = MouseEventManager(game=mouse_scene)
 
         # pygame.MOUSEWHEEL delivers x,y deltas
-        event = HashableEvent(pygame.MOUSEWHEEL, x=0, y=1)
+        event = MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1)
         manager.on_mouse_wheel_event(event)
         assert mouse_scene.handler_calls == [('on_mouse_wheel_event', (event,))]
 
@@ -1534,9 +1548,9 @@ class TestMouseEventManagerRouting:
         """Down -> motion -> up should trigger drag then drop lifecycle."""
         manager = MouseEventManager(game=mouse_scene)
 
-        down = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1)
-        motion = HashableEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(1, 0, 0))
-        up = HashableEvent(pygame.MOUSEBUTTONUP, pos=(7, 7), button=1)
+        down = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1)
+        motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(1, 0, 0))
+        up = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(7, 7), button=1)
 
         manager.on_mouse_button_down_event(down)
         manager.on_mouse_motion_event(motion)

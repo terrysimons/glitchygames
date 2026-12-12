@@ -11,15 +11,14 @@ bugs/2026-11-26-a-test-left-its-event-for-the-next-one.md).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pygame
+import pytest
 
 from glitchygames.events.sprite_spawn import SPRITE_SPAWN_EVENT
 from tests.harness import end_of_test_event_queue_problems
 
-if TYPE_CHECKING:
-    import pytest
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0

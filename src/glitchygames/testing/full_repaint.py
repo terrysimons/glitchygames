@@ -8,8 +8,10 @@ order with its own ``image``, ``rect``, ``source_rect`` and ``blendmode``. The r
 the group's own bookkeeping (no ``repaint_rect``, no second ``draw``), so a bookkeeping bug cannot
 hide on both sides.
 
-It wraps ``SceneManager._render_scene`` (after ``Scene.update`` and the scene's ``render``,
-before the present, whose overlays and shake work on a copy), so every scene is covered, whether
+It wraps ``SceneManager._render_scene`` (after ``Scene.update``, the lighting step
+``Scene.light_sprites`` and the scene's ``render``, before the present, whose overlays and shake
+work on a copy), so every scene is covered, lit sprites included (the step marks what it
+relights), whether
 or not it overrides ``render``. Every frame is compared, a scene presenting the whole screen
 (``rects = None``) too: ``rects`` decide what is presented, not how the surface was drawn. What a
 scene draws outside its sprites (a score blitted straight onto the screen) is named per scene

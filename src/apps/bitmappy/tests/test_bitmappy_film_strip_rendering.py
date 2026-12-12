@@ -1,10 +1,11 @@
 """Tests for bitmappy.film_strip_rendering: frames, labels and the preview panel."""
 
 import logging
-from types import SimpleNamespace
+from pathlib import Path
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy import onion_skinning
 from bitmappy.controllers.manager import (
@@ -15,7 +16,9 @@ from bitmappy.controllers.manager import (
 from bitmappy.controllers.modes import ControllerMode
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.film_strip import FilmStripWidget
+from bitmappy.film_strip_rendering import _counter_font, onion_indicator_surface
 from glitchygames import clock
+from glitchygames.checks import required
 from glitchygames.fonts import FontManager
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -59,39 +62,6 @@ def film_strip_with_two_frames() -> FilmStripWidget:
 class TestRenderPreview:
     """Test FilmStripRendering.render_preview."""
 
-    def test_out_of_range_preview_frame_falls_back_to_the_first_frame(
-        self,
-        film_strip_with_two_frames,
-        mocker,
-    ):
-        """An out-of-range preview index shows frame 0 and restarts the preview clock."""
-        film_strip = film_strip_with_two_frames
-        film_strip.preview_animation_times['idle'] = 0.75
-        mocker.patch.object(film_strip.animation, 'get_current_preview_frame', return_value=7)
-        surface = pygame.Surface(film_strip.rect.size, pygame.SRCALPHA)
-
-        film_strip.renderer.render_preview(surface)
-
-        assert film_strip.preview_animation_times['idle'] == pytest.approx(0.0)
-        preview_rect = film_strip.preview_rects['idle']
-        center_color = tuple(surface.get_at(preview_rect.center))
-        assert center_color[:3] == (255, 0, 0)
-
-    def test_negative_preview_frame_falls_back_to_the_first_frame(
-        self,
-        film_strip_with_two_frames,
-        mocker,
-    ):
-        """A negative preview index is also replaced by frame 0."""
-        film_strip = film_strip_with_two_frames
-        mocker.patch.object(film_strip.animation, 'get_current_preview_frame', return_value=-1)
-        surface = pygame.Surface(film_strip.rect.size, pygame.SRCALPHA)
-
-        film_strip.renderer.render_preview(surface)
-
-        preview_rect = film_strip.preview_rects['idle']
-        assert tuple(surface.get_at(preview_rect.center))[:3] == (255, 0, 0)
-
     def test_valid_preview_frame_is_shown(self, film_strip_with_two_frames, mocker):
         """A valid preview index shows that frame and keeps the preview clock."""
         film_strip = film_strip_with_two_frames
@@ -128,7 +98,7 @@ def surface_contains_color(*, surface: pygame.Surface, color: tuple[int, int, in
 @pytest.fixture
 def pygame_font_system(mocker):
     """Make FontManager hand out pygame.font fonts, as `--font-system pygame` does."""
-    mocker.patch.dict(FontManager.OPTIONS, {'use_freetype': False})
+    mocker.patch.dict(FontManager.OPTIONS, {'font_system': 'pygame'})
 
 
 class TestLabelsWithThePygameFontSystem:
@@ -186,6 +156,7 @@ def surface_pixels(surface: pygame.Surface) -> list[tuple[int, ...]]:
 class TestDecorationFailuresAreLogged:
     """Test that a failing frame number or onion skin indicator is logged, not raised."""
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.film_strip', 'Font rendering failed')
     def test_frame_number_font_failure_draws_nothing(
         self, film_strip_with_two_frames, mocker, caplog
     ):
@@ -199,6 +170,9 @@ class TestDecorationFailuresAreLogged:
         assert surface_pixels(surface) == pixels_before
         assert 'Font rendering failed' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.film_strip', 'Onion skinning indicator rendering failed'
+    )
     def test_onion_skin_lookup_failure_draws_nothing(
         self, film_strip_with_two_frames, mocker, caplog
     ):
@@ -216,6 +190,7 @@ class TestDecorationFailuresAreLogged:
         assert surface_pixels(surface) == pixels_before
         assert 'Onion skinning indicator rendering failed' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.film_strip', 'Font rendering failed')
     def test_preview_frame_index_font_failure_draws_nothing(
         self,
         film_strip_with_two_frames,
@@ -237,8 +212,45 @@ class TestDecorationFailuresAreLogged:
         assert 'Font rendering failed' in caplog.text
 
 
+class TestCounterFollowsTheFontSystem:
+    """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_the_frame_counter_is_drawn_in_the_selected_system(
+        self, film_strip_with_two_frames, font_system
+    ):
+        FontManager.set_font_system(font_system=font_system)
+        surface = pygame.Surface((64, 64), pygame.SRCALPHA)
+
+        film_strip_with_two_frames.renderer._draw_frame_number(surface, 0)
+
+        assert surface_contains_color(surface=surface, color=(255, 255, 255))
+        assert _counter_font(12).is_freetype is (font_system == 'freetype')
+
+
 ONION_INDICATOR_SIZE = 12
 ONION_INDICATOR_MARGIN = 2
+
+
+def pixels_touching_the_circle() -> set[tuple[int, int]]:
+    """The pixels of the indicator's square that any part of its inscribed circle covers.
+
+    The circle is centered in the square with a radius of half the square; a pixel lies wholly
+    outside it when the pixel's nearest point to the center is farther than the radius.
+
+    Returns:
+        set[tuple[int, int]]: The pixels, relative to the square's top-left corner.
+
+    """
+    radius = ONION_INDICATOR_SIZE / 2
+    touching = set()
+    for x in range(ONION_INDICATOR_SIZE):
+        for y in range(ONION_INDICATOR_SIZE):
+            nearest_x = min(max(radius, x), x + 1)
+            nearest_y = min(max(radius, y), y + 1)
+            if (nearest_x - radius) ** 2 + (nearest_y - radius) ** 2 < radius**2:
+                touching.add((x, y))
+    return touching
 
 
 def render_idle_thumbnail(film_strip: FilmStripWidget, *, frame_index: int) -> pygame.Surface:
@@ -277,13 +289,23 @@ class TestOnionSkinningIndicator:
     Each test starts from the shared manager's startup state (the conftest's autouse
     ``fresh_onion_skinning_manager``), so the indicator is drawn here on purpose, not because an
     earlier test left a frame switched on
-    (bugs/2026-11-20-onion-skin-indicator-covered-only-by-leaked-state.md).
+    (bugs/2026-11-20-onion-skin-indicator-covered-only-by-leaked-state.md). Onion skinning
+    starts off, so each test switches it on first, as the O key does.
     """
 
-    def test_a_switched_on_frame_shows_yellow_in_its_top_right_corner(
+    @pytest.fixture(autouse=True)
+    def onion_skinning_switched_on(self) -> None:
+        """Switch onion skinning on: marks show their indicator only while it is on."""
+        onion_skinning.get_onion_skinning_manager().toggle_global_onion_skinning()
+
+    def test_a_switched_on_frame_shows_a_yellow_circle_in_its_top_right_corner(
         self, film_strip_with_two_frames
     ):
-        """Only the 12x12 square 2 pixels in from the top-right corner changes, toward yellow."""
+        """Only pixels touching the circle in the 12x12 square 2 pixels in change, toward yellow.
+
+        The square's corners lie wholly outside the circle and stay as they were (the owner,
+        2026-11-26: the indicator is a circle, nothing around it).
+        """
         film_strip = film_strip_with_two_frames
         plain = render_idle_thumbnail(film_strip, frame_index=0)
         onion_skinning.get_onion_skinning_manager().toggle_frame_onion_skinning('idle', 0)
@@ -291,13 +313,17 @@ class TestOnionSkinningIndicator:
         marked = render_idle_thumbnail(film_strip, frame_index=0)
 
         left = film_strip.frame_width - ONION_INDICATOR_SIZE - ONION_INDICATOR_MARGIN
-        square = {
-            (x, y)
-            for x in range(left, left + ONION_INDICATOR_SIZE)
-            for y in range(ONION_INDICATOR_MARGIN, ONION_INDICATOR_MARGIN + ONION_INDICATOR_SIZE)
+        changed = changed_pixels(before=plain, after=marked)
+        assert changed
+        assert changed <= {
+            (left + x, ONION_INDICATOR_MARGIN + y) for x, y in pixels_touching_the_circle()
         }
-        assert changed_pixels(before=plain, after=marked) == square
-        for position in square:
+        center = (
+            left + ONION_INDICATOR_SIZE // 2,
+            ONION_INDICATOR_MARGIN + ONION_INDICATOR_SIZE // 2,
+        )
+        assert center in changed
+        for position in changed:
             before, after = plain.get_at(position), marked.get_at(position)
             # Yellow over anything: red and green never fall, blue never rises, green rises
             assert after.r >= before.r
@@ -348,6 +374,49 @@ class TestOnionSkinningIndicator:
         assert alpha > 0
         assert surface.get_at((0, width - 1)).a == 0
 
+    def test_the_circle_has_soft_edges_and_nothing_outside_it(self, film_strip_with_two_frames):
+        """Drawn on a clear surface: the body at one alpha, edges between, outside it clear.
+
+        The edge pixels carry partial alpha (anti-aliased), so the circle blends into any
+        thumbnail; the circle is the same mirrored left to right and top to bottom.
+        """
+        film_strip = film_strip_with_two_frames
+        onion_skinning.get_onion_skinning_manager().toggle_frame_onion_skinning('idle', 0)
+        width = film_strip.frame_width
+        surface = pygame.Surface((width, width), pygame.SRCALPHA)
+        surface.fill((0, 0, 0, 0))
+
+        film_strip.renderer._draw_onion_skinning_indicator(surface, 'idle', 0)
+
+        left = width - ONION_INDICATOR_SIZE - ONION_INDICATOR_MARGIN
+        alphas = {
+            (x, y): surface.get_at((left + x, ONION_INDICATOR_MARGIN + y)).a
+            for x in range(ONION_INDICATOR_SIZE)
+            for y in range(ONION_INDICATOR_SIZE)
+        }
+        touching = pixels_touching_the_circle()
+        assert all(alpha == 0 for position, alpha in alphas.items() if position not in touching)
+        half = ONION_INDICATOR_SIZE // 2
+        body = alphas[half, half]
+        assert body > 0
+        assert any(0 < alpha < body for alpha in alphas.values())
+        assert all(alpha <= body for alpha in alphas.values())
+        last = ONION_INDICATOR_SIZE - 1
+        assert all(alphas[x, y] == alphas[last - x, y] == alphas[x, last - y] for x, y in alphas)
+
+
+class TestOnionIndicatorSurface:
+    """The indicator is built once; every later call returns the cached surface (the owner)."""
+
+    def test_a_second_call_returns_the_cached_surface(self, mocker):
+        """Two calls give the same surface, and the second builds nothing."""
+        onion_indicator_surface.cache_clear()
+        first = onion_indicator_surface()
+        alpha_writes = mocker.spy(pygame.surfarray, 'pixels_alpha')
+
+        assert onion_indicator_surface() is first
+        assert alpha_writes.call_count == 0
+
 
 class TestCounterFont:
     """The frame counters use one cached bundled font (BUGS.md #178 item 6)."""
@@ -381,23 +450,6 @@ class TestDrawPreviewFrameIndex:
 
 class TestGetFrameImageForRendering:
     """Test FilmStripRendering.get_frame_image_for_rendering."""
-
-    def test_frame_without_image_is_built_from_its_pixels(self, film_strip_with_two_frames):
-        """A frame with no image gets one built from its pixel data."""
-        frame = SimpleNamespace(
-            image=None,
-            get_pixel_data=lambda: [(0, 0, 255, 255)] * 4,
-            get_size=lambda: (2, 2),
-        )
-
-        frame_image = film_strip_with_two_frames.renderer.get_frame_image_for_rendering(
-            frame,
-            is_selected=False,
-        )
-
-        assert frame_image is not None
-        assert frame_image.get_size() == (2, 2)
-        assert tuple(frame_image.get_at((1, 1))) == (0, 0, 255, 255)
 
 
 class TestRenderWithoutSprite:
@@ -440,23 +492,6 @@ class TestRenderPreviewEdges:
 
         center_color = tuple(surface.get_at((preview_rect.centerx, preview_rect.top + 8)))
         assert center_color[:3] == tuple(film_strip.background_color)[:3]
-
-    def test_invalid_index_without_preview_time_falls_back_to_frame_zero(
-        self,
-        film_strip_with_two_frames,
-        mocker,
-    ):
-        """An invalid index for an animation with no preview time shows frame 0 and adds none."""
-        film_strip = film_strip_with_two_frames
-        film_strip.preview_animation_times.pop('idle', None)
-        mocker.patch.object(film_strip.animation, 'get_current_preview_frame', return_value=9)
-        surface = pygame.Surface(film_strip.rect.size, pygame.SRCALPHA)
-
-        film_strip.renderer.render_preview(surface)
-
-        assert 'idle' not in film_strip.preview_animation_times
-        preview_rect = film_strip.preview_rects['idle']
-        assert tuple(surface.get_at(preview_rect.center))[:3] == (255, 0, 0)
 
 
 class TestRenderFrameThumbnails:
@@ -724,3 +759,222 @@ class TestDrawFilmSprockets:
 
         assert top_sprocket_pixels_in_label(current_animation='idle') == 0
         assert top_sprocket_pixels_in_label(current_animation='') > 0
+
+
+class TestFrameNumberClearsTheBorder:
+    """Gap: the "1/1" counter was placed by its line box and sat on the thumbnail's border."""
+
+    SELECTION_BORDER_WIDTH = 3
+    CLEAR_ROWS_WANTED = 3
+
+    def test_the_counter_leaves_clear_rows_above_the_selection_border(
+        self, film_strip_with_two_frames
+    ):
+        widget = film_strip_with_two_frames
+        surface = pygame.Surface((widget.frame_width, widget.frame_height), pygame.SRCALPHA)
+
+        widget.renderer._draw_frame_number(surface, 0)
+
+        ink_rows = [
+            y
+            for y in range(surface.get_height())
+            if any(surface.get_at((x, y)).a > 0 for x in range(surface.get_width()))
+        ]
+        border_top = surface.get_height() - self.SELECTION_BORDER_WIDTH
+        assert ink_rows
+        assert border_top - 1 - ink_rows[-1] >= self.CLEAR_ROWS_WANTED
+
+
+class TestThumbnailsShowTransparencyByAlpha:
+    """A film strip thumbnail hides only alpha-0 pixels, over a checkerboard (format version 2).
+
+    Gap: the thumbnails turned every magenta pixel transparent, so a frame painted opaque
+    magenta (a visible color since version 2) showed as empty.
+    """
+
+    @staticmethod
+    def _paint_whole_frame(editor: BitmapEditorScene, color: tuple[int, int, int, int]) -> None:
+        """Paint every pixel of the 2x2 canvas with real mouse clicks."""
+        from glitchygames import events
+
+        canvas = editor.canvas
+        canvas.active_color = color
+        for x in range(2):
+            for y in range(2):
+                position = (
+                    canvas.rect.x + x * canvas.pixel_width + 1,
+                    canvas.rect.y + y * canvas.pixel_height + 1,
+                )
+                editor.on_left_mouse_button_down_event(
+                    events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+                )
+                editor.on_mouse_button_up_event(
+                    events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+                )
+
+    @staticmethod
+    def _thumbnail_center_color(editor: BitmapEditorScene) -> tuple[int, ...]:
+        """Redraw the current animation's film strip and read its first thumbnail's center.
+
+        Returns:
+            The RGB color.
+
+        """
+        animation = editor.canvas.current_animation
+        film_strip_sprite = editor.film_strip_sprites[animation]
+        film_strip_sprite.force_redraw()
+        frame_rect = editor.film_strips[animation].frame_layouts[animation, 0]
+        return tuple(film_strip_sprite.image.get_at(frame_rect.center))[:3]
+
+    def test_an_opaque_magenta_frame_shows_magenta(self, real_editor):
+        """A frame painted opaque magenta shows magenta in its thumbnail."""
+        real_editor.on_new_file_event('2x2')
+        self._paint_whole_frame(real_editor, (255, 0, 255, 255))
+
+        assert self._thumbnail_center_color(real_editor) == (255, 0, 255)
+
+    def test_a_translucent_frame_blends_over_the_checkerboard(self, real_editor):
+        """A frame painted at alpha 128 shows its color over the checks, opaque in the thumbnail."""
+        from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+
+        color = (10, 200, 10, 128)
+        real_editor.on_new_file_event('2x2')
+        self._paint_whole_frame(real_editor, color)
+        animation = real_editor.canvas.current_animation
+        film_strip_sprite = real_editor.film_strip_sprites[animation]
+        film_strip_sprite.force_redraw()
+        center = real_editor.film_strips[animation].frame_layouts[animation, 0].center
+
+        drawn = tuple(film_strip_sprite.image.get_at(center))
+        blends = [
+            tuple(round((top * 128 + under * 127) / 255) for top, under in zip(color[:3], check))
+            for check in (CHECKERBOARD_LIGHT, CHECKERBOARD_DARK)
+        ]
+        assert drawn[3] == 255
+        assert any(
+            all(abs(channel - want) <= 1 for channel, want in zip(drawn[:3], blend, strict=True))
+            for blend in blends
+        ), (drawn, blends)
+
+    def test_a_transparent_frame_shows_the_checkerboard(self, real_editor):
+        """A new frame (every pixel the key) shows the checkerboard, not magenta."""
+        from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+
+        real_editor.on_new_file_event('2x2')
+
+        assert self._thumbnail_center_color(real_editor) in {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+
+
+# A sprite whose picture marks its own edges: a red border, opaque, one pixel wide
+EDGE_RED = (255, 0, 0)
+
+
+def _edges_sprite_file(directory, *, size: int):
+    """Write a square sprite drawn as a one-pixel red border on transparent pixels.
+
+    Returns:
+        The file.
+
+    """
+    from glitchygames.sprites.sprite_text import sprite_text_from_frames
+
+    frame = pygame.Surface((size, size), pygame.SRCALPHA)
+    frame.fill((0, 0, 0, 0))
+    pygame.draw.rect(frame, (*EDGE_RED, 255), frame.get_rect(), 1)
+    sprite_file = directory / 'edges.toml'
+    sprite_file.write_text(
+        sprite_text_from_frames(frames=[frame], frame_intervals=[0.5], name='edges'),
+        encoding='utf-8',
+    )
+    return sprite_file
+
+
+def _red_margins(area: pygame.Rect) -> tuple[int, int, int, int]:
+    """Return the screen's margins around the red border inside an area: left, right, top, bottom.
+
+    Returns:
+        tuple[int, int, int, int]: The margins, in screen pixels.
+
+    """
+    screen = required(pygame.display.get_surface(), what='the display surface')
+    red = [
+        (x, y)
+        for x in range(area.left, area.right)
+        for y in range(area.top, area.bottom)
+        if tuple(screen.get_at((x, y)))[:3] == EDGE_RED
+    ]
+    left = min(x for x, _ in red) - area.left
+    right = area.right - 1 - max(x for x, _ in red)
+    top = min(y for _, y in red) - area.top
+    bottom = area.bottom - 1 - max(y for _, y in red)
+    return left, right, top, bottom
+
+
+@pytest.mark.draws_frames
+class TestTheFramePictureIsCentered:
+    """A thumbnail and the preview each show the frame's picture centered (the owner, 2026-11-26).
+
+    The thumbnail's picture was nudged one pixel right, so its gray bevel showed on the left and
+    the picture ran into the selection border on the right. Read on the screen: the margins
+    around the picture match, the odd pixel (if any) on the right or the bottom.
+    """
+
+    @pytest.mark.parametrize('size', [32, 16, 8])
+    def test_the_thumbnail_and_the_preview_center_the_picture(self, tmp_path, size):
+        """Left and right margins match, and top and bottom, in both places."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.scene.load_opened_file(_edges_sprite_file(tmp_path, size=size))
+            editor.settle()
+            (strip,) = editor.scene.film_strip_sprites.values()
+            widget = strip.film_strip_widget
+            (thumbnail,) = widget.frame_layouts.values()
+            (preview,) = widget.preview_rects.values()
+
+            for area in (thumbnail, preview):
+                left, right, top, bottom = _red_margins(area.move(strip.rect.topleft))
+                assert 0 <= right - left <= 1
+                assert 0 <= bottom - top <= 1
+
+
+FLAME_SPRITE = (
+    Path(__file__).parents[1]
+    / 'src'
+    / 'bitmappy'
+    / 'resources'
+    / 'sprites'
+    / 'flame.8-bit+.sprite.gg.toml'
+)
+
+
+@pytest.mark.draws_frames
+class TestThePreviewStaysInRangeWhenFramesGo:
+    """The preview's frame index follows the frames: a removed last frame is never shown."""
+
+    @staticmethod
+    def _preview_on_the_last_frame(editor: RunningEditor):
+        editor.scene.load_opened_file(FLAME_SPRITE)
+        editor.settle()
+        animation = next(iter(editor.scene.canvas.animated_sprite.animations))
+        widget = editor.strip_sprite(animation).film_strip_widget
+        widget.animation.update_animations(sum(widget.preview_frame_durations[animation]) - 0.01)
+        frame_count = len(editor.scene.canvas.animated_sprite.animations[animation])
+        assert widget.animation.get_current_preview_frame(animation) == frame_count - 1
+        return animation, widget
+
+    def test_deleting_the_previewed_last_frame(self):
+        """The preview shows the last frame; deleting it leaves the index inside the frames."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            animation, widget = self._preview_on_the_last_frame(editor)
+            frame_count = len(editor.scene.canvas.animated_sprite.animations[animation])
+
+            # What the delete confirmation dialog calls when the user confirms
+            widget._remove_frame(animation, frame_count - 1)
+            editor.settle()
+
+            frames = editor.scene.canvas.animated_sprite.animations[animation]
+            assert len(frames) == frame_count - 1
+            assert len(widget.preview_frame_durations[animation]) == len(frames)
+            assert 0 <= widget.animation.get_current_preview_frame(animation) < len(frames)

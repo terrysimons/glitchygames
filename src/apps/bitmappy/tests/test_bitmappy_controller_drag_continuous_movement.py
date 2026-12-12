@@ -124,9 +124,6 @@ class TestControllerDragContinuousMovement:
             mock_scene.canvas_paint_at_controller_position
         )
         real_scene.controller_handler = real_handler
-        # Controller handler code references self.editor.* for state
-        real_scene.controller_drags = real_handler.controller_drags
-        real_scene.canvas_continuous_movements = real_handler.canvas_continuous_movements
 
         # Simulate continuous movement update using the real method
         real_handler.canvas.update_canvas_continuous_movements()
@@ -189,9 +186,6 @@ class TestControllerDragContinuousMovement:
             mock_scene.canvas_paint_at_controller_position
         )
         real_scene.controller_handler = real_handler
-        # Controller handler code references self.editor.* for state
-        real_scene.controller_drags = real_handler.controller_drags
-        real_scene.canvas_continuous_movements = real_handler.canvas_continuous_movements
 
         # Simulate continuous movement update using the real method
         real_handler.canvas.update_canvas_continuous_movements()
@@ -238,9 +232,6 @@ class TestControllerDragContinuousMovement:
             mock_scene.canvas_paint_at_controller_position
         )
         real_scene.controller_handler = real_handler
-        # Controller handler code references self.editor.* for state
-        real_scene.controller_drags = real_handler.controller_drags
-        real_scene.canvas_continuous_movements = real_handler.canvas_continuous_movements
 
         # Simulate continuous movement update using the real method
         real_handler.canvas.update_canvas_continuous_movements()

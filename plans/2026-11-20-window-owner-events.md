@@ -32,8 +32,8 @@ xfail becomes a pass.
 (The future-work entry's line numbers are off: `text_widgets.py`'s last stop is at `1510`, not
 `1509`; Bitmappy's calls are at `1157`/`1179`, not `1153`/`1175`; `SDL_MOUSE_FOCUS_CLICKTHROUGH`
 is at `game_engine.py:1593`, not `1571`.) Two more one-per-process settings of the same class,
-not window settings: pygame's default font resolution (`src/glitchygames/fonts/font_manager.py:307`,
-from the context's `--font-dpi`) stays a font option with its own slot, outside this plan; and
+not window settings: pygame's default font resolution (no longer set by the engine since #346:
+each font takes its context's `--font-dpi` as its own resolution), outside this plan; and
 `SDL_MOUSE_FOCUS_CLICKTHROUGH` (`game_engine.py:1593`, `os.environ.setdefault`) is harmless once
 set.
 

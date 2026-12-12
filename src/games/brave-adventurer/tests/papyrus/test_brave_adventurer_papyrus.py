@@ -1,5 +1,6 @@
 """Brave Adventurer: Papyrus Edition: what only its TOML sprites do."""
 
+import json
 import re
 import tomllib
 import types
@@ -17,20 +18,26 @@ from brave_adventurer_core.constants import (
 from brave_adventurer_papyrus.constants import (
     FALLING_VELOCITY_THRESHOLD as PAPYRUS_FALLING_VELOCITY_THRESHOLD,
 )
-from brave_adventurer_papyrus.constants import PAPYRUS_PLAYER_HEIGHT, SPRITES_DIR
+from brave_adventurer_papyrus.constants import (
+    PAPYRUS_COBRA_HEIGHT,
+    PAPYRUS_PLAYER_HEIGHT,
+    PAPYRUS_SCARAB_HEIGHT,
+    PAPYRUS_SCORPION_HEIGHT,
+    SPRITE_SCALE,
+    SPRITES_DIR,
+)
 from brave_adventurer_papyrus.enemies import PapyrusCobra, PapyrusScarab, PapyrusScorpion
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from brave_adventurer_papyrus.player import PapyrusPlayer
-from brave_adventurer_papyrus.sprite_utils import (
-    prepare_papyrus_sprite,
-    refresh_drawn_image,
-)
+from brave_adventurer_papyrus.sprite_utils import prepare_papyrus_sprite
 from brave_adventurer_papyrus.terrain import PapyrusGoldScarab
+from glitchygames.ai_introspection import ReadOptions, read_object
 from glitchygames.animation.state_machine import AnimationStateMachine
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode, snap_to_pixel
 from glitchygames.sprites import AnimatedSprite, FrameAnchor
+from glitchygames.testing import ai_reads
 from glitchygames.world import CoordinateSpace, position_world_sprites, screen_position_for
 from tests.display_canvas import show_canvas_on_new_display
 
@@ -104,7 +111,7 @@ class TestPapyrusFacingLeftHitbox:
         """Facing right the hitbox is the TOML hitbox, unmirrored."""
         player = papyrus_scene.player
         player.dt_tick(0.0)
-        assert player.hitbox_flip_x is False
+        assert player.mirrored is False
         visible = player.image.get_bounding_rect()
         drawn_left = visible.x + player.draw_offset[0]
         assert get_sprite_collision_rect(player).x - round(player.world_x) == drawn_left
@@ -136,6 +143,11 @@ class TestPapyrusFacingLeftHitbox:
         player.velocity_x = -200.0
         player.dt_tick(0.0)
         assert get_sprite_collision_rect(player).left == 0
+
+
+# The player's foot row in its native 40x56 TOML (the 2026-11-23 rework drew it at twice the old
+# 20x28, whose foot row was 27, and set SPRITE_SCALE to 1 so the on-screen height is unchanged)
+PLAYER_NATIVE_FOOT_ROW = 54
 
 
 class TestPapyrusFeetAnchoring:
@@ -175,7 +187,7 @@ class TestPapyrusFeetAnchoring:
         ]
 
     def test_foot_row_is_the_sprite_hitbox_bottom_and_the_tallest_frame(self, standing_player):
-        """The [sprite.hitbox] bottom and the tallest frame's hitbox bottom agree: 27 rows."""
+        """The [sprite.hitbox] bottom and the tallest frame's hitbox bottom: the native foot row."""
         _, player = standing_player
         tallest_bottom = max(
             frame.hitbox.bottom
@@ -184,9 +196,9 @@ class TestPapyrusFeetAnchoring:
             if frame.has_explicit_hitbox
         )
         assert player.default_hitbox is not None
-        assert player.default_hitbox.bottom == tallest_bottom == 27
+        assert player.default_hitbox.bottom == tallest_bottom == PLAYER_NATIVE_FOOT_ROW
         assert player.frame_anchor is FrameAnchor.BOTTOM
-        assert player.scale * 27 == PAPYRUS_PLAYER_HEIGHT
+        assert player.scale * PLAYER_NATIVE_FOOT_ROW == PAPYRUS_PLAYER_HEIGHT
 
     def test_every_frame_stands_its_visible_feet_on_the_ground(self, standing_player):
         """Lowest visible row on screen == ground line - 1 and hitbox bottom == ground line."""
@@ -195,7 +207,6 @@ class TestPapyrusFeetAnchoring:
         for animation_name, frame_index in self._all_frames(player):
             player.set_animation(animation_name)
             player.set_frame(frame_index)
-            refresh_drawn_image(player)
             # The engine places the player: snap(world) - snap(camera) plus the frame's offset
             position_world_sprites(sprites=[player], camera=scene.camera, screen_size=SCREEN_SIZE)
             screen_ground = GROUND_Y - snap_to_pixel(
@@ -214,7 +225,7 @@ class TestPapyrusFeetAnchoring:
         assert misplaced == []
 
     def test_head_bob_is_the_frame_anchor_offset(self, standing_player):
-        """Each frame is drawn (27 - its hitbox bottom) * 2 px lower: idle 0, running 4-6."""
+        """Each frame is drawn (foot row - its hitbox bottom) * SPRITE_SCALE px lower: idle 0."""
         _, player = standing_player
         offsets = {}
         for animation_name, frame_index in self._all_frames(player):
@@ -223,7 +234,10 @@ class TestPapyrusFeetAnchoring:
             frame = player.get_current_frame()
             offsets[animation_name, frame_index] = player.draw_offset
             # BOTTOM moves frames only vertically: no horizontal shift per frame
-            assert player.draw_offset == (0, (27 - frame.hitbox.bottom) * 2)
+            assert player.draw_offset == (
+                0,
+                (PLAYER_NATIVE_FOOT_ROW - frame.hitbox.bottom) * SPRITE_SCALE,
+            )
         assert offsets['idle', 0] == (0, 0)
 
     def test_running_cycle_never_leaves_the_ground(self, standing_player):
@@ -391,7 +405,6 @@ class TestPapyrusEngineWorldSpace:
         player = scene.player
         player.set_animation('running')
         player.set_frame(1)
-        refresh_drawn_image(player)
         draw_offset_x, draw_offset_y = player.draw_offset
         assert draw_offset_y != 0  # a running frame is drawn lower than the idle one
         player.world_x = 200.4
@@ -444,20 +457,19 @@ class TestPapyrusSpriteUtilities:
         prepare_papyrus_sprite(sprite)
 
         assert sprite.image is image
-        assert sprite.scale == 2
+        # 2026-11-23 rework: the scale is the constant (now 1), not a literal
+        assert sprite.scale == SPRITE_SCALE
 
     def test_scale_one_draws_the_frame_itself(self):
-        """A refresh resets image to the drawn frame, not a copy (BUGS.md #270)."""
+        """At scale 1 image is the drawn frame itself, not a copy (BUGS.md #270)."""
         _start_display()
         sprite = AnimatedSprite(
             filename=str(SPRITES_DIR / 'cobra.toml'), groups=pygame.sprite.LayeredDirty()
         )
+
         prepare_papyrus_sprite(sprite, scale_factor=1)
-        sprite.image = pygame.Surface((1, 1))
 
-        refresh_drawn_image(sprite)
-
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.unlit_frame_surface()
         assert sprite.image.get_size() == sprite.get_current_frame().image.get_size()
         assert sprite.scale == 1
 
@@ -483,57 +495,64 @@ class TestPapyrusSpriteUtilities:
 
         sprite.dt_tick(1 / 60)
 
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.unlit_frame_surface()
 
     def test_the_players_fade_never_reaches_the_cached_frame(self):
-        """set_alpha changes a surface in place, so the fading player draws a copy."""
+        """The fade is the engine's alpha: it draws a faded copy, never the cached frame."""
         _start_display()
         player = PapyrusPlayer(world_x=100.0, world_y=100.0, groups=pygame.sprite.LayeredDirty())
         player.facing_right = True
-        player.alpha = 100.0
+        player.fade_alpha = 100.0
 
         player.dt_tick(1 / 60)
 
-        assert player.image is not player.drawn_frame_surface()
+        assert player.image is not player.unlit_frame_surface()
         assert player.image.get_alpha() == 100
-        assert player.drawn_frame_surface().get_alpha() in {None, 255}
+        assert player.unlit_frame_surface().get_alpha() in {None, 255}
 
-        player.alpha = 255.0
+        player.fade_alpha = 255.0
         player.dt_tick(1 / 60)
 
         # Faded in again: the frame itself, never faded
-        assert player.image is player.drawn_frame_surface()
-        assert player.drawn_frame_surface().get_alpha() in {None, 255}
+        assert player.image is player.unlit_frame_surface()
+        assert player.unlit_frame_surface().get_alpha() in {None, 255}
 
-    def test_a_flipped_player_fades_its_flipped_image_without_another_copy(self):
-        """Facing left, the image is already the flip's new surface: it fades that one."""
+    def test_a_flipped_player_fades_its_flipped_image(self):
+        """Facing left and fading, the image is the mirrored frame faded; the frame is untouched."""
         _start_display()
         player = PapyrusPlayer(world_x=100.0, world_y=100.0, groups=pygame.sprite.LayeredDirty())
         player.facing_right = False
-        player.alpha = 100.0
+        player.fade_alpha = 100.0
 
         player.dt_tick(1 / 60)
 
-        assert player.image is not player.drawn_frame_surface()
+        mirrored_frame = pygame.transform.flip(
+            player.unlit_frame_surface(), flip_x=True, flip_y=False
+        )
+        assert player.mirrored is True
+        assert player.alpha == 100
+        assert player.image is not player.unlit_frame_surface()
         assert player.image.get_alpha() == 100
-        assert player.drawn_frame_surface().get_alpha() in {None, 255}
+        assert _surface_bytes(player.image) == _surface_bytes(mirrored_frame)
+        assert player.unlit_frame_surface().get_alpha() in {None, 255}
 
     def test_a_flip_each_tick_does_not_stack(self):
-        """Refreshing before each flip draws the same mirrored image every tick."""
+        """A scorpion facing left draws the same mirrored image every tick."""
         _start_display()
-        sprite = AnimatedSprite(
-            filename=str(SPRITES_DIR / 'cobra.toml'), groups=pygame.sprite.LayeredDirty()
-        )
-        prepare_papyrus_sprite(sprite)
+        scorpion = PapyrusScorpion(world_x=100.0, groups=pygame.sprite.LayeredDirty())
+        scorpion.patrol_speed = 0.0
+        scorpion.facing_right = False
 
         flipped_images = []
         for _ in range(2):
-            refresh_drawn_image(sprite)
-            sprite.image = pygame.transform.flip(sprite.image, flip_x=True, flip_y=False)
-            flipped_images.append(_surface_bytes(sprite.image))
+            scorpion.dt_tick(0.0)
+            flipped_images.append(_surface_bytes(scorpion.image))
 
         assert flipped_images[0] == flipped_images[1]
-        assert _surface_bytes(sprite.drawn_frame_surface()) != flipped_images[0]
+        assert _surface_bytes(scorpion.unlit_frame_surface()) != flipped_images[0]
+        assert flipped_images[0] == _surface_bytes(
+            pygame.transform.flip(scorpion.unlit_frame_surface(), flip_x=True, flip_y=False)
+        )
 
     @pytest.mark.parametrize(
         'make_sprite',
@@ -546,15 +565,76 @@ class TestPapyrusSpriteUtilities:
         ids=['player', 'cobra', 'scarab', 'scorpion'],
     )
     def test_the_rect_is_the_scaled_images_size(self, make_sprite):
-        """A 2x sprite's rect is its drawn image's size, not the native frame's (BUGS.md #59)."""
+        """A scaled sprite's rect is its drawn image's size, not the native frame's (BUGS.md #59).
+
+        Since the 2026-11-23 rework the scale is SPRITE_SCALE (1), applied to the double-size art.
+        """
         _start_display()
         sprite = make_sprite(pygame.sprite.LayeredDirty())
         native_size = sprite.get_current_frame().image.get_size()
 
-        refresh_drawn_image(sprite)
-
-        assert sprite.image.get_size() == (native_size[0] * 2, native_size[1] * 2)
+        assert sprite.image.get_size() == (
+            native_size[0] * SPRITE_SCALE,
+            native_size[1] * SPRITE_SCALE,
+        )
         assert sprite.rect.size == sprite.image.get_size()
+
+
+@pytest.mark.parametrize(
+    ('make_sprite', 'on_screen_height'),
+    [
+        (lambda groups: PapyrusPlayer(world_x=100.0, world_y=100.0, groups=groups), 56),
+        (lambda groups: PapyrusCobra(world_x=100.0, groups=groups), 32),
+        (lambda groups: PapyrusScarab(world_x=100.0, groups=groups), 16),
+        (lambda groups: PapyrusScorpion(world_x=100.0, groups=groups), 20),
+    ],
+    ids=['player', 'cobra', 'scarab', 'scorpion'],
+)
+def test_on_screen_size_is_what_it_was_before_the_8_bit_plus_rework(make_sprite, on_screen_height):
+    """Each sprite is as tall on screen as before the 2026-11-23 rework (2x art drawn at 1x).
+
+    The literals are the old native rows times the old scale of 2 (28*2, 16*2, 8*2, 10*2); the
+    PAPYRUS_*_HEIGHT foot constants (27/16/8/10 old rows times 2) are unchanged too.
+    """
+    _start_display()
+    sprite = make_sprite(pygame.sprite.LayeredDirty())
+
+    assert sprite.rect.height == on_screen_height
+    assert PAPYRUS_PLAYER_HEIGHT == 54
+    assert (PAPYRUS_COBRA_HEIGHT, PAPYRUS_SCARAB_HEIGHT, PAPYRUS_SCORPION_HEIGHT) == (32, 16, 20)
+
+
+@pytest.mark.parametrize(
+    ('make_sprite', 'sprite_file'),
+    [
+        (lambda groups: PapyrusPlayer(world_x=100.0, world_y=100.0, groups=groups), 'player'),
+        (lambda groups: PapyrusCobra(world_x=100.0, groups=groups), 'cobra'),
+        (lambda groups: PapyrusScarab(world_x=100.0, groups=groups), 'scarab'),
+        (lambda groups: PapyrusScorpion(world_x=100.0, groups=groups), 'scorpion'),
+        (
+            lambda groups: PapyrusGoldScarab(world_x=100.0, world_y=100.0, groups=groups),
+            'gold_scarab',
+        ),
+    ],
+    ids=['player', 'cobra', 'scarab', 'scorpion', 'gold_scarab'],
+)
+def test_the_ais_read_of_a_papyrus_sprite_has_no_absolute_path_and_no_raised_property(
+    make_sprite, sprite_file
+):
+    """A game's sprite reaches the AI as the engine's do: its file relative to its package.
+
+    Read with every part the AI's copies may read; a removed name's signpost is left out, and no
+    path names the user's folders.
+    """
+    _start_display()
+    sprite = make_sprite(pygame.sprite.LayeredDirty())
+    every_part = ReadOptions(include_properties=True, include_private=True, include_engine=True)
+
+    description = json.loads(json.dumps(read_object(value=sprite, depth=3, options=every_part)))
+
+    assert description['source_path'] == f'brave_adventurer_papyrus/sprites/{sprite_file}.toml'
+    ai_reads.check_ai_read_names_no_private_path(description=description, subject=sprite_file)
+    ai_reads.check_ai_read_has_no_raised_property(description=description, subject=sprite_file)
 
 
 # A player running right that has just left the ground and started to fall

@@ -19,6 +19,8 @@ from glitchygames.movement.speed import Speed
 from glitchygames.movement.vertical import Vertical
 from glitchygames.performance.adaptive_clamping import PERFORMANCE_MANAGERS_SLOT, AdaptiveClamping
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # ---------------------------------------------------------------------------
 # Reusable strategies
 # ---------------------------------------------------------------------------

@@ -7,16 +7,20 @@ multi-controller indicators, and film sprockets.
 
 from __future__ import annotations
 
+import functools
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pygame
 
+from bitmappy.controllers.manager import controller_color_priority
 from bitmappy.film_strip_layout import render_label_text
 from glitchygames import clock
 from glitchygames.checks import required
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import TextFont, bundled_font
+from glitchygames.ui.checkerboard import checkerboard_surface
 
 if TYPE_CHECKING:
     from bitmappy.film_strip import FilmStripWidget
@@ -24,8 +28,51 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger('game.tools.film_strip')
 
+# The onion skinning indicator: a yellow circle filling a 12-pixel square, 2 pixels in from a
+# thumbnail's top-right corner, drawn at ONION_INDICATOR_ALPHA so the thumbnail shows through
+ONION_INDICATOR_SIZE = 12
+ONION_INDICATOR_MARGIN = 2
+ONION_INDICATOR_COLOR = (255, 255, 0)
+ONION_INDICATOR_ALPHA = 200
+# Space between a thumbnail's edge and its picture, on every side
+THUMBNAIL_PADDING = 4
+# Samples per pixel along each axis for the circle's edge coverage (4 x 4 = 16 per pixel)
+ONION_INDICATOR_SAMPLES = 4
 
-def _counter_font(size: int) -> pygame.font.Font:
+
+@functools.cache
+def onion_indicator_surface() -> pygame.Surface:
+    """Return the onion skinning indicator: a yellow circle with anti-aliased edges.
+
+    Built on the first call and cached: every later call returns the same surface, which is only
+    ever blitted, never changed.
+
+    The circle is centered in its square with a radius of half the square. Each pixel's alpha is
+    ONION_INDICATOR_ALPHA times the share of the pixel the circle covers (sampled on a 4 x 4
+    grid), so edge pixels carry partial alpha and pixels outside the circle are clear: the
+    indicator blends into any thumbnail with nothing drawn around it.
+
+    Returns:
+        pygame.Surface: A per-pixel alpha surface, ONION_INDICATOR_SIZE square.
+
+    """
+    size = ONION_INDICATOR_SIZE
+    radius = size / 2
+    offsets = (np.arange(ONION_INDICATOR_SAMPLES) + 0.5) / ONION_INDICATOR_SAMPLES
+    # Every sample point's distance from the center, per pixel: (size, size, samples, samples)
+    sample_x = np.arange(size)[:, None, None, None] + offsets[None, None, :, None]
+    sample_y = np.arange(size)[None, :, None, None] + offsets[None, None, None, :]
+    inside = (sample_x - radius) ** 2 + (sample_y - radius) ** 2 < radius**2
+    coverage = inside.mean(axis=(2, 3))
+    surface = pygame.Surface((size, size), pygame.SRCALPHA)
+    surface.fill((*ONION_INDICATOR_COLOR, 0))
+    alpha = pygame.surfarray.pixels_alpha(surface)
+    alpha[:] = np.rint(coverage * ONION_INDICATOR_ALPHA).astype(np.uint8)
+    del alpha  # releases the surface's lock
+    return surface
+
+
+def _counter_font(size: int) -> TextFont:
     """The bundled font for the frame counters, built once per size and cached by FontManager.
 
     Each thumbnail and preview built pygame's default font on every draw (BUGS.md #178 item 6).
@@ -34,16 +81,17 @@ def _counter_font(size: int) -> pygame.font.Font:
         size: The font size.
 
     Returns:
-        pygame.font.Font: The font.
+        TextFont: The font.
 
     """
-    return cast(
-        'pygame.font.Font',
-        FontManager.pygame_font(font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': size}),
-    )
+    return bundled_font(bold=False, size=size, relative=True)
 
 
-class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
+# How far above the thumbnail's bottom edge the frame counter's line ends
+FRAME_NUMBER_BOTTOM_MARGIN = 5
+
+
+class FilmStripRendering:
     """Delegate providing rendering/drawing methods for FilmStripWidget."""
 
     def __init__(self, widget: FilmStripWidget) -> None:
@@ -78,7 +126,10 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
         frame_img = self.get_frame_image_for_rendering(frame, is_selected=is_selected)
 
         if frame_img:
-            self._draw_scaled_image(frame_surface, frame_img)
+            # Inside the thumbnail's 2-pixel bevel, with 4 pixels of padding
+            self._draw_fitted_image(
+                frame_surface, frame_img, area=frame_surface.get_rect(), padding=THUMBNAIL_PADDING
+            )
         else:
             self.draw_placeholder(frame_surface)
 
@@ -173,7 +224,8 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
         # Position at bottom center of the frame (like animation preview)
         target_rect = pygame.Rect(0, 0, self.widget.frame_width, self.widget.frame_height)
         text_rect.centerx = target_rect.centerx
-        text_rect.bottom = target_rect.bottom - 2  # Small margin from bottom edge
+        # Clear of the 3 pixel selection border: the counter's slash descends below its digits
+        text_rect.bottom = target_rect.bottom - FRAME_NUMBER_BOTTOM_MARGIN
 
         # Draw text
         surface.blit(text_surface, text_rect)
@@ -207,25 +259,9 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
         is_onion_skinned = onion_manager.is_frame_onion_skinned(animation_name, frame_index)
 
         if is_onion_skinned:
-            # Draw a small semi-transparent overlay in the top-right corner
-            overlay_size = 12
-            overlay_x = self.widget.frame_width - overlay_size - 2  # 2 pixels from right edge
-            overlay_y = 2  # 2 pixels from top edge
-
-            # Create semi-transparent surface for overlay
-            overlay_surface = pygame.Surface((overlay_size, overlay_size), pygame.SRCALPHA)
-            overlay_surface.fill((255, 255, 0, 128))  # Semi-transparent yellow
-
-            # Draw a small circle or square to indicate onion skinning
-            pygame.draw.circle(
-                overlay_surface,
-                (255, 255, 0, 200),
-                (overlay_size // 2, overlay_size // 2),
-                overlay_size // 2 - 1,
-            )
-
-            # Blit the overlay to the frame surface
-            surface.blit(overlay_surface, (overlay_x, overlay_y))
+            # A yellow circle in the top-right corner, blended over the thumbnail
+            overlay_x = self.widget.frame_width - ONION_INDICATOR_SIZE - ONION_INDICATOR_MARGIN
+            surface.blit(onion_indicator_surface(), (overlay_x, ONION_INDICATOR_MARGIN))
 
     def get_frame_image_for_rendering(
         self,
@@ -239,63 +275,54 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
             pygame.Surface: The frame image for rendering.
 
         """
-        # Always use the actual animation frame data, not canvas content
-        if hasattr(frame, 'image') and frame.image:
-            # Use stored frame data for all frames
-            frame_img = frame.image
-        else:
-            # Fall back to creating image from pixel data (same as get_frame_image)
-            from bitmappy.film_strip_animation import FilmStripAnimation
+        # The animation frame's own image (a SpriteFrame always has one), not canvas content
+        return frame.image
 
-            frame_img = FilmStripAnimation.get_frame_image(frame)
-            if not frame_img:
-                LOG.debug('Film strip: No frame data available')
+    def _draw_fitted_image(
+        self,
+        surface: pygame.Surface,
+        frame_img: pygame.Surface,
+        *,
+        area: pygame.Rect,
+        padding: int,
+    ) -> None:
+        """Draw a frame's picture scaled to fit an area less its padding, centered in the area.
 
-        return frame_img
-
-    def _draw_scaled_image(self, frame_surface: pygame.Surface, frame_img: pygame.Surface) -> None:
-        """Draw a scaled image onto the frame surface."""
-        # Calculate scaling to fit within the frame area (leaving some padding)
-        max_width = self.widget.frame_width - 8  # Leave 4px padding on each side
-        max_height = self.widget.frame_height - 8  # Leave 4px padding on top/bottom
-
-        # Calculate scale factor to fit the image
-        scale = min(max_width / frame_img.get_width(), max_height / frame_img.get_height())
-
-        # Scale the image
+        The one rule for a thumbnail and the preview (the owner, 2026-11-26: the thumbnail's
+        copy had drifted one pixel right of center). An odd pixel of margin goes to the right or
+        the bottom. Drawn over the checkerboard, which shows through transparent pixels.
+        """
+        scale = min(
+            (area.width - 2 * padding) / frame_img.get_width(),
+            (area.height - 2 * padding) / frame_img.get_height(),
+        )
         new_width = int(frame_img.get_width() * scale)
         new_height = int(frame_img.get_height() * scale)
         scaled_image = pygame.transform.scale(frame_img, (new_width, new_height))
-
-        # Center the scaled image within the frame, nudged right by 1 pixel
-        x_offset = (self.widget.frame_width - new_width) // 2 + 1
-        y_offset = (self.widget.frame_height - new_height) // 2
-
-        # Convert magenta pixels to transparent and blit
-        rgba_surface = self.convert_magenta_to_transparent(scaled_image)
-        frame_surface.blit(rgba_surface, (x_offset, y_offset))
+        position = (
+            area.x + (area.width - new_width) // 2,
+            area.y + (area.height - new_height) // 2,
+        )
+        self._blit_over_checkerboard(surface, scaled_image, position, scale)
 
     @staticmethod
-    def convert_magenta_to_transparent(surface: pygame.Surface) -> pygame.Surface:
-        """Convert magenta (255, 0, 255) pixels to transparent in a surface.
+    def _blit_over_checkerboard(
+        surface: pygame.Surface,
+        image: pygame.Surface,
+        position: tuple[int, int],
+        scale: float,
+    ) -> None:
+        """Blit a scaled frame image over the transparency checkerboard.
 
-        Returns:
-            A new SRCALPHA surface with magenta pixels made transparent.
-
+        Only alpha 0 hides (sprite format version 2): opaque magenta is drawn as magenta. The
+        checks are half a frame pixel wide, so each transparent pixel shows two by two checks.
         """
-        rgba_surface = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-
-        for y in range(surface.get_height()):
-            for x in range(surface.get_width()):
-                color = surface.get_at((x, y))
-                r, g, b = color[0], color[1], color[2]
-                if (r, g, b) == (255, 0, 255):
-                    rgba_surface.set_at((x, y), (255, 0, 255, 0))  # Transparent magenta
-                else:
-                    # Surface.get_at always returns an RGBA Color: keep it as it is
-                    rgba_surface.set_at((x, y), color)
-
-        return rgba_surface
+        check = max(1, round(scale / 2))
+        surface.blit(
+            checkerboard_surface(size=image.get_size(), check_size=(check, check)),
+            position,
+        )
+        surface.blit(image, position)
 
     def draw_placeholder(self, frame_surface: pygame.Surface) -> None:
         """Draw a placeholder when no frame data is available."""
@@ -430,26 +457,9 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
                 # Get the current frame index based on animation timing
                 current_frame_idx = self.widget.animation.get_current_preview_frame(anim_name)
 
-                # CRITICAL: Add bounds checking to prevent index out of range errors
+                # In range: the preview's durations are rebuilt from the frames whenever they
+                # change (an add, a delete and their undo all do)
                 frames = self.widget.animated_sprite.animations[anim_name]
-                if current_frame_idx >= len(frames) or current_frame_idx < 0:
-                    LOG.error(
-                        'FilmStripWidget: CRITICAL - Invalid preview '
-                        'frame index %s for animation '
-                        "'%s' with %s frames",
-                        current_frame_idx,
-                        anim_name,
-                        len(frames),
-                    )
-                    # Reset to frame 0 if invalid
-                    current_frame_idx = 0
-                    # Also reset the preview animation time to prevent future issues
-                    if (
-                        hasattr(self.widget, 'preview_animation_times')
-                        and anim_name in self.widget.preview_animation_times
-                    ):
-                        self.widget.preview_animation_times[anim_name] = 0.0
-
                 frame = frames[current_frame_idx]
 
                 # Get the frame image for the current animation frame
@@ -458,7 +468,15 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
                 frame_img = FilmStripAnimation.get_frame_image(frame)
 
                 if frame_img:
-                    self._draw_scaled_preview_image(surface, frame_img, preview_rect)
+                    self._draw_fitted_image(
+                        surface,
+                        frame_img,
+                        area=pygame.Rect(
+                            preview_rect.topleft,
+                            (self.widget.preview_width, self.widget.preview_height),
+                        ),
+                        padding=self.widget.preview_padding,
+                    )
                 else:
                     # Draw placeholder if no frame data
                     placeholder_rect = pygame.Rect(
@@ -475,35 +493,6 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
 
             # Draw current frame index on the animation preview
             self._draw_preview_frame_index(surface, preview_rect, anim_name)
-
-    def _draw_scaled_preview_image(
-        self,
-        surface: pygame.Surface,
-        frame_img: pygame.Surface,
-        preview_rect: pygame.Rect,
-    ) -> None:
-        """Draw a scaled and centered image within a preview area."""
-        # Calculate scaling to fit within the preview area
-        preview_inner_width = self.widget.preview_width - (self.widget.preview_padding * 2)
-        preview_inner_height = self.widget.preview_height - (self.widget.preview_padding * 2)
-
-        # Calculate scale factor
-        scale_x = preview_inner_width / frame_img.get_width()
-        scale_y = preview_inner_height / frame_img.get_height()
-        scale = min(scale_x, scale_y)
-
-        # Scale the image
-        new_width = int(frame_img.get_width() * scale)
-        new_height = int(frame_img.get_height() * scale)
-        scaled_image = pygame.transform.scale(frame_img, (new_width, new_height))
-
-        # Center the scaled image within the preview area
-        center_x = preview_rect.x + (self.widget.preview_width - new_width) // 2
-        center_y = preview_rect.y + (self.widget.preview_height - new_height) // 2
-
-        # Make magenta (255, 0, 255) transparent for testing
-        scaled_image.set_colorkey((255, 0, 255))
-        surface.blit(scaled_image, (center_x, center_y))
 
     def render_vertical_divider(self, surface: pygame.Surface) -> None:
         """Render a vertical divider between the frames and preview area."""
@@ -767,25 +756,6 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
             controller_selections,
         )
 
-    @staticmethod
-    def _color_priority(color: tuple[int, ...]) -> int:
-        """Return a sort priority for a controller color.
-
-        Args:
-            color: RGB color tuple.
-
-        Returns:
-            Integer priority (lower is higher priority).
-
-        """
-        priority_map: dict[tuple[int, ...], int] = {
-            (255, 0, 0): 0,  # Red
-            (0, 255, 0): 1,  # Green
-            (0, 0, 255): 2,  # Blue
-            (255, 255, 0): 3,  # Yellow
-        }
-        return priority_map.get(color, 999)
-
     def draw_multi_controller_indicators(
         self,
         surface: pygame.Surface,
@@ -812,7 +782,7 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
                 'type': f'controller_{controller_selection["controller_id"]}',
                 'frame': controller_selection['frame'],
                 'color': controller_selection['color'],
-                'priority': self._color_priority(controller_selection['color']),
+                'priority': controller_color_priority(controller_selection['color']),
             }
             for controller_selection in controller_selections
         )
@@ -860,7 +830,7 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
                 controller_selections.append(selection)
 
         # Sort controllers by color order (Red, Green, Blue, Yellow)
-        controller_selections.sort(key=lambda s: self._color_priority(s['color']))
+        controller_selections.sort(key=lambda s: controller_color_priority(s['color']))
 
         # Calculate total number of indicators (never 0: frame groups are never empty)
         total_indicators = len(controller_selections) + (1 if keyboard_selection else 0)
@@ -907,18 +877,17 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
             # Get animation progress using actual frame timings
             current_time = self.widget.preview_animation_times[anim_name]
 
-            # Get the current frame index and progress within that frame
-            current_frame_idx = self.widget.animation.get_current_preview_frame(anim_name)
             animated_sprite = required(
                 self.widget.animated_sprite, what="the film strip's animated sprite"
             )
             frames = animated_sprite.animations.get(anim_name, [])
 
             # Check if there's only one frame - if so, center the triangle and disable animation
-            if frames and len(frames) == 1:
+            if len(frames) == 1:
                 # Single frame: center the triangle and don't animate
                 triangle_x = preview_rect.centerx
-            elif frames and current_frame_idx < len(frames):
+            else:
+                # The preview index is always one of the frames (its durations follow them)
                 # Multiple frames: animate the triangle
                 # Calculate overall animation progress
                 total_duration = sum(self.widget.preview_frame_durations.get(anim_name, [0.5]))
@@ -929,9 +898,6 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
                 # Calculate triangle x position from left to right
                 triangle_width = preview_rect.width - 4  # Leave 2px margin on each side
                 triangle_x = preview_rect.left + 2 + (triangle_width * overall_progress)
-            else:
-                # Fallback to center if no frame data
-                triangle_x = preview_rect.centerx
         else:
             # Default to center if no animation data
             triangle_x = preview_rect.centerx

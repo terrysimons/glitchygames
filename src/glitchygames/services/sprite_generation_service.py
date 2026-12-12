@@ -345,10 +345,10 @@ class SpriteGenerationService:
             model's is not text with something in it.
 
         """
-        import tomllib
+        from glitchygames.sprites.sprite_toml import parse_sprite_toml
 
         try:
-            data = tomllib.loads(toml_content)
+            data = parse_sprite_toml(text=toml_content, source_name='the generated sprite')
         except (ValueError, KeyError, TypeError) as e:
             LOG.warning('Failed to parse TOML for metadata: %s', e)
             return 'unknown', False, 1

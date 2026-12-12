@@ -20,7 +20,13 @@ import pytest
 from glitchygames.audio import reserve_inner_game_channels
 from glitchygames.audio.engine import DEFAULT_LIBRARY_CHANNELS, DEFAULT_LIVE_POOL, LEGACY_CHANNELS
 from glitchygames.audio.voices import reserve_channels
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import (
+    ControllerButtonEvent,
+    JoyAxisEvent,
+    JoyButtonEvent,
+    JoyDeviceAddedEvent,
+    JoyHatEvent,
+)
 from glitchygames.inner_game import InnerGame, InnerGameState
 from zombies_aint_my_neighbors import attract
 from zombies_aint_my_neighbors.attract import (
@@ -294,10 +300,12 @@ PRESSES = {
         support.key_event(pygame.KEYDOWN, pygame.K_ESCAPE)
     ),
     'pad-a': lambda scene: scene.on_controller_button_down_event(
-        HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A)
+        ControllerButtonEvent(
+            pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
+        )
     ),
     'joystick-button': lambda scene: scene.on_joy_button_down_event(
-        HashableEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
+        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
     ),
 }
 
@@ -327,16 +335,18 @@ def test_releases_sticks_and_pads_arriving_change_nothing():
 
     scene.on_key_up_event(support.key_event(pygame.KEYUP, pygame.K_SPACE))
     scene.on_controller_button_up_event(
-        HashableEvent(pygame.CONTROLLERBUTTONUP, instance_id=1, button=pygame.CONTROLLER_BUTTON_A)
+        ControllerButtonEvent(
+            pygame.CONTROLLERBUTTONUP, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
+        )
     )
-    scene.on_joy_button_up_event(HashableEvent(pygame.JOYBUTTONUP, instance_id=1, joy=1, button=3))
+    scene.on_joy_button_up_event(JoyButtonEvent(pygame.JOYBUTTONUP, instance_id=1, joy=1, button=3))
     scene.on_joy_axis_motion_event(
-        HashableEvent(pygame.JOYAXISMOTION, instance_id=1, joy=1, axis=0, value=1.0)
+        JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=1, joy=1, axis=0, value=1.0)
     )
     scene.on_joy_hat_motion_event(
-        HashableEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
+        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
     )
-    scene.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=0))
+    scene.on_joy_device_added_event(JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0))
     run_frames(scene, frames=3)
 
     assert scene.next_scene is None

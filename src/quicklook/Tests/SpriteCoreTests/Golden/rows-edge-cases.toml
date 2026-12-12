@@ -39,11 +39,11 @@ ab
 ab
 """
 
-# backslash and quote glyphs, written escaped
+# quote glyphs, written escaped (the backslash is never a glyph: sprite_file_schema rule 6)
 [[animation.frame]]
 frame_index = 4
 pixels = """
-b\\
+b\"
 bbb
 \"\"\"
 """
@@ -89,11 +89,6 @@ blue = 200
 red = 200
 green = 200
 blue = 10
-
-[colors."\\"]
-red = 120
-green = 60
-blue = 20
 
 [colors."\""]
 red = 20

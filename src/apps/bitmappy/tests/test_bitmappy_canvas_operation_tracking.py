@@ -23,9 +23,9 @@ class TestCanvasOperationTracker:
             PixelChange(11, 20, (255, 0, 0), (0, 255, 0)),
         ]
 
-        self.tracker.add_frame_pixel_changes('walk_animation', 1, pixels)
+        self.tracker.add_frame_pixel_changes('strip_1', 0, pixels)
 
-        frame_key = ('walk_animation', 1)
+        frame_key = ('strip_1', 0)
         assert frame_key in self.manager.frame_undo_stacks
         assert len(self.manager.frame_undo_stacks[frame_key]) == 1
 
@@ -38,9 +38,9 @@ class TestCanvasOperationTracker:
         """Test adding frame-specific pixel changes with tuple format."""
         pixels = [(10, 20, (255, 0, 0), (0, 255, 0)), (11, 20, (255, 0, 0), (0, 255, 0))]
 
-        self.tracker.add_frame_pixel_changes('run_animation', 2, pixels)
+        self.tracker.add_frame_pixel_changes('strip_1', 0, pixels)
 
-        frame_key = ('run_animation', 2)
+        frame_key = ('strip_1', 0)
         assert frame_key in self.manager.frame_undo_stacks
         assert len(self.manager.frame_undo_stacks[frame_key]) == 1
 
@@ -69,17 +69,6 @@ class TestCanvasOperationTracker:
             operation.operation_type.value == 'canvas_brush_stroke'
         )  # Single pixels are treated as brush strokes
         assert 'Pixel change at (15, 25)' in operation.description
-
-    def test_add_flood_fill(self):
-        """Test adding a flood fill operation."""
-        affected_pixels = [(10, 10), (11, 10), (10, 11), (11, 11)]
-        self.tracker.add_flood_fill(10, 10, (0, 0, 0), (255, 255, 255), affected_pixels)
-
-        assert len(self.manager.undo_stack) == 1
-        operation = self.manager.undo_stack[0]
-        assert operation.operation_type.value == 'canvas_flood_fill'
-        assert 'Flood fill at (10, 10)' in operation.description
-        assert '4 pixels' in operation.description
 
     def test_empty_pixel_changes_add_no_history(self):
         """A stroke that changed no pixels leaves nothing to undo."""

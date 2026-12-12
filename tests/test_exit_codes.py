@@ -8,6 +8,8 @@ import pytest
 from glitchygames import engine
 from glitchygames.exit_codes import SIGNAL_EXIT_STATUS_BASE, ExitCode, shell_exit_status
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # Each member whose value is a sysexits.h code, and the name Python gives that code in os
 SYSEXITS_COUNTERPARTS = {
     ExitCode.SUCCESS: 'EX_OK',

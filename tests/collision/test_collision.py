@@ -471,6 +471,9 @@ def _ball_like_image() -> pygame.Surface:
 class ImageWorldSprite:
     """A world-space sprite with a real image and no TOML hitbox."""
 
+    # Trimmed to its visible pixels unless the class or one instance opts out
+    TRIM_TRANSPARENT_HITBOX: bool = True
+
     def __init__(self, *, image, world_x=0.0, world_y=0.0):
         """Initialize the test double."""
         self.image = image
@@ -497,10 +500,20 @@ class SnappingImageWorldSprite(ImageWorldSprite):
 class ImageScreenSprite:
     """A screen-space sprite (rect only, no world position) with a real image."""
 
+    # Trimmed to its visible pixels unless the class or one instance opts out
+    TRIM_TRANSPARENT_HITBOX: bool = True
+
     def __init__(self, *, image, x, y):
         """Initialize the test double."""
         self.image = image
         self.rect = image.get_rect(topleft=(x, y))
+
+
+@dataclass
+class ImageHitboxSprite(HitboxSprite):
+    """A sprite with a TOML-style hitbox and a real image its hitbox takes precedence over."""
+
+    image: pygame.Surface = field(default_factory=_ball_like_image)
 
 
 class TestOpaqueBounds:
@@ -593,8 +606,7 @@ class TestVisiblePixelCollisionRect:
 
     def test_toml_hitbox_wins_over_trimming(self):
         """A sprite with get_hitbox_world_rect keeps its explicit hitbox."""
-        sprite = HitboxSprite(world_x=100.0, world_y=200.0)
-        sprite.image = _ball_like_image()  # type: ignore[attr-defined]
+        sprite = ImageHitboxSprite(world_x=100.0, world_y=200.0)
         assert get_collision_rect(sprite, world_x=100.0, world_y=200.0) == pygame.Rect(
             104, 202, 24, 28
         )

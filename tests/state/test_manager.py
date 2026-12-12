@@ -148,6 +148,7 @@ class TestLoadErrors:
         with pytest.raises(SaveCorruptedError, match='invalid version'):
             saves.load('slot_1')
 
+    @pytest.mark.expected_log('WARNING', 'game.state.manager', 'Skipping unreadable save file')
     def test_a_file_that_cannot_be_read_is_not_reported_as_corrupt(
         self, tmp_path: Path, mocker
     ) -> None:
@@ -328,6 +329,7 @@ class TestListSlots:
         slots = saves.list_slots()
         assert len(slots) == 1
 
+    @pytest.mark.expected_log('WARNING', 'game.state.manager', 'Skipping unreadable save file')
     def test_skips_unparseable_files(self, tmp_path: Path) -> None:
         """list_slots() skips a file that is not valid JSON instead of raising."""
         saves = DiskSaveManager(app_name='test-game', save_dir=tmp_path)
@@ -336,6 +338,7 @@ class TestListSlots:
         assert [slot.name for slot in saves.list_slots()] == ['slot_1']
         assert saves.slot_names() == ['broken', 'slot_1']
 
+    @pytest.mark.expected_log('WARNING', 'game.state.manager', 'Skipping unreadable save file')
     def test_skips_files_that_are_not_utf8(self, tmp_path: Path) -> None:
         """list_slots() skips a file that is not valid UTF-8 instead of raising."""
         saves = DiskSaveManager(app_name='test-game', save_dir=tmp_path)
@@ -343,6 +346,7 @@ class TestListSlots:
         (tmp_path / 'stray.json').write_bytes(b'\xff\xfe{')
         assert [slot.name for slot in saves.list_slots()] == ['slot_1']
 
+    @pytest.mark.expected_log('WARNING', 'game.state.manager', 'Skipping unreadable save file')
     def test_skips_files_whose_metadata_is_not_a_table(self, tmp_path: Path) -> None:
         """list_slots() skips a file whose metadata is not a mapping (here a list)."""
         saves = DiskSaveManager(app_name='test-game', save_dir=tmp_path)
@@ -350,6 +354,7 @@ class TestListSlots:
         (tmp_path / 'stray.json').write_text('{"_meta": [1], "data": {}}', encoding='utf-8')
         assert [slot.name for slot in saves.list_slots()] == ['slot_1']
 
+    @pytest.mark.expected_log('WARNING', 'game.state.manager', 'Skipping unreadable save file')
     def test_skips_files_with_a_non_numeric_version(self, tmp_path: Path) -> None:
         """list_slots() skips a file whose metadata version is not a number."""
         saves = DiskSaveManager(app_name='test-game', save_dir=tmp_path)
@@ -367,6 +372,7 @@ class TestListSlots:
             ('stray.toml', '[_meta]\nversion = inf\n[data]\n'),
         ],
     )
+    @pytest.mark.expected_log('WARNING', 'game.state.manager', 'Skipping unreadable save file')
     def test_skips_files_with_an_infinite_version(
         self, tmp_path: Path, file_name: str, content: str
     ) -> None:

@@ -5,59 +5,66 @@ from __future__ import annotations
 import pygame
 import pytest
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    JoyAxisEvent,
+    JoyButtonEvent,
+    KeyEvent,
+    MouseMotionEvent,
+)
 from glitchygames.input.action_map import DEFAULT_DEADZONE, SETTINGS_KEY, ActionMap
 from glitchygames.input.input_devices import InputMode
 from glitchygames.testing.keys import qwerty_scancode
 
 
-def _key_down(key: int) -> HashableEvent:
+def _key_down(key: int) -> KeyEvent:
     """Create a KEYDOWN HashableEvent."""
-    return HashableEvent(type=pygame.KEYDOWN, key=key, mod=0, unicode='')
+    return KeyEvent(type=pygame.KEYDOWN, key=key, mod=0, unicode='')
 
 
-def _key_up(key: int) -> HashableEvent:
+def _key_up(key: int) -> KeyEvent:
     """Create a KEYUP HashableEvent."""
-    return HashableEvent(type=pygame.KEYUP, key=key, mod=0)
+    return KeyEvent(type=pygame.KEYUP, key=key, mod=0)
 
 
-def _button_down(button: int, instance_id: int = 0) -> HashableEvent:
+def _button_down(button: int, instance_id: int = 0) -> ControllerButtonEvent:
     """Create a CONTROLLERBUTTONDOWN HashableEvent."""
-    return HashableEvent(
+    return ControllerButtonEvent(
         type=pygame.CONTROLLERBUTTONDOWN,
         button=button,
         instance_id=instance_id,
     )
 
 
-def _button_up(button: int, instance_id: int = 0) -> HashableEvent:
+def _button_up(button: int, instance_id: int = 0) -> ControllerButtonEvent:
     """Create a CONTROLLERBUTTONUP HashableEvent."""
-    return HashableEvent(
+    return ControllerButtonEvent(
         type=pygame.CONTROLLERBUTTONUP,
         button=button,
         instance_id=instance_id,
     )
 
 
-def _joy_button_down(button: int, joy: int = 0) -> HashableEvent:
+def _joy_button_down(button: int, joy: int = 0) -> JoyButtonEvent:
     """Create a JOYBUTTONDOWN HashableEvent."""
-    return HashableEvent(
+    return JoyButtonEvent(
         type=pygame.JOYBUTTONDOWN,
         button=button,
         joy=joy,
     )
 
 
-def _joy_button_up(button: int, joy: int = 0) -> HashableEvent:
+def _joy_button_up(button: int, joy: int = 0) -> JoyButtonEvent:
     """Create a JOYBUTTONUP HashableEvent."""
-    return HashableEvent(
+    return JoyButtonEvent(
         type=pygame.JOYBUTTONUP,
         button=button,
         joy=joy,
     )
 
 
-def _axis_motion(axis: int, value: int, instance_id: int = 0) -> HashableEvent:
+def _axis_motion(axis: int, value: int, instance_id: int = 0) -> ControllerAxisEvent:
     """Create a CONTROLLERAXISMOTION HashableEvent.
 
     Args:
@@ -66,7 +73,7 @@ def _axis_motion(axis: int, value: int, instance_id: int = 0) -> HashableEvent:
         instance_id: Controller instance.
 
     """
-    return HashableEvent(
+    return ControllerAxisEvent(
         type=pygame.CONTROLLERAXISMOTION,
         axis=axis,
         value=value,
@@ -74,7 +81,7 @@ def _axis_motion(axis: int, value: int, instance_id: int = 0) -> HashableEvent:
     )
 
 
-def _joy_axis_motion(axis: int, value: float, joy: int = 0) -> HashableEvent:
+def _joy_axis_motion(axis: int, value: float, joy: int = 0) -> JoyAxisEvent:
     """Create a JOYAXISMOTION HashableEvent.
 
     Args:
@@ -83,7 +90,7 @@ def _joy_axis_motion(axis: int, value: float, joy: int = 0) -> HashableEvent:
         joy: Joystick instance.
 
     """
-    return HashableEvent(
+    return JoyAxisEvent(
         type=pygame.JOYAXISMOTION,
         axis=axis,
         value=value,
@@ -146,7 +153,7 @@ class TestBasicLookup:
         """Non-input events return None without error."""
         actions = ActionMap()
         actions.bind('jump', keyboard=pygame.K_SPACE)
-        mouse_event = HashableEvent(type=pygame.MOUSEMOTION, pos=(100, 200), rel=(1, 0))
+        mouse_event = MouseMotionEvent(type=pygame.MOUSEMOTION, pos=(100, 200), rel=(1, 0))
         assert actions.get_action(mouse_event) is None
 
     def test_input_mode_determines_event_family(self) -> None:
@@ -635,6 +642,11 @@ class TestPersistence:
         assert restored.input_mode is InputMode.AUTO
         assert restored.get_action(_key_down(pygame.K_SPACE)) == 'jump'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.action_map',
+        "The saved action map names an unknown input mode 'paddle'; using auto",
+    )
     def test_an_unknown_saved_mode_loads_in_auto_and_is_logged(self, caplog) -> None:
         with caplog.at_level('WARNING', logger='game.input.action_map'):
             restored = ActionMap.from_dict({SETTINGS_KEY: {'input_mode': 'paddle'}})
@@ -676,6 +688,9 @@ class TestPersistence:
     def test_without_any_deadzone_the_default_is_used(self) -> None:
         assert ActionMap.from_dict({}).deadzone == DEFAULT_DEADZONE
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.action_map', 'The saved action map names an unusable deadzone'
+    )
     @pytest.mark.parametrize('saved', ['wide', -0.1, True])
     def test_an_unusable_saved_deadzone_is_skipped_and_logged(self, saved, caplog) -> None:
         with caplog.at_level('WARNING', logger='game.input.action_map'):
@@ -815,14 +830,14 @@ class TestPersistence:
         assert restored.is_held('jump') is False
 
 
-def _positional_key_down(*, key: int, scancode: int) -> HashableEvent:
+def _positional_key_down(*, key: int, scancode: int) -> KeyEvent:
     """Create a KEYDOWN HashableEvent with the physical key position it came from."""
-    return HashableEvent(type=pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
+    return KeyEvent(type=pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
 
 
-def _positional_key_up(*, key: int, scancode: int) -> HashableEvent:
+def _positional_key_up(*, key: int, scancode: int) -> KeyEvent:
     """Create a KEYUP HashableEvent with the physical key position it came from."""
-    return HashableEvent(type=pygame.KEYUP, key=key, scancode=scancode, mod=0)
+    return KeyEvent(type=pygame.KEYUP, key=key, scancode=scancode, mod=0)
 
 
 class TestScancodeBindings:
@@ -943,7 +958,7 @@ class TestQwertyScancodes:
     def test_a_fabricated_press_is_bound_by_its_position(self):
         actions = ActionMap()
         actions.bind('move_left', scancode=pygame.KSCAN_A)
-        press = HashableEvent(
+        press = KeyEvent(
             type=pygame.KEYDOWN, key=pygame.K_a, scancode=qwerty_scancode(key=pygame.K_a), mod=0
         )
         assert actions.get_action(press) == 'move_left'
@@ -1196,6 +1211,11 @@ class TestTriggerAxisBinding:
         with pytest.raises(ValueError, match='must be positive'):
             ActionMap().bind('fire', controller_axis=(TRIGGER_AXIS, threshold), trigger=True)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.action_map',
+        "The saved action map has a trigger binding for 'fire' with a threshold of -0.5",
+    )
     def test_a_saved_trigger_with_a_threshold_that_is_not_positive_is_skipped(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:

@@ -1,9 +1,30 @@
 #!/usr/bin/env python3
 """Tests for the core UndoRedoManager functionality."""
 
+import logging
+
 import pytest
 
 from bitmappy.history.undo_redo import OperationType, UndoRedoManager
+
+UNDO_REDO_LOGGER = 'bitmappy.history.undo_redo'
+
+# A command that raises also logs the error it raised, as well as the failure
+RAISES_OR_RETURNS_FALSE = [
+    pytest.param(
+        True,
+        id='raises',
+        marks=[
+            pytest.mark.expected_log(
+                'ERROR', 'bitmappy.history.undo_redo', 'Error undoing failing command'
+            ),
+            pytest.mark.expected_log(
+                'ERROR', 'bitmappy.history.undo_redo', 'Error redoing failing command'
+            ),
+        ],
+    ),
+    pytest.param(False, id='returns_false'),
+]
 
 
 class TestUndoRedoManager:
@@ -52,9 +73,6 @@ class TestUndoRedoManager:
                 return True
 
         manager = self.manager
-        frame_redo = FrameCommand('frame redo')
-        manager.push_frame_command('walk', 0, FrameCommand('frame stroke'))
-        manager.frame_redo_stacks['walk', 0].append(frame_redo)
 
         class PushesFrameCommandOnUndo(FrameCommand):
             """A global command whose undo records a frame command, as nested edits do."""
@@ -63,12 +81,15 @@ class TestUndoRedoManager:
                 manager.push_frame_command('walk', 0, FrameCommand('pushed during undo'))
                 return True
 
+        # The frame's redo comes from undoing its own stroke (a new step ends every redo)
         manager.push_command(PushesFrameCommandOnUndo('global stroke'))
+        manager.push_frame_command('walk', 0, FrameCommand('frame stroke'))
+        assert manager.undo_frame('walk', 0)
+        frame_redo = manager.frame_redo_stacks['walk', 0][-1]
 
         assert manager.undo() is True
         assert manager.frame_redo_stacks['walk', 0] == [frame_redo]
         assert [command.description for command in manager.frame_undo_stacks['walk', 0]] == [
-            'frame stroke',
             'pushed during undo',
         ]
 
@@ -99,7 +120,13 @@ class _FailingCommand:
 class TestFailedCommandsStayInTheHistory:
     """A command that fails its undo or redo is put back, raised or not (BUGS.md #178.11)."""
 
-    @pytest.mark.parametrize('raises', [True, False], ids=['raises', 'returns_false'])
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo: failing command'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to redo: failing command'
+    )
+    @pytest.mark.parametrize('raises', RAISES_OR_RETURNS_FALSE)
     def test_a_failed_global_undo_and_redo_keep_the_command(self, raises):
         manager = UndoRedoManager()
         command = _FailingCommand(raises=raises)
@@ -115,7 +142,13 @@ class TestFailedCommandsStayInTheHistory:
         assert manager.redo_stack == [command]
         assert not manager.is_redoing
 
-    @pytest.mark.parametrize('raises', [True, False], ids=['raises', 'returns_false'])
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo frame command for idle[0]'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to redo frame command for idle[0]'
+    )
+    @pytest.mark.parametrize('raises', RAISES_OR_RETURNS_FALSE)
     def test_a_failed_frame_undo_and_redo_keep_the_command(self, raises):
         manager = UndoRedoManager()
         command = _FailingCommand(raises=raises)
@@ -130,6 +163,12 @@ class TestFailedCommandsStayInTheHistory:
         assert manager.frame_redo_stacks['idle', 0] == [command]
         assert not (manager.is_undoing or manager.is_redoing)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.undo_redo', 'Error undoing failing command'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo: failing command'
+    )
     def test_a_raising_undo_is_logged(self, caplog):
         manager = UndoRedoManager()
         manager.push_command(_FailingCommand(raises=True))
@@ -137,3 +176,394 @@ class TestFailedCommandsStayInTheHistory:
         manager.undo()
 
         assert 'Error undoing failing command' in caplog.text
+
+
+class _Frame:
+    """A frame: only its identity matters to the manager."""
+
+
+class _Step:
+    """A frame command that does nothing: only where it is kept matters here."""
+
+    description = 'a step'
+    operation_type = OperationType.CANVAS_PIXEL_CHANGE
+    timestamp = 0.0
+
+    def execute(self) -> bool:
+        return True
+
+    def undo(self) -> bool:
+        return True
+
+
+def _following(animations: dict[str, list[_Frame]]) -> UndoRedoManager:
+    manager = UndoRedoManager()
+    manager.follow_frames(frames=lambda: animations)
+    return manager
+
+
+def _changes():
+    """Each way frames move (insert before, delete before, move, rename), as (name, change).
+
+    The change takes the animations and the stepped frame and returns where that frame is now.
+
+    Returns:
+        list: The parameters.
+
+    """
+
+    def insert_before(animations, frame):
+        animations['idle'].insert(0, _Frame())
+        return 'idle', 2
+
+    def delete_before(animations, frame):
+        animations['idle'].pop(0)
+        return 'idle', 0
+
+    def move_to_the_end(animations, frame):
+        animations['idle'].remove(frame)
+        animations['idle'].append(frame)
+        return 'idle', 2
+
+    def rename(animations, frame):
+        animations['walk'] = animations.pop('idle')
+        return 'walk', 1
+
+    return [
+        pytest.param(insert_before, id='insert before'),
+        pytest.param(delete_before, id='delete before'),
+        pytest.param(move_to_the_end, id='move'),
+        pytest.param(rename, id='rename'),
+    ]
+
+
+class TestAFramesStacksFollowTheFrame:
+    """Following the sprite's frames, a frame's stacks are the frame's, wherever it goes."""
+
+    @pytest.mark.parametrize('change', _changes())
+    def test_the_step_is_where_its_frame_is_and_nowhere_else(self, change):
+        """After the change, only the stepped frame's new place has the step to undo."""
+        animations = {'idle': [_Frame(), _Frame(), _Frame()]}
+        manager = _following(animations)
+        stepped = animations['idle'][1]
+        manager.push_frame_command('idle', 1, _Step())
+
+        animation, index = change(animations, stepped)
+
+        assert [
+            (name, place)
+            for name, frames in animations.items()
+            for place in range(len(frames))
+            if manager.can_undo_frame(name, place)
+        ] == [(animation, index)]
+        assert manager.undo_frame(animation, index)
+        assert manager.can_redo_frame(animation, index)
+
+    def test_a_deleted_frame_put_back_has_its_step_again(self):
+        """The same frame object put back (an undone delete) has its own stack again."""
+        animations = {'idle': [_Frame(), _Frame()]}
+        manager = _following(animations)
+        manager.push_frame_command('idle', 1, _Step())
+
+        deleted = animations['idle'].pop(1)
+        assert not manager.can_undo_frame('idle', 0)
+        animations['idle'].insert(1, deleted)
+
+        assert manager.can_undo_frame('idle', 1)
+
+    def test_a_place_with_no_frame_has_nothing_to_undo(self):
+        """Asked about an animation or index the sprite does not have, there is nothing to undo."""
+        manager = _following({'idle': [_Frame()]})
+
+        assert not manager.can_undo_frame('idle', 5)
+        assert not manager.can_undo_frame('missing', 0)
+
+
+class TestTheLogNamesAFramesStepWhereTheFrameIsNow:
+    """Ctrl+Z and Ctrl+Y log a frame's step as animation[index], or by its key once it is gone."""
+
+    @pytest.mark.parametrize('direction', ['undo', 'redo'])
+    def test_a_step_on_a_frame_still_in_the_sprite_is_named_where_the_frame_is_now(
+        self, caplog, direction
+    ):
+        """A frame moved by an insert before it is named at its new index."""
+        animations = {'walk': [_Frame()], 'idle': [_Frame(), _Frame()]}
+        manager = _following(animations)
+        manager.push_frame_command('idle', 1, _Step())
+        if direction == 'redo':
+            assert manager.undo_latest_step()
+        animations['idle'].insert(0, _Frame())
+
+        with caplog.at_level(logging.DEBUG, logger=UNDO_REDO_LOGGER):
+            assert manager.undo_latest_step() if direction == 'undo' else manager.redo_latest_step()
+
+        done = 'Undid' if direction == 'undo' else 'Redid'
+        assert f'{done} frame command for idle[2]: a step' in caplog.messages
+
+    @pytest.mark.parametrize('direction', ['undo', 'redo'])
+    def test_a_step_on_a_frame_no_longer_in_the_sprite_is_named_by_its_key(self, caplog, direction):
+        """A frame taken out of the sprite (by no step) is named by the frame itself."""
+        animations = {'walk': [_Frame()], 'idle': [_Frame(), _Frame()]}
+        manager = _following(animations)
+        stepped = animations['idle'][1]
+        manager.push_frame_command('idle', 1, _Step())
+        if direction == 'redo':
+            assert manager.undo_latest_step()
+        animations['idle'].remove(stepped)
+
+        with caplog.at_level(logging.DEBUG, logger=UNDO_REDO_LOGGER):
+            assert manager.undo_latest_step() if direction == 'undo' else manager.redo_latest_step()
+
+        done = 'Undid' if direction == 'undo' else 'Redid'
+        assert f'{done} frame command for {stepped}: a step' in caplog.messages
+
+
+class _Recorded:
+    """A step that writes its name to a shared log when it is undone or redone."""
+
+    operation_type = OperationType.CANVAS_PIXEL_CHANGE
+    timestamp = 0.0
+
+    def __init__(self, name: str, log: list[str]) -> None:
+        self.description = name
+        self._log = log
+
+    def execute(self) -> bool:
+        self._log.append(f'redo {self.description}')
+        return True
+
+    def undo(self) -> bool:
+        self._log.append(f'undo {self.description}')
+        return True
+
+
+class TestOneTimeline:
+    """Ctrl+Z undoes the latest step, whichever stack it is on, and Ctrl+Y redoes in turn.
+
+    A frame's own steps (its paints) and the editor's steps (adding a frame, selecting one) make
+    one history, in the order they were done: undo never jumps back past a later step because
+    the frame on the canvas has older steps of its own.
+    """
+
+    @staticmethod
+    def _three_steps(log: list[str]) -> UndoRedoManager:
+        """Paint frame 0, select a frame, paint frame 0 again, in that order.
+
+        Returns:
+            UndoRedoManager: The manager holding the three steps.
+
+        """
+        manager = _following({'idle': [_Frame(), _Frame()]})
+        manager.push_frame_command('idle', 0, _Recorded('first paint', log))
+        manager.push_command(_Recorded('selection', log))
+        manager.push_frame_command('idle', 0, _Recorded('second paint', log))
+        return manager
+
+    def test_undo_goes_back_in_the_order_the_steps_were_done(self):
+        """The second paint, then the selection, then the first paint: never the paints first."""
+        log: list[str] = []
+        manager = self._three_steps(log)
+
+        while manager.undo_latest_step():
+            pass
+
+        assert log == ['undo second paint', 'undo selection', 'undo first paint']
+
+    def test_redo_goes_forward_in_the_same_order(self):
+        """Redo repeats the steps in the order they were first done."""
+        log: list[str] = []
+        manager = self._three_steps(log)
+        while manager.undo_latest_step():
+            pass
+        log.clear()
+
+        while manager.redo_latest_step():
+            pass
+
+        assert log == ['redo first paint', 'redo selection', 'redo second paint']
+
+    def test_nothing_to_undo_or_redo_does_nothing(self):
+        """Past the start undo returns False, past the end redo returns False."""
+        log: list[str] = []
+        manager = self._three_steps(log)
+
+        assert not manager.redo_latest_step()
+        for _ in range(3):
+            assert manager.undo_latest_step()
+        assert not manager.undo_latest_step()
+        assert log == ['undo second paint', 'undo selection', 'undo first paint']
+
+    def test_a_new_step_after_undoing_ends_every_redo(self):
+        """A step done after undoing starts a new history: nothing undone can be redone."""
+        log: list[str] = []
+        manager = self._three_steps(log)
+        manager.undo_latest_step()
+        manager.undo_latest_step()
+
+        manager.push_frame_command('idle', 1, _Recorded('other frame paint', log))
+
+        assert not manager.redo_latest_step()
+
+    def test_a_step_wrapped_after_it_was_pushed_is_the_one_undone(self):
+        """The editor wraps an action's step to restore the selection: the wrapper is undone."""
+        log: list[str] = []
+        manager = _following({'idle': [_Frame()]})
+        manager.push_command(_Recorded('action', log))
+        manager.undo_stack[-1] = _Recorded('action with its selection', log)
+
+        assert manager.undo_latest_step()
+
+        assert log == ['undo action with its selection']
+
+    @pytest.mark.parametrize('on_a_frame', [False, True], ids=['editor steps', 'frame steps'])
+    def test_steps_past_the_history_limit_are_forgotten_in_order(self, on_a_frame):
+        """With room for two steps, three pushed: the last two are undone, the first is gone."""
+        log: list[str] = []
+        manager = _following({'idle': [_Frame()]})
+        manager.max_history = 2
+        for name in ('one', 'two', 'three'):
+            if on_a_frame:
+                manager.push_frame_command('idle', 0, _Recorded(name, log))
+            else:
+                manager.push_command(_Recorded(name, log))
+
+        while manager.undo_latest_step():
+            pass
+
+        assert log == ['undo three', 'undo two']
+
+
+class _FailsToRedo(_Recorded):
+    """A step that undoes but fails to be redone."""
+
+    def execute(self) -> bool:
+        return False
+
+
+class TestOneTimelineFailuresAndLimits:
+    """A failed step stays where it was; steps pushed by an undo are not on the timeline."""
+
+    @pytest.mark.parametrize(
+        'on_a_frame',
+        [
+            pytest.param(
+                False,
+                id='editor step',
+                marks=pytest.mark.expected_log(
+                    'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo: failing command'
+                ),
+            ),
+            pytest.param(
+                True,
+                id='frame step',
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'bitmappy.history.undo_redo',
+                    'Failed to undo frame command for idle[0]',
+                ),
+            ),
+        ],
+    )
+    def test_a_step_that_fails_to_undo_stays_the_latest(self, on_a_frame):
+        """Undo returns False and the step is still the next to undo."""
+        manager = _following({'idle': [_Frame()]})
+        if on_a_frame:
+            manager.push_frame_command('idle', 0, _FailingCommand(raises=False))
+        else:
+            manager.push_command(_FailingCommand(raises=False))
+        timeline = list(manager.undo_timeline)
+
+        assert not manager.undo_latest_step()
+
+        assert manager.undo_timeline == timeline
+        assert manager.redo_timeline == []
+
+    @pytest.mark.parametrize(
+        'on_a_frame',
+        [
+            pytest.param(
+                False,
+                id='editor step',
+                marks=pytest.mark.expected_log(
+                    'WARNING', 'bitmappy.history.undo_redo', 'Failed to redo: step'
+                ),
+            ),
+            pytest.param(
+                True,
+                id='frame step',
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'bitmappy.history.undo_redo',
+                    'Failed to redo frame command for idle[0]',
+                ),
+            ),
+        ],
+    )
+    def test_a_step_that_fails_to_redo_stays_the_next_redo(self, on_a_frame):
+        """Redo returns False and the step is still the next to redo."""
+        log: list[str] = []
+        manager = _following({'idle': [_Frame()]})
+        if on_a_frame:
+            manager.push_frame_command('idle', 0, _FailsToRedo('step', log))
+        else:
+            manager.push_command(_FailsToRedo('step', log))
+        assert manager.undo_latest_step()
+        timeline = list(manager.redo_timeline)
+
+        assert not manager.redo_latest_step()
+
+        assert manager.redo_timeline == timeline
+        assert manager.undo_timeline == []
+
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', "Failed to undo frame command for ('idle', 0)"
+    )
+    def test_a_frame_not_followed_is_named_by_its_key(self):
+        """Without frames to follow, a failed frame step's log names the frame by its key."""
+        manager = UndoRedoManager()
+        manager.push_frame_command('idle', 0, _FailingCommand(raises=False))
+
+        assert not manager.undo_latest_step()
+
+    def test_a_frame_redo_asked_during_an_undo_does_nothing(self):
+        """Redo on a frame while an undo is running is refused (no step runs inside another)."""
+        log: list[str] = []
+        manager = _following({'idle': [_Frame()]})
+        manager.push_frame_command('idle', 0, _Recorded('step', log))
+        assert manager.undo_latest_step()
+        manager.is_undoing = True
+
+        assert not manager.redo_frame('idle', 0)
+
+        assert log == ['undo step']
+
+    def test_steps_an_undo_pushes_past_the_limit_leave_the_timeline_alone(self):
+        """A frame step pushed by an undo is not on the timeline, so dropping it drops no entry."""
+        log: list[str] = []
+        manager = _following({'idle': [_Frame()]})
+        manager.max_history = 1
+
+        class PushesTwoFrameStepsOnUndo(_Recorded):
+            def undo(self) -> bool:
+                manager.push_frame_command('idle', 0, _Recorded('nested one', log))
+                manager.push_frame_command('idle', 0, _Recorded('nested two', log))
+                return super().undo()
+
+        manager.push_command(PushesTwoFrameStepsOnUndo('editor step', log))
+
+        assert manager.undo_latest_step()
+
+        assert manager.undo_timeline == []
+        assert [step.description for step in manager.frame_undo_stacks[_frame_of(manager)]] == [
+            'nested two'
+        ]
+
+
+def _frame_of(manager: UndoRedoManager) -> object:
+    """The key of the one frame of a manager following a one-frame animation.
+
+    Returns:
+        object: The frame.
+
+    """
+    return manager._frame_key('idle', 0)

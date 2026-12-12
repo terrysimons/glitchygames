@@ -17,7 +17,7 @@ from glitchygames.events import (
     UnhandledEventError,
 )
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import bundled_font_path
+from glitchygames.fonts.font_manager import font_cache_key, font_source_file
 from glitchygames.scenes import Scene
 from tests.harness import imported_engine_directory
 
@@ -328,18 +328,24 @@ class TestFontEvents:
             scene.font_events_received.clear()
 
 
-def cache_key(*, font_name: str, font_size: int) -> str:
-    """Return the freetype cache key of a font with the engine's default style.
+def cache_key(*, font_name: str, font_size: int, prefix: str = '') -> str:
+    """Return the cache key of a font with the engine's default style, as FontManager builds it.
 
     Args:
         font_name: The font's name.
         font_size: The font's size.
+        prefix: The font system's prefix (``''`` for freetype, ``'pygame_'`` for pygame.font).
 
     Returns:
-        The key (a pygame.font font's is this with a 'pygame_' prefix).
+        The key, on the file the font is made from in this context (``font_source_file``).
 
     """
-    return FontManager.font_settings({'font_name': font_name, 'font_size': font_size}).cache_key
+    settings = FontManager.font_settings({'font_name': font_name, 'font_size': font_size})
+    return font_cache_key(
+        prefix=prefix,
+        settings=settings,
+        font_path=font_source_file(prefix=prefix, settings=settings),
+    )
 
 
 class TestFontManagerCoverage:
@@ -370,7 +376,9 @@ class TestFontManagerCoverage:
         font = FontManager.get_font(font_system='freetype', font_config={'font_name': 'Vera'})
 
         assert isinstance(font, pygame.font.Font)
-        assert 'pygame_' + cache_key(font_name='Vera', font_size=14) in FontManager._font_cache
+        assert (
+            cache_key(font_name='Vera', font_size=14, prefix='pygame_') in FontManager._font_cache
+        )
 
     def test_font_manager_initialization(self):
         """Test FontManager initialization."""
@@ -382,7 +390,7 @@ class TestFontManagerCoverage:
         assert pygame.freetype.get_default_resolution() == 72
         assert FontManager.OPTIONS['font_name'] == 'arial'
         assert FontManager.OPTIONS['font_size'] == expected_font_size
-        assert FontManager.OPTIONS['use_freetype'] is True
+        assert FontManager.OPTIONS['font_system'] == 'freetype'
 
     def test_font_proxy_initialization(self):
         """Test FontProxy initialization."""
@@ -396,7 +404,7 @@ class TestFontManagerCoverage:
         proxy = ConcreteFontProxy(self.game)
 
         assert proxy.game is self.game
-        assert pygame.freetype in proxy.proxies  # ty: ignore[possibly-missing-submodule]
+        assert pygame.freetype in proxy.proxies
 
     def test_font_method_freetype_success(self, mocker):
         """Test font method with successful freetype loading."""
@@ -436,12 +444,12 @@ class TestFontManagerCoverage:
         system_font_lookup.assert_called_once_with('arial', 16, bold=False, italic=False)
         assert result is system_font
         assert (
-            FontManager._font_cache['pygame_' + cache_key(font_name='arial', font_size=16)]
+            FontManager._font_cache[cache_key(font_name='arial', font_size=16, prefix='pygame_')]
             is system_font
         )
 
     def test_pygame_font_method_fallback(self, mocker):
-        """Test pygame_font method with fallback to pygame's default font."""
+        """Test pygame_font method with fallback to the bundled Vera."""
         # A missing system font cannot be produced portably: simulate SysFont failing
         system_font_lookup = mocker.patch(
             'pygame.font.SysFont', side_effect=FileNotFoundError('Font not found')
@@ -452,12 +460,9 @@ class TestFontManagerCoverage:
 
         system_font_lookup.assert_called_once_with('arial', 16, bold=False, italic=False)
         assert isinstance(result, pygame.font.Font)
-        # The bundled Vera at the requested size, never pygame's default font (laid out
-        # differently on Windows: tests/test_text_uses_bundled_fonts.py)
-        assert (
-            result.get_height()
-            == pygame.font.Font(bundled_font_path(font_name='Vera'), 16).get_height()
-        )
+        # The bundled Vera at the requested size (not pygame's own freesansbold)
+        assert result.get_height() == bundled_pygame_font(size=16).get_height()
+        assert result.size('Glitchy') == bundled_pygame_font(size=16).size('Glitchy')
 
     def test_pygame_font_method_default_config(self, mocker):
         """Test pygame_font method with default configuration."""
@@ -471,7 +476,9 @@ class TestFontManagerCoverage:
 
         system_font_lookup.assert_called_once_with('arial', 16, bold=False, italic=False)
         assert result is system_font
-        assert 'pygame_' + cache_key(font_name='arial', font_size=16) in FontManager._font_cache
+        assert (
+            cache_key(font_name='arial', font_size=16, prefix='pygame_') in FontManager._font_cache
+        )
 
     def test_args_method(self):
         """Test args class method."""

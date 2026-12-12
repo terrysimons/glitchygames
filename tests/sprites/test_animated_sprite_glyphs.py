@@ -11,7 +11,7 @@ from typing import cast
 import pygame
 import pytest
 
-from glitchygames.sprites import SPRITE_GLYPHS
+from glitchygames.sprites import CORE_GLYPH_COUNT, SPRITE_GLYPHS
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 
@@ -188,7 +188,7 @@ class TestAnimatedSpriteGlyphs:
         frames = []
         for frame_idx in range(3):  # Multiple frames to ensure animated
             frame = SpriteFrame(pygame.Surface((8, 8)))
-            colors = []
+            colors: list[tuple[int, ...]] = []
             for i in range(70):  # More than 64 character limit
                 r = (i * 3 + frame_idx * 10) % 256
                 g = (i * 5 + frame_idx * 10) % 256
@@ -203,10 +203,14 @@ class TestAnimatedSpriteGlyphs:
 
         animated_sprite.add_animation('test_anim', frames)
 
-        # Should raise ValueError when trying to save
+        # More than 64 distinct colors across the frames now saves: each gets its own glyph
+        unique_color_count = len({pixel for frame in frames for pixel in frame.get_pixel_data()})
+        assert unique_color_count > CORE_GLYPH_COUNT
         toml_file = self.temp_path / 'test_limit.toml'
-        with pytest.raises(ValueError, match='Too many colors'):
-            animated_sprite.save(str(toml_file), 'toml')
+        animated_sprite.save(str(toml_file), 'toml')
+        assert (
+            toml_file.read_text(encoding='utf-8').count('[colors.') == unique_color_count + 1
+        )  # and the key
 
     def test_animated_sprite_multiple_animations_character_sharing(self):
         """Test that multiple animations share character mappings efficiently."""
@@ -331,7 +335,7 @@ class TestAnimatedSpriteGlyphs:
         animated_sprite = AnimatedSprite()
         animated_sprite.name = 'test_animated_limit'
 
-        # Create frames with exactly 65 colors (more than 64 limit)
+        # Create a frame with 65 colors (more than the 64 core glyphs)
         frame = SpriteFrame(pygame.Surface((65, 1)))
         colors = []
         for i in range(65):  # More than 64 character limit
@@ -346,7 +350,16 @@ class TestAnimatedSpriteGlyphs:
         frame.set_pixel_data(pixels)
         animated_sprite.add_animation('test_anim', [frame])
 
-        # Should raise ValueError when trying to save
+        # 65 colors save: each gets its own glyph
         toml_file = self.temp_path / 'test_animated_limit.toml'
+        animated_sprite.save(str(toml_file), 'toml')
+        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65 + 1  # and the key
+
+        # One color more than the glyph list holds is refused
+        glyph_count = len(SPRITE_GLYPHS)
+        frame.image = pygame.Surface((glyph_count + 1, 1))
+        frame.set_pixel_data([
+            (index % 256, (index // 256) % 256, index // 65536) for index in range(glyph_count + 1)
+        ])
         with pytest.raises(ValueError, match='Too many colors'):
             animated_sprite.save(str(toml_file), 'toml')

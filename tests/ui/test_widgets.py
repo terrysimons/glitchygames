@@ -12,17 +12,26 @@ Every widget here is built on the real display, with real surfaces and the real 
 display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
+from typing import TYPE_CHECKING, Any, cast, override
+
 import pygame
+import pygame.freetype
 import pytest
 
 from glitchygames import clock, events
 from glitchygames.clipboard import ClipboardUnavailableError, install_clipboard
 from glitchygames.color import WHITE
+from glitchygames.events import KeyEvent, MouseButtonEvent, MouseMotionEvent, MouseWheelEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import FontManager
+from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts.font_manager import (
     DEFAULT_FONT_NAME,
+    TextFont,
+    ink_extent,
+    render_label,
 )
+from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import (
     InputSnapshot,
     set_current_input,
@@ -38,6 +47,7 @@ from glitchygames.ui import (
     MultiLineTextBox,
     SliderSprite,
     TextBoxSprite,
+    TextLine,
     TextSprite,
 )
 from glitchygames.ui.inputs import InputBox
@@ -48,6 +58,17 @@ from glitchygames.ui.sliders import (
     format_channel,
     parse_channel,
 )
+from glitchygames.ui.text_widgets import EDITING_BACKGROUND_COLOR
+from tests.fonts.font_fixtures import (
+    fixture_font_path,
+    font_manager_pygame_font,
+    ink_pixels,
+    patch_shaping_capabilities,
+    surface_pixels,
+)
+
+if TYPE_CHECKING:
+    from glitchygames.fonts import GameFont
 
 # Test constants from test_ui_buttons.py
 BUTTON_X = 10
@@ -131,7 +152,7 @@ def _key_down(*, key, unicode='', mod=0):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
+    return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
 
 
 def _key_up(*, key, mod=0):
@@ -140,7 +161,7 @@ def _key_up(*, key, mod=0):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYUP, key=key, mod=mod)
+    return KeyEvent(pygame.KEYUP, key=key, mod=mod)
 
 
 def _install_frame_input(*, modifiers=0, mouse_position=(0, 0)):
@@ -607,6 +628,77 @@ class TestTextSpriteFunctionality:
         assert _lit_pixel_count(text_sprite.image) > short_text_pixels
 
 
+class _FixedWidthLine(TextLine):
+    """A line sized once for its widest text, as a frame-rate readout is."""
+
+    WIDEST_TEXT = 'FPS: 99999.99'
+
+
+class TestTextLine:
+    """A TextLine draws its own font from its top-left corner, sized to its text."""
+
+    def test_a_line_is_exactly_as_big_as_its_text_where_it_was_put(self):
+        """The rect is the font's size of the text, its top-left where the line was put."""
+        font = _pygame_font()
+        line = TextLine(
+            font=font,
+            text='Hello',
+            name='greeting',
+            groups=pygame.sprite.LayeredDirty(),
+            topleft=(12, 34),
+        )
+        assert line.rect.topleft == (12, 34)
+        assert line.rect.size == font.size('Hello')
+        assert line.text_color == WHITE
+
+    def test_new_text_resizes_the_line(self):
+        """Changing the text redraws it, and the rect follows the new text's size."""
+        font = _pygame_font()
+        line = TextLine(font=font, text='Hi', name='line', groups=pygame.sprite.LayeredDirty())
+        line.text = 'A much longer line'
+        assert line.rect.size == font.size('A much longer line')
+
+    def test_an_empty_line_is_still_made(self):
+        """Empty text makes a sprite (a pixel wide at first), then takes the text's size."""
+        font = _pygame_font()
+        line = TextLine(font=font, text='', name='empty', groups=pygame.sprite.LayeredDirty())
+        assert line.rect.height == font.size('')[1]
+
+    def test_a_fixed_width_line_keeps_its_rect_whatever_it_shows(self):
+        """A WIDEST_TEXT line is sized for that text once and never resized; text is at its left."""
+        font = _pygame_font()
+        line = _FixedWidthLine(
+            font=font,
+            text='FPS: 1',
+            color=(0, 255, 0),
+            name='fps',
+            groups=pygame.sprite.LayeredDirty(),
+        )
+        widest_size = font.size('FPS: 99999.99')
+        line.text = 'FPS: 60.00'
+        assert line.rect.size == widest_size
+        assert line.image.get_size() == widest_size
+        drawn_width = font.size('FPS: 60.00')[0]
+        assert _lit_pixel_count(line.image, (0, 0, drawn_width, widest_size[1]), channel=1) > 0
+        assert (
+            _lit_pixel_count(
+                line.image, (drawn_width, 0, widest_size[0] - drawn_width, widest_size[1])
+            )
+            == 0
+        )
+
+    def test_place_moves_the_line_only_when_it_moves(self):
+        """place() moves the top-left; placing it where it already is leaves it clean."""
+        line = TextLine(
+            font=_pygame_font(), text='Hi', name='line', groups=pygame.sprite.LayeredDirty()
+        )
+        line.place(topleft=(5, 6))
+        assert line.rect.topleft == (5, 6)
+        line.dirty = 0
+        line.place(topleft=(5, 6))
+        assert line.dirty == 0
+
+
 class TestTextBoxSpriteFunctionality:
     """Test TextBoxSprite functionality."""
 
@@ -898,7 +990,7 @@ class TestMenuBarEventHandlers:
         menubar = _menubar()
         state_before = _menubar_state(menubar)
 
-        menubar.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=1))
+        menubar.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1))
 
         assert _menubar_state(menubar) == state_before
 
@@ -993,7 +1085,7 @@ class TestMenuItemEventHandlers:
         item.on_mouse_drop_event(event, trigger)
         item.on_right_mouse_drag_event(event)
         item.on_right_mouse_drop_event(event)
-        item.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=1))
+        item.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1))
 
         assert (item.is_active, item.dirty, item.rect, _rgb_bytes(item.image)) == state_before
 
@@ -1238,6 +1330,66 @@ class TestMenuItemAddMenu:
 
         assert 'Open' in parent_item.menu_items
         assert parent_item.menu_down_image.get_size() == (width_before, height_before)
+
+
+class _InputBoxParent:
+    """An InputBox's parent (its protocol's rect, x and y) recording the box's calls to it."""
+
+    def __init__(self) -> None:
+        """At the origin, nothing recorded."""
+        self.rect = pygame.Rect(0, 0, 0, 0)
+        self.x = 0
+        self.y = 0
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    def on_confirm_event(self, *, event: object, trigger: object) -> None:
+        """Record a confirm."""
+        self.calls.append(('on_confirm_event', (), {'event': event, 'trigger': trigger}))
+
+    def on_input_box_submit_event(self, *, control: object) -> None:
+        """Record a submit."""
+        self.calls.append(('on_input_box_submit_event', (), {'control': control}))
+
+
+class _TabChangeParent:
+    """A tab control's parent (its protocol's handler) recording each tab change."""
+
+    def __init__(self) -> None:
+        """Nothing recorded."""
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    def on_tab_change_event(self, tab: object) -> None:
+        """Record a tab change."""
+        self.calls.append(('on_tab_change_event', (tab,), {}))
+
+
+class _RecordingMenuItem(MenuItem):
+    """A real sub-menu item recording the mouse events its menu passes on to it."""
+
+    def __init__(self, *, groups: pygame.sprite.LayeredDirty[Any]) -> None:
+        """A small item, nothing recorded."""
+        super().__init__(x=0, y=0, width=60, height=20, name='SubItem', groups=groups)
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    @override
+    def on_left_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        """Record the button release."""
+        self.calls.append(('on_left_mouse_button_up_event', (event,), {}))
+
+    @override
+    def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
+        """Record the motion."""
+        self.calls.append(('on_mouse_motion_event', (event,), {}))
+
+    @override
+    def on_mouse_enter_event(self, event: HashableEvent) -> None:
+        """Record the pointer entering."""
+        self.calls.append(('on_mouse_enter_event', (event,), {}))
+
+    @override
+    def on_mouse_exit_event(self, event: HashableEvent) -> None:
+        """Record the pointer leaving."""
+        self.calls.append(('on_mouse_exit_event', (event,), {}))
 
 
 class _RecordingParent:
@@ -1549,7 +1701,7 @@ class TestInputBoxCoverage:
 
     def test_inputbox_key_down_return_triggers_confirm(self):
         """Test InputBox on_key_down_event with Return triggers parent confirm."""
-        parent = _RecordingParent('on_confirm_event', x=0, y=0)
+        parent = _InputBoxParent()
         inputbox = InputBox(x=10, y=20, width=200, height=30, text='test', parent=parent)
         inputbox.activate()
         event = _key_down(key=pygame.K_RETURN, unicode='\r')
@@ -1575,7 +1727,7 @@ class TestInputBoxCoverage:
 
     def test_inputbox_on_input_box_submit_with_parent(self):
         """Test InputBox submit event passes the input box to its parent."""
-        parent = _RecordingParent('on_input_box_submit_event', x=0, y=0)
+        parent = _InputBoxParent()
         inputbox = InputBox(x=10, y=20, width=200, height=30, text='test', parent=parent)
         inputbox.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
         assert parent.calls == [('on_input_box_submit_event', (), {'control': inputbox})]
@@ -1593,6 +1745,33 @@ class TestInputBoxCoverage:
         assert _pixel_count_of(inputbox.image, PLACEHOLDER_FILL) == 0
         # The text, drawn at (4, 4), lights pixels inside the border
         assert _lit_pixel_count(inputbox.image, (2, 2, 196, 26)) > 0
+
+    def test_the_text_is_centered_vertically_in_a_short_box(self):
+        """Gap: the box drew its text 4 px down whatever its height.
+
+        The text-input demo's 20 px box had its text on the bottom edge. Capitals with no
+        descenders: their top and bottom margins inside the border must be about equal.
+        """
+        inputbox = InputBox(x=0, y=0, width=200, height=20, text='HEH')
+
+        inputbox.update()
+
+        lit_rows = [y for y in range(1, 19) if _lit_pixel_count(inputbox.image, (2, y, 196, 1)) > 0]
+        top_margin = lit_rows[0] - 1
+        bottom_margin = 18 - lit_rows[-1]
+        assert abs(top_margin - bottom_margin) <= 2
+        assert bottom_margin >= 2
+
+    def test_the_cursor_follows_the_text(self):
+        """The cursor sits right after the text, on the text's own line."""
+        inputbox = InputBox(x=0, y=0, width=200, height=20, text='HEH')
+        inputbox.is_active = True
+        advance_frame_clock(seconds=1.7)
+
+        inputbox.update()
+
+        text_top = (20 - inputbox.font.get_height()) // 2
+        assert inputbox.cursor_rect.topleft == (4, text_top)
 
     def test_inputbox_text_is_white_before_and_after_a_render(self):
         """The first text is drawn white, as render() redraws it (BUGS.md #178 item 30)."""
@@ -1675,7 +1854,7 @@ class TestColorWellSpriteCoverage:
         assert color_well.alpha == 255
 
     def test_color_well_update(self):
-        """Test ColorWellSprite update draws a border and fills with the colour and its alpha."""
+        """Test ColorWellSprite update draws a border and the colour over the checkerboard."""
         color_well = ColorWellSprite(x=10, y=20, width=100, height=60, name='TestCW')
         color_well.active_color = (255, 0, 0, 100)
 
@@ -1683,8 +1862,11 @@ class TestColorWellSpriteCoverage:
 
         assert _rgb_at(color_well.image, (0, 0)) == (128, 128, 255)
         assert _rgb_at(color_well.image, (99, 59)) == (128, 128, 255)
-        # The colour keeps its alpha on the well's per-pixel-alpha image
-        assert tuple(color_well.image.get_at((50, 30))) == (255, 0, 0, 100)
+        # A translucent colour blends over the checks: opaque, between the colour and a check
+        drawn = tuple(color_well.image.get_at((50, 30)))
+        assert drawn[3] == 255
+        assert drawn[:3] != (255, 0, 0)
+        assert drawn[0] > drawn[1]
 
     def test_color_well_update_nested_sprites(self):
         """Test ColorWellSprite update_nested_sprites is a no-op."""
@@ -2036,7 +2218,20 @@ class TestMultiLineTextBoxClipboard:
         assert text_box.selection_start is None
         assert text_box.selection_end is None
 
-    @pytest.mark.parametrize('operation', ['copy', 'paste', 'cut'])
+    @pytest.mark.parametrize(
+        'operation',
+        [
+            pytest.param(
+                'copy', marks=pytest.mark.expected_log('ERROR', 'game.ui', 'Error copying text')
+            ),
+            pytest.param(
+                'paste', marks=pytest.mark.expected_log('ERROR', 'game.ui', 'Error pasting text')
+            ),
+            pytest.param(
+                'cut', marks=pytest.mark.expected_log('ERROR', 'game.ui', 'Error cutting text')
+            ),
+        ],
+    )
     def test_an_unavailable_clipboard_keeps_the_text(self, text_box, operation):
         """No clipboard program (headless Linux without xclip/xsel/wl-clipboard): no crash."""
         install_clipboard(clipboard=_UnavailableClipboard())
@@ -2590,7 +2785,7 @@ class TestTextSpriteProperties:
         text_sprite.dirty = 0
         image_before = text_sprite.image
 
-        text_sprite.on_mouse_motion_event(HashableEvent(pygame.MOUSEMOTION, pos=(15, 25)))
+        text_sprite.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(15, 25)))
 
         assert text_sprite.dirty == 0
         assert text_sprite.image is image_before
@@ -2761,7 +2956,7 @@ class TestInputBoxKeyHandling:
 
     def test_on_key_down_return_triggers_confirm(self):
         """Test Return key triggers parent on_confirm_event."""
-        parent = _RecordingParent('on_confirm_event', x=0, y=0)
+        parent = _InputBoxParent()
         input_box = _input_box(parent=parent)
         input_box.is_active = True
         event = _key_down(key=pygame.K_RETURN, unicode='\r')
@@ -2845,7 +3040,7 @@ class TestInputBoxKeyHandling:
 
     def test_on_input_box_submit_event_with_parent(self):
         """Test submit event delegates to parent."""
-        parent = _RecordingParent('on_input_box_submit_event', x=0, y=0)
+        parent = _InputBoxParent()
         input_box = _input_box(text='submitted', parent=parent)
         input_box.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
         assert parent.calls == [('on_input_box_submit_event', (), {'control': input_box})]
@@ -3028,7 +3223,7 @@ class TestTabControlSpriteEvents:
 
     def test_tab_click_on_the_last_pixel_of_an_odd_width_hits_no_tab(self):
         """A 101-pixel control has two 50-pixel tabs: its last pixel column is in neither."""
-        parent = _RecordingParent('on_tab_change_event')
+        parent = _TabChangeParent()
         tab_control = TabControlSprite(
             x=TEST_X,
             y=TEST_Y,
@@ -3050,7 +3245,7 @@ class TestTabControlSpriteEvents:
 
     def test_tab_click_notifies_parent(self):
         """Test clicking on a tab notifies parent with on_tab_change_event."""
-        parent = _RecordingParent('on_tab_change_event')
+        parent = _TabChangeParent()
         tab_control = _tab_control(parent=parent)
         tab_control.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
@@ -3295,7 +3490,7 @@ class TestMenuItemLeftMouseButtonUpSubitems:
 
         # Create a menu item with a sub-menu item, and add it
         menu_item = MenuItem(x=0, y=0, width=60, height=20, name='File', groups=groups)
-        sub_item = _RecordingParent('on_left_mouse_button_up_event')
+        sub_item = _RecordingMenuItem(groups=groups)
         menu_item.menu_items = {'SubItem': sub_item}
         menu_bar.add_menu_item(menu_item=menu_item)
 
@@ -3310,7 +3505,7 @@ class TestMenuItemLeftMouseButtonUpSubitems:
         groups = pygame.sprite.LayeredDirty()
         menu_bar = MenuBar(x=0, y=0, width=800, height=30, groups=groups)
         menu_item = MenuItem(x=0, y=0, width=60, height=20, name='File', groups=groups)
-        sub_item = _RecordingParent('on_left_mouse_button_up_event')
+        sub_item = _RecordingMenuItem(groups=groups)
         menu_item.menu_items = {'SubItem': sub_item}
         menu_bar.add_menu_item(menu_item=menu_item)
 
@@ -3353,9 +3548,7 @@ class TestMenuItemMouseEventSubmenus:
         # The menu item itself lies away from (5, 5), so only the File item is under it
         menu_item = MenuItem(x=100, y=0, width=60, height=20, name='Menu', groups=groups)
         collided_item = MenuItem(x=0, y=0, width=60, height=20, name='File', groups=groups)
-        submenu_item = _RecordingParent(
-            'on_mouse_motion_event', 'on_mouse_enter_event', 'on_mouse_exit_event'
-        )
+        submenu_item = _RecordingMenuItem(groups=groups)
         collided_item.menu_items = {'Submenu': submenu_item}
         menu_item.menu_items = {'File': collided_item}
         return menu_item, collided_item, submenu_item
@@ -3416,7 +3609,9 @@ class TestTextSpiteRenderPygameFont:
             is_transparent=False,
         )
 
-        assert surface.get_size() == font.size('hello')
+        # The text's width, on a line of the font's height (one more than SDL_ttf reports: every
+        # label then shares a baseline)
+        assert surface.get_size() == (font.size('hello')[0], font.get_height() + 1)
         assert _pixel_count_of(surface, (255, 255, 255)) > 0
 
     def test_render_with_pygame_font_transparent(self):
@@ -3431,7 +3626,9 @@ class TestTextSpiteRenderPygameFont:
             is_transparent=True,
         )
 
-        assert surface.get_size() == font.size('hello')
+        # The text's width, on a line of the font's height (one more than SDL_ttf reports: every
+        # label then shares a baseline)
+        assert surface.get_size() == (font.size('hello')[0], font.get_height() + 1)
         assert _pixel_count_of(surface, (255, 255, 255)) > 0
 
     def test_render_with_a_freetype_font_returns_the_surface_of_its_tuple(self):
@@ -3538,8 +3735,9 @@ class TestInputBoxCursorBlink:
         input_box = _input_box(text='hello', parent=_RecordingParent(x=0, y=0))
         input_box.is_active = True
         advance_frame_clock(seconds=frame_clock_seconds)
-        # Where the cursor goes: right after the text, which is drawn at (5, 2)
-        text_rect = input_box.text_image.get_rect(topleft=(5, 2))
+        # Where the cursor goes: right after the text, which is drawn at the left margin, its
+        # line centered vertically
+        text_rect = input_box.text_image.get_rect(topleft=input_box._text_topleft())
         cursor_area = pygame.Rect(0, 0, 3, text_rect.height)
         cursor_area.midleft = text_rect.midright
 
@@ -3589,7 +3787,7 @@ class TestSliderTextClickOutside:
     def test_text_click_outside_returns_false(self):
         """Clicking away from the slider's text box does not start editing it."""
         slider = _channel_slider(parent=_RecordingParent('on_slider_event'))
-        offscreen_event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(9999, 9999), button=1)
+        offscreen_event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(9999, 9999), button=1)
 
         result = slider.text_sprite.on_left_mouse_button_down_event(offscreen_event)
 
@@ -3791,17 +3989,26 @@ class TestMultiLineTextBoxCursorNavigation:
 
         assert result == len(textbox._text)
 
-    def test_get_line_height_freetype_fallback(self):
-        """Test _get_line_height uses a freetype font's size (it has no get_linesize)."""
+    def test_get_line_height_of_a_freetype_font(self):
+        """A freetype font (no get_linesize) gives its measured ink height, not its point size."""
         textbox = self._make_textbox()
         assert not hasattr(textbox.font, 'get_linesize')
-        assert textbox._get_line_height() == int(textbox.font.size)
+        assert textbox._get_line_height() == ink_extent(font=textbox.font).height
+        assert textbox._get_line_height() != int(textbox.font.size)
+
+    def test_a_new_font_is_measured_again(self):
+        """The kept extent belongs to the font it was measured for: a new font gets its own."""
+        textbox = self._make_textbox()
+        freetype_height = textbox._get_line_height()
+        textbox.font = _pygame_font()
+        assert textbox._get_line_height() == ink_extent(font=textbox.font).height
+        assert textbox._get_line_height() != freetype_height
 
     def test_get_line_height_of_a_pygame_font(self):
-        """_get_line_height uses a pygame.font font's line size."""
+        """A pygame.font font's measured ink height: 18 for Vera 14, where it states 17."""
         textbox = self._make_textbox()
         textbox.font = _pygame_font()
-        assert textbox._get_line_height() == textbox.font.get_linesize()
+        assert textbox._get_line_height() == ink_extent(font=textbox.font).height == 18
 
     def test_box_built_with_a_pygame_font_sizes_its_lines_from_it(self, mocker):
         """A text box made while the default font is a pygame.font font uses its line size."""
@@ -3810,13 +4017,13 @@ class TestMultiLineTextBoxCursorNavigation:
 
         textbox = _small_multiline_text_box(text='Line1\nLine2')
 
-        assert textbox.visible_lines == (100 - 10) // font.get_linesize()
+        assert textbox.visible_lines == (100 - 10) // ink_extent(font=font).height
 
     def test_click_with_a_pygame_font_picks_the_line_from_its_line_size(self):
         """A click on the second line of a pygame.font text box puts the cursor on that line."""
         textbox = self._make_textbox()
         textbox.font = _pygame_font()
-        line_height = textbox.font.get_linesize()
+        line_height = ink_extent(font=textbox.font).height
 
         textbox.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5 + 1, TEST_Y + 5 + line_height + 2))
@@ -3824,11 +4031,12 @@ class TestMultiLineTextBoxCursorNavigation:
 
         assert textbox.cursor_pos == len('Line1\n')
 
-    def test_get_line_height_no_size_attribute(self):
-        """Test _get_line_height returns 24 when the font names no line height."""
+    def test_get_line_height_refuses_a_font_that_names_none(self):
+        """A font of neither kind is refused, never given a guessed 24-pixel line."""
         textbox = self._make_textbox()
         textbox.font = _FontWithoutSize(textbox.font)
-        assert textbox._get_line_height() == 24
+        with pytest.raises(TypeError, match='line height'):
+            textbox._get_line_height()
 
 
 class TestMultiLineTextBoxScrolling:
@@ -3998,16 +4206,12 @@ class TestMultiLineTextBoxMouseEvents:
 
         assert textbox.cursor_pos == 6
 
-    def test_mouse_down_line_height_no_size_fallback(self):
-        """Test mouse down uses 24 as the line height for a font that names none.
-
-        When the font has neither get_linesize nor size, the click falls back to 24.
-        """
+    def test_mouse_down_on_the_second_line_at_the_fonts_line_height(self):
+        """A click one font line down lands on the second line (the freetype font's height)."""
         textbox = self._make_textbox(text='first\nsecond')
-        textbox.font = _FontWithoutSize(textbox.font)
-        # 30 pixels down is the second line with 24-pixel lines (the first with 14-pixel ones)
+        font_line_height = ink_extent(font=textbox.font).height
         textbox.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5, TEST_Y + 5 + 30))
+            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5, TEST_Y + 5 + font_line_height + 1))
         )
         assert textbox.is_active is True
         assert textbox.cursor_pos == len('first\n')
@@ -4079,10 +4283,10 @@ class TestMultiLineTextBoxMouseWheel:
         textbox.scroll_offset = 5
         _install_frame_input(mouse_position=(TEST_X + 5, TEST_Y + 5))
 
-        textbox.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=-1))
+        textbox.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=-1))
         assert textbox.scroll_offset == 8
 
-        textbox.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=10))
+        textbox.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=10))
         assert textbox.scroll_offset == 0
 
     def test_mouse_wheel_away_from_the_box_does_not_scroll(self):
@@ -4091,35 +4295,24 @@ class TestMultiLineTextBoxMouseWheel:
         textbox.scroll_offset = 5
         _install_frame_input(mouse_position=(700, 500))
 
-        textbox.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=1))
+        textbox.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1))
 
         assert textbox.scroll_offset == 5
 
 
-class _SurfaceOnlyFont:
-    """The real default font, whose render returns only the surface (no rect)."""
+class TestConfirmDialogWithAPygameFont:
+    """ConfirmDialog drawn with a pygame.font font (the font under --font-system pygame)."""
 
-    def __init__(self, font):
-        """Wrap a real freetype font."""
-        self._font = font
+    def test_update_draws_the_message_and_labels_with_a_pygame_font(self, mocker):
+        """ConfirmDialog draws its message and both buttons' labels with a pygame.font font.
 
-    def render(self, text, fgcolor, size):
-        """Render text with the real font, returning only the surface.
-
-        Returns:
-            pygame.Surface: The rendered text.
+        Its render returns a surface (freetype's returns a surface and a rect); the dialog
+        still draws the message and both labels, and Yes still confirms.
         """
-        return self._font.render(text, fgcolor=fgcolor, size=size)[0]
-
-
-class TestConfirmDialogNonTupleRender:
-    """Test ConfirmDialog render fallbacks for a font whose render returns only a surface."""
-
-    def test_update_with_non_tuple_font_render(self, mocker):
-        """ConfirmDialog draws its message and both buttons' labels from surface-only renders."""
         from glitchygames.ui.inputs import ConfirmDialog
 
-        surface_only_font = _SurfaceOnlyFont(FontManager.get_font())
+        # A pygame.font font: its render returns only the surface
+        surface_only_font = pygame.font.Font(None, 24)
         mocker.patch('glitchygames.fonts.FontManager.get_font', return_value=surface_only_font)
         confirm_calls = []
         dialog = ConfirmDialog(
@@ -4168,26 +4361,6 @@ class TestTextWidgetsWithRealSurfaces:
 
         assert _lit_pixel_count(text_sprite.image) > 0
 
-    def test_text_box_without_its_text_sprite_draws_only_the_border(self):
-        text_box = TextBoxSprite(x=0, y=0, width=40, height=20, name='box')
-        text_box.text_box = None
-        text_box.image.fill((0, 0, 0))
-
-        text_box.update()
-
-        assert text_box.image.get_at((0, 0))[:3] == (128, 128, 128)
-        assert text_box.image.get_at((20, 10))[:3] == (0, 0, 0)
-
-    def test_text_box_without_a_border_draws_none(self):
-        text_box = TextBoxSprite(x=0, y=0, width=40, height=20, name='box')
-        text_box.text_box = None
-        text_box.border_width = 0
-        text_box.image.fill((0, 0, 0))
-
-        text_box.update()
-
-        assert text_box.image.get_at((0, 0))[:3] == (0, 0, 0)
-
 
 class _RecordingSliderParent:
     """A slider parent that records the slider events it receives."""
@@ -4202,14 +4375,14 @@ class _RecordingSliderParent:
         self.slider_events.append((trigger.name, trigger.value))
 
 
-def _key_event(*, key: int, unicode: str) -> HashableEvent:
+def _key_event(*, key: int, unicode: str) -> KeyEvent:
     """Build a key down event.
 
     Returns:
         HashableEvent: The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=0)
+    return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=0)
 
 
 class TestChannelFormatAndParse:
@@ -4289,7 +4462,7 @@ class TestSliderSpriteOnTheRealDisplay:
         parent = _RecordingSliderParent()
         slider = self._slider(parent=parent)
         slider.text_sprite.on_left_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=slider.text_sprite.rect.center, button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=slider.text_sprite.rect.center, button=1),
         )
 
         for character in '42':
@@ -4333,13 +4506,13 @@ class TestSliderSpriteOnTheRealDisplay:
         slider = self._slider(parent=parent)
 
         slider.on_left_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(slider.rect.right - 1, 24), button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(slider.rect.right - 1, 24), button=1),
         )
-        slider.on_mouse_motion_event(HashableEvent(pygame.MOUSEMOTION, pos=(0, 24)))
+        slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 24)))
         slider.on_left_mouse_button_up_event(
-            HashableEvent(pygame.MOUSEBUTTONUP, pos=(0, 24), button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 24), button=1),
         )
-        slider.on_mouse_motion_event(HashableEvent(pygame.MOUSEMOTION, pos=(200, 24)))
+        slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(200, 24)))
 
         assert parent.slider_events == [('R', 255), ('R', 0)]
         assert slider.value == 0
@@ -4351,7 +4524,7 @@ class TestSliderSpriteOnTheRealDisplay:
         slider = self._slider(parent=parent)
 
         slider.on_left_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1),
         )
 
         assert slider.dragging is False
@@ -4385,7 +4558,7 @@ class TestColorWellSpriteOnTheRealDisplay:
         color_well.active_color = (1, 2, 3, 4)
 
         color_well.on_left_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(35, 35), button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(35, 35), button=1),
         )
 
         assert color_well.active_color == (1, 2, 3, 4)
@@ -4400,3 +4573,278 @@ class TestColorWellSpriteOnTheRealDisplay:
 
         assert tuple(color_well.image.get_at((0, 0))) == (128, 128, 255, 255)
         assert tuple(color_well.image.get_at((25, 15))) == (200, 100, 50, 255)
+
+
+def _first_letter_bottom_row(surface):
+    """Return the bottom row of the first letter's ink on a surface (alpha or white text).
+
+    The first letter must have no descender, so its bottom row is the text's baseline.
+
+    Returns:
+        int: The row.
+    """
+    width, height = surface.get_size()
+    lit_columns = [
+        x
+        for x in range(width)
+        if any(
+            surface.get_at((x, y)).a > 0 and surface.get_at((x, y))[:3] != (0, 0, 0)
+            for y in range(height)
+        )
+    ]
+    first_letter_columns = range(lit_columns[0], lit_columns[0] + 5)
+    return max(
+        y
+        for x in first_letter_columns
+        for y in range(height)
+        if surface.get_at((x, y)).a > 0
+        and sum(surface.get_at((x, y))[:3]) > LIT_CHANNEL_THRESHOLD * 3
+    )
+
+
+class TestLabelsShareOneBaseline:
+    """Gap: labels were centered on their ink, so the baseline moved with the letters (1px)."""
+
+    @pytest.mark.parametrize(
+        ('plain', 'with_descenders'),
+        [('Save', 'Sgyp'), ('Load', 'Lgyp'), ('New', 'Ngyp'), ('Create', 'Cgyp'), ('1/1', '1gyp')],
+    )
+    @pytest.mark.parametrize('transparent', [False, True])
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_labels_with_different_letters_sit_on_one_row(
+        self, plain, with_descenders, transparent, font_system
+    ):
+        FontManager.set_font_system(font_system=font_system)
+        background = (0, 0, 0, 0) if transparent else (0, 0, 0)
+        first = _text_sprite(text=plain, background_color=background, text_color=(255, 255, 255))
+        second = _text_sprite(
+            text=with_descenders, background_color=background, text_color=(255, 255, 255)
+        )
+
+        assert _first_letter_bottom_row(first.image) == _first_letter_bottom_row(second.image)
+
+
+def _move_right(widget):
+    widget.x = 30
+
+
+def _move_down(widget):
+    widget.y = 50
+
+
+def _press(widget):
+    widget.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (15, 25)))
+
+
+def _release(widget):
+    widget.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
+
+
+def _recolor(widget):
+    widget.active_color = (10, 200, 30)
+
+
+@pytest.mark.parametrize(
+    ('make_widget', 'change'),
+    [
+        (_button, _move_right),
+        (_button, _move_down),
+        (_button, _press),
+        (_button, _release),
+        (_checkbox, _release),
+        (_color_well, _recolor),
+        (_text_box_sprite, _press),
+        (_text_box_sprite, _release),
+    ],
+    ids=[
+        'button x',
+        'button y',
+        'button press',
+        'button release',
+        'checkbox toggle',
+        'color well color',
+        'text box press',
+        'text box release',
+    ],
+)
+def test_a_pinned_widget_stays_pinned(make_widget, change):
+    """A widget a game pins at dirty 2 is still at 2 after the change; a clean one is marked 1.
+
+    bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+    """
+    pinned = make_widget()
+    pinned.dirty = 2
+    clean = make_widget()
+    clean.dirty = 0
+
+    change(pinned)
+    change(clean)
+
+    assert pinned.dirty == 2
+    assert clean.dirty == 1
+
+
+def test_an_input_dialogs_update_keeps_its_pinned_parts_pinned():
+    """The dialog marks its text and buttons each update; a part pinned at 2 stays at 2."""
+    dialog = _input_dialog()
+    parts = (dialog.dialog_text_sprite, dialog.cancel_button, dialog.confirm_button)
+    for part in parts:
+        part.dirty = 2
+
+    dialog.update()
+
+    assert [part.dirty for part in parts] == [2, 2, 2]
+
+    for part in parts:
+        part.dirty = 0
+
+    dialog.update()
+
+    assert [part.dirty for part in parts] == [1, 1, 1]
+
+
+ARABIC_WORD = 'سلام'
+# A name in a sentence: drawn whole by the shaping path, left to right
+MIXED_LINE = 'Hi سلام'
+SHAPED_POINT_SIZE = 32
+TRANSPARENT = (0, 0, 0, 0)
+
+
+def _arabic_font_path():
+    """Return the fixture Arabic face's file (a script subset: no Latin glyphs).
+
+    Returns:
+        Path: The file.
+    """
+    return fixture_font_path(font_id='noto-sans-arabic-regular')
+
+
+def _shaped(*, font_path, text, color=WHITE):
+    """Return what the shaping helper draws for a line of the file at SHAPED_POINT_SIZE.
+
+    Returns:
+        pygame.Surface: The shaped line.
+    """
+    return render_shaped_line(
+        font_file=font_path,
+        point_size=SHAPED_POINT_SIZE,
+        text=text,
+        color=color,
+        antialias=FontManager.antialias(),
+    ).surface
+
+
+def _transparent_text_sprite(*, text, font_kind, mocker):
+    """Build a transparent-backed TextSprite whose default font is the fixture Arabic face.
+
+    Returns:
+        TextSprite: The sprite, its text drawn.
+    """
+    font_path = _arabic_font_path()
+    font = (
+        pygame.freetype.Font(font_path, SHAPED_POINT_SIZE)
+        if font_kind == 'freetype'
+        else font_manager_pygame_font(mocker=mocker, font_path=font_path, size=SHAPED_POINT_SIZE)
+    )
+    mocker.patch.object(FontManager, 'get_font', return_value=font)
+    return TextSprite(
+        x=0,
+        y=0,
+        width=300,
+        height=100,
+        text=text,
+        background_color=TRANSPARENT,
+        groups=pygame.sprite.LayeredDirty(),
+    )
+
+
+class TestTextSpriteAsksTheShapingHelperFirst:
+    """A TextSprite line that needs shaping is the shaping helper's render, centered."""
+
+    @pytest.mark.parametrize('text', [ARABIC_WORD, MIXED_LINE])
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    def test_a_line_that_needs_shaping_draws_the_shaped_ink(self, mocker, text, font_kind):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+
+        sprite = _transparent_text_sprite(text=text, font_kind=font_kind, mocker=mocker)
+
+        assert ink_pixels(surface=sprite.image) == ink_pixels(
+            surface=_shaped(font_path=_arabic_font_path(), text=text)
+        )
+
+    @pytest.mark.parametrize('editing', [False, True])
+    def test_a_shaped_line_on_an_opaque_background_is_the_fill_and_the_shaped_label(
+        self, mocker, editing
+    ):
+        """On the default background (or the darker editing one) the line is the shaped label."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font = pygame.freetype.Font(_arabic_font_path(), SHAPED_POINT_SIZE)
+        mocker.patch.object(FontManager, 'get_font', return_value=font)
+        sprite = TextSprite(
+            x=0, y=0, width=300, height=100, text=ARABIC_WORD, groups=pygame.sprite.LayeredDirty()
+        )
+        sprite.is_active = editing
+
+        sprite.update_text(ARABIC_WORD)
+
+        expected = pygame.Surface((300, 100), pygame.SRCALPHA)
+        expected.fill(EDITING_BACKGROUND_COLOR if editing else sprite.background_color)
+        label = render_label(font=cast('GameFont', font), text=ARABIC_WORD, color=WHITE)
+        label_area = label.get_rect(center=expected.get_rect().center)
+        expected.blit(label, label_area)
+        assert surface_pixels(surface=sprite.image, area=label_area) == surface_pixels(
+            surface=expected, area=label_area
+        )
+        if not editing:
+            # Nothing else is drawn (the editing cursor would be, right of the label)
+            assert surface_pixels(surface=sprite.image) == surface_pixels(surface=expected)
+
+    def test_without_shaping_arabic_draws_through_the_sprites_own_render(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+
+        sprite = _transparent_text_sprite(text=ARABIC_WORD, font_kind='freetype', mocker=mocker)
+
+        shaped = _shaped(font_path=_arabic_font_path(), text=ARABIC_WORD)
+        drawn_ink = sprite.image.get_bounding_rect()
+        # Unjoined letters: wider than the joined word (85 against 61 pixels at 32 points)
+        assert drawn_ink.width > shaped.get_bounding_rect().width
+
+    @pytest.mark.parametrize('active', [False, True])
+    def test_a_latin_line_is_drawn_as_before(self, mocker, active):
+        """Latin never reaches the shaping helper and its pixels are the sprite's own render."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
+        sprite = _text_sprite(text='Hello World')
+        sprite.is_active = active
+
+        sprite.update_text('Hello World')
+        drawn = surface_pixels(surface=sprite.image)
+        mocker.patch.object(font_manager_module, 'needs_shaping', return_value=False)
+        sprite.update_text('Hello World')
+
+        assert shaping_render.call_count == 0
+        assert drawn == surface_pixels(surface=sprite.image)
+
+
+class TestTextLineAsksTheShapingHelperFirst:
+    """A TextLine draws through its TextFont, so a line that needs shaping is shaped."""
+
+    def test_a_text_line_that_needs_shaping_is_the_shaped_render(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font_path = _arabic_font_path()
+        font = TextFont(
+            font=cast(
+                'GameFont',
+                font_manager_pygame_font(
+                    mocker=mocker, font_path=font_path, size=SHAPED_POINT_SIZE
+                ),
+            )
+        )
+
+        line = TextLine(
+            font=font, text=ARABIC_WORD, name='arabic', groups=pygame.sprite.LayeredDirty()
+        )
+
+        expected = _shaped(font_path=font_path, text=ARABIC_WORD)
+        assert line.rect.size == expected.get_size()
+        assert surface_pixels(surface=line.image) == surface_pixels(surface=expected)

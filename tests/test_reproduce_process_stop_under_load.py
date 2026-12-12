@@ -23,6 +23,8 @@ from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOP
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 needs_posix = pytest.mark.skipif(sys.platform == 'win32', reason='the probe logs POSIX signals')
 
 # How long a test waits for a child to be ready or gone, how often it looks, and how long a

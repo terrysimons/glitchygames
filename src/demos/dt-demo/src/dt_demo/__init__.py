@@ -5,7 +5,7 @@ Run it with the ``dt-demo`` console script or ``python -m dt_demo``; Space start
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Self, cast, override
+from typing import TYPE_CHECKING, Self, override
 
 if TYPE_CHECKING:
     import argparse
@@ -16,12 +16,11 @@ import pygame
 
 from glitchygames.color import BLACK, WHITE
 from glitchygames.engine import GameEngine
-from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
 from glitchygames.sprites import Sprite
-from glitchygames.ui import TextSprite
+from glitchygames.ui import TextLine
 
 # Adapted from:
 # https://github.com/ChristianD37/YoutubeTutorials/tree/master/Framerate%20Independence
@@ -38,77 +37,6 @@ FPS_LINE_WIDEST_TEXT = 'FPS: 99999.99'
 # The square: this many pixels a side, its top this far below the middle of the screen
 SQUARE_SIZE = 40
 SQUARE_BELOW_MIDDLE = 30
-
-
-class TextLine(TextSprite):
-    """One line of the demo's text: a TextSprite in the demo's font, starting at its top-left.
-
-    TextSprite draws the engine's default font centred in a box of fixed size; the demo's lines
-    keep the font they were drawn in when they were blitted straight onto the screen, starting
-    at their top-left corner, so the demo looks as it did. A replay compares the line's rect:
-    a line of replayed values (game time) is exactly as big as its text, so its width follows
-    the text; a subclass naming ``WIDEST_TEXT`` (``FpsLine``: the measured FPS) is sized once
-    for that text and keeps that rect whatever it shows, the text drawn at its left.
-    """
-
-    # The widest text the line can show, for a line of a fixed size; None for a line exactly as
-    # big as its text
-    WIDEST_TEXT: str | None = None
-
-    def __init__(
-        self: Self,
-        *,
-        font: pygame.font.Font,
-        text: str,
-        topleft: tuple[int, int],
-        name: str,
-        groups: pygame.sprite.LayeredDirty[Any],
-    ) -> None:
-        """Show a line of white text with its top-left corner at ``topleft``.
-
-        Args:
-            font: The font to draw the text in.
-            text: The text (never empty: a sprite is made at least a pixel wide).
-            topleft: Where the text starts on the screen.
-            name: The sprite's name.
-            groups: The sprite group to add it to.
-
-        """
-        # Set before TextSprite's __init__, which draws the text (update_text)
-        self.line_font = font
-        self.fixed_size: tuple[int, int] | None = (
-            None if self.WIDEST_TEXT is None else font.size(self.WIDEST_TEXT)
-        )
-        width, height = font.size(text) if self.fixed_size is None else self.fixed_size
-        super().__init__(
-            x=topleft[0],
-            y=topleft[1],
-            width=width,
-            height=height,
-            name=name,
-            text_color=WHITE,
-            text=text,
-            groups=groups,
-        )
-
-    @override
-    def update_text(self: Self, text: str) -> None:
-        """Draw the text in the line's font: the sprite takes the text's size, or keeps its own.
-
-        Args:
-            text: The text.
-
-        """
-        rendered_text = self.line_font.render(text, FontManager.antialias(), self.text_color)
-        if self.fixed_size is None:
-            self.image = rendered_text
-            self.rect.size = self.image.get_size()
-            return
-        # A transparent surface of the line's fixed size, the text copied in at its left: the
-        # maximum of each channel against all zeroes is the text's own pixels, alpha included,
-        # so the line looks exactly as the rendered text does, and its rect never changes
-        self.image = pygame.Surface(self.fixed_size, pygame.SRCALPHA)
-        self.image.blit(rendered_text, (0, 0), special_flags=pygame.BLEND_RGBA_MAX)
 
 
 class FpsLine(TextLine):
@@ -140,15 +68,10 @@ class Game(Scene):
             groups = pygame.sprite.LayeredDirty()  # type: ignore[type-arg]
 
         super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
-        # The bundled default font, loaded from its file through FontManager (cached): never a
-        # system font scan (BUGS.md #156, #173 item 3: this asked for Calibri). It is a
-        # pygame.font font: render() below takes (text, antialias, color).
-        self.font = cast(
-            'pygame.font.Font',
-            FontManager.pygame_font(
-                font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': FONT_SIZE}
-            ),
-        )
+        # The engine's font, loaded from the bundled file by the shared helper (cached): never a
+        # system font scan (BUGS.md #156, #173 item 3: this asked for Calibri). It follows the
+        # font options, --font-system included; render() below takes (text, antialias, color).
+        self.font = bundled_font(bold=False, size=FONT_SIZE, relative=True)
         self.rect_pos = 0
         # Pixels per second; use a visible speed
         self.velocity = 300

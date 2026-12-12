@@ -11,7 +11,6 @@ from glitchygames.color import MAX_COLOR_CHANNEL_VALUE
 LOG = logging.getLogger('game.tools.bitmappy')
 
 # Transparency
-MAGENTA_TRANSPARENT = (255, 0, 255)  # Magenta color used for transparency
 TRANSPARENT_GLYPH = '█'  # Block character used for transparent pixels
 
 # Sprite dimensions
@@ -57,11 +56,8 @@ JOYSTICK_HAT_LEFT = (-1, 0)
 AI_TRAINING_SINGLE_FRAME_EXAMPLE_COUNT = 2  # Threshold for single-frame sprite shortcut
 
 # Color field parsing
-MIN_COLOR_FIELD_VALUES_FOR_GREEN = 2  # Minimum parsed color field values for green
-MIN_COLOR_FIELD_VALUES_FOR_BLUE = 3  # Minimum parsed color field values for blue
 
 # AI validation
-AI_CAPABILITY_RESPONSE_FIELD_COUNT = 2  # Expected field count for AI capability response
 AI_VALIDATION_MAX_RETRIES = 2  # Maximum retries for AI response validation
 
 # The sprite files the editor opens (a browser's file picker offers these)

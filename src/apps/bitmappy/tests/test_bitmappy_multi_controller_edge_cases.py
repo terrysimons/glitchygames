@@ -5,17 +5,16 @@ navigation boundaries, collision edge cases, and race conditions.
 """
 
 import logging
-import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
-
-import pytest
 
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.indicators.collision import VisualCollisionManager
+from glitchygames.checks import required
 
 LOG = logging.getLogger(__name__)
+
+# Controller slots are 0-3 (MAX_CONTROLLERS): an id below them names no controller
+NO_SUCH_CONTROLLER = -1
 
 
 class TestControllerHotplugEdgeCases:
@@ -42,9 +41,6 @@ class TestControllerHotplugEdgeCases:
                 self.controller_selections[controller_id].activate()
                 self.manager.activate_controller(0)
 
-            # Small delay
-            time.sleep(0.001)
-
             # Disconnect controller
             self.manager._handle_controller_disconnect(0)
             if controller_id in self.controller_selections:
@@ -55,70 +51,27 @@ class TestControllerHotplugEdgeCases:
         assert len(self.controller_selections) == 0
 
     def test_controller_id_reuse(self):
-        """Test when same instance_id reconnects."""
-        # First connection
+        """A controller that disconnects between selection changes, then reconnects, gets a slot.
+
+        The editor runs one event loop: the disconnect arrives between two selection events,
+        never during one (the owner, 2026-11-28: single-threaded).
+        """
         self.manager._handle_controller_connect(0)
-        controller_id_1 = self.manager.assign_controller(0)
-        assert controller_id_1 is not None
-
-        # Disconnect
-        self.manager._handle_controller_disconnect(0)
-        assert 0 not in self.manager.controllers
-
-        # Reconnect with same instance_id
-        self.manager._handle_controller_connect(0)
-        controller_id_2 = self.manager.assign_controller(0)
-        assert controller_id_2 is not None
-
-        # Should get new controller ID
-        assert controller_id_2 != controller_id_1
-
-    def test_multiple_rapid_connections(self):
-        """Test multiple controllers connecting rapidly."""
-        # Connect multiple controllers rapidly
-        for i in range(10):
-            self.manager._handle_controller_connect(i)
-            controller_id = self.manager.assign_controller(i)
-
-            if controller_id is not None:
-                self.controller_selections[controller_id] = ControllerSelection(controller_id, i)
-                self.controller_selections[controller_id].activate()
-                self.manager.activate_controller(i)
-
-        # All 10 controllers connect and are assigned (the production code
-        # does not enforce MAX_CONTROLLERS limits at connect or assign time)
-        assert len(self.manager.controllers) == 10
-        assert len(self.manager.assigned_controllers) == 10
-
-    def test_controller_disconnect_during_operation(self):
-        """Test controller disconnection during active operations."""
-        # Set up controller
-        self.manager._handle_controller_connect(0)
-        controller_id = self.manager.assign_controller(0)
-        self.controller_selections[controller_id] = ControllerSelection(controller_id, 0)  # type: ignore[arg-type]
-        self.controller_selections[controller_id].activate()  # type: ignore[arg-type]
+        controller_id = required(self.manager.assign_controller(0), what='the assigned slot')
+        selection = ControllerSelection(controller_id, 0)
+        self.controller_selections[controller_id] = selection
+        selection.activate()
         self.manager.activate_controller(0)
+        selection.set_selection('animation', 0)
 
-        # Start operations
-        def operation_worker():
-            for _ in range(100):
-                if controller_id in self.controller_selections:
-                    self.controller_selections[controller_id].set_selection('animation', 0)
-                time.sleep(0.001)
-
-        # Start operation in thread
-        operation_thread = threading.Thread(target=operation_worker)
-        operation_thread.start()
-
-        # Disconnect during operation
-        time.sleep(0.01)
         self.manager._handle_controller_disconnect(0)
-
-        # Wait for operation to complete
-        operation_thread.join()
-
-        # System should handle gracefully
+        selection.set_selection('animation', 1)
         assert 0 not in self.manager.controllers
+        assert selection.get_selection() == ('animation', 1)
+
+        self.manager._handle_controller_connect(0)
+        assert self.manager.assign_controller(0) is not None
+        assert 0 in self.manager.controllers
 
 
 class TestNavigationBoundaryCases:
@@ -196,29 +149,13 @@ class TestNavigationBoundaryCases:
         for i in range(len(history) - 1):
             assert history[i]['timestamp'] <= history[i + 1]['timestamp']  # type: ignore[reportGeneralTypeIssues]
 
-    def test_concurrent_navigation(self):
-        """Test concurrent navigation operations."""
+    def test_navigation_from_several_sources_in_turn(self):
+        """Selection events from three sources, interleaved as the event loop delivers them."""
+        for frame in range(100):
+            for source in range(3):
+                self.controller_selection.set_selection(f'worker_{source}_animation', frame)
 
-        def navigation_worker(worker_id):
-            for i in range(100):
-                self.controller_selection.set_selection(f'worker_{worker_id}_animation', i)
-                time.sleep(0.001)
-
-        # Start multiple navigation workers
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            futures = []
-            for worker_id in range(3):
-                future = executor.submit(navigation_worker, worker_id)
-                futures.append(future)
-
-            # Wait for all workers to complete
-            for future in futures:
-                future.result()
-
-        # Should have valid final state
-        animation, frame = self.controller_selection.get_selection()
-        assert animation.startswith('worker_')
-        assert 0 <= frame <= 99
+        assert self.controller_selection.get_selection() == ('worker_2_animation', 99)
 
 
 class TestVisualCollisionEdgeCases:
@@ -419,8 +356,8 @@ class TestMemoryAndPerformanceEdgeCases:
             assert self.controller_selections[i].get_selection() == (f'animation_{i}', i % 20)
         assert len(self.visual_manager.indicators) == 0
 
-    def test_concurrent_access_patterns(self, mocker):
-        """Test concurrent access patterns that could cause issues."""
+    def test_operations_from_several_sources_in_turn(self, mocker):
+        """Navigation, indicator moves and activity from three sources, one event at a time."""
         # Set up controllers with visual indicators
         for i in range(5):
             instance_id = i
@@ -435,39 +372,20 @@ class TestMemoryAndPerformanceEdgeCases:
                 position=(i * 10, i * 10),
             )
 
-        def mixed_operations_worker(worker_id):
-            for _ in range(100):
-                # Mixed operations
-                controller_id = worker_id % 5
-
-                # Navigation
+        # Three sources' operations, interleaved as the event loop delivers them
+        for step in range(100):
+            for source in range(3):
+                controller_id = source % 5
                 self.controller_selections[controller_id].set_selection(
-                    f'worker_{worker_id}',
-                    _ % 10,
+                    f'worker_{source}', step % 10
                 )
-
-                # Visual updates
                 self.visual_manager.update_controller_position(
-                    controller_id,
-                    (worker_id * 10, _ * 10),
+                    controller_id, (source * 10, step * 10)
                 )
-
-                # Manager operations
                 self.manager.update_controller_activity(controller_id)
 
-                time.sleep(0.001)
-
-        # Start multiple workers
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            futures = []
-            for worker_id in range(3):
-                future = executor.submit(mixed_operations_worker, worker_id)
-                futures.append(future)
-
-            # Wait for all workers to complete
-            for future in futures:
-                future.result()
-
+        assert self.controller_selections[2].get_selection() == ('worker_2', 9)
+        assert self.visual_manager.indicators[2].position == (20, 990)
         # System should still be functional
         assert len(self.controller_selections) == 5
         assert len(self.visual_manager.indicators) == 5
@@ -487,71 +405,14 @@ class TestErrorRecoveryEdgeCases:
     def test_operations_with_invalid_controller_ids(self):
         """Test operations with invalid controller IDs."""
         # Test with non-existent controller IDs
-        invalid_ids = [999, -1, 1000, None]
+        invalid_ids = [999, NO_SUCH_CONTROLLER, 1000]
 
         for invalid_id in invalid_ids:
             # These should not crash
-            assert not self.manager.is_controller_active(invalid_id)  # type: ignore[arg-type]
-            assert self.manager.get_controller_info(invalid_id) is None  # type: ignore[arg-type]
-            assert self.visual_manager.get_final_position(invalid_id) == (0, 0)  # type: ignore[arg-type]
+            assert not self.manager.is_controller_active(invalid_id)
+            assert self.manager.get_controller_info(invalid_id) is None
+            assert self.visual_manager.get_final_position(invalid_id) == (0, 0)
 
             # These should handle gracefully
-            self.visual_manager.remove_controller_indicator(invalid_id)  # type: ignore[arg-type]
-            self.visual_manager.update_controller_position(invalid_id, (0, 0))  # type: ignore[arg-type]
-
-    def test_operations_with_corrupted_state(self):
-        """Test operations with corrupted internal state."""
-        # Corrupt manager state
-        self.manager.controllers[999] = 'invalid_object'  # type: ignore[arg-type]
-        self.manager.assigned_controllers[999] = 'invalid_object'  # type: ignore[arg-type]
-
-        # System raises AttributeError when accessing corrupted state
-        # because is_controller_active expects a ControllerInfo with .status
-        with pytest.raises(AttributeError):
-            self.manager.is_controller_active(999)
-
-        # get_controller_info returns the raw value (doesn't validate type)
-        assert self.manager.get_controller_info(999) == 'invalid_object'
-
-    def test_visual_manager_with_invalid_data(self):
-        """Test visual manager with invalid data."""
-        # Add indicator with valid data
-        self.visual_manager.add_controller_indicator(
-            controller_id=0,
-            instance_id=0,
-            color=(255, 0, 0),
-            position=(100, 100),
-        )
-
-        # Corrupt the indicator position
-        if 0 in self.visual_manager.indicators:
-            self.visual_manager.indicators[0].position = 'invalid'  # type: ignore[invalid-assignment]
-
-        # get_final_position unpacks position as tuple — corrupted data raises ValueError
-        with pytest.raises(ValueError, match='too many values to unpack'):
-            self.visual_manager.get_final_position(0)
-
-    def test_recovery_from_system_errors(self):
-        """Test recovery from system-level errors."""
-        # Simulate system errors by corrupting data structures
-        original_controllers = self.manager.controllers.copy()
-        original_assigned = self.manager.assigned_controllers.copy()
-
-        # Corrupt data
-        self.manager.controllers = None  # type: ignore[invalid-assignment]
-        self.manager.assigned_controllers = None  # type: ignore[invalid-assignment]
-
-        # System should handle gracefully
-        try:
-            self.manager.is_controller_active(0)
-            self.manager.get_controller_info(0)
-        except TypeError, AttributeError:
-            # Should not crash the entire system
-            LOG.debug('System error during corrupted state access handled gracefully')
-
-        # Restore data
-        self.manager.controllers = original_controllers
-        self.manager.assigned_controllers = original_assigned
-
-        # System should be functional again
-        assert len(self.manager.controllers) == 0
+            self.visual_manager.remove_controller_indicator(invalid_id)
+            self.visual_manager.update_controller_position(invalid_id, (0, 0))

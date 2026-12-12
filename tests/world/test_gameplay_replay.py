@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from glitchygames import logical_names, recording_history
 from glitchygames.build_info import RevisionSource, engine_source_revision
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.debug import DebugPanel
 from glitchygames.engine import GameEngine
 from glitchygames.engine import game_engine as game_engine_module
@@ -38,6 +38,11 @@ from glitchygames.events import (
 )
 from glitchygames.events.sprite_spawn import SpriteSpawn, post_sprite_spawn
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts.font_manager import (
+    FONT_SYSTEM_MEANING_HEADER_FIELD,
+    FONT_SYSTEM_THREE_VALUE_MEANING,
+)
+from glitchygames.input.action_map import DEFAULT_DEADZONE, ActionMap
 from glitchygames.input.devices import (
     JOYSTICK_KIND,
     MIDI_INPUT_KIND,
@@ -95,6 +100,7 @@ from glitchygames.replay.audit import (
 from glitchygames.replay.controls import CONTROL_TICK_SECONDS, FIRST_PAUSED_FRAME
 from glitchygames.replay.driver import (
     DEFAULT_REPLAY_OPTIONS,
+    DRAW_ORDER_FIELD,
     EVENT_DIVERGENCE,
     LENGTH_DIVERGENCE,
     REAL_REPLAY_FPS,
@@ -105,6 +111,7 @@ from glitchygames.replay.driver import (
     SPRITE_DIVERGENCE,
     WATCHED_REAL_KEY_EVENT_TYPES,
     Divergence,
+    DrawOrderPair,
     RecordedFrames,
     ReplayExitPolicy,
     ReplayOptions,
@@ -148,6 +155,7 @@ from glitchygames.tracing import (
 )
 from tests.display_canvas import display_looks_entirely_black, real_display_surface
 from tests.harness import TEST_WINDOWS_HIDDEN, imported_engine_is_the_checkouts
+from tests.input.stand_in_devices import STAND_IN_STICK
 from tests.leaked_state_guard import environment_holds
 from tests.replay.replay_helpers import (
     failing_the_test,
@@ -163,6 +171,7 @@ from tests.world.test_gameplay_recording import (
     FAKE_CLOCK_STEP_SECONDS,
     RANDOM_SEED,
     RUN_ENGINE_ARGUMENTS,
+    ArrivalRecordedScene,
     DepartureRecordedScene,
     Marker,
     Script,
@@ -176,6 +185,8 @@ from tests.world.test_gameplay_recording import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+
+    from glitchygames.events.base import JoyAxisEvent
 
 # Part 1's replay: stops at the first divergence or the last frame (a watched replay pauses)
 HEADLESS_REPLAY_OPTIONS = ReplayOptions(headless=True)
@@ -766,6 +777,41 @@ def recorded_frame(*, frame_number: int, dt: float = 0.25) -> dict[str, Any]:
     }
 
 
+def add_second_marker(*, visible: bool, drawn_behind: bool) -> Callable[[], None]:
+    """Return a scripted action that adds a second marker to the active scene.
+
+    Args:
+        visible: Whether the second marker is visible.
+        drawn_behind: True to move it to the back of the scene's group (drawn before the first
+            marker), False to leave it where ``add`` puts it (drawn after).
+
+    Returns:
+        The action.
+
+    """
+
+    def add() -> None:
+        scene = required(SceneManager().active_scene, what='the running scene')
+        second_marker = Marker(x=50)
+        second_marker.visible = int(visible)
+        scene.all_sprites.add(second_marker)
+        if drawn_behind:
+            scene.all_sprites.move_to_back(second_marker)
+
+    return add
+
+
+def visible_sprite_ids(*, recording_path: Path, frame_number: int) -> list[str]:
+    """Return a recorded frame's visible sprites' ids, in recorded (draw) order.
+
+    Returns:
+        The ids.
+
+    """
+    frame = read_trace_result(path=recording_path).trace['frames'][frame_number]
+    return [sprite['id'] for sprite in frame['sprites'] if sprite['visible']]
+
+
 def post_supervisor_goal(*, as_input: bool) -> Callable[[], None]:
     """Return a scripted action that posts a user event, as input or as the game's own post.
 
@@ -1096,6 +1142,7 @@ class TestRoundTrip:
 
         def place_marker_from_clocks() -> None:
             scene = SceneManager().active_scene
+            assert isinstance(scene, ArrivalRecordedScene)
             marker = scene.marker
             marker.rect.x = int(engine_clock.wall_clock_epoch_seconds() * 1000) % 1000
             marker.rect.y = int(engine_clock.elapsed_seconds() * 1000) % 1000
@@ -1141,6 +1188,7 @@ class TestDivergence:
         assert result.end_reason == 'diverged'
         assert result.frames_replayed == 4
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Replay diverged at frame')
     @pytest.mark.draws_frames
     @LIVE_MOUSE_FOCUS_FRAMES_VARY
     def test_a_watched_divergence_is_logged_and_exits_as_diverged(
@@ -1197,6 +1245,161 @@ class TestDivergence:
         assert divergence.describe() == (
             'frame 6120: sprite Ball#2 rect expected [412, 300, 16, 16], got [412, 301, 16, 16]'
         )
+
+    @pytest.mark.draws_frames
+    def test_a_live_run_drawing_two_sprites_the_other_way_round_diverges_naming_both(
+        self, mocker, tmp_path
+    ):
+        recording_path = record_session(
+            tmp_path=tmp_path,
+            mocker=mocker,
+            action=add_second_marker(visible=True, drawn_behind=False),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        assert visible_sprite_ids(
+            recording_path=recording_path, frame_number=CLOCK_ACTION_FRAME
+        ) == [
+            'Marker#0',
+            'Marker#1',
+        ]
+        engine = replay_session(
+            recording_path=recording_path,
+            mocker=mocker,
+            action=add_second_marker(visible=True, drawn_behind=True),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        assert engine.replay_sources is not None
+        result = engine.replay_sources.result
+        divergence = result.divergence
+        assert divergence is not None
+        assert (divergence.frame_number, divergence.kind, divergence.field) == (
+            CLOCK_ACTION_FRAME,
+            SPRITE_DIVERGENCE,
+            DRAW_ORDER_FIELD,
+        )
+        assert divergence.expected == DrawOrderPair(
+            first_id='Marker#0', first_place=0, second_id='Marker#1', second_place=1
+        )
+        assert divergence.actual == DrawOrderPair(
+            first_id='Marker#1', first_place=0, second_id='Marker#0', second_place=1
+        )
+        assert divergence.describe() == (
+            f'frame {CLOCK_ACTION_FRAME}: sprite Marker#0 draw order expected Marker#0 before '
+            'Marker#1 (visible places 0, 1), got Marker#1 before Marker#0 (visible places 0, 1)'
+        )
+        assert result.affected_sprite_ids == ['Marker#0', 'Marker#1']
+        assert result.end_reason == 'diverged'
+
+    @pytest.mark.draws_frames
+    def test_a_replay_drawing_its_sprites_in_the_recorded_order_matches(self, mocker, tmp_path):
+        add_marker = add_second_marker(visible=True, drawn_behind=False)
+        recording_path = record_session(
+            tmp_path=tmp_path, mocker=mocker, action=add_marker, action_frame=CLOCK_ACTION_FRAME
+        )
+        # Two visible sprites in a frame: their order is compared, not vacuously equal
+        assert visible_sprite_ids(
+            recording_path=recording_path, frame_number=CLOCK_ACTION_FRAME
+        ) == [
+            'Marker#0',
+            'Marker#1',
+        ]
+        engine = replay_session(
+            recording_path=recording_path,
+            mocker=mocker,
+            action=add_second_marker(visible=True, drawn_behind=False),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        assert engine.replay_sources is not None
+        result = engine.replay_sources.result
+        assert result.divergence is None
+        assert result.end_reason == 'end_of_recording'
+
+    @pytest.mark.draws_frames
+    def test_an_invisible_sprite_drawn_elsewhere_in_the_group_does_not_diverge(
+        self, mocker, tmp_path
+    ):
+        """An invisible sprite draws nothing, so its place in the draw order shows nothing."""
+        recording_path = record_session(
+            tmp_path=tmp_path,
+            mocker=mocker,
+            action=add_second_marker(visible=False, drawn_behind=False),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        recorded_frame_record = read_trace_result(path=recording_path).trace['frames'][
+            CLOCK_ACTION_FRAME
+        ]
+        assert [sprite['id'] for sprite in recorded_frame_record['sprites']] == [
+            'Marker#0',
+            'Marker#1',
+        ]
+        engine = replay_session(
+            recording_path=recording_path,
+            mocker=mocker,
+            action=add_second_marker(visible=False, drawn_behind=True),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        assert engine.replay_sources is not None
+        result = engine.replay_sources.result
+        assert result.divergence is None
+        assert result.end_reason == 'end_of_recording'
+
+    def test_only_the_visible_sprites_order_is_compared(self):
+        def frame_record(order: list[tuple[str, bool]]) -> dict[str, Any]:
+            return {
+                'scene': 'Game',
+                'sprites': [
+                    {'id': sprite_id, 'rect': [0, 0, 4, 4], 'visible': visible}
+                    for sprite_id, visible in order
+                ],
+            }
+
+        recorded = frame_record([('Ball#0', True), ('Hidden#0', False), ('Ball#1', True)])
+        for replayed_order in (
+            [('Hidden#0', False), ('Ball#0', True), ('Ball#1', True)],
+            [('Ball#0', True), ('Ball#1', True), ('Hidden#0', False)],
+        ):
+            replayed = frame_record(replayed_order)
+            assert (
+                driver_module.first_frame_difference(
+                    frame_index=0, recorded=recorded, replayed=replayed
+                )
+                is None
+            )
+            assert driver_module.differing_sprite_ids(recorded=recorded, replayed=replayed) == []
+        swapped = frame_record([('Ball#1', True), ('Hidden#0', False), ('Ball#0', True)])
+        divergence = driver_module.first_frame_difference(
+            frame_index=0, recorded=recorded, replayed=swapped
+        )
+        assert divergence is not None
+        assert divergence.field == DRAW_ORDER_FIELD
+        assert driver_module.differing_sprite_ids(recorded=recorded, replayed=swapped) == [
+            'Ball#0',
+            'Ball#1',
+        ]
+
+    def test_a_sprite_that_differs_otherwise_is_reported_before_the_draw_order(self):
+        recorded = {
+            'scene': 'Game',
+            'sprites': [
+                {'id': 'Ball#0', 'rect': [0, 0, 4, 4], 'visible': True},
+                {'id': 'Ball#1', 'rect': [8, 0, 4, 4], 'visible': True},
+            ],
+        }
+        replayed = {
+            'scene': 'Game',
+            'sprites': [
+                {'id': 'Ball#1', 'rect': [8, 1, 4, 4], 'visible': True},
+                {'id': 'Ball#0', 'rect': [0, 0, 4, 4], 'visible': True},
+            ],
+        }
+        divergence = driver_module.first_frame_difference(
+            frame_index=0, recorded=recorded, replayed=replayed
+        )
+        assert divergence is not None
+        assert (divergence.subject, divergence.field) == ('Ball#1', 'rect')
+        assert driver_module.differing_sprite_ids(recorded=recorded, replayed=replayed) == [
+            'Ball#1'
+        ]
 
     def test_a_different_scene_is_a_scene_divergence(self, mocker):
         frame = recorded_frame(frame_number=0)
@@ -1346,6 +1549,99 @@ class TestReplayDoors:
         options = {'debug_events': True}
         apply_recorded_options(options=options, recorded={'debug_events': False})
         assert options == {'debug_events': True}
+
+    @pytest.mark.parametrize(
+        ('recorded_system', 'meaning', 'replayed_system'),
+        [
+            ('freetype', None, 'auto'),
+            ('freetype', FONT_SYSTEM_THREE_VALUE_MEANING, 'freetype'),
+            ('pygame', None, 'pygame'),
+            ('pygame', FONT_SYSTEM_THREE_VALUE_MEANING, 'pygame'),
+            ('auto', FONT_SYSTEM_THREE_VALUE_MEANING, 'auto'),
+        ],
+        ids=[
+            'old-freetype-is-auto',
+            'new-freetype-is-freetype',
+            'old-pygame',
+            'new-pygame',
+            'new-auto',
+        ],
+    )
+    def test_the_recorded_font_system_replays_by_what_its_header_says_it_means(
+        self, recorded_system, meaning, replayed_system
+    ):
+        """Gap: every recording made before `auto` says freetype, its then default.
+
+        Applied as the explicit freetype that now forces every text site, it moved the text
+        sprites' rects and every golden diverged. A recording without the
+        ``font_system_meaning`` field is old: its freetype replays as auto. One with it replays
+        its font_system as recorded.
+        """
+        options = {'font_system': 'auto'}
+
+        apply_recorded_options(
+            options=options,
+            recorded={'font_system': recorded_system},
+            font_system_meaning=meaning,
+        )
+
+        assert options == {'font_system': replayed_system}
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('marked', 'replayed_system'), [(True, 'freetype'), (False, 'auto')], ids=['new', 'old']
+    )
+    def test_a_recorded_freetype_replays_by_its_headers_marker(
+        self, mocker, tmp_path, marked, replayed_system
+    ):
+        """The header field reaches the replay: the real recording path, then the real replay.
+
+        Gap: ``apply_recorded_options`` was tested alone, so the replay could pass it no marker.
+        """
+        recording_path = record_session(
+            tmp_path=tmp_path, mocker=mocker, extra_arguments=('--font-system', 'freetype')
+        )
+        assert read_trace_result(path=recording_path).trace['options']['font_system'] == 'freetype'
+        if not marked:
+            # An older recording: the field is not there
+            rewrite_recording(
+                recording_path=recording_path,
+                change=lambda trace: trace.pop(FONT_SYSTEM_MEANING_HEADER_FIELD),
+            )
+
+        engine = replay_session(recording_path=recording_path, mocker=mocker)
+
+        assert engine.options['font_system'] == replayed_system
+
+    @pytest.mark.draws_frames
+    def test_a_new_recording_writes_the_font_system_meaning(self, mocker, tmp_path):
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+
+        header = read_trace_result(path=recording_path).trace
+
+        assert header[FONT_SYSTEM_MEANING_HEADER_FIELD] == FONT_SYSTEM_THREE_VALUE_MEANING
+
+    def test_a_rebaseline_carries_the_header_as_it_is(self, tmp_path):
+        """An old golden stays old (NEW was replayed as auto); a marked one stays marked."""
+        from glitchygames.replay.rebaseline import rebaseline_header
+
+        def rebaselined(original_header):
+            return rebaseline_header(
+                original_header=original_header,
+                original_path=tmp_path / 'old.jsonl.gz',
+                measurement_run=rebaseline_measurement_run(),
+                game_class=DepartureRecordedScene,
+                original_recording=None,
+            )
+
+        old = rebaselined({'random_seed': 5})
+        new = rebaselined({
+            'random_seed': 5,
+            FONT_SYSTEM_MEANING_HEADER_FIELD: FONT_SYSTEM_THREE_VALUE_MEANING,
+        })
+
+        assert FONT_SYSTEM_MEANING_HEADER_FIELD not in old
+        assert new[FONT_SYSTEM_MEANING_HEADER_FIELD] == FONT_SYSTEM_THREE_VALUE_MEANING
 
     @pytest.mark.draws_frames
     def test_the_real_queue_is_drained_with_the_engines_fastevents_setting(self, mocker, tmp_path):
@@ -1570,6 +1866,11 @@ class TestReplayFps:
         assert isinstance(divergence.expected, dict)
         assert divergence.expected['attributes']['fps'] == TAMPERED_FPS
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay',
+        '--replay-fps real: FPS events follow this machine and are not compared',
+    )
     @pytest.mark.draws_frames
     def test_real_posts_measured_fps_and_does_not_compare_it(self, mocker, tmp_path, caplog):
         recording_path = record_session(
@@ -1620,6 +1921,9 @@ class TestReplayFps:
         ]
         assert len(notices) == 1
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', '--replay-fps is ignored without --replay-trace'
+    )
     def test_without_replay_trace_it_warns_and_is_ignored(self, caplog):
         with constructed_engine('--replay-fps', REAL_REPLAY_FPS) as engine:
             assert engine.replay_sources is None
@@ -1635,6 +1939,18 @@ class TestReplayFps:
         options = {'replay_fps': REAL_REPLAY_FPS}
         apply_recorded_options(options=options, recorded={'replay_fps': RECORDED_REPLAY_FPS})
         assert options == {'replay_fps': REAL_REPLAY_FPS}
+
+
+def as_another_game(trace: dict[str, Any]) -> None:
+    """Rewrite a recording's header as another game's: its logical name gone, another class."""
+    trace.pop('game')
+    trace['game_class'] = 'SomeOtherGame'
+
+
+def as_a_game_from_another_module(trace: dict[str, Any]) -> None:
+    """Rewrite a recording's header as a same-named game's from another module."""
+    trace.pop('game')
+    trace['game_module'] = 'some_other_package.game'
 
 
 def stand_in_game(*, name: str, module: str) -> type:
@@ -1749,33 +2065,33 @@ class TestRecordedGameCheck:
 class TestRefusals:
     """Recordings that cannot be replayed, or only in part."""
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     @pytest.mark.draws_frames
     def test_wrong_game_is_refused(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         rewrite_recording(
             recording_path=recording_path,
-            change=lambda trace: (trace.pop('game'), trace.update(game_class='SomeOtherGame')),
+            change=as_another_game,
         )
         with pytest.raises(SystemExit) as exit_info:
             replay_session(recording_path=recording_path, mocker=mocker)
         assert exit_info.value.code == ExitCode.UNUSABLE_INPUT
         assert 'SomeOtherGame' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     @pytest.mark.draws_frames
     def test_a_same_named_game_from_another_module_is_refused(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         rewrite_recording(
             recording_path=recording_path,
-            change=lambda trace: (
-                trace.pop('game'),
-                trace.update(game_module='some_other_package.game'),
-            ),
+            change=as_a_game_from_another_module,
         )
         with pytest.raises(SystemExit) as exit_info:
             replay_session(recording_path=recording_path, mocker=mocker)
         assert exit_info.value.code == ExitCode.UNUSABLE_INPUT
         assert 'some_other_package.game' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     @pytest.mark.draws_frames
     def test_a_recording_naming_another_logical_name_is_refused(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -1807,11 +2123,13 @@ class TestRefusals:
         assert engine.replay_sources is not None
         assert engine.replay_sources.result.divergence is None
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     def test_missing_file_is_refused(self, mocker, tmp_path):
         with pytest.raises(SystemExit) as exit_info:
             replay_session(recording_path=tmp_path / 'missing.jsonl.gz', mocker=mocker)
         assert exit_info.value.code == ExitCode.MISSING_INPUT
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     @pytest.mark.parametrize('kind', ['plain text', 'directory'])
     def test_a_file_that_is_not_a_readable_recording_is_unusable_data(
         self, mocker, tmp_path, caplog, kind
@@ -1845,6 +2163,7 @@ class TestRefusals:
             ),
         ],
     )
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     def test_a_malformed_header_or_first_frame_is_unusable_input(
         self, mocker, tmp_path, caplog, change
     ):
@@ -1875,6 +2194,7 @@ class TestRefusals:
             ),
         ],
     )
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     def test_a_header_without_a_readable_start_time_is_unusable_input(
         self, mocker, tmp_path, caplog, change, reason
     ):
@@ -1889,6 +2209,7 @@ class TestRefusals:
         assert len(refusals) == 1
         assert reason in refusals[0].getMessage()
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     @pytest.mark.draws_frames
     def test_unsupported_format_version_is_refused_without_a_traceback(
         self, mocker, tmp_path, caplog
@@ -1909,6 +2230,7 @@ class TestRefusals:
         assert 'format_version 99' in refusals[0].getMessage()
         assert refusals[0].exc_info is None
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     @pytest.mark.draws_frames
     def test_recording_over_a_replay_is_refused(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -1923,6 +2245,7 @@ class TestRefusals:
         assert 'record over a replay with --rebaseline NEW --headless' in caplog.text
         assert not (tmp_path / 'over-the-replay.jsonl.gz').exists()
 
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'is cut off after')
     @pytest.mark.draws_frames
     def test_truncated_recording_replays_to_the_cut_off(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -1936,6 +2259,12 @@ class TestRefusals:
             caplog.text
         )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording; answe',
+    )
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'The recording is format version')
     @pytest.mark.draws_frames
     def test_version_two_recording_replays_every_frame_with_the_pump_count_check(
         self, mocker, tmp_path
@@ -1955,6 +2284,12 @@ class TestRefusals:
         assert result.end_reason == 'end_of_recording'
         assert result.frames_replayed == len(frames)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording; answe',
+    )
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'The recording is format version')
     @pytest.mark.draws_frames
     def test_version_two_recording_replays_with_a_warning(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -1969,6 +2304,9 @@ class TestRefusals:
         ]
         assert len(warnings) == 1
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay', 'The recording was made with engine version'
+    )
     @pytest.mark.draws_frames
     def test_different_engine_version_warns_once(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -2057,6 +2395,165 @@ def record_on_a_window_of_another_size(*, mocker, path: Path) -> None:
         mocker.stop(window_manager)
 
 
+# The stick-drift session: the stand-in stick's axis 0 rests at STICK_DRIFT, a drift inside a
+# wide deadzone and outside the default one, from frame STICK_DRIFT_FRAME of
+# STICK_DRIFT_SESSION_FRAMES
+STICK_DRIFT_SESSION_FRAMES = 12
+STICK_DRIFT_FRAME = 4
+STICK_DRIFT = 0.2
+# The drift action's threshold: any position past the deadzone holds it
+STICK_DRIFT_THRESHOLD = 0.1
+# A deadzone that swallows STICK_DRIFT (the default, DEFAULT_DEADZONE 0.15, does not)
+WIDE_AXIS_DEADZONE = 0.3
+# Where the drift marker stands, and how far right it steps while the drift action is held
+STICK_DRIFT_MARKER_X = 20
+STICK_DRIFT_MARKER_STEP = 10
+
+
+class StickDriftScene(Scene):
+    """A stand-in game whose ``ActionMap`` follows ``--axis-deadzone``, as every game's should.
+
+    It builds its map with ``ActionMap.from_engine_options`` and feeds it the stand-in stick's
+    axis events; its marker steps right while ``drift_right`` (axis 0 past
+    ``STICK_DRIFT_THRESHOLD``, after the deadzone) is held, so a replay compares what the
+    deadzone decided.
+    """
+
+    NAME = 'Stick Drift'
+    VERSION = '1.0'
+
+    def __init__(self, options: dict[str, Any] | None = None, groups: Any = None) -> None:
+        """Build the action map from the run's options and add the marker."""
+        super().__init__(options=options, groups=groups)
+        self.actions = ActionMap.from_engine_options(self.options)
+        self.actions.bind('drift_right', controller_axis=(0, STICK_DRIFT_THRESHOLD))
+        self.marker = Marker(x=STICK_DRIFT_MARKER_X)
+        self.all_sprites.add(self.marker)
+
+    @override
+    def dt_tick(self, dt: float) -> None:
+        """Place the marker by whether the drift action is held."""
+        super().dt_tick(dt)
+        held = self.actions.is_held('drift_right')
+        self.marker.rect.x = STICK_DRIFT_MARKER_X + (STICK_DRIFT_MARKER_STEP if held else 0)
+        self.marker.dirty = 1
+        self.actions.begin_frame()
+
+    @override
+    def on_joy_axis_motion_event(self, event: JoyAxisEvent) -> None:
+        """Feed the stick's motion to the action map."""
+        self.actions.handle_event(event)
+
+
+def record_stick_drift(*, mocker, path: Path) -> None:
+    """Record the stick-drift session under the default deadzone, on the stand-in stick."""
+    # GameEngine._shutdown quits pygame; later tests on this worker still need it
+    mocker.patch('pygame.quit')
+    mocker.patch('pygame.display.quit')
+    script = InputScript()
+    script.at(
+        STICK_DRIFT_FRAME,
+        pygame.event.Event(
+            pygame.JOYAXISMOTION,
+            instance_id=STAND_IN_STICK.instance_id,
+            axis=0,
+            value=STICK_DRIFT,
+        ),
+    )
+    record_scripted_session(
+        scene_class=StickDriftScene,
+        script=script,
+        frame_count=STICK_DRIFT_SESSION_FRAMES,
+        path=path,
+        stand_in_devices=[STAND_IN_STICK],
+        random_seed=RANDOM_SEED,
+    )
+
+
+class TestRecordedAxisDeadzone:
+    """``--axis-deadzone`` decides gameplay, so a replay plays the recording's, never its own.
+
+    The recording holds the stick's raw position (a JOYAXISMOTION's value), not the action the
+    deadzone resolved it to: the deadzone is applied again on replay. It is a recorded option
+    (not in ``REPLAY_LOCAL_OPTIONS``), so the replay restores it (``apply_recorded_options``).
+    The 2026-11-24 quantity inventory (row 51) could not tell which, by grep.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='the session runs the real frame loop: each frame moves by its measured frame time'
+    )
+    def test_the_recording_holds_the_raw_stick_position_and_the_deadzone(self, mocker, tmp_path):
+        recording_path = tmp_path / 'stick-drift.jsonl.gz'
+        record_stick_drift(mocker=mocker, path=recording_path)
+
+        trace = read_trace_result(path=recording_path).trace
+        recorded_axis_values = [
+            record['attributes']['value']
+            for frame in trace['frames']
+            for batch in frame.get('event_batches', [])
+            for record in batch
+            if record['type'] == pygame.JOYAXISMOTION
+        ]
+        assert recorded_axis_values == [STICK_DRIFT]
+        assert trace['options']['axis_deadzone'] == DEFAULT_DEADZONE
+        assert 'axis_deadzone' not in REPLAY_LOCAL_OPTIONS
+        # Under the default deadzone the drift held the action: the marker stepped right
+        marker_x_values = {
+            sprite['rect'][0] for frame in trace['frames'] for sprite in frame['sprites']
+        }
+        assert marker_x_values == {
+            STICK_DRIFT_MARKER_X,
+            STICK_DRIFT_MARKER_X + STICK_DRIFT_MARKER_STEP,
+        }
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='the session runs the real frame loop: each frame moves by its measured frame time'
+    )
+    def test_a_replay_given_another_deadzone_plays_the_recorded_one(self, mocker, tmp_path):
+        """Replayed with a deadzone that would swallow the drift, it still matches every frame."""
+        recording_path = tmp_path / 'stick-drift.jsonl.gz'
+        record_stick_drift(mocker=mocker, path=recording_path)
+
+        replay = replay_through_engine(
+            mocker=mocker,
+            scene_class=StickDriftScene,
+            path=recording_path,
+            extra_arguments=('--axis-deadzone', str(WIDE_AXIS_DEADZONE)),
+        )
+
+        assert replay.exit_status == ExitCode.SUCCESS, replay.result.divergence
+        assert replay.result.frames_replayed == STICK_DRIFT_SESSION_FRAMES
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='the session runs the real frame loop: each frame moves by its measured frame time'
+    )
+    def test_without_the_recorded_deadzone_another_one_diverges(self, mocker, tmp_path):
+        """The control: the deadzone really changes gameplay, so the header field is what holds it.
+
+        With ``axis_deadzone`` taken out of the header, the replay's own wide deadzone swallows the
+        drift and the marker never steps: a sprite divergence.
+        """
+        recording_path = tmp_path / 'stick-drift.jsonl.gz'
+        record_stick_drift(mocker=mocker, path=recording_path)
+        rewrite_recording(
+            recording_path=recording_path,
+            change=lambda trace: trace['options'].pop('axis_deadzone'),
+        )
+
+        replay = replay_through_engine(
+            mocker=mocker,
+            scene_class=StickDriftScene,
+            path=recording_path,
+            extra_arguments=('--axis-deadzone', str(WIDE_AXIS_DEADZONE)),
+        )
+
+        assert replay.result.divergence is not None
+        assert replay.result.divergence.kind == SPRITE_DIVERGENCE
+
+
 class TestRecordedDisplaySize:
     """A replay opens its window at the recorded display size, or refuses (BUGS.md #191)."""
 
@@ -2079,6 +2576,7 @@ class TestRecordedDisplaySize:
         assert replay.exit_status == ExitCode.SUCCESS, replay.result.divergence
         assert replay.result.frames_replayed == DISPLAY_SIZE_FRAME_COUNT
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     @pytest.mark.draws_frames
     def test_a_window_that_does_not_open_at_the_recorded_size_is_refused(
         self, mocker, tmp_path, caplog
@@ -2101,7 +2599,29 @@ class TestRecordedDisplaySize:
         )
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('format_version', [2, 3])
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay',
+        'The recording does not hold the size of the display it was made on',
+    )
+    @pytest.mark.parametrize(
+        'format_version',
+        [
+            # A version 2 recording also predates input-state capture and device answers
+            pytest.param(
+                2,
+                marks=[
+                    pytest.mark.expected_log(
+                        'WARNING', 'game.replay', 'recorded before input-state capture'
+                    ),
+                    pytest.mark.expected_log(
+                        'WARNING', 'game.input.devices', 'is not in the recording'
+                    ),
+                ],
+            ),
+            3,
+        ],
+    )
     def test_a_recording_without_a_size_replays_at_its_resolution_with_a_warning(
         self, mocker, tmp_path, caplog, format_version
     ):
@@ -2140,6 +2660,7 @@ class TestRecordedDisplaySize:
         [[800], [800, 0], [800, '480'], [True, 480], '800x480', {'width': 800}],
         ids=['one number', 'zero height', 'text height', 'boolean width', 'text', 'mapping'],
     )
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     def test_a_malformed_size_is_unusable_input(self, mocker, tmp_path, caplog, screen_size):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         rewrite_recording(
@@ -2264,6 +2785,7 @@ class TestHeadless:
             expected_part, got_part = line.split(': ', 1)[1].split(' | ')
             assert expected_part == got_part
 
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'is cut off after')
     @pytest.mark.draws_frames
     def test_truncated_recording_exits_as_unusable_input(self, mocker, tmp_path, capsys):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -2407,6 +2929,14 @@ class TestHeadless:
         assert "audio driver 'coreaudio'" in restarts[0]
         assert '22050 Hz, size 8, 1 output channels, 16 mixing channels' in restarts[0]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'Departure"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include t',
+    )
     @pytest.mark.draws_frames
     def test_a_crashed_headless_replay_reports_where_it_stopped(self, mocker, tmp_path, capsys):
         """A crash ends the replay early: the report says so, not that the replay diverged."""
@@ -2472,6 +3002,7 @@ class TestHeadless:
             )
         assert exit_info.value.code == ExitCode.CANNOT_WRITE_OUTPUT
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Replay diverged at frame')
     @pytest.mark.draws_frames
     def test_start_async_drives_a_watched_replay_with_its_viewer(self, mocker, tmp_path):
         """In a browser a watched replay's outer ticks are the page's (run_watched_replay_async)."""
@@ -2589,6 +3120,11 @@ class TestHeadless:
             f'then the run ended with {ExitCode.TERMINATED.describe()}\n'
         )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        '--headless: the mixer could not start on the dummy audio driver (no au',
+    )
     def test_headless_runs_without_audio_when_the_dummy_mixer_cannot_start(
         self, mocker, monkeypatch, caplog
     ):
@@ -2652,6 +3188,12 @@ class TestHeadlessDriverRestore:
             assert os.environ['SDL_VIDEODRIVER'] == UNUSED_VIDEO_DRIVER
             assert environment_holds(name='SDL_AUDIODRIVER', value=None)
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'The teardown failed')
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include t',
+    )
     def test_a_failed_teardown_still_puts_the_driver_variables_back(self, mocker, monkeypatch):
         """The variables come back even when _shutdown raises (logged; the run's exit is 70)."""
         with engine_run_environment(mocker):
@@ -2887,12 +3429,13 @@ class TestReplayReport:
         options = ReplayOptions(headless=True, digest_path='digests.jsonl')
         assert options.digest_path == Path('digests.jsonl')
         assert options.exit_policy is ReplayExitPolicy.RESULT
+        assert ReplayOptions.model_config.get('frozen') is True
+        # Built from parsed command-line values (untyped), so a bad or unknown option is real input,
+        # reached here only by writing it (ty suppressions, the owner's yes, 2026-11-29)
         with pytest.raises(ValidationError):
-            options.headless = False
+            ReplayOptions(fps_source='sometimes')  # ty: ignore[invalid-argument-type]
         with pytest.raises(ValidationError):
-            ReplayOptions(fps_source='sometimes')
-        with pytest.raises(ValidationError):
-            ReplayOptions(no_such_option=3)  # pyright: ignore[reportCallIssue] - the unknown option under test
+            ReplayOptions(no_such_option=3)  # pyright: ignore[reportCallIssue]  # ty: ignore[unknown-argument]
 
     @pytest.mark.draws_frames
     def test_the_sources_keep_the_options_they_were_given(self, mocker, tmp_path):
@@ -3087,6 +3630,14 @@ class TestRealInputBlocking:
         assert engine.replay_sources.result.end_reason == 'end_of_recording'
         assert blocked_states() == states_before
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'Departure"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include t',
+    )
     @pytest.mark.draws_frames
     def test_the_blocked_state_comes_back_after_an_error_mid_replay(self, mocker, tmp_path):
         observed: dict[str, bool] = {}
@@ -3825,6 +4376,11 @@ class TestStepBack:
         assert sources.result.divergence is None
         GoldenTraceSceneManager.uninstall()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay',
+        '--replay-pause-at-frame is ignored with --headless: nobody could unpau',
+    )
     @pytest.mark.draws_frames
     def test_headless_pause_at_frame_does_not_pause(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -3838,6 +4394,9 @@ class TestStepBack:
         assert exit_info.value.code == ExitCode.SUCCESS
         assert '--replay-pause-at-frame is ignored with --headless' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', '--replay-pause-at-frame is ignored without --replay-trace'
+    )
     def test_pause_at_frame_without_a_replay_is_ignored_with_a_warning(self, caplog):
         with constructed_engine('--replay-pause-at-frame', '3'):
             pass
@@ -3990,6 +4549,7 @@ class TestStepBack:
         assert sources.stop_requested
         assert sources.result.restart_frame == 9
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Replay diverged at frame')
     @pytest.mark.draws_frames
     @LIVE_MOUSE_FOCUS_FRAMES_VARY
     def test_step_back_from_a_divergence_relaunches_the_replay(self, mocker, tmp_path):
@@ -4157,6 +4717,7 @@ class TestBookmarkedCopy:
             )
         assert original_path.read_bytes() == original_bytes
 
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'is cut off after')
     @pytest.mark.draws_frames
     def test_a_truncated_recordings_copy_still_ends_truncated(self, mocker, tmp_path):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -4174,6 +4735,7 @@ class TestBookmarkedCopy:
         write_bookmarked_copy(recording_path=destination, bookmarks=[3], destination=destination)
         assert read_trace_result(path=destination).trace['source_truncated'] is True
 
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'is cut off after')
     @pytest.mark.draws_frames
     def test_a_restart_onto_a_truncated_recordings_copy_keeps_the_banner(self, mocker, tmp_path):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -4195,6 +4757,12 @@ class TestBookmarkedCopy:
         assert sources.result.end_reason == 'truncated'
         GoldenTraceSceneManager.uninstall()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording; answe',
+    )
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'The recording is format version')
     @pytest.mark.draws_frames
     def test_a_version_two_recordings_copy_replays_as_version_two(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -4212,6 +4780,7 @@ class TestBookmarkedCopy:
         ]
         assert len(warnings) == 1
 
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'The recording is format version')
     def test_a_version_two_copy_compares_no_markers(self):
         frame = recorded_frame(frame_number=0)
         frame['control_events'] = [{'kind': 'playback', 'scope': 'demo'}]
@@ -4463,6 +5032,7 @@ class TestBookmarks:
             'no recording file to copy the bookmarks into'
         )
 
+    @pytest.mark.expected_log('ERROR', 'game.replay', 'Could not save bookmarks')
     @pytest.mark.draws_frames
     def test_a_save_that_cannot_be_written_says_so(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -4481,6 +5051,7 @@ class TestBookmarks:
         )
         assert 'Could not save bookmarks' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Replay diverged at frame')
     @pytest.mark.draws_frames
     @LIVE_MOUSE_FOCUS_FRAMES_VARY
     def test_restart_carries_unsaved_bookmarks(self, mocker, tmp_path):
@@ -4502,6 +5073,9 @@ class TestBookmarks:
         command = relaunch.call_args.kwargs['command']
         assert command[-4:] == ['--replay-trace', str(copy_path), '--replay-pause-at-frame', '3']
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Replay diverged at frame')
+    @pytest.mark.expected_log('ERROR', 'game.replay', 'Could not save bookmarks')
+    @pytest.mark.expected_log('WARNING', 'game.engine', 'Restarting without the bookmarks')
     @pytest.mark.draws_frames
     @LIVE_MOUSE_FOCUS_FRAMES_VARY
     def test_a_restart_whose_copy_cannot_be_saved_warns_about_the_lost_bookmarks(
@@ -4709,6 +5283,7 @@ class TestEventMerge:
             2,
         )
         assert divergence.expected is None
+        assert isinstance(divergence.actual, dict)
         assert divergence.actual['type'] == pygame.USEREVENT + 42
 
     @pytest.mark.draws_frames
@@ -4952,6 +5527,7 @@ class TestRecordedBatchMerging:
         ]
         assert len(notes) == 1
 
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'recorded joystick event for instance')
     def test_a_start_frames_redelivered_event_without_its_device_is_dropped(self, caplog):
         """A playback's held joystick event whose device was never opened is not delivered."""
         frame = {
@@ -4969,6 +5545,7 @@ class TestRecordedBatchMerging:
         assert batch == []
         assert 'instance 7 has no device; dropped' in caplog.text
 
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'recorded joystick event for instance')
     def test_a_resumed_frames_redelivered_events_are_served_and_matched(self, caplog):
         """After a scope the held events come first; a held post not made again diverges.
 
@@ -5057,6 +5634,7 @@ class TestReferences:
         assert engine.replay_sources is not None
         assert engine.replay_sources.result.divergence is None
 
+    @pytest.mark.expected_log('WARNING', 'game.replay', 'recorded joystick event for instance')
     @pytest.mark.draws_frames
     def test_unmappable_joystick_event_is_dropped_with_a_warning(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -5434,6 +6012,7 @@ class TestAuditReplayRuns:
             frame_digest(frame_record=sampled_part(frame=frame)) for frame in recorded_frames
         ]
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --replay-digest')
     @pytest.mark.draws_frames
     def test_an_unwritable_digest_file_is_refused_before_the_run(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -5452,6 +6031,7 @@ class TestAuditReplayRuns:
         assert '--replay-digest' in refusals[0].getMessage()
         assert refusals[0].exc_info is None
 
+    @pytest.mark.expected_log('ERROR', 'game.replay', 'Could not write the digest file')
     @pytest.mark.draws_frames
     def test_a_digest_file_that_cannot_be_written_at_the_end_still_reports(
         self, mocker, tmp_path, capsys, caplog
@@ -5476,6 +6056,7 @@ class TestAuditReplayRuns:
         assert len(failures) == 1
         assert failures[0].exc_info is None
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Replay diverged at frame')
     @pytest.mark.draws_frames
     @LIVE_MOUSE_FOCUS_FRAMES_VARY
     def test_the_digest_file_of_a_diverged_replay_ends_with_its_divergence(self, mocker, tmp_path):
@@ -5552,6 +6133,9 @@ class TestAuditOption:
         assert handlers_while_auditing == [game_engine_module.exit_on_signal]
         assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', 'Audit failed: the two replays differ first at frame'
+    )
     @pytest.mark.draws_frames
     def test_a_nondeterministic_audit_exits_as_audit_nondeterministic_and_logs_why(
         self, mocker, tmp_path, caplog
@@ -5573,6 +6157,7 @@ class TestAuditOption:
         assert exit_info.value.code == ExitCode.AUDIT_NONDETERMINISTIC
         assert 'differ first at frame 1' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Audit could not run: replay run')
     @pytest.mark.draws_frames
     def test_an_audit_run_error_exits_with_an_internal_error_and_logs_it(
         self, mocker, tmp_path, caplog
@@ -5591,12 +6176,16 @@ class TestAuditOption:
         assert exit_info.value.code == ExitCode.INTERNAL_ERROR
         assert 'without its digests' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', '--audit needs --replay-trace PATH: the recording to audit'
+    )
     def test_audit_without_replay_trace_is_refused(self, caplog):
         with pytest.raises(SystemExit) as exit_info, constructed_engine('--audit'):
             pass
         assert exit_info.value.code == ExitCode.OPTIONS_REFUSED
         assert '--audit needs --replay-trace' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot audit')
     @pytest.mark.draws_frames
     def test_audit_with_real_replay_fps_is_refused(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -5612,6 +6201,9 @@ class TestAuditOption:
         assert '--audit compares recorded FPS events' in caplog.text
         audit_spy.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', '--replay-digest is ignored without --replay-trace'
+    )
     def test_replay_digest_without_replay_trace_warns_and_is_ignored(self, caplog):
         with constructed_engine('--replay-digest', 'digests.jsonl') as engine:
             assert engine.replay_sources is None
@@ -5620,6 +6212,7 @@ class TestAuditOption:
     def test_a_recording_cannot_override_the_audit_options(self):
         assert {'audit', 'replay_digest', 'headless'} <= REPLAY_LOCAL_OPTIONS
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot audit')
     @pytest.mark.draws_frames
     def test_a_truncated_recording_is_refused_before_the_audit_starts(
         self, mocker, tmp_path, caplog
@@ -5643,6 +6236,7 @@ class TestAuditOption:
         assert f'Replaying {recording_path}' not in caplog.text
         audit_spy.assert_not_called()
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot audit')
     @pytest.mark.draws_frames
     def test_audit_under_an_interpreter_that_ignores_the_environment_is_refused(
         self, mocker, tmp_path, caplog
@@ -5965,6 +6559,7 @@ class TestProcessingComparison:
             (('--max-processing-slowdown', '5'), '--compare-processing needs --headless'),
         ],
     )
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot compare the processing times of')
     def test_unsound_comparisons_are_refused(self, mocker, tmp_path, caplog, arguments, message):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         new_path = tmp_path / 'rebaselined.jsonl.gz'
@@ -5978,6 +6573,7 @@ class TestProcessingComparison:
         assert not new_path.exists()
 
     @pytest.mark.draws_frames
+    @pytest.mark.expected_log('WARNING', 'game.engine', 'is ignored without --replay-trace')
     @pytest.mark.parametrize(
         'arguments', [('--compare-processing',), ('--max-processing-slowdown', '5')]
     )
@@ -6233,6 +6829,9 @@ class TestRebaselineHistory:
         # Exactly the frames drawn differently, and no others
         assert changed == drawn_differently
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.rebaseline', 'The rebaseline lost recorded input: ended at frame'
+    )
     @pytest.mark.draws_frames
     def test_a_rebaseline_that_ends_early_stacks_only_the_frames_it_ran(self, mocker, tmp_path):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -6260,6 +6859,9 @@ class TestRebaselineHistory:
 class TestRebaselineEndedByTheGamesOwnExit:
     """A game's own sys.exit during --rebaseline: success ends it early, failure writes nothing."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.rebaseline', 'The rebaseline lost recorded input: ended at frame'
+    )
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('exit_status', [0, None])
     def test_a_games_own_successful_exit_ends_the_rebaseline_early(
@@ -6298,6 +6900,7 @@ class TestRebaselineEndedByTheGamesOwnExit:
         assert engine.replay_sources.result.divergence is None
         assert engine.replay_sources.result.end_reason == 'end_of_recording'
 
+    @pytest.mark.expected_log('WARNING', 'game.replay.rebaseline', 'The rebaseline ended early;')
     @pytest.mark.draws_frames
     def test_a_games_own_failing_exit_writes_nothing(self, mocker, tmp_path, capsys):
         """A failure status says the run did not succeed: it is kept, and NEW is not written."""
@@ -6469,6 +7072,15 @@ class TestRebaseline:
         assert engine.replay_sources is not None
         assert engine.replay_sources.result.divergence is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'Departure"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include t',
+    )
+    @pytest.mark.expected_log('WARNING', 'game.replay.rebaseline', 'The rebaseline ended early;')
     @pytest.mark.draws_frames
     def test_a_crashed_rebaseline_writes_nothing(self, mocker, tmp_path, capsys):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -6509,6 +7121,7 @@ class TestRebaseline:
             ),
         ],
     )
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot rebaseline')
     def test_an_unsound_rebaseline_is_refused(self, mocker, tmp_path, caplog, arguments, message):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         recording_bytes = recording_path.read_bytes()
@@ -6528,6 +7141,9 @@ class TestRebaseline:
         assert not other_path.exists()
         assert recording_path.read_bytes() == recording_bytes
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', '--rebaseline needs --replay-trace OLD: the recording to rebaseline'
+    )
     def test_rebaseline_needs_a_recording_to_replay(self, mocker, tmp_path, caplog):
         new_path = tmp_path / 'rebaselined.jsonl.gz'
         with engine_run_environment(mocker), pytest.raises(SystemExit) as exit_info:
@@ -6536,6 +7152,7 @@ class TestRebaseline:
         assert '--rebaseline needs --replay-trace' in caplog.text
         assert not new_path.exists()
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
     def test_an_unusable_recording_is_refused(self, mocker, tmp_path):
         recording_path = tmp_path / 'not-a-recording.jsonl.gz'
         recording_path.write_text('nonsense', encoding='utf-8')
@@ -6663,9 +7280,9 @@ class TestRebaseline:
             f'Rebaselined 7 frames to {new_path}: the run differs (at 7: length recording '
             'frames expected 10, got 7)'
         )
-        with pytest.raises(ValidationError):
-            summary.frames_differing = 3
+        assert type(summary).model_config.get('frozen') is True
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot rebaseline')
     @pytest.mark.draws_frames
     def test_a_partial_file_that_is_the_recording_is_refused(self, mocker, tmp_path, caplog):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -6679,6 +7296,7 @@ class TestRebaseline:
         assert old_path.read_bytes() == recording_bytes
         assert not new_path.exists()
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --rebaseline')
     @pytest.mark.draws_frames
     def test_an_unwritable_new_recording_is_refused_before_the_run(
         self, mocker, tmp_path, caplog, capsys
@@ -6700,6 +7318,9 @@ class TestRebaseline:
         # Refused before the replay ran: no report, no summary
         assert not capsys.readouterr().out
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.replay.rebaseline', 'Could not move the rebaselined recording'
+    )
     @pytest.mark.draws_frames
     def test_a_failed_final_move_keeps_the_partial_file(self, mocker, tmp_path, caplog, capsys):
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
@@ -6716,6 +7337,9 @@ class TestRebaseline:
         assert str(partial_path) in caplog.text
         assert f'could not be moved to {new_path}' in capsys.readouterr().out
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.rebaseline', 'The rebaseline lost recorded input'
+    )
     @pytest.mark.draws_frames
     def test_recorded_input_the_run_never_pumped_is_reported(
         self, mocker, tmp_path, capsys, caplog
@@ -6747,6 +7371,9 @@ class TestRebaseline:
         assert '1 recorded input event not delivered' in caplog.text
         assert len(read_trace_result(path=new_path).trace['frames']) == frame_count
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.rebaseline', 'The rebaseline lost recorded input: ended at frame'
+    )
     @pytest.mark.draws_frames
     def test_a_run_that_ends_before_the_recording_does_is_reported(
         self, mocker, tmp_path, capsys, caplog

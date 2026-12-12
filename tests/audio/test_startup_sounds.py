@@ -7,7 +7,12 @@ before the game is built (``finish``).
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 from glitchygames.audio.effects import Effect, Tone
 from glitchygames.audio.engine import AudioEngine
@@ -31,40 +36,35 @@ EFFECTS = tuple(_effect(f'tone_{index}', 220.0 + 20.0 * index) for index in rang
 
 
 class CostlyAudio:
-    """An audio engine stand-in whose every sound costs a fixed time on a fake counter."""
+    """A real audio engine whose every compile costs a fixed time on a fake counter."""
 
-    def __init__(self, *, seconds_per_sound: float) -> None:
-        """Start the counter at zero."""
-        self.now = 0.0
+    def __init__(self, mocker: MockerFixture, *, seconds_per_sound: float) -> None:
+        """Make the engine and watch its sound requests; the counter starts at zero."""
+        self.engine = AudioEngine(partition=NO_CHANNELS)
+        self._requests = mocker.spy(self.engine, 'sound')
         self.seconds_per_sound = seconds_per_sound
-        self.requested: list[object] = []
 
-    def sound(self, source: object) -> str:
-        """Record the request and spend its time.
-
-        Returns:
-            A name for the sound.
-        """
-        self.requested.append(source)
-        self.now += self.seconds_per_sound
-        return f'sound {len(self.requested)}'
+    @property
+    def requested(self) -> list[object]:
+        """The sources asked for, in order."""
+        return [call.args[0] for call in self._requests.call_args_list]
 
     def counter(self) -> float:
-        """Return the fake time.
+        """Return the fake time: the compiles so far, each at its fixed cost.
 
         Returns:
             Seconds.
         """
-        return self.now
+        return self._requests.call_count * self.seconds_per_sound
 
 
-def _startup(audio: CostlyAudio) -> StartupSounds:
-    return StartupSounds(audio=audio, sources=EFFECTS, counter=audio.counter)  # type: ignore[arg-type]
+def _startup(audio: CostlyAudio, *, sources: tuple[Effect, ...] = EFFECTS) -> StartupSounds:
+    return StartupSounds(audio=audio.engine, sources=sources, counter=audio.counter)
 
 
-def test_a_slice_stops_once_its_time_is_used():
+def test_a_slice_stops_once_its_time_is_used(mocker):
     """With 3 ms a sound and a 7 ms slice, three compile (the third crosses the budget)."""
-    audio = CostlyAudio(seconds_per_sound=0.003)
+    audio = CostlyAudio(mocker, seconds_per_sound=0.003)
     startup = _startup(audio)
 
     startup.compile_for(0.007)
@@ -73,9 +73,9 @@ def test_a_slice_stops_once_its_time_is_used():
     assert startup.remaining == 2
 
 
-def test_a_slice_always_compiles_one_sound():
+def test_a_slice_always_compiles_one_sound(mocker):
     """Even with no time, a slice makes progress (a sound longer than a frame delays it once)."""
-    audio = CostlyAudio(seconds_per_sound=0.050)
+    audio = CostlyAudio(mocker, seconds_per_sound=0.050)
     startup = _startup(audio)
 
     startup.compile_for(0.0)
@@ -83,9 +83,9 @@ def test_a_slice_always_compiles_one_sound():
     assert audio.requested == [EFFECTS[0]]
 
 
-def test_finish_compiles_the_rest_once_in_order():
+def test_finish_compiles_the_rest_once_in_order(mocker):
     """Finish takes what the slices left; each sound is asked for exactly once, in order."""
-    audio = CostlyAudio(seconds_per_sound=0.003)
+    audio = CostlyAudio(mocker, seconds_per_sound=0.003)
     startup = _startup(audio)
     startup.compile_for(0.004)
 
@@ -97,10 +97,10 @@ def test_finish_compiles_the_rest_once_in_order():
     assert startup.remaining == 0
 
 
-def test_with_nothing_declared_every_call_does_nothing():
+def test_with_nothing_declared_every_call_does_nothing(mocker):
     """A game that declares no sounds compiles none."""
-    audio = CostlyAudio(seconds_per_sound=0.003)
-    startup = StartupSounds(audio=audio, sources=(), counter=audio.counter)  # type: ignore[arg-type]
+    audio = CostlyAudio(mocker, seconds_per_sound=0.003)
+    startup = _startup(audio, sources=())
 
     startup.compile_for(1.0)
     startup.finish()
@@ -133,9 +133,9 @@ def test_the_default_counter_is_the_engines_raw_counter(mocker):
 
 
 @pytest.mark.parametrize('seconds', [-1.0, float('nan')])
-def test_a_slice_of_no_real_length_still_compiles_one(seconds):
+def test_a_slice_of_no_real_length_still_compiles_one(seconds, mocker):
     """A negative or NaN budget is treated as none: one sound, then the slice ends."""
-    audio = CostlyAudio(seconds_per_sound=0.001)
+    audio = CostlyAudio(mocker, seconds_per_sound=0.001)
     startup = _startup(audio)
 
     startup.compile_for(seconds)

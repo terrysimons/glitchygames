@@ -9,6 +9,10 @@ from typing import NamedTuple, cast
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_manager,
+)
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.canvas_interfaces import (
@@ -16,12 +20,12 @@ from bitmappy.canvas_interfaces import (
     AnimatedCanvasRenderer,
     AnimatedSpriteSerializer,
 )
-from bitmappy.file_io import FileIOManager
-from bitmappy.frame_operations import FrameOperationManager
 from bitmappy.pixel_sprite import BitmapPixelSprite
+from glitchygames.checks import required
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
-from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.sprites.animated import MIRRORED_CACHE_KEY, AnimatedSprite, SpriteFrame
 
 # Constants
 CANVAS_SIZE = 4
@@ -254,7 +258,8 @@ class TestUpdateBorderThickness:
     def test_border_thickness_change_clears_pixel_cache(self, mocker):
         """Test that changing border thickness clears BitmapPixelSprite.PIXEL_CACHE."""
         # Set up initial cache entry
-        BitmapPixelSprite.PIXEL_CACHE['test_key'] = 'test_value'  # type: ignore[invalid-assignment]
+        cached_key = ((1, 2, 3), 99)
+        BitmapPixelSprite.PIXEL_CACHE[cached_key] = pygame.Surface((1, 1))
 
         canvas, _ = _make_canvas(
             mocker,
@@ -270,7 +275,7 @@ class TestUpdateBorderThickness:
         canvas.pixel_height = 2
         canvas._update_border_thickness()
         # Cache should be cleared on thickness change
-        assert 'test_key' not in BitmapPixelSprite.PIXEL_CACHE
+        assert cached_key not in BitmapPixelSprite.PIXEL_CACHE
 
 
 class TestSetFrame:
@@ -486,41 +491,27 @@ class TestShouldTrackFrameSelection:
         parent = mocker.Mock()
         parent.undo_redo_manager = mocker.Mock()
         parent.applying_undo_redo = True
-        parent._creating_frame = False
-        parent._creating_animation = False
+        parent.selection_recording_paused = False
         canvas.parent_scene = parent
         assert canvas._should_track_frame_selection() is False
 
-    def test_returns_false_when_creating_frame(self, mocker):
-        """Test returns False when _creating_frame is True."""
+    def test_returns_false_while_the_editor_pauses_selection_recording(self, mocker):
+        """An action that selects as part of itself (BitmapEditorScene.selection_not_recorded)."""
         canvas, _ = _make_canvas(mocker)
         parent = mocker.Mock()
         parent.undo_redo_manager = mocker.Mock()
         parent.applying_undo_redo = False
-        parent._creating_frame = True
-        parent._creating_animation = False
-        canvas.parent_scene = parent
-        assert canvas._should_track_frame_selection() is False
-
-    def test_returns_false_when_creating_animation(self, mocker):
-        """Test returns False when _creating_animation is True."""
-        canvas, _ = _make_canvas(mocker)
-        parent = mocker.Mock()
-        parent.undo_redo_manager = mocker.Mock()
-        parent.applying_undo_redo = False
-        parent._creating_frame = False
-        parent._creating_animation = True
+        parent.selection_recording_paused = True
         canvas.parent_scene = parent
         assert canvas._should_track_frame_selection() is False
 
     def test_returns_true_when_all_conditions_met(self, mocker):
-        """Test returns True when parent has undo manager and no flags set."""
+        """Test returns True when parent has undo manager and recording is not paused."""
         canvas, _ = _make_canvas(mocker)
         parent = mocker.Mock()
         parent.undo_redo_manager = mocker.Mock()
         parent.applying_undo_redo = False
-        parent._creating_frame = False
-        parent._creating_animation = False
+        parent.selection_recording_paused = False
         canvas.parent_scene = parent
         assert canvas._should_track_frame_selection() is True
 
@@ -551,6 +542,9 @@ class TestGetCurrentFramePixels:
             assert len(pixel) == 4
             assert pixel[3] == 255  # Full opacity
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', "Animation 'idle' or frame 0 not found"
+    )
     def test_fallback_to_canvas_pixels(self, mocker):
         """Test falls back to canvas pixels when no animated sprite data."""
         canvas, _ = _make_canvas(mocker)
@@ -630,6 +624,16 @@ class TestForceRedraw:
 
         # _make_animated_sprite_with_frames colours frame 1 (50, 30, 20)
         assert _rgb_at(canvas.image, 8, 8) == (50, 30, 20)
+
+    @pytest.mark.parametrize(('dirty_before', 'dirty_after'), [(0, 1), (1, 1), (2, 2)])
+    def test_force_redraw_marks_the_canvas_to_be_drawn(self, mocker, dirty_before, dirty_after):
+        """A repaint is marked dirty, so the display draws it; "always dirty" (2) stays as it is."""
+        canvas, _ = _make_canvas(mocker)
+        canvas.dirty = dirty_before
+
+        canvas.force_redraw()
+
+        assert canvas.dirty == dirty_after
 
 
 class TestUpdate:
@@ -833,23 +837,47 @@ class TestUpdateAnimation:
         animated_sprite.update.assert_called_once_with(0.016)
 
 
-class TestClearSurfaceCache:
-    """Test _clear_surface_cache method."""
+class _PixelDataFrame:
+    """A drag frame with only get/set_pixel_data (no pixel list): the drag's slow path."""
 
-    def test_clears_matching_cache_key(self, mocker):
-        """Test _clear_surface_cache removes the current frame's cache entry."""
-        canvas, animated_sprite = _make_canvas(mocker)
-        cache_key = f'{canvas.current_animation}_{canvas.current_frame}'
-        animated_sprite._surface_cache[cache_key] = pygame.Surface((4, 4))
-        canvas._clear_surface_cache()
-        assert cache_key not in animated_sprite._surface_cache
+    def __init__(self) -> None:
+        self.stored: list[tuple[int, ...]] = [(0, 0, 0, 255)] * 4
 
-    def test_does_not_clear_other_cache_keys(self, mocker):
-        """Test _clear_surface_cache preserves other cache entries."""
+    def get_pixel_data(self) -> list[tuple[int, ...]]:
+        return list(self.stored)
+
+    def set_pixel_data(self, pixels: list[tuple[int, ...]]) -> None:
+        self.stored[:] = pixels
+
+
+class TestAPixelWrittenDuringADragForgetsItsFramesSurfaces:
+    """The surfaces cached for the dragged frame show its old pixels: they go, others stay.
+
+    The cache is keyed by frame (AnimatedSprite.forget_frame_surfaces), not by the canvas's
+    '<animation>_<frame>' place.
+    """
+
+    def test_the_drag_frames_surfaces_are_forgotten_mirror_included(self, mocker):
         canvas, animated_sprite = _make_canvas(mocker)
-        animated_sprite._surface_cache['other_key'] = pygame.Surface((4, 4))
-        canvas._clear_surface_cache()
-        assert 'other_key' in animated_sprite._surface_cache
+        drag_frame = _PixelDataFrame()
+        canvas._drag_frame = drag_frame
+        animated_sprite._surface_cache[drag_frame] = pygame.Surface((4, 4))
+        animated_sprite._surface_cache[drag_frame, MIRRORED_CACHE_KEY] = pygame.Surface((4, 4))
+
+        canvas._update_drag_frame_pixel(1, (255, 0, 0, 255))
+
+        assert drag_frame not in animated_sprite._surface_cache
+        assert (drag_frame, MIRRORED_CACHE_KEY) not in animated_sprite._surface_cache
+
+    def test_other_frames_surfaces_are_kept(self, mocker):
+        canvas, animated_sprite = _make_canvas(mocker)
+        canvas._drag_frame = _PixelDataFrame()
+        other_frame = _PixelDataFrame()
+        animated_sprite._surface_cache[other_frame] = pygame.Surface((4, 4))
+
+        canvas._update_drag_frame_pixel(1, (255, 0, 0, 255))
+
+        assert other_frame in animated_sprite._surface_cache
 
 
 class TestCleanupDragState:
@@ -871,14 +899,14 @@ class TestCleanupDragState:
         canvas._cleanup_drag_state()
         assert canvas._drag_pixels == {}
 
-    def test_cleanup_removes_redraw_counter(self, mocker):
-        """Test _cleanup_drag_state removes _drag_redraw_counter."""
+    def test_cleanup_drops_a_pending_frame_rebuild(self, mocker):
+        """Ending a drag leaves no rebuild pending: the button-up flush has rebuilt the frame."""
         canvas, _ = _make_canvas(mocker)
         canvas._drag_active = True
         canvas._drag_pixels = {}
-        canvas._drag_redraw_counter = 5
+        canvas._drag_frame_painted = True
         canvas._cleanup_drag_state()
-        assert not hasattr(canvas, '_drag_redraw_counter')
+        assert canvas._drag_frame_painted is False
 
 
 class TestGetCanvasSurface:
@@ -891,16 +919,17 @@ class TestGetCanvasSurface:
         assert surface.get_width() == CANVAS_SIZE
         assert surface.get_height() == CANVAS_SIZE
 
-    def test_magenta_pixels_produce_surface(self, mocker):
-        """Test get_canvas_surface handles magenta pixels without error."""
+    def test_only_alpha_zero_pixels_are_transparent(self, mocker):
+        """The film strip's surface hides the key only: opaque magenta is a color (version 2)."""
         canvas, _ = _make_canvas(mocker)
-        canvas.pixels = [MAGENTA_RGBA] * PIXEL_COUNT
+        canvas.pixels = [TRANSPARENCY_KEY_COLOR] * PIXEL_COUNT
         canvas.pixels[1] = RED_RGBA
+        canvas.pixels[2] = MAGENTA_RGBA
         surface = canvas.get_canvas_surface()
         assert surface.get_width() == CANVAS_SIZE
-        # Magenta becomes fully transparent for the film strip; other colours stay
         assert surface.get_at((0, 0)).a == 0
         assert tuple(surface.get_at((1, 0))) == RED_RGBA
+        assert tuple(surface.get_at((2, 0))) == MAGENTA_RGBA
 
 
 class TestHoverTracking:
@@ -1066,18 +1095,6 @@ class UndoFrameRecorder:
         self.current_frames.append((animation, frame))
 
 
-class StrokeRecorder:
-    """Canvas operation tracker stand-in that records the pixel strokes submitted for undo."""
-
-    def __init__(self) -> None:
-        """Start with no strokes."""
-        self.strokes: list[tuple[str, int, list[tuple[object, ...]]]] = []
-
-    def add_frame_pixel_changes(self, animation: str, frame: int, pixels: list) -> None:
-        """Record a stroke on a frame."""
-        self.strokes.append((animation, frame, list(pixels)))
-
-
 class ParentSceneStandIn:
     """The parts of BitmapEditorScene the canvas talks to."""
 
@@ -1089,6 +1106,16 @@ class ParentSceneStandIn:
         self.debug_text = type('DebugText', (), {'text': ''})()
         self.ai_sprite_position_updates = 0
         self.new_undo_histories = 0
+        self.selection_recording_paused = False
+        # True while an undo or redo is applied (BitmapEditorScene.applying_undo_redo)
+        self.applying_undo_redo = False
+        # The editor's pending pixel changes and how many times they were submitted
+        self.current_pixel_changes_dict: dict[tuple[int, int], tuple[object, ...]] = {}
+        self.pixel_change_submits = 0
+
+    def _submit_pixel_changes_if_ready(self) -> None:
+        """Count a submit of the pending pixel changes (the editor makes them an undo step)."""
+        self.pixel_change_submits += 1
 
     def _update_ai_sprite_position(self) -> None:
         """Count AI sprite position updates."""
@@ -1125,6 +1152,19 @@ def _make_real_canvas(frame_count=3, animation_name='idle'):
         pixel_height=PIXEL_HEIGHT,
     )
     return canvas, animated_sprite
+
+
+def _canvas_event(canvas, *, pixel_x, pixel_y, offset):
+    """Build a mouse event inside one canvas pixel, ``offset`` screen pixels into its cell.
+
+    Returns:
+        The event.
+
+    """
+    return _event_at(
+        x=canvas.rect.x + pixel_x * canvas.pixel_width + offset,
+        y=canvas.rect.y + pixel_y * canvas.pixel_height + offset,
+    )
 
 
 def _event_at(*, x, y):
@@ -1448,6 +1488,9 @@ class TestMouseEditing:
             for y in range(CANVAS_SIZE)
         )
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Flood fill coordinates out of bounds: (-1, 0)'
+    )
     def test_flood_fill_out_of_bounds_and_same_colour_change_nothing(self):
         """Flood fill outside the canvas, or with the colour already there, does nothing."""
         canvas, _ = _make_real_canvas()
@@ -1479,7 +1522,11 @@ class TestMouseEditing:
             )
 
         assert set(canvas._drag_pixels) == {(0, 0), (1, 0), (2, 0)}
-        # Every third drag event redraws and tells the film strips
+        # The drag events only mark the frame painted; its once-a-frame rebuild tells the film
+        # strips, once
+        assert parent_scene.film_strip_coordinator.names() == []
+        canvas.rebuild_frame_painted_by_drag()
+        canvas.rebuild_frame_painted_by_drag()
         assert parent_scene.film_strip_coordinator.names() == ['pixel_update']
 
         canvas.on_left_mouse_button_up_event(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(0, 0)))
@@ -1490,20 +1537,14 @@ class TestMouseEditing:
         assert canvas._drag_pixels == {}
         assert not hasattr(canvas, '_drag_frame')
 
-    def test_drag_stroke_reaches_undo(self):
-        """A real click-and-drag stroke is recorded for undo, every pixel of it (BUGS.md #101).
+    def test_drag_stroke_reaches_undo(self, bitmap_editor):
+        """A real click-and-drag stroke is one undo step, every pixel of it (BUGS.md #101).
 
         The release submitted drag pixels only when there were none, and the scene's submit
         used the click's pixel alone, so the dragged pixels never reached undo.
         """
-        canvas, animated_sprite = _make_real_canvas()
-        original_pixels = animated_sprite._animations['idle'][0].get_pixel_data()
-        parent_scene = ParentSceneStandIn()
-        parent_scene.canvas = canvas
-        parent_scene.canvas_operation_tracker = StrokeRecorder()
-        frame_operations = FrameOperationManager(parent_scene)
-        parent_scene._submit_pixel_changes_if_ready = frame_operations.submit_pixel_changes_if_ready
-        canvas.parent_scene = parent_scene
+        canvas = bitmap_editor.canvas
+        original_pixels = list(canvas.pixels[:3])
         canvas.active_color = RED_RGBA
 
         canvas.on_left_mouse_button_down_event(
@@ -1527,20 +1568,12 @@ class TestMouseEditing:
             ),
         )
         # The editor's generic button-up handler submits whatever is still pending
-        frame_operations.submit_pixel_changes_if_ready()
+        bitmap_editor._submit_pixel_changes_if_ready()
+        assert [tuple(pixel) for pixel in canvas.pixels[:3]] == [RED_RGBA] * 3
 
-        recorded_changes = {
-            (x, y): (old_color, new_color)
-            for _animation, _frame, pixels in parent_scene.canvas_operation_tracker.strokes
-            for x, y, old_color, new_color in pixels
-        }
-        assert recorded_changes == {
-            (pixel_x, 0): (original_pixels[pixel_x], RED_RGBA) for pixel_x in (0, 1, 2)
-        }
-        assert all(
-            animation == 'idle' and frame == 0
-            for animation, frame, _pixels in parent_scene.canvas_operation_tracker.strokes
-        )
+        bitmap_editor.handle_undo()
+
+        assert list(canvas.pixels[:3]) == original_pixels
 
     def test_drag_outside_the_canvas_is_ignored(self):
         """Drag events outside the canvas paint nothing and start no drag."""
@@ -1646,7 +1679,7 @@ class TestDragFrameHelpers:
         canvas._drag_frame = bare_frame
 
         assert canvas._get_old_pixel_color(0) == BLUE_RGBA
-        assert canvas._get_old_pixel_color(5) == MAGENTA_RGBA
+        assert canvas._get_old_pixel_color(5) == TRANSPARENCY_KEY_COLOR
 
     def test_update_falls_back_to_set_pixel_data(self):
         """A frame without a pixel list is updated through get/set_pixel_data."""
@@ -1664,14 +1697,15 @@ class TestDragFrameHelpers:
                 """Replace the stored pixels."""
                 stored_pixels[:] = pixels
 
-        canvas._drag_frame = BareFrame()
-        animated_sprite._surface_cache = {'idle_0': 'cached'}
+        drag_frame = BareFrame()
+        canvas._drag_frame = drag_frame
+        animated_sprite._surface_cache = {drag_frame: 'cached'}
 
         canvas._update_drag_frame_pixel(1, RED_RGBA)
         canvas._update_drag_frame_pixel(9, RED_RGBA)
 
         assert stored_pixels == [BLACK_RGBA, RED_RGBA]
-        assert 'idle_0' not in animated_sprite._surface_cache
+        assert drag_frame not in animated_sprite._surface_cache
 
     def test_update_without_a_drag_frame_does_nothing(self):
         """With no drag frame there is nothing to update."""
@@ -1682,20 +1716,48 @@ class TestDragFrameHelpers:
 
         assert canvas._drag_frame is None
 
-    def test_update_marks_the_frame_image_stale_until_rebuilt(self):
-        """A fast-path update marks the image stale; rebuilding redraws it and clears the flag."""
+    def test_update_writes_the_pixel_list_and_the_frame_rebuild_draws_it(self):
+        """A drag update writes the frame's pixel list; the once-a-frame rebuild draws it.
+
+        A pixel past the end of the list is ignored.
+        """
         canvas, animated_sprite = _make_real_canvas()
         frame = animated_sprite._animations['idle'][0]
         canvas._drag_frame = frame
+        canvas._drag_frame_painted = True
 
         canvas._update_drag_frame_pixel(0, RED_RGBA)
         canvas._update_drag_frame_pixel(PIXEL_COUNT + 1, RED_RGBA)
-        assert frame._image_stale is True
+        assert frame.pixels[0] == RED_RGBA
 
-        canvas._rebuild_frame_image_from_pixels(frame)
+        canvas.rebuild_frame_painted_by_drag()
 
         assert tuple(frame.image.get_at((0, 0))) == RED_RGBA
-        assert not hasattr(frame, '_image_stale')
+        assert canvas._drag_frame_painted is False
+
+    def test_a_drag_without_a_frame_still_tells_the_film_strips(self):
+        """A drag that painted only the canvas (no frame to paint) still updates the film strips."""
+        canvas, _ = _make_real_canvas()
+        parent_scene = ParentSceneStandIn()
+        canvas.parent_scene = parent_scene
+        canvas._drag_frame = None
+        canvas._drag_frame_painted = True
+
+        canvas.rebuild_frame_painted_by_drag()
+
+        assert parent_scene.film_strip_coordinator.names() == ['pixel_update']
+        assert canvas._drag_frame_painted is False
+
+    def test_no_rebuild_without_a_painted_drag_frame(self, mocker):
+        """With nothing painted since the last frame, the frame is not rebuilt."""
+        canvas, animated_sprite = _make_real_canvas()
+        frame = animated_sprite._animations['idle'][0]
+        canvas._drag_frame = frame
+        rebuilds = mocker.spy(frame, 'set_pixel_data')
+
+        canvas.rebuild_frame_painted_by_drag()
+
+        assert rebuilds.call_count == 0
 
     def test_cache_drag_frame_without_the_animation_is_none(self):
         """Caching the drag frame of a missing animation stores None."""
@@ -1749,51 +1811,42 @@ class TestDragFrameHelpers:
 
         assert canvas._drag_frame.pixels == (RED_RGBA,)
 
-    def test_submit_to_undo_queues_changes_for_the_scene(self):
-        """Drag changes are added to the scene's pending pixel changes and submitted."""
-        canvas, _ = _make_real_canvas()
-        submitted = []
-        parent_scene = ParentSceneStandIn()
-        parent_scene.canvas_operation_tracker = object()
-        parent_scene._submit_pixel_changes_if_ready = lambda: submitted.append(True)
-        canvas.parent_scene = parent_scene
+    def test_submit_to_undo_queues_changes_for_the_scene(self, bitmap_editor):
+        """Drag changes become one undo step of the editor's, which puts the old colours back."""
+        canvas = bitmap_editor.canvas
         canvas._drag_pixels = {(0, 0): (0, 0, BLACK_RGBA, RED_RGBA)}
 
         canvas._submit_drag_pixel_changes_to_undo()
+        bitmap_editor.handle_undo()
 
-        assert parent_scene.current_pixel_changes_dict == {(0, 0): (0, 0, BLACK_RGBA, RED_RGBA)}
-        assert submitted == [True]
+        assert bitmap_editor.current_pixel_changes_dict == {}
+        assert tuple(canvas.pixels[0]) == BLACK_RGBA
 
-    def test_submit_to_undo_keeps_the_first_old_colour_of_a_clicked_pixel(self):
+    def test_submit_to_undo_keeps_the_first_old_colour_of_a_clicked_pixel(self, bitmap_editor):
         """A pixel the click already changed keeps the colour it had before the click."""
-        canvas, _ = _make_real_canvas()
-        parent_scene = ParentSceneStandIn()
-        parent_scene.canvas_operation_tracker = object()
-        parent_scene.current_pixel_changes_dict = {(0, 0): (0, 0, BLACK_RGBA, GREEN_RGBA)}
-        canvas.parent_scene = parent_scene
+        canvas = bitmap_editor.canvas
+        bitmap_editor.current_pixel_changes_dict[0, 0] = (0, 0, BLACK_RGBA, GREEN_RGBA)
         canvas._drag_pixels = {
             (0, 0): (0, 0, GREEN_RGBA, RED_RGBA),
             (1, 0): (1, 0, BLACK_RGBA, RED_RGBA),
         }
 
         canvas._submit_drag_pixel_changes_to_undo()
+        bitmap_editor.handle_undo()
 
-        assert parent_scene.current_pixel_changes_dict == {
-            (0, 0): (0, 0, BLACK_RGBA, RED_RGBA),
-            (1, 0): (1, 0, BLACK_RGBA, RED_RGBA),
-        }
+        assert [tuple(pixel) for pixel in canvas.pixels[:2]] == [BLACK_RGBA, BLACK_RGBA]
 
-    def test_submit_to_undo_without_changes_queues_nothing(self):
-        """With no drag changes nothing is queued."""
-        canvas, _ = _make_real_canvas()
-        parent_scene = ParentSceneStandIn()
-        parent_scene.canvas_operation_tracker = object()
-        canvas.parent_scene = parent_scene
+    def test_submit_to_undo_without_changes_queues_nothing(self, bitmap_editor):
+        """With no drag changes nothing is queued and no undo step is made."""
+        canvas = bitmap_editor.canvas
         canvas._drag_pixels = {}
 
         canvas._submit_drag_pixel_changes_to_undo()
 
-        assert not hasattr(parent_scene, 'current_pixel_changes_dict')
+        assert bitmap_editor.current_pixel_changes_dict == {}
+        assert not bitmap_editor.undo_redo_manager.can_undo_frame(
+            canvas.current_animation, canvas.current_frame
+        )
 
 
 class TestPixelUpdateAndFrameSync:
@@ -1855,6 +1908,7 @@ class TestSaving:
         loaded.load(str(save_path))
         assert len(loaded._animations['idle']) == 2
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Error saving file')
     def test_save_failure_is_raised(self, tmp_path):
         """A save into a missing directory raises the OSError."""
         canvas, _ = _make_real_canvas(frame_count=2)
@@ -1956,6 +2010,11 @@ class TestLoading:
 
         assert parent_scene.debug_text.text == 'A tiny red dot'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'pixel rows repaired: sprite: row widths differ (1, 2); short rows',
+    )
     def test_load_with_repairs_shows_the_notice(self, tmp_path):
         """A file whose pixel rows needed repair says so below the AI text box's text."""
         canvas, _ = _make_real_canvas()
@@ -1975,6 +2034,9 @@ class TestLoading:
             'Saving writes the repaired rows.'
         )
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
     def test_loading_a_blank_static_sprite_does_not_crash(self, tmp_path):
         """A sprite with no pixels to draw is reported as a load error, not a crash."""
         canvas, _ = _make_real_canvas()
@@ -2005,7 +2067,7 @@ class TestLoading:
     def test_loading_a_different_size_resizes_the_canvas(self, tmp_path):
         """A sprite of another size resizes the canvas to fit it."""
         # The size math depends on the 800x600 display the conftest opens
-        assert pygame.display.get_surface().get_size() == (800, 600)
+        assert required(pygame.display.get_surface(), what='the display').get_size() == (800, 600)
         canvas, _ = _make_real_canvas()
         parent_scene = ParentSceneStandIn()
         canvas.parent_scene = parent_scene
@@ -2023,7 +2085,7 @@ class TestLoading:
     def test_resize_changes_only_its_own_canvas(self):
         """A resize sets the canvas's own size, never class-wide state (BUGS.md #110 item 2)."""
         # The size math depends on the 800x600 display the conftest opens
-        assert pygame.display.get_surface().get_size() == (800, 600)
+        assert required(pygame.display.get_surface(), what='the display').get_size() == (800, 600)
         resized_canvas, _ = _make_real_canvas()
         other_canvas, _ = _make_real_canvas()
 
@@ -2040,7 +2102,7 @@ class TestLoading:
     def test_large_sprite_gets_the_minimum_pixel_size(self):
         """A 128x128 sprite is drawn with the minimum pixel size."""
         # The size math depends on the 800x600 display the conftest opens
-        assert pygame.display.get_surface().get_size() == (800, 600)
+        assert required(pygame.display.get_surface(), what='the display').get_size() == (800, 600)
         canvas, _ = _make_real_canvas()
 
         canvas._resize_canvas_to_sprite_size(128, 128)
@@ -2073,6 +2135,7 @@ class TestLoading:
         with pytest.raises(RuntimeError, match='Bitmappy has no screen'):
             canvas._resize_canvas_to_sprite_size(8, 6)
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
     def test_missing_file_is_reported_without_raising(self, tmp_path):
         """A missing file is reported in the editor's debug text, where a load reports too."""
         canvas, _ = _make_real_canvas()
@@ -2083,6 +2146,9 @@ class TestLoading:
 
         assert parent_scene.debug_text.text.startswith('Error: File not found')
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
     def test_unreadable_file_is_reported_without_raising(self, tmp_path):
         """A malformed file is reported in the editor's debug text instead of raising."""
         canvas, _ = _make_real_canvas()
@@ -2095,6 +2161,7 @@ class TestLoading:
 
         assert parent_scene.debug_text.text.startswith('Error loading sprite')
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
     def test_load_error_without_an_editor_is_only_logged(self, tmp_path):
         """With no editor to show it in, a load error is logged and nothing raises."""
         canvas, _ = _make_real_canvas()
@@ -2104,16 +2171,12 @@ class TestLoading:
 
         assert canvas.parent_scene is None
 
-    def test_png_that_cannot_convert_is_refused(self, mocker):
-        """A PNG that does not convert raises ValueError from the loader."""
-        canvas, _ = _make_real_canvas()
-        parent_scene = ParentSceneStandIn()
-        parent_scene._file_io = mocker.Mock(spec=FileIOManager)
-        parent_scene._file_io._convert_png_to_bitmappy.return_value = None
-        canvas.parent_scene = parent_scene
+    def test_png_that_cannot_convert_is_refused(self, bitmap_editor, mocker):
+        """A PNG that does not convert (injected) raises ValueError from the loader."""
+        mocker.patch.object(bitmap_editor._file_io, '_convert_png_to_bitmappy', return_value=None)
 
         with pytest.raises(ValueError, match='Failed to convert PNG'):
-            canvas._load_sprite_from_file('picture.png')
+            bitmap_editor.canvas._load_sprite_from_file('picture.png')
 
     def test_png_without_an_editor_is_refused(self):
         """A canvas with no editor has no file I/O to convert a PNG with: ValueError."""
@@ -2123,38 +2186,33 @@ class TestLoading:
         with pytest.raises(ValueError, match='no editor'):
             canvas._load_sprite_from_file('picture.png')
 
-    def test_png_is_converted_before_loading(self, tmp_path, mocker):
+    def test_png_is_converted_before_loading(self, bitmap_editor, tmp_path, mocker):
         """A PNG is loaded from the TOML file the editor's file I/O converted it to."""
-        canvas, _ = _make_real_canvas()
         sprite_path = tmp_path / 'blinker.toml'
         sprite_path.write_text(ANIMATED_SPRITE_TOML)
-        parent_scene = ParentSceneStandIn()
-        parent_scene._file_io = mocker.Mock(spec=FileIOManager)
-        parent_scene._file_io._convert_png_to_bitmappy.return_value = str(sprite_path)
-        canvas.parent_scene = parent_scene
+        convert = mocker.patch.object(
+            bitmap_editor._file_io, '_convert_png_to_bitmappy', return_value=str(sprite_path)
+        )
 
-        loaded_sprite = canvas._load_sprite_from_file('picture.png')
+        loaded_sprite = bitmap_editor.canvas._load_sprite_from_file('picture.png')
 
         assert list(loaded_sprite._animations) == ['blink']
-        assert parent_scene._file_io._convert_png_to_bitmappy.call_args.args == ('picture.png',)
+        assert convert.call_args.args == ('picture.png',)
 
-    def test_png_loads_through_the_load_dialog(self, tmp_path):
+    def test_png_loads_through_the_load_dialog(self, bitmap_editor, tmp_path):
         """A real PNG loaded through on_load_file_event ends on the canvas (BUGS.md #89)."""
-        canvas, _ = _make_real_canvas()
-        parent_scene = ParentSceneStandIn()
-        parent_scene.canvas = canvas
-        parent_scene._file_io = FileIOManager(parent_scene)
-        canvas.parent_scene = parent_scene
-        image = pygame.Surface((CANVAS_SIZE, CANVAS_SIZE))
+        canvas = bitmap_editor.canvas
+        image = pygame.Surface((canvas.pixels_across, canvas.pixels_tall))
         image.fill(RED_RGB)
         image_path = tmp_path / 'red.png'
         pygame.image.save(image, str(image_path))
 
         canvas.on_load_file_event(str(image_path))
 
-        assert not parent_scene.debug_text.text.startswith('Error')
+        assert not bitmap_editor.debug_text.text.startswith('Error')
         assert canvas.pixels[0][:3] == RED_RGB
-        assert parent_scene.film_strip_coordinator.names()[0] == 'on_sprite_loaded'
+        # The editor rebuilt its film strips for the loaded sprite
+        assert list(bitmap_editor.film_strips) == list(canvas.animated_sprite.animations)
 
     def test_sprite_load_callback_is_used_without_a_parent_scene(self):
         """Without a parent scene, the canvas's own on_sprite_loaded callback is called."""
@@ -2178,6 +2236,11 @@ class TestLoading:
 
         assert resize.call_args.args == (8, 6)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        'Cannot access parent or debug_text - description not updated',
+    )
     def test_finalize_without_a_parent_scene_keeps_going(self):
         """Finalizing a load with no parent scene still copies the frame to the canvas."""
         canvas, animated_sprite = _make_real_canvas()
@@ -2192,6 +2255,9 @@ class TestLoading:
 class TestCurrentFramePixels:
     """Test _get_current_frame_pixels fallbacks."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', "Animation 'idle' or frame 0 not found"
+    )
     def test_sprite_without_animations_supplies_its_own_pixels(self):
         """A sprite with no animations supplies its pixel data directly."""
         canvas, _ = _make_real_canvas()
@@ -2203,6 +2269,9 @@ class TestCurrentFramePixels:
 
         assert canvas._get_current_frame_pixels() == [RED_RGBA]
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', "Animation 'idle' or frame 0 not found"
+    )
     def test_sprite_without_animations_supplies_its_pixel_list(self):
         """A sprite with no animations and no get_pixel_data supplies its pixels list."""
         canvas, _ = _make_real_canvas()
@@ -2212,14 +2281,9 @@ class TestCurrentFramePixels:
 
         assert canvas._get_current_frame_pixels() == [RED_RGBA]
 
-    def test_frame_without_pixel_data_falls_back_to_canvas_pixels(self):
-        """A frame without get_pixel_data leaves the canvas pixels as the answer."""
-        canvas, animated_sprite = _make_real_canvas()
-        animated_sprite._animations['idle'][0] = object()  # pyright: ignore[reportCallIssue] - a frame stand-in
-        canvas.pixels = [GREEN_RGBA] * PIXEL_COUNT
-
-        assert canvas._get_current_frame_pixels() == [GREEN_RGBA] * PIXEL_COUNT
-
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No current frame pixels to copy to canvas'
+    )
     def test_copy_without_frame_pixels_keeps_the_canvas(self, mocker):
         """When there are no frame pixels, the canvas keeps what it has."""
         canvas, _ = _make_real_canvas()
@@ -2344,20 +2408,16 @@ class TestDragEdges:
         assert canvas._drag_active is False
         assert not hasattr(canvas, '_drag_frame')
 
-    def test_cleanup_redraws_a_stale_frame_and_clears_the_flag(self):
-        """A stale drag frame is redrawn from its pixels and stops being stale."""
+    def test_cleanup_forgets_the_drag_frame_and_its_pending_rebuild(self):
+        """Ending a drag forgets its frame and leaves no rebuild pending."""
         canvas, animated_sprite = _make_real_canvas()
-        frame = animated_sprite._animations['idle'][0]
-        frame.pixels[0] = RED_RGBA
-        frame._image_stale = True
-        canvas._drag_frame = frame
-        canvas._drag_redraw_counter = 2
+        canvas._drag_frame = animated_sprite._animations['idle'][0]
+        canvas._drag_frame_painted = True
 
         canvas._cleanup_drag_state()
 
-        assert tuple(frame.image.get_at((0, 0))) == RED_RGBA
-        assert not hasattr(frame, '_image_stale')
-        assert not hasattr(canvas, '_drag_redraw_counter')
+        assert not hasattr(canvas, '_drag_frame')
+        assert canvas._drag_frame_painted is False
 
     def test_mouse_up_without_drag_pixels_or_scene_syncs_the_frame(self):
         """Releasing a drag with no batched pixels and no scene still updates the frame image."""
@@ -2393,6 +2453,41 @@ class TestHoverEdges:
 
         assert canvas.hovered_pixel is None
         assert canvas.dirty == 0
+
+    def test_motion_within_the_hovered_pixel_does_not_redraw(self, restore_mouse_cursor):
+        """Moving inside the pixel already outlined changes nothing, so nothing is redrawn."""
+        canvas, _ = _make_real_canvas()
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
+        canvas.dirty = 0
+
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=5))
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=9))
+
+        assert canvas.hovered_pixel == (1, 2)
+        assert canvas.dirty == 0
+
+    def test_moving_to_a_new_pixel_redraws(self, restore_mouse_cursor):
+        """Moving onto another pixel outlines it, and the canvas redraws once."""
+        canvas, _ = _make_real_canvas()
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
+        canvas.dirty = 0
+
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=2, pixel_y=2, offset=1))
+
+        assert canvas.hovered_pixel == (2, 2)
+        assert canvas.dirty == 1
+
+    def test_leaving_the_canvas_clears_the_outline(self, restore_mouse_cursor):
+        """Leaving the canvas clears the hovered pixel and redraws without the outline."""
+        canvas, _ = _make_real_canvas()
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
+        canvas.dirty = 0
+
+        canvas.on_mouse_motion_event(_event_at(x=0, y=0))
+
+        assert canvas.hovered_pixel is None
+        assert canvas.is_hovered is False
+        assert canvas.dirty == 1
 
     def test_moving_elsewhere_while_not_hovering_changes_nothing(self, restore_mouse_cursor):
         """Outside the canvas, with no hover state to clear, nothing is redrawn."""
@@ -2486,3 +2581,177 @@ class TestSpriteStateEdges:
 
         assert not canvas.current_animation
         assert loaded_sprite.is_playing is False
+
+
+# A drag in the running editor, frame by frame (the engine's frame harness: real events, update,
+# draw and present): the new canvas is 64x64 and transparent, and the drag paints along one row
+EDITOR_CANVAS_SIZE = '64x64'
+DRAG_ROW = 20
+DRAG_PIXELS = 12
+DRAG_PAINT = (200, 10, 10, 255)
+RGBA_LENGTH = 4
+
+
+class _RunningEditor(RunningEditor):
+    """The editor running in the frame harness, with helpers to drag on its canvas."""
+
+    def __init__(self, manager) -> None:
+        super().__init__(manager)
+        self.scene.on_new_file_event(EDITOR_CANVAS_SIZE)
+        self.canvas = self.scene.canvas
+        self.canvas.active_color = DRAG_PAINT
+        self.manager.run_frame()
+
+    @property
+    def frame(self) -> SpriteFrame:
+        canvas = self.canvas
+        return canvas.animated_sprite.frames[canvas.current_animation][canvas.current_frame]
+
+    def cell_center(self, x: int, y: int = DRAG_ROW) -> tuple[int, int]:
+        canvas = self.canvas
+        return (
+            int(canvas.rect.x + x * canvas.pixel_width + canvas.pixel_width // 2),
+            int(canvas.rect.y + y * canvas.pixel_height + canvas.pixel_height // 2),
+        )
+
+    def press(self, x: int) -> None:
+        self.run_frame(
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.cell_center(x), button=1)
+        )
+
+    def release(self, x: int) -> None:
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=self.cell_center(x), button=1))
+
+    def drag_motion(self, x: int) -> pygame.event.Event:
+        position = self.cell_center(x)
+        previous = self.cell_center(x - 1)
+        return pygame.event.Event(
+            pygame.MOUSEMOTION,
+            pos=position,
+            rel=(position[0] - previous[0], position[1] - previous[1]),
+            buttons=(1, 0, 0),
+        )
+
+
+@pytest.fixture
+def running_editor():
+    """The real editor in the engine's frame harness, a new 64x64 canvas open.
+
+    Yields:
+        The running editor.
+
+    """
+    with running_editor_manager() as manager:
+        yield _RunningEditor(manager)
+
+
+def _visible_bounds_of(pixels, width: int) -> pygame.Rect:
+    """Return the bounds of the pixels that are not alpha 0 (what a default hitbox fits)."""
+    visible = [
+        (index % width, index // width)
+        for index, pixel in enumerate(pixels)
+        if len(pixel) < RGBA_LENGTH or pixel[3] != 0
+    ]
+    xs = [x for x, _ in visible]
+    ys = [y for _, y in visible]
+    return pygame.Rect(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+
+
+@pytest.mark.draws_frames
+class TestDragKeepsTheFrameCurrent:
+    """A drag never leaves the frame's picture behind its pixels at the end of a frame."""
+
+    def test_after_every_drag_frame_the_frame_draws_its_pixels(self, running_editor):
+        """Each drag frame ends with the frame's image and visible bounds showing its pixels."""
+        editor = running_editor
+        editor.press(0)
+
+        for x in range(1, DRAG_PIXELS + 1):
+            editor.run_frame(editor.drag_motion(x))
+
+            frame = editor.frame
+            assert tuple(frame.read_only_image.get_at((x, DRAG_ROW))) == DRAG_PAINT, x
+            assert frame.opaque_bounds() == _visible_bounds_of(
+                frame.read_only_pixels, frame.read_only_image.get_width()
+            ), x
+
+        editor.release(DRAG_PIXELS)
+
+    def test_the_film_strip_shows_the_new_pixels_in_the_same_frame(self, running_editor, mocker):
+        """Each drag frame redraws the film strip from a frame image holding the painted pixel."""
+        from bitmappy.film_strip_animation import FilmStripAnimation
+
+        editor = running_editor
+        editor.press(0)
+        frame_images = mocker.spy(FilmStripAnimation, 'get_frame_image')
+
+        for x in range(1, DRAG_PIXELS + 1):
+            calls_before = frame_images.call_count
+            editor.run_frame(editor.drag_motion(x))
+
+            drawn = [
+                image
+                for call, image in zip(
+                    frame_images.call_args_list[calls_before:],
+                    frame_images.spy_return_list[calls_before:],
+                    strict=True,
+                )
+                if call.args[0] is editor.frame and image is not None
+            ]
+            assert drawn, x
+            assert all(tuple(image.get_at((x, DRAG_ROW))) == DRAG_PAINT for image in drawn), x
+
+        editor.release(DRAG_PIXELS)
+
+    def test_many_drag_events_in_one_frame_rebuild_the_frame_once(self, running_editor, mocker):
+        """A fast mouse (four drag events a frame) rebuilds the frame's picture once a frame."""
+        editor = running_editor
+        editor.press(0)
+        rebuilds = mocker.spy(editor.frame, 'set_pixel_data')
+
+        for first in range(1, DRAG_PIXELS + 1, 4):
+            rebuilds.reset_mock()
+            editor.run_frame(*(editor.drag_motion(x) for x in range(first, first + 4)))
+
+            assert rebuilds.call_count == 1, first
+
+        editor.release(DRAG_PIXELS)
+
+    def test_hovering_within_one_pixel_redraws_the_canvas_once(self, running_editor, mocker):
+        """Mouse motion over the canvas redraws it only when the hovered pixel changes."""
+        editor = running_editor
+        redraws = mocker.spy(editor.canvas.canvas_renderer, 'force_redraw')
+        cell_x, cell_y = editor.cell_center(5)
+        for offset in (-2, -1, 0, 1, 2):
+            position = (cell_x + offset, cell_y)
+            editor.run_frame(
+                pygame.event.Event(pygame.MOUSEMOTION, pos=position, rel=(1, 0), buttons=(0, 0, 0))
+            )
+
+        assert redraws.call_count == 1
+        assert editor.canvas.hovered_pixel == (5, DRAG_ROW)
+
+    def test_undo_and_redo_take_back_and_put_back_the_whole_drag(self, running_editor):
+        """The press and the drag are one stroke: one undo clears it, one redo paints it again."""
+        editor = running_editor
+        transparent_row = [editor.frame.read_only_pixels[DRAG_ROW * 64 + x] for x in range(13)]
+        editor.press(0)
+        for x in range(1, DRAG_PIXELS + 1):
+            editor.run_frame(editor.drag_motion(x))
+        editor.release(DRAG_PIXELS)
+
+        editor.scene.handle_undo()
+        editor.manager.run_frame()
+        frame = editor.frame
+        assert [frame.read_only_pixels[DRAG_ROW * 64 + x] for x in range(13)] == transparent_row
+        assert [tuple(frame.read_only_image.get_at((x, DRAG_ROW)))[3] for x in range(13)] == (
+            [0] * 13
+        )
+
+        editor.scene.handle_redo()
+        editor.manager.run_frame()
+        frame = editor.frame
+        assert [frame.read_only_pixels[DRAG_ROW * 64 + x] for x in range(13)] == [DRAG_PAINT] * 13
+        assert [tuple(frame.read_only_image.get_at((x, DRAG_ROW))) for x in range(13)] == (
+            [DRAG_PAINT] * 13
+        )

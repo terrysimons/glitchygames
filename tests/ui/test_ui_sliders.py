@@ -7,8 +7,10 @@ slider dragging, text input, value validation, and color well display.
 import pygame
 import pytest
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.checks import required
+from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.ui import ColorChannel, ColorWellSprite, SliderSprite
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
 # Test constants to avoid magic values
 TEST_X_POS = 10
@@ -42,7 +44,7 @@ def _mouse_event(position):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
+    return MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
 def _key_down(key, *, unicode=''):
@@ -51,7 +53,27 @@ def _key_down(key, *, unicode=''):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode=unicode)
+    return KeyEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode=unicode)
+
+
+def _is_drawn_over_a_check(rgb, color):
+    """Return whether an RGB color is the color blended over either check, at its alpha.
+
+    SDL's blend rounds each channel its own way, so a channel may be one level off the exact
+    blend, color * alpha / 255 + check * (255 - alpha) / 255.
+
+    Returns:
+        bool: Whether it is.
+
+    """
+    alpha = color[3]
+    return any(
+        all(
+            abs(drawn - round((top * alpha + under * (255 - alpha)) / 255)) <= 1
+            for drawn, top, under in zip(rgb, color[:3], check, strict=True)
+        )
+        for check in (CHECKERBOARD_LIGHT, CHECKERBOARD_DARK)
+    )
 
 
 def _rgb_at(surface, position):
@@ -454,6 +476,71 @@ class TestColorWellSpriteFunctionality:
         assert blue == TEST_VALUE_200
         assert alpha == TEST_MAX_VALUE
 
+    @staticmethod
+    def _well_interior_colors(color_well):
+        """Return every RGB color drawn inside the color well's 1 pixel outline.
+
+        Returns:
+            set[tuple[int, int, int]]: The colors.
+
+        """
+        color_well.update()
+        return {
+            tuple(color_well.image.get_at((x, y)))[:3]
+            for x in range(1, color_well.width - 1)
+            for y in range(1, color_well.height - 1)
+        }
+
+    def test_a_transparent_color_shows_the_checkerboard(self):
+        """A color at alpha 0 (the eraser, the transparency key) draws a checkerboard."""
+        color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
+        color_well.active_color = (255, 0, 255, 0)
+
+        assert self._well_interior_colors(color_well) == {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+
+    @pytest.mark.parametrize('alpha', [1, 128, 254])
+    def test_a_translucent_color_is_opaque_on_the_left_and_blended_on_the_right(self, alpha):
+        """The split swatch: the color itself on the left, over the checks on the right.
+
+        Both halves are opaque, so nothing behind the well shows.
+        """
+        color = (10, 200, 10, alpha)
+        color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
+        color_well.active_color = color
+        color_well.update()
+        width, height = int(color_well.width), int(color_well.height)
+        half = 1 + (width - 2) // 2
+
+        left = {
+            tuple(color_well.image.get_at((x, y)))
+            for x in range(1, half)
+            for y in range(1, height - 1)
+        }
+        drawn = {
+            tuple(color_well.image.get_at((x, y)))
+            for x in range(half, width - 1)
+            for y in range(1, height - 1)
+        }
+        assert left == {(*color[:3], 255)}
+        assert {rgba[3] for rgba in drawn} == {255}
+        assert all(_is_drawn_over_a_check(rgba[:3], color) for rgba in drawn), drawn
+        # Both checks show through, unless near alpha 255 they blend to the same color
+        light, dark = (
+            tuple(
+                round((top * alpha + under * (255 - alpha)) / 255)
+                for top, under in zip(color[:3], check)
+            )
+            for check in (CHECKERBOARD_LIGHT, CHECKERBOARD_DARK)
+        )
+        assert len(drawn) == len({light, dark})
+
+    def test_opaque_magenta_shows_magenta(self):
+        """Opaque magenta is a color: the well is all magenta."""
+        color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
+        color_well.active_color = (255, 0, 255, 255)
+
+        assert self._well_interior_colors(color_well) == {(255, 0, 255)}
+
     def test_color_well_color_clamping(self):
         """Test ColorWellSprite color value clamping."""
         # Arrange
@@ -553,8 +640,8 @@ class TestColorWellSpriteFunctionality:
             color_well.image, (TEST_COLOR_WELL_WIDTH // 2, TEST_COLOR_WELL_HEIGHT // 2)
         ) == (255, 0, 0)
 
-    def test_color_well_draws_its_alpha(self):
-        """The colour well's image carries the colour's alpha (its surface has per-pixel alpha)."""
+    def test_color_well_shows_its_alpha_over_the_checkerboard_on_its_right_half(self):
+        """A translucent color is itself on the left half, over the checks on the right half."""
         color_well = ColorWellSprite(
             x=TEST_COLOR_WELL_X,
             y=TEST_COLOR_WELL_Y,
@@ -566,7 +653,10 @@ class TestColorWellSpriteFunctionality:
 
         color_well.update()
 
-        assert tuple(color_well.image.get_at((5, 5))) == (10, 20, 30, 128)
+        assert tuple(color_well.image.get_at((5, 5))) == (10, 20, 30, 255)
+        drawn = tuple(color_well.image.get_at((TEST_COLOR_WELL_WIDTH - 5, 5)))
+        assert drawn[3] == 255
+        assert _is_drawn_over_a_check(drawn[:3], (10, 20, 30, 128))
 
     def test_color_well_initial_color(self):
         """Test ColorWellSprite initial color values."""
@@ -602,7 +692,7 @@ class TestSliderColorWellIntegration:
             width=TEST_WIDTH,
             height=TEST_HEIGHT,
             name='R',
-            parent=parent,  # ty: ignore[invalid-argument-type]
+            parent=parent,
         )
 
         # Act - type a value and press Enter
@@ -781,7 +871,7 @@ class TestSliderSpriteWithRealSurfaces:
             x=TEST_X_POS, y=TEST_Y_POS, width=TEST_WIDTH, height=TEST_HEIGHT, groups=group
         )
         slider.value = TEST_VALUE_200
-        screen = pygame.display.get_surface()
+        screen = required(pygame.display.get_surface(), what='the display')
         screen.fill((0, 0, 0))
         group.update()
 

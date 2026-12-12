@@ -21,16 +21,15 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Any, Self, cast, override
+from typing import TYPE_CHECKING, Any, Self, override
 
 from glitchygames.color import BLACK, WHITE, YELLOW
 from glitchygames.engine import GameEngine
-from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import TextFont, bundled_font
 from glitchygames.input.input_devices import DeviceLayer
 from glitchygames.scenes import Scene
 from glitchygames.sprites import Sprite
-from glitchygames.ui import TextSprite
+from glitchygames.ui import TextLine
 
 if TYPE_CHECKING:
     import pygame
@@ -130,72 +129,6 @@ def solid_sprite(
     return sprite
 
 
-class TextLine(TextSprite):
-    """One line of the readout: a TextSprite in the demo's font, exactly as big as its text.
-
-    TextSprite draws the engine's default font centred in a box of fixed size; the readout's
-    lines keep the font they were drawn in when they were blitted straight onto the screen,
-    starting at their top-left corner, so the demo looks as it did. A replay compares the
-    line's rect, so its width follows the text.
-    """
-
-    def __init__(
-        self: Self,
-        *,
-        font: pygame.font.Font,
-        text: str,
-        color: tuple[int, int, int],
-        name: str,
-        groups: pygame.sprite.LayeredDirty[Any],
-    ) -> None:
-        """Show a line of text (placed with ``place``).
-
-        Args:
-            font: The font to draw the text in.
-            text: The text.
-            color: The text's colour.
-            name: The sprite's name.
-            groups: The sprite group to add it to.
-
-        """
-        # Set before TextSprite's __init__, which draws the text (update_text)
-        self.line_font = font
-        width, height = font.size(text)
-        super().__init__(
-            x=0,
-            y=0,
-            # A sprite is made at least a pixel wide (a device may have an empty name); the
-            # drawn text then sets its size
-            width=max(width, 1),
-            height=height,
-            name=name,
-            text_color=color,
-            text=text,
-            groups=groups,
-        )
-
-    @override
-    def update_text(self: Self, text: str) -> None:
-        """Draw the text in the line's font; the sprite takes the text's size.
-
-        Args:
-            text: The text.
-
-        """
-        self.image = self.line_font.render(text, FontManager.antialias(), self.text_color)
-        self.rect.size = self.image.get_size()
-
-    def place(self: Self, *, topleft: tuple[int, int]) -> None:
-        """Move the line's top-left corner to ``topleft`` (redrawn only when it moves).
-
-        Args:
-            topleft: Where the text starts on the screen.
-
-        """
-        if (self.x, self.y) != topleft:
-            self.x, self.y = topleft
-
-
 def device_lines(device: InputDevice) -> list[str]:
     """Return the readout of one device: who it is, then its event layer's positions now.
 
@@ -246,7 +179,7 @@ class DeviceReadout:
         self: Self,
         *,
         device: InputDevice,
-        font: pygame.font.Font,
+        font: TextFont,
         groups: pygame.sprite.LayeredDirty[Any],
     ) -> None:
         """Make the device's sprites.
@@ -406,13 +339,8 @@ class Game(Scene):
 
         """
         super().__init__(options=options)
-        # A pygame.font font (FontManager caches it)
-        self.font = cast(
-            'pygame.font.Font',
-            FontManager.pygame_font(
-                font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': FONT_SIZE}
-            ),
-        )
+        # The engine's font, cached by its helper (pygame.font under the default `auto` font system)
+        self.font = bundled_font(bold=False, size=FONT_SIZE, relative=True)
         self.last_device_change = NO_DEVICE_CHANGE
         self.last_input_event = NO_INPUT_EVENT
         # Everything shown is a sprite on black, so a replay compares what the demo shows

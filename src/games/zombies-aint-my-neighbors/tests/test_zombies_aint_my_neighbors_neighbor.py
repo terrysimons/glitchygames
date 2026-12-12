@@ -12,7 +12,7 @@ import random
 import pygame
 import pytest
 
-from zombies_aint_my_neighbors.kid import Kid, MirrorCache
+from zombies_aint_my_neighbors.kid import Kid
 from zombies_aint_my_neighbors.neighbor import (
     LOST_SECONDS,
     NEIGHBOR_PLACES,
@@ -56,7 +56,7 @@ def zombie_at(x: float, y: float) -> Zombie:
         The zombie.
 
     """
-    return Zombie(world_x=x, world_y=y, mirror_cache=MirrorCache(), groups=None)
+    return Zombie(world_x=x, world_y=y, groups=None)
 
 
 def run(neighbor: Neighbor, *, frames: int) -> None:
@@ -147,12 +147,8 @@ def test_a_neighbor_is_rescued_or_lost_once(group):
 def test_a_kid_touching_a_neighbor_is_touching(group):
     """The hitboxes meet, each shrunk by the 4 px margin, as zombies and kids touch."""
     neighbor = neighbor_at(group)
-    near = Kid(
-        look_name='dex', world_x=410.0, world_y=300.0, mirror_cache=MirrorCache(), groups=None
-    )
-    far = Kid(
-        look_name='dex', world_x=440.0, world_y=300.0, mirror_cache=MirrorCache(), groups=None
-    )
+    near = Kid(look_name='dex', world_x=410.0, world_y=300.0, groups=None)
+    far = Kid(look_name='dex', world_x=440.0, world_y=300.0, groups=None)
     near.dt_tick(0.0)
     far.dt_tick(0.0)
 

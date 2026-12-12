@@ -111,6 +111,9 @@ class TestMacOSTTSSpeakToFile:
         finally:
             result.unlink()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.audio.tts', 'TTS generation failed (exit 1): Voice not found'
+    )
     def test_failed_say_returns_none_and_logs_its_output(self, macos_with_say, tmp_path, caplog):
         """A ``say`` that exits non-zero gives None and an error log with its exit and output."""
         macos_with_say.return_value = process.CompletedProcess(
@@ -132,6 +135,7 @@ class TestMacOSTTSSpeakToFile:
             OSError('exec format error'),
         ],
     )
+    @pytest.mark.expected_log('ERROR', 'game.audio.tts', 'TTS generation failed')
     def test_failures_return_none_and_log(self, macos_with_say, tmp_path, caplog, failure):
         """A hung or unstartable ``say`` gives None and an error log."""
         macos_with_say.side_effect = failure
@@ -153,6 +157,9 @@ class TestGetTTSBackend:
         assert isinstance(backend, tts.MacOSTTS)
         assert backend.available is True
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.tts', 'No TTS backend available on this platform'
+    )
     def test_returns_none_and_warns_elsewhere(self, mocker, caplog):
         """With no working backend the result is None and a warning is logged."""
         mocker.patch.object(tts.shutil, 'which', return_value=None)

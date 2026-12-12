@@ -300,6 +300,22 @@ class TestTweenDirtyFlag:
         tween.update(0.1)
         assert target.dirty == 1
 
+    def test_a_pinned_target_stays_pinned(self):
+        """A target at dirty 2 (redrawn every frame) is still at 2 after a tween step."""
+        target = DirtyTarget(value=0.0, dirty=2)
+        tween = Tween(
+            target=target,
+            property_name='value',
+            end_value=100.0,
+            duration=1.0,
+            start_value=0.0,
+        )
+
+        tween.update(0.1)
+
+        assert target.value > 0.0
+        assert target.dirty == 2
+
     def test_no_error_without_dirty(self):
         """Tween works fine on targets without dirty attribute."""
         target = SimpleTarget(value=0.0)

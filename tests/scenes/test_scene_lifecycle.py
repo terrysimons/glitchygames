@@ -91,28 +91,32 @@ class TestSceneLifecycle:
     def test_scene_state_persistence(self):
         """Test scene state persistence during transitions."""
         manager = self.scene_manager
-        scene1 = Scene()
+
+        class SceneWithData(Scene):
+            custom_data = ''
+
+        scene1 = SceneWithData()
         scene2 = Scene()
 
         # Set some state on scene1
-        scene1.custom_data = 'test_data'  # type: ignore[unresolved-attribute]
+        scene1.custom_data = 'test_data'
 
         # Switch to scene1
         manager.switch_to_scene(scene1)
         assert manager.active_scene == scene1
-        assert scene1.custom_data == 'test_data'  # type: ignore[unresolved-attribute]
+        assert scene1.custom_data == 'test_data'
 
         # Transition to scene2
         manager.switch_to_scene(scene2)
         assert manager.active_scene == scene2
 
         # Scene1 should retain its state
-        assert scene1.custom_data == 'test_data'  # type: ignore[unresolved-attribute]
+        assert scene1.custom_data == 'test_data'
 
         # Transition back to scene1
         manager.switch_to_scene(scene1)
         assert manager.active_scene == scene1
-        assert scene1.custom_data == 'test_data'  # type: ignore[unresolved-attribute]
+        assert scene1.custom_data == 'test_data'
 
     def test_scene_lifecycle_with_custom_methods(self):
         """Test scene lifecycle with custom methods."""

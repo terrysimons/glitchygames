@@ -1,0 +1,40 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "moss"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+pixels = """
+███████████dd███████████████████
+██████dddddaadddddddd███████████
+█████daaaaaaddddaaaaaddddd██████
+████daaaaaaaaaaaaaaaaaaaaad█████
+████dadddaaaaaaaaaddadddaaad████
+███daadaaaaaaaaaaaaaaaaadaaad███
+███daaaaaaaaaddaaaaaaaaadaaad███
+███daaaaaaaaaadaaaaaaaaadaaad███
+███daaaaaaaaaaaddaaaaaddddddd███
+████dddaddaaaaaadaaaaadd██dd████
+███████d██dddddddaadddd█████████
+████████████████ddd█████████████
+"""
+
+[colors]
+[colors."a"]
+red = 0
+green = 184
+blue = 0
+
+[colors."d"]
+red = 0
+green = 168
+blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+

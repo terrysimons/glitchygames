@@ -31,13 +31,43 @@ os.environ.pop('GLITCHYGAMES_AI_USER_ROOT', None)
 # disk_sound_cache fixture (tests/disk_sound_cache.py), which points it at the test's own folder
 os.environ['GLITCHYGAMES_SOUND_CACHE_ROOT'] = ''
 
+# Likewise no test writes to the user's font cache folder. The suite reads the folder
+# `glitchygames font-cache-fill` filled before it (nox's test sessions run the fill first; `nox -s
+# font-cache` alone; GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER names it, default .cache/font-cache),
+# read-only: GLITCHYGAMES_FONT_CACHE_ROOT and
+# GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT both name it, so a cached face resolves from it and every
+# write there is refused (glitchygames/fonts/font_cache.py, rule 11); a test that stores a font
+# uses a root of its own. Without the folder the root is empty (no disk cache: a bundled font is
+# read in place) and a test needing a downloaded face fails naming the fill (the filled_font_cache
+# fixture). Set, not defaulted, so a value exported in a developer's shell never reaches the
+# suite. The rules: tests/filled_font_cache.py, which imports nothing of the engine
+from tests.filled_font_cache import (  # isort: skip
+    FILLED_FONT_CACHE_FOLDER,
+    font_cache_environment,
+    require_filled_font_cache,
+)
+
+os.environ.pop('GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT', None)
+os.environ.update(font_cache_environment(folder=FILLED_FONT_CACHE_FOLDER))
+
+# No test downloads a font (a request to a third party), nor does a child of one: the variable is
+# inherited. Set, not defaulted, so nothing a developer's shell exports reaches the suite, as
+# tests/test_font_download_isolation_guard.py checks (glitchygames/fonts/downloads.py, rule 2)
+os.environ['GLITCHYGAMES_FONT_DOWNLOADS'] = 'never'
+
 # Importing tests.sdl_defaults defaults the SDL drivers to dummy (keeping any value the invoker
 # set); it must come before pygame is imported/initialized in any test worker
 from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
 
+# Importing tests.module_copies_guard stops a run whose coverage names a dotted project source (it
+# loads the project twice); it must come before the engine is imported, whose second import of an
+# extension module (numpy) would fail this module's import before pytest_sessionstart's check
+from tests.module_copies_guard import stop_if_modules_are_loaded_twice  # isort: skip
+
 import pygame
 
 import glitchygames
+from glitchygames import backgrounds as backgrounds_module
 from glitchygames import engine_context, pixel_snap, process, randomness, sources
 from glitchygames.audio.engine import AUDIO_ENGINE_SLOT
 from glitchygames.audio.instruments import registry as instruments_registry
@@ -46,9 +76,13 @@ from glitchygames.audio.live import (
     live_streams_holding_chunks,
     take_unreleased_live_stream_reports,
 )
+from glitchygames.audio.route import AUDIO_ROUTE_SLOT
 from glitchygames.audio.voices import release_channels
+from glitchygames.audio.waves import WAVE_REGISTRY_SLOT
 from glitchygames.backgrounds import (
     DEFAULT_BACKGROUND_PATTERN,
+    background_pattern_surface,
+    clear_background_pattern_cache,
     set_active_default_background_pattern,
 )
 from glitchygames.clipboard import InProcessClipboard, install_clipboard
@@ -65,14 +99,30 @@ from glitchygames.events.base import (
 )
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
+from glitchygames.fonts.capabilities import FrontEndCapabilities, front_end_capabilities
+from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT
+from glitchygames.fonts.font_manager import (
+    FONT_OPTIONS_SLOT,
+    INK_EXTENTS_SLOT,
+    RESOLVED_FONT_PATHS_SLOT,
+    SYSTEM_FONT_FALLBACKS_SLOT,
+)
+from glitchygames.fonts.resolver import PINNED_FONTS_SLOT, UNREADABLE_GAME_CATALOGS_SLOT
+from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT
+from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
 from glitchygames.input.state import reset_current_input
+from glitchygames.lighting.ambient import AMBIENT_DECLARATIONS_SLOT
+from glitchygames.lighting.materials import GLOW_DECLARATIONS_SLOT
+from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, SHAPE_CACHE
+from glitchygames.lighting.pools import LIGHT_POOL_CACHE
 from glitchygames.performance.adaptive_clamping import PERFORMANCE_MANAGERS_SLOT
 from glitchygames.recording import reset_internal_post_tracking
+from glitchygames.render_target import RENDER_TARGET_SLOT
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT
+from glitchygames.ui.checkerboard import TRANSPARENCY_BACKDROP_SLOT
 from glitchygames.user_files import install_user_files
 from tests.ai_service_stand_in import CONTROL_SCRIPT_NAME, python_twin
 from tests.child_process_guard import ChildProcessGuard, controller_sweep_lines
@@ -89,6 +139,7 @@ from tests.display_canvas import (
 from tests.engine_source import ENGINE_DIRECTORY
 from tests.engine_written_state import engine_written_state_for_run, reset_engine_written_state
 from tests.faulthandler_guard import faulthandler_left_on
+from tests.front_end_probe_warm import settle_front_end_probe
 from tests.garbage_collection import (
     process_memory_release,
     release_raised_parameters,
@@ -100,7 +151,6 @@ from tests.leaked_state_guard import (
     leak_message,
     watch_process_state,
 )
-from tests.module_copies_guard import stop_if_modules_are_loaded_twice
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import (
     SdlDriverState,
@@ -444,8 +494,17 @@ def _reset_all_singleton_instances():
     # Sound.play() raise "IndexError: invalid channel index" after another test restarted pygame
     # (tests/test_logging.py). No engine outlives a test here, so nothing needs to keep one
     release_channels()
+    # The default context is heard (glitchygames.audio.route) and has no registered waves
+    # (glitchygames.audio.waves): a test's silence or wave never reaches the next test
+    default_context().reset_value(slot=AUDIO_ROUTE_SLOT)
+    default_context().reset_value(slot=WAVE_REGISTRY_SLOT)
     # No engine is current until a test makes one (glitchygames.engine.game_engine)
     default_context().reset_value(slot=CURRENT_ENGINE_SLOT)
+    # ...no game frame has begun (glitchygames.game_frames), and the default context is outer:
+    # no render target or hosted start (glitchygames.render_target), or every later test would
+    # draw as an inner game
+    default_context().reset_value(slot=GAME_FRAME_CLOCK_SLOT)
+    default_context().reset_value(slot=RENDER_TARGET_SLOT)
     # ...and no feature flag has been asked for (glitchygames.feature_flags)
     default_context().reset_value(slot=FLAG_OPTIONS_SLOT)
     # A fresh performance manager each test (glitchygames.performance.adaptive_clamping)
@@ -457,6 +516,16 @@ def _reset_all_singleton_instances():
 
     # The default context's font options (glitchygames.fonts.font_manager; audit C13)
     default_context().reset_value(slot=FONT_OPTIONS_SLOT)
+    default_context().reset_value(slot=RESOLVED_FONT_PATHS_SLOT)
+    default_context().reset_value(slot=SHAPED_FONTS_SLOT)
+    default_context().reset_value(slot=INK_EXTENTS_SLOT)
+    default_context().reset_value(slot=SYSTEM_FONT_FALLBACKS_SLOT)
+    # ...and its fallback chain's answers (glitchygames.fonts.fallback)
+    default_context().reset_value(slot=FALLBACK_ANSWERS_SLOT)
+    # ...and the unreadable game font catalogs it has warned about (glitchygames.fonts.resolver)
+    default_context().reset_value(slot=UNREADABLE_GAME_CATALOGS_SLOT)
+    # ...and a replay's pinned fonts (glitchygames.fonts.resolver)
+    default_context().reset_value(slot=PINNED_FONTS_SLOT)
 
     # Reset FontManager class-level caches that may hold mock objects
     FontManager._font_cache.clear()
@@ -464,6 +533,10 @@ def _reset_all_singleton_instances():
 
     # The default context's singletons (glitchygames.sprites.bitmappy_sprite; audit C15)
     default_context().reset_value(slot=SINGLETONS_SLOT)
+
+    # Transparency shows as the checkerboard again (glitchygames.ui.checkerboard; an editor's
+    # held key may have asked for magenta)
+    default_context().reset_value(slot=TRANSPARENCY_BACKDROP_SLOT)
 
 
 # What an inner pytest run (pytester) gets, whatever the outer run's options: pytest-randomly
@@ -533,6 +606,18 @@ def faulthandler_stays_on():
     """Fail a test that leaves faulthandler off (tests/faulthandler_guard.py)."""
     with faulthandler_left_on():
         yield
+
+
+FRONT_END_PROBE_WARMED_KEY = pytest.StashKey[FrontEndCapabilities]()
+
+
+@pytest.fixture(autouse=True)
+def front_end_probe_is_warm(request: pytest.FixtureRequest) -> None:
+    """Run the one-time font probe before the test body (tests/front_end_probe_warm.py).
+
+    The answer it gave is kept on the item; the teardown hook checks the test left it.
+    """
+    request.node.stash[FRONT_END_PROBE_WARMED_KEY] = front_end_capabilities()
 
 
 @pytest.fixture(autouse=True)
@@ -659,6 +744,74 @@ def empty_engine_sprite_cache():
         )
 
 
+def keep_only_the_harness_canvas_cached() -> None:
+    """Empty the background pattern cache unless it holds only the harness's canvas.
+
+    The canvas is the canvas pattern at the test display's size: every test's setup shows it,
+    so keeping it spares the next setup a redraw. A lone entry is asked for once to tell whether
+    it is the canvas (a hit); when it is not, that ask draws the canvas (a miss) and both go.
+    With pygame stopped the cache is emptied without asking.
+    """
+    pattern_cache = backgrounds_module._drawn_pattern_surface
+    entries = pattern_cache.cache_info().currsize
+    if not entries:
+        return
+    if entries == 1 and pygame.get_init():
+        hits_before = pattern_cache.cache_info().hits
+        background_pattern_surface(pattern=CANVAS_PATTERN, size=TEST_DISPLAY_SIZE)
+        if pattern_cache.cache_info().hits > hits_before:
+            return
+    clear_background_pattern_cache()
+
+
+@pytest.fixture(autouse=True)
+def empty_background_pattern_cache():
+    """Start and end each test with no background pattern cached but the harness's canvas.
+
+    Each cached pattern (glitchygames.backgrounds ``_drawn_pattern_surface``, eight kept) is a
+    whole surface at its size. A game uses one screen size; a test run cycles through many, so
+    kept for the whole run the cache held 25 MiB of surfaces on #346's Linux CI share
+    (2026-12-10), memory the Linux job's guard counts. The canvas stays, so the next setup does
+    not draw it again: emptied every time, the redraw cost about 1.7 ms a test on a channel 3
+    canvas (GLITCHYGAMES_TEST_CANVAS) and 0.13 ms on the test pattern (2026-12-10).
+    """
+    keep_only_the_harness_canvas_cached()
+    yield
+    keep_only_the_harness_canvas_cached()
+
+
+@pytest.fixture(autouse=True)
+def empty_lighting_caches():
+    """Start and end each test with empty process caches of lighting stages.
+
+    A frame's shape-side maps and its lit frames are kept once per process
+    (glitchygames.lighting.pipeline ``SHAPE_CACHE`` and ``LIT_FRAME_CACHE``), and so are light
+    pools (glitchygames.lighting.pools ``LIGHT_POOL_CACHE``): without this,
+    whether a test's light computes would depend on which test ran before it on the worker. A
+    test that leaves a cached value changed fails: a lit surface is shared by every caller that
+    lights the same frame under the same key, so a change is a caller drawing on it. The check
+    sees only what is still cached at teardown: a surface changed and then evicted (past
+    ``limit_bytes``) during the test escapes it.
+    """
+    SHAPE_CACHE.clear()
+    LIT_FRAME_CACHE.clear()
+    LIGHT_POOL_CACHE.clear()
+    yield
+    changed = [
+        *SHAPE_CACHE.changed_entries(),
+        *LIT_FRAME_CACHE.changed_entries(),
+        *LIGHT_POOL_CACHE.changed_entries(),
+    ]
+    SHAPE_CACHE.clear()
+    LIT_FRAME_CACHE.clear()
+    LIGHT_POOL_CACHE.clear()
+    if changed:
+        pytest.fail(
+            'A cached lighting stage was written into (a LitFrame.surface is shared through '
+            f'LIT_FRAME_CACHE; blit it or copy it first): {changed}'
+        )
+
+
 @pytest.fixture(autouse=True)
 def restore_game_engine_class_state(monkeypatch, mocker):
     """Restore the GameEngine class attributes that engine code writes, after each test.
@@ -766,13 +919,33 @@ def reset_engine_bookkeeping():
     are logged once per engine context; without this, a type one test logged would stay silent
     in every later test on the worker. The sprite counters and breakpoints
     (glitchygames.sprites.sprite; audit C18) likewise: a breakpoint one test registered would
-    stop every later test's sprites in the debugger.
+    stop every later test's sprites in the debugger. The glow a game declared
+    (glitchygames.lighting.materials) likewise: one test's glow would light later tests' sprites;
+    and the ambient a game declared (glitchygames.lighting.ambient) for the same reason.
     """
     default_context().reset_value(slot=UNHANDLED_EVENT_TYPES_SLOT)
     default_context().reset_value(slot=SPRITE_COUNTERS_SLOT)
+    default_context().reset_value(slot=GLOW_DECLARATIONS_SLOT)
+    default_context().reset_value(slot=AMBIENT_DECLARATIONS_SLOT)
     yield
     default_context().reset_value(slot=UNHANDLED_EVENT_TYPES_SLOT)
     default_context().reset_value(slot=SPRITE_COUNTERS_SLOT)
+    default_context().reset_value(slot=GLOW_DECLARATIONS_SLOT)
+    default_context().reset_value(slot=AMBIENT_DECLARATIONS_SLOT)
+
+
+@pytest.fixture
+def filled_font_cache() -> Path:
+    """The font cache ``font-cache-fill`` filled before the suite: the harness's root, read-only.
+
+    A test that needs a downloaded face asks for it; without the fill the test fails naming it,
+    never skips (tests/filled_font_cache.py, rule 3).
+
+    Returns:
+        The folder.
+
+    """
+    return require_filled_font_cache()
 
 
 @pytest.fixture
@@ -950,14 +1123,35 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
     try:
         result = yield
     except BaseException as error:
-        leaks = end_of_item_leaks(item=item)
-        if leaks:
-            error.add_note(leak_message(test=item.nodeid, leaks=leaks))
+        for problem in end_of_item_problems(item=item):
+            error.add_note(problem)
         raise
+    problems = end_of_item_problems(item=item)
+    if problems:
+        pytest.fail('\n'.join(problems), pytrace=False)
+    return result
+
+
+def end_of_item_problems(*, item: pytest.Item) -> list[str]:
+    """Check what a torn-down test left changed: engine and process state, the font probe.
+
+    Args:
+        item: The test that has been torn down.
+
+    Returns:
+        One message per problem; nothing when the test left everything as it found it.
+
+    """
+    problems: list[str] = []
     leaks = end_of_item_leaks(item=item)
     if leaks:
-        pytest.fail(leak_message(test=item.nodeid, leaks=leaks), pytrace=False)
-    return result
+        problems.append(leak_message(test=item.nodeid, leaks=leaks))
+    warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
+    if warmed is not None:
+        probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)
+        if probe_problem is not None:
+            problems.append(probe_problem)
+    return problems
 
 
 def end_of_item_leaks(*, item: pytest.Item) -> list[str]:
@@ -1289,7 +1483,11 @@ def per_context_state_resets(
 
 @pytest.fixture
 def engine_cache_resets(
-    empty_engine_sound_cache, empty_engine_sprite_cache, empty_instrument_catalog_builds
+    empty_background_pattern_cache,
+    empty_engine_sound_cache,
+    empty_engine_sprite_cache,
+    empty_instrument_catalog_builds,
+    empty_lighting_caches,
 ):
     """Group the emptying of the engine's process caches, for the leak check.
 
@@ -1297,9 +1495,11 @@ def engine_cache_resets(
     than the lint allows.
 
     Args:
+        empty_background_pattern_cache: Requested only to be torn down after the leak check.
         empty_engine_sound_cache: Requested only to be torn down after the leak check.
         empty_engine_sprite_cache: Requested only to be torn down after the leak check.
         empty_instrument_catalog_builds: Requested only to be torn down after the leak check.
+        empty_lighting_caches: Requested only to be torn down after the leak check.
 
     """
 

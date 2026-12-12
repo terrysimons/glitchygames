@@ -150,7 +150,8 @@ class Player(Sprite):
         self.max_distance: float = 0.0
 
         # Visual effects
-        self.alpha: float = 255.0
+        # The respawn fade, 0-255, which the scene tweens (named as the Papyrus player's is)
+        self.fade_alpha: float = 255.0
         self.is_respawning: bool = False
 
         # Always redraw (position changes every frame due to camera)
@@ -305,4 +306,4 @@ class Player(Sprite):
     @override
     def update(self: Self) -> None:
         """Apply the respawn fade (purely visual; the pose is drawn in dt_tick)."""
-        self.image.set_alpha(round(self.alpha))
+        self.image.set_alpha(round(self.fade_alpha))

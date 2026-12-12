@@ -12,12 +12,18 @@ Covers uncovered regions including:
 
 import argparse
 import logging
+import re
 import time
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_manager,
+)
 
 from bitmappy import editor as bitmappy
 from bitmappy import editor_setup as bitmappy_setup
@@ -27,10 +33,19 @@ from bitmappy.editor import BitmapEditorScene
 from bitmappy.file_io import FileIOManager
 from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.frame_operations import FrameOperationManager
+from bitmappy.history.undo_redo import OperationType
 from bitmappy.models import AIRequestState, AIResponse
 from bitmappy.slider_manager import SliderManager
+from glitchygames.checks import required
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
+from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.ui.checkerboard import (
+    CHECKERBOARD_DARK,
+    CHECKERBOARD_LIGHT,
+    TRANSPARENCY_MAGENTA,
+)
 
 
 def _make_event(**kwargs):
@@ -142,6 +157,7 @@ def _setup_editor_state(editor, mocker):
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
+    editor.selection_recording_paused = False
     editor.pixel_change_timer = None
 
     editor.controller_handler = ControllerEventHandler(editor)
@@ -205,6 +221,36 @@ def _setup_ai_state(editor, mocker):
     editor.slider_input_format = '%d'
 
 
+# Text a text box held before an action clears it (typed str: what the box can hold)
+EARLIER_TEXT: str = 'previous text'
+
+
+class _RecordedAction:
+    """An undo step that does nothing: an action an editor records (UndoRedoCommand)."""
+
+    operation_type = OperationType.CANVAS_PIXEL_CHANGE
+    timestamp = 0.0
+    description = 'the action'
+
+    def execute(self) -> bool:
+        """Do nothing, successfully.
+
+        Returns:
+            bool: True.
+
+        """
+        return True
+
+    def undo(self) -> bool:
+        """Undo nothing, successfully.
+
+        Returns:
+            bool: True.
+
+        """
+        return True
+
+
 @pytest.fixture
 def mock_editor(mocker):
     """Create a minimal BitmapEditorScene with heavy dependencies mocked out.
@@ -232,7 +278,6 @@ def mock_editor(mocker):
 
     editor.options = {'size': '32x32', 'debug_events': False, 'no_unhandled_events': True}
     editor.dirty = 0
-    editor.log = bitmappy.LOG
     editor.screen_width = 800
     editor.screen_height = 600
     editor.dt = 0.016
@@ -332,21 +377,9 @@ class TestClearAiSpriteBox:
 
     def test_clears_debug_text(self, mock_editor):
         """Clears the debug text box content."""
-        mock_editor.debug_text.text = 'some content'
+        mock_editor.debug_text.text = EARLIER_TEXT
         mock_editor.clear_ai_sprite_box()
         assert not mock_editor.debug_text.text
-
-    def test_no_debug_text_attribute(self, mock_editor):
-        """Handles missing debug_text gracefully."""
-        del mock_editor.debug_text
-        # Should not raise
-        mock_editor.clear_ai_sprite_box()
-
-    def test_debug_text_is_none(self, mock_editor):
-        """Handles None debug_text gracefully."""
-        mock_editor.debug_text = None
-        # Should not raise
-        mock_editor.clear_ai_sprite_box()
 
 
 # ===========================================================================
@@ -847,56 +880,49 @@ class TestFrameInsertedRemoved:
 
 
 class TestUndoRedo:
-    """Tests for handle_undo and _handle_redo."""
+    """handle_undo and handle_redo take a step from the one timeline (or none)."""
 
-    def test_handle_undo_no_manager(self, mock_editor):
-        """Warns when undo/redo manager is not initialized."""
-        del mock_editor.undo_redo_manager
-        mock_editor.handle_undo()
-        # Should not raise
+    def test_handle_undo_takes_the_latest_step_and_redraws(self, mock_editor, mocker):
+        """A undo taken from the one timeline synchronizes and redraws the canvas."""
+        mock_editor.undo_redo_manager.undo_latest_step.return_value = True
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
 
-    def test_handle_undo_frame_specific(self, mock_editor, mocker):
-        """Performs frame-specific undo when available."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = True
-        mock_editor.undo_redo_manager.undo_frame.return_value = True
-        mock_editor.handle_undo()
-        mock_editor.undo_redo_manager.undo_frame.assert_called_once_with('default', 0)
-
-    def test_handle_undo_global_fallback(self, mock_editor, mocker):
-        """Falls back to global undo when frame-specific is not available."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = True
-        mock_editor.undo_redo_manager.undo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-        mock_editor.handle_undo()
-        mock_editor.undo_redo_manager.undo.assert_called_once()
-
-    def test_handle_undo_nothing_to_undo(self, mock_editor):
-        """Does nothing when there is nothing to undo."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = False
         mock_editor.handle_undo()
 
-    def test_handle_redo_no_manager(self, mock_editor):
-        """Warns when undo/redo manager is not initialized."""
-        del mock_editor.undo_redo_manager
+        mock_editor.undo_redo_manager.undo_latest_step.assert_called_once_with()
+        synchronize.assert_called_once_with()
+        mock_editor.canvas.request_redraw.assert_called_once_with()
+
+    def test_handle_undo_with_nothing_taken_changes_nothing(self, mock_editor, mocker):
+        """Nothing to undo (or a undo that failed): no synchronizing, no redraw."""
+        mock_editor.undo_redo_manager.undo_latest_step.return_value = False
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+
+        mock_editor.handle_undo()
+
+        synchronize.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
+
+    def test_handle_redo_takes_the_latest_step_and_redraws(self, mock_editor, mocker):
+        """A redo taken from the one timeline synchronizes and redraws the canvas."""
+        mock_editor.undo_redo_manager.redo_latest_step.return_value = True
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+
         mock_editor.handle_redo()
 
-    def test_handle_redo_frame_specific(self, mock_editor, mocker):
-        """Performs frame-specific redo when available."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = True
-        mock_editor.undo_redo_manager.redo_frame.return_value = True
-        mock_editor.handle_redo()
-        mock_editor.undo_redo_manager.redo_frame.assert_called_once_with('default', 0)
+        mock_editor.undo_redo_manager.redo_latest_step.assert_called_once_with()
+        synchronize.assert_called_once_with()
+        mock_editor.canvas.request_redraw.assert_called_once_with()
 
-    def test_handle_redo_global_fallback(self, mock_editor, mocker):
-        """Falls back to global redo when frame-specific is not available."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = True
-        mock_editor.undo_redo_manager.redo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+    def test_handle_redo_with_nothing_taken_changes_nothing(self, mock_editor, mocker):
+        """Nothing to redo (or a redo that failed): no synchronizing, no redraw."""
+        mock_editor.undo_redo_manager.redo_latest_step.return_value = False
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+
         mock_editor.handle_redo()
-        mock_editor.undo_redo_manager.redo.assert_called_once()
+
+        synchronize.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
 
 # ===========================================================================
@@ -907,16 +933,11 @@ class TestUndoRedo:
 class TestSynchronizeCanvasState:
     """Tests for _synchronize_canvas_state_after_undo."""
 
-    def test_no_canvas(self, mock_editor):
-        """Does nothing when canvas is missing."""
-        mock_editor.canvas = None
-        mock_editor._synchronize_canvas_state_after_undo()
-
-    def test_no_animated_sprite(self, mock_editor):
-        """Does nothing when animated sprite is missing."""
-        mock_editor.canvas.animated_sprite = None
-        mock_editor._synchronize_canvas_state_after_undo()
-
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Current animation 'deleted_anim' no longer exists, switching to first",
+    )
     def test_current_animation_missing_switches_to_first(self, mock_editor, mocker):
         """Switches to first animation when current one is missing."""
         mock_editor.canvas.current_animation = 'deleted_anim'
@@ -926,6 +947,11 @@ class TestSynchronizeCanvasState:
         mock_editor._synchronize_canvas_state_after_undo()
         mock_editor.canvas.show_frame.assert_called_with('walk', 0)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Current frame 5 is invalid for animation 'default' with 2 frames",
+    )
     def test_frame_index_out_of_bounds(self, mock_editor, mocker):
         """Adjusts frame index when it's out of bounds."""
         mock_editor.canvas.current_animation = 'default'
@@ -948,7 +974,7 @@ class TestSynchronizeCanvasState:
             mock_editor.film_strip_coordinator, 'update_film_strips_for_frame'
         )
         mock_editor._synchronize_canvas_state_after_undo()
-        mock_editor.canvas.force_redraw.assert_called()
+        mock_editor.canvas.request_redraw.assert_called()
         # BUGS.md #98: the refresh was guarded by a hasattr on the editor, always False
         update_film_strips.assert_called_once_with('default', 0)
 
@@ -985,21 +1011,6 @@ class TestSingleClickTimer:
         assert mock_editor.pixel_change_timer == 0.0
 
 
-class TestAxisCooldown:
-    """Tests for ControllerEventHandler._check_axis_deadzone_and_cooldown."""
-
-    def test_stick_back_from_the_deadzone_has_no_cooldown_at_any_reading(self, mock_editor, mocker):
-        """After the deadzone clears the cooldown, a push counts even at elapsed 0.1 (replay)."""
-        handler = mock_editor.controller_handler
-        axis = (0, pygame.CONTROLLER_AXIS_LEFTX)
-
-        centered = handler._check_axis_deadzone_and_cooldown(mocker.Mock(axis=axis, value=0), 0.0)
-        pushed = handler._check_axis_deadzone_and_cooldown(mocker.Mock(axis=axis, value=20000), 0.1)
-
-        assert centered is False
-        assert pushed is True
-
-
 # ===========================================================================
 # 18. Handle Copy/Paste Frame Operations
 # ===========================================================================
@@ -1007,17 +1018,6 @@ class TestAxisCooldown:
 
 class TestHandleCopyPasteFrame:
     """Tests for FrameOperationManager.handle_copy_frame and handle_paste_frame."""
-
-    def test_copy_frame_no_canvas(self, mock_editor):
-        """Does nothing when canvas is not available."""
-        mock_editor.canvas = None
-        mock_editor._frame_operations.handle_copy_frame()
-
-    def test_copy_frame_no_selection(self, mock_editor):
-        """Does nothing when no animation/frame is selected."""
-        mock_editor.selected_animation = None
-        mock_editor.selected_frame = None
-        mock_editor._frame_operations.handle_copy_frame()
 
     def test_copy_frame_stores_clipboard(self, mock_editor, mocker):
         """Copies frame data to clipboard."""
@@ -1039,6 +1039,11 @@ class TestHandleCopyPasteFrame:
         mock_editor._frame_operations._frame_clipboard = None
         mock_editor._frame_operations.handle_paste_frame()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        'Cannot paste frame: dimension mismatch (clipboard: 16x16, target',
+    )
     def test_paste_frame_dimension_mismatch(self, mock_editor, mocker):
         """Does nothing when clipboard dimensions do not match target."""
         mock_editor._frame_operations._frame_clipboard = {
@@ -1094,63 +1099,89 @@ class TestBrushStrokeCommandUndoRedo:
         command.execute()
         assert mock_editor.applying_undo_redo is False
 
-    def test_no_canvas_returns_false(self, mock_editor):
-        """Returns False when canvas is not available."""
-        from bitmappy.history.commands import BrushStrokeCommand
-        from bitmappy.history.undo_redo import OperationType
-
-        mock_editor.canvas = None
-        command = BrushStrokeCommand(
-            mock_editor,
-            [(0, 0, (0, 0, 0), (255, 255, 255))],
-            OperationType.CANVAS_PIXEL_CHANGE,
-        )
-        result = command.execute()
-        assert result is False
-
 
 # ===========================================================================
 # 20. FrameSelectionCommand Undo/Redo
 # ===========================================================================
 
 
+class TestSelectionNotRecorded:
+    """An action that selects as part of itself is one undo step, its selections remembered."""
+
+    def _push_during_the_action(self, editor, *, selection_after):
+        from bitmappy.history.undo_redo import UndoRedoManager
+
+        editor.undo_redo_manager = UndoRedoManager(max_history=10)
+        action = _RecordedAction()
+        with editor.selection_not_recorded():
+            assert editor.selection_recording_paused is True
+            editor.undo_redo_manager.undo_stack.append(action)
+            editor.selected_animation, editor.selected_frame = selection_after
+        assert editor.selection_recording_paused is False
+        return action
+
+    def test_the_actions_step_remembers_the_selections_around_it(self, mock_editor):
+        """The step the action pushed is wrapped with the selection before and after it."""
+        from bitmappy.history.commands import SelectionRestoringCommand
+
+        mock_editor.selected_animation, mock_editor.selected_frame = ('idle', 0)
+
+        action = self._push_during_the_action(mock_editor, selection_after=('walk', 2))
+
+        (step,) = mock_editor.undo_redo_manager.undo_stack
+        assert isinstance(step, SelectionRestoringCommand)
+        assert (step.action, step.selection_before, step.selection_after) == (
+            action,
+            ('idle', 0),
+            ('walk', 2),
+        )
+
+    def test_an_editor_without_undo_history_pauses_too(self, mock_editor):
+        """Without an undo manager there is no step to wrap; selections are still paused."""
+        if hasattr(mock_editor, 'undo_redo_manager'):
+            del mock_editor.undo_redo_manager
+
+        with mock_editor.selection_not_recorded():
+            assert mock_editor.selection_recording_paused is True
+
+        assert mock_editor.selection_recording_paused is False
+
+
 class TestFrameSelectionCommandUndoRedo:
-    """Tests for FrameSelectionCommand (replaces _apply_frame_selection_for_undo_redo)."""
+    """Tests for FrameSelectionCommand: it selects through the film strip coordinator."""
 
-    def test_execute_applies_selection(self, mock_editor):
-        """Execute switches to new frame via canvas."""
+    def test_execute_and_undo_select_through_the_coordinator(self, mock_editor, mocker):
+        """Execute selects the new frame, undo the old one, while applying_undo_redo is set."""
         from bitmappy.history.commands import FrameSelectionCommand
 
+        applying_while_selecting = []
+        select = mocker.patch.object(
+            mock_editor.film_strip_coordinator,
+            'select_frame_without_an_undo_step',
+            side_effect=lambda _animation, _frame: (
+                applying_while_selecting.append(mock_editor.applying_undo_redo) or True
+            ),
+        )
         command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.execute()
-        assert result is True
-        mock_editor.canvas.show_frame.assert_called_once_with('default', 1)
 
-    def test_undo_resets_flag_after_operation(self, mock_editor):
-        """Resets applying_undo_redo flag after undo."""
-        from bitmappy.history.commands import FrameSelectionCommand
-
-        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        command.undo()
+        assert command.execute() is True
+        assert command.undo() is True
+        assert select.call_args_list == [mocker.call('default', 1), mocker.call('default', 0)]
+        assert applying_while_selecting == [True, True]
         assert mock_editor.applying_undo_redo is False
 
-    def test_no_canvas_returns_false(self, mock_editor):
-        """Returns False when canvas is not available."""
+    def test_a_selection_the_coordinator_cannot_make_fails(self, mock_editor, mocker):
+        """A frame that does not exist is not selected, and the command reports failure."""
         from bitmappy.history.commands import FrameSelectionCommand
 
-        mock_editor.canvas = None
-        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.execute()
-        assert result is False
-
-    def test_handles_exception(self, mock_editor):
-        """Returns False on exception."""
-        from bitmappy.history.commands import FrameSelectionCommand
-
-        mock_editor.canvas.show_frame.side_effect = IndexError('test')
+        mocker.patch.object(
+            mock_editor.film_strip_coordinator,
+            'select_frame_without_an_undo_step',
+            return_value=False,
+        )
         command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 99)
-        result = command.execute()
-        assert result is False
+
+        assert command.execute() is False
 
 
 # ===========================================================================
@@ -1334,6 +1365,11 @@ class TestAnimationRename:
         assert 'new_name' in mock_editor.film_strips
         assert mock_editor.selected_animation == 'new_name'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.film_strip_coordinator',
+        "BitmapEditorScene: Animation 'nonexistent' not found for renaming",
+    )
     def test_rename_nonexistent_animation(self, mock_editor, mocker):
         """Warns when trying to rename nonexistent animation."""
         mock_editor.canvas.animated_sprite._animations = {'default': [mocker.Mock()]}
@@ -1493,11 +1529,6 @@ class TestUpdateAiSpritePosition:
         mock_editor._update_ai_sprite_position()
         # Should update rect positions without raising
 
-    def test_updates_positions_without_color_well(self, mock_editor):
-        """Updates positions when color well is not available."""
-        mock_editor.color_well = None
-        mock_editor._update_ai_sprite_position()
-
     def test_no_ai_label(self, mock_editor):
         """Does nothing when AI label is not initialized."""
         del mock_editor.ai_label
@@ -1522,6 +1553,9 @@ class TestUpdateAiSpritePosition:
 class TestVoiceRecognition:
     """Tests for EditorSetup.setup_voice_recognition."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Voice recognition is off: it failed to start'
+    )
     def test_voice_exception_handling(self, mock_editor, mocker):
         """Handles exceptions during voice setup."""
         mocker.patch.object(bitmappy_setup, 'VoiceEventManager', side_effect=ImportError)
@@ -1548,6 +1582,11 @@ class TestOnNewFileEvent:
         mock_editor.on_new_file_event('16x16')
         mock_editor._reset_canvas_for_new_file.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Invalid dimensions format 'invalid': expected WxH (e.g., '32x32')",
+    )
     def test_invalid_dimensions(self, mock_editor, mocker):
         """Handles invalid dimensions format."""
         mocker.patch.object(mock_editor, '_reset_canvas_for_new_file')
@@ -1595,28 +1634,14 @@ class TestFramePasteCommandUndoRedo:
         mock_frame.set_pixel_data.assert_called_once_with(new_pixels)
         assert abs(mock_frame.duration - 0.3) < 1e-9
 
-    def test_no_canvas_returns_false(self, mock_editor):
-        """Returns False when canvas is not available."""
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'The pasted-into frame is no longer in the sprite'
+    )
+    def test_animation_not_found(self, mock_editor, mocker):
+        """Returns False when the frame's animation was deleted since."""
         from bitmappy.history.commands import FramePasteCommand
 
-        mock_editor.canvas = None
-        command = FramePasteCommand(
-            editor=mock_editor,
-            animation='default',
-            frame=0,
-            old_pixels=[],
-            old_duration=0.1,
-            new_pixels=[],
-            new_duration=0.5,
-        )
-        result = command.execute()
-        assert result is False
-
-    def test_animation_not_found(self, mock_editor):
-        """Returns False when animation is not found."""
-        from bitmappy.history.commands import FramePasteCommand
-
-        mock_editor.canvas.animated_sprite.animation_data = {}
+        mock_editor.canvas.animated_sprite.animation_data = {'missing': [mocker.Mock()]}
         command = FramePasteCommand(
             editor=mock_editor,
             animation='missing',
@@ -1626,23 +1651,28 @@ class TestFramePasteCommandUndoRedo:
             new_pixels=[],
             new_duration=0.5,
         )
+        mock_editor.canvas.animated_sprite.animation_data = {}
         result = command.execute()
         assert result is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'The pasted-into frame is no longer in the sprite'
+    )
     def test_frame_index_out_of_range(self, mock_editor, mocker):
-        """Returns False when frame index is out of range."""
+        """Returns False when the frame was deleted since (its index is past the frames)."""
         from bitmappy.history.commands import FramePasteCommand
 
         mock_editor.canvas.animated_sprite.animation_data = {'default': [mocker.Mock()]}
         command = FramePasteCommand(
             editor=mock_editor,
             animation='default',
-            frame=5,
+            frame=0,
             old_pixels=[],
             old_duration=0.1,
             new_pixels=[],
             new_duration=0.5,
         )
+        mock_editor.canvas.animated_sprite.animation_data['default'].pop(0)
         result = command.execute()
         assert result is False
 
@@ -1931,18 +1961,21 @@ class TestOnDebugTextChange:
 class TestCheckCurrentFrameHasContent:
     """Tests for _check_current_frame_has_content."""
 
-    def test_all_magenta_returns_false(self, mock_editor, mocker):
-        """Returns False when all pixels are magenta."""
-        mock_editor.canvas.pixels = [(255, 0, 255)] * 100
-        # _pixel_to_rgb is called by the method - attach it to the instance
-        mock_editor._pixel_to_rgb = lambda pixel: pixel[:3] if isinstance(pixel, tuple) else pixel
+    def test_all_key_returns_false(self, mock_editor):
+        """Returns False when every pixel is the transparency key (alpha 0)."""
+        mock_editor.canvas.pixels = [TRANSPARENCY_KEY_COLOR] * 100
         result = mock_editor._ai_integration._check_current_frame_has_content()
         assert result is False
 
-    def test_has_non_magenta_returns_true(self, mock_editor, mocker):
-        """Returns True when there are non-magenta pixels."""
-        mock_editor.canvas.pixels = [(255, 0, 255)] * 99 + [(100, 50, 25)]
-        mock_editor._pixel_to_rgb = lambda pixel: pixel[:3] if isinstance(pixel, tuple) else pixel
+    def test_all_opaque_magenta_returns_true(self, mock_editor):
+        """Returns True for a frame of opaque magenta: a visible color since format version 2."""
+        mock_editor.canvas.pixels = [(255, 0, 255, 255)] * 100
+        result = mock_editor._ai_integration._check_current_frame_has_content()
+        assert result is True
+
+    def test_has_a_visible_pixel_returns_true(self, mock_editor):
+        """Returns True when any pixel is visible."""
+        mock_editor.canvas.pixels = [TRANSPARENCY_KEY_COLOR] * 99 + [(100, 50, 25)]
         result = mock_editor._ai_integration._check_current_frame_has_content()
         assert result is True
 
@@ -2303,7 +2336,7 @@ class TestCalculateFilmStripDimensions:
             )
 
         # Color well right is 340, so the strip starts at 341 and runs to the target's 700
-        assert pygame.display.get_surface().get_width() != 700
+        assert required(pygame.display.get_surface(), what='the display').get_width() != 700
         assert film_strip_width == 700 - 341
 
     def test_with_no_screen_it_says_so(self, mock_editor, mocker):
@@ -2403,30 +2436,6 @@ class TestGetGlyphForColor:
 class TestUpdateAiSpritePositionDuringTransition:
     """Tests for _update_ai_sprite_position while film strips are being rebuilt."""
 
-    def test_second_strip_without_rect_places_the_box_at_the_top(self, mock_editor):
-        """A second strip that has no rect yet counts as ending at y=0."""
-        mock_editor.film_strips = {
-            'idle': SimpleNamespace(rect=pygame.Rect(400, 24, 400, 145)),
-            'walk': SimpleNamespace(),
-        }
-
-        mock_editor._update_ai_sprite_position()
-
-        assert mock_editor.debug_text.rect.y == 30
-        assert mock_editor.ai_label.rect.y == 10
-
-    def test_film_strips_failing_mid_read_place_the_box_at_the_top(self, mock_editor, mocker):
-        """A film strip mapping that fails while being read counts as ending at y=0."""
-        film_strips = mocker.MagicMock()
-        film_strips.__bool__.return_value = True
-        film_strips.__len__.return_value = 2
-        film_strips.values.side_effect = KeyError('strip removed')
-        mock_editor.film_strips = film_strips
-
-        mock_editor._update_ai_sprite_position()
-
-        assert mock_editor.debug_text.rect.y == 30
-
     def test_box_below_second_strip_spans_from_color_well_to_screen_edge(self, mock_editor):
         """The box starts right of the color well and sits 30 pixels below the second strip."""
         mock_editor.film_strips = {
@@ -2458,16 +2467,16 @@ class TestNewCanvasCreation:
         assert list(fresh_sprite._animations) == ['default']
         frames = fresh_sprite._animations['default']
         assert len(frames) == 1
-        assert frames[0].get_pixel_data() == [(255, 0, 255)] * 6
+        assert frames[0].get_pixel_data() == [TRANSPARENCY_KEY_COLOR] * 6
         assert fresh_sprite.frame_manager.current_animation == 'default'
         assert mock_editor.canvas.image.get_size() == (30, 20)
         assert mock_editor.canvas.rect.topleft == (0, 24)
-        mock_editor.canvas.force_redraw.assert_called_once()
+        mock_editor.canvas.request_redraw.assert_called_once()
 
     def test_new_file_without_ai_integration(self, mock_editor, mocker):
         """A new file still resets the canvas when no AI integration exists."""
         del mock_editor._ai_integration
-        mock_editor.debug_text.text = 'previous prompt'
+        mock_editor.debug_text.text = EARLIER_TEXT
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
         mocker.patch.object(mock_editor, '_update_ai_sprite_position')
 
@@ -3078,90 +3087,16 @@ class TestKeyboardHandling:
 
 
 class TestUndoRedoFallbacks:
-    """Tests for the failure and no-canvas paths of handle_undo and handle_redo."""
+    """A failed undo or redo leaves the canvas alone; a sprite with no animations shows nothing."""
 
-    def test_undo_without_canvas_uses_global_undo(self, mock_editor, mocker):
-        """With no canvas there is no current frame, so the global undo runs."""
-        mock_editor.canvas = None
-        mock_editor.undo_redo_manager.can_undo.return_value = True
-        mock_editor.undo_redo_manager.undo.return_value = True
-
-        mock_editor.handle_undo()
-
-        mock_editor.undo_redo_manager.can_undo_frame.assert_not_called()
-        mock_editor.undo_redo_manager.undo.assert_called_once()
-
-    def test_failed_frame_undo_falls_back_to_failed_global_undo(self, mock_editor, mocker):
-        """A failed frame undo falls back to the global undo, which may fail too."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = True
-        mock_editor.undo_redo_manager.undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = True
-        mock_editor.undo_redo_manager.undo.return_value = False
-        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-
-        mock_editor.handle_undo()
-
-        mock_editor.undo_redo_manager.undo.assert_called_once()
-        synchronize.assert_not_called()
-        mock_editor.canvas.force_redraw.assert_not_called()
-
-    def test_successful_global_undo_redraws_the_canvas(self, mock_editor, mocker):
-        """A successful global undo synchronizes and redraws the canvas."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = True
-        mock_editor.undo_redo_manager.undo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-
-        mock_editor.handle_undo()
-
-        mock_editor.canvas.force_redraw.assert_called_once()
-
-    def test_redo_without_canvas_uses_global_redo(self, mock_editor):
-        """With no canvas there is no current frame, so the global redo runs."""
-        mock_editor.canvas = None
-        mock_editor.undo_redo_manager.can_redo.return_value = True
-        mock_editor.undo_redo_manager.redo.return_value = True
-
-        mock_editor.handle_redo()
-
-        mock_editor.undo_redo_manager.can_redo_frame.assert_not_called()
-        mock_editor.undo_redo_manager.redo.assert_called_once()
-
-    def test_failed_frame_redo_falls_back_to_failed_global_redo(self, mock_editor, mocker):
-        """A failed frame redo falls back to the global redo, which may fail too."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = True
-        mock_editor.undo_redo_manager.redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = True
-        mock_editor.undo_redo_manager.redo.return_value = False
-        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-
-        mock_editor.handle_redo()
-
-        mock_editor.undo_redo_manager.redo.assert_called_once()
-        synchronize.assert_not_called()
-        mock_editor.canvas.force_redraw.assert_not_called()
-
-    def test_successful_global_redo_redraws_the_canvas(self, mock_editor, mocker):
-        """A successful global redo synchronizes and redraws the canvas."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = True
-        mock_editor.undo_redo_manager.redo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-
-        mock_editor.handle_redo()
-
-        mock_editor.canvas.force_redraw.assert_called_once()
-
-    def test_redo_with_nothing_to_redo_changes_nothing(self, mock_editor):
-        """With nothing to redo, nothing is redone or redrawn."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = False
-
-        mock_editor.handle_redo()
-
-        mock_editor.undo_redo_manager.redo.assert_not_called()
-        mock_editor.canvas.force_redraw.assert_not_called()
-
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'No animations available - this should not happen'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Current animation 'default' no longer exists, switching to first",
+    )
     def test_synchronize_with_no_animations_shows_nothing(self, mock_editor):
         """A sprite left with no animations is not switched to any frame."""
         mock_editor.canvas.animated_sprite._animations = {}
@@ -3169,7 +3104,7 @@ class TestUndoRedoFallbacks:
         mock_editor._synchronize_canvas_state_after_undo()
 
         mock_editor.canvas.show_frame.assert_not_called()
-        mock_editor.canvas.force_redraw.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
 
 # ===========================================================================
@@ -3306,13 +3241,13 @@ class TestDelegation:
 class TestEditorConstructionAndArguments:
     """Tests for BitmapEditorScene construction defaults and command line arguments."""
 
-    def test_missing_options_default_to_a_32_by_32_canvas(self, mocker):
-        """Constructing the editor with no options gives the default 32x32 size."""
+    def test_options_without_a_size_default_to_a_32_by_32_canvas(self, mocker):
+        """Constructing the editor with options that give no size gives the default 32x32."""
         from bitmappy.controllers.manager import MultiControllerManager
 
         mocker.patch.object(MultiControllerManager, '_instance', None)
 
-        scene = BitmapEditorScene(options=None)  # type: ignore[arg-type]
+        scene = BitmapEditorScene(options={})
 
         assert scene.options['size'] == '32x32'
         assert (scene.canvas.pixels_across, scene.canvas.pixels_tall) == (32, 32)
@@ -3344,21 +3279,9 @@ class TestEditorConstructionAndArguments:
 # ===========================================================================
 
 MAGENTA_RGB = (255, 0, 255)
+# What a transparent (alpha 0) pixel's cell shows on the canvas
+CHECKERBOARD_COLORS = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
 PAINT_RGB = (200, 10, 10)
-
-
-@pytest.fixture
-def real_editor(mocker):
-    """Build a real Bitmappy editor on the real display, with a fresh controller manager.
-
-    Returns:
-        BitmapEditorScene: The editor (one 32x32 frame of magenta).
-
-    """
-    from bitmappy.controllers.manager import MultiControllerManager
-
-    mocker.patch.object(MultiControllerManager, '_instance', None)
-    return BitmapEditorScene(options={})
 
 
 def _paint_pixel(editor, *, x, y, color):
@@ -3372,10 +3295,27 @@ def _paint_pixel(editor, *, x, y, color):
         canvas.rect.y + y * canvas.pixel_height + 1,
     )
     editor.on_left_mouse_button_down_event(
-        events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
     )
     editor.on_mouse_button_up_event(
-        events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+    )
+
+
+def _click_pixel(editor, *, x, y):
+    """Click one canvas pixel with a real mouse press and release, with the brush as it is."""
+    from glitchygames import events
+
+    canvas = editor.canvas
+    position = (
+        canvas.rect.x + x * canvas.pixel_width + 1,
+        canvas.rect.y + y * canvas.pixel_height + 1,
+    )
+    editor.on_left_mouse_button_down_event(
+        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+    )
+    editor.on_mouse_button_up_event(
+        events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
     )
 
 
@@ -3387,6 +3327,8 @@ def _drawn_rgb_at(editor, *, x, y):
 
     """
     canvas = editor.canvas
+    # A change asks for a repaint; the frame's last step does it (as the running editor does)
+    canvas.repaint_if_requested()
     center = (
         x * canvas.pixel_width + canvas.pixel_width // 2,
         y * canvas.pixel_height + canvas.pixel_height // 2,
@@ -3394,35 +3336,284 @@ def _drawn_rgb_at(editor, *, x, y):
     return tuple(canvas.image.get_at(center))[:3]
 
 
+class TestTransparencySavesAsTheKey:
+    """What the editor shows as transparent saves with the key's glyph (sprite clean-up Task 5b)."""
+
+    @staticmethod
+    def _saved_rows(editor, path):
+        """Save the canvas and return its pixel rows, as the file has them.
+
+        Returns:
+            list[str]: The rows.
+
+        """
+        editor.canvas.on_save_file_event(str(path))
+        document = tomllib.loads(path.read_text(encoding='utf-8'))
+        return document['sprite']['pixels'].strip('\n').split('\n')
+
+    def test_a_new_canvas_saves_and_reloads_as_all_key(self, bitmap_editor, tmp_path):
+        """A new 3x2 canvas saves as every pixel the key glyph, and loads back all key."""
+        bitmap_editor.on_new_file_event('3x2')
+        path = tmp_path / 'blank.toml'
+
+        rows = self._saved_rows(bitmap_editor, path)
+
+        assert rows == ['\u2588' * 3] * 2
+        reloaded = AnimatedSprite(str(path))
+        (frames,) = reloaded.frames.values()
+        assert frames[0].get_pixel_data() == [TRANSPARENCY_KEY_COLOR] * 6
+
+    def test_erasing_a_pixel_saves_the_key_glyph(self, bitmap_editor, tmp_path):
+        """Painting the key (magenta at alpha 0) over a painted pixel erases it."""
+        bitmap_editor.on_new_file_event('3x2')
+        _paint_pixel(bitmap_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(bitmap_editor, x=2, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(bitmap_editor, x=1, y=0, color=TRANSPARENCY_KEY_COLOR)
+
+        rows = self._saved_rows(bitmap_editor, tmp_path / 'erased.toml')
+
+        assert rows[0][1] == '\u2588'
+        assert rows[0][2] != '\u2588'
+
+    def test_painted_opaque_magenta_saves_as_a_visible_color(self, bitmap_editor, tmp_path):
+        """Since version 2 opaque magenta is a color: its own glyph, written with alpha = 255."""
+        bitmap_editor.on_new_file_event('3x2')
+        _paint_pixel(bitmap_editor, x=1, y=0, color=(*MAGENTA_RGB, 255))
+        path = tmp_path / 'magenta.toml'
+
+        rows = self._saved_rows(bitmap_editor, path)
+
+        glyph = rows[0][1]
+        assert glyph != '\u2588'
+        colors = tomllib.loads(path.read_text(encoding='utf-8'))['colors']
+        assert colors[glyph] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255}
+        reloaded = AnimatedSprite(str(path))
+        (frames,) = reloaded.frames.values()
+        assert frames[0].get_pixel_data()[1][:3] == MAGENTA_RGB
+
+
+def _cell_rgb_colors(editor, *, x, y):
+    """Return every RGB color the canvas image shows inside a pixel's cell, its outline excluded.
+
+    Returns:
+        set[tuple[int, int, int]]: The colors.
+
+    """
+    canvas = editor.canvas
+    # A change asks for a repaint; the frame's last step does it (as the running editor does)
+    canvas.repaint_if_requested()
+    left, top = x * canvas.pixel_width, y * canvas.pixel_height
+    inset = canvas.border_thickness
+    return {
+        tuple(canvas.image.get_at((cell_x, cell_y)))[:3]
+        for cell_x in range(left + inset, left + canvas.pixel_width - inset)
+        for cell_y in range(top + inset, top + canvas.pixel_height - inset)
+    }
+
+
+def _cell_rgba_colors(editor, *, x, y):
+    """Return every RGBA color the canvas image holds inside a pixel's cell, its outline excluded.
+
+    Returns:
+        set[tuple[int, int, int, int]]: The colors.
+
+    """
+    canvas = editor.canvas
+    # A change asks for a repaint; the frame's last step does it (as the running editor does)
+    canvas.repaint_if_requested()
+    left, top = x * canvas.pixel_width, y * canvas.pixel_height
+    inset = canvas.border_thickness
+    return {
+        tuple(canvas.image.get_at((cell_x, cell_y)))
+        for cell_x in range(left + inset, left + canvas.pixel_width - inset)
+        for cell_y in range(top + inset, top + canvas.pixel_height - inset)
+    }
+
+
+def assert_blended_over_the_checks(*, drawn, color):
+    """Assert the drawn RGB colors are the color over each check at its alpha, within rounding.
+
+    SDL's blend rounds each channel its own way, so a channel may be one level off the exact
+    blend, color * alpha / 255 + check * (255 - alpha) / 255.
+    """
+    alpha = color[3]
+    expected = {
+        tuple(
+            round((channel * alpha + check_channel * (255 - alpha)) / 255)
+            for channel, check_channel in zip(color[:3], check, strict=True)
+        )
+        for check in CHECKERBOARD_COLORS
+    }
+    assert len(drawn) == len(expected)
+    for drawn_color in drawn:
+        assert any(
+            all(abs(a - b) <= 1 for a, b in zip(drawn_color, blended, strict=True))
+            for blended in expected
+        ), (drawn_color, expected)
+
+
+def _press_key(editor, key):
+    """Press one key, with no modifier, in the editor."""
+    from glitchygames import events
+
+    editor.on_key_down_event(events.KeyEvent(pygame.KEYDOWN, key=key, mod=0))
+
+
+class TestErasing:
+    """The eraser paints the transparency key; opaque magenta stays a color (format version 2)."""
+
+    def test_the_e_key_turns_the_eraser_on_and_off(self, bitmap_editor):
+        """E toggles the eraser."""
+        assert bitmap_editor.canvas.erasing is False
+
+        _press_key(bitmap_editor, pygame.K_e)
+        assert bitmap_editor.canvas.erasing is True
+
+        _press_key(bitmap_editor, pygame.K_e)
+        assert bitmap_editor.canvas.erasing is False
+
+    def test_a_mouse_click_while_erasing_paints_the_key(self, bitmap_editor, tmp_path):
+        """With the eraser on, a click leaves the key whatever the sliders' color, and saves it."""
+        bitmap_editor.on_new_file_event('3x2')
+        bitmap_editor.apply_color(red=200, green=10, blue=10, alpha=255)
+        _paint_pixel(bitmap_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _press_key(bitmap_editor, pygame.K_e)
+
+        _click_pixel(bitmap_editor, x=1, y=0)
+
+        assert bitmap_editor.canvas.pixels[1] == TRANSPARENCY_KEY_COLOR
+        rows = TestTransparencySavesAsTheKey._saved_rows(bitmap_editor, tmp_path / 'erased.toml')
+        assert rows[0][1] == '\u2588'
+
+    def test_undo_brings_an_erased_pixel_back(self, bitmap_editor):
+        """An erase is one undo step, like any paint."""
+        bitmap_editor.on_new_file_event('3x2')
+        _paint_pixel(bitmap_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _press_key(bitmap_editor, pygame.K_e)
+        _click_pixel(bitmap_editor, x=1, y=0)
+
+        bitmap_editor.handle_undo()
+
+        assert bitmap_editor.canvas.pixels[1] == (*PAINT_RGB, 255)
+
+    def test_picking_a_color_turns_the_eraser_off(self, bitmap_editor):
+        """Choosing a color (sliders, eyedropper) means painting with it: the eraser goes off."""
+        _press_key(bitmap_editor, pygame.K_e)
+
+        bitmap_editor.apply_color(red=255, green=0, blue=255, alpha=255)
+
+        assert bitmap_editor.canvas.erasing is False
+        assert bitmap_editor.canvas.brush_color == (255, 0, 255, 255)
+
+    def test_opaque_magenta_from_the_sliders_paints_magenta(self, bitmap_editor):
+        """With the eraser off, the sliders' opaque magenta is painted as itself."""
+        bitmap_editor.on_new_file_event('3x2')
+        bitmap_editor.apply_color(red=255, green=0, blue=255, alpha=255)
+
+        _click_pixel(bitmap_editor, x=2, y=1)
+
+        assert bitmap_editor.canvas.pixels[5] == (255, 0, 255, 255)
+
+    def test_a_controller_paints_the_key_while_erasing(self, bitmap_editor):
+        """Controller painting uses the eraser too (it painted opaque black before)."""
+        from bitmappy.controllers.modes import ControllerMode
+
+        bitmap_editor.on_new_file_event('3x2')
+        _paint_pixel(bitmap_editor, x=0, y=1, color=(*PAINT_RGB, 255))
+        bitmap_editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
+        bitmap_editor.mode_switcher.save_controller_position(0, (0, 1))
+        _press_key(bitmap_editor, pygame.K_e)
+
+        bitmap_editor.controller_handler.canvas.canvas_paint_at_controller_position(0, force=True)
+
+        assert bitmap_editor.canvas.pixels[3] == TRANSPARENCY_KEY_COLOR
+
+    def test_the_right_stick_click_toggles_the_eraser_in_canvas_mode(self, bitmap_editor):
+        """A controller in canvas mode turns the eraser on and off with the right stick click."""
+        from bitmappy.controllers.modes import ControllerMode
+        from bitmappy.controllers.strategies import CanvasModeStrategy
+
+        bitmap_editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
+        strategy = CanvasModeStrategy(bitmap_editor.controller_handler)
+
+        strategy.handle_button_down(0, pygame.CONTROLLER_BUTTON_RIGHTSTICK)
+        assert bitmap_editor.canvas.erasing is True
+
+        strategy.handle_button_down(0, pygame.CONTROLLER_BUTTON_RIGHTSTICK)
+        assert bitmap_editor.canvas.erasing is False
+
+
+class TestTransparentPixelsShowACheckerboard:
+    """The canvas shows alpha-0 pixels as a checkerboard and opaque magenta as magenta."""
+
+    def test_a_key_pixel_shows_the_checkerboard(self, bitmap_editor):
+        """A transparent pixel's cell shows both checkerboard colors and no magenta."""
+        bitmap_editor.on_new_file_event('3x2')
+        bitmap_editor.canvas.force_redraw()
+
+        assert _cell_rgb_colors(bitmap_editor, x=1, y=1) == CHECKERBOARD_COLORS
+
+    def test_an_opaque_magenta_pixel_shows_magenta(self, bitmap_editor):
+        """Opaque magenta is a color: its cell is all magenta."""
+        bitmap_editor.on_new_file_event('3x2')
+        _paint_pixel(bitmap_editor, x=1, y=1, color=(*MAGENTA_RGB, 255))
+        bitmap_editor.canvas.force_redraw()
+
+        assert _cell_rgb_colors(bitmap_editor, x=1, y=1) == {MAGENTA_RGB}
+
+    def test_any_alpha_zero_pixel_shows_the_checkerboard(self, bitmap_editor):
+        """A color other than the key's at alpha 0 hides too (only alpha 0 hides)."""
+        bitmap_editor.on_new_file_event('3x2')
+        _paint_pixel(bitmap_editor, x=0, y=0, color=(10, 200, 10, 0))
+        bitmap_editor.canvas.force_redraw()
+
+        assert _cell_rgb_colors(bitmap_editor, x=0, y=0) == CHECKERBOARD_COLORS
+
+    @pytest.mark.parametrize('alpha', [0, 1, 128, 254, 255])
+    def test_a_pixel_draws_its_color_over_the_checkerboard_at_its_alpha(self, bitmap_editor, alpha):
+        """Every cell pixel is the color blended over its check, opaque: nothing behind shows."""
+        color = (10, 200, 10, alpha)
+        bitmap_editor.on_new_file_event('3x2')
+        _paint_pixel(bitmap_editor, x=1, y=1, color=color)
+        bitmap_editor.canvas.force_redraw()
+
+        drawn = _cell_rgba_colors(bitmap_editor, x=1, y=1)
+        assert {rgba[3] for rgba in drawn} == {255}
+        assert_blended_over_the_checks(drawn={rgba[:3] for rgba in drawn}, color=color)
+
+
 class TestCanvasRedrawInTheRealEditor:
     """Undo, redo and a new canvas change what the real canvas image shows."""
 
-    def test_undo_and_redo_redraw_the_painted_pixel(self, real_editor):
+    def test_undo_and_redo_redraw_the_painted_pixel(self, bitmap_editor):
         """Undo draws the pixel's old colour again and redo draws the paint again."""
-        _paint_pixel(real_editor, x=3, y=4, color=(*PAINT_RGB, 255))
-        real_editor.canvas.force_redraw()
-        assert _drawn_rgb_at(real_editor, x=3, y=4) == PAINT_RGB
+        _paint_pixel(bitmap_editor, x=3, y=4, color=(*PAINT_RGB, 255))
+        bitmap_editor.canvas.force_redraw()
+        assert _drawn_rgb_at(bitmap_editor, x=3, y=4) == PAINT_RGB
 
-        real_editor.handle_undo()
-        assert _drawn_rgb_at(real_editor, x=3, y=4) == MAGENTA_RGB
+        bitmap_editor.handle_undo()
+        assert _cell_rgb_colors(bitmap_editor, x=3, y=4) == CHECKERBOARD_COLORS
 
-        real_editor.handle_redo()
-        assert _drawn_rgb_at(real_editor, x=3, y=4) == PAINT_RGB
+        bitmap_editor.handle_redo()
+        assert _drawn_rgb_at(bitmap_editor, x=3, y=4) == PAINT_RGB
 
-    def test_new_file_draws_a_blank_canvas(self, real_editor):
-        """A new 3x2 file draws every pixel of the new canvas magenta, the old paint gone."""
-        _paint_pixel(real_editor, x=0, y=0, color=(*PAINT_RGB, 255))
-        assert _drawn_rgb_at(real_editor, x=0, y=0) == PAINT_RGB
+    def test_new_file_draws_a_blank_canvas(self, bitmap_editor):
+        """A new 3x2 file draws every pixel of the new canvas transparent, the old paint gone."""
+        _paint_pixel(bitmap_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
 
-        real_editor.on_new_file_event('3x2')
+        bitmap_editor.on_new_file_event('3x2')
 
-        canvas = real_editor.canvas
+        canvas = bitmap_editor.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (3, 2)
         assert canvas.image.get_size() == (3 * canvas.pixel_width, 2 * canvas.pixel_height)
-        drawn_colors = {_drawn_rgb_at(real_editor, x=x, y=y) for x in range(3) for y in range(2)}
-        assert drawn_colors == {MAGENTA_RGB}
+        assert all(
+            _cell_rgb_colors(bitmap_editor, x=x, y=y) == CHECKERBOARD_COLORS
+            for x in range(3)
+            for y in range(2)
+        )
 
-    def test_a_drag_released_outside_the_canvas_is_finished(self, real_editor):
+    def test_a_drag_released_outside_the_canvas_is_finished(self, bitmap_editor):
         """Releasing a canvas drag off the canvas still flushes the stroke (BUGS.md #120).
 
         The release went only to sprites under the mouse, so the stroke was never written to
@@ -3430,18 +3621,18 @@ class TestCanvasRedrawInTheRealEditor:
         """
         from glitchygames import events
 
-        canvas = real_editor.canvas
+        canvas = bitmap_editor.canvas
         canvas.active_color = (*PAINT_RGB, 255)
 
         def pixel_position(x):
             return (canvas.rect.x + x * canvas.pixel_width + 1, canvas.rect.y + 1)
 
-        real_editor.on_left_mouse_button_down_event(
-            events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=pixel_position(0), button=1),
+        bitmap_editor.on_left_mouse_button_down_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=pixel_position(0), button=1),
         )
         for pixel_x in (1, 2):
-            real_editor.on_left_mouse_drag_event(
-                events.HashableEvent(
+            bitmap_editor.on_left_mouse_drag_event(
+                events.MouseMotionEvent(
                     pygame.MOUSEMOTION, pos=pixel_position(pixel_x), buttons=(1, 0, 0)
                 ),
                 None,
@@ -3450,11 +3641,11 @@ class TestCanvasRedrawInTheRealEditor:
         outside_the_canvas = (canvas.rect.right + 5, canvas.rect.y + 1)
         assert not canvas.rect.collidepoint(outside_the_canvas)
 
-        real_editor.on_left_mouse_button_up_event(
-            events.HashableEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
+        bitmap_editor.on_left_mouse_button_up_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
         )
-        real_editor.on_mouse_button_up_event(
-            events.HashableEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
+        bitmap_editor.on_mouse_button_up_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
         )
 
         assert canvas._drag_active is False
@@ -3462,70 +3653,80 @@ class TestCanvasRedrawInTheRealEditor:
         frame_pixels = frame.get_pixel_data()
         assert [tuple(color)[:3] for color in frame_pixels[:3]] == [PAINT_RGB] * 3
         # The whole stroke undoes in one step
-        real_editor.handle_undo()
-        assert {_drawn_rgb_at(real_editor, x=x, y=0) for x in range(3)} == {MAGENTA_RGB}
+        bitmap_editor.handle_undo()
+        assert all(
+            _cell_rgb_colors(bitmap_editor, x=x, y=0) == CHECKERBOARD_COLORS for x in range(3)
+        )
 
-    def test_a_release_over_the_canvas_reaches_it_once(self, real_editor, mocker):
+    def test_a_release_over_the_canvas_reaches_it_once(self, bitmap_editor, mocker):
         """A release over the canvas goes to it as a sprite under the mouse, and only then.
 
         The outside-the-canvas route (BUGS.md #120) must not hand it the same release twice.
         """
         from glitchygames import events
 
-        canvas = real_editor.canvas
+        canvas = bitmap_editor.canvas
         on_canvas = (canvas.rect.x + 1, canvas.rect.y + 1)
         canvas_release = mocker.spy(canvas, 'on_left_mouse_button_up_event')
 
-        real_editor.on_left_mouse_button_up_event(
-            events.HashableEvent(pygame.MOUSEBUTTONUP, pos=on_canvas, button=1),
+        bitmap_editor.on_left_mouse_button_up_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=on_canvas, button=1),
         )
 
         assert canvas_release.call_count == 1
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Invalid dimensions format')
     @pytest.mark.parametrize('dimensions', ['0x16', '16x0', '-4x4'])
-    def test_non_positive_dimensions_keep_the_canvas(self, real_editor, caplog, dimensions):
+    def test_non_positive_dimensions_keep_the_canvas(self, bitmap_editor, caplog, dimensions):
         """A zero or negative size is refused as invalid; the painted canvas stays as it was.
 
         A zero width or height used to raise ZeroDivisionError sizing the pixels, and a
         negative one a pygame error making the surface, crashing the editor.
         """
-        _paint_pixel(real_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(bitmap_editor, x=0, y=0, color=(*PAINT_RGB, 255))
 
-        real_editor.on_new_file_event(dimensions)
+        bitmap_editor.on_new_file_event(dimensions)
 
-        canvas = real_editor.canvas
+        canvas = bitmap_editor.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (32, 32)
-        assert _drawn_rgb_at(real_editor, x=0, y=0) == PAINT_RGB
+        assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
         assert f"Invalid dimensions format '{dimensions}'" in caplog.text
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'too large to fit the canvas area')
     @pytest.mark.parametrize('dimensions', ['351x16', '16x10000'])
     def test_dimensions_too_large_for_a_pixel_keep_the_canvas(
-        self, real_editor, caplog, dimensions
+        self, bitmap_editor, caplog, dimensions
     ):
         """A size whose pixels would be 0 screen pixels wide is refused (BUGS.md #176).
 
         It used to build a zero-size canvas that could not be seen or drawn on.
         """
-        _paint_pixel(real_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(bitmap_editor, x=0, y=0, color=(*PAINT_RGB, 255))
 
-        real_editor.on_new_file_event(dimensions)
+        bitmap_editor.on_new_file_event(dimensions)
 
-        canvas = real_editor.canvas
+        canvas = bitmap_editor.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (32, 32)
-        assert _drawn_rgb_at(real_editor, x=0, y=0) == PAINT_RGB
+        assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
         assert f"Invalid dimensions '{dimensions}': too large" in caplog.text
 
-    def test_invalid_format_logs_one_traceback(self, real_editor, caplog):
-        """A bad format logs one exception, not the same traceback twice (BUGS.md #176)."""
-        real_editor.on_new_file_event('banana')
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Invalid dimensions format 'banana': expected WxH (e.g., '32x32')",
+    )
+    def test_invalid_format_logs_one_warning_without_a_traceback(self, bitmap_editor, caplog):
+        """A bad format is the user's typo: one warning, no traceback (BUGS.md #176 had two)."""
+        bitmap_editor.on_new_file_event('banana')
 
-        exception_records = [record for record in caplog.records if record.exc_info]
-        assert len(exception_records) == 1
-        assert "expected WxH (e.g., '32x32')" in exception_records[0].getMessage()
+        (record,) = [record for record in caplog.records if record.levelno >= logging.WARNING]
+        assert record.levelname == 'WARNING'
+        assert record.exc_info is None
+        assert "expected WxH (e.g., '32x32')" in record.getMessage()
 
     def test_a_failure_building_the_canvas_is_not_reported_as_bad_dimensions(
         self,
-        real_editor,
+        bitmap_editor,
         mocker,
         caplog,
     ):
@@ -3534,13 +3735,13 @@ class TestCanvasRedrawInTheRealEditor:
         It used to be logged as an invalid dimensions format, hiding the real error.
         """
         mocker.patch.object(
-            real_editor,
+            bitmap_editor,
             '_create_fresh_animated_sprite',
             side_effect=ValueError('canvas build failed'),
         )
 
         with pytest.raises(ValueError, match='canvas build failed'):
-            real_editor.on_new_file_event('16x16')
+            bitmap_editor.on_new_file_event('16x16')
 
         assert 'Invalid dimensions format' not in caplog.text
 
@@ -3597,7 +3798,7 @@ def _frame_pixel_data(editor):
 class TestUndoHistoryStartsOverInTheRealEditor:
     """A loaded sprite or a new canvas never receives the previous sprite's undo or redo."""
 
-    def test_undo_after_loading_another_sprite_leaves_it_unchanged(self, real_editor, tmp_path):
+    def test_undo_after_loading_another_sprite_leaves_it_unchanged(self, bitmap_editor, tmp_path):
         """Paint on A, load B with the same animation names, Ctrl+Z: B keeps its pixels.
 
         The stroke covers the dark pixel, so undoing it onto B would write A's dark colour over
@@ -3608,39 +3809,39 @@ class TestUndoHistoryStartsOverInTheRealEditor:
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        real_editor.canvas.on_load_file_event(first_sprite)
-        _paint_pixel(real_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        bitmap_editor.canvas.on_load_file_event(first_sprite)
+        _paint_pixel(bitmap_editor, x=0, y=0, color=(*PAINT_RGB, 255))
 
-        real_editor.canvas.on_load_file_event(second_sprite)
-        loaded_pixels = _frame_pixel_data(real_editor)
-        real_editor.handle_undo()
+        bitmap_editor.canvas.on_load_file_event(second_sprite)
+        loaded_pixels = _frame_pixel_data(bitmap_editor)
+        bitmap_editor.handle_undo()
 
-        assert _frame_pixel_data(real_editor) == loaded_pixels
-        assert not real_editor.undo_redo_manager.frame_undo_stacks
-        assert not real_editor.undo_redo_manager.can_undo()
+        assert _frame_pixel_data(bitmap_editor) == loaded_pixels
+        assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
+        assert not bitmap_editor.undo_redo_manager.can_undo()
 
-    def test_redo_after_loading_another_sprite_leaves_it_unchanged(self, real_editor, tmp_path):
+    def test_redo_after_loading_another_sprite_leaves_it_unchanged(self, bitmap_editor, tmp_path):
         """Paint on A and undo it, load B, Ctrl+Shift+Z: A's stroke is not redone onto B."""
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
         second_sprite = _write_two_animation_sprite(
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        real_editor.canvas.on_load_file_event(first_sprite)
-        _paint_pixel(real_editor, x=1, y=1, color=(*PAINT_RGB, 255))
-        real_editor.handle_undo()
+        bitmap_editor.canvas.on_load_file_event(first_sprite)
+        _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        bitmap_editor.handle_undo()
 
-        real_editor.canvas.on_load_file_event(second_sprite)
-        loaded_pixels = _frame_pixel_data(real_editor)
-        real_editor.handle_redo()
+        bitmap_editor.canvas.on_load_file_event(second_sprite)
+        loaded_pixels = _frame_pixel_data(bitmap_editor)
+        bitmap_editor.handle_redo()
 
-        assert _frame_pixel_data(real_editor) == loaded_pixels
-        assert not real_editor.undo_redo_manager.frame_redo_stacks
-        assert not real_editor.undo_redo_manager.can_redo()
+        assert _frame_pixel_data(bitmap_editor) == loaded_pixels
+        assert not bitmap_editor.undo_redo_manager.frame_redo_stacks
+        assert not bitmap_editor.undo_redo_manager.can_redo()
 
     def test_undoing_a_film_strip_change_of_the_old_sprite_is_not_applied(
         self,
-        real_editor,
+        bitmap_editor,
         tmp_path,
     ):
         """An animation added to A is not deleted from B by Ctrl+Z after B is loaded.
@@ -3651,77 +3852,81 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         until every step A recorded would have been undone.
         """
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
-        real_editor.canvas.on_load_file_event(first_sprite)
-        real_editor.film_strip_coordinator._add_new_animation()
-        assert 'strip_3' in real_editor.canvas.animated_sprite.animations
+        bitmap_editor.canvas.on_load_file_event(first_sprite)
+        bitmap_editor.film_strip_coordinator._add_new_animation()
+        assert 'strip_3' in bitmap_editor.canvas.animated_sprite.animations
         second_sprite = tmp_path / 'second.toml'
         second_sprite.write_text(
             Path(first_sprite).read_text(encoding='utf-8').replace('strip_2', 'strip_3'),
             encoding='utf-8',
         )
 
-        steps_recorded_for_the_first_sprite = len(real_editor.undo_redo_manager.undo_stack)
+        steps_recorded_for_the_first_sprite = len(bitmap_editor.undo_redo_manager.undo_stack)
 
-        real_editor.canvas.on_load_file_event(str(second_sprite))
+        bitmap_editor.canvas.on_load_file_event(str(second_sprite))
         for _ in range(steps_recorded_for_the_first_sprite):
-            real_editor.handle_undo()
+            bitmap_editor.handle_undo()
 
-        assert list(real_editor.canvas.animated_sprite.animations) == ['idle', 'strip_3']
+        assert list(bitmap_editor.canvas.animated_sprite.animations) == ['idle', 'strip_3']
 
     def test_undoing_the_first_selection_after_a_load_returns_to_the_loaded_frame(
         self,
-        real_editor,
+        bitmap_editor,
         tmp_path,
     ):
         """The new history still knows the frame the load showed, so a selection undoes to it."""
-        real_editor.canvas.on_load_file_event(
+        bitmap_editor.canvas.on_load_file_event(
             _write_two_animation_sprite(tmp_path / 'loaded.toml', dark_color=GREEN_RGB),
         )
 
-        real_editor.canvas.show_frame('strip_2', 0)
-        real_editor.handle_undo()
+        bitmap_editor.canvas.show_frame('strip_2', 0)
+        bitmap_editor.handle_undo()
 
-        assert (real_editor.canvas.current_animation, real_editor.canvas.current_frame) == (
+        assert (bitmap_editor.canvas.current_animation, bitmap_editor.canvas.current_frame) == (
             'idle',
             0,
         )
-        assert not real_editor.undo_redo_manager.can_undo()
+        assert not bitmap_editor.undo_redo_manager.can_undo()
 
-    def test_a_load_that_fails_keeps_the_history(self, real_editor, tmp_path):
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
+    def test_a_load_that_fails_keeps_the_history(self, bitmap_editor, tmp_path):
         """A file that cannot be loaded leaves the sprite, so its undo history stays too."""
-        _paint_pixel(real_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
 
-        real_editor.canvas.on_load_file_event(str(tmp_path / 'missing.toml'))
-        real_editor.handle_undo()
+        bitmap_editor.canvas.on_load_file_event(str(tmp_path / 'missing.toml'))
+        bitmap_editor.handle_undo()
 
-        real_editor.canvas.force_redraw()
-        assert _drawn_rgb_at(real_editor, x=1, y=1) == MAGENTA_RGB
+        bitmap_editor.canvas.force_redraw()
+        assert _cell_rgb_colors(bitmap_editor, x=1, y=1) == CHECKERBOARD_COLORS
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
     def test_a_load_that_fails_after_replacing_the_sprite_still_clears_the_history(
         self,
-        real_editor,
+        bitmap_editor,
         tmp_path,
         mocker,
     ):
         """Once the sprite is replaced, the old history goes even if a later load step fails."""
-        _paint_pixel(real_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
         mocker.patch.object(
-            real_editor.canvas,
+            bitmap_editor.canvas,
             '_finalize_sprite_loading',
             side_effect=ValueError('finalizing failed'),
         )
 
-        real_editor.canvas.on_load_file_event(
+        bitmap_editor.canvas.on_load_file_event(
             _write_two_animation_sprite(tmp_path / 'second.toml', dark_color=GREEN_RGB),
         )
 
-        assert real_editor.debug_text.text == 'Error loading sprite: finalizing failed'
-        assert not real_editor.undo_redo_manager.frame_undo_stacks
-        assert not real_editor.undo_redo_manager.can_undo()
+        assert bitmap_editor.debug_text.text == 'Error loading sprite: finalizing failed'
+        assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
+        assert not bitmap_editor.undo_redo_manager.can_undo()
 
     def test_a_stroke_unfinished_at_the_load_is_not_recorded_for_the_loaded_sprite(
         self,
-        real_editor,
+        bitmap_editor,
         tmp_path,
     ):
         """A press on A whose release comes after B is loaded records nothing for B."""
@@ -3731,32 +3936,32 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         )
         from glitchygames import events
 
-        canvas = real_editor.canvas
+        canvas = bitmap_editor.canvas
         canvas.active_color = (*PAINT_RGB, 255)
         position = (canvas.rect.x + 1, canvas.rect.y + 1)
-        real_editor.on_left_mouse_button_down_event(
-            events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+        bitmap_editor.on_left_mouse_button_down_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
         )
 
-        real_editor.canvas.on_load_file_event(second_sprite)
-        real_editor.on_mouse_button_up_event(
-            events.HashableEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1),
+        bitmap_editor.canvas.on_load_file_event(second_sprite)
+        bitmap_editor.on_mouse_button_up_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1),
         )
 
-        assert not real_editor.undo_redo_manager.frame_undo_stacks
-        assert not real_editor.undo_redo_manager.can_undo()
+        assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
+        assert not bitmap_editor.undo_redo_manager.can_undo()
 
-    def test_undo_after_a_new_canvas_leaves_it_blank(self, real_editor):
+    def test_undo_after_a_new_canvas_leaves_it_blank(self, bitmap_editor):
         """Paint, start a new canvas of the same size, Ctrl+Z: the new canvas stays blank."""
-        _paint_pixel(real_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
 
-        real_editor.on_new_file_event('32x32')
-        new_canvas_pixels = _frame_pixel_data(real_editor)
-        real_editor.handle_undo()
+        bitmap_editor.on_new_file_event('32x32')
+        new_canvas_pixels = _frame_pixel_data(bitmap_editor)
+        bitmap_editor.handle_undo()
 
-        assert _frame_pixel_data(real_editor) == new_canvas_pixels
-        assert not real_editor.undo_redo_manager.frame_undo_stacks
-        assert not real_editor.undo_redo_manager.can_undo()
+        assert _frame_pixel_data(bitmap_editor) == new_canvas_pixels
+        assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
+        assert not bitmap_editor.undo_redo_manager.can_undo()
 
 
 @pytest.mark.parametrize(
@@ -3783,3 +3988,603 @@ def test_making_an_editor_delegate_adds_no_handler_to_its_shared_logger(delegate
         delegate_class(SimpleNamespace())
 
     assert first.log.handlers == handlers_after_the_first
+
+
+# The held-M sprite: a 4x1 frame of the key, a half-transparent green, an opaque magenta and an
+# opaque red, so each kind of pixel shows in its own canvas cell
+HELD_M_PIXELS = (
+    TRANSPARENCY_KEY_COLOR,
+    (10, 200, 10, 128),
+    (255, 0, 255, 255),
+    (200, 30, 40, 255),
+)
+KEY_CELL, TRANSLUCENT_CELL, OPAQUE_MAGENTA_CELL, OPAQUE_RED_CELL = range(4)
+# A change made from an event repaints the canvas once in its frame: the handler only asks for a
+# repaint, and the canvas's update() repaints what is marked, before it is drawn
+REPAINTS_PER_CANVAS_CHANGE = 1
+
+
+class _HeldMEditor(RunningEditor):
+    """The real editor with the held-M sprite open."""
+
+    def __init__(self, manager, sprite_file: Path) -> None:
+        super().__init__(manager)
+        self.scene.load_opened_file(sprite_file)
+        # Idle frames first: the canvas starts with nothing marked to redraw, so a change shows
+        # on the screen only if it marks the canvas itself
+        self.settle()
+        self.canvas = self.scene.canvas
+
+    def cell_rgb(self, cell: int) -> tuple[int, int, int]:
+        """The color on the screen inside a canvas cell's top-left check (clear of the grid)."""
+        canvas = self.canvas
+        return self.canvas_screen_rgb(
+            x=int(cell * canvas.pixel_width + canvas.pixel_width // 4),
+            y=int(canvas.pixel_height // 4),
+        )
+
+    def color_well_interior_rgb(self) -> tuple[int, int, int]:
+        """The color shown on the screen at the top-left of the color well's interior."""
+        well = self.scene.color_well.rect
+        red, green, blue, _ = required(pygame.display.get_surface(), what='the display').get_at((
+            well.x + 1,
+            well.y + 1,
+        ))
+        return (red, green, blue)
+
+
+def _blended(color: tuple[int, int, int, int], background: tuple[int, int, int]):
+    """Return a color drawn over an opaque background by the canvas's rule."""
+    from glitchygames.ui.checkerboard import color_over
+
+    return color_over(color=color, background=background)
+
+
+@pytest.fixture
+def held_m_editor(tmp_path):
+    """The real editor, the held-M sprite opened through File > Load.
+
+    Yields:
+        The running editor.
+
+    """
+    from glitchygames.sprites.sprite_text import sprite_text_from_frames
+
+    frame = pygame.Surface((len(HELD_M_PIXELS), 1), pygame.SRCALPHA)
+    for column, pixel in enumerate(HELD_M_PIXELS):
+        frame.set_at((column, 0), pixel)
+    sprite_file = tmp_path / 'held_m.toml'
+    sprite_file.write_text(
+        sprite_text_from_frames(frames=[frame], frame_intervals=[0.5], name='held_m'),
+        encoding='utf-8',
+    )
+    with running_editor_manager() as manager:
+        yield _HeldMEditor(manager, sprite_file)
+
+
+@pytest.mark.draws_frames
+class TestHoldingMShowsTransparencyAsMagenta:
+    """While M is held, transparency shows as magenta instead of the checkerboard (display only)."""
+
+    def test_holding_m_shows_transparent_and_translucent_pixels_over_magenta(self, held_m_editor):
+        """Held: the key's cell is magenta and the translucent one blends over magenta."""
+        editor = held_m_editor
+        assert editor.cell_rgb(KEY_CELL) == CHECKERBOARD_LIGHT
+
+        editor.key_down(pygame.K_m)
+
+        assert editor.cell_rgb(KEY_CELL) == TRANSPARENCY_MAGENTA
+        assert editor.cell_rgb(TRANSLUCENT_CELL) == _blended(
+            HELD_M_PIXELS[TRANSLUCENT_CELL], TRANSPARENCY_MAGENTA
+        )
+        assert editor.cell_rgb(OPAQUE_MAGENTA_CELL) == TRANSPARENCY_MAGENTA
+        assert editor.cell_rgb(OPAQUE_RED_CELL) == HELD_M_PIXELS[OPAQUE_RED_CELL][:3]
+
+    def test_releasing_m_brings_the_checkerboard_back(self, held_m_editor):
+        """Released: the key's cell shows its check and the translucent one blends over it."""
+        editor = held_m_editor
+        editor.key_down(pygame.K_m)
+        editor.settle()
+        assert editor.cell_rgb(KEY_CELL) == TRANSPARENCY_MAGENTA
+
+        editor.key_up(pygame.K_m)
+
+        assert editor.cell_rgb(KEY_CELL) == CHECKERBOARD_LIGHT
+        assert editor.cell_rgb(TRANSLUCENT_CELL) == _blended(
+            HELD_M_PIXELS[TRANSLUCENT_CELL], CHECKERBOARD_LIGHT
+        )
+
+    def test_losing_the_window_focus_while_m_is_held_brings_the_checkerboard_back(
+        self, held_m_editor
+    ):
+        """A key-up the window never gets (focus lost while held) still ends the magenta."""
+        editor = held_m_editor
+        editor.key_down(pygame.K_m)
+        editor.settle()
+        assert editor.cell_rgb(KEY_CELL) == TRANSPARENCY_MAGENTA
+
+        editor.run_frame(pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None))
+
+        assert editor.cell_rgb(KEY_CELL) == CHECKERBOARD_LIGHT
+
+    def test_the_color_well_shows_magenta_under_a_transparent_color_while_m_is_held(
+        self, held_m_editor
+    ):
+        """With the eraser on, the color well's interior is magenta while M is held."""
+        editor = held_m_editor
+        editor.press_key(pygame.K_e)
+        assert editor.color_well_interior_rgb() == CHECKERBOARD_LIGHT
+
+        editor.key_down(pygame.K_m)
+
+        assert editor.color_well_interior_rgb() == TRANSPARENCY_MAGENTA
+
+    def test_the_film_strip_thumbnails_are_drawn_over_magenta_while_m_is_held(
+        self, held_m_editor, mocker
+    ):
+        """In M's frame every film strip is told to redraw and draws its thumbnails over magenta."""
+        from bitmappy import film_strip_rendering
+        from bitmappy.film_strip import FilmStripWidget
+
+        backdrops: list[tuple[int, int, int]] = []
+        real_checkerboard_surface = film_strip_rendering.checkerboard_surface
+
+        def recording_checkerboard_surface(**arguments):
+            backdrop = real_checkerboard_surface(**arguments)
+            red, green, blue, _ = backdrop.get_at((0, 0))
+            backdrops.append((red, green, blue))
+            return backdrop
+
+        mocker.patch.object(
+            film_strip_rendering, 'checkerboard_surface', recording_checkerboard_surface
+        )
+
+        marked = mocker.spy(FilmStripWidget, 'mark_dirty')
+        scene = held_m_editor.scene
+        widgets = {
+            id(sprite.film_strip_widget)
+            for sprite in scene.film_strip_sprites.values()
+            if sprite.film_strip_widget
+        }
+
+        held_m_editor.key_down(pygame.K_m)
+
+        assert widgets
+        assert widgets <= {id(call.args[0]) for call in marked.call_args_list}
+        assert backdrops
+        assert set(backdrops) == {TRANSPARENCY_MAGENTA}
+
+    def test_each_change_redraws_the_canvas_alike_and_a_repeated_key_not_at_all(
+        self, held_m_editor, mocker
+    ):
+        """M down and M up each repaint the canvas once in their frame; a key repeat adds nothing.
+
+        M's handler only asks for the repaint (it marks the canvas); the canvas's own update()
+        repaints it once before it is drawn.
+        """
+        editor = held_m_editor
+        # The frame after a load redraws the canvas once of its own: settle it first
+        editor.run_frame()
+        redraws = mocker.spy(type(editor.canvas.canvas_renderer), 'force_redraw')
+
+        editor.key_down(pygame.K_m)
+        after_down = redraws.call_count
+        editor.key_down(pygame.K_m)
+        after_repeat = redraws.call_count
+        editor.key_up(pygame.K_m)
+
+        assert after_down == REPAINTS_PER_CANVAS_CHANGE
+        assert after_repeat == after_down
+        assert redraws.call_count == 2 * REPAINTS_PER_CANVAS_CHANGE
+
+    def test_m_and_o_in_one_frame_repaint_the_canvas_once(self, held_m_editor, mocker):
+        """Two changes asked for in one frame are one repaint, and both reach the screen."""
+        editor = held_m_editor
+        editor.run_frame()
+        key_cell_before = editor.cell_rgb(KEY_CELL)
+        redraws = mocker.spy(type(editor.canvas.canvas_renderer), 'force_redraw')
+
+        editor.run_frame(
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_m, mod=0, unicode='m', scancode=0),
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_o, mod=0, unicode='o', scancode=0),
+        )
+
+        assert redraws.call_count == 1
+        assert key_cell_before != TRANSPARENCY_MAGENTA
+        assert editor.cell_rgb(KEY_CELL) == TRANSPARENCY_MAGENTA
+
+    def test_holding_m_changes_no_pixel(self, held_m_editor):
+        """The canvas's pixels and the frame's are the same while M is held and after."""
+        editor = held_m_editor
+        canvas_pixels = list(editor.canvas.pixels)
+        frame = editor.canvas.animated_sprite.frames[editor.canvas.current_animation][0]
+        frame_pixels = list(frame.read_only_pixels)
+
+        editor.key_down(pygame.K_m)
+        held = (list(editor.canvas.pixels), list(frame.read_only_pixels))
+        editor.key_up(pygame.K_m)
+
+        assert held == (canvas_pixels, frame_pixels)
+        assert (list(editor.canvas.pixels), list(frame.read_only_pixels)) == held
+
+
+# Brush alphas the split color well is checked at: barely visible, the owner's nearly invisible
+# white (121), nearly opaque and opaque
+SPLIT_WELL_ALPHAS = (1, 121, 254, 255)
+# The owner's brush: white at alpha 121 was nearly invisible over the light checks
+OWNERS_WHITE = (255, 255, 255)
+
+
+def _well_halves(scene) -> tuple[pygame.Rect, pygame.Rect]:
+    """The color well's left and right interior halves, in screen coordinates.
+
+    Returns:
+        tuple[pygame.Rect, pygame.Rect]: The left half and the right half.
+
+    """
+    well = scene.color_well.rect
+    interior = pygame.Rect(well.x + 1, well.y + 1, well.width - 2, well.height - 2)
+    left = pygame.Rect(interior.x, interior.y, interior.width // 2, interior.height)
+    right = pygame.Rect(left.right, interior.y, interior.width - left.width, interior.height)
+    return left, right
+
+
+def _screen_rgb(position: tuple[int, int]) -> tuple[int, int, int]:
+    """The color on the screen at a point.
+
+    Returns:
+        tuple[int, int, int]: The color.
+
+    """
+    red, green, blue, _ = required(pygame.display.get_surface(), what='the display').get_at(
+        position
+    )
+    return (red, green, blue)
+
+
+def _right_half_checks(scene) -> tuple[tuple[int, int], tuple[int, int]]:
+    """A point on the right half's first (light) check and one on the check below it (dark).
+
+    Returns:
+        tuple[tuple[int, int], tuple[int, int]]: The light point and the dark point.
+
+    """
+    _, right = _well_halves(scene)
+    check = max(1, right.height // 2)
+    return (right.x + 1, right.y + 1), (right.x + 1, right.y + check + 1)
+
+
+# A paint color no cell of the held-M sprite has
+PAINT_GREEN = (20, 220, 60)
+
+
+@pytest.mark.draws_frames
+class TestEveryCanvasChangeRepaintsOnce:
+    """Every change to the canvas asks for a repaint; the canvas repaints once in that frame.
+
+    A change made before the canvas updates (an event: a click, undo, redo, a load) is repainted
+    by the canvas's own update(); one asked for after it (the editor's late steps: controller
+    moves, the click timer, AI responses) by the editor's last step of the frame. Either way the
+    change reaches the screen in its own frame, with one repaint. Read on the screen.
+    """
+
+    def _paint_key_cell(self, editor) -> None:
+        """Click the key cell with an opaque green brush: one frame, a press and a release."""
+        canvas = editor.canvas
+        editor.scene.apply_color(
+            red=PAINT_GREEN[0], green=PAINT_GREEN[1], blue=PAINT_GREEN[2], alpha=255
+        )
+        editor.settle()
+        position = (
+            int(canvas.rect.x + KEY_CELL * canvas.pixel_width + canvas.pixel_width // 4),
+            int(canvas.rect.y + canvas.pixel_height // 4),
+        )
+        editor.run_frame(
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1),
+        )
+
+    def test_a_click_paints_the_screen_with_one_repaint(self, held_m_editor, mocker):
+        """A click's pixel is on the screen in its frame, repainted once."""
+        editor = held_m_editor
+        redraws = mocker.spy(type(editor.canvas), 'force_redraw')
+
+        self._paint_key_cell(editor)
+
+        assert editor.cell_rgb(KEY_CELL) == PAINT_GREEN
+        assert redraws.call_count == REPAINTS_PER_CANVAS_CHANGE
+
+    def test_undo_and_redo_each_repaint_once(self, held_m_editor, mocker):
+        """Undo takes the pixel back and redo restores it, each in one frame with one repaint."""
+        editor = held_m_editor
+        before = editor.cell_rgb(KEY_CELL)
+        self._paint_key_cell(editor)
+        editor.settle()
+        redraws = mocker.spy(type(editor.canvas), 'force_redraw')
+
+        editor.scene.handle_undo()
+        editor.run_frame()
+        undone, after_undo = editor.cell_rgb(KEY_CELL), redraws.call_count
+        editor.scene.handle_redo()
+        editor.run_frame()
+
+        assert undone == before
+        assert after_undo == REPAINTS_PER_CANVAS_CHANGE
+        assert editor.cell_rgb(KEY_CELL) == PAINT_GREEN
+        assert redraws.call_count == 2 * REPAINTS_PER_CANVAS_CHANGE
+
+    def test_a_change_asked_for_after_the_canvas_updates_reaches_the_screen(
+        self, held_m_editor, mocker
+    ):
+        """A late step (here the AI responses' check) changes a pixel: it shows in that frame."""
+        editor = held_m_editor
+        canvas = editor.canvas
+        editor.settle()
+
+        def paint_late() -> None:
+            canvas.canvas_interface.set_pixel_at(KEY_CELL, 0, (*PAINT_GREEN, 255))
+            canvas.request_redraw()
+
+        mocker.patch.object(editor.scene._ai_integration, 'check_responses', side_effect=paint_late)
+
+        editor.run_frame()
+
+        assert editor.cell_rgb(KEY_CELL) == PAINT_GREEN
+
+    def test_opening_a_sprite_repaints_once(self, held_m_editor, mocker, tmp_path):
+        """File > Load of a sprite repaints the canvas once in its frame."""
+        from glitchygames.sprites.sprite_text import sprite_text_from_frames
+
+        editor = held_m_editor
+        frame = pygame.Surface((2, 1), pygame.SRCALPHA)
+        frame.fill((*PAINT_GREEN, 255))
+        sprite_file = tmp_path / 'green.toml'
+        sprite_file.write_text(
+            sprite_text_from_frames(frames=[frame], frame_intervals=[0.5], name='green'),
+            encoding='utf-8',
+        )
+        redraws = mocker.spy(type(editor.canvas), 'force_redraw')
+
+        editor.scene.load_opened_file(sprite_file)
+        editor.run_frame()
+
+        assert editor.cell_rgb(0) == PAINT_GREEN
+        assert redraws.call_count == REPAINTS_PER_CANVAS_CHANGE
+
+
+@pytest.mark.draws_frames
+class TestTheColorWellIsSplit:
+    """The color well shows the brush color opaque on its left and as painted on its right.
+
+    The owner's screenshot: white at alpha 121 over the light checks was nearly invisible. The
+    left half shows the color itself whatever its alpha; the right half shows it blended over the
+    checkerboard (over magenta while M is held), as painting it would look. Read on the screen.
+    """
+
+    @pytest.mark.parametrize('alpha', SPLIT_WELL_ALPHAS)
+    def test_the_left_half_shows_the_color_opaque(self, held_m_editor, alpha):
+        """Left: the brush's red, green and blue, opaque, at every alpha."""
+        editor = held_m_editor
+        editor.scene.apply_color(red=255, green=255, blue=255, alpha=alpha)
+        editor.run_frame()
+        left, _ = _well_halves(editor.scene)
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == OWNERS_WHITE
+        assert _screen_rgb((left.right - 1, left.bottom - 1)) == OWNERS_WHITE
+
+    @pytest.mark.parametrize('alpha', SPLIT_WELL_ALPHAS)
+    def test_the_right_half_shows_the_color_blended_over_each_check(self, held_m_editor, alpha):
+        """Right: the brush blended over the light check and over the dark one below it."""
+        editor = held_m_editor
+        color = (*OWNERS_WHITE, alpha)
+        editor.scene.apply_color(red=255, green=255, blue=255, alpha=alpha)
+        editor.run_frame()
+        light_point, dark_point = _right_half_checks(editor.scene)
+
+        assert _screen_rgb(light_point) == _blended(color, CHECKERBOARD_LIGHT)
+        assert _screen_rgb(dark_point) == _blended(color, CHECKERBOARD_DARK)
+
+    def test_holding_m_blends_the_right_half_over_magenta_and_leaves_the_left(self, held_m_editor):
+        """Held M: the right half blends over magenta; the left half is still the color."""
+        editor = held_m_editor
+        color = (*OWNERS_WHITE, 121)
+        editor.scene.apply_color(red=255, green=255, blue=255, alpha=121)
+        editor.run_frame()
+        left, _ = _well_halves(editor.scene)
+        light_point, dark_point = _right_half_checks(editor.scene)
+
+        editor.key_down(pygame.K_m)
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == OWNERS_WHITE
+        assert _screen_rgb(light_point) == _blended(color, TRANSPARENCY_MAGENTA)
+        assert _screen_rgb(dark_point) == _blended(color, TRANSPARENCY_MAGENTA)
+
+    def test_the_eraser_shows_the_backdrop_on_both_halves(self, held_m_editor):
+        """The eraser paints nothing visible, so neither half shows the key's magenta."""
+        editor = held_m_editor
+        editor.press_key(pygame.K_e)
+        left, _ = _well_halves(editor.scene)
+        light_point, _ = _right_half_checks(editor.scene)
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == CHECKERBOARD_LIGHT
+        assert _screen_rgb(light_point) in CHECKERBOARD_COLORS
+
+        editor.key_down(pygame.K_m)
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == TRANSPARENCY_MAGENTA
+        assert _screen_rgb(light_point) == TRANSPARENCY_MAGENTA
+
+    def test_the_well_reaches_the_screen_in_the_frame_its_color_changes(self, held_m_editor):
+        """After idle frames, a new color shows on the screen in the very next frame."""
+        editor = held_m_editor
+        editor.scene.apply_color(red=10, green=20, blue=30, alpha=255)
+        editor.settle()
+        left, _ = _well_halves(editor.scene)
+
+        editor.scene.apply_color(red=200, green=100, blue=50, alpha=90)
+        editor.run_frame()
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == (200, 100, 50)
+
+
+def _debug_box_screen_digest(editor: RunningEditor) -> str:
+    """A digest of what the screen shows of the debug text box, where the editor tells the user."""
+    import hashlib
+
+    screen = required(pygame.display.get_surface(), what='the display')
+    area = editor.scene.debug_text.rect.clip(screen.get_rect())
+    return hashlib.sha256(pygame.image.tobytes(screen.subsurface(area), 'RGB')).hexdigest()
+
+
+@pytest.mark.draws_frames
+class TestTheNewDialogSaysWhyASizeIsRefused:
+    """A refused New size tells the user why and the format it wants, on the screen."""
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', "Invalid dimensions format 'banana'"
+    )
+    def test_a_size_that_is_not_width_x_height_shows_the_format(self):
+        """'banana' is refused: the debug box shows the size and an example of the format."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            before = _debug_box_screen_digest(editor)
+
+            editor.scene.on_new_file_event('banana')
+            editor.run_frame()
+
+            # The box wraps its text: compare the words
+            message = ' '.join(editor.scene.debug_text.text.split())
+            assert "'banana'" in message
+            assert 'e.g. 32x32' in message
+            assert _debug_box_screen_digest(editor) != before
+
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'too large to fit the canvas area')
+    def test_a_size_too_large_for_the_canvas_says_so(self):
+        """'351x16' is refused: the debug box says it is too large and suggests a size."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            before = _debug_box_screen_digest(editor)
+
+            editor.scene.on_new_file_event('351x16')
+            editor.run_frame()
+
+            # The box wraps its text: compare the words
+            message = ' '.join(editor.scene.debug_text.text.split())
+            assert "'351x16'" in message
+            assert 'too large' in message
+            assert 'e.g. 32x32' in message
+            assert _debug_box_screen_digest(editor) != before
+
+
+# How Bitmappy's code names the editor where it looks an attribute up by string
+EDITOR_NAMED_AS = (
+    r'self\.editor|self\.handler\.editor|self\.widget\.parent_scene'
+    r'|self\.canvas_sprite\.parent_scene|self\.parent_scene|editor|parent_scene|scene'
+)
+ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
+    rf"(?:hasattr|getattr)\(\s*(?:{EDITOR_NAMED_AS})\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
+)
+# The same on the controller handler: its delegates name it self.handler
+HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
+    r"(?:hasattr|getattr)\(\s*self\.handler\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
+)
+# The handler's own module names it self
+HANDLER_MODULE = 'controllers/event_handler.py'
+OWN_ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
+    r"(?:hasattr|getattr)\(\s*self\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
+)
+
+
+def _attributes_looked_up_by_name(
+    *, pattern: re.Pattern[str], own_module_pattern: re.Pattern[str] | None = None
+) -> dict[str, list[str]]:
+    """Each attribute name Bitmappy's source looks up by string, as ``pattern`` names the object.
+
+    Args:
+        pattern: Matches a lookup on the object, the name in its group.
+        own_module_pattern: Matches a lookup on ``self`` in the object's own module, if any.
+
+    Returns:
+        dict[str, list[str]]: Name to its 'file:line' places.
+
+    """
+    package = Path(bitmappy.__file__).parent
+    found: dict[str, list[str]] = {}
+    for source in sorted(package.rglob('*.py')):
+        patterns = [pattern]
+        if own_module_pattern is not None and source.relative_to(package).as_posix() == (
+            HANDLER_MODULE
+        ):
+            patterns.append(own_module_pattern)
+        for number, line in enumerate(source.read_text(encoding='utf-8').splitlines(), start=1):
+            for each_pattern in patterns:
+                for name in each_pattern.findall(line):
+                    found.setdefault(name, []).append(f'{source.name}:{number}')
+    return found
+
+
+def _editor_attributes_looked_up_by_name() -> dict[str, list[str]]:
+    """Each attribute name Bitmappy's source looks up on the editor by string, with its places.
+
+    Returns:
+        dict[str, list[str]]: Name to its 'file:line' places.
+
+    """
+    return _attributes_looked_up_by_name(pattern=ATTRIBUTE_LOOKED_UP_BY_NAME)
+
+
+def _handler_attributes_looked_up_by_name() -> dict[str, list[str]]:
+    """Each attribute name looked up on the controller handler by string, with its places.
+
+    Returns:
+        dict[str, list[str]]: Name to its 'file:line' places.
+
+    """
+    return _attributes_looked_up_by_name(
+        pattern=HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME,
+        own_module_pattern=OWN_ATTRIBUTE_LOOKED_UP_BY_NAME,
+    )
+
+
+class TestEveryEditorAttributeLookedUpByNameExists:
+    """What Bitmappy's code looks up on the editor by name, the real editor has.
+
+    The class of bug: state looked for on the editor that lives elsewhere, so the lookup is
+    always false and the branch never runs (controller_drags, on the controller handler, made a
+    controller drag two undo steps; BUGS.md #178 item 22, applying_undo_redo on the handler).
+    A test's stand-in editor given the attribute hides it; the real editor shows it.
+    """
+
+    def test_the_source_has_lookups_to_check(self):
+        """The scan finds the lookups (a pattern that matched nothing would pass anything)."""
+        assert len(_editor_attributes_looked_up_by_name()) >= 20
+
+    def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
+        missing = {
+            name: places
+            for name, places in _editor_attributes_looked_up_by_name().items()
+            if not hasattr(bitmap_editor, name)
+        }
+
+        assert missing == {}
+
+    def test_the_source_has_handler_lookups_to_check(self):
+        """The handler scan finds lookups too (a pattern matching nothing would pass anything)."""
+        assert _handler_attributes_looked_up_by_name()
+
+    def test_the_controller_handler_has_every_attribute_looked_up(self, bitmap_editor):
+        """What the code looks up on the controller handler by name, the real handler has.
+
+        The selection lives on the editor: a debug log read the handler's selected_animation and
+        selected_frame by name, so it always logged their default, 'None'.
+        """
+        handler = bitmap_editor.controller_handler
+        missing = {
+            name: places
+            for name, places in _handler_attributes_looked_up_by_name().items()
+            if not hasattr(handler, name)
+        }
+
+        assert missing == {}

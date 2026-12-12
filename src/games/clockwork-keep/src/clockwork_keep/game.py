@@ -48,6 +48,7 @@ from clockwork_keep.constants import (
     PIT_DEATH_THRESHOLD,
 )
 from clockwork_keep.drawing import (
+    PLATFORM_THEMES,
     draw_boiler_background,
     draw_clock_background,
     draw_cog_collectible,
@@ -64,10 +65,10 @@ from glitchygames.collision.layers import collision_rect_offset, get_sprite_coll
 from glitchygames.collision.solids import feet_land_on_surface
 from glitchygames.effects.shake import RumbleSettings, Shake, ShakeAxis, ShakeStyle, ShakeTarget
 from glitchygames.engine import GameEngine
-from glitchygames.fonts import font_manager
+from glitchygames.fonts.font_manager import TextFont, bundled_font
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
-from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene, TextSprite
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite, GameOverScene
 from glitchygames.sprites import Sprite
 from glitchygames.sprites.hud_label import HudAnchor, HudLabel, HudLabelStyle
 from glitchygames.state import SaveManager, open_saves
@@ -127,11 +128,11 @@ ELEVATOR_STOP_RATTLE = Shake(
     rumble=RumbleSettings(low_frequency=0.4, high_frequency=0.8, scale_with_strength=False),
 )
 
-# Cog colors and points
-_COG_TYPES: dict[str, tuple[tuple[int, int, int], int]] = {
-    'bronze': ((180, 120, 50), COG_BRONZE_POINTS),
-    'silver': ((180, 180, 190), COG_SILVER_POINTS),
-    'gold': ((220, 190, 50), COG_GOLD_POINTS),
+# Cog points (each type is also its animation in sprites/cogs.toml)
+_COG_TYPES: dict[str, int] = {
+    'bronze': COG_BRONZE_POINTS,
+    'silver': COG_SILVER_POINTS,
+    'gold': COG_GOLD_POINTS,
 }
 
 
@@ -170,7 +171,9 @@ class CogCollectible(Sprite):
         self._base_world_y = world_y
         self.world_y = world_y
         self.cog_type = cog_type
-        self.color, self.points = _COG_TYPES.get(cog_type, _COG_TYPES['bronze'])
+        # An unknown type is a bronze cog
+        self.art_type = cog_type if cog_type in _COG_TYPES else 'bronze'
+        self.points = _COG_TYPES[self.art_type]
         self.image = pygame.Surface((COG_SIZE, COG_SIZE), pygame.SRCALPHA)
         self._timer: float = 0.0
         self.dirty = 2
@@ -189,7 +192,7 @@ class CogCollectible(Sprite):
         self.world_y = self._base_world_y + bob_offset
         # Redraw with spinning teeth
         self.image.fill((0, 0, 0, 0))
-        draw_cog_collectible(self.image, self.color, rotation=self._timer * 0.5)
+        draw_cog_collectible(self.image, self.art_type, rotation=self._timer * 0.5)
 
 
 class ClockworkHighScore(HighScoreEntry):
@@ -246,8 +249,8 @@ class ClockworkKeepScene(Scene):
         # Game time on this floor (capped dt, frozen after game over); drives the floor-3 clock
         self.floor_elapsed_time: float = 0.0
 
-        # Theme colors
-        platform_color, top_color, self.led_color = _FLOOR_THEMES[self.floor_index]
+        # Theme: the platform sprites are its art; its colors are the elevator shaft's and the LED's
+        self.led_color = _FLOOR_THEMES[self.floor_index][2]
 
         # Background
         bg_color = [
@@ -291,7 +294,7 @@ class ClockworkKeepScene(Scene):
 
         # Build terrain (in this order: sprites of one layer draw in the order they are added)
         self.platform_sprites: list[Platform] = self._build_platforms(
-            platform_color=platform_color, top_color=top_color
+            theme=PLATFORM_THEMES[self.floor_index]
         )
         self.elevator_sprites: list[Elevator] = self._build_elevators()
         self.moving_gear_sprites: list[MovingGear] = self._build_moving_gears()
@@ -345,19 +348,16 @@ class ClockworkKeepScene(Scene):
 
         # HUD font, and the score, lives and floor labels (sprites in the scene's group, made in
         # setup)
-        self.hud_font: pygame.font.Font | None = None
+        self.hud_font: TextFont | None = None
         self.score_label: HudLabel | None = None
         self.lives_label: HudLabel | None = None
         self.floor_label: HudLabel | None = None
 
-    def _build_platforms(
-        self: Self, *, platform_color: tuple[int, int, int], top_color: tuple[int, int, int]
-    ) -> list[Platform]:
+    def _build_platforms(self: Self, *, theme: str) -> list[Platform]:
         """Build the floor's platforms from its level data.
 
         Args:
-            platform_color: The floor theme's platform body color.
-            top_color: The floor theme's platform top edge color.
+            theme: The floor theme's platform sprite (one of drawing.PLATFORM_THEMES).
 
         Returns:
             The platforms, in level-data order.
@@ -368,8 +368,7 @@ class ClockworkKeepScene(Scene):
                 world_x=float(platform_x),
                 world_y=float(platform_y),
                 width=platform_width,
-                platform_color=platform_color,
-                top_color=top_color,
+                theme=theme,
                 groups=self.all_sprites,
             )
             for platform_x, platform_y, platform_width in self.floor_data.platforms
@@ -486,7 +485,7 @@ class ClockworkKeepScene(Scene):
     def setup(self: Self) -> None:
         """Set up the floor scene."""
         super().setup()
-        self.hud_font = hud_font = font_manager.bundled_font(bold=True, size=HUD_FONT_SIZE)
+        self.hud_font = hud_font = bundled_font(bold=True, size=HUD_FONT_SIZE, relative=True)
         self._add_hud_labels(font=hud_font)
         # The engine aims the camera at the player each frame (both axes; the bounds above
         # keep it from scrolling sideways) and places every world sprite from it
@@ -1179,7 +1178,7 @@ class ClockworkKeepScene(Scene):
         self.all_sprites.draw(screen)
         self.rects = None  # Full screen update
 
-    def _add_hud_labels(self: Self, *, font: pygame.font.Font) -> None:
+    def _add_hud_labels(self: Self, *, font: TextFont) -> None:
         """Add the score, lives and floor labels to the group.
 
         Args:
@@ -1202,7 +1201,7 @@ class ClockworkKeepScene(Scene):
     def _hud_label(
         self: Self,
         *,
-        font: pygame.font.Font,
+        font: TextFont,
         text: str,
         position: tuple[int, int],
         anchor: HudAnchor = HudAnchor.TOP_LEFT,
@@ -1274,11 +1273,11 @@ class ClockworkKeepVictoryScene(GameOverScene):
         title = required(self.text_sprite, what='the game-over title')
         title_center_x, title_center_y = title.rect.center
         title.kill()
-        self.text_sprite = TextSprite(
+        self.text_sprite = CenteredLineSprite(
             'VICTORY!',
             (round(title_center_x), round(title_center_y)),
             color=self.VICTORY_TITLE_COLOR,
-            font_size=28,
+            font_size=30,
         )
         self.all_sprites.add(self.text_sprite)
 

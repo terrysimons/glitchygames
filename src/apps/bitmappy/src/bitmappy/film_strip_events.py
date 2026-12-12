@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pygame
 
 from glitchygames import clock
+from glitchygames.checks import required
 
 if TYPE_CHECKING:
     from bitmappy.film_strip import (
@@ -410,7 +411,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             and hasattr(self.widget.parent_scene, 'canvas')
             and self.widget.parent_scene.canvas
         ):
-            self.widget.parent_scene.canvas.force_redraw()
+            self.widget.parent_scene.canvas.request_redraw()
             LOG.debug('Forced canvas redraw for onion skinning toggle')
 
     def set_frame_index(self, frame_index: int) -> None:
@@ -548,7 +549,37 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             tab.is_hovered = False
 
     def insert_frame_at_tab(self, tab: FilmTabWidget) -> None:
-        """Insert a new frame at the position specified by the tab.
+        """Insert a new frame at the position specified by the tab, and select it.
+
+        One undo step: selecting the new frame is part of adding it, not a step of its own.
+
+        Args:
+            tab: The film tab that was clicked
+
+        """
+        parent_scene = getattr(self.widget, 'parent_scene', None)
+        if not parent_scene:
+            return  # Cannot create frame without parent scene canvas dimensions
+        with parent_scene.selection_not_recorded():
+            self._insert_and_select_frame_at_tab(tab)
+
+    def insert_frame_as_one_undo_step(self, new_frame: SpriteFrame, insert_index: int) -> None:
+        """Insert a made frame into the strip's animation and select it, as one undo step.
+
+        What a picture dropped on the strip does with the frame made from it; a click on a frame
+        tab does the same with a blank frame (``insert_frame_at_tab``).
+
+        Args:
+            new_frame: The frame to insert.
+            insert_index: Where it goes in the strip's animation.
+
+        """
+        parent_scene = required(self.widget.parent_scene, what="the film strip's editor")
+        with parent_scene.selection_not_recorded():
+            self._insert_and_select_frame(new_frame, insert_index)
+
+    def _insert_and_select_frame_at_tab(self, tab: FilmTabWidget) -> None:
+        """Insert a new frame and select it (``insert_frame_at_tab`` makes it one undo step).
 
         Args:
             tab: The film tab that was clicked
@@ -583,41 +614,52 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         else:  # "after"
             insert_index = tab.target_frame_index + 1
 
+        self._insert_and_select_frame(new_frame, insert_index)
+
+    def _insert_and_select_frame(self, new_frame: SpriteFrame, insert_index: int) -> None:
+        """Insert a frame into the strip's animation, record the add and select the frame.
+
+        Called inside ``selection_not_recorded``, so the add is the action's one undo step.
+
+        Args:
+            new_frame: The frame to insert.
+            insert_index: Where it goes in the strip's animation.
+
+        """
+        animated_sprite = required(
+            self.widget.animated_sprite, what="the film strip's animated sprite"
+        )
+        current_animation = self.widget.current_animation
+        parent_scene = required(self.widget.parent_scene, what="the film strip's editor")
+
         # Insert the frame into the animated sprite
-        self.widget.animated_sprite.add_frame(current_animation, new_frame, insert_index)
+        animated_sprite.add_frame(current_animation, new_frame, insert_index)
 
-        # Track frame addition for undo/redo
-        if (
-            hasattr(self.widget, 'parent_scene')
-            and self.widget.parent_scene
-            and hasattr(self.widget.parent_scene, 'film_strip_operation_tracker')
-        ):
-            # Create frame data for undo/redo tracking
-            frame_data: dict[str, Any] = {
-                'width': new_frame.image.get_width(),
-                'height': new_frame.image.get_height(),
-                'pixels': (new_frame.pixels.copy() if hasattr(new_frame, 'pixels') else []),
-                'duration': new_frame.duration,
-            }
-
-            self.widget.parent_scene.film_strip_operation_tracker.add_frame_added(
-                insert_index,
-                current_animation,
-                frame_data,
-            )
+        # Record the add: the action's one undo step
+        frame_data: dict[str, Any] = {
+            'width': new_frame.image.get_width(),
+            'height': new_frame.image.get_height(),
+            'pixels': new_frame.pixels.copy(),
+            'duration': new_frame.duration,
+            # The frame itself: an undo and redo take out and put back this frame, so its own
+            # history (paints on it) stays with it
+            'frame': new_frame,
+        }
+        parent_scene.film_strip_operation_tracker.add_frame_added(
+            insert_index,
+            current_animation,
+            frame_data,
+        )
 
         # CRITICAL: Reinitialize preview animations after adding a frame
         # This ensures the film strip picks up the new frame count and starts animating
         # if it was previously a single-frame animation
         self.widget.animation.initialize_preview_animations()
 
-        # Tell the editor's film strip coordinator about the insertion (it made the blank frame
-        # above, so it is there). The editor scene has no on_frame_inserted of its own, so
-        # asking the scene never reached it and the editor's selected frame was never updated
-        # (BUGS.md #119)
-        self.widget.parent_scene.film_strip_coordinator.on_frame_inserted(
-            current_animation, insert_index
-        )
+        # Tell the editor's film strip coordinator about the insertion. The editor scene has no
+        # on_frame_inserted of its own, so asking the scene never reached it and the editor's
+        # selected frame was never updated (BUGS.md #119)
+        parent_scene.film_strip_coordinator.on_frame_inserted(current_animation, insert_index)
 
         # Select the newly created frame so the user can immediately start editing it
         LOG.debug(
@@ -627,18 +669,12 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         )
         self.set_current_frame(current_animation, insert_index)
 
-        # Also update the canvas to show the new frame (the guard at the top of this
-        # method made sure the parent scene has a canvas, which sized the new frame)
-        # Set flag to prevent frame selection tracking during frame creation
-        self.widget.parent_scene._creating_frame = True
-        try:
-            self.widget.parent_scene.canvas.show_frame(current_animation, insert_index)
-            LOG.debug(
-                'FilmStripWidget: Updated canvas to show new frame %s',
-                insert_index,
-            )
-        finally:
-            self.widget.parent_scene._creating_frame = False
+        # Also update the canvas to show the new frame
+        parent_scene.canvas.show_frame(current_animation, insert_index)
+        LOG.debug(
+            'FilmStripWidget: Updated canvas to show new frame %s',
+            insert_index,
+        )
 
         # Recalculate layouts to include the new frame
         self.widget.layout.update_layout()
@@ -763,6 +799,8 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             'hitbox': (
                 tuple(frame_to_remove.hitbox) if frame_to_remove.has_explicit_hitbox else None
             ),
+            # The frame itself: undoing the delete puts this frame back, with its own history
+            'frame': frame_to_remove,
         }
         self.widget.parent_scene.film_strip_operation_tracker.add_frame_deleted(
             frame_index,
@@ -814,7 +852,24 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         self.widget.animated_sprite.dirty = 1
 
     def remove_frame(self, animation_name: str, frame_index: int) -> None:
-        """Remove a frame from the animated sprite.
+        """Remove a frame from the animated sprite, and select the frame that takes its place.
+
+        One undo step: the selection is part of the delete, not a step of its own.
+
+        Args:
+            animation_name: Name of the animation
+            frame_index: Index of the frame to remove
+
+        """
+        parent_scene = getattr(self.widget, 'parent_scene', None)
+        if not parent_scene:
+            self._remove_frame_and_select(animation_name, frame_index)
+            return
+        with parent_scene.selection_not_recorded():
+            self._remove_frame_and_select(animation_name, frame_index)
+
+    def _remove_frame_and_select(self, animation_name: str, frame_index: int) -> None:
+        """Remove a frame and select another (``remove_frame`` makes it one undo step).
 
         Args:
             animation_name: Name of the animation

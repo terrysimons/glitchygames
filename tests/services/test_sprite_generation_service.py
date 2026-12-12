@@ -111,6 +111,26 @@ blue = 0
         assert is_animated is False
         assert frame_count == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.services.sprite_generation',
+        'Failed to parse TOML for metadata: the generated sprite: version 3 is newer',
+    )
+    def test_extract_sprite_metadata_reads_a_versioned_sprite_and_not_a_newer_one(self):
+        """A version 1 header is read through; a newer file is not read as if it were old."""
+        service = SpriteGenerationService()
+        body = '[sprite]\nname = "heart"\npixels = "#"\n'
+
+        headed = service._extract_sprite_metadata(
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + body
+        )
+        future = service._extract_sprite_metadata(
+            '[glitchygames]\nkind = "sprite"\nversion = 3\n\n' + body
+        )
+
+        assert headed == ('heart', False, 1)
+        assert future == ('unknown', False, 1)
+
     def test_extract_sprite_metadata_animated(self):
         """Test metadata extraction from animated sprite."""
         service = SpriteGenerationService()
@@ -159,6 +179,11 @@ blue = 0
 
         assert name is None
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.services.sprite_generation',
+        'Failed to parse TOML for metadata: the generated sprite is not valid TOML',
+    )
     def test_extract_sprite_metadata_invalid_toml(self):
         """Test metadata extraction with invalid TOML."""
         service = SpriteGenerationService()
@@ -361,6 +386,11 @@ class TestGenerateSprite:
         assert result.error == 'AI returned empty response'
         assert result.raw_response is None
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.services.sprite_generation',
+        'AI response validation failed: Missing [colors] section',
+    )
     def test_invalid_reply(self):
         """A reply missing the colors section fails validation with that error."""
         raw_reply = '[sprite]\nname = "x"'
@@ -372,6 +402,11 @@ class TestGenerateSprite:
         assert result.error == 'Missing [colors] section'
         assert result.raw_response == raw_reply
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.services.sprite_generation',
+        'AI response validation failed: Empty response',
+    )
     def test_blank_reply_fails_validation(self):
         """An empty-string reply is cleaned to '' and fails as an empty response."""
         service, _ = _service_answering('')
@@ -381,6 +416,9 @@ class TestGenerateSprite:
         assert result.success is False
         assert result.error == 'Empty response'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed'
+    )
     def test_api_failure_raises_provider_error(self):
         """An exception from the API becomes an AIProviderError naming the provider."""
         failure = ConnectionError('timed out')
@@ -417,6 +455,9 @@ class TestRefineSprite:
         assert 'name = "old"' in request['messages'][-1]['content']
         assert 'make it red' in request['messages'][-1]['content']
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed'
+    )
     def test_api_failure_raises_provider_error(self):
         """An exception from the API becomes an AIProviderError."""
         failure = RuntimeError('overloaded')

@@ -63,27 +63,29 @@ for. `make_thumbnails.swift` asks the same way Finder does.
 
 ## Golden frames
 
-When the engine's loader changes, regenerate the golden data from the repo root:
+When the engine's loader changes, regenerate the golden data from the repo root. The goldens
+regenerate from the sprite files already in `Golden/`, never from the games' live sprites: those
+change (Bitmappy's small_heart, Drawing Fire's soldier and Papyrus's player have all been redrawn
+since their goldens were taken), and the
+goldens must keep testing the same art. `tests/test_quicklook_golden_frames.py` checks that this
+command reproduces every committed `.json` byte for byte.
 
 ```sh
 SDL_VIDEODRIVER=dummy uv run python src/quicklook/tools/dump_engine_frames.py \
     --out src/quicklook/Tests/SpriteCoreTests/Golden \
-    src/apps/bitmappy/src/bitmappy/resources/sprites/small_heart.toml \
-    src/games/drawing-fire/src/drawing_fire/sprites/soldier.toml \
-    src/games/brave-adventurer/src/brave_adventurer_papyrus/sprites/player.toml \
-    src/quicklook/tools/fixtures/*.toml \
-    <slime-jump.toml> <slime-jump-alpha.toml>
+    src/quicklook/Tests/SpriteCoreTests/Golden/*.toml
 ```
+
+A new golden starts as a copy: name its source file instead, and the tool copies it in.
 
 The app icon is `shroom4.toml` drawn by the engine's loader on the preview's checkerboard. To
 redraw it after the sprite changes (from the repo root), then `make install`:
 
 ```sh
 SDL_VIDEODRIVER=dummy uv run python src/quicklook/tools/make_app_icon.py \
-    src/apps/bitmappy/src/bitmappy/resources/sprites/shroom4.toml \
+    src/apps/bitmappy/src/bitmappy/resources/sprites/shroom4.8-bit+.sprite.gg.toml \
     src/quicklook/App/HostApp/Assets.xcassets/AppIcon.appiconset
 ```
 
-The two `slime-jump` sprites live untracked in the main checkout's root. Their copies in `Golden/`
-are the fixtures. Never edit a `.json` there by hand: if a golden test fails, the preview and the
+Never edit a `.json` there by hand: if a golden test fails, the preview and the
 engine disagree, and the fix goes in `SpriteCore`.

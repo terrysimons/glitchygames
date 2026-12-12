@@ -10,7 +10,7 @@ import json
 import tomllib
 from typing import Any, Protocol, cast
 
-import tomli_w
+import tomlkit
 
 
 class Serializer(Protocol):
@@ -99,7 +99,7 @@ class TomlSerializer:
     """TOML serializer for human-readable config/settings.
 
     Best for settings files that users might edit by hand.
-    Uses tomllib (stdlib) for reading and tomli_w for writing.
+    Uses tomllib (stdlib) for reading and tomlkit for writing (the one TOML writer).
     """
 
     def serialize(self, data: dict[str, Any]) -> str:
@@ -112,7 +112,7 @@ class TomlSerializer:
             TOML-formatted string.
 
         """
-        return tomli_w.dumps(data)
+        return tomlkit.dumps(data)
 
     def deserialize(self, content: str) -> dict[str, Any]:
         """Deserialize a TOML string to a dict.

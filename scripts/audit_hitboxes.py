@@ -26,6 +26,13 @@ Usage:
 
     # Apply hitbox data to TOML files
     uv run python scripts/audit_hitboxes.py --apply
+
+    # Record today's engine: every frame's hitbox, surface kind and drawn pixels, for every
+    # tracked sprite file (glitchygames.testing.sprite_baseline; sprite clean-up Task 5b step 1)
+    uv run python scripts/audit_hitboxes.py --baseline BASELINE.toml
+
+    # Compare the engine as it is now with a recording: every difference, and the surface counts
+    uv run python scripts/audit_hitboxes.py --compare BASELINE.toml
 """
 
 from __future__ import annotations
@@ -34,11 +41,14 @@ import argparse
 import difflib
 import logging
 import operator
+import os
 import re
 import sys
 import tomllib
 from pathlib import Path
 from typing import Any
+
+import pygame
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.sprites.animated import AnimatedSprite
@@ -47,6 +57,8 @@ from glitchygames.sprites.pixel_utils import (
     compute_envelope_bounding_box,
     normalize_pixel_rows,
 )
+from glitchygames.testing import sprite_baseline
+from glitchygames.testing.sprite_files import repository_sprite_files
 
 log: logging.Logger = logging.getLogger('game.scripts.audit_hitboxes')
 
@@ -925,6 +937,64 @@ def run_stress_benchmark() -> None:
     pygame.quit()
 
 
+def record_repository_sprites() -> list[sprite_baseline.SpriteRecord]:
+    """Load every tracked sprite file with the engine as it is now and record every frame.
+
+    Returns:
+        list[sprite_baseline.SpriteRecord]: One record per file, named by its repository path.
+
+    """
+    os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
+    os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
+    pygame.init()
+    pygame.display.set_mode((1, 1))
+    try:
+        return [
+            sprite_baseline.sprite_record(
+                sprite_file=sprite_file, name=sprite_file.relative_to(PROJECT_ROOT).as_posix()
+            )
+            for sprite_file in repository_sprite_files(repository_root=PROJECT_ROOT)
+        ]
+    finally:
+        pygame.quit()
+
+
+def run_baseline(*, record_to: Path | None, compare_with: Path | None) -> ExitCode:
+    """Record the repository's sprites, compare them with a recording, or both.
+
+    A comparison is a report for review, not a gate: every difference is listed, and the run
+    succeeds whatever it finds.
+
+    Returns:
+        ExitCode: SUCCESS.
+
+    """
+    records = record_repository_sprites()
+    counts = sprite_baseline.surface_kind_counts(records=records)
+    log.info(
+        '%d sprite files, %d frames; surfaces: %s',
+        len(records),
+        sum(counts.values()),
+        ', '.join(f'{kind} {count}' for kind, count in counts.items()),
+    )
+    if record_to is not None:
+        record_to.write_text(sprite_baseline.baseline_text(records=records))
+        log.info('Recorded to %s', record_to)
+    if compare_with is None:
+        return ExitCode.SUCCESS
+    baseline = sprite_baseline.parse_baseline(text=compare_with.read_text())
+    baseline_counts = sprite_baseline.surface_kind_counts(records=baseline)
+    log.info(
+        'Baseline surfaces: %s',
+        ', '.join(f'{kind} {count}' for kind, count in baseline_counts.items()),
+    )
+    found = sprite_baseline.differences(before=baseline, after=records)
+    for line in found:
+        log.info('%s', line)
+    log.info('%d difference(s) from %s', len(found), compare_with)
+    return ExitCode.SUCCESS
+
+
 def main() -> None:
     """CLI entry point."""
     logging.basicConfig(format='%(message)s', level=logging.INFO)
@@ -968,6 +1038,16 @@ def main() -> None:
         help='Benchmark per-frame vs envelope hitbox lookup performance.',
     )
     parser.add_argument(
+        '--baseline',
+        type=Path,
+        help='Record every tracked sprite file as the engine loads it now, as TOML, to this path.',
+    )
+    parser.add_argument(
+        '--compare',
+        type=Path,
+        help='Compare every tracked sprite file as the engine loads it now with this recording.',
+    )
+    parser.add_argument(
         '--stress',
         action='store_true',
         help='Find sprite counts that saturate the frame budget at 20/25/30fps.',
@@ -982,6 +1062,9 @@ def main() -> None:
     if args.stress:
         run_stress_benchmark()
         return
+
+    if args.baseline or args.compare:
+        sys.exit(run_baseline(record_to=args.baseline, compare_with=args.compare))
 
     # Discover files
     if args.file:

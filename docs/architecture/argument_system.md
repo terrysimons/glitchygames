@@ -141,6 +141,77 @@ game arguments appear under their own heading in `--help` output.
     (`reserved_flag_refusal`), not argparse's traceback. It fails every run of that game, not
     only the tool's.
 
+### A game's default resolution
+
+A game that wants another window size declares it on its scene class, like `TARGET_FPS`:
+
+```py
+class MyGame(Scene):
+    DEFAULT_RESOLUTION = (1920, 1080)  # (width, height); anything else is refused
+```
+
+`GameEngine.initialize_arguments` makes it `--resolution`'s default for that game, so an explicit
+`-r/--resolution` still wins and a game that declares nothing keeps 800x480. A value that is
+neither a pair of integers nor a `FitScreen` raises `TypeError`, and a side that is not positive
+raises `ValueError`. The resolution a run used is what a recording's header stores
+(`options['resolution']`), and a replay opens its window at the recorded `screen_size` whatever the
+game's default now is, so recordings made at any default replay at their own size.
+
+#### A default that fits the screen
+
+A fixed size larger than the player's screen opens a window larger than the screen, which runs
+off its edge. pygame's windowed `SCALED` scales only by whole factors, with nearest filtering
+(`SDL_RenderSetIntegerScale`), so nothing is resampled: the Mascot demo's old 1920x1080 opened at
+scale 1 on a 1728x1117-point screen, 1920 points wide, cut off (measured on the cocoa driver,
+2026-11-24; 800x480 opened at 2x, 1600x960, and a resize adds bars, never a fractional stretch). A
+game can instead declare the largest window of an aspect ratio that fits:
+
+```py
+from glitchygames.screen_fit import FitScreen
+
+
+class MyGame(Scene):
+    DEFAULT_RESOLUTION = FitScreen(aspect=(16, 9))  # a frozen pydantic model
+```
+
+- `--help` says `(default: fits the screen at 16:9)`; an explicit `--resolution` still wins.
+- The engine resolves it once, right after `pygame.init()` and before the window opens
+  (`GameEngine._resolve_a_fitted_resolution`), and from then on `options['resolution']` holds the
+  size like any other `--resolution`: the startup options block and a recording's header show it.
+- The fit is display 0's desktop (`pygame.display.get_desktop_sizes()[0]`, where pygame opens the
+  window) less a stated margin. pygame-ce 2.5.8 reports neither the desktop's usable area
+  (`SDL_GetDisplayUsableBounds`) nor the title bar's height (`SDL_GetWindowBordersSize`): neither
+  `pygame.display`, `pygame._sdl2` nor `pygame.Window` has them, and reaching them would take
+  ctypes against pygame's bundled SDL, which the engine does not do. So 96 pixels of height are
+  kept free for a menu bar or taskbar and the title bar (`SCREEN_FIT_VERTICAL_MARGIN`; a 14-inch
+  MacBook Pro's usable area is 1728x1084 points and its title bar about 28), none of the width.
+  The size is the largest exact multiple of the aspect inside that area with both sides even.
+- SDL's dummy and offscreen drivers (`--headless`, the tests) have no real desktop: there the fit is
+  that of a 1920x1080 reference desktop (`REFERENCE_DESKTOP_SIZE`), so tests and recordings are the
+  same on every machine.
+- A replay never fits again: the recorded options hold the size, and the window opens at the
+  recording's `screen_size` as for any recording.
+- The window opens at the asked-for size on every platform. A 2019 rule that forced 800x480 on
+  32-bit ARM Linux (`armv7l`, for the Raspberry Pi touchscreen) was removed on 2026-11-24, to be
+  retested on modern OSes.
+- A window wider or taller than display 0's desktop runs off its edge, so the engine logs one
+  WARNING per distinct window size, as the window opens and on every resize event
+  (`WINDOWRESIZED`, `WINDOWSIZECHANGED`), naming the window's size, the desktop's and the remedy:
+  `--resolution WIDTHxHEIGHT` or a fitted default (`FitScreen`). Both sizes are in the same units
+  (points on macOS: `pygame.display.get_window_size()` and `get_desktop_sizes()`, measured with a
+  hidden cocoa window). It never warns on the dummy or offscreen driver nor in a headless run. A
+  window dragged to another display is still checked against display 0: pygame-ce 2.5.8 does not
+  say which display holds a window.
+
+| Desktop (display 0) | 16:9 fit |
+|---------------------|----------|
+| 1728x1117 (a 14-inch MacBook Pro, in points) | 1728x972 |
+| 1920x1080 (and the dummy driver) | 1728x972 |
+| 2560x1440 | 2368x1332 |
+| 800x480 | 672x378 |
+
+The module docstring of `src/glitchygames/screen_fit.py` is the contract.
+
 ## OPTIONS Dictionary Flow
 
 After parsing, the `Namespace` is converted to a plain dict and propagated to
@@ -155,7 +226,8 @@ flowchart TD
     PARSE["parser.parse_args()"] --> VARS["vars(args)\nNamespace -> dict"]
     VARS --> OPT["engine.options (the engine's own)"]
 
-    OPT --> FPS["options['target_fps'] resolved\n(--target-fps, else the game's TARGET_FPS, else 60.01)"]
+    OPT --> RES["options['resolution'] defaulted\n(--resolution, else the game's DEFAULT_RESOLUTION, else 800x480;\na FitScreen resolved after pygame.init())"]
+    RES --> FPS["options['target_fps'] resolved\n(--target-fps, else the game's TARGET_FPS, else 60.01)"]
     FPS --> SM_OPT["manager.engine_options = engine.options\n(the game_engine setter)"]
     SM_OPT --> SCENE_INIT["Scene.__init__(options=engine.options)"]
     SCENE_INIT --> SELF_OPT["self.options = options"]
@@ -217,7 +289,7 @@ Added by `GameEngine.args()` in `src/glitchygames/engine/game_engine.py`.
 - `-f, --target-fps TARGET_FPS` (`float`): cap the framerate (default: the game's TARGET_FPS, else 60.01; 0 = uncapped)
 - `--fps-log-interval-ms FPS_LOG_INTERVAL_MS` (`float`): how often to log the FPS counter in ms (default: 1000)
 - `-w, --windowed, --no-windowed` (`bool`): run in a window; --no-windowed runs fullscreen (default: windowed)
-- `-r, --resolution RESOLUTION` (`str`): the resolution to use (default: 800x480)
+- `-r, --resolution RESOLUTION` (`str`): the resolution to use (default: 800x480, or the game's DEFAULT_RESOLUTION, shown as its own in that game's `--help`: a size, or "fits the screen at 16:9" for a [`FitScreen`](#a-default-that-fits-the-screen))
 - `--use-gfxdraw` (`store_true`, default `False`): not used yet: stored, but nothing draws with pygame.gfxdraw because of it
 - `--update-type {update,flip}` (`choice`): update or flip (default: update)
 - `--timer-backend {auto,fast,pygame}` (`choice`): timer backend for draw loop pacing (default: auto, the fast backend with this machine's sleep delay measured, so each sleep wakes in time; fast assumes sleeps wake on time; pygame is the legacy backend)
@@ -276,11 +348,13 @@ says where the rest come from.
 
 #### Tool flags
 
-Every recording, replay, measurement and sound-cache tool is described once, in `TOOLS` in
-`src/glitchygames/replay/tools/registry.py`, and `add_game_flags()` adds each tool's flag and its
-options to this Diagnostics group (which is why the group holds 59 options: `--verify`,
-`--measure`, `--report`, `--compare-trace`, `--sound-render`, `--input-script`, `--only`,
-`--force` and the rest). The same table builds the `glitchygames` subcommands, so a tool is the
+Every recording, replay, measurement, sound tool, sound-cache and font-cache tool
+(`font-cache-list`, `font-cache-verify`, `font-cache-clear`, `font-cache-fill`, `font-credits`)
+is described once, in `TOOLS` in `src/glitchygames/replay/tools/registry.py`, and
+`add_game_flags()` adds each tool's flag and its options to this Diagnostics group: 60 tool
+options (`--verify`, `--measure`, `--report`, `--compare-trace`, `--sound-render`,
+`--input-script`, `--only`, `--force`, `--accept-terms` and the rest, the two hidden ones
+included), beside the engine's own diagnostics. The same table builds the `glitchygames` subcommands, so a tool is the
 same command either way; the tool table, the options and the exit codes are in
 [Gameplay Recording and Replay](gameplay_replay.md), and the project settings the subcommands
 read are `[tool.glitchygames]` in `pyproject.toml` (its `games`, `golden-globs`,
@@ -306,12 +380,15 @@ on in the current engine context and, when it is off, why. Each is local to the 
 never sets one.
 
 - `--lucid-circuit, --no-lucid-circuit` (`bool`, default on): Lucid Circuit, the local AI: it needs the AI service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes
+- `--font-downloads, --no-font-downloads` (`bool`, default on): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; in the browser too, where the page's player is asked first (Download / Play without) and the fonts are kept in IndexedDB
 
 !!! note "Wanted and possible, no more"
 
     Whether a run may use a feature is the feature's own gate. Lucid Circuit's is
     `reason_lucid_circuit_is_off()` in `src/glitchygames/ai_link.py`: the engine's AI link and
     Bitmappy's AI ask it, and each run it is off in logs why at INFO.
+    Font downloads' is `reason_font_downloads_are_off()` in `src/glitchygames/fonts/downloads.py`
+    (the variable, a replay, `--headless`, then the flag).
 
 A feature switch is never a constant, and a flag is never read as a module is imported:
 `tests/test_feature_flag_source_guard.py` scans the engine's and every member's source for both.
@@ -324,21 +401,21 @@ Added by `ControllerEventManager.args()` in `src/glitchygames/events/controller.
 [Event System](event_system.md#one-device-one-event-layer)).
 
 - `--input-mode {auto,joystick,controller}` (`choice`): Which gamepads the game sees (default: auto, every device; a mapped pad sends controller events, any other device joystick events; joystick: every device sends joystick events; controller: mapped pads only)
-- `--axis-deadzone` (`unit_interval`): Gamepad axis deadzone from 0.0 to 1.0: an axis position nearer its center reads as centered (default: 0.15). One value for every device and both event layers (a deadzone belongs to the physical stick, which `--input-mode` can read on either layer). A trigger axis is bound with `bind(controller_axis=..., trigger=True)`: the joystick layer's -1.0 (rest) to 1.0 is stretched to 0.0 to 1.0 before the deadzone and the threshold, so it reads as on the controller layer (BUGS.md #248) A game's maps follow it when built with `ActionMap.from_engine_options(options)`, as every bundled game's are; a player's deadzone saved with a map (`ActionMap.to_dict`) wins over it on load unless the game passes `deadzone=` to `from_dict`
+- `--axis-deadzone` (`unit_interval`): Gamepad axis deadzone from 0.0 to 1.0: an axis position nearer its center reads as centered (default: 0.15). One value for every device and both event layers (a deadzone belongs to the physical stick, which `--input-mode` can read on either layer). A trigger axis is bound with `bind(controller_axis=..., trigger=True)`: the joystick layer's -1.0 (rest) to 1.0 is stretched to 0.0 to 1.0 before the deadzone and the threshold, so it reads as on the controller layer (BUGS.md #248) A game's maps follow it when built with `ActionMap.from_engine_options(options)`, as every bundled game's are; a player's deadzone saved with a map (`ActionMap.to_dict`) wins over it on load unless the game passes `deadzone=` to `from_dict`. It decides gameplay, and a recording holds the sticks' raw positions, so the recording also holds the deadzone and its replay plays under the recorded one whatever `--axis-deadzone` the replay is given (it is not in `REPLAY_LOCAL_OPTIONS`; tested by `TestRecordedAxisDeadzone` in `tests/world/test_gameplay_replay.py`)
 
 #### Font Options
 
 Added by `FontManager.args()` in `src/glitchygames/fonts/font_manager.py`.
 
-- `--font-name FONT_NAME` (`str`): Font to use (default: the bundled Vera; the bundled variants are Vera, VeraBd, VeraIt and VeraBI; any other name is looked up among the system's fonts)
-- `--font-size FONT_SIZE` (`int`): size of the default font, used by text that asks for no font of its own (default: 14)
+- `--font-name FONT_NAME` (`str`): Font to use (default: the bundled Vera; the bundled variants are Vera, VeraBd, VeraIt and VeraBI; any other catalog id, such as `noto-sans-regular`, resolves through the font catalog (the game's own `fonts/catalog.toml` first, then the engine's, see the Fonts page); any other name is looked up among the system's fonts). It reaches the text sites that draw through `bundled_font` (`glitchygames.fonts.font_manager`) and the widgets: the pause and game-over screens, HUDs, the debug overlay and Bitmappy's menus (Bitmappy no longer forces Vera); a site that wants bold gets the bold face of the named family (VeraBd for Vera), or the system font asked bold
+- `--font-size FONT_SIZE` (`int`): size of the default font, and the scale of every other engine text size, in proportion to 14 (`--font-size 28` draws text twice as large) (default: 14). Sites whose layout is built for one size (Zombies and Mr. Muncher) keep absolute sizes and ignore it
 - `--font-bold` (`store_true`, default `False`): draw text bold
 - `--font-italic` (`store_true`, default `False`): draw text italic
 - `--font-antialias`, `--no-font-antialias` (`BooleanOptionalAction`): antialias text (default: True). freetype fonts carry it; every `pygame.font` render call passes `FontManager.antialias()`, except the channel 3 screen's digit, which stays hard-edged on purpose
-- `--font-dpi FONT_DPI` (`int`): the resolution, in dots per inch, font sizes are scaled at (a size is in pixels at 72) (default: 72)
+- `--font-dpi FONT_DPI` (`int`): the resolution, in dots per inch, font sizes are scaled at (a size is in pixels at 72) (default: 72). It reaches every `bundled_font` and `FontManager` font, absolute sizes included (not the channel 3 digit)
 
 The style options reach every font `FontManager` loads; a font configuration that gives its own `font_bold`, `font_italic`, `font_antialias` or `font_dpi` overrides them. All four are in the font cache key.
-- `--font-system {pygame,freetype}` (`choice`, default `freetype`): Font system to use: freetype (enhanced, default) or pygame (built-in)
+- `--font-system {auto,pygame,freetype}` (`choice`, default `auto`): `auto` leaves each site on the renderer it always used: `TextSprite` and the other widgets draw with freetype (`FontManager.get_font()`), and the games', screens', overlay's and demos' lines (`bundled_font`, a `TextFont`) with pygame.font; the option itself changes nothing by default (the fonts' own default-look fixes are listed in the README's Font Options). `pygame` or `freetype` forces every site. Under `pygame` a `bundled_font` line is padded to one pixel more than the font's height (`pad_to_line_height`), so text sprites are that pixel taller. Under `freetype` a line is laid out on pygame.font's height and ascent but is as wide as both pygame.font's advance and freetype's ink (freetype does not kern as SDL_ttf does), so no glyph is clipped and a text sprite's rect can be a pixel or two wider or taller than under `auto`. The Zombies channel 3 screen's digit always uses pygame.font
 
 #### Game Options
 
@@ -351,6 +428,18 @@ Added by `GameEventManager.args()` in `src/glitchygames/events/game.py`.
   (`glitchygames.state.high_scores`) does with a saved entry it cannot read: refuse it (keep the
   file as it is, save nothing; the game-over screen still shows the run's score) or drop it with
   a warning
+- `--missing-fonts {error,fallback}` (`choice`, default `error`): what the game does when a font
+  it declares (`Scene.FONTS`, and a `--font-name` that is a catalog id) is still missing after
+  the wrapper's loading screen: no connection, a failed download, Esc during loading, or
+  downloads off (`--no-font-downloads`, `--headless`, `GLITCHYGAMES_FONT_DOWNLOADS=never`).
+  `error` stops the game before its first frame: the loading screen names each font, why, and
+  the three fixes (connect and launch again, `<game> --font-cache-fill`, `<game> --missing-fonts
+  fallback`) until the player dismisses it, or, with no window anyone can answer (`--headless`,
+  the dummy driver), the log and standard error say it; the game then exits with
+  `ExitCode.SERVICE_UNAVAILABLE`, so CI fails. `fallback` starts the game, each missing font
+  logged once and drawn by the fallback font. The owner's decision 15 (2026-12-06); the loader is
+  `src/glitchygames/fonts/loader.py`, whose docstring is the contract. A replay never runs the
+  loader and never takes a recorded value of this option (`REPLAY_LOCAL_OPTIONS`)
 
 #### Midi Options
 
@@ -389,8 +478,11 @@ leaves them out.
 Added by `BitmapEditorScene.args()` in `src/apps/bitmappy/src/bitmappy/editor.py`; the heading is
 `<NAME> v<VERSION> Options`.
 
-- `-v, --version` (`store_true`, default `False`): print the game version and exit
+- `-v, --version` (`version` action): print the game version and exit
 - `-s, --size SIZE` (`str`): the canvas size in pixels, WIDTHxHEIGHT (default: 32x32)
+- `--file FILE` (`str`, default none): a sprite file (our sprite format or a PNG) to open when the
+  editor starts, through the same call as File > Load, so a bad path is reported in the editor's
+  text box and the editor still starts
 
 #### Other games
 
@@ -401,6 +493,7 @@ The other games add their own options the same way:
 | Paddle Slap | `src/games/paddleslap/src/paddleslap/__init__.py` | `-v, --version`, `-b, --balls` (int, default 1), `--ball-spawn-mode` (choice, default `paddle_only`) |
 | DT Demo | `src/demos/dt-demo/src/dt_demo/__init__.py` | `-v, --version` |
 | Sound Board Demo | `src/demos/sound-board-demo/src/sound_board_demo/__init__.py` | `-v, --version` |
+| Mascot Demo | `src/demos/mascot-demo/src/mascot_demo/game.py` | `-v, --version`, `--fireflies N` (default `6`, at least 1: how many fireflies live in the clearing, each a light; gameplay, recorded), `--firefly-flight` / `--no-firefly-flight` (default `--no-firefly-flight`: the fireflies stand at their homes, as before flight; with the flag they wander; the G key switches it while playing; gameplay: recorded, replays the same), `--forest-floor-light {on,off}` (default `on`: whether the floor where the fireflies fly is lit; off leaves it unlit, not absent; graphics only, never the game; the F key switches it while playing), `--forest-light-pools {floor,off}` (default `floor`: the floor light lit from light pools, each light's pool cached by what the light is and drawn where it is; off relights it by its light key; graphics only), `--forest-lighting {off,a,b}` (default `b`: how much of the forest the lights reach; graphics only; the L key cycles it), `--light-combine {per-pixel,per-patch,patch-average}` (default `per-patch`: how each lamp's lit pixels become lights; graphics only; the C key cycles it) |
 | Clockwork Keep | `src/games/clockwork-keep/src/clockwork_keep/game.py` | `--floor` (int, one of 0, 1, 2; default 0) |
 | Brave Adventurer (both editions) | `src/games/brave-adventurer/src/brave_adventurer_core/scene.py` | `-v, --version` |
 | Brave Adventurer's title screen | `src/games/brave-adventurer/src/brave_adventurer_modes/title.py` (`add_game_argument`; the launcher, `launcher.py`, reads `--game` before the engine's parser, which never sees it, and `TitleScene.args()` lists it in `-h`) | `--game {classic,papyrus}`, `-v, --version` |

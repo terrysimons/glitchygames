@@ -18,16 +18,26 @@ that way (bugs/2026-11-27-a-dotted-coverage-source-loaded-the-engine-twice.md).
 ``modules_loaded_twice`` looks where a first copy stays: every project module's globals and
 every package's attributes, for a project module that is not the one ``sys.modules`` holds by its
 name. tests/harness.py stops the run at its start when it finds any (``pytest_sessionstart``).
+
+That check comes too late when the first copy holds an extension module that cannot load twice:
+numpy, once the early import reaches it (sprites/frame_surface.py does), fails the harness's own
+import with "cannot load module more than once per process" before any session starts. So the
+cause itself is checked first, when this module is imported, as tests.sdl_defaults does its work
+(the harness imports it before the engine):
+``stop_if_a_dotted_coverage_source_names_a_project_module`` reads the running coverage's sources
+and stops on a dotted name inside a project package (``dotted_project_coverage_sources``).
 Tests: tests/test_module_copies_guard.py.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import coverage
 import pytest
 
 if TYPE_CHECKING:
@@ -47,6 +57,9 @@ MODULES_LOADED_TWICE_ADVICE = (
 # (glitchygames.testing.entry_points.run_package_as_main takes the last run's out of sys.modules
 # first): its earlier runs' copies are expected, and hold no state anything else reads
 SCRIPT_MODULE_SUFFIX = '.__main__'
+
+# The engine's package, whose installed directory is the project's too
+ENGINE_PACKAGE_NAME = 'glitchygames'
 
 # How many of the modules' names the message lists
 NAMES_LISTED = 5
@@ -119,3 +132,88 @@ def stop_if_modules_are_loaded_twice(*, roots: Iterable[Path]) -> None:
         pytest.exit(
             modules_loaded_twice_message(names=names), returncode=pytest.ExitCode.USAGE_ERROR
         )
+
+
+def dotted_project_coverage_sources(*, sources: Iterable[str], roots: Iterable[Path]) -> list[str]:
+    """Return the coverage sources that name a module inside a project package by its dots.
+
+    Such a source is what loads the project twice (this module's docstring). A source that is a
+    directory, a top-level package (``glitchygames``) or another project's module is left alone.
+    The package is found by its top-level name only, which imports nothing.
+
+    Args:
+        sources: Coverage's ``source`` and ``source_pkgs`` entries.
+        roots: The directories whose modules are the project's.
+
+    Returns:
+        The dotted project sources, in the order given.
+
+    """
+    resolved_roots = tuple(root.resolve() for root in roots)
+    dotted = []
+    for source in sources:
+        if '.' not in source or Path(source).exists():
+            continue
+        top_level = source.split('.', maxsplit=1)[0]
+        if not top_level.isidentifier():
+            continue
+        spec = importlib.util.find_spec(top_level)
+        origin = None if spec is None else spec.origin
+        if origin is not None and any(
+            Path(origin).resolve().is_relative_to(root) for root in resolved_roots
+        ):
+            dotted.append(source)
+    return dotted
+
+
+def dotted_coverage_source_message(*, sources: list[str]) -> str:
+    """Say which coverage sources load the project twice, why that breaks tests, and what to run.
+
+    Args:
+        sources: The dotted project sources (``dotted_project_coverage_sources``), at least one.
+
+    Returns:
+        The message.
+
+    """
+    named = ', '.join(f'--cov={source}' for source in sources)
+    return (
+        f"{named} would load the project's modules twice (a dotted --cov). "
+        f'{MODULES_LOADED_TWICE_ADVICE}'
+    )
+
+
+def stop_if_a_dotted_coverage_source_names_a_project_module(*, roots: Iterable[Path]) -> None:
+    """End the run, before the engine is imported, when coverage measures a dotted source.
+
+    Run first in tests/harness.py: by the time ``pytest_sessionstart`` looks for copies, the
+    second import may already have failed (numpy cannot load twice). The installed engine's
+    directory counts as the project's too (``nox -s test`` runs an installed copy); it is found
+    by name, without importing the engine.
+
+    Args:
+        roots: The checkout's directories whose modules are the project's.
+
+    Raises:
+        SystemExit: With pytest's USAGE_ERROR, when a source is dotted (after saying so).
+
+    """
+    running = coverage.Coverage.current()
+    if running is None:
+        return
+    engine = importlib.util.find_spec(ENGINE_PACKAGE_NAME)
+    engine_roots = () if engine is None or engine.origin is None else (Path(engine.origin).parent,)
+    sources = [*(running.config.source or ()), *(running.config.source_pkgs or ())]
+    dotted = dotted_project_coverage_sources(sources=sources, roots=(*roots, *engine_roots))
+    if dotted:
+        # Not pytest.exit: raised while pytest imports a plugin, it becomes an import error and
+        # the run ends as TESTS_FAILED. SystemExit ends it with the code given, after the message
+        sys.stdout.write(f'{dotted_coverage_source_message(sources=dotted)}\n')
+        sys.stdout.flush()
+        raise SystemExit(pytest.ExitCode.USAGE_ERROR)
+
+
+# Run on import, before the harness imports the engine (this module's docstring)
+stop_if_a_dotted_coverage_source_names_a_project_module(
+    roots=(Path(__file__).resolve().parent.parent / 'src', Path(__file__).resolve().parent)
+)

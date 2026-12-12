@@ -1,11 +1,13 @@
 """Tests for film strip frame addition functionality."""
 
+import contextlib
 import math
 
 import pygame
 
 from bitmappy.film_strip import FilmStripWidget, FilmTabWidget
 from bitmappy.film_strip_coordinator import FilmStripCoordinator
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 # Test constants to avoid magic values
@@ -48,6 +50,8 @@ def _mock_parent_scene(animated_sprite, mocker):
     # The coordinator's on_frame_inserted walks these: real, empty ones (a Mock can't be iterated)
     parent_scene.selected_animation = None
     parent_scene.film_strips = {}
+    # Adding a frame pauses selection recording, so the selection is not a step of its own
+    parent_scene.selection_not_recorded = contextlib.nullcontext
     parent_scene.film_strip_sprites = {}
     parent_scene.canvas = mocker.Mock()
     parent_scene.canvas.pixels_across = CANVAS_WIDTH
@@ -138,12 +142,13 @@ class TestFilmStripFrameAddition:
         # Insert frame before first frame
         film_strip._insert_frame_at_tab(tab)
 
-        # Verify frame was inserted at index 0: a blank magenta frame, then the red one
+        # Verify frame was inserted at index 0: a blank transparent (key) frame, then the red one
         assert len(animated_sprite._animations['idle']) == TEST_SIZE_2
         inserted_frame, original_frame = animated_sprite._animations['idle']
         assert original_frame is frame1
         assert inserted_frame.image.get_size() == (CANVAS_WIDTH, CANVAS_HEIGHT)
         assert _solid_rgb(inserted_frame.image) == (255, 0, 255)
+        assert tuple(inserted_frame.image.get_at((0, 0))) == TRANSPARENCY_KEY_COLOR
         assert animated_sprite._is_playing
         assert animated_sprite._is_looping
 
@@ -190,6 +195,7 @@ class TestFilmStripFrameAddition:
         # Create film strip widget without animated sprite
         film_strip = FilmStripWidget(x=0, y=0, width=100, height=50)
         film_strip.parent_scene = mocker.Mock()
+        film_strip.parent_scene.selection_not_recorded = contextlib.nullcontext
 
         # Create tab
         tab = FilmTabWidget(x=0, y=0, width=20, height=20)

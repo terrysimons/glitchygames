@@ -1,0 +1,4 @@
+"""Patch, an owl of the Mascot demo (``owl``'s docstring).
+
+Its ``character`` module names its drawing modules for the shared build (``owl_sprite``).
+"""

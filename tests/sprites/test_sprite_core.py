@@ -11,23 +11,20 @@ Covers:
 - Sprite callback handlers
 - Sprite quit event / terminate
 - Sprite __str__ and break_when
-- BitmappySprite initialization, deflate, inflate, save, load
-- BitmappySprite _create_color_map, _inflate_toml, _render_animated_str
+- BitmappySprite initialization, inflate, save, load
+- BitmappySprite _inflate_toml, _render_animated_str
 - BitmappySprite event handler overrides
 - Singleton / SingletonBitmappySprite / FocusableSingletonBitmappySprite
 - SpriteFactory methods (detect_file_format, load_sprite, _analyze_file, _analyze_toml_file)
-- _get_pixel_string and _get_color_map helpers
 """
 
 import logging
-from typing import cast
 
 import pygame
 import pytest
 
 from glitchygames.checks import MissingValueError
 from glitchygames.engine_context import EngineContext, default_context
-from glitchygames.events.input_event_interfaces import MouseEventStubs
 from glitchygames.sprites import (
     BitmappySprite,
     FocusableSingletonBitmappySprite,
@@ -38,6 +35,7 @@ from glitchygames.sprites import (
 )
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.factory import SpriteFactory
+from glitchygames.sprites.pixel_utils import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.sprite import sprite_counters
 
 # Constants for magic values
@@ -152,34 +150,12 @@ class TestSpriteInitialization:
         assert 'has 0 Width' in first_call
         assert 'has 0 Height' in second_call
 
-    def test_sprite_breakpoints_enabled_empty_list(self):
-        """Test sprite breakpoints with empty list."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.break_when = []  # type: ignore[invalid-assignment]
-
-        assert sprite.break_when == []
-
-    def test_sprite_breakpoints_enabled_with_specific_type(self):
-        """Test sprite breakpoints with specific type."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.break_when = [Sprite]  # type: ignore[invalid-assignment]
-
-        assert sprite.break_when == [Sprite]
-
     def test_break_when_none_creates_list(self):
         """Test that break_when creates a list when passed None."""
         # break_when is a class method, not an instance attribute
         # Test that the class method exists and can be called
         assert hasattr(Sprite, 'break_when')
         assert callable(Sprite.break_when)
-
-    def test_break_when_specific_type_appends(self):
-        """Test that break_when appends specific type."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.break_when = [Sprite]  # type: ignore[invalid-assignment]
-        sprite.break_when.append('test')  # type: ignore[unresolved-attribute]
-
-        assert 'test' in sprite.break_when  # type: ignore[reportOperatorIssue]
 
 
 class TestSpriteCounters:
@@ -328,8 +304,8 @@ class TestRootSpriteInitialization:
         on RootSprite's default.
         """
 
-        class DirectRootSprite(MouseEventStubs, RootSprite):
-            """A RootSprite subclass whose mouse handlers are the stubs (they don't matter here)."""
+        class DirectRootSprite(RootSprite):
+            """A RootSprite subclass and nothing more (RootSprite's handlers are silent)."""
 
         sprite = DirectRootSprite()
 
@@ -718,16 +694,13 @@ class TestSpriteCallbackHandlers:
         sprite.on_left_mouse_button_up_event(event)
 
 
-class TestSpriteQuitEvent:
-    """Test Sprite on_quit_event calls terminate."""
+def test_a_plain_sprite_has_no_quit_handler():
+    """Quit events go to the game alone (events/game.py), so a sprite has no handler for one.
 
-    def test_on_quit_event_calls_terminate(self, mocker):
-        """Test on_quit_event calls terminate method."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.terminate = mocker.Mock()  # type: ignore[unresolved-attribute]
-        event = mocker.Mock()
-        sprite.on_quit_event(event)
-        sprite.terminate.assert_called_once()  # type: ignore[unresolved-attribute]
+    Sprite's old one called terminate(), which only scenes have: a quit reaching a plain sprite
+    raised AttributeError, and nothing ever sent one (removed 2026-12-05, plans/future-work.md).
+    """
+    assert not hasattr(Sprite(x=0, y=0, width=4, height=4), 'on_quit_event')
 
 
 class TestSpriteStr:
@@ -816,12 +789,6 @@ class TestBitmappySpriteBasics:
         with pytest.raises(ValueError, match='animated sprite data'):
             BitmappySprite._raise_animated_sprite_error('test.toml')
 
-    def test_bitmappy_sprite_raise_too_many_colors_error(self):
-        """Test _raise_too_many_colors_error raises ValueError."""
-        sprite = BitmappySprite(x=0, y=0, width=10, height=10)
-        with pytest.raises(ValueError, match='Too many colors'):
-            sprite._raise_too_many_colors_error(9999)
-
     def test_load_without_a_filename_raises_when_the_factory_fails(self, mocker):
         """With no filename there is nothing for the static-only fallback to load."""
         sprite = BitmappySprite()
@@ -835,98 +802,6 @@ class TestBitmappySpriteBasics:
             sprite.load()
 
         mock_load.assert_not_called()
-
-
-class TestBitmappySpriteDeflate:
-    """Test BitmappySprite deflate and related methods."""
-
-    def test_deflate_empty_surface(self):
-        """Test deflate returns minimal config for empty surface."""
-        sprite = BitmappySprite(x=0, y=0, width=10, height=10)
-        sprite.pixels_across = 0
-        sprite.pixels_tall = 0
-        config = sprite.deflate(file_format='toml')
-        assert config['sprite']['pixels_across'] == 0
-        assert config['sprite']['pixels_tall'] == 0
-
-    def test_deflate_empty_surface_unsupported_format(self):
-        """Test deflate raises ValueError for unsupported format on empty surface."""
-        sprite = BitmappySprite(x=0, y=0, width=10, height=10)
-        sprite.pixels_across = 0
-        sprite.pixels_tall = 0
-        with pytest.raises(ValueError, match='Unsupported format'):
-            sprite.deflate(file_format='json')
-
-    def test_create_color_map_empty_pixels(self):
-        """Test _create_color_map returns empty dict for no pixels."""
-        sprite = BitmappySprite(x=0, y=0, width=10, height=10)
-        sprite.pixels = []
-        result = sprite._create_color_map()
-        assert result == {}
-
-    def test_create_color_map_with_pixels(self):
-        """Test _create_color_map creates mapping for pixel colors."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (255, 0, 0), (0, 255, 0)]
-        result = sprite._create_color_map()
-        # Should have 2 unique colors mapped to characters
-        assert len(result) == 2
-        # All values should be the original colors
-        assert set(result.values()) == {(255, 0, 0), (0, 255, 0)}
-
-    def test_process_pixel_rows(self):
-        """Test _process_pixel_rows converts pixels to character rows."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (255, 0, 0), (0, 255, 0)]
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        color_map = sprite._create_color_map()
-        # Invert the map for _process_pixel_rows (it expects char -> color)
-        rows = sprite._process_pixel_rows(color_map, pixels_across=2, pixels_tall=2)
-        assert len(rows) == 2
-        assert len(rows[0]) == 2
-
-    def test_deflate_with_pixel_data(self):
-        """Test deflate with actual pixel data produces TOML config."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (255, 0, 0), (0, 255, 0)]
-        sprite.name = 'test'
-        config = sprite.deflate(file_format='toml')
-        assert 'sprite' in config
-        assert 'colors' in config
-        assert config['sprite']['name'] == 'test'
-
-    def test_deflate_pads_short_pixels_list(self):
-        """Test deflate pads pixels list if shorter than expected."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        sprite.pixels = [(255, 0, 0)]  # Only 1 pixel, expected 4
-        sprite.name = 'test'
-        config = sprite.deflate(file_format='toml')
-        assert 'sprite' in config
-
-    def test_deflate_truncates_long_pixels_list(self):
-        """Test deflate truncates pixels list if longer than expected."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        pixel_data = cast('list[tuple[int, ...]]', [(255, 0, 0)] * 10)  # 10 pixels, expected 4
-        sprite.pixels = pixel_data
-        sprite.name = 'test'
-        config = sprite.deflate(file_format='toml')
-        assert 'sprite' in config
-
-    def test_create_toml_config_without_pixel_rows(self):
-        """Test _create_toml_config when no pixel_rows provided and no pixels."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels = []
-        sprite.name = 'test'
-        config = sprite._create_toml_config()
-        assert config['sprite']['name'] == 'test'
-        assert not config['sprite']['pixels']
 
 
 class TestBitmappySpriteInflate:
@@ -1106,31 +981,6 @@ class TestBitmappySpriteInflateFromFile:
             sprite._load_static_only('test.json')
 
 
-class TestBitmappySpriteGeneratePixelRows:
-    """Test BitmappySprite _generate_pixel_rows method."""
-
-    def test_generate_pixel_rows_without_color_map(self):
-        """Test _generate_pixel_rows generates both rows and color_map."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (255, 0, 0), (0, 255, 0)]
-        rows, color_map = sprite._generate_pixel_rows()
-        assert len(rows) == 2
-        assert len(color_map) == 2
-
-    def test_generate_pixel_rows_with_short_pixels(self):
-        """Test _generate_pixel_rows handles pixels shorter than expected."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        sprite.pixels = [(255, 0, 0)]  # Only 1 pixel, expected 4
-        rows, _color_map = sprite._generate_pixel_rows()
-        assert len(rows) == 2
-        # Missing pixels should use '.' as default
-        assert '.' in rows[0] or '.' in rows[1]
-
-
 # ---------------------------------------------------------------------------
 # From test_sprite_core_deeper.py
 # ---------------------------------------------------------------------------
@@ -1200,61 +1050,6 @@ class TestSpriteUpdateNestedSprites:
         sprite = Sprite(x=0, y=0, width=10, height=10)
         # Base implementation is a no-op
         sprite.update_nested_sprites()
-
-
-class TestSpriteOnQuitCallsTerminate:
-    """Test Sprite.on_quit_event calls terminate."""
-
-    def test_on_quit_event_calls_terminate_via_mock(self, mocker):
-        """Test on_quit_event invokes terminate method."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.terminate = mocker.Mock()  # type: ignore[unresolved-attribute]
-        event = mocker.Mock()
-        sprite.on_quit_event(event)
-        sprite.terminate.assert_called_once()  # type: ignore[unresolved-attribute]
-
-
-class TestBitmappySpriteCreateColorMapRGBA:
-    """Test BitmappySprite._create_color_map with RGBA pixel data."""
-
-    def test_create_color_map_with_rgba_pixels(self):
-        """Test _create_color_map handles RGBA pixels."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels = [(255, 0, 0, 255), (0, 255, 0, 128), (255, 0, 0, 255), (0, 255, 0, 128)]
-        result = sprite._create_color_map()
-        assert len(result) == 2
-        # All values should be the original RGBA colors
-        values = set(result.values())
-        assert (255, 0, 0, 255) in values
-        assert (0, 255, 0, 128) in values
-
-    def test_create_color_map_with_magenta_transparency(self):
-        """Test _create_color_map handles magenta transparency key."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=1)
-        sprite.pixels = [(255, 0, 255), (0, 0, 0)]
-        result = sprite._create_color_map()
-        assert len(result) == 2
-
-
-class TestBitmappySpriteDeflateRGBA:
-    """Test BitmappySprite deflate with RGBA pixel data."""
-
-    def test_deflate_with_rgba_pixels(self):
-        """Test deflate with RGBA pixel data produces correct config."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        sprite.pixels = [
-            (255, 0, 0, 255),
-            (0, 255, 0, 128),
-            (255, 0, 0, 255),
-            (0, 255, 0, 128),
-        ]
-        sprite.name = 'rgba_test'
-        config = sprite.deflate(file_format='toml')
-        assert 'sprite' in config
-        assert 'colors' in config
-        assert config['sprite']['name'] == 'rgba_test'
 
 
 class TestBitmappySpriteInflateFromFileWithToml:
@@ -1388,25 +1183,6 @@ blue = 255
         assert sprite.name is not None
 
 
-class TestBitmappySpriteCreateTomlConfig:
-    """Test BitmappySprite._create_toml_config with various inputs."""
-
-    def test_create_toml_config_with_pixel_rows_and_color_map(self):
-        """Test _create_toml_config with provided pixel rows and color map."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        sprite.name = 'config_test'
-
-        color_map = {'#': (0, 0, 0), '.': (255, 255, 255)}
-        pixel_rows = ['#.', '.#']
-
-        config = sprite._create_toml_config(pixel_rows=pixel_rows, color_map=color_map)
-        assert config['sprite']['name'] == 'config_test'
-        assert 'colors' in config
-        assert 'pixels' in config['sprite']
-
-
 class TestBitmappySpriteSave:
     """Test BitmappySprite save method."""
 
@@ -1423,6 +1199,7 @@ class TestBitmappySpriteSave:
         content = save_path.read_text(encoding='utf-8')
         assert 'save_test' in content
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in save')
     def test_save_unsupported_format_raises(self):
         """Test save raises ValueError for unsupported format."""
         sprite = BitmappySprite(x=0, y=0, width=2, height=2, name='test')
@@ -1587,6 +1364,7 @@ blue = 0
         assert image is not None
         assert name == 'load_delegate'
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in save')
     def test_bitmappy_sprite_save_static_only_unsupported(self, tmp_path):
         """Test _save_static_only raises for unsupported format (line 1121)."""
         sprite = BitmappySprite(x=0, y=0, width=2, height=2, name='test')
@@ -1595,49 +1373,6 @@ blue = 0
         sprite.pixels = []
         with pytest.raises(ValueError, match='Unsupported format'):
             sprite._save_static_only(str(tmp_path / 'out.json'), file_format='json')
-
-
-class TestBitmappySpriteColorMapRealPygame:
-    """Test color map edge cases without mocks."""
-
-    def test_create_color_map_dangerous_char_fallback(self):
-        """Test _create_color_map uses '.' for unprintable chars (line 1355)."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=1)
-        sprite.pixels = [(100, 100, 100), (200, 200, 200)]
-        result = sprite._create_color_map()
-        # All chars in the map should be printable
-        for char in result:
-            assert char.isprintable()
-
-    def test_create_color_map_magenta_needs_special_char(self):
-        """Test _create_color_map assigns special char for magenta padding (lines 1362-1363)."""
-        sprite = BitmappySprite(x=0, y=0, width=3, height=1)
-        sprite.pixels = [(255, 0, 255), (0, 0, 0), (128, 128, 128)]
-        result = sprite._create_color_map()
-        # Magenta (255, 0, 255) should be in values
-        assert (255, 0, 255) in result.values()
-
-    def test_magenta_past_the_last_glyph_still_gets_a_padding_character(self):
-        """Magenta beyond the glyphs (more colors than glyphs) is mapped to the padding char."""
-        from glitchygames.sprites.constants import SPRITE_GLYPHS
-
-        magenta = (255, 0, 255)
-        glyph_count = len(SPRITE_GLYPHS)
-        # Tuples of ints hash the same in every run, so this set's order is fixed: find a gray
-        # count that puts magenta after the last glyph
-        for gray_count in range(glyph_count, glyph_count * 4):
-            colors = {(gray, gray, gray) for gray in range(gray_count)} | {magenta}
-            if list(colors).index(magenta) >= glyph_count:
-                break
-        else:
-            pytest.fail('no color set puts magenta past the last glyph')
-        sprite = BitmappySprite(x=0, y=0, width=len(colors), height=1)
-        sprite.pixels = list(colors)
-
-        result = sprite._create_color_map()
-
-        padding_char = 'X' if result.get('X') == magenta else '#'
-        assert result[padding_char] == magenta
 
 
 class TestSingletonBitmappySpriteRealPygame:
@@ -1784,6 +1519,7 @@ blue = 255
 class TestBitmappySpriteLoadStaticTomlException:
     """Test BitmappySprite._load_static_toml exception handling (lines 1038-1040)."""
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in TOML load')
     def test_load_static_toml_exception_reraises(self, tmp_path):
         """Test _load_static_toml re-raises on exception after logging."""
         # Write invalid TOML that will parse but has missing sprite data
@@ -1798,6 +1534,12 @@ class TestBitmappySpriteLoadStaticTomlException:
 class TestBitmappySpriteLoadStaticTomlNoColors:
     """Test _load_static_toml with no colors section (line 1020->1028)."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites',
+        "Pixel glyphs ['#'] are not in the sprite's colors; drawing them transp",
+    )
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_load_static_toml_without_colors_uses_empty_map(self, tmp_path, caplog):
         """Test _load_static_toml with no colors section passes empty color_map to inflate.
 
@@ -1824,6 +1566,7 @@ pixels = \"\"\"
 class TestBitmappySpriteSaveStaticOnlyUnsupported:
     """Test _save_static_only with unsupported format (line 1121)."""
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in save')
     def test_save_static_only_unsupported_format_raises(self, tmp_path):
         """Test _save_static_only raises ValueError for unsupported format."""
         sprite = BitmappySprite(x=0, y=0, width=2, height=2, name='test')
@@ -1834,55 +1577,17 @@ class TestBitmappySpriteSaveStaticOnlyUnsupported:
             sprite._save_static_only(str(tmp_path / 'test.json'), file_format='json')
 
 
-class TestBitmappySpriteDeflateNoPixelData:
-    """Test deflate of a sprite whose pixel data was never set."""
-
-    def test_deflate_without_pixel_data(self):
-        """A new sprite declares empty pixel data; deflate pads it to its size with magenta."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2, name='no_pixels')
-        assert sprite.pixels == []
-        assert (sprite.pixels_across, sprite.pixels_tall) == (2, 2)
-
-        config = sprite.deflate(file_format='toml')
-
-        assert 'sprite' in config
-        assert sprite.pixels == [(255, 0, 255)] * 4
-
-
-class TestBitmappySpriteCreateColorMapExceedsGlyphs:
-    """Test _create_color_map when unique colors exceed glyph count (line 1351)."""
-
-    def test_create_color_map_breaks_when_exceeding_glyphs(self):
-        """Test _create_color_map stops assigning chars when exceeding available glyphs."""
-        from glitchygames.sprites.constants import SPRITE_GLYPHS
-
-        sprite = BitmappySprite(x=0, y=0, width=10, height=10)
-        # Create more unique colors than available glyphs
-        num_colors = len(SPRITE_GLYPHS) + 5
-        sprite.pixels = [(i, i % 256, 0) for i in range(num_colors)]
-        result = sprite._create_color_map()
-        # Should be capped at glyph count (minus dangerous chars)
-        assert len(result) <= len(SPRITE_GLYPHS)
-
-
-class TestBitmappySpriteCreateColorMapDangerousChar:
-    """Test _create_color_map with unprintable char fallback (line 1355)."""
-
-    def test_create_color_map_magenta_padding_special_char(self):
-        """Test _create_color_map assigns special char for magenta padding (lines 1362-1363)."""
-        sprite = BitmappySprite(x=0, y=0, width=3, height=1)
-        # Use magenta plus other colors that would take 'X' char first
-        sprite.pixels = [(255, 0, 255), (0, 0, 0), (255, 255, 255)]
-        result = sprite._create_color_map()
-        # Magenta should be in the values
-        assert (255, 0, 255) in result.values()
-
-
 class TestBitmappySpriteInflateTomlUnknownChars:
     """Test _inflate_toml with unknown characters in pixel data (line 1428)."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites',
+        "Pixel glyphs ['?'] are not in the sprite's colors; drawing them transp",
+    )
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_inflate_toml_unknown_char_uses_magenta(self, tmp_path):
-        """Test _inflate_toml uses magenta for chars not in color map."""
+        """A glyph not in the color map is the transparency key (magenta at alpha 0)."""
         toml_content = """[sprite]
 name = "unknown_chars"
 pixels = \"\"\"
@@ -1901,8 +1606,15 @@ blue = 0
         sprite = BitmappySprite(x=0, y=0, width=2, height=2)
         result = sprite._inflate_toml(str(toml_file))
         # '?' is not in color map, so should be (255, 0, 255)
-        assert (255, 0, 255) in result['pixels']
+        assert TRANSPARENCY_KEY_COLOR in result['pixels']
+        assert (255, 0, 255) not in result['pixels']
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites',
+        "Pixel glyphs ['A', 'B'] are not in the sprite's colors; drawing them t",
+    )
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_inflate_toml_no_colors_section(self, tmp_path):
         """Test _inflate_toml with no colors section (line 1410->1418)."""
         toml_content = """[sprite]
@@ -1918,8 +1630,9 @@ BA
         sprite = BitmappySprite(x=0, y=0, width=2, height=2)
         result = sprite._inflate_toml(str(toml_file))
         # All chars are unknown, so all pixels should be magenta
-        assert all(pixel == (255, 0, 255) for pixel in result['pixels'])
+        assert all(pixel == TRANSPARENCY_KEY_COLOR for pixel in result['pixels'])
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in TOML inflate')
     def test_inflate_toml_exception_reraises(self, tmp_path):
         """Test _inflate_toml re-raises exceptions (lines 1432-1434)."""
         toml_file = tmp_path / 'bad.toml'
@@ -2189,108 +1902,3 @@ pixels = \"\"\"
         result = SpriteFactory._analyze_toml_file(str(toml_file))
         assert result['has_animation_sections'] is True
         assert result['has_frame_sections'] is True
-
-
-class TestGetPixelString:
-    """Test _get_pixel_string helper (line 2013)."""
-
-    def test_get_pixel_string_empty(self):
-        """Test _get_pixel_string returns empty string when no pixels."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels = []
-        result = sprite._get_pixel_string()  # type: ignore[unresolved-attribute]
-        assert not result
-
-    def test_get_pixel_string_with_pixels(self):
-        """Test _get_pixel_string returns dot-based string."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
-        result = sprite._get_pixel_string()  # type: ignore[unresolved-attribute]
-        # Should be 2 rows of 2 dots with newline between
-        assert result == '..\n..'
-
-    def test_get_pixel_string_pixel_index_exceeds_length(self):
-        """Test _get_pixel_string handles pixel_index > len(pixels) (line 2013)."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        # Only 2 pixels but 2x2=4 expected
-        sprite.pixels = [(255, 0, 0), (0, 255, 0)]
-        result = sprite._get_pixel_string()  # type: ignore[unresolved-attribute]
-        # Should still produce full grid with dots for missing pixels
-        assert result == '..\n..'
-
-    def test_get_pixel_string_without_pixel_data(self):
-        """Test _get_pixel_string of a new sprite, whose pixel data was never set."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        result = sprite._get_pixel_string()  # type: ignore[unresolved-attribute]
-        assert not result
-
-
-class TestGetColorMap:
-    """Test _get_color_map helper (line 2036->2035)."""
-
-    def test_get_color_map_empty(self):
-        """Test _get_color_map returns empty dict when no pixels."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels = []
-        result = sprite._get_color_map()  # type: ignore[unresolved-attribute]
-        assert result == {}
-
-    def test_get_color_map_with_pixels(self):
-        """Test _get_color_map returns color entries."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=1)
-        sprite.pixels = [(255, 0, 0), (0, 255, 0)]
-        result = sprite._get_color_map()  # type: ignore[unresolved-attribute]
-        assert len(result) == 2
-
-    def test_get_color_map_exceeds_max_colors(self):
-        """Test _get_color_map caps at 8 colors (line 2036->2035)."""
-        sprite = BitmappySprite(x=0, y=0, width=10, height=10)
-        # 12 unique colors, should be capped at 8
-        sprite.pixels = [(i * 20, 0, 0) for i in range(12)]
-        result = sprite._get_color_map()  # type: ignore[unresolved-attribute]
-        assert len(result) <= 8
-
-    def test_get_color_map_without_pixel_data(self):
-        """Test _get_color_map of a new sprite, whose pixel data was never set."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        result = sprite._get_color_map()  # type: ignore[unresolved-attribute]
-        assert result == {}
-
-
-class TestBitmappySpriteDeflatePixelsTruncated:
-    """Test deflate truncating pixels when too long (line 1177->1181)."""
-
-    def test_deflate_truncates_and_creates_color_map(self):
-        """Test deflate truncates pixels and creates unique color set (lines 1177-1181)."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2, name='trunc')
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        # 10 pixels for 2x2=4 expected - should truncate
-        pixel_data = cast('list[tuple[int, ...]]', [(255, 0, 0)] * 10)
-        sprite.pixels = pixel_data
-        config = sprite.deflate(file_format='toml')
-        assert 'sprite' in config
-        assert config['sprite']['name'] == 'trunc'
-
-
-class TestBitmappySpriteGeneratePixelRowsWithColorMap:
-    """Test _generate_pixel_rows when color_map is pre-provided (line 1263->1267)."""
-
-    def test_generate_pixel_rows_with_provided_color_map(self):
-        """Test _generate_pixel_rows uses provided color_map instead of generating one."""
-        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
-        sprite.pixels_across = 2
-        sprite.pixels_tall = 2
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (255, 0, 0), (0, 255, 0)]
-
-        # Provide a pre-built color map (inverted: color->char)
-        color_map = {(255, 0, 0): 'R', (0, 255, 0): 'G'}
-        rows, _returned_map = sprite._generate_pixel_rows(color_map=color_map)  # type: ignore[invalid-argument-type]
-        assert len(rows) == 2
-        # Rows should use 'R' and 'G' characters
-        assert 'R' in rows[0]
-        assert 'G' in rows[0]

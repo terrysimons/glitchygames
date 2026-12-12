@@ -7,9 +7,10 @@ import pygame
 import pytest
 
 from glitchygames.events import (
-    HashableEvent,
+    TextEditingEvent,
     TextEvents,
     TextEventStubs,
+    TextInputEvent,
     UnhandledEventError,
 )
 from glitchygames.scenes import Scene
@@ -38,7 +39,7 @@ class TestTextEvents:
         self._configure_stub_options(stub)
 
         # Test method calls
-        event = HashableEvent(pygame.TEXTINPUT, text='test')
+        event = TextInputEvent(pygame.TEXTINPUT, text='test')
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -51,7 +52,7 @@ class TestTextEvents:
         self._configure_stub_options(stub)
 
         # Test text input
-        event = HashableEvent(pygame.TEXTINPUT, text='Hello World')
+        event = TextInputEvent(pygame.TEXTINPUT, text='Hello World')
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -64,7 +65,7 @@ class TestTextEvents:
         self._configure_stub_options(stub)
 
         # Test text editing
-        event = HashableEvent(pygame.TEXTEDITING, text='Hello', start=0, length=5)
+        event = TextEditingEvent(pygame.TEXTEDITING, text='Hello', start=0, length=5)
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -93,7 +94,7 @@ class TestTextEvents:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         for text in test_texts:
-            event = HashableEvent(pygame.TEXTINPUT, text=text)
+            event = TextInputEvent(pygame.TEXTINPUT, text=text)
             with pytest.raises(UnhandledEventError):
                 stub.on_text_input_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -116,7 +117,7 @@ class TestTextEvents:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         for text, start, length in editing_scenarios:
-            event = HashableEvent(pygame.TEXTEDITING, text=text, start=start, length=length)
+            event = TextEditingEvent(pygame.TEXTEDITING, text=text, start=start, length=length)
             with pytest.raises(UnhandledEventError):
                 stub.on_text_editing_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -177,7 +178,7 @@ class TestTextEvents:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         for char in single_chars:
-            event = HashableEvent(pygame.TEXTINPUT, text=char)
+            event = TextInputEvent(pygame.TEXTINPUT, text=char)
             with pytest.raises(UnhandledEventError):
                 stub.on_text_input_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -200,7 +201,7 @@ class TestTextEvents:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         for text, start, length in cursor_scenarios:
-            event = HashableEvent(pygame.TEXTEDITING, text=text, start=start, length=length)
+            event = TextEditingEvent(pygame.TEXTEDITING, text=text, start=start, length=length)
             with pytest.raises(UnhandledEventError):
                 stub.on_text_editing_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -227,7 +228,7 @@ class TestTextEvents:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         for text in unicode_texts:
-            event = HashableEvent(pygame.TEXTINPUT, text=text)
+            event = TextInputEvent(pygame.TEXTINPUT, text=text)
             with pytest.raises(UnhandledEventError):
                 stub.on_text_input_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -250,7 +251,7 @@ class TestTextEvents:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         for text, start, length in selection_scenarios:
-            event = HashableEvent(pygame.TEXTEDITING, text=text, start=start, length=length)
+            event = TextEditingEvent(pygame.TEXTEDITING, text=text, start=start, length=length)
             with pytest.raises(UnhandledEventError):
                 stub.on_text_editing_event(event)
             # Expected to call unhandled_event and raise UnhandledEventError
@@ -299,8 +300,8 @@ class TestTextEventsKeyboardManager:
         manager = KeyboardEventManager(game=scene)
 
         assert manager.game is scene
-        editing_event = HashableEvent(pygame.TEXTEDITING, text='test', start=0, length=4)
-        input_event = HashableEvent(pygame.TEXTINPUT, text='test')
+        editing_event = TextEditingEvent(pygame.TEXTEDITING, text='test', start=0, length=4)
+        input_event = TextInputEvent(pygame.TEXTINPUT, text='test')
         manager.on_text_editing_event(editing_event)
         manager.on_text_input_event(input_event)
 
@@ -316,12 +317,12 @@ class TestTextEventsKeyboardManager:
         manager = KeyboardEventManager(game=TextStubGame())
 
         # Test text editing - suppress log messages since this will trigger unhandled_event
-        editing_event = HashableEvent(pygame.TEXTEDITING, text='test', start=0, length=4)
+        editing_event = TextEditingEvent(pygame.TEXTEDITING, text='test', start=0, length=4)
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
             manager.on_text_editing_event(editing_event)
 
         # Test text input - suppress log messages since this will trigger unhandled_event
-        input_event = HashableEvent(pygame.TEXTINPUT, text='test')
+        input_event = TextInputEvent(pygame.TEXTINPUT, text='test')
         with pytest.raises(UnhandledEventError):
             manager.on_text_input_event(input_event)

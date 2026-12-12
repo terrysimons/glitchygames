@@ -265,7 +265,9 @@ class TestCameraTargetHook:
         """The error comes from the follow() call, not a frame later from camera_target()."""
         camera = make_camera()
         with pytest.raises(TypeError, match='PositionlessSprite'):
-            camera.follow(target=PositionlessSprite())
+            # A game's own sprite is untyped code: the refusal is reached only by passing one (a
+            # ty suppression, the owner's yes, 2026-11-29)
+            camera.follow(target=PositionlessSprite())  # ty: ignore[invalid-argument-type]
         assert camera.follow_target is None
 
     def test_overridden_hook_wins_over_follow_target(self):
@@ -540,6 +542,11 @@ class TestWorldShakeWarning:
             self._shake_world(scene=scene, mocker=mocker)
         assert self._warnings(caplog) == []
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'WORLD shake on Scene has no effect: no sprites are positioned through',
+    )
     def test_scene_where_nothing_uses_the_camera_still_warns_once(self, mocker, caplog):
         scene = make_scene(camera=Camera2D(screen_width=SCREEN_WIDTH, screen_height=SCREEN_HEIGHT))
         scene.all_sprites.add(PositionlessSprite())

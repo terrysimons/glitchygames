@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.debug import DebugPanel
 from glitchygames.engine import GameEngine
 from glitchygames.exit_codes import ExitCode
@@ -379,6 +380,9 @@ class TestRelaunch:
         ['{not json', '["python", "game.py"]', '{"command": [], "result_exit_code": 0}'],
         ids=['not_json', 'not_an_object', 'empty_command'],
     )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.replay', 'Cannot restart the replay: the restart handoff is unusable'
+    )
     def test_an_unreadable_handoff_is_an_internal_error(self, mocker, caplog, handoff_text):
         def fake_run(*, command, environment, timeout_seconds):
             del environment, timeout_seconds
@@ -392,6 +396,9 @@ class TestRelaunch:
         assert status == ExitCode.INTERNAL_ERROR
         assert 'Cannot restart the replay: the restart handoff' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.replay', 'Cannot restart the replay: the restart handoff is unusable'
+    )
     def test_a_handoff_that_is_not_text_is_an_internal_error(self, mocker, caplog):
         def fake_run(*, command, environment, timeout_seconds):
             del environment, timeout_seconds
@@ -405,6 +412,9 @@ class TestRelaunch:
         assert status == ExitCode.INTERNAL_ERROR
         assert 'Cannot restart the replay: the restart handoff' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.replay', 'Cannot hand the restart over to the supervising replay'
+    )
     def test_a_handoff_that_cannot_be_written_is_an_internal_error(self, tmp_path, caplog):
         """Not exit 1, which the supervisor would read as a divergence."""
         status = relaunch_replay(
@@ -415,6 +425,7 @@ class TestRelaunch:
         assert status == ExitCode.INTERNAL_ERROR
         assert 'Cannot hand the restart over' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.replay', 'Cannot restart the replay')
     def test_a_child_that_cannot_start_is_an_internal_error(self, mocker, caplog):
         mocker.patch.object(rebuild, 'run_command', side_effect=OSError('no such interpreter'))
         status = relaunch_replay(
@@ -505,7 +516,7 @@ def dummy_mixer():
 
 def write_silent_wave(*, path: Path) -> None:
     """Write one second of 16-bit stereo silence as a WAV file (for pygame.mixer.music)."""
-    frequency, _, channels = pygame.mixer.get_init()
+    frequency, _, channels = required(pygame.mixer.get_init(), what="the mixer's format")
     with wave.open(str(path), 'wb') as wave_file:
         wave_file.setnchannels(channels)
         wave_file.setsampwidth(2)

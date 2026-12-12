@@ -341,7 +341,7 @@ def test_a_zapped_tv_flashes_white_for_its_flash_time():
     tick(tv)
     tv.zap()
     tick(tv)
-    frame = tv.drawn_frame_surface()
+    frame = tv.unlit_frame_surface()
     mask = pygame.mask.from_surface(frame)
     drawn = next(
         (x, y)
@@ -353,7 +353,7 @@ def test_a_zapped_tv_flashes_white_for_its_flash_time():
     assert tuple(tv.image.get_at(drawn))[:3] == (255, 255, 255)
     tick(tv)
     tick(tv)
-    assert tv.image is tv.drawn_frame_surface()
+    assert tv.image is tv.unlit_frame_surface()
 
 
 def test_a_zombie_leaving_frees_its_place_under_the_caps():

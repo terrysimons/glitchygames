@@ -9,6 +9,8 @@ import pytest
 
 from tests.child_scans import ChildScanError, scan_in_child
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 FAILURE_MESSAGE = 'the planted scan failed'
 
 

@@ -9,6 +9,8 @@ import pytest
 
 from tests import memory_by_file
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class ScriptedResident:
     """Resident-memory readings served in order, as the recorder reads them."""
@@ -112,7 +114,7 @@ def test_where_memory_cannot_be_read_the_plugin_says_so_and_stays_off(
 @pytest.mark.parametrize(
     ('platform', 'expected'),
     [
-        ('darwin', '_macos_resident_mebibytes'),
+        ('darwin', memory_by_file._macos_resident_mebibytes),
         ('win32', None),
     ],
 )
@@ -122,7 +124,7 @@ def test_each_platform_gets_its_reader(mocker, platform, expected):
 
     reader = memory_by_file.resident_reader()
 
-    assert (reader.__name__ if reader is not None else None) == expected
+    assert reader is expected
 
 
 def test_linux_reads_proc_self_statm(mocker, tmp_path):

@@ -162,7 +162,28 @@ def stores_for(*, case: str, save_directory: Path) -> tuple[DiskSaveManager, Mem
     return disk, memory
 
 
-@pytest.mark.parametrize('case', sorted(SLOT_WRITERS))
+# The slots neither store can read: each test lists the slots three times, a warning each
+UNREADABLE_SLOTS = frozenset({
+    'corrupt',
+    'non_object',
+    'bad_utf8',
+    'non_numeric_version',
+    'inf_version',
+})
+SLOT_CASES = tuple(
+    pytest.param(
+        case,
+        marks=pytest.mark.expected_log(
+            'WARNING', 'game.state.manager', 'Skipping unreadable save file', count=3
+        ),
+    )
+    if case in UNREADABLE_SLOTS
+    else case
+    for case in sorted(SLOT_WRITERS)
+)
+
+
+@pytest.mark.parametrize('case', SLOT_CASES)
 def test_memory_store_answers_exactly_like_the_disk_store(case, tmp_path):
     """exists, load, load_raw, list_slots and delete give the same answers and exception types."""
     disk, memory = stores_for(case=case, save_directory=tmp_path)
@@ -181,7 +202,7 @@ def test_memory_store_answers_exactly_like_the_disk_store(case, tmp_path):
         assert memory_outcome == disk_outcome
 
 
-@pytest.mark.parametrize('case', sorted(SLOT_WRITERS))
+@pytest.mark.parametrize('case', SLOT_CASES)
 def test_snapshot_of_a_memory_store_round_trips(case, tmp_path):
     """Snapshotting the memory store gives back the snapshot it was seeded from."""
     disk, memory = stores_for(case=case, save_directory=tmp_path)

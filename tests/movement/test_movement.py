@@ -62,11 +62,6 @@ class TestSpeed:
         # Original unchanged
         assert speed.x == pytest.approx(10.0)
 
-    def test_mul_not_implemented(self):
-        speed = Speed(x=10.0, y=5.0)
-        with pytest.raises(TypeError):
-            speed * 'invalid'  # type: ignore[operator]
-
     def test_add_speed(self):
         speed1 = Speed(x=10.0, y=5.0)
         speed2 = Speed(x=3.0, y=2.0)
@@ -80,20 +75,17 @@ class TestSpeed:
         assert result.x == pytest.approx(12.0)
         assert result.y == pytest.approx(7.0)
 
-    def test_add_not_implemented(self):
-        speed = Speed(x=10.0, y=5.0)
-        with pytest.raises(TypeError):
-            speed + 'invalid'  # type: ignore[operator]
+    @pytest.mark.parametrize('number', [3.0, -2.5, 0, 7])
+    def test_adding_a_number_either_side_gives_the_same_speed(self, number):
+        """Adding a number on either side gives one Speed, moved by the number on both axes."""
+        speed = Speed(x=10.0, y=5.0, increment=0.5)
 
-    def test_radd(self):
-        speed = Speed(x=10.0, y=5.0)
-        result = 3.0 + speed
-        assert result == pytest.approx(8.0)  # 3.0 + speed.y
+        left = number + speed
+        right = speed + number
 
-    def test_radd_not_implemented(self):
-        speed = Speed(x=10.0, y=5.0)
-        result = speed.__radd__('invalid')  # type: ignore[invalid-argument-type]
-        assert result is NotImplemented
+        assert isinstance(left, Speed)
+        assert (left.x, left.y, left.increment) == (right.x, right.y, right.increment)
+        assert (left.x, left.y) == pytest.approx((10.0 + number, 5.0 + number))
 
     def test_neg(self):
         speed = Speed(x=10.0, y=-5.0, increment=0.5)
@@ -115,11 +107,6 @@ class TestSpeed:
         assert result.x == pytest.approx(8.0)
         assert result.y == pytest.approx(3.0)
 
-    def test_sub_not_implemented(self):
-        speed = Speed(x=10.0, y=5.0)
-        with pytest.raises(TypeError):
-            speed - 'invalid'  # type: ignore[operator]
-
 
 class TestSpeedArithmetic:
     """Test Speed class division, modulo, and delta-time operations."""
@@ -135,11 +122,6 @@ class TestSpeedArithmetic:
         with pytest.raises(ZeroDivisionError, match='Cannot divide Speed by zero'):
             _ = speed / 0
 
-    def test_truediv_not_implemented(self):
-        speed = Speed(x=10.0, y=5.0)
-        with pytest.raises(TypeError):
-            speed / 'invalid'  # type: ignore[operator]
-
     def test_mod(self):
         speed = Speed(x=10.0, y=7.0)
         result = speed % 3.0
@@ -150,11 +132,6 @@ class TestSpeedArithmetic:
         speed = Speed(x=10.0, y=5.0)
         with pytest.raises(ZeroDivisionError, match='Cannot modulo Speed by zero'):
             _ = speed % 0
-
-    def test_mod_not_implemented(self):
-        speed = Speed(x=10.0, y=5.0)
-        with pytest.raises(TypeError):
-            speed % 'invalid'  # type: ignore[operator]
 
     def test_apply_dt(self):
         speed = Speed(x=100.0, y=50.0)

@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,8 @@ from scripts import ci_change_scope
 
 from glitchygames.process import OutputCapture, run_command
 from tests.ledger_repositories import PROJECT_ROOT, git
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # Changes of Markdown only: plans, bugs, the docs' prose, the rules, the root files, a member's
 MARKDOWN_PATHS = (
@@ -86,6 +89,98 @@ def test_any_other_path_runs_everything():
             ci_change_scope.choose_test_scope(branch='feature', paths=[*MARKDOWN_PATHS, path])
             == 'all'
         ), path
+
+
+# Markdown files that are pinned package data: a font license artifact committed beside its
+# face (R5's place for Noto's COPYRIGHT.md), whose SHA-256 the catalog pins
+PINNED_FONT_LICENSE_MARKDOWN_PATHS = (
+    'src/glitchygames/fonts/licenses/noto-sans/COPYRIGHT.md',
+    'src/games/paddleslap/src/paddleslap/fonts/licenses/some-face/README.md',
+)
+
+
+def test_a_pinned_font_license_in_markdown_runs_everything():
+    """A license artifact is package data with a pinned hash, not docs: every test job runs.
+
+    Named ``.md``, it read as a Markdown-only change, so CI skipped the test jobs and the pin
+    check with them.
+    """
+    for path in PINNED_FONT_LICENSE_MARKDOWN_PATHS:
+        assert ci_change_scope.choose_test_scope(branch='feature', paths=[path]) == 'all', path
+        assert (
+            ci_change_scope.choose_test_scope(branch='feature', paths=[*MARKDOWN_PATHS, path])
+            == 'all'
+        ), path
+
+
+def pinned_license_paths(*, catalog: Path) -> list[str]:
+    """Return the committed license files a font catalog pins, from the repository.
+
+    Every ``text`` and committed artifact ``origin`` (not an https URL), relative to the catalog.
+
+    Returns:
+        Their paths, as git names them.
+
+    """
+    found: list[str] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in {'text', 'origin'} and isinstance(item, str) and '://' not in item:
+                    found.append((catalog.parent / item).relative_to(PROJECT_ROOT).as_posix())
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(tomllib.loads(catalog.read_text(encoding='utf-8')))
+    return found
+
+
+def font_catalogs() -> list[Path]:
+    """Return every committed font catalog: the engine's, the probe's, the fixtures', a game's.
+
+    Returns:
+        Their paths.
+
+    """
+    listed = git(repository=PROJECT_ROOT, arguments=['ls-files', '--', ':(glob)**/catalog.toml'])
+    return [PROJECT_ROOT / path for path in listed.split()]
+
+
+def test_every_license_a_catalog_pins_or_its_tool_writes_is_never_markdown_only():
+    """Found from the catalogs, not from the pattern: each license folder's files run everything.
+
+    For every committed catalog: each license file in its ``licenses/`` folder (what the catalog
+    tool writes, ``scripts/font_catalog.py``), each one it pins there, and where the tool would
+    write a new Markdown artifact. The probe catalog's folder is ``fonts/probe/licenses/``.
+    """
+    from scripts.font_catalog import LICENSES_FOLDER
+
+    catalogs = font_catalogs()
+    assert PROJECT_ROOT / 'src/glitchygames/fonts/probe/catalog.toml' in catalogs
+    paths: list[str] = []
+    for catalog in catalogs:
+        licenses = catalog.parent / LICENSES_FOLDER
+        paths.append((licenses / 'a-family' / 'COPYRIGHT.md').relative_to(PROJECT_ROOT).as_posix())
+        paths.extend(
+            file.relative_to(PROJECT_ROOT).as_posix()
+            for file in licenses.rglob('*')
+            if file.is_file()
+        )
+        paths.extend(
+            path
+            for path in pinned_license_paths(catalog=catalog)
+            if path.startswith(licenses.relative_to(PROJECT_ROOT).as_posix() + '/')
+        )
+
+    assert len(paths) > len(catalogs)
+    for path in paths:
+        assert re.search(ci_change_scope.PINNED_FONT_LICENSE_PATTERN, path), path
+        markdown = path.rsplit('.', maxsplit=1)[0] + '.md'
+        assert ci_change_scope.choose_test_scope(branch='feature', paths=[markdown]) == 'all'
 
 
 def test_main_and_unknown_changes_run_everything():

@@ -169,7 +169,7 @@ class TestTextSpriteCursorFunctionality:
         text_sprite.is_active = True
         before = _rgb_pixels(text_sprite.image)
 
-        text_sprite._draw_cursor(None, FontManager.get_font())  # ty: ignore[invalid-argument-type]
+        text_sprite._draw_cursor(None, FontManager.get_font())
 
         assert np.array_equal(_rgb_pixels(text_sprite.image), before)
 

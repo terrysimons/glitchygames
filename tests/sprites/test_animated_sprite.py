@@ -1,6 +1,7 @@
 """Tests for animated sprite functionality."""
 
 import gc
+import hashlib
 import logging
 import math
 import os
@@ -21,8 +22,14 @@ from scripts.sprite_stack import (
 
 import glitchygames.sprites
 import glitchygames.sprites.frame as frame_module
+from glitchygames.checks import required
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events import HashableEvent, KeyboardEvents, MouseEvents
+from glitchygames.events import KeyboardEvents, MouseEvents, MouseMotionEvent
+from glitchygames.lighting import scene as scene_lighting_module
+from glitchygames.lighting.lights import DirectionalLight, LightSet
+from glitchygames.lighting.scene import SpriteLighting, default_lighting_settings
+from glitchygames.removed_names import RemovedName
 from glitchygames.sprites import (
     AnimatedSpriteInterface,
     BitmappySprite,
@@ -30,14 +37,17 @@ from glitchygames.sprites import (
 )
 from glitchygames.sprites import animated as animated_module
 from glitchygames.sprites import compiled_sprites as compiled_sprites_module
+from glitchygames.sprites import frame_surface as frame_surface_module
 from glitchygames.sprites import pixel_utils as pixel_utils_module
 from glitchygames.sprites.animated import (
+    MIRRORED_CACHE_KEY,
     AnimatedSprite,
     FrameAnchor,
     frame_tables_in_load_order,
 )
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE, SHARED_SPRITE_FIELDS
-from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.frame import SharedFrameSurfaces, SpriteFrame
+from glitchygames.sprites.frame_surface import build_frame_surface
 from glitchygames.sprites.pixel_utils import (
     OPAQUE_FRAME_DEPTH,
     OPAQUE_FRAME_MASKS,
@@ -53,6 +63,7 @@ from glitchygames.sprites.pixel_utils import (
     normalize_pixel_for_color_map,
 )
 from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.sprites.tint import Tint, tinted
 from tests.interrupted_writes import cut_writes_short
 
 # The engine's own sprite test data (Bitmappy keeps its sprite library)
@@ -63,6 +74,31 @@ SURFACE_SIZE = 4
 DEFAULT_SURFACE_SIZE = 32
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
+
+
+def current_frame_of(sprite: AnimatedSprite) -> SpriteFrame:
+    """The sprite's current frame, which a sprite with animations has.
+
+    Returns:
+        The frame.
+    """
+    return required(sprite.get_current_frame(), what="the sprite's current frame")
+
+
+def fingerprint_of(frame: SpriteFrame) -> str:
+    """A compiled frame's shared-surface fingerprint (a compiled sprite's frames have one).
+
+    Returns:
+        The fingerprint.
+    """
+    shared = required(frame.shared_surfaces, what="the frame's shared surfaces")
+    return required(shared.fingerprint, what="the shared surfaces' fingerprint")
+
+
+class FullFrameHitboxSprite(AnimatedSprite):
+    """A sprite opting out of the trimmed hitbox, as the engine documents: on its class."""
+
+    TRIM_TRANSPARENT_HITBOX = False
 
 
 def _rgb_rows(image):
@@ -539,9 +575,14 @@ class TestNeedsAlphaChannel:
         pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
         assert needs_alpha_channel(pixels) is False
 
-    def test_magenta_rgb_pixels_need_alpha(self):
-        """Test magenta RGB pixels need alpha channel."""
+    def test_magenta_rgb_pixels_need_no_alpha(self):
+        """RGB magenta is an opaque color (only alpha 0 hides), so it needs no alpha channel."""
         pixels = [(255, 0, 0), (255, 0, 255)]
+        assert needs_alpha_channel(pixels) is False
+
+    def test_key_pixels_need_alpha(self):
+        """The transparency key, magenta at alpha 0, needs an alpha channel."""
+        pixels = [(255, 0, 0), TRANSPARENCY_KEY_COLOR]
         assert needs_alpha_channel(pixels) is True
 
     def test_opaque_rgba_pixels(self):
@@ -606,35 +647,43 @@ class TestConvertPixelsToRgba:
 class TestNormalizePixelForColorMap:
     """Test normalize_pixel_for_color_map."""
 
-    def test_rgba_magenta_normalizes(self):
-        """Test RGBA magenta always normalizes to (255,0,255,255)."""
+    def test_translucent_magenta_keeps_its_alpha(self):
+        """Translucent magenta is a color, never the key (a save must not erase it)."""
         result = normalize_pixel_for_color_map((255, 0, 255, 128), needs_alpha=True)
-        assert result == (255, 0, 255, 255)
+        assert result == (255, 0, 255, 128)
 
     def test_rgba_opaque_without_alpha_becomes_rgb(self):
         """Test opaque RGBA without alpha flag becomes RGB."""
         result = normalize_pixel_for_color_map((255, 0, 0, 255), needs_alpha=False)
         assert result == (255, 0, 0)
 
-    def test_rgba_transparent_without_alpha_becomes_rgb_magenta(self):
-        """Test transparent RGBA without alpha flag becomes RGB magenta (indexed key)."""
+    def test_rgba_transparent_without_alpha_becomes_the_key(self):
+        """A mode without alpha cannot hold a translucent pixel: it becomes the key."""
         result = normalize_pixel_for_color_map((255, 0, 0, 128), needs_alpha=False)
-        assert result == (255, 0, 255)
+        assert result == TRANSPARENCY_KEY_COLOR
 
     def test_rgba_with_alpha_keeps_full_tuple(self):
         """Test RGBA with alpha flag keeps full tuple."""
         result = normalize_pixel_for_color_map((255, 0, 0, 128), needs_alpha=True)
         assert result == (255, 0, 0, 128)
 
-    def test_rgb_magenta_stays_rgb_when_not_alpha(self):
-        """Test RGB magenta stays RGB in indexed color mode."""
-        result = normalize_pixel_for_color_map((255, 0, 255), needs_alpha=False)
-        assert result == (255, 0, 255)
-
-    def test_rgb_magenta_promotes_to_rgba_when_alpha(self):
-        """Test RGB magenta promotes to RGBA in alpha mode."""
-        result = normalize_pixel_for_color_map((255, 0, 255), needs_alpha=True)
-        assert result == (255, 0, 255, 255)
+    def test_only_the_key_is_the_key_and_opaque_magenta_is_a_color(self):
+        """Version 2: the key stays the key in either mode; opaque magenta is a color."""
+        for needs_alpha in (False, True):
+            result = normalize_pixel_for_color_map(TRANSPARENCY_KEY_COLOR, needs_alpha=needs_alpha)
+            assert result == TRANSPARENCY_KEY_COLOR
+        assert normalize_pixel_for_color_map((255, 0, 255), needs_alpha=False) == (255, 0, 255)
+        assert normalize_pixel_for_color_map((255, 0, 255, 255), needs_alpha=False) == (
+            255,
+            0,
+            255,
+        )
+        assert normalize_pixel_for_color_map((255, 0, 255, 255), needs_alpha=True) == (
+            255,
+            0,
+            255,
+            255,
+        )
 
     def test_rgb_non_magenta_passes_through(self):
         """Test non-magenta RGB passes through."""
@@ -667,9 +716,9 @@ class TestLookupPixelChar:
         assert result == '#'
 
     def test_rgb_magenta_pixel(self):
-        """Test RGB magenta pixel lookup normalizes to RGBA."""
+        """An RGB magenta pixel finds its RGBA entry: opaque magenta is a color like any other."""
         color_map: dict[tuple[int, ...], str] = {(255, 0, 255, 255): '.'}
-        result = lookup_pixel_char((255, 0, 255), color_map, map_uses_alpha=False)
+        result = lookup_pixel_char((255, 0, 255), color_map, map_uses_alpha=True)
         assert result == '.'
 
     def test_rgb_pixel_in_alpha_map_rgba_match(self):
@@ -697,12 +746,12 @@ class TestExtractPixelColors:
         assert result[0] == (0, 0, 0)
         assert result[1] == (255, 255, 255)
 
-    def test_unknown_char_defaults_to_magenta(self):
-        """Test unknown characters default to magenta."""
+    def test_unknown_char_defaults_to_the_key(self):
+        """An unknown character is the transparency key, magenta at alpha 0."""
         color_map: dict[str, tuple[int, ...]] = {'#': (0, 0, 0)}
         pixel_lines = ['#?']
         result = extract_pixel_colors(pixel_lines, width=2, height=1, color_map=color_map)
-        assert result[1] == (255, 0, 255)
+        assert result[1] == TRANSPARENCY_KEY_COLOR
 
 
 class TestSpriteFrame:
@@ -1092,6 +1141,33 @@ class TestAnimatedSpriteControlMethods:
         assert sprite_with_animation.current_animation == 'run'
         assert sprite_with_animation.is_playing is True
 
+    def test_playing_the_current_animation_by_name_starts_it_from_its_first_frame(
+        self, sprite_with_animation
+    ):
+        """play(name) on the animation already showing rewinds it, as on any other animation."""
+        sprite_with_animation.set_frame(1)
+        sprite_with_animation.play('walk')
+        assert sprite_with_animation.current_frame == 0
+        assert sprite_with_animation.is_playing is True
+
+    def test_playing_a_finished_one_shot_by_name_plays_it_again(self, sprite_with_animation):
+        """A non-looping animation that ran to its end replays from frame 0 on play(name)."""
+        sprite_with_animation.is_looping = False
+        sprite_with_animation.play('walk')
+        sprite_with_animation.update(FRAME_DURATION + 0.01)
+        sprite_with_animation.update(FRAME_DURATION + 0.01)
+        assert sprite_with_animation.is_playing is False
+        sprite_with_animation.play('walk')
+        assert (sprite_with_animation.current_frame, sprite_with_animation.is_playing) == (0, True)
+
+    def test_play_without_a_name_resumes_where_it_paused(self, sprite_with_animation):
+        """play() with no name resumes the current animation on the frame it paused on."""
+        sprite_with_animation.set_frame(1)
+        sprite_with_animation.pause()
+        sprite_with_animation.play()
+        assert sprite_with_animation.current_frame == 1
+        assert sprite_with_animation.is_playing is True
+
     def test_play_animation_alias(self, sprite_with_animation):
         """Test play_animation is an alias for play."""
         sprite_with_animation.play_animation()
@@ -1322,8 +1398,6 @@ class TestAnimatedSpriteNextAnimation:
         sprite.add_animation('walk', [SpriteFrame(surface)])
         sprite.add_animation('run', [SpriteFrame(surface)])
         sprite.set_animation('run')
-        # Set the legacy attribute that next_animation uses
-        sprite._current_animation = 'run'  # type: ignore[unresolved-attribute]
         # next after 'run' (last) should wrap to 'walk' (first)
         result = sprite.next_animation
         assert result == 'walk'
@@ -1334,12 +1408,10 @@ class TestAnimatedSpriteNextAnimation:
         assert not sprite.next_animation
 
     def test_next_animation_unknown_current(self):
-        """Test next_animation returns first when current is unknown."""
+        """Test next_animation returns the first animation when none is current yet."""
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
         sprite.add_animation('walk', [SpriteFrame(surface)])
-        # Set _current_animation to something not in animations
-        sprite._current_animation = 'nonexistent'  # type: ignore[unresolved-attribute]
         result = sprite.next_animation
         assert result == 'walk'
 
@@ -1952,17 +2024,23 @@ class TestLookupRgbaPixelChar:
         result = lookup_rgba_pixel_char((255, 0, 0, 255), color_map, map_uses_alpha=False)
         assert result == '#'
 
-    def test_rgba_non_alpha_map_transparent_becomes_magenta(self):
-        """Test transparent RGBA pixel in non-alpha map maps to magenta."""
-        color_map: dict[tuple[int, ...], str] = {(255, 0, 255, 255): '.'}
+    def test_rgba_non_alpha_map_transparent_becomes_the_key(self):
+        """A translucent pixel in a map without alpha takes the key's glyph, not magenta's."""
+        color_map: dict[tuple[int, ...], str] = {
+            TRANSPARENCY_KEY_COLOR: '\u2588',
+            (255, 0, 255, 255): '.',
+        }
         result = lookup_rgba_pixel_char((255, 0, 0, 128), color_map, map_uses_alpha=False)
-        assert result == '.'
+        assert result == '\u2588'
 
-    def test_rgba_magenta_pixel_normalizes(self):
-        """Test magenta RGBA pixel normalizes to (255, 0, 255, 255)."""
-        color_map: dict[tuple[int, ...], str] = {(255, 0, 255, 255): '.'}
+    def test_translucent_magenta_takes_its_own_glyph(self):
+        """Translucent magenta is a color: it takes its own glyph, never the key's (bug B1)."""
+        color_map: dict[tuple[int, ...], str] = {
+            TRANSPARENCY_KEY_COLOR: '\u2588',
+            (255, 0, 255, 128): 'p',
+        }
         result = lookup_rgba_pixel_char((255, 0, 255, 128), color_map, map_uses_alpha=True)
-        assert result == '.'
+        assert result == 'p'
 
 
 class TestLookupPixelCharRgbRaiseInAlphaMap:
@@ -2078,44 +2156,13 @@ class TestAnimatedSpriteGetTotalFrameCount:
         assert sprite.is_static_sprite() is False
 
 
-class TestAnimatedSpriteAnyPixelIsMagenta:
-    """Test AnimatedSprite._any_pixel_is_magenta."""
-
-    def test_no_magenta_rgb_pixels(self):
-        """Test returns False when no magenta pixels exist (RGB)."""
-        sprite = AnimatedSprite()
-        surface = pygame.Surface((2, 2))
-        frame = SpriteFrame(surface)
-        frame.pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (128, 128, 128)]
-        sprite.add_animation('idle', [frame])
-        assert AnimatedSprite._any_pixel_is_magenta(frames=[frame]) is False
-
-    def test_has_magenta_rgba_pixel(self):
-        """Test returns True when magenta RGBA pixel exists."""
-        sprite = AnimatedSprite()
-        surface = pygame.Surface((2, 1))
-        frame = SpriteFrame(surface)
-        frame.pixels = [(255, 0, 255, 255), (0, 255, 0, 255)]
-        sprite.add_animation('idle', [frame])
-        assert AnimatedSprite._any_pixel_is_magenta(frames=[frame]) is True
-
-    def test_has_magenta_rgb_pixel(self):
-        """Test returns True when magenta RGB pixel exists."""
-        sprite = AnimatedSprite()
-        surface = pygame.Surface((1, 1))
-        frame = SpriteFrame(surface)
-        frame.pixels = [(255, 0, 255)]
-        sprite.add_animation('idle', [frame])
-        assert AnimatedSprite._any_pixel_is_magenta(frames=[frame]) is True
-
-
 class TestAnimatedSpriteClearSurfaceCache:
     """Test AnimatedSprite.clear_surface_cache."""
 
     def test_clear_surface_cache(self):
         """Test clearing the surface cache."""
         sprite = AnimatedSprite()
-        sprite._surface_cache['test_key'] = 'test_value'  # type: ignore[invalid-assignment]
+        sprite._surface_cache['test_key'] = pygame.Surface((1, 1))
         assert len(sprite._surface_cache) > 0
         sprite.clear_surface_cache()
         assert len(sprite._surface_cache) == 0
@@ -2212,7 +2259,7 @@ ANIMATED_TWO_COLORS_TOML = (
 
 
 class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
-    """Test AnimatedSprite._create_surface_from_toml_pixels."""
+    """Test frame_surface.build_frame_surface."""
 
     def test_rgb_pixels(self):
         """Test surface creation from RGB pixel data."""
@@ -2220,7 +2267,7 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
             'list[tuple[int, ...]]',
             [(255, 0, 0), (0, 255, 0), (0, 0, 255), (128, 128, 128)],
         )
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
         assert surface.get_size() == (2, 2)
         assert _rgb_rows(surface) == [
             [(255, 0, 0), (0, 255, 0)],
@@ -2236,9 +2283,11 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
         runs on dummy, so the format itself is what is checked here; ``nox -s compare-drivers``
         checks the pixels on each driver.
         """
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0), (255, 0, 255), (0, 0, 255), (9, 9, 9)])
+        pixels = cast(
+            'list[tuple[int, ...]]', [(255, 0, 0), TRANSPARENCY_KEY_COLOR, (0, 0, 255), (9, 9, 9)]
+        )
 
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
 
         assert surface.get_bitsize() == OPAQUE_FRAME_DEPTH
         assert surface.get_masks() == OPAQUE_FRAME_MASKS
@@ -2248,13 +2297,14 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
     def test_a_faded_opaque_frame_blends_as_a_fixed_rgb_surface_does(self):
         """The faded blit's pixels are a fixed-format surface's, the same on every display."""
         pixels = cast(
-            'list[tuple[int, ...]]', [(200, 100, 50), (255, 0, 255), (10, 20, 30), (90, 90, 90)]
+            'list[tuple[int, ...]]',
+            [(200, 100, 50), TRANSPARENCY_KEY_COLOR, (10, 20, 30), (90, 90, 90)],
         )
         reference = pygame.Surface((2, 2), 0, OPAQUE_FRAME_DEPTH, OPAQUE_FRAME_MASKS)
         reference.set_colorkey((255, 0, 255))
         for index, pixel in enumerate(pixels):
-            reference.set_at((index % 2, index // 2), pixel)
-        engine_surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+            reference.set_at((index % 2, index // 2), pixel[:3])
+        engine_surface = build_frame_surface(width=2, height=2, pixels=pixels)
 
         def faded_over_sand(surface: pygame.Surface) -> list[tuple[int, ...]]:
             faded = surface.copy()
@@ -2283,7 +2333,7 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
         path = tmp_path / 'sprite.toml'
         path.write_text(toml_text, encoding='utf-8')
         made = [
-            mocker.spy(animated_module, 'opaque_surface'),
+            mocker.spy(frame_surface_module, 'opaque_surface'),
             mocker.spy(pixel_utils_module, 'opaque_surface'),
         ]
 
@@ -2303,7 +2353,7 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
             'list[tuple[int, ...]]',
             [(255, 0, 0, 255), (0, 255, 0, 128), (0, 0, 255, 64), (128, 128, 128, 0)],
         )
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
         assert surface.get_size() == (2, 2)
         # Translucent pixels need per-pixel alpha, and each pixel keeps its own alpha
         assert surface.get_flags() & pygame.SRCALPHA
@@ -2432,6 +2482,7 @@ class TestAnimatedSpriteWriteTomlHelpers:
 class TestConvertStaticSpriteInconsistentWidths:
     """Test AnimatedSprite._convert_static_sprite with inconsistent row widths."""
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_inconsistent_widths_pads_rows(self, tmp_path):
         """A short row in a static sprite is padded with transparent pixels, not a color.
 
@@ -2457,7 +2508,8 @@ blue = 0
         assert sprite.name == 'inconsistent'
         frame = sprite.get_current_frame()
         assert frame is not None
-        assert frame.pixels == [(0, 0, 0), (0, 0, 0), (0, 0, 0), (255, 0, 255)]
+        # A frame with a transparent pixel stores RGBA, the key at alpha 0
+        assert frame.pixels == [(0, 0, 0, 255)] * 3 + [TRANSPARENCY_KEY_COLOR]
 
 
 class TestAnimatedSpriteLoadEdgeCases:
@@ -2635,8 +2687,7 @@ class TestAnimatedSpriteVisiblePixelHitbox:
 
     def test_opt_out_keeps_the_full_frame_rect(self):
         """TRIM_TRANSPARENT_HITBOX = False uses the full frame rect, not the visible pixels."""
-        sprite = AnimatedSprite()
-        sprite.TRIM_TRANSPARENT_HITBOX = False  # type: ignore[attr-defined]
+        sprite = FullFrameHitboxSprite()
         frame = self._frame_with_visible_box(pygame.Rect(3, 4, 10, 18))
         sprite.add_animation('idle', [frame])
         sprite.set_animation('idle')
@@ -2699,7 +2750,7 @@ class TestAnimatedSpriteVisiblePixelHitbox:
         sprite.set_frame(1)
 
         assert sprite.image.get_size() == sprite.rect.size == (32, 48)
-        assert sprite.drawn_frame_surface().get_size() == (32, 48)
+        assert sprite.unlit_frame_surface().get_size() == (32, 48)
         assert second.image.get_size() == (16, 24)  # the frame itself stays native
 
     @pytest.mark.parametrize('bad_scale', [0, -1, 1.5, True])
@@ -2748,11 +2799,11 @@ class TestAnimatedSpriteVisiblePixelHitbox:
 
         assert sprite.hitbox == pygame.Rect(9, 12, 30, 54)
 
-    def test_hitbox_flip_x_defaults_to_false(self):
+    def test_mirrored_defaults_to_false(self):
         """Unflipped sprites keep their hitboxes where the TOML puts them."""
-        assert AnimatedSprite().hitbox_flip_x is False
+        assert AnimatedSprite().mirrored is False
 
-    def test_hitbox_flip_x_mirrors_explicit_hitbox_within_drawn_width(self):
+    def test_mirrored_mirrors_explicit_hitbox_within_drawn_width(self):
         """Facing left, a 2x sprite's hitbox is mirrored inside its 32 px drawn width."""
         sprite = AnimatedSprite()
         frame = self._frame_with_visible_box(
@@ -2761,18 +2812,18 @@ class TestAnimatedSpriteVisiblePixelHitbox:
         sprite.add_animation('idle', [frame])
         sprite.set_animation('idle')
         sprite.scale = 2
-        sprite.hitbox_flip_x = True
+        sprite.mirrored = True
 
         # Drawn (6, 0, 22, 54) mirrored in 16 * 2 = 32 px: x = 32 - (6 + 22) = 4
         assert sprite.hitbox == pygame.Rect(4, 0, 22, 54)
 
-    def test_hitbox_flip_x_mirrors_default_and_trimmed_hitboxes(self):
+    def test_mirrored_mirrors_default_and_trimmed_hitboxes(self):
         """The default hitbox and the visible-pixel fallback are mirrored too."""
         sprite = AnimatedSprite()
         frame = self._frame_with_visible_box(pygame.Rect(3, 4, 10, 18))
         sprite.add_animation('idle', [frame])
         sprite.set_animation('idle')
-        sprite.hitbox_flip_x = True
+        sprite.mirrored = True
 
         assert sprite.hitbox == pygame.Rect(16 - (3 + 10), 4, 10, 18)
         sprite.default_hitbox = pygame.Rect(1, 2, 12, 20)
@@ -2794,7 +2845,7 @@ class TestAnimatedSpriteVisiblePixelHitbox:
         assert sprite.common_hitbox_x_range() == (3, 10)
         sprite.scale = 2
         assert sprite.common_hitbox_x_range() == (6, 20)
-        sprite.hitbox_flip_x = True  # mirrored in 16 * 2 = 32 px
+        sprite.mirrored = True  # mirrored in 16 * 2 = 32 px
         assert sprite.common_hitbox_x_range() == (12, 26)
 
     def test_default_hitbox_wins_over_trimming(self):
@@ -2973,11 +3024,20 @@ blue = 30
         )
 
     def test_static_sprite_image_keys_out_magenta(self, tmp_path):
-        """A static sprite's RGB pixels give an image with magenta as its colorkey."""
+        """A static sprite's opaque pixels give an image with magenta as its colorkey.
+
+        Its file's opaque magenta is version 1's key: the frame stores it as the key at alpha
+        0, and every other pixel as opaque RGBA (one tuple shape per frame).
+        """
         sprite = self._load_sprite(tmp_path=tmp_path, toml_content=self.STATIC_SPRITE_TOML)
         frame = sprite.get_current_frame()
         assert frame is not None
-        assert all(len(pixel) == 3 for pixel in frame.pixels)
+        assert frame.pixels == [TRANSPARENCY_KEY_COLOR, (10, 20, 30, 255)] * 1 + [
+            TRANSPARENCY_KEY_COLOR,
+            TRANSPARENCY_KEY_COLOR,
+            (10, 20, 30, 255),
+            TRANSPARENCY_KEY_COLOR,
+        ]
 
         assert not sprite.image.get_flags() & pygame.SRCALPHA
         assert sprite.image.get_colorkey() == pygame.Color(255, 0, 255, 255)
@@ -3032,7 +3092,7 @@ class TestAnimatedSpriteFrameAnchor:
         pygame.Rect(0, 5, 19, 19),
     )
 
-    def _sprite(self, frame_anchor, *, scale=1, hitbox_flip_x=False):
+    def _sprite(self, frame_anchor, *, scale=1, mirrored=False):
         """A three-frame sprite in one animation, anchored as given.
 
         Returns:
@@ -3049,7 +3109,7 @@ class TestAnimatedSpriteFrameAnchor:
         sprite.set_animation('cycle')
         sprite.frame_anchor = frame_anchor
         sprite.scale = scale
-        sprite.hitbox_flip_x = hitbox_flip_x
+        sprite.mirrored = mirrored
         return sprite
 
     @staticmethod
@@ -3088,22 +3148,20 @@ class TestAnimatedSpriteFrameAnchor:
             sprite.set_frame(frame_index)
             frame = sprite.get_current_frame()
             hitbox_points.append(
-                self._anchor_point(
-                    sprite.hitbox, sprite.frame_anchor, mirrored=sprite.hitbox_flip_x
-                )
+                self._anchor_point(sprite.hitbox, sprite.frame_anchor, mirrored=sprite.mirrored)
             )
             # Where the frame's visible pixels land when drawn at rect = position + draw_offset
             visible = frame.image.get_bounding_rect()
             scale = sprite.scale
             drawn_x = visible.x * scale
-            if sprite.hitbox_flip_x:
+            if sprite.mirrored:
                 drawn_x = frame.rect.width * scale - (drawn_x + visible.width * scale)
             drawn = pygame.Rect(
                 drawn_x, visible.y * scale, visible.width * scale, visible.height * scale
             )
             drawn.move_ip(sprite.draw_offset)
             drawn_points.append(
-                self._anchor_point(drawn, sprite.frame_anchor, mirrored=sprite.hitbox_flip_x)
+                self._anchor_point(drawn, sprite.frame_anchor, mirrored=sprite.mirrored)
             )
         return hitbox_points, drawn_points
 
@@ -3152,7 +3210,7 @@ class TestAnimatedSpriteFrameAnchor:
 
     def test_left_anchor_on_a_flipped_sprite_keeps_the_visual_right_edge(self):
         """Mirrored drawing: LEFT (computed in authored space) pins the on-screen right edge."""
-        sprite = self._sprite(FrameAnchor.LEFT, hitbox_flip_x=True)
+        sprite = self._sprite(FrameAnchor.LEFT, mirrored=True)
         right_edges = set()
         drawn_right_edges = set()
         for frame_index in range(len(self.FRAME_HITBOXES)):
@@ -3191,7 +3249,7 @@ class TestAnimatedSpriteFrameAnchor:
         sprite.set_animation('cycle')
         sprite.frame_anchor = frame_anchor
         sprite.scale = 2
-        sprite.hitbox_flip_x = True
+        sprite.mirrored = True
 
         hitbox_points, drawn_points = self._points_per_frame(sprite)
 
@@ -3240,12 +3298,15 @@ class TestAnimatedSpriteFrameAnchor:
 
 
 class TestColorProfileKeysRoundTrip:
-    """[sprite] profile and color_space survive a load and a save (bugs/2026-11-20-...)."""
+    """[sprite] color_budget and color_palette survive a load and a save (bugs/2026-11-20-...).
+
+    The files are version 0, so their profile and color_space load renamed (version 2, 3b).
+    """
 
     STATIC_TEXT = """[sprite]
 name = "profiled"
-profile = "srgb"
-color_space = "display-p3"
+profile = "8-bit+"
+color_space = "NES palette"
 pixels = \"\"\"
 ##
 ##
@@ -3259,8 +3320,8 @@ blue = 30
 
     ANIMATED_TEXT = """[sprite]
 name = "profiled_animated"
-profile = "srgb"
-color_space = "display-p3"
+profile = "8-bit+"
+color_space = "NES palette"
 
 [[animation]]
 namespace = "idle"
@@ -3295,30 +3356,32 @@ blue = 255
 """
 
     @pytest.mark.parametrize('text_name', ['STATIC_TEXT', 'ANIMATED_TEXT'])
-    def test_saved_text_keeps_profile_and_color_space(self, text_name):
+    def test_saved_text_keeps_the_color_keys_renamed(self, text_name):
         """Loading a file with both keys and writing it back keeps both, in either layout."""
         sprite = AnimatedSprite()
         sprite.load_text(text=getattr(self, text_name), source_name='profiled.toml')
 
         saved = tomllib.loads(sprite.to_text())
 
-        assert saved['sprite']['profile'] == 'srgb'
-        assert saved['sprite']['color_space'] == 'display-p3'
+        assert saved['sprite']['color_budget'] == '8-bit+'
+        assert saved['sprite']['color_palette'] == 'NES palette'
+        assert 'profile' not in saved['sprite']
+        assert 'color_space' not in saved['sprite']
 
-    def test_a_file_without_the_keys_is_written_without_them(self):
-        """Absent stays absent: the writer never defaults the keys."""
+    def test_a_file_without_the_keys_is_written_with_their_defaults(self):
+        """Both color keys are always written: a missing one as what an unmarked sprite means."""
         sprite = AnimatedSprite()
         sprite.load_text(
-            text=self.STATIC_TEXT.replace('profile = "srgb"\n', '').replace(
-                'color_space = "display-p3"\n', ''
+            text=self.STATIC_TEXT.replace('profile = "8-bit+"\n', '').replace(
+                'color_space = "NES palette"\n', ''
             ),
             source_name='plain.toml',
         )
 
         saved = tomllib.loads(sprite.to_text())
 
-        assert 'profile' not in saved['sprite']
-        assert 'color_space' not in saved['sprite']
+        assert saved['sprite']['color_budget'] == 'Modern'
+        assert saved['sprite']['color_palette'] == '32-bit RGBA'
 
     def test_copy_sprite_metadata_carries_the_keys(self):
         """Bitmappy builds the sprite it saves from a loaded one with copy_sprite_metadata_from."""
@@ -3328,7 +3391,7 @@ blue = 255
 
         target.copy_sprite_metadata_from(source)
 
-        assert (target.profile, target.color_space) == ('srgb', 'display-p3')
+        assert (target.color_budget, target.color_palette) == ('8-bit+', 'NES palette')
 
 
 class TestHitboxTomlRoundTrip:
@@ -3812,15 +3875,28 @@ class TestTransitionData:
             sprite.rename_animation(old_name='idle', new_name='strike')
         assert list(sprite._animations) == ['idle', 'strike']
 
-    def test_removing_an_animation_drops_its_transitions_with_a_warning(self, tmp_path, caplog):
-        """Transitions from or to a removed animation are dropped and logged."""
+    def test_removing_an_animation_drops_its_transitions_and_logs_each_at_info(
+        self, tmp_path, caplog
+    ):
+        """Transitions from or to a removed animation are dropped and logged at INFO.
+
+        INFO, not WARNING: undo restores them (#346). The capture names its level and
+        logger, so the test holds at any --log-cli-level (test-random runs at WARNING).
+        """
         sprite = self._load(tmp_path)
 
-        with caplog.at_level(logging.WARNING):
+        with caplog.at_level(logging.INFO, logger='game.sprites.animated'):
             sprite.remove_animation('strike')
 
         assert sprite.transition_data == []
-        assert 'strike' in caplog.text
+        dropped_records = [
+            record
+            for record in caplog.records
+            if record.name == 'game.sprites.animated' and 'Dropping transition' in record.message
+        ]
+        assert dropped_records
+        assert all(record.levelno == logging.INFO for record in dropped_records)
+        assert all("'strike'" in record.message for record in dropped_records)
 
     def test_when_strings_with_quotes_and_backslashes_round_trip(self, tmp_path):
         """Transition when strings are escaped for TOML: quotes and backslashes survive a save."""
@@ -3992,18 +4068,19 @@ class TestAnimatedSpriteAnimationEditing:
         assert 'strike' not in sprite._loop_flags
         assert 'strike' not in sprite._animation_frame_intervals
 
-    def test_rename_keeps_other_cached_surfaces_and_the_current_animation(self):
-        """Renaming an animation that is not playing drops only its own cached surfaces."""
+    def test_rename_keeps_every_cached_surface_and_the_current_animation(self):
+        """Cached surfaces are their frames', not the name's: a rename keeps them all."""
         sprite = AnimatedSprite()
-        sprite.add_animation('walk', [self._solid_frame((255, 0, 0))])
-        sprite.add_animation('run', [self._solid_frame((0, 255, 0))])
-        sprite.set_animation('run')
+        walk_frame, run_frame = self._solid_frame((255, 0, 0)), self._solid_frame((0, 255, 0))
+        sprite.add_animation('walk', [walk_frame])
+        sprite.add_animation('run', [run_frame])
         cached_surface = pygame.Surface((1, 1))
-        sprite._surface_cache = {'walk_0': cached_surface, 'run_0': cached_surface}
+        sprite._surface_cache = {walk_frame: cached_surface, run_frame: cached_surface}
+        sprite.set_animation('run')
 
         sprite.rename_animation(old_name='walk', new_name='stroll')
 
-        assert sprite._surface_cache == {'run_0': cached_surface}
+        assert sprite._surface_cache == {walk_frame: cached_surface, run_frame: cached_surface}
         assert sprite.current_animation == 'run'
 
     def test_restore_on_a_sprite_never_loaded_sets_its_loop_flag_and_interval(self):
@@ -4169,13 +4246,15 @@ class TestTomlLoadingFallbacks:
         toml_file.write_text(toml_text, encoding='utf-8')
         return AnimatedSprite(str(toml_file))
 
-    def test_undefined_glyph_in_a_static_sprite_becomes_magenta(self, tmp_path):
-        """A static sprite's glyph with no [colors] entry is drawn and stored as magenta."""
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
+    def test_undefined_glyph_in_a_static_sprite_becomes_the_key(self, tmp_path):
+        """A static sprite's glyph with no [colors] entry is stored as the key and not drawn."""
         sprite = self._load(tmp_path, STATIC_SPRITE_WITH_UNDEFINED_GLYPH_TOML)
         frame = sprite.get_current_frame()
         assert frame is not None
-        assert frame.pixels == [(0, 0, 0), (255, 0, 255)]
-        assert frame.image.get_at((1, 0))[:3] == (255, 0, 255)
+        assert frame.pixels == [(0, 0, 0, 255), TRANSPARENCY_KEY_COLOR]
+        assert sprite.image.get_colorkey() == pygame.Color(255, 0, 255, 255)
+        assert sprite.image.get_at((1, 0))[:3] == (255, 0, 255)
 
     def test_empty_frames_are_skipped_and_an_empty_animation_is_dropped(self, tmp_path):
         """Frames without pixels are left out; an animation with none left is not loaded."""
@@ -4184,6 +4263,7 @@ class TestTomlLoadingFallbacks:
         assert len(sprite.animation_data['walk']) == 1
         assert sprite.animation_data['walk'][0].pixels == [(0, 0, 0)]
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_ragged_rows_widen_to_the_longest_with_transparent_padding(self, tmp_path, caplog):
         """Short rows are padded with transparent pixels to the longest, and nothing is cut.
 
@@ -4241,8 +4321,8 @@ class TestSaveKeepsLoadedGlyphs:
         assert saved['colors']['Z'] == {'red': 10, 'green': 20, 'blue': 30}
         assert saved['sprite']['pixels'].strip() == 'Z.'
 
-    def test_magenta_written_with_an_alpha_keeps_its_glyph(self, tmp_path):
-        """Magenta with alpha = 0 is still the transparency key: its pixels save under its glyph.
+    def test_the_key_written_on_another_glyph_moves_onto_the_block(self, tmp_path):
+        """Magenta at alpha 0 on ``k`` in an older file is the key: written as the block now.
 
         Beside a translucent color, so the sprite saves in per-pixel alpha mode.
         """
@@ -4259,7 +4339,8 @@ class TestSaveKeepsLoadedGlyphs:
         AnimatedSprite(str(source_file)).save(str(saved_file), 'toml')
 
         saved = tomllib.loads(saved_file.read_text(encoding='utf-8'))
-        assert saved['sprite']['pixels'].strip() == 'kG'
+        assert saved['sprite']['pixels'].strip() == '█G'
+        assert 'k' not in saved['colors']
         assert saved['colors']['G']['alpha'] == 128
 
     def test_new_color_gets_a_glyph_the_loaded_file_did_not_use(self, tmp_path):
@@ -4288,7 +4369,8 @@ class TestSaveKeepsLoadedGlyphs:
         saved_colors = tomllib.loads(saved_file.read_text(encoding='utf-8'))['colors']
         assert saved_colors['.'] == {'red': 1, 'green': 2, 'blue': 3}
         assert saved_colors['a'] == {'red': 4, 'green': 5, 'blue': 6}
-        new_glyphs = [glyph for glyph in saved_colors if glyph not in {'.', 'a'}]
+        # The key is declared in every file; the new color takes one glyph more
+        new_glyphs = [glyph for glyph in saved_colors if glyph not in {'.', 'a', '█'}]
         assert len(new_glyphs) == 1
         assert saved_colors[new_glyphs[0]] == {'red': 7, 'green': 8, 'blue': 9}
 
@@ -4618,6 +4700,7 @@ class TestOnePixelRowRule:
             'tie in widths',
         ],
     )
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_before_and_after_table(self, tmp_path, pixels, drawn):
         """Each case draws the table's "New" column as a static sprite and as an animation."""
         static_sprite = self._load(tmp_path, _static_sprite_toml(pixels), 'static.toml')
@@ -4625,15 +4708,17 @@ class TestOnePixelRowRule:
         assert _drawn_rows(static_sprite) == drawn
         assert _drawn_rows(animated_sprite) == drawn
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_static_short_row_pads_transparent(self, tmp_path):
-        """A static sprite's short row ends in magenta, and the repair is recorded."""
+        """A static sprite's short row ends in the key, and the repair is recorded."""
         sprite = self._load(tmp_path, _static_sprite_toml('ab\na'))
         frame = sprite.get_current_frame()
         assert frame is not None
-        assert frame.pixels[3] == (255, 0, 255)
+        assert frame.pixels[3] == TRANSPARENCY_KEY_COLOR
         assert len(sprite.pixel_row_repairs) == 1
         assert sprite.pixel_row_repairs[0].startswith('sprite: row widths differ')
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_animated_sword_keeps_its_crossguard(self, tmp_path):
         """The crossguard row widens the frame instead of being cut to the shaft's width."""
         sprite = self._load(tmp_path, _animated_sprite_toml('x\nxxxx\nx\nx'))
@@ -4643,11 +4728,13 @@ class TestOnePixelRowRule:
         assert _drawn_rows(sprite)[1] == 'xxxx'
         assert sprite.pixel_row_repairs[0].startswith('walk frame 0: row widths differ')
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_animated_blank_interior_line_is_kept(self, tmp_path):
         """A blank line between rows stays, as a transparent row."""
         sprite = self._load(tmp_path, _animated_sprite_toml('ab\n\nab'))
         assert _drawn_rows(sprite) == ['ab', '··', 'ab']
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_static_and_animated_agree(self, tmp_path):
         """The same ragged text draws the same pixels as a static sprite and as a frame."""
         pixels = '  ab\nabcd\n\na'
@@ -4680,6 +4767,7 @@ class TestOnePixelRowRule:
         assert sprite.animation_data == {}
         assert sprite.pixel_row_repairs == []
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_palette_key_u0000_is_dropped_and_reported(self, tmp_path):
         """A palette key U+0000 can't color the padding: it is dropped and reported."""
         colors_toml = TABLE_COLORS_TOML + '[colors."\\u0000"]\nred = 255\ngreen = 0\nblue = 0\n'
@@ -4689,6 +4777,7 @@ class TestOnePixelRowRule:
         assert frame.pixels[1][:3] == (255, 0, 255)
         assert any(repair.startswith('palette: ') for repair in sprite.pixel_row_repairs)
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_repairs_are_logged_once_per_block(self, tmp_path, caplog):
         """Each repaired block logs one warning naming the file; clean blocks log nothing."""
         toml_content = (
@@ -4708,7 +4797,7 @@ class TestOnePixelRowRule:
         """A repo sprite loads with nothing repaired."""
         sprite_file = (
             Path(__file__).parents[2]
-            / 'src/apps/bitmappy/src/bitmappy/resources/sprites/small_heart.toml'
+            / 'src/apps/bitmappy/src/bitmappy/resources/sprites/small_heart.8-bit+.sprite.gg.toml'
         )
         assert AnimatedSprite(str(sprite_file)).pixel_row_repairs == []
 
@@ -4780,7 +4869,7 @@ def test_every_input_handler_of_an_animated_sprite_is_silent():
     None raises, even where unhandled events raise (``--no-unhandled-events``, on in every test).
     """
     sprite = AnimatedSprite(groups=pygame.sprite.LayeredDirty())
-    event = HashableEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0), buttons=(0, 0, 0))
+    event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0), buttons=(0, 0, 0))
     handler_names = sorted(MouseEvents.__abstractmethods__ | KeyboardEvents.__abstractmethods__)
 
     for name in handler_names:
@@ -4990,7 +5079,7 @@ class TestSharedFrames:
     )
     def test_cached_and_uncached_loads_agree_for_every_shipped_sprite(self, sprite_file):
         """The conservation property: a load from the cache is the sprite the loader makes."""
-        text = sprite_file.read_bytes().decode('utf-8')
+        text = sprite_file.read_text(encoding='utf-8')
         cached = AnimatedSprite(groups=None)
         cached.load_text(text=text, source_name=str(sprite_file))
         uncached = AnimatedSprite(groups=None)
@@ -5058,6 +5147,7 @@ class TestSharedFrames:
 
         assert self._frames(second)[0].hitbox == before
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_a_cached_load_logs_no_repair_warning_but_keeps_the_repairs(self, tmp_path, caplog):
         """The compile warns once; every later load still reports the repairs."""
         toml_content = (
@@ -5135,7 +5225,7 @@ class TestSharedDrawnSurfaces:
         first = self._load(tmp_path)
         second = self._load(tmp_path)
 
-        assert first.drawn_frame_surface() is second.drawn_frame_surface()
+        assert first.unlit_frame_surface() is second.unlit_frame_surface()
 
     def test_a_scaled_sprite_draws_its_own_size_beside_a_native_one(self, tmp_path):
         """The scaled surface is the sprite's own; the native one stays shared (Review Focus 3)."""
@@ -5145,22 +5235,22 @@ class TestSharedDrawnSurfaces:
 
         scaled.scale = 3
 
-        assert scaled.drawn_frame_surface().get_size() == (6, 6)
-        assert native.drawn_frame_surface().get_size() == (2, 2)
-        assert native.drawn_frame_surface() is also_native.drawn_frame_surface()
+        assert scaled.unlit_frame_surface().get_size() == (6, 6)
+        assert native.unlit_frame_surface().get_size() == (2, 2)
+        assert native.unlit_frame_surface() is also_native.unlit_frame_surface()
 
     def test_a_sprite_whose_pixels_were_edited_draws_its_own(self, tmp_path):
         """An edit through pixels draws only that sprite differently."""
         edited = self._load(tmp_path)
         other = self._load(tmp_path)
-        other_before = pygame.image.tobytes(other.drawn_frame_surface(), 'RGBA')
+        other_before = pygame.image.tobytes(other.unlit_frame_surface(), 'RGBA')
 
         edited.animation_data['walk'][0].pixels[0] = (1, 2, 3)
         edited.clear_surface_cache()
 
-        assert edited.drawn_frame_surface() is not other.drawn_frame_surface()
-        assert edited.drawn_frame_surface().get_at((0, 0))[:3] == (1, 2, 3)
-        assert pygame.image.tobytes(other.drawn_frame_surface(), 'RGBA') == other_before
+        assert edited.unlit_frame_surface() is not other.unlit_frame_surface()
+        assert edited.unlit_frame_surface().get_at((0, 0))[:3] == (1, 2, 3)
+        assert pygame.image.tobytes(other.unlit_frame_surface(), 'RGBA') == other_before
 
     def test_new_text_at_the_same_path_loads_the_new_pixels(self, tmp_path):
         """A file saved again is new text, so a new compile (Review Focus 5)."""
@@ -5168,8 +5258,8 @@ class TestSharedDrawnSurfaces:
 
         after = self._load(tmp_path, TWO_ANIMATIONS_TOML.replace('red = 200', 'red = 99'))
 
-        assert before.drawn_frame_surface().get_at((0, 0))[:3] == (200, 10, 10)
-        assert after.drawn_frame_surface().get_at((0, 0))[:3] == (99, 10, 10)
+        assert before.unlit_frame_surface().get_at((0, 0))[:3] == (200, 10, 10)
+        assert after.unlit_frame_surface().get_at((0, 0))[:3] == (99, 10, 10)
 
 
 class DarkLoadingSprite(AnimatedSprite):
@@ -5211,8 +5301,8 @@ class TestSharedFramesHonorTheLoadingClass:
             plain = AnimatedSprite(path)
             dark = DarkLoadingSprite(path)
 
-        assert dark.drawn_frame_surface().get_at((0, 0))[:3] == (100, 5, 5)
-        assert plain.drawn_frame_surface().get_at((0, 0))[:3] == (200, 10, 10)
+        assert dark.unlit_frame_surface().get_at((0, 0))[:3] == (100, 5, 5)
+        assert plain.unlit_frame_surface().get_at((0, 0))[:3] == (200, 10, 10)
 
     def test_sprites_of_one_subclass_share_their_frames(self, tmp_path):
         """Sharing holds within a class."""
@@ -5245,6 +5335,14 @@ class TestCachedLoadsWarnOnce:
         toml_file.write_text(BAD_TRANSITIONS_TOML, encoding='utf-8')
         return str(toml_file)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.animation.state_machine', "Failed to parse transition expression 'speed"
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.animation.state_machine',
+        "Skipping incomplete transition: {'from': 'walk', 'to': 'rest'}",
+    )
     def test_bad_transitions_warn_once_however_many_sprites_load_them(self, tmp_path, caplog):
         """An incomplete transition and an unparsable one each log once for three sprites."""
         path = self._write(tmp_path)
@@ -5259,6 +5357,14 @@ class TestCachedLoadsWarnOnce:
         )
         assert sum(message.startswith('Failed to parse transition') for message in messages) == 1
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.animation.state_machine', "Failed to parse transition expression 'speed"
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.animation.state_machine',
+        "Skipping incomplete transition: {'from': 'walk', 'to': 'rest'}",
+    )
     def test_each_sprite_has_its_own_state_machine_with_the_good_transitions(self, tmp_path):
         """The bad transitions are left out of every sprite's machine, each machine its own."""
         path = self._write(tmp_path)
@@ -5270,9 +5376,10 @@ class TestCachedLoadsWarnOnce:
         assert machines[1] is not None
         assert machines[0] is not machines[1]
         for machine in machines:
-            assert [
-                (transition.from_state, transition.to_state) for transition in machine._transitions
-            ] == [('walk', 'rest')]
+            transitions = required(machine, what="the sprite's state machine")._transitions
+            assert [(transition.from_state, transition.to_state) for transition in transitions] == [
+                ('walk', 'rest')
+            ]
 
 
 def _square_sprite_text(*, size: int) -> str:
@@ -5311,6 +5418,770 @@ class TestDebugLoggingDoesNotGrowWithTheSprite:
         large = self._logged_characters(caplog, size=64)
 
         assert large - small < 64
+
+
+# Lighting (glitchygames/lighting/scene.py): a sprite its scene lights draws its lit frame; the
+# compile names each shared frame, so lighting never reads a shared frame's pixels
+
+LIGHT_FROM_THE_LEFT = LightSet(directionals=(DirectionalLight(direction=(1.0, 0.0, -1.0)),))
+
+
+def _sprite_lighting(*, light_set: LightSet = LIGHT_FROM_THE_LEFT) -> SpriteLighting:
+    """A binding at the world origin, scale 1, the default settings.
+
+    Returns:
+        SpriteLighting: The binding.
+
+    """
+    return SpriteLighting(
+        light_set=light_set,
+        sprite_world_x=0.0,
+        sprite_world_y=0.0,
+        scale=1,
+        settings=default_lighting_settings(),
+    )
+
+
+def _bumpy_surface(*, depth: int = 32) -> pygame.Surface:
+    """A 6x6 frame built in code: a red square with a blue middle, on magenta.
+
+    Returns:
+        pygame.Surface: The frame.
+
+    """
+    surface = pygame.Surface((6, 6), depth=depth)
+    surface.fill((255, 0, 255))
+    surface.fill((200, 40, 40), pygame.Rect(1, 1, 4, 4))
+    surface.fill((40, 60, 200), pygame.Rect(2, 2, 2, 2))
+    surface.set_colorkey((255, 0, 255))
+    return surface
+
+
+def _rgba_bytes(surface: pygame.Surface) -> bytes:
+    return pygame.image.tobytes(surface, 'RGBA')
+
+
+class TestSharedFrameFingerprints:
+    """Each frame of a compile is named by the compile's key with its animation and index."""
+
+    def test_sprites_of_one_text_share_each_frames_fingerprint(self):
+        """Two loads of one text name each frame alike; the frames of one load differ."""
+        first = AnimatedSprite(groups=None)
+        first.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        second = AnimatedSprite(groups=None)
+        second.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+
+        names = [
+            fingerprint_of(frame) for frames in first.animation_data.values() for frame in frames
+        ]
+        assert names == [
+            fingerprint_of(frame) for frames in second.animation_data.values() for frame in frames
+        ]
+        assert all(name is not None for name in names)
+        assert len(set(names)) == len(names) == 3
+
+    def test_another_text_or_class_names_its_frames_apart(self):
+        """A changed text, or another loading class, never shares a frame's fingerprint."""
+
+        class Walker(AnimatedSprite):
+            """Another loading class."""
+
+        plain = AnimatedSprite(groups=None)
+        plain.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        subclassed = Walker(groups=None)
+        subclassed.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        changed = AnimatedSprite(groups=None)
+        changed.load_text(text=TWO_ANIMATIONS_TOML + '\n', source_name='walker.toml')
+
+        fingerprint = fingerprint_of(plain.animation_data['walk'][0])
+        assert fingerprint != fingerprint_of(subclassed.animation_data['walk'][0])
+        assert fingerprint != fingerprint_of(changed.animation_data['walk'][0])
+
+    def test_a_frame_whose_pixels_are_written_has_no_fingerprint(self):
+        """Writing a frame's pixels makes them its own: the compile no longer names them."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        frame = sprite.animation_data['walk'][0]
+
+        frame.pixels[0] = (1, 2, 3)
+
+        assert frame.shared_surfaces is None
+        assert SpriteFrame(pygame.Surface((2, 2))).shared_surfaces is None
+
+
+class TestLitDrawing:
+    """lit_frame_surface() and apply_lighting(), with and without the scene's lighting."""
+
+    def test_a_sprite_without_lighting_draws_its_cached_unlit_frame(self):
+        """No binding: unlit_frame_surface() is the unlit cache's surface itself."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+
+        assert sprite.lighting is None
+        assert sprite.unlit_frame_surface() is sprite._get_current_surface()
+        assert sprite.lit_frame_surface() is sprite.unlit_frame_surface()
+        assert sprite.lit_frame_with_look() is sprite.unlit_frame_with_look()
+
+    def test_a_bound_sprite_draws_its_lit_frame_and_unbinding_restores_it(self):
+        """Binding then applying relights image; unbinding puts the unlit frame back."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface())])
+        sprite.set_animation('still')
+        unlit = _rgba_bytes(sprite.unlit_frame_surface())
+        rect = sprite.rect.copy()
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.image is sprite.unlit_frame_surface()
+        assert sprite.apply_lighting() is True
+        assert sprite.lighting is not None
+        assert sprite.image is sprite.lit_frame_surface()
+        assert _rgba_bytes(sprite.image) != unlit
+        assert sprite.rect == rect
+
+        sprite.set_lighting(lighting=None)
+        assert sprite.apply_lighting() is True
+
+        assert _rgba_bytes(sprite.image) == unlit
+        assert sprite.image is sprite._get_current_surface()
+        assert sprite.rect == rect
+
+    def test_a_frame_of_the_sprites_own_is_keyed_by_its_pixels(self, mocker):
+        """A frame no compile names is fingerprinted from its drawn pixels, once per relight."""
+        light_frames = mocker.spy(scene_lighting_module, 'light_frame')
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface())])
+        sprite.set_animation('still')
+        expected = hashlib.sha256(_rgba_bytes(sprite._get_current_surface())).hexdigest()
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+        sprite.lit_frame_surface()
+
+        assert light_frames.call_count == 1
+        assert light_frames.call_args.kwargs['frame_fingerprint'] == expected
+
+    def test_a_shared_frame_is_lit_by_its_compile_name(self, mocker):
+        """A shared frame is keyed by its fingerprint, its pixels never read for it."""
+        light_frames = mocker.spy(scene_lighting_module, 'light_frame')
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+
+        assert light_frames.call_args.kwargs['frame_fingerprint'] == (
+            fingerprint_of(current_frame_of(sprite))
+        )
+
+    def test_a_frame_under_24_bits_draws_unlit(self):
+        """The pipeline lights 24- and 32-bit frames: an 8-bit one draws as it is."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface(depth=8))])
+        sprite.set_animation('still')
+        unlit = _rgba_bytes(sprite.unlit_frame_surface())
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+
+        assert sprite.lit_frame_surface() is sprite._get_current_surface()
+        assert _rgba_bytes(sprite.image) == unlit
+
+    def test_a_frame_under_24_bits_has_no_stages_to_show(self):
+        """The debug panel's stages: none for a frame the pipeline cannot light."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface(depth=8))])
+        sprite.set_animation('still')
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.lighting_stages() is None
+
+    def test_a_bound_sprite_without_frames_has_no_stages_to_show(self):
+        """Nothing to light, nothing for the debug panel to show."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.lighting_stages() is None
+
+    def test_a_bound_sprite_without_frames_draws_its_default_surface(self):
+        """Nothing to light: the default surface, and no redraw."""
+        sprite = AnimatedSprite(groups=None)
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.apply_lighting() is False
+        assert sprite.lit_frame_surface() is sprite._get_current_surface()
+
+    def test_lit_frames_are_cached_until_the_surface_cache_is_cleared(self, mocker):
+        """One relight per frame and light; clearing drops the lit frames, a rename keeps them."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        sprite.set_animation('walk')
+        sprite.set_lighting(lighting=_sprite_lighting())
+        light_frames = mocker.spy(scene_lighting_module, 'light_frame')
+
+        first = sprite.lit_frame_surface()
+        assert sprite.lit_frame_surface() is first
+        assert light_frames.call_count == 1
+
+        sprite.clear_surface_cache()
+        # At scale 1 the lit frame is the shared cache's own surface: asked for again, not new
+        assert sprite.lit_frame_surface() is first
+        assert light_frames.call_count == 2
+        # Lit frames are keyed by frame, not by animation name
+        sprite.rename_animation(old_name='walk', new_name='stride')
+        sprite.lit_frame_surface()
+
+        assert light_frames.call_count == 2
+
+    def test_a_new_frame_is_drawn_unlit_then_lit_by_the_lighting_step(self):
+        """A frame change while bound draws the new frame unlit; applying lights it."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        sprite.set_animation('walk')
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+
+        sprite.set_frame(1)
+
+        assert sprite.image is sprite.unlit_frame_surface()
+        assert sprite.apply_lighting() is True
+        assert sprite.image is sprite.lit_frame_surface()
+        assert sprite.lighting is not None
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            sprite.lighting.lit_surface(
+                frame_surface=required(
+                    current_frame_of(sprite).shared_drawn_surface, what='the drawn surface'
+                ),
+                frame_fingerprint=fingerprint_of(current_frame_of(sprite)),
+                flipped=False,
+            )
+        )
+
+
+class TestLook:
+    """mirrored and alpha: the look the engine gives image after lighting."""
+
+    @staticmethod
+    def _walker() -> AnimatedSprite:
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        sprite.set_animation('walk')
+        return sprite
+
+    def test_no_look_draws_the_frame_itself(self):
+        """Unmirrored and unfaded, image is unlit_frame_surface() itself."""
+        sprite = self._walker()
+
+        assert (sprite.mirrored, sprite.tint, sprite.alpha) == (False, None, None)
+        assert sprite.image is sprite.unlit_frame_surface()
+
+    def test_mirroring_rebuilds_image_once_and_keeps_the_rect(self, mocker):
+        """A new mirror redraws image mirrored and marks it dirty; the same value does nothing."""
+        sprite = self._walker()
+        rect = sprite.rect.copy()
+        sprite.dirty = 0
+        looks = mocker.spy(sprite, '_apply_look')
+
+        sprite.mirrored = True
+        sprite.mirrored = True
+
+        assert looks.call_count == 1
+        assert sprite.dirty == 1
+        assert sprite.rect == rect
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            pygame.transform.flip(sprite.unlit_frame_surface(), flip_x=True, flip_y=False)
+        )
+        assert sprite.unlit_frame_surface() is sprite._get_current_surface()
+
+        sprite.mirrored = False
+
+        assert sprite.image is sprite.unlit_frame_surface()
+
+    def test_sprites_of_one_compile_share_one_mirror_per_frame(self, mocker):
+        """Two sprites mirroring one frame flip it once between them, and keep it."""
+        flips = mocker.spy(pygame.transform, 'flip')
+        first = self._walker()
+        second = self._walker()
+
+        first.mirrored = True
+        second.mirrored = True
+        first.set_frame(1)
+        first.set_frame(0)
+        first.clear_surface_cache()
+        first._last_drawn_frame = None
+        first._update_surface_and_mark_dirty()
+
+        assert first.image is second.image
+        # Frame 0 once for both sprites, frame 1 once
+        assert flips.call_count == 2
+
+    def test_a_scaled_sprite_mirrors_its_own_frames(self):
+        """At scale 2 the mirror is the sprite's own, of its scaled frame."""
+        first = self._walker()
+        second = self._walker()
+        first.scale = 2
+        second.scale = 2
+
+        first.mirrored = True
+        second.mirrored = True
+
+        assert first.image is not second.image
+        assert _rgba_bytes(first.image) == _rgba_bytes(
+            pygame.transform.flip(first.unlit_frame_surface(), flip_x=True, flip_y=False)
+        )
+
+    def test_a_frame_of_its_own_is_mirrored_by_the_sprite(self):
+        """A frame no compile shares is mirrored by the sprite, kept in its surface cache."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface())])
+        sprite.set_animation('still')
+
+        sprite.mirrored = True
+
+        assert sprite.image is sprite._get_current_surface(mirrored=True)
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            pygame.transform.flip(sprite.unlit_frame_surface(), flip_x=True, flip_y=False)
+        )
+
+    def test_fading_draws_a_faded_copy_and_never_the_cached_frame(self):
+        """A fade draws a faded copy; None draws the frame itself again."""
+        sprite = self._walker()
+        sprite.dirty = 0
+
+        sprite.alpha = 100
+
+        assert sprite.dirty == 1
+        assert sprite.image is not sprite.unlit_frame_surface()
+        assert sprite.image.get_alpha() == 100
+        assert sprite.unlit_frame_surface().get_alpha() in {None, 255}
+
+        sprite.alpha = None
+
+        assert sprite.image is sprite.unlit_frame_surface()
+
+    def test_a_new_frame_keeps_the_look(self):
+        """A frame change draws the new frame mirrored and faded."""
+        sprite = self._walker()
+        sprite.mirrored = True
+        sprite.alpha = 50
+
+        sprite.set_frame(1)
+
+        assert sprite.image.get_alpha() == 50
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            pygame.transform.flip(sprite.unlit_frame_surface(), flip_x=True, flip_y=False)
+        )
+
+    @pytest.mark.parametrize('value', [-1, 256, 1.5, True, '100'])
+    def test_alpha_refuses_a_value_outside_0_to_255(self, value):
+        """The fade is None or an int from 0 to 255."""
+        with pytest.raises(ValueError, match='alpha must be None or an int from 0 to 255'):
+            AnimatedSprite(groups=None).alpha = value
+
+    @pytest.mark.parametrize('value', [1, None, 'yes'])
+    def test_mirrored_refuses_anything_but_a_bool(self, value):
+        """The mirror is a bool."""
+        with pytest.raises(TypeError, match='mirrored must be a bool'):
+            AnimatedSprite(groups=None).mirrored = value
+
+    def test_a_sprite_without_frames_keeps_its_image_when_its_look_changes(self):
+        """Nothing to draw: the default image stays."""
+        sprite = AnimatedSprite(groups=None)
+        image = sprite.image
+
+        sprite.mirrored = True
+        sprite.alpha = 10
+
+        assert sprite.image is image
+
+    def test_a_lit_mirror_is_kept_with_its_lit_frame(self):
+        """A bound, mirrored sprite reuses its lit mirror until the light changes."""
+        sprite = self._walker()
+        sprite.mirrored = True
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+
+        first = sprite.lit_frame_with_look()
+
+        assert sprite.lit_frame_with_look() is first
+        assert sprite.image is first
+        assert _rgba_bytes(first) == _rgba_bytes(
+            pygame.transform.flip(sprite.lit_frame_surface(), flip_x=True, flip_y=False)
+        )
+
+    def test_a_shared_frame_without_a_drawn_surface_has_no_mirror(self):
+        """Nothing drawn to mirror: None."""
+        assert (
+            SharedFrameSurfaces(drawn_surface=None, fingerprint=None).mirrored_drawn_surface()
+            is None
+        )
+
+    def test_tinting_draws_a_tinted_copy_then_fades_it(self):
+        """A tint is applied after the mirror and before the fade; None draws the frame again."""
+        sprite = self._walker()
+        sprite.mirrored = True
+        sprite.dirty = 0
+        white = Tint(color=(255, 255, 255))
+
+        sprite.tint = white
+        sprite.alpha = 80
+
+        assert sprite.dirty == 1
+        expected = tinted(surface=sprite._get_current_surface(mirrored=True), tint=white)
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(expected)
+        assert sprite.image.get_alpha() == 80
+        assert sprite.unlit_frame_surface().get_alpha() in {None, 255}
+
+        sprite.tint = None
+        sprite.alpha = None
+
+        assert sprite.image is sprite._get_current_surface(mirrored=True)
+
+    def test_a_new_frame_keeps_the_tint(self):
+        """A frame change draws the new frame tinted."""
+        sprite = self._walker()
+        red = Tint(color=(255, 0, 0), strength=0.25)
+        sprite.tint = red
+
+        sprite.set_frame(1)
+
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            tinted(surface=sprite.unlit_frame_surface(), tint=red)
+        )
+
+    def test_setting_the_same_tint_rebuilds_nothing(self, mocker):
+        """An equal tint leaves image alone."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(1, 2, 3))
+        looks = mocker.spy(sprite, '_apply_look')
+
+        sprite.tint = Tint(color=(1, 2, 3))
+
+        looks.assert_not_called()
+
+    @pytest.mark.parametrize('value', [(255, 255, 255), 'white', 1])
+    def test_tint_refuses_anything_but_a_tint(self, value):
+        """The tint is None or a Tint."""
+        with pytest.raises(TypeError, match='tint must be None or a Tint'):
+            AnimatedSprite(groups=None).tint = value
+
+    def test_a_light_moving_within_its_bands_keeps_the_lit_image(self):
+        """A new binding lit alike is noted without relighting; a new key relights."""
+        sprite = self._walker()
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+        image = sprite.image
+        alike = _sprite_lighting()
+
+        sprite.set_lighting(lighting=alike)
+
+        assert sprite.apply_lighting() is False
+        assert sprite.image is image
+        assert sprite.apply_lighting() is False
+
+        sprite.set_lighting(
+            lighting=_sprite_lighting(
+                light_set=LightSet(directionals=(DirectionalLight(direction=(-1.0, 0.0, -1.0)),))
+            )
+        )
+
+        assert sprite.apply_lighting() is True
+        assert sprite.image is not image
+
+    def test_setting_the_same_fade_rebuilds_nothing(self, mocker):
+        """An unchanged alpha leaves image alone."""
+        sprite = self._walker()
+        sprite.alpha = 100
+        looks = mocker.spy(sprite, '_apply_look')
+
+        sprite.alpha = 100
+
+        looks.assert_not_called()
+
+
+class TestLookAtOnceAndTintedFrames:
+    """The old surface names, set_look, and the tinted-frame cache."""
+
+    @staticmethod
+    def _walker() -> AnimatedSprite:
+        return TestLook._walker()
+
+    @pytest.mark.parametrize(
+        ('old_name', 'new_name'),
+        [
+            ('drawn_frame_surface', 'unlit_frame_surface'),
+            ('drawn_frame_with_look', 'unlit_frame_with_look'),
+        ],
+    )
+    def test_the_old_surface_names_fail_loudly_naming_the_new_ones(self, old_name, new_name):
+        """The renamed surfaces changed meaning (always unlit): the old names name both kinds."""
+        with pytest.raises(AttributeError, match=rf'now {new_name} \(always unlit\)'):
+            getattr(self._walker(), old_name)
+
+    @pytest.mark.parametrize(
+        ('old_name', 'new_name'),
+        [
+            ('hitbox_flip_x', 'mirrored'),
+            ('drawn_frame_surface', 'unlit_frame_surface'),
+            ('drawn_frame_with_look', 'unlit_frame_with_look'),
+        ],
+    )
+    def test_every_removed_name_is_a_signpost_raising_on_read_and_write(self, old_name, new_name):
+        """One marker for all: it names the new name, and reading or setting it fails saying so.
+
+        The marker is what the AI's introspection recognizes and leaves out, so a removed name
+        never reads as state (an AnimatedSprite read three ``<raised AttributeError>`` entries).
+        """
+        signpost = vars(AnimatedSprite)[old_name]
+        sprite = self._walker()
+
+        assert isinstance(signpost, RemovedName)
+        assert signpost.new_name == new_name
+        assert hasattr(AnimatedSprite, new_name)
+        with pytest.raises(AttributeError, match=rf'now (AnimatedSprite\.)?{new_name}\b'):
+            getattr(sprite, old_name)
+        with pytest.raises(AttributeError, match=rf'now (AnimatedSprite\.)?{new_name}\b.*True'):
+            setattr(sprite, old_name, True)
+        assert old_name not in vars(sprite)
+
+    def test_every_signpost_on_the_engines_sprite_classes_names_a_real_new_name(self):
+        """A signpost pointing at a name that does not exist sends the caller nowhere."""
+        sprite_classes: set[type] = set()
+        unvisited: list[type] = [RootSprite]
+        while unvisited:
+            sprite_class = unvisited.pop()
+            sprite_classes.add(sprite_class)
+            unvisited.extend(set(sprite_class.__subclasses__()) - sprite_classes)
+
+        signposts = {
+            (sprite_class, name): member.new_name
+            for sprite_class in sprite_classes
+            for name, member in vars(sprite_class).items()
+            if isinstance(member, RemovedName)
+        }
+
+        assert len(signposts) >= 3
+        assert not [
+            (sprite_class.__qualname__, old_name)
+            for (sprite_class, old_name), new_name in signposts.items()
+            if not hasattr(sprite_class, new_name)
+        ]
+
+    def test_set_look_changes_several_parts_with_one_rebuild(self, mocker):
+        """A flash ending as a fade starts, in one call: image is rebuilt once."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(255, 255, 255))
+        looks = mocker.spy(sprite, '_apply_look')
+
+        sprite.set_look(mirrored=True, tint=None, alpha=90)
+
+        assert looks.call_count == 1
+        assert (sprite.mirrored, sprite.tint, sprite.alpha) == (True, None, 90)
+        assert sprite.image.get_alpha() == 90
+        sprite.set_look(mirrored=True, tint=None, alpha=90)
+        assert looks.call_count == 1
+
+    def test_set_look_checks_every_part_before_setting_any(self):
+        """A bad alpha leaves the mirror and tint as they were."""
+        sprite = self._walker()
+
+        with pytest.raises(ValueError, match='alpha must be None'):
+            sprite.set_look(mirrored=True, tint=Tint(color=(1, 2, 3)), alpha=300)
+
+        assert (sprite.mirrored, sprite.tint, sprite.alpha) == (False, None, None)
+
+    def test_a_tinted_frame_is_tinted_once_and_kept_across_a_flash(self, mocker):
+        """Tinted frames are cached: a flash switched off and on again tints nothing new."""
+        sprite = self._walker()
+        tints = mocker.spy(animated_module, 'tinted')
+        flash = Tint(color=(255, 255, 255))
+
+        sprite.tint = flash
+        first = sprite.image
+        sprite.tint = None
+        sprite.tint = flash
+
+        assert tints.call_count == 1
+        assert sprite.image is first
+
+        sprite.set_frame(1)
+        sprite.set_frame(0)
+        assert tints.call_count == 2
+        assert sprite.image is first
+
+    def test_a_new_tint_empties_the_tinted_frames(self, mocker):
+        """The cache holds one tint: another one tints afresh and the old frames are dropped."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(255, 255, 255))
+        sprite.tint = Tint(color=(255, 0, 0))
+        tints = mocker.spy(animated_module, 'tinted')
+
+        sprite.tint = Tint(color=(255, 255, 255))
+
+        assert tints.call_count == 1
+        assert len(sprite._tinted_surface_cache) == 1
+
+    def test_a_tinted_lit_frame_is_tinted_again_only_for_a_new_light(self, mocker):
+        """The tinted lit frame is reused while the lit frame is the same; a new light retints."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(0, 0, 255), strength=0.5)
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+        tints = mocker.spy(animated_module, 'tinted')
+
+        assert sprite.lit_frame_with_look() is sprite.image
+        tints.assert_not_called()
+
+        sprite.set_lighting(
+            lighting=_sprite_lighting(
+                light_set=LightSet(directionals=(DirectionalLight(direction=(-1.0, 0.0, -1.0)),))
+            )
+        )
+        sprite.apply_lighting()
+
+        assert tints.call_count == 1
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            tinted(
+                surface=sprite.lit_frame_surface(),
+                tint=required(sprite.tint, what="the sprite's tint"),
+            )
+        )
+
+    def test_a_lit_sprite_skips_its_tint_during_frame_logic_keeping_its_visible_pixels(
+        self, mocker
+    ):
+        """Bound, a frame change builds no tinted unlit image; its alpha (hitbox, mask) is equal."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(255, 255, 255))
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+        tints = mocker.spy(animated_module, 'tinted')
+        hitbox = sprite.hitbox
+
+        sprite.set_frame(1)
+
+        tints.assert_not_called()
+        assert sprite.image is sprite._get_current_surface()
+        tinted_unlit = sprite.unlit_frame_with_look()
+        assert pygame.mask.from_surface(sprite.image, threshold=0).count() == (
+            pygame.mask.from_surface(tinted_unlit, threshold=0).count()
+        )
+        assert sprite.image.get_bounding_rect() == tinted_unlit.get_bounding_rect()
+        assert sprite.hitbox.size == hitbox.size
+
+    def test_a_sprite_unbound_before_the_lighting_step_gets_its_tint_back(self):
+        """Its frame changed while lit (image built without the tint), then unbound: tinted."""
+        sprite = self._walker()
+        flash = Tint(color=(255, 255, 255))
+        sprite.tint = flash
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.set_frame(1)
+
+        sprite.set_lighting(lighting=None)
+
+        assert sprite.apply_lighting() is True
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(sprite.unlit_frame_with_look())
+        assert sprite.apply_lighting() is False
+
+
+def _show_frame_one(sprite: AnimatedSprite) -> None:
+    sprite.set_frame(1)
+
+
+def _mirror(sprite: AnimatedSprite) -> None:
+    sprite.mirrored = True
+
+
+def _tint(sprite: AnimatedSprite) -> None:
+    sprite.tint = Tint(color=(255, 255, 255))
+
+
+def _fade(sprite: AnimatedSprite) -> None:
+    sprite.alpha = 100
+
+
+def _set_the_whole_look(sprite: AnimatedSprite) -> None:
+    sprite.set_look(mirrored=True, tint=Tint(color=(255, 0, 0)), alpha=50)
+
+
+def _play_through_time(sprite: AnimatedSprite) -> None:
+    sprite.play()
+    # Frames last 0.1 s: three updates of 0.05 s leave it on frame 1
+    for _ in range(3):
+        sprite.update(0.05)
+
+
+def _switch_animation(sprite: AnimatedSprite) -> None:
+    sprite.set_animation('rest')
+
+
+def _rescale(sprite: AnimatedSprite) -> None:
+    sprite.scale = 2
+
+
+# Every change that rebuilds an animated sprite's image during frame logic
+IMAGE_CHANGES = (
+    _show_frame_one,
+    _mirror,
+    _tint,
+    _fade,
+    _set_the_whole_look,
+    _play_through_time,
+    _switch_animation,
+    _rescale,
+)
+
+
+class TestAPinnedSpriteStaysPinned:
+    """A sprite at dirty 2 (redrawn every frame) stays at 2 through any frame or look change.
+
+    bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+    """
+
+    @staticmethod
+    def _walker() -> AnimatedSprite:
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        sprite.set_animation('walk')
+        return sprite
+
+    @pytest.mark.parametrize('change', IMAGE_CHANGES, ids=lambda change: change.__name__)
+    def test_a_pinned_sprite_stays_at_two(self, change):
+        """The change rebuilds image, and the sprite is still redrawn every frame."""
+        sprite = self._walker()
+        before = sprite.image
+        sprite.dirty = 2
+
+        change(sprite)
+
+        assert sprite.image is not before
+        assert sprite.dirty == 2
+
+    @pytest.mark.parametrize('change', IMAGE_CHANGES, ids=lambda change: change.__name__)
+    def test_a_clean_sprite_is_marked_to_redraw_once(self, change):
+        """An unmarked sprite is marked dirty 1 by the same change: drawn once, then clean."""
+        sprite = self._walker()
+        sprite.dirty = 0
+
+        change(sprite)
+
+        assert sprite.dirty == 1
+
+    def test_playing_frames_change_while_the_pin_holds(self):
+        """update(dt) plays through both frames, and dirty is 2 after every one of them."""
+        sprite = self._walker()
+        sprite.play()
+        sprite.is_looping = True
+        sprite.dirty = 2
+        frames_seen = set()
+
+        for _ in range(6):
+            sprite.update(0.05)
+            frames_seen.add(sprite.frame_manager.current_frame)
+            assert sprite.dirty == 2
+
+        assert frames_seen == {0, 1}
 
 
 class TestAnimatedSpriteSaveIsWholeOrNothing:
@@ -5395,3 +6266,336 @@ class TestAnimatedSpriteFilesLoadWithEitherLineEnd:
 
         assert from_crlf.to_text() == text
         assert reloaded.to_text() == text
+
+
+def _transparency_sprite_text(*, pixels: str, colors: str, hitbox: str = '') -> str:
+    """Return a version 1 sprite text with one 'idle' frame of the given pixels and colors.
+
+    Returns:
+        str: The text.
+
+    """
+    return (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "alpha"\n'
+        f'{hitbox}\n[[animation]]\nnamespace = "idle"\nframe_interval = 0.5\nloop = true\n\n'
+        f'[[animation.frame]]\nnamespace = "idle"\nframe_index = 0\npixels = """\n{pixels}\n"""\n\n'
+        f'{colors}'
+    )
+
+
+_FIGURE_COLORS = (
+    '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n\n[colors."a"]\nred = 10\ngreen = 20\n'
+    'blue = 30\n'
+)
+
+
+class TestTransparencyFollowsAlpha:
+    """Only alpha 0 hides a pixel (sprite clean-up Task 5b step 2)."""
+
+    @staticmethod
+    def _load(tmp_path: Path, text: str) -> AnimatedSprite:
+        path = tmp_path / 'alpha.toml'
+        path.write_text(text, encoding='utf-8')
+        return AnimatedSprite(str(path))
+
+    def test_a_version_1_key_on_another_glyph_loads_as_the_alpha_0_key(self, tmp_path):
+        """Version 1 reads opaque magenta as the key on any glyph: it loads at alpha 0."""
+        colors = '[colors."."]\nred = 255\ngreen = 0\nblue = 255\n\n[colors."a"]\nred = 10\n'
+        sprite = self._load(
+            tmp_path,
+            _transparency_sprite_text(pixels='.a', colors=colors + 'green = 20\nblue = 30\n'),
+        )
+
+        assert sprite.frames['idle'][0].get_pixel_data() == [
+            TRANSPARENCY_KEY_COLOR,
+            (10, 20, 30, 255),
+        ]
+
+    def test_an_untagged_frame_collides_as_its_visible_pixels(self, tmp_path):
+        """A 4x3 frame with a 2x1 figure and no hitbox in its file collides as the figure."""
+        sprite = self._load(
+            tmp_path,
+            _transparency_sprite_text(pixels='████\n█aa█\n████', colors=_FIGURE_COLORS),
+        )
+
+        assert sprite.hitbox == pygame.Rect(1, 1, 2, 1)
+
+    def test_a_declared_hitbox_is_kept(self, tmp_path):
+        """A [sprite.hitbox] wins over the visible pixels."""
+        hitbox = '\n[sprite.hitbox]\noffset_x = 0\noffset_y = 0\nwidth = 4\nheight = 3\n'
+        sprite = self._load(
+            tmp_path,
+            _transparency_sprite_text(
+                pixels='████\n█aa█\n████', colors=_FIGURE_COLORS, hitbox=hitbox
+            ),
+        )
+
+        assert sprite.hitbox == pygame.Rect(0, 0, 4, 3)
+
+    def test_an_untagged_static_sprite_collides_as_its_visible_pixels(self, tmp_path):
+        """A static sprite's frame image hides the key too, so its default fits the figure."""
+        static = (
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "still"\n'
+            f'pixels = """\n████\n█aa█\n████\n"""\n\n{_FIGURE_COLORS}'
+        )
+
+        sprite = self._load(tmp_path, static)
+
+        assert sprite.hitbox == pygame.Rect(1, 1, 2, 1)
+
+    def test_a_static_sprites_declared_hitbox_is_kept(self, tmp_path):
+        """A static [sprite.hitbox] wins over the visible pixels."""
+        static = (
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "still"\n'
+            f'pixels = """\n████\n█aa█\n████\n"""\n\n[sprite.hitbox]\noffset_x = 0\n'
+            f'offset_y = 0\nwidth = 4\nheight = 3\n\n{_FIGURE_COLORS}'
+        )
+
+        sprite = self._load(tmp_path, static)
+
+        assert sprite.hitbox == pygame.Rect(0, 0, 4, 3)
+
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
+    def test_a_glyph_missing_from_the_palette_loads_as_the_key_and_draws_nothing(self, tmp_path):
+        """A stray glyph is stored as the key at alpha 0, never opaque magenta, and not drawn."""
+        sprite = self._load(tmp_path, _transparency_sprite_text(pixels='aq', colors=_FIGURE_COLORS))
+
+        assert sprite.frames['idle'][0].get_pixel_data()[1] == TRANSPARENCY_KEY_COLOR
+        canvas = pygame.Surface((2, 1))
+        canvas.fill((0, 0, 0))
+        canvas.blit(sprite.image, (0, 0))
+        assert tuple(canvas.get_at((1, 0)))[:3] == (0, 0, 0)
+
+    def test_translucent_magenta_survives_a_save_and_draws_half_pink(self, tmp_path):
+        """A translucent magenta pixel is saved as a color of its own, never the key (bug B1)."""
+        surface = pygame.Surface((3, 1), pygame.SRCALPHA)
+        frame = SpriteFrame(surface)
+        frame.pixels = [(255, 0, 255, 128), (10, 20, 30, 255), TRANSPARENCY_KEY_COLOR]
+        sprite = AnimatedSprite()
+        sprite.name = 'pink'
+        sprite.add_animation('idle', [frame])
+
+        saved = tmp_path / 'saved.toml'
+        sprite.save(str(saved), 'toml')
+        reloaded = AnimatedSprite(str(saved))
+
+        (reloaded_frames,) = reloaded.frames.values()
+        assert reloaded_frames[0].get_pixel_data() == [
+            (255, 0, 255, 128),
+            (10, 20, 30, 255),
+            TRANSPARENCY_KEY_COLOR,
+        ]
+        canvas = pygame.Surface((3, 1))
+        canvas.fill((0, 0, 0))
+        canvas.blit(reloaded.image, (0, 0))
+        assert tuple(canvas.get_at((0, 0)))[:3] == (128, 0, 128)
+
+    def test_a_transparent_color_of_its_own_is_invisible_outside_the_hitbox_and_saved_as_itself(
+        self, tmp_path
+    ):
+        """A non-key alpha-0 color (per-pixel alpha) hides its pixels and keeps its glyph."""
+        colors = _FIGURE_COLORS + '\n[colors."."]\nred = 0\ngreen = 0\nblue = 0\nalpha = 0\n'
+        sprite = self._load(
+            tmp_path, _transparency_sprite_text(pixels='...\n.a.\n...', colors=colors)
+        )
+
+        assert sprite.hitbox == pygame.Rect(1, 1, 1, 1)
+        assert '[colors."."]' in sprite.to_text()
+        assert '...\n.a.\n...' in sprite.to_text()
+        # An edit makes the save write every pixel by its color, not the loaded rows: the
+        # alpha-0 color still takes its own glyph, never the key's
+        frame = sprite.frames['idle'][0]
+        edited = list(frame.get_pixel_data())
+        edited[0] = (10, 20, 30, 255)
+        frame.set_pixel_data(edited)
+        assert 'a..\n.a.\n...' in sprite.to_text()
+
+    def test_an_opaque_frame_drawing_magenta_keys_another_color(self):
+        """A frame drawing opaque magenta (a color now) keeps it visible: the key moves."""
+        pixels = cast(
+            'list[tuple[int, ...]]',
+            [(255, 0, 255), TRANSPARENCY_KEY_COLOR, (255, 0, 254), (1, 2, 3)],
+        )
+
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
+
+        assert surface.get_colorkey() == (255, 0, 253, 255)
+        canvas = pygame.Surface((2, 2))
+        canvas.fill((0, 0, 0))
+        canvas.blit(surface, (0, 0))
+        assert [tuple(canvas.get_at((x, y)))[:3] for y in range(2) for x in range(2)] == [
+            (255, 0, 255),
+            (0, 0, 0),
+            (255, 0, 254),
+            (1, 2, 3),
+        ]
+
+
+class TestFrameSurfaceWrite:
+    """The one-array frame write handles short and empty pixel data as set_at did."""
+
+    def test_fewer_pixels_than_the_frame_leave_the_rest_as_made(self):
+        """Five pixels for a 2x3 frame: the sixth keeps the new surface's own pixel."""
+        pixels = cast('list[tuple[int, ...]]', [(10, 20, 30, 128)] * 5)
+
+        surface = build_frame_surface(width=2, height=3, pixels=pixels)
+
+        assert tuple(surface.get_at((0, 2))) == (10, 20, 30, 128)
+        assert tuple(surface.get_at((1, 2))) == (0, 0, 0, 0)
+
+    def test_a_short_opaque_frame_writes_part_of_its_last_row(self):
+        """Three pixels for a 2x2 keyed frame: the partial row is written, the rest black."""
+        pixels = cast('list[tuple[int, ...]]', [(1, 2, 3), (4, 5, 6), (7, 8, 9)])
+
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
+
+        assert tuple(surface.get_at((0, 1)))[:3] == (7, 8, 9)
+        assert tuple(surface.get_at((1, 1)))[:3] == (0, 0, 0)
+
+    def test_less_than_one_row_writes_only_those_pixels(self):
+        """One pixel for a 3x1 frame: that pixel is written, the rest stay black."""
+        pixels = cast('list[tuple[int, ...]]', [(7, 8, 9)])
+
+        surface = build_frame_surface(width=3, height=1, pixels=pixels)
+
+        assert [tuple(surface.get_at((x, 0)))[:3] for x in range(3)] == [
+            (7, 8, 9),
+            (0, 0, 0),
+            (0, 0, 0),
+        ]
+
+    def test_an_empty_frame_is_an_empty_keyed_surface(self):
+        """A 0x0 frame builds a 0x0 surface, keyed magenta."""
+        surface = build_frame_surface(width=0, height=0, pixels=[])
+
+        assert surface.get_size() == (0, 0)
+        assert surface.get_colorkey() == (255, 0, 255, 255)
+
+
+OPAQUE_RED, OPAQUE_GREEN, OPAQUE_BLUE, OPAQUE_YELLOW = (
+    (255, 0, 0, 255),
+    (0, 255, 0, 255),
+    (0, 0, 255, 255),
+    (255, 255, 0, 255),
+)
+
+
+def _solid_frame(color: tuple[int, int, int, int]) -> SpriteFrame:
+    surface = pygame.Surface((2, 2), pygame.SRCALPHA)
+    surface.fill(color)
+    return SpriteFrame(surface=surface, duration=0.1)
+
+
+def _walker_on_green() -> AnimatedSprite:
+    """A sprite of frames red, green, blue showing frame 1 (green), drawn once.
+
+    Returns:
+        AnimatedSprite: The sprite.
+
+    """
+    sprite = AnimatedSprite(groups=None)
+    for color in (OPAQUE_RED, OPAQUE_GREEN, OPAQUE_BLUE):
+        sprite.add_frame('walk', _solid_frame(color))
+    sprite.set_animation('walk')
+    sprite.set_frame(1)
+    assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_GREEN
+    return sprite
+
+
+class TestCachedSurfacesBelongToTheirFrame:
+    """A cached surface is its frame's, wherever the frame is: never another frame's at its place.
+
+    The cache was keyed '<animation>_<frame index>': after a frame went in or out before the
+    shown one, the sprite drew the frame that used to be there (bugs/2026-11-27-a-frames-undo-
+    history-stayed-at-its-position.md's sweep).
+    """
+
+    def test_removing_a_frame_before_the_shown_one_draws_the_frame_now_shown(self):
+        sprite = _walker_on_green()
+
+        sprite.remove_frame('walk', 0)
+        sprite.set_frame(1)
+
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_BLUE
+
+    def test_inserting_a_frame_before_the_shown_one_draws_the_frame_now_shown(self):
+        sprite = _walker_on_green()
+
+        sprite.add_frame('walk', _solid_frame(OPAQUE_YELLOW), 0)
+        sprite.set_frame(1)
+
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_RED
+
+    def test_a_frame_list_edited_directly_draws_the_frame_now_shown(self):
+        """An editor changes the live list itself (Bitmappy's undo): still the right frame."""
+        sprite = _walker_on_green()
+
+        sprite.animation_data['walk'].reverse()
+        sprite.set_frame(1)
+        sprite.set_frame(0)
+
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_BLUE
+
+    def test_a_mirrored_sprite_draws_the_frame_now_shown(self):
+        sprite = _walker_on_green()
+        sprite.mirrored = True
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_GREEN
+
+        sprite.remove_frame('walk', 0)
+        sprite.set_frame(1)
+
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_BLUE
+
+    def test_a_lit_sprite_draws_the_frame_now_shown_lit(self):
+        """The lit cache too: the frame now shown is lit, not the frame once at its place."""
+        lit_blue = AnimatedSprite(groups=None)
+        lit_blue.add_frame('walk', _solid_frame(OPAQUE_BLUE))
+        lit_blue.set_animation('walk')
+        lit_blue.set_lighting(lighting=_sprite_lighting())
+        expected = tuple(lit_blue.lit_frame_surface().get_at((0, 0)))
+        sprite = _walker_on_green()
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.lit_frame_surface()
+
+        sprite.remove_frame('walk', 0)
+        sprite.set_frame(1)
+
+        assert tuple(sprite.lit_frame_surface().get_at((0, 0))) == expected
+
+    def test_forgetting_a_frame_drops_its_surfaces_of_every_kind_and_keeps_the_others(self):
+        """Unlit, mirrored, lit and tinted surfaces of that frame go; another frame's stay."""
+        sprite = _walker_on_green()
+        green, blue = sprite.animation_data['walk'][1], sprite.animation_data['walk'][2]
+        surface = pygame.Surface((2, 2))
+        for frame in (green, blue):
+            sprite._surface_cache[frame] = surface
+            sprite._surface_cache[frame, MIRRORED_CACHE_KEY] = surface
+            sprite._lit_surface_cache[frame, 'light'] = surface
+            sprite._tinted_surface_cache[frame, False, True] = (surface, surface)
+
+        sprite.forget_frame_surfaces(green)
+
+        def keys_of(frame: SpriteFrame, cache: dict) -> set:
+            return {
+                key for key in cache if key is frame or (type(key) is tuple and key[0] is frame)
+            }
+
+        for cache in (
+            sprite._surface_cache,
+            sprite._lit_surface_cache,
+            sprite._tinted_surface_cache,
+        ):
+            assert not keys_of(green, cache)
+        assert keys_of(blue, sprite._surface_cache) == {blue, (blue, MIRRORED_CACHE_KEY)}
+        assert keys_of(blue, sprite._lit_surface_cache) == {(blue, 'light')}
+        assert keys_of(blue, sprite._tinted_surface_cache) == {(blue, False, True)}
+
+    def test_a_removed_frames_surfaces_leave_with_it(self):
+        """Keyed by frame, a removed frame's surfaces would never be drawn: they are dropped."""
+        sprite = _walker_on_green()
+        green = sprite.animation_data['walk'][1]
+        assert green in sprite._surface_cache
+
+        sprite.remove_frame('walk', 1)
+
+        assert green not in sprite._surface_cache

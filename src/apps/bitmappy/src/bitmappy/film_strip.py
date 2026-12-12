@@ -439,7 +439,7 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         return self.layout.calculate_scroll_offset(frame_index, frames)
 
     @staticmethod
-    def _get_frame_image(frame: SpriteFrame) -> pygame.Surface | None:
+    def _get_frame_image(frame: SpriteFrame) -> pygame.Surface:
         """Get the image surface for a frame.
 
         Returns:
@@ -641,16 +641,6 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
     ) -> None:
         """Render a removal button for a specific frame."""
         self.renderer.render_removal_button(surface, anim_name, frame_idx)
-
-    @staticmethod
-    def _convert_magenta_to_transparent(surface: pygame.Surface) -> pygame.Surface:
-        """Convert magenta pixels to transparent.
-
-        Returns:
-            pygame.Surface: The converted surface.
-
-        """
-        return FilmStripRendering.convert_magenta_to_transparent(surface)
 
     # ---- Event handler delegate forwarding (internal) ----
 

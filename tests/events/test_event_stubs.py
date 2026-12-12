@@ -10,7 +10,36 @@ import logging
 import pygame
 import pytest
 
-from glitchygames.events import HashableEvent, UnhandledEventError
+from glitchygames.events import (
+    ActiveEvent,
+    AudioDeviceEvent,
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    ControllerDeviceAddedEvent,
+    ControllerDeviceEvent,
+    ControllerTouchpadEvent,
+    DropEvent,
+    DropFileEvent,
+    DropTextEvent,
+    HashableEvent,
+    JoyAxisEvent,
+    JoyBallEvent,
+    JoyButtonEvent,
+    JoyDeviceAddedEvent,
+    JoyDeviceRemovedEvent,
+    JoyHatEvent,
+    KeyEvent,
+    MouseButtonEvent,
+    MouseMotionEvent,
+    MouseWheelEvent,
+    TextEditingEvent,
+    TextInputEvent,
+    TouchFingerEvent,
+    UnhandledEventError,
+    VideoResizeEvent,
+    WindowEvent,
+    WindowGeometryEvent,
+)
 from glitchygames.events.input_event_interfaces import (
     ControllerEventStubs,
     JoystickEventStubs,
@@ -54,7 +83,7 @@ class TestWindowEventStubs:
         """on_window_close_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWCLOSE)
+        event = WindowEvent(pygame.WINDOWCLOSE)
         with pytest.raises(UnhandledEventError):
             stub.on_window_close_event(event)
 
@@ -62,7 +91,7 @@ class TestWindowEventStubs:
         """on_window_enter_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWENTER)
+        event = WindowEvent(pygame.WINDOWENTER)
         with pytest.raises(UnhandledEventError):
             stub.on_window_enter_event(event)
 
@@ -70,7 +99,7 @@ class TestWindowEventStubs:
         """on_window_exposed_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWEXPOSED)
+        event = WindowEvent(pygame.WINDOWEXPOSED)
         with pytest.raises(UnhandledEventError):
             stub.on_window_exposed_event(event)
 
@@ -78,7 +107,7 @@ class TestWindowEventStubs:
         """on_window_focus_gained_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWFOCUSGAINED)
+        event = WindowEvent(pygame.WINDOWFOCUSGAINED)
         with pytest.raises(UnhandledEventError):
             stub.on_window_focus_gained_event(event)
 
@@ -86,7 +115,7 @@ class TestWindowEventStubs:
         """on_window_focus_lost_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWFOCUSLOST)
+        event = WindowEvent(pygame.WINDOWFOCUSLOST)
         with pytest.raises(UnhandledEventError):
             stub.on_window_focus_lost_event(event)
 
@@ -94,7 +123,7 @@ class TestWindowEventStubs:
         """on_window_hidden_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWHIDDEN)
+        event = WindowEvent(pygame.WINDOWHIDDEN)
         with pytest.raises(UnhandledEventError):
             stub.on_window_hidden_event(event)
 
@@ -102,7 +131,7 @@ class TestWindowEventStubs:
         """on_window_hit_test_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWHITTEST)
+        event = WindowEvent(pygame.WINDOWHITTEST)
         with pytest.raises(UnhandledEventError):
             stub.on_window_hit_test_event(event)
 
@@ -110,7 +139,7 @@ class TestWindowEventStubs:
         """on_window_leave_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWLEAVE)
+        event = WindowEvent(pygame.WINDOWLEAVE)
         with pytest.raises(UnhandledEventError):
             stub.on_window_leave_event(event)
 
@@ -118,7 +147,7 @@ class TestWindowEventStubs:
         """on_window_maximized_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWMAXIMIZED)
+        event = WindowEvent(pygame.WINDOWMAXIMIZED)
         with pytest.raises(UnhandledEventError):
             stub.on_window_maximized_event(event)
 
@@ -126,7 +155,7 @@ class TestWindowEventStubs:
         """on_window_minimized_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWMINIMIZED)
+        event = WindowEvent(pygame.WINDOWMINIMIZED)
         with pytest.raises(UnhandledEventError):
             stub.on_window_minimized_event(event)
 
@@ -134,7 +163,7 @@ class TestWindowEventStubs:
         """on_window_moved_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWMOVED)
+        event = WindowGeometryEvent(pygame.WINDOWMOVED)
         with pytest.raises(UnhandledEventError):
             stub.on_window_moved_event(event)
 
@@ -142,7 +171,7 @@ class TestWindowEventStubs:
         """on_window_resized_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWRESIZED, size=(800, 600), w=800, h=600)
+        event = WindowGeometryEvent(pygame.WINDOWRESIZED, size=(800, 600), w=800, h=600)
         with pytest.raises(UnhandledEventError):
             stub.on_window_resized_event(event)
 
@@ -150,7 +179,7 @@ class TestWindowEventStubs:
         """on_window_restored_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWRESTORED)
+        event = WindowEvent(pygame.WINDOWRESTORED)
         with pytest.raises(UnhandledEventError):
             stub.on_window_restored_event(event)
 
@@ -158,7 +187,7 @@ class TestWindowEventStubs:
         """on_window_shown_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWSHOWN)
+        event = WindowEvent(pygame.WINDOWSHOWN)
         with pytest.raises(UnhandledEventError):
             stub.on_window_shown_event(event)
 
@@ -166,7 +195,7 @@ class TestWindowEventStubs:
         """on_window_size_changed_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWSIZECHANGED, size=(1024, 768), w=1024, h=768)
+        event = WindowGeometryEvent(pygame.WINDOWSIZECHANGED, size=(1024, 768), w=1024, h=768)
         with pytest.raises(UnhandledEventError):
             stub.on_window_size_changed_event(event)
 
@@ -174,7 +203,7 @@ class TestWindowEventStubs:
         """on_window_take_focus_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(WindowEventStubs)
-        event = HashableEvent(pygame.WINDOWTAKEFOCUS)
+        event = WindowEvent(pygame.WINDOWTAKEFOCUS)
         with pytest.raises(UnhandledEventError):
             stub.on_window_take_focus_event(event)
 
@@ -186,7 +215,7 @@ class TestJoystickEventStubs:
         """on_joy_axis_motion_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(JoystickEventStubs)
-        event = HashableEvent(pygame.JOYAXISMOTION, joy=0, axis=0, value=0.5)
+        event = JoyAxisEvent(pygame.JOYAXISMOTION, joy=0, axis=0, value=0.5)
         with pytest.raises(UnhandledEventError):
             stub.on_joy_axis_motion_event(event)
 
@@ -194,7 +223,7 @@ class TestJoystickEventStubs:
         """on_joy_button_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(JoystickEventStubs)
-        event = HashableEvent(pygame.JOYBUTTONDOWN, joy=0, button=0)
+        event = JoyButtonEvent(pygame.JOYBUTTONDOWN, joy=0, button=0)
         with pytest.raises(UnhandledEventError):
             stub.on_joy_button_down_event(event)
 
@@ -202,7 +231,7 @@ class TestJoystickEventStubs:
         """on_joy_button_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(JoystickEventStubs)
-        event = HashableEvent(pygame.JOYBUTTONUP, joy=0, button=0)
+        event = JoyButtonEvent(pygame.JOYBUTTONUP, joy=0, button=0)
         with pytest.raises(UnhandledEventError):
             stub.on_joy_button_up_event(event)
 
@@ -210,7 +239,7 @@ class TestJoystickEventStubs:
         """on_joy_hat_motion_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(JoystickEventStubs)
-        event = HashableEvent(pygame.JOYHATMOTION, joy=0, hat=0, value=(0, 1))
+        event = JoyHatEvent(pygame.JOYHATMOTION, joy=0, hat=0, value=(0, 1))
         with pytest.raises(UnhandledEventError):
             stub.on_joy_hat_motion_event(event)
 
@@ -218,7 +247,7 @@ class TestJoystickEventStubs:
         """on_joy_ball_motion_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(JoystickEventStubs)
-        event = HashableEvent(pygame.JOYBALLMOTION, joy=0, ball=0, rel=(1, 0))
+        event = JoyBallEvent(pygame.JOYBALLMOTION, joy=0, ball=0, rel=(1, 0))
         with pytest.raises(UnhandledEventError):
             stub.on_joy_ball_motion_event(event)
 
@@ -226,7 +255,7 @@ class TestJoystickEventStubs:
         """on_joy_device_added_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(JoystickEventStubs)
-        event = HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='test-guid')
+        event = JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='test-guid')
         with pytest.raises(UnhandledEventError):
             stub.on_joy_device_added_event(event)
 
@@ -234,7 +263,7 @@ class TestJoystickEventStubs:
         """on_joy_device_removed_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(JoystickEventStubs)
-        event = HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=0)
+        event = JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=0)
         with pytest.raises(UnhandledEventError):
             stub.on_joy_device_removed_event(event)
 
@@ -330,7 +359,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_mouse_focus_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(50, 50))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(50, 50))
         entering_focus_object = pygame.sprite.Sprite()
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_focus_event(event, entering_focus_object)
@@ -339,7 +368,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_mouse_unfocus_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(50, 50), rel=(0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(50, 50), rel=(0, 0))
         leaving_focus_object = pygame.sprite.Sprite()
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_unfocus_event(event, leaving_focus_object)
@@ -348,7 +377,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_mouse_motion_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(5, 3), buttons=(0, 0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(5, 3), buttons=(0, 0, 0))
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_motion_event(event)
 
@@ -356,7 +385,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_mouse_button_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_button_down_event(event)
 
@@ -364,7 +393,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_mouse_button_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(100, 200), button=1)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(100, 200), button=1)
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_button_up_event(event)
 
@@ -372,8 +401,8 @@ class TestMouseEventStubsFocusUnfocus:
         """on_mouse_drag_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(110, 210), rel=(10, 10))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(110, 210), rel=(10, 10))
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_drag_event(event, trigger)
 
@@ -381,8 +410,8 @@ class TestMouseEventStubsFocusUnfocus:
         """on_mouse_drop_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(120, 220), button=1)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(120, 220), button=1)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_drop_event(event, trigger)
 
@@ -390,8 +419,10 @@ class TestMouseEventStubsFocusUnfocus:
         """on_left_mouse_drag_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(110, 210), rel=(10, 10), buttons=(1, 0, 0))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
+        event = MouseMotionEvent(
+            pygame.MOUSEMOTION, pos=(110, 210), rel=(10, 10), buttons=(1, 0, 0)
+        )
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
         with pytest.raises(UnhandledEventError):
             stub.on_left_mouse_drag_event(event, trigger)
 
@@ -399,8 +430,8 @@ class TestMouseEventStubsFocusUnfocus:
         """on_left_mouse_drop_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(120, 220), button=1)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(120, 220), button=1)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
         with pytest.raises(UnhandledEventError):
             stub.on_left_mouse_drop_event(event, trigger)
 
@@ -408,8 +439,10 @@ class TestMouseEventStubsFocusUnfocus:
         """on_middle_mouse_drag_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(110, 210), rel=(10, 10), buttons=(0, 1, 0))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=2)
+        event = MouseMotionEvent(
+            pygame.MOUSEMOTION, pos=(110, 210), rel=(10, 10), buttons=(0, 1, 0)
+        )
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=2)
         with pytest.raises(UnhandledEventError):
             stub.on_middle_mouse_drag_event(event, trigger)
 
@@ -417,8 +450,8 @@ class TestMouseEventStubsFocusUnfocus:
         """on_middle_mouse_drop_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(120, 220), button=2)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=2)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(120, 220), button=2)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=2)
         with pytest.raises(UnhandledEventError):
             stub.on_middle_mouse_drop_event(event, trigger)
 
@@ -426,8 +459,10 @@ class TestMouseEventStubsFocusUnfocus:
         """on_right_mouse_drag_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(110, 210), rel=(10, 10), buttons=(0, 0, 1))
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=3)
+        event = MouseMotionEvent(
+            pygame.MOUSEMOTION, pos=(110, 210), rel=(10, 10), buttons=(0, 0, 1)
+        )
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=3)
         with pytest.raises(UnhandledEventError):
             stub.on_right_mouse_drag_event(event, trigger)
 
@@ -435,8 +470,8 @@ class TestMouseEventStubsFocusUnfocus:
         """on_right_mouse_drop_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(120, 220), button=3)
-        trigger = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=3)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(120, 220), button=3)
+        trigger = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=3)
         with pytest.raises(UnhandledEventError):
             stub.on_right_mouse_drop_event(event, trigger)
 
@@ -444,7 +479,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_left_mouse_button_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(100, 200), button=1)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(100, 200), button=1)
         with pytest.raises(UnhandledEventError):
             stub.on_left_mouse_button_up_event(event)
 
@@ -452,7 +487,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_middle_mouse_button_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(100, 200), button=2)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(100, 200), button=2)
         with pytest.raises(UnhandledEventError):
             stub.on_middle_mouse_button_up_event(event)
 
@@ -460,7 +495,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_right_mouse_button_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONUP, pos=(100, 200), button=3)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(100, 200), button=3)
         with pytest.raises(UnhandledEventError):
             stub.on_right_mouse_button_up_event(event)
 
@@ -468,7 +503,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_left_mouse_button_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=1)
         with pytest.raises(UnhandledEventError):
             stub.on_left_mouse_button_down_event(event)
 
@@ -476,7 +511,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_middle_mouse_button_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=2)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=2)
         with pytest.raises(UnhandledEventError):
             stub.on_middle_mouse_button_down_event(event)
 
@@ -484,7 +519,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_right_mouse_button_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=3)
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 200), button=3)
         with pytest.raises(UnhandledEventError):
             stub.on_right_mouse_button_down_event(event)
 
@@ -492,7 +527,7 @@ class TestMouseEventStubsFocusUnfocus:
         """on_mouse_scroll_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEWHEEL, y=-1)
+        event = MouseWheelEvent(pygame.MOUSEWHEEL, y=-1)
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_scroll_down_event(event)
 
@@ -504,7 +539,7 @@ class TestMouseEventStubsScrollWheel:
         """on_mouse_scroll_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEWHEEL, y=1)
+        event = MouseWheelEvent(pygame.MOUSEWHEEL, y=1)
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_scroll_up_event(event)
 
@@ -512,7 +547,7 @@ class TestMouseEventStubsScrollWheel:
         """on_mouse_wheel_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(MouseEventStubs)
-        event = HashableEvent(pygame.MOUSEWHEEL, y=1, x=0, flipped=False)
+        event = MouseWheelEvent(pygame.MOUSEWHEEL, y=1, x=0, flipped=False)
         with pytest.raises(UnhandledEventError):
             stub.on_mouse_wheel_event(event)
 
@@ -524,7 +559,7 @@ class TestAudioEventStubs:
         """on_audio_device_added_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(AudioEventStubs)
-        event = HashableEvent(pygame.AUDIODEVICEADDED, which=0, iscapture=0)
+        event = AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=0, iscapture=0)
         with pytest.raises(UnhandledEventError):
             stub.on_audio_device_added_event(event)
 
@@ -532,7 +567,7 @@ class TestAudioEventStubs:
         """on_audio_device_removed_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(AudioEventStubs)
-        event = HashableEvent(pygame.AUDIODEVICEREMOVED, which=0, iscapture=0)
+        event = AudioDeviceEvent(pygame.AUDIODEVICEREMOVED, which=0, iscapture=0)
         with pytest.raises(UnhandledEventError):
             stub.on_audio_device_removed_event(event)
 
@@ -544,7 +579,7 @@ class TestControllerEventStubs:
         """on_controller_axis_motion_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, joy=0, axis=0, value=100)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, joy=0, axis=0, value=100)
         with pytest.raises(UnhandledEventError):
             stub.on_controller_axis_motion_event(event)
 
@@ -552,7 +587,7 @@ class TestControllerEventStubs:
         """on_controller_button_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERBUTTONDOWN, joy=0, button=0)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, joy=0, button=0)
         with pytest.raises(UnhandledEventError):
             stub.on_controller_button_down_event(event)
 
@@ -560,7 +595,7 @@ class TestControllerEventStubs:
         """on_controller_button_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERBUTTONUP, joy=0, button=0)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, joy=0, button=0)
         with pytest.raises(UnhandledEventError):
             stub.on_controller_button_up_event(event)
 
@@ -568,7 +603,9 @@ class TestControllerEventStubs:
         """on_controller_device_added_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='guid')
+        event = ControllerDeviceAddedEvent(
+            pygame.CONTROLLERDEVICEADDED, device_index=0, guid='guid'
+        )
         with pytest.raises(UnhandledEventError):
             stub.on_controller_device_added_event(event)
 
@@ -576,7 +613,7 @@ class TestControllerEventStubs:
         """on_controller_device_remapped_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, device_index=0)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, device_index=0)
         with pytest.raises(UnhandledEventError):
             stub.on_controller_device_remapped_event(event)
 
@@ -584,7 +621,7 @@ class TestControllerEventStubs:
         """on_controller_device_removed_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=0)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=0)
         with pytest.raises(UnhandledEventError):
             stub.on_controller_device_removed_event(event)
 
@@ -592,7 +629,7 @@ class TestControllerEventStubs:
         """on_controller_touchpad_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERTOUCHPADDOWN, instance_id=0)
+        event = ControllerTouchpadEvent(pygame.CONTROLLERTOUCHPADDOWN, instance_id=0)
         with pytest.raises(UnhandledEventError):
             stub.on_controller_touchpad_down_event(event)
 
@@ -600,7 +637,7 @@ class TestControllerEventStubs:
         """on_controller_touchpad_motion_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERTOUCHPADMOTION, instance_id=0)
+        event = ControllerTouchpadEvent(pygame.CONTROLLERTOUCHPADMOTION, instance_id=0)
         with pytest.raises(UnhandledEventError):
             stub.on_controller_touchpad_motion_event(event)
 
@@ -608,7 +645,7 @@ class TestControllerEventStubs:
         """on_controller_touchpad_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(ControllerEventStubs)
-        event = HashableEvent(pygame.CONTROLLERTOUCHPADUP, instance_id=0)
+        event = ControllerTouchpadEvent(pygame.CONTROLLERTOUCHPADUP, instance_id=0)
         with pytest.raises(UnhandledEventError):
             stub.on_controller_touchpad_up_event(event)
 
@@ -628,7 +665,7 @@ class TestDropEventStubs:
         """on_drop_begin_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(DropEventStubs)
-        event = HashableEvent(pygame.DROPBEGIN)
+        event = DropEvent(pygame.DROPBEGIN)
         with pytest.raises(UnhandledEventError):
             stub.on_drop_begin_event(event)
 
@@ -636,7 +673,7 @@ class TestDropEventStubs:
         """on_drop_file_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(DropEventStubs)
-        event = HashableEvent(pygame.DROPFILE, file='test.txt')
+        event = DropFileEvent(pygame.DROPFILE, file='test.txt')
         with pytest.raises(UnhandledEventError):
             stub.on_drop_file_event(event)
 
@@ -644,7 +681,7 @@ class TestDropEventStubs:
         """on_drop_text_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(DropEventStubs)
-        event = HashableEvent(pygame.DROPTEXT, text='hello')
+        event = DropTextEvent(pygame.DROPTEXT, text='hello')
         with pytest.raises(UnhandledEventError):
             stub.on_drop_text_event(event)
 
@@ -652,7 +689,7 @@ class TestDropEventStubs:
         """on_drop_complete_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(DropEventStubs)
-        event = HashableEvent(pygame.DROPCOMPLETE)
+        event = DropEvent(pygame.DROPCOMPLETE)
         with pytest.raises(UnhandledEventError):
             stub.on_drop_complete_event(event)
 
@@ -664,7 +701,7 @@ class TestTouchEventStubs:
         """on_touch_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(TouchEventStubs)
-        event = HashableEvent(pygame.FINGERDOWN, finger_id=0, x=0.5, y=0.5)
+        event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=0, x=0.5, y=0.5)
         with pytest.raises(UnhandledEventError):
             stub.on_touch_down_event(event)
 
@@ -672,7 +709,7 @@ class TestTouchEventStubs:
         """on_touch_motion_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(TouchEventStubs)
-        event = HashableEvent(pygame.FINGERMOTION, finger_id=0, x=0.5, y=0.5)
+        event = TouchFingerEvent(pygame.FINGERMOTION, finger_id=0, x=0.5, y=0.5)
         with pytest.raises(UnhandledEventError):
             stub.on_touch_motion_event(event)
 
@@ -680,7 +717,7 @@ class TestTouchEventStubs:
         """on_touch_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(TouchEventStubs)
-        event = HashableEvent(pygame.FINGERUP, finger_id=0, x=0.5, y=0.5)
+        event = TouchFingerEvent(pygame.FINGERUP, finger_id=0, x=0.5, y=0.5)
         with pytest.raises(UnhandledEventError):
             stub.on_touch_up_event(event)
 
@@ -688,7 +725,7 @@ class TestTouchEventStubs:
         """on_multi_touch_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(TouchEventStubs)
-        event = HashableEvent(pygame.FINGERDOWN, touch_id=0, x=0.5, y=0.5)
+        event = TouchFingerEvent(pygame.FINGERDOWN, touch_id=0, x=0.5, y=0.5)
         with pytest.raises(UnhandledEventError):
             stub.on_multi_touch_down_event(event)
 
@@ -696,7 +733,7 @@ class TestTouchEventStubs:
         """on_multi_touch_motion_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(TouchEventStubs)
-        event = HashableEvent(pygame.FINGERMOTION, touch_id=0, x=0.5, y=0.5)
+        event = TouchFingerEvent(pygame.FINGERMOTION, touch_id=0, x=0.5, y=0.5)
         with pytest.raises(UnhandledEventError):
             stub.on_multi_touch_motion_event(event)
 
@@ -704,7 +741,7 @@ class TestTouchEventStubs:
         """on_multi_touch_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(TouchEventStubs)
-        event = HashableEvent(pygame.FINGERUP, touch_id=0, x=0.5, y=0.5)
+        event = TouchFingerEvent(pygame.FINGERUP, touch_id=0, x=0.5, y=0.5)
         with pytest.raises(UnhandledEventError):
             stub.on_multi_touch_up_event(event)
 
@@ -716,7 +753,7 @@ class TestGameEventStubs:
         """on_active_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(GameEventStubs)
-        event = HashableEvent(pygame.ACTIVEEVENT, gain=1, state=1)
+        event = ActiveEvent(pygame.ACTIVEEVENT, gain=1, state=1)
         with pytest.raises(UnhandledEventError):
             stub.on_active_event(event)
 
@@ -772,7 +809,7 @@ class TestGameEventStubs:
         """on_video_resize_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(GameEventStubs)
-        event = HashableEvent(pygame.VIDEORESIZE, size=(800, 600), w=800, h=600)
+        event = VideoResizeEvent(pygame.VIDEORESIZE, size=(800, 600), w=800, h=600)
         with pytest.raises(UnhandledEventError):
             stub.on_video_resize_event(event)
 
@@ -824,7 +861,7 @@ class TestKeyboardEventStubs:
         """on_key_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(KeyboardEventStubs)
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
         with pytest.raises(UnhandledEventError):
             stub.on_key_down_event(event)
 
@@ -832,7 +869,7 @@ class TestKeyboardEventStubs:
         """on_key_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(KeyboardEventStubs)
-        event = HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
         with pytest.raises(UnhandledEventError):
             stub.on_key_up_event(event)
 
@@ -840,7 +877,7 @@ class TestKeyboardEventStubs:
         """on_key_chord_up_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(KeyboardEventStubs)
-        event = HashableEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
         keys = [pygame.K_LCTRL, pygame.K_a]
         with pytest.raises(UnhandledEventError):
             stub.on_key_chord_up_event(event, tuple(keys))
@@ -849,7 +886,7 @@ class TestKeyboardEventStubs:
         """on_key_chord_down_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(KeyboardEventStubs)
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
         keys = [pygame.K_LCTRL, pygame.K_a]
         with pytest.raises(UnhandledEventError):
             stub.on_key_chord_down_event(event, tuple(keys))
@@ -862,7 +899,7 @@ class TestTextEventStubs:
         """on_text_editing_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(TextEventStubs)
-        event = HashableEvent(pygame.TEXTEDITING, text='hello', start=0, length=5)
+        event = TextEditingEvent(pygame.TEXTEDITING, text='hello', start=0, length=5)
         with pytest.raises(UnhandledEventError):
             stub.on_text_editing_event(event)
 
@@ -870,7 +907,7 @@ class TestTextEventStubs:
         """on_text_input_event should raise UnhandledEventError."""
         mocker.patch('glitchygames.events.base.LOG.error')
         stub = _create_stub_with_options(TextEventStubs)
-        event = HashableEvent(pygame.TEXTINPUT, text='a')
+        event = TextInputEvent(pygame.TEXTINPUT, text='a')
         with pytest.raises(UnhandledEventError):
             stub.on_text_input_event(event)
 

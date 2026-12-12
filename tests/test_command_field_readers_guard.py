@@ -22,7 +22,11 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from tests.ast_scanning import PROJECT_ROOT
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 SCANNED_DIRECTORIES = ('ansible', 'scripts', 'services')
 SCANNED_SUFFIXES = ('.j2', '.sh', '.yml', '.yaml')

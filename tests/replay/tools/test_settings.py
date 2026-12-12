@@ -91,6 +91,7 @@ OUR_GAMES = (
     'drawing-fire',
     'dt-demo',
     'joystick-demo',
+    'mascot-demo',
     'mr-muncher',
     'paddleslap',
     'sound-board-demo',
@@ -444,6 +445,9 @@ def test_no_project_above_is_none(tmp_path, mocker):
     assert find_project_root(start=tmp_path) is None
 
 
+# A Windows path's backslashes can only be tested off Windows with a PureWindowsPath, which
+# these functions (typed Path: they read files) are given here: a ty suppression on each call,
+# the owner's yes, 2026-11-29
 class WindowsPyprojectThatIsNotToml(PureWindowsPath):
     """A Windows path (its str() has backslashes) whose file exists and is not TOML.
 
@@ -473,7 +477,7 @@ class WindowsPyprojectThatIsNotToml(PureWindowsPath):
 def test_a_windows_pyproject_that_is_not_toml_is_named_with_slashes():
     """The refusal names the pyproject with / (as_posix), never Windows' backslashes."""
     with pytest.raises(ProjectSettingsError) as refused:
-        project_name(project_root=WindowsPyprojectThatIsNotToml('C:\\games\\space-game'))  # type: ignore[arg-type]
+        project_name(project_root=WindowsPyprojectThatIsNotToml('C:\\games\\space-game'))  # ty: ignore[invalid-argument-type]
 
     message = str(refused.value)
     assert message.startswith('C:/games/space-game/pyproject.toml is not valid TOML'), message

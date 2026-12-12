@@ -2,10 +2,10 @@
 
 Feature plan 5 (plans/2026-11-14-zombies-aint-my-neighbors-5-zombies.md), Task 4. It chases at
 40 px/s (a third of a kid's walk), facing the nearest of four ways (right plays the left walk
-mirrored, through the scene's ``MirrorCache``, as the kids do); with no kid standing, it holds
-walk frame 0 (its idle, character BOM 5.1). ``grab`` plays the lunge and clamp, standing still,
-then the shamble resumes. Touching is the two hitboxes meeting after each is shrunk by a 4 px
-forgiveness margin (the engine's ``get_collision_rect_with_margin``).
+mirrored: the engine's ``mirrored``, through ``show_frame``, as the kids do); with no kid
+standing, it holds walk frame 0 (its idle, character BOM 5.1). ``grab`` plays the lunge and
+clamp, standing still, then the shamble resumes. Touching is the two hitboxes meeting after
+each is shrunk by a 4 px forgiveness margin (the engine's ``get_collision_rect_with_margin``).
 
 Feature plan 6 (plans/2026-11-15-zombies-aint-my-neighbors-6-channel-changer.md): one zap
 (``zap``) kills it. It flashes white for 0.05 s, plays ``crumble`` (5 frames, 0.5 s) where it
@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Final, Self, override
 from glitchygames.collision.detection import get_collision_rect_with_margin
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.world import CoordinateSpace
-from zombies_aint_my_neighbors.hit_effects import faded, white_silhouette
+from zombies_aint_my_neighbors.hit_effects import WHITE_FLASH, fade_alpha, show_frame
 from zombies_aint_my_neighbors.kid import SPRITES_DIRECTORY, TIME_TOLERANCE, KidState
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
     import pygame
 
-    from zombies_aint_my_neighbors.kid import Kid, MirrorCache
+    from zombies_aint_my_neighbors.kid import Kid
     from zombies_aint_my_neighbors.laser import LaserDot
     from zombies_aint_my_neighbors.neighbor import Neighbor
 
@@ -47,7 +47,7 @@ ZOMBIE_SPEED: Final = 40.0
 GRAB_SECONDS: Final = 0.2
 # Pixels each hitbox is shrunk by on every side before touching is tested (feature plan 5)
 TOUCH_MARGIN: Final = 4
-# The sprite file's name (its TOML [sprite] name), the mirror cache's key
+# The sprite file's name (its TOML [sprite] name)
 SPRITE_NAME: Final = 'lawn_zombie'
 # A zombie's frame (and a kid's), in native pixels: chasing aims centre to centre
 FRAME_WIDTH: Final = 32
@@ -60,7 +60,6 @@ LURE_DISTANCE: Final = 240
 FLASH_SECONDS: Final = 0.05
 CRUMBLE_SECONDS: Final = 0.5
 FADE_SECONDS: Final = 0.5
-OPAQUE: Final = 255
 
 
 class ZombieFacing(StrEnum):
@@ -117,7 +116,6 @@ class Zombie(AnimatedSprite):
         *,
         world_x: float,
         world_y: float,
-        mirror_cache: MirrorCache,
         groups: pygame.sprite.LayeredDirty[Any] | None,
     ) -> None:
         """Load the zombie's sprite and place it in the world.
@@ -125,12 +123,10 @@ class Zombie(AnimatedSprite):
         Args:
             world_x: The frame's left edge in the world.
             world_y: The frame's top edge in the world.
-            mirror_cache: The scene's cache of mirrored frames.
             groups: The sprite group to join (a group of its own when None).
 
         """
         super().__init__(filename=str(SPRITES_DIRECTORY / f'{SPRITE_NAME}.toml'), groups=groups)
-        self.mirror_cache = mirror_cache
         self.spawn_at(world_x=world_x, world_y=world_y)
 
     def spawn_at(self, *, world_x: float, world_y: float) -> None:
@@ -320,9 +316,7 @@ class Zombie(AnimatedSprite):
         elif not self.is_playing:
             self.play(name)
         AnimatedSprite.update(self, dt)
-        self.mirror_cache.show_frame(
-            sprite=self, sprite_name=SPRITE_NAME, mirrored=self.facing is ZombieFacing.RIGHT
-        )
+        show_frame(sprite=self, mirrored=self.facing is ZombieFacing.RIGHT)
 
     def _crumble(self, dt: float) -> None:
         """Flash, crumble where it fell, fade the slippers, then leave the yard."""
@@ -337,15 +331,12 @@ class Zombie(AnimatedSprite):
             self.play('crumble')
             self._started_animation = 'crumble'
         AnimatedSprite.update(self, dt)
-        self.mirror_cache.show_frame(sprite=self, sprite_name=SPRITE_NAME, mirrored=False)
-        frame = self.drawn_frame_surface()
-        if self.flash_seconds > TIME_TOLERANCE:
-            self.image = white_silhouette(frame)
-            self.dirty = 1
-        elif self.dying_seconds > CRUMBLE_SECONDS + TIME_TOLERANCE:
-            left = 1.0 - (self.dying_seconds - CRUMBLE_SECONDS) / FADE_SECONDS
-            self.image = faded(frame, alpha=round(OPAQUE * left))
-            self.dirty = 1
+        # The flash, then the fade: the engine's look, applied after lighting
+        tint = WHITE_FLASH if self.flash_seconds > TIME_TOLERANCE else None
+        alpha = None
+        if tint is None and self.dying_seconds > CRUMBLE_SECONDS + TIME_TOLERANCE:
+            alpha = fade_alpha(left=1.0 - (self.dying_seconds - CRUMBLE_SECONDS) / FADE_SECONDS)
+        show_frame(sprite=self, mirrored=False, tint=tint, alpha=alpha)
 
     @override
     def update(self: Self, dt: float = 0.016) -> None:

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pygame
 
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.render_target import display_surface
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -53,13 +54,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.log = FILM_STRIP_COORDINATOR_LOG
 
         # Internal state
-        self._creating_animation = False
-        self._creating_frame = False
         self._preserved_controller_selections: dict[int, Any] | None = None
         self.selected_strip: FilmStripWidget | None = None
 
     def _create_blank_frame(self, width: int, height: int, duration: float = 0.5) -> SpriteFrame:
-        """Create a blank frame with magenta background and proper alpha support.
+        """Create a blank frame, every pixel transparent, with proper alpha support.
 
         This is the canonical method for creating blank frames to ensure consistency
         across the codebase and proper per-pixel alpha support.
@@ -70,35 +69,26 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             duration: Frame duration in seconds (default: 0.5)
 
         Returns:
-            A new SpriteFrame with magenta background and SRCALPHA support
+            A new SpriteFrame, every pixel transparent (the key), with SRCALPHA support
 
         """
         from glitchygames.sprites.animated import SpriteFrame
 
         # Create surface with SRCALPHA to support per-pixel alpha transparency
         surface = pygame.Surface((width, height), pygame.SRCALPHA)
-        surface.fill((255, 0, 255))  # Magenta background
+        surface.fill(TRANSPARENCY_KEY_COLOR)  # Transparent, like the frame's pixels
 
         # Create the SpriteFrame
         frame = SpriteFrame(surface, duration=duration)
 
-        # Initialize pixel data (magenta with full alpha)
-        frame.pixels = [(255, 0, 255, 255)] * (width * height)
+        # Every pixel transparent: the key, magenta at alpha 0
+        frame.pixels = [TRANSPARENCY_KEY_COLOR] * (width * height)
 
         return frame
 
     def _create_film_strips(self, groups: pygame.sprite.LayeredDirty | None) -> None:  # type: ignore[type-arg]
         """Create film strips for the current animated sprite - handles all loading scenarios."""
         self._log_film_strip_debug_state()
-
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-            or not self.editor.canvas.animated_sprite
-        ):
-            LOG.debug('DEBUG: _create_film_strips returning early - conditions not met')
-            return
 
         animated_sprite = self.editor.canvas.animated_sprite
         LOG.debug(f'DEBUG: _create_film_strips proceeding with animated_sprite: {animated_sprite}')
@@ -137,9 +127,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # No need to force_redraw() all strips here.
         self.update_film_strip_visibility()
 
-        # Select the first film strip and set its frame 0 as active
+        # Select the first film strip and set its frame 0 as active: no undo step, as a load
+        # selects (there is nothing to go back to)
         LOG.debug('DEBUG: About to call _select_initial_film_strip')
-        self._select_initial_film_strip()
+        with self.editor.selection_not_recorded():
+            self._select_initial_film_strip()
 
         # OLD SYSTEM REMOVED - Using new multi-controller system instead
 
@@ -225,10 +217,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         film_strip.set_animated_sprite(single_anim_sprite)
         film_strip.strip_index = strip_index  # type: ignore[attr-defined] # ty: ignore[missing-attribute]  # Track which strip this is
 
-        # CRITICAL FIX: Ensure all frames in the single animation sprite have proper image data
-        # This fixes the issue where film strips show empty gray squares
-        self._ensure_frames_have_image_data(single_anim_sprite)
-
         # Update the layout to calculate frame positions
         LOG.debug(f'Updating layout for film strip {strip_index} ({anim_name})')
         film_strip.update_layout()
@@ -288,33 +276,12 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         film_strip_sprite.force_redraw()
 
     def _log_film_strip_debug_state(self) -> None:
-        """Log debug state for film strip creation diagnostics."""
-        LOG.debug(f"DEBUG: hasattr(self.editor, 'canvas'): {hasattr(self.editor, 'canvas')}")
-        if not hasattr(self.editor, 'canvas'):
-            return
-        LOG.debug(f'DEBUG: self.editor.canvas: {self.editor.canvas}')
-        if not self.editor.canvas:
-            return
+        """Log the canvas sprite and its animations, for film strip creation diagnostics."""
+        animated_sprite = self.editor.canvas.animated_sprite
+        LOG.debug(f'DEBUG: self.editor.canvas.animated_sprite: {animated_sprite}')
         LOG.debug(
-            "DEBUG: hasattr(self.editor.canvas, 'animated_sprite'):"
-            f' {hasattr(self.editor.canvas, "animated_sprite")}',
+            f'DEBUG: self.editor.canvas.animated_sprite._animations: {animated_sprite._animations}',  # type: ignore[reportPrivateUsage]
         )
-        if not hasattr(self.editor.canvas, 'animated_sprite'):
-            return
-        LOG.debug(
-            f'DEBUG: self.editor.canvas.animated_sprite: {self.editor.canvas.animated_sprite}',
-        )
-        if not self.editor.canvas.animated_sprite:
-            return
-        LOG.debug(
-            "DEBUG: hasattr(self.editor.canvas.animated_sprite, '_animations'):"
-            f' {hasattr(self.editor.canvas.animated_sprite, "_animations")}',
-        )
-        if hasattr(self.editor.canvas.animated_sprite, '_animations'):
-            LOG.debug(
-                'DEBUG: self.editor.canvas.animated_sprite._animations:'
-                f' {self.editor.canvas.animated_sprite._animations}',  # type: ignore[reportPrivateUsage]
-            )
 
     def _ensure_default_animation_exists(self, animated_sprite: AnimatedSprite) -> None:
         """Ensure there's always at least one animation with one frame for film strip creation."""
@@ -326,11 +293,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         frame_width = self.editor.canvas.pixels_across
         frame_height = self.editor.canvas.pixels_tall
-        frame_surface = pygame.Surface((frame_width, frame_height))
-        frame_surface.fill((255, 0, 255))  # Magenta background
+        frame_surface = pygame.Surface((frame_width, frame_height), pygame.SRCALPHA)
+        frame_surface.fill(TRANSPARENCY_KEY_COLOR)  # Transparent, like the frame's pixels
 
         default_frame = SpriteFrame(frame_surface)
-        default_frame.set_pixel_data([(255, 0, 255)] * (frame_width * frame_height))
+        default_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (frame_width * frame_height))
 
         animated_sprite._animations = {'default': [default_frame]}  # type: ignore[reportPrivateUsage]
         animated_sprite._animation_order = ['default']  # type: ignore[reportPrivateUsage]
@@ -367,102 +334,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         film_strip_width = max(300, available_width)
 
         return int(film_strip_x), int(film_strip_width)
-
-    def _create_frame_image_from_pixels(self, frame: SpriteFrame, frame_idx: int) -> None:
-        """Create a frame's image surface from its pixel data.
-
-        Args:
-            frame: The sprite frame object.
-            frame_idx: Frame index for debug logging.
-
-        """
-        try:
-            surface = self._surface_from_frame_pixel_data(frame)
-        except pygame.error, AttributeError, TypeError, ValueError, IndexError:
-            LOG.exception(f'DEBUG: Failed to create image for frame {frame_idx}')
-            return
-
-        if surface is None:
-            return
-
-        frame.image = surface
-        LOG.debug(f'DEBUG: Created image for frame {frame_idx} from pixel data')
-
-    @staticmethod
-    def _surface_from_frame_pixel_data(frame: SpriteFrame) -> pygame.Surface | None:
-        """Paint a frame's pixel data onto a new surface of the frame's size.
-
-        Args:
-            frame: The sprite frame object.
-
-        Returns:
-            The painted surface, or None when the frame has no pixel data.
-
-        """
-        pixel_data = frame.get_pixel_data()
-        if not pixel_data:
-            return None
-
-        width, height = frame.get_size()
-        surface = pygame.Surface((width, height), pygame.SRCALPHA)
-
-        for i, color in enumerate(pixel_data):
-            if i < width * height:
-                surface.set_at((i % width, i // width), color)
-
-        return surface
-
-    def _create_default_magenta_frame(self, frame: SpriteFrame, frame_idx: int) -> None:
-        """Create a default magenta frame image and pixel data.
-
-        Args:
-            frame: The sprite frame object.
-            frame_idx: Frame index for debug logging.
-
-        """
-        try:
-            width, height = frame.get_size()
-            surface = pygame.Surface((width, height), pygame.SRCALPHA)
-            surface.fill((255, 0, 255, 255))
-            frame.image = surface
-            frame.set_pixel_data([(255, 0, 255, 255)] * (width * height))
-        except pygame.error, AttributeError, TypeError, ValueError:
-            LOG.exception(f'DEBUG: Failed to create default frame for frame {frame_idx}')
-        else:
-            LOG.debug(f'DEBUG: Created default magenta frame for frame {frame_idx}')
-
-    def _ensure_frames_have_image_data(self, animated_sprite: AnimatedSprite) -> None:
-        """Ensure all frames in the animated sprite have proper image data.
-
-        This fixes the issue where film strips show empty gray squares because
-        frames don't have their image property properly set.
-        """
-        if not hasattr(animated_sprite, '_animations') or not animated_sprite._animations:  # type: ignore[reportPrivateUsage]
-            return
-
-        LOG.debug('DEBUG: Ensuring frames have image data')
-
-        for anim_name, frames in animated_sprite._animations.items():  # type: ignore[reportPrivateUsage]
-            LOG.debug(f"DEBUG: Checking animation '{anim_name}' with {len(frames)} frames")
-
-            for frame_idx, frame in enumerate(frames):
-                if not frame:
-                    continue
-
-                has_image = hasattr(frame, 'image') and frame.image is not None  # type: ignore[reportUnnecessaryComparison]
-                has_pixel_data = (
-                    hasattr(frame, 'get_pixel_data') and frame.get_pixel_data() is not None  # type: ignore[reportUnnecessaryComparison]
-                )
-
-                LOG.debug(
-                    f'DEBUG: Frame {frame_idx}: has_image={has_image},'
-                    f' has_pixel_data={has_pixel_data}',
-                )
-
-                if not has_image and has_pixel_data:
-                    self._create_frame_image_from_pixels(frame, frame_idx)
-                elif not has_image and not has_pixel_data:
-                    self._create_default_magenta_frame(frame, frame_idx)
 
     def _select_initial_film_strip(self) -> None:
         """Select the first film strip and set its frame 0 as active on initialization."""
@@ -623,7 +494,19 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         return f'strip_{strip_number}'
 
     def _add_new_animation(self, insert_after_index: int | None = None) -> None:
-        """Add a new animation (film strip) and scroll to it.
+        """Add a new animation (film strip), select its first frame and scroll to it.
+
+        One undo step: selecting the new animation is part of adding it, not a step of its own.
+
+        Args:
+            insert_after_index: Index to insert the new strip after (None for end)
+
+        """
+        with self.editor.selection_not_recorded():
+            self._add_and_select_new_animation(insert_after_index)
+
+    def _add_and_select_new_animation(self, insert_after_index: int | None) -> None:
+        """Add a new animation and select it (``_add_new_animation`` makes it one undo step).
 
         Args:
             insert_after_index: Index to insert the new strip after (None for end)
@@ -677,31 +560,26 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Track animation creation for undo/redo
         if hasattr(self.editor, 'film_strip_operation_tracker'):
-            # Set flag to prevent frame selection tracking during animation creation
-            self._creating_animation = True
-            try:
-                # Create animation data for undo/redo
-                animation_data = {
-                    'frames': [
-                        {
-                            'width': animated_frame.image.get_width(),
-                            'height': animated_frame.image.get_height(),
-                            'pixels': animated_frame.pixels.copy()
-                            if hasattr(animated_frame, 'pixels')
-                            else [],
-                            'duration': animated_frame.duration,
-                        },
-                    ],
-                    'frame_count': 1,
-                }
+            # Create animation data for undo/redo
+            animation_data = {
+                'frames': [
+                    {
+                        'width': animated_frame.image.get_width(),
+                        'height': animated_frame.image.get_height(),
+                        'pixels': animated_frame.pixels.copy()
+                        if hasattr(animated_frame, 'pixels')
+                        else [],
+                        'duration': animated_frame.duration,
+                    },
+                ],
+                'frame_count': 1,
+            }
 
-                # Track animation addition for undo/redo
-                self.editor.film_strip_operation_tracker.add_animation_added(
-                    new_animation_name,
-                    animation_data,
-                )
-            finally:
-                self._creating_animation = False
+            # Track animation addition for undo/redo
+            self.editor.film_strip_operation_tracker.add_animation_added(
+                new_animation_name,
+                animation_data,
+            )
 
         # Add just the new strip incrementally instead of rebuilding all strips
         self._add_single_film_strip(new_animation_name, [animated_frame])
@@ -757,20 +635,16 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             'BitmapEditorScene: Selecting frame 0 of newly created animation'
             f" '{new_animation_name}'",
         )
-        # Set flag to prevent frame selection tracking during animation creation
-        self._creating_frame = True
-        try:
-            self.editor.canvas.show_frame(new_animation_name, 0)
+        # Not an undo step of its own (_add_new_animation pauses recording)
+        self.editor.canvas.show_frame(new_animation_name, 0)
 
-            # Update the undo/redo manager with the current frame for frame-specific operations
-            if hasattr(self.editor, 'undo_redo_manager'):
-                self.editor.undo_redo_manager.set_current_frame(new_animation_name, 0)
-                LOG.debug(
-                    'BitmapEditorScene: Updated undo/redo manager to track frame 0 of'
-                    f" '{new_animation_name}'",
-                )
-        finally:
-            self._creating_frame = False
+        # Update the undo/redo manager with the current frame for frame-specific operations
+        if hasattr(self.editor, 'undo_redo_manager'):
+            self.editor.undo_redo_manager.set_current_frame(new_animation_name, 0)
+            LOG.debug(
+                'BitmapEditorScene: Updated undo/redo manager to track frame 0 of'
+                f" '{new_animation_name}'",
+            )
 
         # Scroll to the new animation (last one)
         total_animations = len(self.editor.canvas.animated_sprite._animations)  # type: ignore[reportPrivateUsage]
@@ -815,11 +689,23 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.canvas.animated_sprite._update_surface_and_mark_dirty()  # type: ignore[reportPrivateUsage]
 
         # Force the canvas to redraw with the new frame
-        self.editor.canvas.dirty = 1
-        self.editor.canvas.force_redraw()
+        self.editor.canvas.request_redraw()
 
     def _delete_animation(self, animation_name: str, *, confirmed: bool = False) -> None:
-        """Delete an animation (film strip).
+        """Delete an animation (film strip), and select a frame of one that remains.
+
+        One undo step: the selection is part of the delete, not a step of its own.
+
+        Args:
+            animation_name: The name of the animation to delete
+            confirmed: If True, skip confirmation dialog and delete immediately
+
+        """
+        with self.editor.selection_not_recorded():
+            self._delete_animation_and_select(animation_name, confirmed=confirmed)
+
+    def _delete_animation_and_select(self, animation_name: str, *, confirmed: bool) -> None:
+        """Delete an animation and select another (``_delete_animation`` makes it one step).
 
         Args:
             animation_name: The name of the animation to delete
@@ -864,6 +750,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Switch to the first remaining animation and select the previous frame (one always
         # remains: the last animation is never deleted, see the check above)
+        # The selection is part of the delete (_delete_animation): one undo step brings the
+        # animation back
         remaining_animations = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
         self._select_animation_after_deletion(remaining_animations, animation_name)
 
@@ -899,6 +787,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 # The frame's pixels, read from its surface if it has no pixel list
                 'pixels': frame.get_pixel_data(),
                 'duration': frame.duration,
+                # The frame itself: undoing the delete puts this frame back, with its own history
+                'frame': frame,
             }
             animation_data['frames'].append(frame_data)
 
@@ -924,11 +814,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Try to select the previous frame in the remaining animation
         # If the deleted animation had frames, try to select a frame at a similar position
-        if (
-            hasattr(self.editor, 'selected_frame')
-            and self.editor.selected_frame is not None
-            and self.editor.selected_frame > 0
-        ):
+        if self.editor.selected_frame > 0:
             # Select the previous frame if available
             target_frame = max(0, self.editor.selected_frame - 1)
         else:
@@ -1184,62 +1070,40 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.film_strips = {}
         self.editor.film_strip_sprites = {}
 
-        # Create film strips if we have an animated sprite
-        LOG.debug('DEBUG: Checking conditions for _create_film_strips')
-        LOG.debug(f'DEBUG: hasattr(animated_sprite): {hasattr(self, "animated_sprite")}')
-        if (
-            hasattr(self.editor, 'canvas')
-            and self.editor.canvas
-            and hasattr(self.editor.canvas, 'animated_sprite')
-            and self.editor.canvas.animated_sprite
-        ):
-            LOG.debug(
-                f'DEBUG: self.editor.canvas.animated_sprite: {self.editor.canvas.animated_sprite}',
-            )
-            has_anims = hasattr(self.editor.canvas.animated_sprite, '_animations')
-            LOG.debug(f'DEBUG: hasattr(_animations): {has_anims}')
-            if hasattr(self.editor.canvas.animated_sprite, '_animations'):
-                LOG.debug(f'DEBUG: _animations: {self.editor.canvas.animated_sprite._animations}')  # type: ignore[reportPrivateUsage]
-                if self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
-                    LOG.debug('DEBUG: About to call _create_film_strips (first call)')
-                    self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
-                    LOG.debug('DEBUG: Finished calling _create_film_strips (first call)')
+        # Create film strips for the canvas sprite's animations
+        if self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+            LOG.debug('DEBUG: About to call _create_film_strips (first call)')
+            self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
+            LOG.debug('DEBUG: Finished calling _create_film_strips (first call)')
 
         # Set up parent scene reference for canvas
-        if hasattr(self.editor, 'canvas') and self.editor.canvas:
-            self.editor.canvas.parent_scene = self.editor  # type: ignore[reportAttributeAccessIssue] # ty: ignore[invalid-assignment]
+        self.editor.canvas.parent_scene = self.editor  # type: ignore[reportAttributeAccessIssue] # ty: ignore[invalid-assignment]
 
     def on_sprite_loaded(self, loaded_sprite: AnimatedSprite) -> None:
         """Handle when a new sprite is loaded - recreate film strips."""
         self.log.debug('=== _on_sprite_loaded called ===')
         LOG.debug(f'DEBUG: _on_sprite_loaded called with sprite: {loaded_sprite}')
-        LOG.debug(f'DEBUG: Sprite has animations: {hasattr(loaded_sprite, "_animations")}')
-        if hasattr(loaded_sprite, '_animations'):
-            LOG.debug(f'DEBUG: Sprite animations: {list(loaded_sprite._animations.keys())}')  # type: ignore[reportPrivateUsage]
+        LOG.debug(f'DEBUG: Sprite animations: {list(loaded_sprite._animations.keys())}')  # type: ignore[reportPrivateUsage]
 
         # Preserve controller selections before clearing film strips
         preserved_controller_selections = {}
-        if hasattr(self.editor, 'controller_selections'):
-            for controller_id, controller_selection in self.editor.controller_selections.items():
-                if controller_selection.is_active():
-                    animation, frame = controller_selection.get_selection()
-                    preserved_controller_selections[controller_id] = (animation, frame)
+        for controller_id, controller_selection in self.editor.controller_selections.items():
+            if controller_selection.is_active():
+                animation, frame = controller_selection.get_selection()
+                preserved_controller_selections[controller_id] = (animation, frame)
 
         # Store preserved selections for use in _create_film_strips
         self._preserved_controller_selections = preserved_controller_selections
 
         # Clear existing film strips
-        LOG.debug(f'DEBUG: Checking film_strips - hasattr: {hasattr(self, "film_strips")}')
-        if hasattr(self.editor, 'film_strips') and self.editor.film_strips:
-            self.log.debug('Clearing %s existing film strips', len(self.editor.film_strips))
-            LOG.debug(f'DEBUG: Clearing {len(self.editor.film_strips)} existing film strips')
-            for film_strip_sprite in self.editor.film_strip_sprites.values():
-                film_strip_sprite.kill()
-            self.editor.film_strips.clear()
-            self.editor.film_strip_sprites.clear()
+        self.log.debug('Clearing %s existing film strips', len(self.editor.film_strips))
+        for film_strip_sprite in self.editor.film_strip_sprites.values():
+            film_strip_sprite.kill()
+        self.editor.film_strips.clear()
+        self.editor.film_strip_sprites.clear()
 
         # Create new film strips for the loaded sprite
-        if loaded_sprite and loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
             self.log.debug(
                 'Creating new film strips for loaded sprite with %s animations',
                 len(loaded_sprite.animation_data),
@@ -1249,50 +1113,28 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             )
 
             # Update the canvas to use the loaded sprite's animations
-            if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                self.editor.canvas.animated_sprite = loaded_sprite
+            self.editor.canvas.animated_sprite = loaded_sprite
 
-                # CRITICAL FIX: Update the scene's animated_sprite reference to the loaded sprite
-                # This ensures film strips use the correct sprite data
-                self.editor.canvas.animated_sprite = loaded_sprite
+            # CRITICAL FIX: Update the scene's animated_sprite reference to the loaded sprite
+            # This ensures film strips use the correct sprite data
+            self.editor.canvas.animated_sprite = loaded_sprite
 
-                # Check if canvas needs resizing and resize if necessary
-                self.editor.canvas._check_and_resize_canvas(loaded_sprite)  # type: ignore[reportPrivateUsage]
+            # Check if canvas needs resizing and resize if necessary
+            self.editor.canvas._check_and_resize_canvas(loaded_sprite)  # type: ignore[reportPrivateUsage]
 
-                # Set the canvas to show the first frame of the first animation
-                first_animation = next(iter(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
-                self.editor.canvas.current_animation = first_animation
-                self.editor.canvas.current_frame = 0
+            # Set the canvas to show the first frame of the first animation
+            first_animation = next(iter(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
+            self.editor.canvas.current_animation = first_animation
+            self.editor.canvas.current_frame = 0
 
-                # Update the canvas interface to sync with the new sprite
-                self.editor.canvas.canvas_interface.set_current_frame(first_animation, 0)
+            # Update the canvas interface to sync with the new sprite
+            self.editor.canvas.canvas_interface.set_current_frame(first_animation, 0)
 
-                # Force the canvas to redraw with the new sprite
-                self.editor.canvas.force_redraw()
+            # Force the canvas to redraw with the new sprite
+            self.editor.canvas.request_redraw()
 
-                # Note: The loaded sprite will be configured to play by the film strip widgets
-                # The canvas should remain static for editing
-
-                # Initialize pixels if needed (for mock sprites)
-                self.log.debug(
-                    'Checking canvas pixels: has_pixels=%s, is_list=%s',
-                    hasattr(self.editor.canvas, 'pixels'),
-                    isinstance(getattr(self.editor.canvas, 'pixels', None), list),
-                )
-                if not hasattr(self.editor.canvas, 'pixels') or not isinstance(
-                    self.editor.canvas.pixels,
-                    list,
-                ):  # type: ignore[reportUnnecessaryIsInstance]
-                    self.log.debug('Initializing canvas pixels')
-                    # Create a blank pixel array
-                    pixel_count = self.editor.canvas.pixels_across * self.editor.canvas.pixels_tall
-                    self.editor.canvas.pixels = [
-                        (255, 0, 255, 255)
-                    ] * pixel_count  # Magenta background
-                    self.log.debug(
-                        'Canvas pixels initialized: len=%s',
-                        len(self.editor.canvas.pixels),
-                    )
+            # Note: The loaded sprite will be configured to play by the film strip widgets
+            # The canvas should remain static for editing
 
             LOG.debug('DEBUG: About to call _create_film_strips (second call)')
             self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
@@ -1343,6 +1185,29 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.selected_strip = film_strip_widget
 
         # OLD SYSTEM REMOVED - Using new multi-controller system instead
+
+    def select_frame_without_an_undo_step(self, animation: str, frame: int) -> bool:
+        """Select a frame as part of an action or of an undo: no undo step of its own.
+
+        The canvas, the editor's selection and the film strips all move to the frame, as a click
+        on it does (``on_film_strip_frame_selected``), and the undo manager's current frame
+        follows, so the next selection goes back to this one.
+
+        Args:
+            animation: The animation's name.
+            frame: The frame's index.
+
+        Returns:
+            True if the frame exists and is selected, False if it does not exist.
+
+        """
+        frames = self.editor.canvas.animated_sprite.animation_data.get(animation)
+        if frames is None or not 0 <= frame < len(frames):
+            LOG.warning('Cannot select %s[%s]: no such frame', animation, frame)
+            return False
+        with self.editor.selection_not_recorded():
+            self.on_film_strip_frame_selected(self.editor.film_strips[animation], animation, frame)
+        return True
 
     def _get_sprite_to_update_for_rename(self) -> AnimatedSprite | None:
         """Determine which sprite object to update for animation rename.
@@ -1439,18 +1304,13 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             new_name: The new animation name.
 
         """
-        try:
-            # Recalculate layout to update animation_layouts with new name
-            strip_widget.update_layout()
-            # Update bounding box (rect) after layout recalculation
-            if hasattr(strip_widget, '_update_height'):
-                strip_widget._update_height()  # type: ignore[reportPrivateUsage]
-            self._resize_film_strip_sprite_to_widget(strip_widget, new_name)
-        except (AttributeError, KeyError, TypeError, pygame.error) as e:
-            self.log.warning('FilmStripWidget layout update failed after rename: %s', e)
+        # Recalculate layout to update animation_layouts with new name
+        strip_widget.update_layout()
+        # Update bounding box (rect) after layout recalculation
+        strip_widget._update_height()  # type: ignore[reportPrivateUsage]
+        self._resize_film_strip_sprite_to_widget(strip_widget, new_name)
         # Ensure redraw
-        if hasattr(strip_widget, 'mark_dirty'):
-            strip_widget.mark_dirty()
+        strip_widget.mark_dirty()
 
     def _resize_film_strip_sprite_to_widget(
         self,
@@ -1530,7 +1390,15 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 strip_widget.animated_sprite.dirty = 1
 
     def on_animation_rename(self, old_name: str, new_name: str) -> None:
-        """Handle animation name changes from film strip editing."""
+        """Handle animation name changes from film strip editing.
+
+        One undo step: the canvas moving to the renamed animation is part of the rename.
+        """
+        with self.editor.selection_not_recorded():
+            self._rename_animation_and_follow_it(old_name, new_name)
+
+    def _rename_animation_and_follow_it(self, old_name: str, new_name: str) -> None:
+        """Rename an animation; the canvas and the selection follow it to its new name."""
         self.log.debug("BitmapEditorScene: Animation renamed from '%s' to '%s'", old_name, new_name)
 
         sprite_to_update = self._get_sprite_to_update_for_rename()
@@ -1559,6 +1427,12 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                     and self.editor.selected_animation == old_name
                 ):
                     self.editor.selected_animation = new_name
+
+                # The canvas shows the animation by name: follow it to its new name, or it keeps
+                # showing a name no animation has
+                canvas = self.editor.canvas
+                if canvas.current_animation == old_name:
+                    canvas.show_frame(new_name, canvas.current_frame)
 
                 self._rename_in_film_strips_dict(old_name, new_name)
 
@@ -1628,7 +1502,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         """
         # If we removed a frame before or at the current position, adjust the selected frame
-        if self.editor.selected_frame is not None and self.editor.selected_frame > 0:
+        if self.editor.selected_frame > 0:
             self.editor.selected_frame -= 1
         else:
             # If we were at frame 0 and removed it, stay at frame 0 (which is now the next
@@ -1676,10 +1550,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Adjust selected frame if necessary
         if (
-            hasattr(self.editor, 'selected_animation')
-            and self.editor.selected_animation == animation
-            and hasattr(self.editor, 'selected_frame')
-            and self.editor.selected_frame is not None
+            self.editor.selected_animation == animation
             and self.editor.selected_frame >= frame_index
         ):
             self._adjust_selected_frame_after_removal(animation, frame_index)
@@ -1688,13 +1559,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if hasattr(self.editor, 'film_strips') and self.editor.film_strips:
             for strip_name, strip_widget in self.editor.film_strips.items():
                 if strip_name == animation:
-                    # Update the selected_frame in the film strip widget. The editor's
-                    # selected_frame can be None (nothing selected); the widget needs an int,
-                    # so fall back to frame 0 in that case.
-                    editor_selected_frame = self.editor.selected_frame
-                    strip_widget.selected_frame = (
-                        editor_selected_frame if editor_selected_frame is not None else 0
-                    )
+                    strip_widget.selected_frame = self.editor.selected_frame
                     LOG.debug(
                         f'BitmapEditorScene: Updated film strip {strip_name} selected_frame to'
                         f' {strip_widget.selected_frame}',
@@ -2149,19 +2014,13 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         when the animation frame actually changes, so there is no need to
         blanket-dirty all strips here.
         """
-        if not (hasattr(self.editor, 'film_strips') and self.editor.film_strips):
-            return
-
-        film_strip_sprites = getattr(self.editor, 'film_strip_sprites', {})
-
         for strip_name, film_strip in self.editor.film_strips.items():
-            # Only update animations for visible strips
-            strip_sprite = film_strip_sprites.get(strip_name)
+            # Only update animations for visible strips (scrolled-off strips are hidden)
+            strip_sprite = self.editor.film_strip_sprites.get(strip_name)
             if strip_sprite and not strip_sprite.visible:
                 continue
 
-            if hasattr(film_strip, 'update_animations'):
-                film_strip.update_animations(self.editor.dt)
+            film_strip.update_animations(self.editor.dt)
 
     def refresh_all_film_strip_widgets(self, animation_name: str | None = None) -> None:
         """Refresh all film strip widgets to reflect current animation data.

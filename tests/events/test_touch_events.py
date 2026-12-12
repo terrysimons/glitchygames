@@ -11,9 +11,9 @@ import pygame._sdl2.touch
 import pytest
 
 from glitchygames.events import (
-    HashableEvent,
     TouchEvents,
     TouchEventStubs,
+    TouchFingerEvent,
     UnhandledEventError,
 )
 from glitchygames.events.touch import TouchEventManager
@@ -77,7 +77,7 @@ def finger_down_event():
         HashableEvent: The event.
 
     """
-    return HashableEvent(pygame.FINGERDOWN, touch_id=1, finger_id=1, x=0.5, y=0.5, pressure=1.0)
+    return TouchFingerEvent(pygame.FINGERDOWN, touch_id=1, finger_id=1, x=0.5, y=0.5, pressure=1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +110,7 @@ class TestTouchEvents:
         stub.options = dict(STRICT_EVENT_OPTIONS)
 
         # Test method calls — should raise UnhandledEventError (no logging before raise)
-        event = HashableEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100)
+        event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100)
         with pytest.raises(UnhandledEventError, match='Unhandled event'):
             stub.on_touch_down_event(event)
 
@@ -120,7 +120,7 @@ class TestTouchEvents:
         manager = TouchEventManager(game=scene)
 
         # Test touch down
-        event = HashableEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100)
+        event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100)
         manager.on_touch_down_event(event)
 
         # Verify the event was handled
@@ -134,7 +134,7 @@ class TestTouchEvents:
         manager = TouchEventManager(game=scene)
 
         # Test touch motion
-        event = HashableEvent(pygame.FINGERMOTION, finger_id=1, x=100, y=100, dx=10, dy=10)
+        event = TouchFingerEvent(pygame.FINGERMOTION, finger_id=1, x=100, y=100, dx=10, dy=10)
         manager.on_touch_motion_event(event)
 
         # Verify the event was handled
@@ -148,7 +148,7 @@ class TestTouchEvents:
         manager = TouchEventManager(game=scene)
 
         # Test touch up
-        event = HashableEvent(pygame.FINGERUP, finger_id=1, x=100, y=100)
+        event = TouchFingerEvent(pygame.FINGERUP, finger_id=1, x=100, y=100)
         manager.on_touch_up_event(event)
 
         # Verify the event was handled
@@ -161,7 +161,7 @@ class TestTouchEvents:
         scene = TouchRecordingScene()
         manager = TouchEventManager(game=scene)
 
-        event = HashableEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100)
+        event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100)
         manager.on_multi_touch_down_event(event)
 
         assert len(scene.touch_events_received) == 1
@@ -173,7 +173,7 @@ class TestTouchEvents:
         scene = TouchRecordingScene()
         manager = TouchEventManager(game=scene)
 
-        event = HashableEvent(pygame.FINGERMOTION, finger_id=1, x=100, y=100, dx=10, dy=10)
+        event = TouchFingerEvent(pygame.FINGERMOTION, finger_id=1, x=100, y=100, dx=10, dy=10)
         manager.on_multi_touch_motion_event(event)
 
         assert len(scene.touch_events_received) == 1
@@ -185,7 +185,7 @@ class TestTouchEvents:
         scene = TouchRecordingScene()
         manager = TouchEventManager(game=scene)
 
-        event = HashableEvent(pygame.FINGERUP, finger_id=1, x=100, y=100)
+        event = TouchFingerEvent(pygame.FINGERUP, finger_id=1, x=100, y=100)
         manager.on_multi_touch_up_event(event)
 
         assert len(scene.touch_events_received) == 1
@@ -198,9 +198,9 @@ class TestTouchEvents:
         manager = TouchEventManager(game=scene)
 
         for finger_id in range(5):
-            event = HashableEvent(pygame.FINGERDOWN, finger_id=finger_id, x=100, y=100)
+            event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=finger_id, x=100, y=100)
             manager.on_touch_down_event(event)
-            event = HashableEvent(
+            event = TouchFingerEvent(
                 pygame.FINGERMOTION,
                 finger_id=finger_id,
                 x=100,
@@ -209,7 +209,7 @@ class TestTouchEvents:
                 dy=10,
             )
             manager.on_touch_motion_event(event)
-            event = HashableEvent(pygame.FINGERUP, finger_id=finger_id, x=100, y=100)
+            event = TouchFingerEvent(pygame.FINGERUP, finger_id=finger_id, x=100, y=100)
             manager.on_touch_up_event(event)
 
         assert len(scene.touch_events_received) == 15
@@ -219,9 +219,9 @@ class TestTouchEvents:
         scene = TouchRecordingScene()
         manager = TouchEventManager(game=scene)
 
-        event = HashableEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100, pressure=0.8)
+        event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100, pressure=0.8)
         manager.on_touch_down_event(event)
-        event = HashableEvent(
+        event = TouchFingerEvent(
             pygame.FINGERMOTION,
             finger_id=1,
             x=100,
@@ -231,7 +231,7 @@ class TestTouchEvents:
             pressure=0.6,
         )
         manager.on_touch_motion_event(event)
-        event = HashableEvent(pygame.FINGERUP, finger_id=1, x=100, y=100, pressure=0.0)
+        event = TouchFingerEvent(pygame.FINGERUP, finger_id=1, x=100, y=100, pressure=0.0)
         manager.on_touch_up_event(event)
 
         assert len(scene.touch_events_received) == 3
@@ -247,11 +247,11 @@ class TestTouchEvents:
         positions = [(0, 0), (100, 100), (200, 200), (50, 150), (150, 50)]
 
         for x, y in positions:
-            event = HashableEvent(pygame.FINGERDOWN, finger_id=1, x=x, y=y)
+            event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=1, x=x, y=y)
             manager.on_touch_down_event(event)
-            event = HashableEvent(pygame.FINGERMOTION, finger_id=1, x=x, y=y, dx=5, dy=5)
+            event = TouchFingerEvent(pygame.FINGERMOTION, finger_id=1, x=x, y=y, dx=5, dy=5)
             manager.on_touch_motion_event(event)
-            event = HashableEvent(pygame.FINGERUP, finger_id=1, x=x, y=y)
+            event = TouchFingerEvent(pygame.FINGERUP, finger_id=1, x=x, y=y)
             manager.on_touch_up_event(event)
 
         assert len(scene.touch_events_received) == 15
@@ -270,7 +270,7 @@ class TestTouchEventProxyForwarding:
         manager = TouchEventManager(game=touch_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100)
+        event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=1, x=100, y=100)
         proxy.on_touch_down_event(event)
 
         assert touch_scene.touch_events_received == [('touch_down', event)]
@@ -280,7 +280,7 @@ class TestTouchEventProxyForwarding:
         manager = TouchEventManager(game=touch_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.FINGERMOTION, finger_id=1, x=110, y=110, dx=10, dy=10)
+        event = TouchFingerEvent(pygame.FINGERMOTION, finger_id=1, x=110, y=110, dx=10, dy=10)
         proxy.on_touch_motion_event(event)
 
         assert touch_scene.touch_events_received == [('touch_motion', event)]
@@ -290,7 +290,7 @@ class TestTouchEventProxyForwarding:
         manager = TouchEventManager(game=touch_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.FINGERUP, finger_id=1, x=100, y=100)
+        event = TouchFingerEvent(pygame.FINGERUP, finger_id=1, x=100, y=100)
         proxy.on_touch_up_event(event)
 
         assert touch_scene.touch_events_received == [('touch_up', event)]
@@ -300,7 +300,7 @@ class TestTouchEventProxyForwarding:
         manager = TouchEventManager(game=touch_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.FINGERDOWN, finger_id=2, x=200, y=200)
+        event = TouchFingerEvent(pygame.FINGERDOWN, finger_id=2, x=200, y=200)
         proxy.on_multi_touch_down_event(event)
 
         assert touch_scene.touch_events_received == [('multi_touch_down', event)]
@@ -310,7 +310,7 @@ class TestTouchEventProxyForwarding:
         manager = TouchEventManager(game=touch_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.FINGERMOTION, finger_id=2, x=210, y=210, dx=10, dy=10)
+        event = TouchFingerEvent(pygame.FINGERMOTION, finger_id=2, x=210, y=210, dx=10, dy=10)
         proxy.on_multi_touch_motion_event(event)
 
         assert touch_scene.touch_events_received == [('multi_touch_motion', event)]
@@ -320,7 +320,7 @@ class TestTouchEventProxyForwarding:
         manager = TouchEventManager(game=touch_scene)
         proxy = manager.proxies[0]
 
-        event = HashableEvent(pygame.FINGERUP, finger_id=2, x=200, y=200)
+        event = TouchFingerEvent(pygame.FINGERUP, finger_id=2, x=200, y=200)
         proxy.on_multi_touch_up_event(event)
 
         assert touch_scene.touch_events_received == [('multi_touch_up', event)]
@@ -419,7 +419,7 @@ class TestTouchManager:
         """
         manager = TouchEventManager(game=touch_scene)
 
-        touch_down_event = HashableEvent(
+        touch_down_event = TouchFingerEvent(
             pygame.FINGERDOWN,
             touch_id=1,
             finger_id=1,
@@ -430,7 +430,7 @@ class TestTouchManager:
         )
         manager.on_touch_down_event(touch_down_event)
 
-        touch_up_event = HashableEvent(
+        touch_up_event = TouchFingerEvent(
             pygame.FINGERUP,
             touch_id=1,
             finger_id=1,
@@ -441,7 +441,7 @@ class TestTouchManager:
         )
         manager.on_touch_up_event(touch_up_event)
 
-        touch_motion_event = HashableEvent(
+        touch_motion_event = TouchFingerEvent(
             pygame.FINGERMOTION,
             touch_id=1,
             finger_id=1,

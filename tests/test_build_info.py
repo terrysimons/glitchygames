@@ -40,6 +40,8 @@ from tests.harness import CHECKOUT_ENGINE_DIRECTORY
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The variables that point git at another repository than the one its directory is in, written
 # out by hand (build_info.REPOSITORY_LOCATION_VARIABLES must name each)
 REPOSITORY_LOCATION_VARIABLES = (

@@ -16,7 +16,7 @@ import pytest
 import sound_board_demo
 from glitchygames.audio import Sound
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from tests.demo_runs import engine_run_environment, run_demo_main
 
 if TYPE_CHECKING:
@@ -76,14 +76,14 @@ def scene() -> Generator[sound_board_demo.Game]:
     game.scene_manager.audio.stop_all(fade=0.005)
 
 
-def _key_down(scancode: int) -> HashableEvent:
+def _key_down(scancode: int) -> KeyEvent:
     """Return a key down event for a physical key.
 
     Returns:
         The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=scancode)
+    return KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=scancode)
 
 
 def _audio(scene: sound_board_demo.Game) -> AudioEngine:

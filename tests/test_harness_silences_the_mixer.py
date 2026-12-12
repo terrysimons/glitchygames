@@ -25,6 +25,8 @@ from tests.harness import (
     unreleased_live_stream_problems,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0
 
@@ -146,6 +148,7 @@ def test_a_patched_stream_left_unreleased_is_still_named(mocker):
     voice.stream.stop_now()
 
 
+@pytest.mark.expected_log('WARNING', 'game.audio.live', 'A live stream (str on channel')
 def test_a_dropped_stream_is_reported_on_the_test_that_dropped_it():
     """Dropped unreleased in a reference cycle: found, collected and reported at once."""
     voice = _live_voice_on_channel_zero()
@@ -160,6 +163,7 @@ def test_a_dropped_stream_is_reported_on_the_test_that_dropped_it():
     ]
 
 
+@pytest.mark.expected_log('WARNING', 'game.audio.live', 'A live stream (str on channel')
 def test_a_report_of_a_stream_collected_late_names_an_earlier_test():
     """A report this test's streams cannot explain came from a stream an earlier test leaked."""
     voice = _live_voice_on_channel_zero()
