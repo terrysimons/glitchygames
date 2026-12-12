@@ -1907,6 +1907,34 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
     test, or the static guard's rule widened).
   - That `circleci tests split --timings-type=filename` finds timings for the names given (no
     "no timing" lines in `test-results/test-split-messages-<pid>.txt`), on Linux and Windows.
+- **The offline gates disagree: compare-drivers refuses at once, test-random fails at the end**
+  (2026-12-11, the host-sleep triage's pushes). With no network, `nox -s compare-drivers` fails
+  at once, while `nox -s test-random` runs the whole suite and only then fails. Both need the
+  font cache filled first. Make them behave alike: both refuse at once, and the refusal names the
+  font-cache fill as what needs the network.
+- **basedpyright's `reportUnnecessaryTypeIgnoreComment` is off in every test environment**
+  (2026-12-11). `pyrightconfig.json` turns it on at the top level and off in each
+  `executionEnvironments` entry for tests (`tests`, each member's `tests`), so a `# type: ignore`
+  that no longer silences anything stays in the tests unnoticed. One was seen in the dt_demo
+  tests near line 58 on another branch; main's dt_demo tests hold none today. Owner call (it is
+  type-checker configuration): turn it on for tests and delete the dead ignores it finds, or
+  keep it off and say why in the config.
+- **Coverage's default core on Python 3.15 can record a branch that never ran, depending on test
+  order** (2026-12-11). With coverage 7.17.3's sys.monitoring core (the default on 3.15), three
+  tests run in one order, in one process, recorded
+  `src/apps/bitmappy/src/bitmappy/history/undo_redo.py`'s arc 503->507 (`_label_of`'s fallback)
+  without running it, and the impossible 504->506; the ctrace core (`COVERAGE_CORE=ctrace`)
+  recorded neither. So the 100% gate can pass on a branch no test takes.
+  - The reproducer (in `src/apps/bitmappy/tests/`, on the Bitmappy stack's branches, not on main
+    yet: `_label_of` and test C come with it): A
+    `test_bitmappy_undo_redo_expected_behavior.py::TestUndoAndRedoWalkBackAndForth::test_edits_across_frames`,
+    B `::test_edits_across_animations`, C
+    `test_bitmappy_undo_redo_manager.py::TestOneTimelineFailuresAndLimits::test_a_frame_not_followed_is_named_by_its_key`.
+    A, B, C records the phantom arc; C, A, B and any two of them do not; A alone records
+    504->506. Python 3.15.1 and 3.15.2 alike.
+  - Owner call: set `COVERAGE_CORE=ctrace` in the test sessions and CI (configuration), or report
+    it upstream with this reproducer and keep the default meanwhile. The upstream half could go
+    under "Upstream issues to file" below.
 
 ## Upstream issues to file
 
