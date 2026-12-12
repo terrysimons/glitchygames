@@ -3102,7 +3102,7 @@ def test_a_suite_run_on_a_mac_runs_under_caffeinate(stand_in_caffeinate, session
     session = RecordingSession(posargs=[])
     session.bin_paths = [str(session_environment)]
     noxfile._run_awake(
-        session,
+        session,  # ty: ignore[invalid-argument-type]
         'pytest',
         '-x',
         env={'SDL_VIDEODRIVER': 'dummy'},
@@ -3128,7 +3128,12 @@ def test_a_mac_session_whose_environment_lacks_pytest_fails(stand_in_caffeinate,
     session.bin_paths = [str(tmp_path / 'empty-environment' / 'bin')]
 
     with pytest.raises(RuntimeError, match="pytest is not installed in the session's environment"):
-        noxfile._run_awake(session, 'pytest', '-x', platform='darwin')
+        noxfile._run_awake(
+            session,  # ty: ignore[invalid-argument-type]
+            'pytest',
+            '-x',
+            platform='darwin',
+        )
     assert session.commands == []
 
 
@@ -3138,7 +3143,14 @@ def test_an_external_command_on_a_mac_is_left_to_path(stand_in_caffeinate, sessi
 
     session = RecordingSession(posargs=[])
     session.bin_paths = [str(session_environment)]
-    noxfile._run_awake(session, 'uv', 'run', 'pytest', external=True, platform='darwin')
+    noxfile._run_awake(
+        session,  # ty: ignore[invalid-argument-type]
+        'uv',
+        'run',
+        'pytest',
+        external=True,
+        platform='darwin',
+    )
 
     assert session.commands == [
         (*awake_prefix(caffeinate=stand_in_caffeinate), 'uv', 'run', 'pytest')
@@ -3155,7 +3167,13 @@ def test_a_suite_run_elsewhere_is_run_as_given(stand_in_caffeinate, platform):
     import noxfile
 
     session = RecordingSession(posargs=[])
-    noxfile._run_awake(session, 'pytest', '-x', platform=platform, success_codes=[0, 5])
+    noxfile._run_awake(
+        session,  # ty: ignore[invalid-argument-type]
+        'pytest',
+        '-x',
+        platform=platform,
+        success_codes=[0, 5],
+    )
 
     assert session.commands == [('pytest', '-x')]
     assert session.options['pytest', '-x'] == {
@@ -3171,7 +3189,14 @@ def test_an_external_command_elsewhere_stays_external(platform):
     import noxfile
 
     session = RecordingSession(posargs=[])
-    noxfile._run_awake(session, 'uv', 'run', 'pytest', external=True, platform=platform)
+    noxfile._run_awake(
+        session,  # ty: ignore[invalid-argument-type]
+        'uv',
+        'run',
+        'pytest',
+        external=True,
+        platform=platform,
+    )
 
     assert session.commands == [('uv', 'run', 'pytest')]
     assert session.options['uv', 'run', 'pytest']['external'] is True
@@ -3182,7 +3207,7 @@ def test_a_mac_without_caffeinate_runs_the_suite_as_given():
     import noxfile
 
     session = RecordingSession(posargs=[])
-    noxfile._run_awake(session, 'pytest', platform='darwin')
+    noxfile._run_awake(session, 'pytest', platform='darwin')  # ty: ignore[invalid-argument-type]
 
     assert session.commands == [('pytest',)]
     assert session.options['pytest',] == {'env': None, 'success_codes': None, 'external': 'error'}
@@ -3229,7 +3254,7 @@ def test_every_suite_session_stays_awake_on_a_mac(
         sessions[name] = session
     comparison = RecordingSession(posargs=[])
     noxfile._run_fingerprinted_tests(
-        comparison,
+        comparison,  # ty: ignore[invalid-argument-type]
         configuration={'name': 'dummy', 'environment': {}, 'runs_in_linux_container': False},
         directory=Path('runs/dummy-1'),
         arguments=[],
