@@ -359,3 +359,26 @@ branches' history had to be rewritten.
   frame that allocated it), use `uv run python -m scripts.memory_triage` (`collection`, `held`,
   `traced`, `per-test`). The November 2026 triage it came from is
   `bugs/2026-11-17-linux-test-memory-guard-stops.md`.
+
+## Timing the AI link against the game's quit
+
+**Intent:** when a test of a game with AI fails as if the link's control script had not run, see
+when each step happened, and show a timing dependency on purpose
+(`bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md`).
+
+- `scripts/triage_ai_link_timing.py` is a pytest plugin loaded on request, never by default:
+  `GLITCHYGAMES_TRIAGE_AI_LINK_LOG=timeline.jsonl PYTHONPATH=. uv run pytest -p
+  scripts.triage_ai_link_timing -n 0 <tests>`. Its docstring lists every event it records.
+- Per test that starts a link, one JSON line: the link's start (with the load average), the
+  control script's launch and return, `AiLink.stop()` and the state it left (`stopping`, with
+  every thread's stack, when its thread still ran), `GameEngine.start()`'s return with whether
+  the script had written its calls file, and three launches of the same script once the game
+  has gone.
+- `GLITCHYGAMES_TRIAGE_AI_LINK_DELAY_SECONDS` delays each launch on the link's thread (fault
+  injection: 1.5 s reproduced the 2026-12-11 failure before its fix);
+  `GLITCHYGAMES_TRIAGE_REPEAT=N` runs each selected test N times, for xdist to spread.
+- The guard for the class: `tests/leaked_state_guard.py` waits for any AI link thread still
+  running when a test ends until it ends (`WAITED_FOR_THREAD_NAMES`), so none reaches the next test,
+  and fails the test only if it is still running after `HANG_BACKSTOP_SECONDS`, told as hung with
+  every thread's stack. The AI test files make the link's stop wait the same way: in a test, its
+  1 s wait would be a deadline, not a product timing.

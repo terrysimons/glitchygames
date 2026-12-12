@@ -8,12 +8,12 @@ checks it after all of its teardown (a fixture is too early: pytest undoes ``moc
 leak). Each kind of state (``watch_process_state``) is put back where it can be, so one leak fails
 one test.
 
-What it judges: the environment (names only are told, never values), key repeat, live threads, the
-global random states, the interpreter's settings and pygame.freetype's default resolution
-(``SETTINGS``), logging and signal handlers. It
-does not judge what pytest or the harness puts back itself (warnings filters, sys.stdout, the SDL
-driver variables, faulthandler, child processes), nor what running an engine changes, which is
-reset (tests/engine_written_state.py).
+What it judges: the environment (names only are told, never values), key repeat, live threads (one
+in ``WAITED_FOR_THREAD_NAMES`` is waited for until it ends, failing only as hung), the global random
+states, the interpreter's settings and pygame.freetype's default resolution (``SETTINGS``), logging
+and signal handlers. It does not judge what pytest or the harness puts back itself (warnings
+filters, sys.stdout, the SDL driver variables, faulthandler, child processes), nor what running an
+engine changes, which is reset (tests/engine_written_state.py).
 
 Limits: a fixture wider than one test must not hold a change of these states between its tests (its
 first test would be failed, and the state put back under it). The umask is not read (reading it
@@ -26,12 +26,14 @@ pytest-timeout cancels its timer as the failure is reported (our runs use its th
 from __future__ import annotations
 
 import contextlib
+import faulthandler
 import gc
 import logging
 import os
 import random
 import signal
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,7 +42,7 @@ import numpy as np
 import pygame
 import pygame.freetype
 
-from glitchygames import clock
+from glitchygames import ai_link, clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -54,11 +56,21 @@ ENVIRONMENT = os.environ
 RAW_ENVIRONMENT: dict[Any, Any] = vars(ENVIRONMENT)['_data']
 # pytest's own: the test and phase running
 PYTEST_CURRENT_TEST = 'PYTEST_CURRENT_TEST'
-# How long all of a test's leftover threads together may take to end. Only a test that leaves one
-# waits. Short, so a stop that is slow fails as one that never comes does (the AI link once slept on
-# for up to a second after its stop gave up). Windows needs longer: a connect to a closed loopback
-# port, which no stop can end, takes seconds there (CI job 4022)
+# How long all of a test's leftover threads together may take to end, but for those in
+# WAITED_FOR_THREAD_NAMES. Only a test that leaves one waits. Short, so a stop that is slow fails as
+# one that never comes does. Windows got 5 s for the AI link's connect to a closed loopback port,
+# which takes seconds there (CI job 4022); that thread is now waited for on its own, and the longer
+# grace stays for any other thread's slower end on Windows (not measured since)
 THREAD_GRACE_SECONDS = 5.0 if sys.platform == 'win32' else 0.5
+# Engine threads waited for until they end, bounded only by HANG_BACKSTOP_SECONDS: their stop is
+# asked in the test's teardown, and each blocking step they take is bounded, so one still running
+# at the check is slow, not leaked, unless it never ends. A grace would be a wall-clock deadline
+# failing a healthy run as a leak (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-
+# alive.md). The AI console's threads are not here: its stop never waits for them, by design
+WAITED_FOR_THREAD_NAMES = frozenset({ai_link.THREAD_NAME})
+# How long a thread in WAITED_FOR_THREAD_NAMES may take to end before the test fails as hung:
+# longer than any one of its steps (the control script's 60 s timeout is the longest)
+HANG_BACKSTOP_SECONDS = ai_link.START_TIMEOUT_SECONDS + 30.0
 # Key repeat as pygame starts: off
 NO_KEY_REPEAT = (0, 0)
 # What numpy.random's own functions draw from
@@ -149,6 +161,10 @@ def watch_key_repeat() -> LeakCheck:
 def watch_threads() -> LeakCheck:
     """Watch the threads Python started (a C thread's stand-in, ``_DummyThread``, has no end).
 
+    The threads get THREAD_GRACE_SECONDS, together; one named in WAITED_FOR_THREAD_NAMES is waited
+    for until it ends, and fails the test only if it is still running after HANG_BACKSTOP_SECONDS,
+    told as hung with every thread's stack. Either way none reaches the next test unless it hung.
+
     Returns:
         The check; a thread cannot be ended, so the next test's watch starts with it.
 
@@ -161,12 +177,40 @@ def watch_threads() -> LeakCheck:
             for thread in threading.enumerate()
             if thread not in before and not isinstance(thread, threading._DummyThread)
         ]
+        waited_for = [thread for thread in started if thread.name in WAITED_FOR_THREAD_NAMES]
+        graced = [thread for thread in started if thread not in waited_for]
         deadline = clock.raw_counter_seconds() + THREAD_GRACE_SECONDS
-        for thread in started:
+        for thread in graced:
             thread.join(timeout=max(0.0, deadline - clock.raw_counter_seconds()))
-        return [f'the thread {thread.name!r} still runs' for thread in started if thread.is_alive()]
+        if waited_for:
+            hang_deadline = clock.raw_counter_seconds() + HANG_BACKSTOP_SECONDS
+            for thread in waited_for:
+                thread.join(timeout=max(0.0, hang_deadline - clock.raw_counter_seconds()))
+        leaks = [f'the thread {thread.name!r} still runs' for thread in graced if thread.is_alive()]
+        hung = [thread.name for thread in waited_for if thread.is_alive()]
+        if hung:
+            leaks.extend(
+                f'hung: the thread {name!r} did not end within {HANG_BACKSTOP_SECONDS} s of the '
+                'test: its stop hung, or the test never stopped it'
+                for name in hung
+            )
+            leaks.append(f"every thread's stack:\n{every_threads_stack()}")
+        return leaks
 
     return check
+
+
+def every_threads_stack() -> str:
+    """Return every thread's current stack, as faulthandler prints it.
+
+    Returns:
+        The stacks' text.
+
+    """
+    with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as dump:
+        faulthandler.dump_traceback(file=dump, all_threads=True)
+        dump.seek(0)
+        return dump.read()
 
 
 def numpy_random_state() -> dict[str, Any]:

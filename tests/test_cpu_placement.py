@@ -20,6 +20,7 @@ import pytest
 from glitchygames import cpu_placement
 from glitchygames.ai_link import (
     INSTALL_ROOT_ENVIRONMENT_VARIABLE,
+    STOP_STATES,
     AiLink,
     LinkState,
     ServiceLocations,
@@ -392,9 +393,13 @@ def started_service(*, engine: GameEngine, state: LinkState) -> None:
     """Have the engine's link report a state, then run the frame's first step, as the loop does.
 
     The link's thread sets the state; the main thread reads it as each frame pumps its events.
+    STOPPED is never set by hand: the link is stopped (ai_link.py rule 7).
     """
     assert engine.ai_link is not None
-    engine.ai_link.state = state
+    if state is LinkState.STOPPED:
+        engine.ai_link.stop()
+    else:
+        engine.ai_link.state = state
     required(engine.host, what="the running engine's host").sources.pump_events()
 
 
@@ -437,7 +442,7 @@ def test_a_start_that_fails_or_is_refused_never_pins(pinning, state):
 
 @pytest.mark.usefixtures('installed_with_placement')
 @pytest.mark.parametrize(
-    'state', [state for state in LinkState if state is not LinkState.CONNECTED]
+    'state', [state for state in LinkState if state not in {LinkState.CONNECTED, *STOP_STATES}]
 )
 def test_only_a_connected_link_pins(pinning, state, installed_with_placement):
     """pin_the_game_to_its_cores itself refuses every state but CONNECTED."""
@@ -448,6 +453,16 @@ def test_only_a_connected_link_pins(pinning, state, installed_with_placement):
     link.state = LinkState.CONNECTED
     assert cpu_placement.pin_the_game_to_its_cores(link=link) is True
     pinning.assert_called_once_with(cores=GAME_CORES)
+
+
+@pytest.mark.usefixtures('installed_with_placement')
+def test_a_stopped_link_never_pins(pinning, installed_with_placement):
+    """STOPPED comes only from a stop (ai_link.py rule 7), and pins nothing."""
+    link = AiLink(locations=ServiceLocations.in_one_folder(root=installed_with_placement))
+    link.stop()
+
+    assert cpu_placement.pin_the_game_to_its_cores(link=link) is False
+    pinning.assert_not_called()
 
 
 @pytest.mark.parametrize(
