@@ -284,8 +284,8 @@ def test_a_removal_during_another_threads_import_is_named_and_marked(
     assert newest.split('\n')[0].endswith('*** MAY OVERLAP AN IMPORT ***')
     assert 'pauses_mid_import' in newest.split('\n')[1]
     assert (
-        'thread: MainThread (the main thread), '
-        'during: test_probe.py::test_import_meets_a_removal' in newest
+        'thread: MainThread (ident ' in newest
+        and ', the main thread), during: test_probe.py::test_import_meets_a_removal' in newest
     )
     assert 'may overlap: pauses_mid_import (another thread)' in newest
     assert 'test_probe.py:' in newest

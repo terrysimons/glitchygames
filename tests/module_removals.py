@@ -11,6 +11,8 @@ run and reports it. The calls recorded are wrapped in Python (``wrapped_methods`
 - ``monkeypatch.delitem(sys.modules, ...)``, and ``monkeypatch.undo`` when it changed
   ``sys.modules``.
 
+Every entry names the thread (name and ident), a short stack, and the imports in progress.
+
 ``NOT_RECORDED`` is what this cannot see. CPython's dictionary watchers would see everything, but
 must not be used: their callback runs inside the dictionary operation, between CPython finding the
 entry's index and deleting by it, so Python code there lets another thread or a finalizer resize
@@ -97,6 +99,8 @@ class Removal(BaseModel):
     # True for a call that clears the dictionary before refilling it: every name leaves it a while
     whole_dictionary: bool
     thread_name: str
+    # The thread's ident, which names a thread that threading does not know
+    thread_ident: int = 0
     on_main_thread: bool
     test_node_id: str
     stack: tuple[str, ...]
@@ -246,6 +250,7 @@ class RemovalRecorder:
                 made_by=made_by,
                 whole_dictionary=whole_dictionary,
                 thread_name=name,
+                thread_ident=this_thread,
                 on_main_thread=this_thread == threading.main_thread().ident,
                 test_node_id=self.running_test_node_id,
                 stack=stack,
@@ -630,7 +635,10 @@ def removal_report(removal: Removal) -> str:
     lines = [
         f'#{removal.order} {removal.made_by}{mark}',
         f'  {removed}',
-        f'  thread: {removal.thread_name} ({main}), during: {removal.test_node_id}',
+        (
+            f'  thread: {removal.thread_name} (ident {removal.thread_ident}, {main}), '
+            f'during: {removal.test_node_id}'
+        ),
     ]
     ended = 'still running' if removal.load_event_after is None else f'#{removal.load_event_after}'
     lines.append(
