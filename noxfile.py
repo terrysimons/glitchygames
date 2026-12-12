@@ -23,7 +23,7 @@ import nox
 from nox.command import CommandFailed
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
     from types import ModuleType
 
 # Importing this file changes nothing in the process (tests import it:
@@ -178,6 +178,108 @@ _MEMBER_DISTRIBUTIONS = [
 # ---------------------------------------------------------------------------
 # Helper functions (reusable logic, not sessions themselves)
 # ---------------------------------------------------------------------------
+
+
+# What keeps a Mac awake while a session runs the suite (`_run_awake`): caffeinate's -i (no idle
+# sleep) and -s (no system sleep: honored on AC power only). Neither stops a lid-close sleep on
+# battery (bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md); tests/host_sleep_guard.py names
+# that case in the failing tests' reports
+_STAY_AWAKE_PROGRAM = 'caffeinate'
+_STAY_AWAKE_OPTIONS = ('-i', '-s')
+# How the command runs awake, under sh: caffeinate ($1) starts in the background asserting on
+# behalf of the shell's own pid (-w "$$"), and the shell then becomes the command (exec), so the
+# process nox started, signals and stops is the command itself, as without caffeinate (a
+# caffeinate in front would take nox's final SIGKILL and leave pytest running). caffeinate ends
+# when that pid ends, however it ends; the command's exit status is the session's
+_STAY_AWAKE_SCRIPT = f'"$1" {" ".join(_STAY_AWAKE_OPTIONS)} -w "$$" & shift; exec "$@"'
+
+
+def _stay_awake_program(*, platform: str = sys.platform) -> str | None:
+    """Return caffeinate's path on a Mac that has it; None elsewhere.
+
+    Args:
+        platform: ``sys.platform``. Only ``darwin``: Linux's unrelated ``caffeinate`` (the
+            caffeine package) takes other options.
+
+    Returns:
+        The program's path, or None (not macOS, or no caffeinate on PATH).
+
+    """
+    if platform != 'darwin':
+        return None
+    return shutil.which(_STAY_AWAKE_PROGRAM)
+
+
+def _run_awake(
+    session: nox.Session,
+    *command: str,
+    env: Mapping[str, str | None] | None = None,
+    success_codes: Iterable[int] | None = None,
+    external: bool | None = None,
+    platform: str = sys.platform,
+) -> bool | None:
+    """Run a command that runs the suite, keeping a Mac awake until it ends (``session.run``).
+
+    The one path by which every suite-running session (test, test-random, compare-drivers,
+    performance-test, test-markdown, and the Docker runs of test-linux-x11 and test-linux-ci)
+    runs its ``pytest``; tests/test_ci_config.py holds every ``pytest`` run in this file to it
+    (infra-test's own project excepted). Elsewhere than macOS, or without caffeinate, the
+    command is run as given. On macOS with caffeinate it runs through ``_STAY_AWAKE_SCRIPT``:
+    nox's Ctrl-C, SIGTERM and SIGKILL reach the command itself, and caffeinate ends with it.
+
+    A command that is not external must be the session environment's own, on every OS (the
+    owner, 2026-12-11): a session whose environment lacks ``pytest`` fails rather than run another
+    one from PATH (the project's editable one, where ``nox -s test`` promises the built wheel).
+    nox by default only warns there, so off the Mac the run gets nox's ``external='error'``; on
+    the Mac the command is looked up in ``session.bin_paths`` as nox does and the session fails
+    if it is missing, then run by its path. It cannot stop a lid-close sleep on battery
+    (tests/host_sleep_guard.py names that case).
+
+    Args:
+        session: The nox session.
+        command: The command, as ``session.run`` takes it.
+        env: ``session.run``'s environment overrides.
+        success_codes: ``session.run``'s exit codes that count as success.
+        external: True for a program outside the session's environment (``uv``, ``docker``);
+            otherwise the program must be in it (nox's ``'error'``). The sh that runs a command
+            awake is always external.
+        platform: ``sys.platform`` (``_stay_awake_program``); given only by tests, to run the
+            macOS path on any host.
+
+    Returns:
+        What ``session.run`` returns.
+
+    """
+    program = _stay_awake_program(platform=platform)
+    if program is None:
+        return session.run(
+            *command,
+            env=env,
+            success_codes=success_codes,
+            external=True if external is True else 'error',
+        )
+    first, *rest = command
+    bin_paths = session.bin_paths
+    if external is not True and bin_paths:
+        resolved = shutil.which(first, path=os.pathsep.join(bin_paths))
+        if resolved is None:
+            session.error(
+                f"{first} is not installed in the session's environment ({', '.join(bin_paths)}): "
+                'refusing to run another one from PATH'
+            )
+        first = resolved
+    return session.run(
+        'sh',
+        '-c',
+        _STAY_AWAKE_SCRIPT,
+        'sh',
+        program,
+        first,
+        *rest,
+        env=env,
+        success_codes=success_codes,
+        external=True,
+    )
 
 
 def _install_from_lockfile(session: nox.Session, *, all_extras: bool = True) -> None:
@@ -1166,11 +1268,12 @@ def test(session: nox.Session) -> None:
     # once, to both
     failed = False
     try:
-        session.run('pytest', *args, *WALL_CLOCK_EXCLUDED_PYTEST_ARGUMENTS)
+        _run_awake(session, 'pytest', *args, *WALL_CLOCK_EXCLUDED_PYTEST_ARGUMENTS)
     except CommandFailed:
         failed = True
     try:
-        session.run(
+        _run_awake(
+            session,
             'pytest',
             *args,
             *WALL_CLOCK_SERIAL_PYTEST_ARGUMENTS,
@@ -1268,7 +1371,7 @@ def test_markdown(session: nox.Session) -> None:
     _install_from_lockfile(session)
     _stamp_installed_engine(session)
     filled = _fill_font_cache(session)
-    session.run('pytest', *MARKDOWN_TEST_FILES, '--no-cov', '--dummy-only')
+    _run_awake(session, 'pytest', *MARKDOWN_TEST_FILES, '--no-cov', '--dummy-only')
     if not filled:
         session.error(_font_cache_fill_failure())
 
@@ -1605,7 +1708,8 @@ def test_random(session: nox.Session) -> None:
     # in one process, collecting only the files that hold them (WALL_CLOCK_TEST_FILES)
     failed = False
     try:
-        session.run(
+        _run_awake(
+            session,
             *shuffled,
             '-n',
             'auto',
@@ -1618,7 +1722,8 @@ def test_random(session: nox.Session) -> None:
     except CommandFailed:
         failed = True
     try:
-        session.run(
+        _run_awake(
+            session,
             *shuffled,
             '-n',
             '0',
@@ -1829,7 +1934,8 @@ def _run_in_linux_x11_container(
     )
     container_name = f'{_LINUX_X11_IMAGE}-{os.getpid()}'
     try:
-        session.run(
+        _run_awake(
+            session,
             'docker',
             'run',
             '--rm',
@@ -2323,7 +2429,8 @@ def test_linux_ci(session: nox.Session) -> None:
     container_name = f'glitchygames-linux-ci-{os.getpid()}'
     session.log(f'{image}: {resource_class} ({memory} memory, {cpus} CPU), {job_environment}')
     try:
-        session.run(
+        _run_awake(
+            session,
             'docker',
             'run',
             '--rm',
@@ -2850,7 +2957,8 @@ def _run_fingerprinted_tests(
             success_codes=_PYTEST_FINISHED_CODES,
         )
         return
-    session.run(
+    _run_awake(
+        session,
         'uv',
         'run',
         'pytest',
@@ -3372,7 +3480,8 @@ def performance_test(session: nox.Session) -> None:
 
     # Override addopts to avoid conflict with --cov flags from pyproject.toml. Its import mode
     # stays: pytest's default one changes sys.path as a tests package is entered
-    session.run(
+    _run_awake(
+        session,
         'pytest',
         '-o',
         'addopts=',

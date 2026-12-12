@@ -29,6 +29,8 @@ suite needs are declared here; the shared test harness (tests/harness.py) is one
 # glitchygames.testing.expected_logs registers the expected_log marker; a folder's conftest turns
 # on its guard (every WARNING-or-above record a test logs is one it declares); a file at the top of
 # tests/ turns it on for itself with tests.declared_warnings_only's fixture
+# tests.host_sleep_guard notes on a failing test's report, and at the run's end, that the host
+# slept during it (bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md); macOS and Linux only
 pytest_plugins = [
     'tests.harness',
     'pytester',
@@ -42,4 +44,5 @@ pytest_plugins = [
     'tests.import_failure_threads',
     'glitchygames.testing.expected_logs',
     'tests.declared_warnings_only',
+    'tests.host_sleep_guard',
 ]
