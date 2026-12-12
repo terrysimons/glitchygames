@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.exit_codes import ExitCode
 from glitchygames.sprites.catalog import (
     TAG_WEIGHT,
@@ -63,6 +64,7 @@ class TestReading:
             tags=('item', 'weapon', 'sword'),
         )
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.catalog', 'Skipping')
     def test_a_directory_is_read_recursively_skipping_what_is_not_a_sprite(self, library, caplog):
         """A TOML file without [sprite] is skipped quietly; one that is not TOML, with a warning."""
         (library / 'broken.toml').write_text('[sprite\n', encoding='utf-8')
@@ -71,6 +73,39 @@ class TestReading:
 
         assert [sprite.name for sprite in sprites] == ['Ghost', 'Shield', 'Iron Sword']
         assert 'broken.toml: not valid TOML' in caplog.text
+
+    def test_a_sprite_file_with_a_header_is_read_and_another_kind_of_file_is_not_a_sprite(
+        self, library
+    ):
+        """A sprite header is read through; a sound file's header makes it not a sprite."""
+        (library / 'headed.toml').write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "Headed"\n',
+            encoding='utf-8',
+        )
+        (library / 'sound.toml').write_text(
+            '[glitchygames]\nkind = "sounds"\nversion = 1\n\n[sprite]\nname = "Not a sprite"\n',
+            encoding='utf-8',
+        )
+
+        assert (
+            required(read_sprite_text(library / 'headed.toml'), what='the sprite text').name
+            == 'Headed'
+        )
+        assert read_sprite_text(library / 'sound.toml') is None
+
+    @pytest.mark.expected_log('WARNING', 'game.sprites.catalog', 'Skipping')
+    def test_a_sprite_file_newer_than_the_engine_reads_is_logged_and_skipped(self, library, caplog):
+        """The catalog names the file and says to update glitchygames, then goes on."""
+        (library / 'future.toml').write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 99\n\n[sprite]\nname = "Future"\n',
+            encoding='utf-8',
+        )
+
+        sprites = read_sprite_texts([library])
+
+        assert 'Future' not in [sprite.name for sprite in sprites]
+        assert 'future.toml: version 99 is newer than this engine reads' in caplog.text
+        assert 'update glitchygames' in caplog.text
 
     def test_a_file_and_its_directory_count_once(self, library):
         sprites = read_sprite_texts([library / 'sword.toml', library])

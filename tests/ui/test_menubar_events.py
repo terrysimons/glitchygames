@@ -99,7 +99,7 @@ class _StrangerSprite(pygame.sprite.DirtySprite):
         super().__init__(groups)
         self.name = 'Stranger'
         self.rect = pygame.Rect(rect)
-        self.image = pygame.Surface(self.rect.size)
+        self.image = pygame.Surface(pygame.Rect(rect).size)
         self.menu_items = {}
         self.handlers_called = []
 

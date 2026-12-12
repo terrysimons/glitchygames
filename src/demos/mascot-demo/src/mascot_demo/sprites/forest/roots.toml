@@ -1,0 +1,36 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "roots"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+pixels = """
+████████dd█████████dd███
+███████dd██████ddddaad██
+dddd███dd██ddddaaaaddadd
+daaadddaaddaaaddddd██ddd
+daaaaaaaaaadad██████████
+ddddddddddd█dd██████████
+█████████████dd█████████
+██████████████dd████████
+"""
+
+[colors]
+[colors."a"]
+red = 252
+green = 160
+blue = 68
+
+[colors."d"]
+red = 172
+green = 124
+blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+

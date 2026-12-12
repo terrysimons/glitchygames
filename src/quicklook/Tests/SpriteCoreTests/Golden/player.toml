@@ -1,29 +1,18 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "brave_adventurer"
-description = "Egyptian adventurer at 20x28, scaled 2x at runtime to 40x56"
+description = """Egyptian adventurer at 20x28, scaled 2x at runtime to 40x56"""
+color_budget = "Modern"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
 offset_y = 0
 width = 20
 height = 27
-
-
-[colors]
-"█" = { red = 255, green = 0, blue = 255 }
-"H" = { red = 40, green = 30, blue = 20 }
-"h" = { red = 60, green = 45, blue = 30 }
-"S" = { red = 180, green = 130, blue = 80 }
-"s" = { red = 150, green = 110, blue = 65 }
-"E" = { red = 30, green = 20, blue = 10 }
-"C" = { red = 220, green = 220, blue = 200 }
-"c" = { red = 190, green = 190, blue = 170 }
-"B" = { red = 160, green = 100, blue = 40 }
-"b" = { red = 130, green = 80, blue = 30 }
-"G" = { red = 180, green = 160, blue = 50 }
-"F" = { red = 140, green = 100, blue = 55 }
-"f" = { red = 120, green = 85, blue = 45 }
-"R" = { red = 160, green = 40, blue = 30 }
 
 # Idle - 2 frames
 [[animation]]
@@ -70,7 +59,6 @@ offset_y = 0
 width = 11
 height = 27
 
-
 [[animation.frame]]
 namespace = "idle"
 pixels = """
@@ -109,7 +97,6 @@ offset_x = 2
 offset_y = 0
 width = 12
 height = 27
-
 
 # Running - 4 frames
 [[animation]]
@@ -156,7 +143,6 @@ offset_y = 0
 width = 14
 height = 25
 
-
 [[animation.frame]]
 namespace = "running"
 pixels = """
@@ -195,7 +181,6 @@ offset_x = 3
 offset_y = 0
 width = 11
 height = 24
-
 
 [[animation.frame]]
 namespace = "running"
@@ -236,7 +221,6 @@ offset_y = 0
 width = 15
 height = 24
 
-
 [[animation.frame]]
 namespace = "running"
 pixels = """
@@ -275,7 +259,6 @@ offset_x = 1
 offset_y = 0
 width = 14
 height = 24
-
 
 # Jumping - 1 frame
 [[animation]]
@@ -322,7 +305,6 @@ offset_y = 0
 width = 19
 height = 24
 
-
 # Falling - 1 frame
 [[animation]]
 namespace = "falling"
@@ -367,6 +349,79 @@ offset_x = 0
 offset_y = 0
 width = 20
 height = 25
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."H"]
+red = 40
+green = 30
+blue = 20
+
+[colors."h"]
+red = 60
+green = 45
+blue = 30
+
+[colors."S"]
+red = 180
+green = 130
+blue = 80
+
+[colors."s"]
+red = 150
+green = 110
+blue = 65
+
+[colors."E"]
+red = 30
+green = 20
+blue = 10
+
+[colors."C"]
+red = 220
+green = 220
+blue = 200
+
+[colors."c"]
+red = 190
+green = 190
+blue = 170
+
+[colors."B"]
+red = 160
+green = 100
+blue = 40
+
+[colors."b"]
+red = 130
+green = 80
+blue = 30
+
+[colors."G"]
+red = 180
+green = 160
+blue = 50
+
+[colors."F"]
+red = 140
+green = 100
+blue = 55
+
+[colors."f"]
+red = 120
+green = 85
+blue = 45
+
+[colors."R"]
+red = 160
+green = 40
+blue = 30
+
 
 # Animation state transitions -- driven by physics context
 [[transition]]

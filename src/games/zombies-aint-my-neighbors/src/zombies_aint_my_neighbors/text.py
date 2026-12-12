@@ -1,7 +1,10 @@
 """Text for the game's screens: stacked lines of text and a centred picture.
 
-Fonts and single lines come from the engine (``glitchygames.fonts.font_manager``: ``bundled_font``,
-``fitted_font``, ``render_line``); this game asks for the bold font.
+Fonts and single lines come from the engine's one text path (``glitchygames.fonts.font_manager``:
+``bundled_font``, ``fitted_font``, ``render_line``): its fonts are cached (one per size and
+style) and follow ``--font-name``, ``--font-dpi`` and the antialias setting; this game asks for
+the bold face, and its sizes are absolute (a screen is laid out for them), so ``--font-size``
+does not scale them.
 
 Text is rendered once, when a scene is set up, and shown as sprites: a ``TextPicture`` swaps
 between images made in advance and is shown or hidden, so no frame renders text (master plan,
@@ -21,6 +24,8 @@ from glitchygames.sprites import Sprite
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from glitchygames.fonts.font_manager import TextFont
+
 type Colour = tuple[int, int, int]
 
 # The game's name: the window's title on the title, a stage and the game over, and the start of
@@ -31,7 +36,7 @@ GAME_NAME = "Zombies Ain't My Neighbors"
 LINE_GAP = 4
 
 
-def render_lines(*, font: pygame.font.Font, lines: Sequence[str], colour: Colour) -> pygame.Surface:
+def render_lines(*, font: TextFont, lines: Sequence[str], colour: Colour) -> pygame.Surface:
     """Render lines of text stacked and centred on one transparent image.
 
     Args:

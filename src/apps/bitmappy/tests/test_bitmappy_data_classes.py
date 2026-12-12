@@ -24,7 +24,6 @@ from bitmappy.constants import (
     DEBUG_LOG_FIRST_N_PIXELS,
     HAT_INPUT_MAGNITUDE_THRESHOLD,
     LARGE_SPRITE_DIMENSION,
-    MAGENTA_TRANSPARENT,
     MAX_COLOR_VALUE,
     MAX_COLORS_FOR_AI_TRAINING,
     MAX_PIXELS_ACROSS,
@@ -43,17 +42,11 @@ from bitmappy.models import (
     AIRequest,
     AIRequestState,
     AIResponse,
-    GGUnhandledMenuItemError,
-    MockEvent,
 )
 
 
 class TestConstants:
     """Test that all bitmappy constants have expected values."""
-
-    def test_magenta_transparent_value(self):
-        """Test magenta transparency color constant."""
-        assert MAGENTA_TRANSPARENT == (255, 0, 255)
 
     def test_transparent_glyph_is_block_character(self):
         """Test transparent glyph is the block character."""
@@ -142,30 +135,6 @@ class TestConstants:
     def test_min_film_strips_for_panel_positioning(self):
         """Test minimum film strips before AI panel positioning."""
         assert MIN_FILM_STRIPS_FOR_PANEL_POSITIONING == 2
-
-
-class TestMockEvent:
-    """Test the MockEvent Pydantic model."""
-
-    def test_mock_event_creation(self):
-        """Test creating a MockEvent with text."""
-        event = MockEvent(text='test.toml')
-        assert event.text == 'test.toml'
-
-    def test_mock_event_with_empty_text(self):
-        """Test MockEvent with empty text string."""
-        event = MockEvent(text='')
-        assert not event.text
-
-    def test_mock_event_with_path(self):
-        """Test MockEvent with a file path as text."""
-        event = MockEvent(text='/path/to/sprite.toml')
-        assert event.text == '/path/to/sprite.toml'
-
-    def test_mock_event_requires_text(self):
-        """Test MockEvent raises error without text field."""
-        with pytest.raises(ValueError, match='validation error'):
-            MockEvent()  # type: ignore[missing-argument]
 
 
 class TestAIRequest:
@@ -270,32 +239,3 @@ class TestAIRequestState:
         )
         assert state.training_examples is not None
         assert len(state.training_examples) == 1
-
-
-class TestGGUnhandledMenuItemError:
-    """Test the GGUnhandledMenuItemError exception class."""
-
-    def test_exception_is_exception_subclass(self):
-        """Test GGUnhandledMenuItemError inherits from Exception."""
-        assert issubclass(GGUnhandledMenuItemError, Exception)
-
-    def test_exception_can_be_raised(self):
-        """Test GGUnhandledMenuItemError can be raised and caught.
-
-        Raises:
-            GGUnhandledMenuItemError: Raised intentionally to test the exception class.
-
-        """
-        msg = 'Unknown menu item'
-        with pytest.raises(GGUnhandledMenuItemError, match='Unknown menu item'):
-            raise GGUnhandledMenuItemError(msg)
-
-    def test_exception_message_preserved(self):
-        """Test exception message is preserved."""
-        error = GGUnhandledMenuItemError('File menu not handled')
-        assert str(error) == 'File menu not handled'
-
-    def test_exception_with_empty_message(self):
-        """Test exception with empty message."""
-        error = GGUnhandledMenuItemError('')
-        assert not str(error)

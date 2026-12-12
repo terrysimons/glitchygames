@@ -5,7 +5,13 @@ from glitchygames.ui.buttons import ButtonSprite, CheckboxSprite
 from glitchygames.ui.inputs import ConfirmDialog, InputBox, InputDialog
 from glitchygames.ui.menus import MenuBar, MenuItem
 from glitchygames.ui.sliders import ColorChannel, ColorWellSprite, SliderSprite, TabControlSprite
-from glitchygames.ui.text_widgets import MultiLineTextBox, Scrollbar, TextBoxSprite, TextSprite
+from glitchygames.ui.text_widgets import (
+    MultiLineTextBox,
+    Scrollbar,
+    TextBoxSprite,
+    TextLine,
+    TextSprite,
+)
 
 __all__ = [
     'ButtonSprite',
@@ -22,5 +28,6 @@ __all__ = [
     'SliderSprite',
     'TabControlSprite',
     'TextBoxSprite',
+    'TextLine',
     'TextSprite',
 ]

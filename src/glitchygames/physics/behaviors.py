@@ -11,10 +11,15 @@ All behaviors implement the PhysicsBehavior protocol:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from glitchygames.physics.body import PhysicsBody
+
+# The frame rate per-update fractions are stated at: FrictionBehavior's coefficient is the fraction
+# of velocity one 1/60 s update removes, so games tuned at 60 Hz keep their feel at any rate. The
+# camera's smooth_factor uses the same reference (camera.REFERENCE_FPS)
+REFERENCE_FRAMES_PER_SECOND: Final[float] = 60.0
 
 
 @runtime_checkable
@@ -134,20 +139,32 @@ class AccelerationBehavior:
 class FrictionBehavior:
     """Velocity damping that simulates friction or air resistance.
 
-    Reduces velocity each frame by multiplying by (1 - coefficient).
-    A coefficient of 0.0 means no friction; 1.0 means instant stop.
+    Frame-rate independent: velocity is multiplied by ``(1 - coefficient) ** (dt * 60)``
+    (``REFERENCE_FRAMES_PER_SECOND``), so the same simulated time slows the body the same at any
+    frame rate. At 60 Hz one update multiplies by ``1 - coefficient``, what the coefficient meant
+    before it followed dt. A coefficient of 0.0 means no friction; 1.0 means an instant stop on
+    any update with time in it. A zero dt changes nothing.
 
     Args:
-        coefficient: Friction coefficient (0.0 to 1.0).
+        coefficient: Fraction of velocity removed per 1/60 s (0.0 to 1.0).
 
     """
 
     def __init__(self, coefficient: float = 0.1) -> None:
-        """Initialize friction behavior."""
+        """Initialize friction behavior.
+
+        Raises:
+            ValueError: For a coefficient outside 0.0 to 1.0: above 1.0, ``1 - coefficient`` is
+                negative and its fractional power is a complex number.
+
+        """
+        if not 0.0 <= coefficient <= 1.0:
+            message = f'Friction coefficient must be between 0.0 and 1.0, not {coefficient}'
+            raise ValueError(message)
         self.coefficient = coefficient
 
-    def compute_force(self, body: PhysicsBody, dt: float) -> tuple[float, float]:  # ruff: ignore[unused-method-argument]
-        """Apply friction by scaling velocity toward zero.
+    def compute_force(self, body: PhysicsBody, dt: float) -> tuple[float, float]:
+        """Apply friction by scaling velocity toward zero for dt seconds.
 
         Like AccelerationBehavior, this modifies velocity directly
         rather than returning a force.
@@ -156,7 +173,11 @@ class FrictionBehavior:
             Always (0, 0) -- velocity is modified directly.
 
         """
-        damping = 1.0 - self.coefficient
+        # Known follow-up (the fixed-point work, .ledger quantity inventory row 33): ** on a
+        # fractional exponent is libm pow, which may differ in the last bit across machines and
+        # the browser, on a gameplay path. Replays on one machine are exact; cross-machine ones
+        # are not guaranteed until this is integer arithmetic.
+        damping = (1.0 - self.coefficient) ** (dt * REFERENCE_FRAMES_PER_SECOND)
         body.velocity_x *= damping
         body.velocity_y *= damping
         return (0.0, 0.0)

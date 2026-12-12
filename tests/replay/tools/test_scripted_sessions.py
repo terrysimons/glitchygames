@@ -990,6 +990,7 @@ def in_stand_in_project(stand_in_project, monkeypatch) -> Path:
     ],
     ids=['no-input-script', 'no-controls-tail', 'a-placement-inside'],
 )
+@pytest.mark.expected_log('ERROR', 'game.tools', '--record-session:')
 @pytest.mark.usefixtures('in_stand_in_project')
 def test_a_session_that_cannot_be_recorded_is_refused_and_nothing_runs(
     tmp_path, mocker, caplog, given, logged
@@ -1058,6 +1059,7 @@ def test_the_game_flag_gives_the_recorder_the_session_it_was_asked_for(tmp_path,
     assert call.kwargs['random_seed'] == RANDOM_SEED
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--record-session: still running')
 @pytest.mark.usefixtures('in_stand_in_project')
 def test_a_tail_that_does_not_quit_the_game_is_unusable_input(tmp_path, mocker, caplog):
     """The tool's controls tail never quit the game: the recording does not end as it must."""
@@ -1074,6 +1076,7 @@ def test_a_tail_that_does_not_quit_the_game_is_unusable_input(tmp_path, mocker, 
     assert 'still running' in caplog.text
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--record-session: cannot write')
 @pytest.mark.usefixtures('in_stand_in_project')
 def test_a_session_that_cannot_be_written_is_cannot_write_output(tmp_path, caplog):
     """A recording whose directory can't be made exits CANNOT_WRITE_OUTPUT, naming the path."""

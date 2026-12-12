@@ -62,7 +62,13 @@ from typing import TYPE_CHECKING, Any, cast
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock, process
-from glitchygames.feature_flags import LUCID_CIRCUIT, flag_state, option_name
+from glitchygames.feature_flags import (
+    LUCID_CIRCUIT,
+    flag_state,
+    option_name,
+    reason_a_replay_forbids,
+    reason_headless_forbids,
+)
 from glitchygames.state.paths import platform_data_home
 
 if TYPE_CHECKING:
@@ -113,8 +119,6 @@ MAXIMUM_INBOX_MESSAGES = 64
 # bin/ai-service.sh's exit code when no model fits in the memory free right now. The only copy:
 # glitchygames.ai.local_service reads it from here
 EXIT_NOT_ENOUGH_MEMORY = 3
-# Why a run playing a recording has no AI
-REPLAY_OFF_REASON = 'never used in a replay'
 
 
 class ServiceLocations(BaseModel):
@@ -496,16 +500,15 @@ def reason_lucid_circuit_is_off(*, options: Mapping[str, Any], in_replay: bool) 
         The reason (the flag's own, when the flag is off), or None for a run that may.
 
     """
-    if in_replay:
-        return REPLAY_OFF_REASON
+    replay_reason = reason_a_replay_forbids(in_replay=in_replay)
+    if replay_reason is not None:
+        return replay_reason
     lucid_circuit = flag_state(name=LUCID_CIRCUIT)
     if not lucid_circuit.on:
         return lucid_circuit.reason
     if not options.get(option_name(flag_name=LUCID_CIRCUIT)):
         return 'the options given do not turn it on'
-    if options.get('headless'):
-        return 'never used with --headless'
-    return None
+    return reason_headless_forbids(options=options)
 
 
 def create_link(*, options: Mapping[str, Any]) -> AiLink | None:

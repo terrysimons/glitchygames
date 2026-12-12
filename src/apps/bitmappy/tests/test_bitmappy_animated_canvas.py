@@ -46,9 +46,9 @@ class TestAnimatedCanvasSprite:
             pixel_height=16,
         )
 
-        # Create a film strip widget for testing
-        self.canvas.film_strip = FilmStripWidget(x=100, y=0, width=400, height=100)  # type: ignore[unresolved-attribute]
-        self.canvas.film_strip.set_animated_sprite(self.animated_sprite)  # type: ignore[unresolved-attribute]
+        # A film strip widget showing the canvas's sprite, as the editor's do
+        self.film_strip = FilmStripWidget(x=100, y=0, width=400, height=100)
+        self.film_strip.set_animated_sprite(self.animated_sprite)
 
     @staticmethod
     def _create_test_animated_sprite():
@@ -190,12 +190,11 @@ class TestAnimatedCanvasSprite:
 
     def test_film_strip_integration(self):
         """Test that film strip widget is created and integrated."""
-        assert isinstance(self.canvas.film_strip, FilmStripWidget)  # type: ignore[unresolved-attribute]
-        assert self.canvas.film_strip.animated_sprite == self.animated_sprite  # type: ignore[unresolved-attribute]
+        assert self.film_strip.animated_sprite is self.animated_sprite
 
     def test_film_strip_frame_selection(self):
         """Test that clicking on film strip changes the current frame."""
-        film_strip = self.canvas.film_strip  # type: ignore[unresolved-attribute]
+        film_strip = self.film_strip
 
         # Click the middle of the idle animation's frame 1 thumbnail (clicks are in the
         # film strip's own coordinates, like its frame layouts). The editor gives each
@@ -282,7 +281,6 @@ class TestAnimatedCanvasSpriteEdgeCases:
     def test_empty_animated_sprite():
         """Test creating canvas with empty animated sprite."""
         empty_sprite = AnimatedSprite()
-        empty_sprite._frames = {}  # type: ignore[unresolved-attribute]
         empty_sprite._animations = {}
 
         canvas = AnimatedCanvasSprite(

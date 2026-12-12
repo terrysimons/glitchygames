@@ -1,0 +1,124 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "far_trunk"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+pixels = """
+████dddddddd████
+████ddaadaad████
+████ddaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████daaaaaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████ddaaaaad████
+████daaaaaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████daaadaad████
+████ddaadaad████
+████daaadaad████
+████daaadaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████ddaaaaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████ddaadaad████
+████daaadaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+████daaaaaad████
+███daaaaaaadd███
+███daaaadaadd███
+███daaaadaadd███
+██daaaaadaadad██
+█ddaaaaadaadaad█
+dadaaaaadaadaaad
+daaaaaaaaaaaaaad
+█dddaaaaaaaaddd█
+████dddddddd████
+"""
+
+[colors]
+[colors."a"]
+red = 168
+green = 16
+blue = 0
+
+[colors."d"]
+red = 136
+green = 20
+blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+

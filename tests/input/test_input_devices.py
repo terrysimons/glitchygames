@@ -38,7 +38,15 @@ from glitchygames.input.input_devices import (
     recorded_devices,
     scene_start_devices_record,
 )
-from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.input.state import (
+    ControllerAxes,
+    ControllerButtons,
+    DeviceAxes,
+    DeviceButtons,
+    DeviceHats,
+    InputSnapshot,
+    set_current_input,
+)
 from glitchygames.live_sources import LiveSources
 from glitchygames.recording import json_safe_value
 from glitchygames.sources import install_sources
@@ -135,8 +143,15 @@ def _install(*, is_controller_answers: dict[int, bool] | None = None) -> ReplayD
     return registry
 
 
-def _set_snapshot(**device_fields: object) -> None:
-    """Make a snapshot holding the given device fields this frame's input."""
+def _set_snapshot(
+    *,
+    device_axes: DeviceAxes | None = None,
+    device_buttons: DeviceButtons | None = None,
+    device_hats: DeviceHats | None = None,
+    controller_axes: ControllerAxes | None = None,
+    controller_buttons: ControllerButtons | None = None,
+) -> None:
+    """Make a snapshot holding the given device fields (None: empty) this frame's input."""
     set_current_input(
         snapshot=InputSnapshot(
             pressed_scancodes=frozenset(),
@@ -144,7 +159,11 @@ def _set_snapshot(**device_fields: object) -> None:
             mouse_position=(0, 0),
             mouse_buttons=(False, False, False),
             mouse_focused=True,
-            **device_fields,
+            device_axes=device_axes or {},
+            device_buttons=device_buttons or {},
+            device_hats=device_hats or {},
+            controller_axes=controller_axes or {},
+            controller_buttons=controller_buttons or {},
         )
     )
 
@@ -351,6 +370,11 @@ class TestSynchronize:
 
         assert [device.instance_id for device in changes.added] == [5]
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.input_devices',
+        'Device 5 was not opened through the devices door; ignored',
+    )
     def test_a_device_the_door_did_not_open_is_ignored(self, caplog):
         """A device without a door descriptor (opened around the door) is never added."""
         _install()
@@ -363,6 +387,11 @@ class TestSynchronize:
         assert changes.added == ()
         assert 'Device 5 was not opened through the devices door' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.input_devices',
+        'Device 9 was not opened through the devices door; ignored',
+    )
     def test_a_controller_the_door_did_not_open_is_ignored(self, caplog):
         """A controller without a door descriptor is never added either."""
         _install()
@@ -375,6 +404,11 @@ class TestSynchronize:
         assert changes.added == ()
         assert 'Device 9 was not opened through the devices door' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.input_devices',
+        'Device 5 was not opened through the devices door; ignored',
+    )
     def test_auto_mode_reads_a_device_without_a_descriptor_as_not_waiting(self, caplog):
         """In auto mode the mapping question needs the descriptor; without one it is skipped."""
         _install()
@@ -471,6 +505,11 @@ class TestRecordedDevices:
         )
         assert recorded_devices(options={}, scene_start_devices=None).input_mode is InputMode.AUTO
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.input_devices',
+        "The recording names an unknown input mode 'paddle'; using auto",
+    )
     def test_an_unknown_mode_is_auto_and_logged(self, caplog):
         with caplog.at_level('WARNING', logger='game.input.input_devices'):
             recorded = recorded_devices(options={'input_mode': 'paddle'}, scene_start_devices=None)

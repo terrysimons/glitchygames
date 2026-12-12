@@ -79,15 +79,20 @@ uv run bitmappy --target-fps=120
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `-v`, `--version` | Print the version and exit (parsed but not implemented yet: BUGS.md #178, item 25) | -- |
+| `-v`, `--version` | Print the version and exit | -- |
 | `-s`, `--size` | Canvas size (e.g. `32x32`, `64x64`) | `32x32` |
+| `--file` | A sprite file (our sprite format or a PNG) to open on launch, as Load opens it; a bad path is reported in the editor | a new, blank sprite |
 
 #### Keyboard Controls
 
 | Key | Action |
 |-----|--------|
 | Control+click | Flood fill |
-| O | Toggle onion skinning |
+| E | Eraser on/off: painting leaves transparent pixels (picking a color turns it off) |
+| M (hold) | Show transparent pixels as magenta instead of the checkerboard while held (display only; nothing is painted) |
+| O | Onion skinning on/off. It starts off, at launch and for every opened or new sprite, so the first O always shows it. Turning it on with no frame of the animation marked by hand marks three frames, in place of the marks O made before: the current one and the next two (first frame), the one before and after (middle) or the two before (last frame); an animation of fewer frames marks all of them. Marked frames show a yellow dot on their film strip thumbnail while onion skinning is on. Marks stay on their frames when frames are added, deleted or moved |
+| Shift+click a film strip frame | Mark or unmark that frame as an onion layer by hand: O keeps hand marks (opening a sprite marks none) |
+| Right-click a film strip frame | Pick up that frame's color |
 | Control+Shift+Arrow | Move the current frame's pixels one pixel that way (hold to repeat, up to 10 pixels per press-and-hold; pixels moved past the edge are dropped when the keys come up; Control+Z undoes the whole move) |
 | B (controller) | Undo |
 | X (controller) | Redo |
@@ -188,7 +193,7 @@ Every example game is its own package, with its own code, tests and golden repla
 | Drawing Fire | `uv run drawing-fire` | `src/games/drawing-fire/` |
 | Zombies Ain't My Neighbors | `uv run zombies-aint-my-neighbors` | `src/games/zombies-aint-my-neighbors/` |
 
-Brave Adventurer is one project holding both games: the shared primitives (`brave_adventurer_core`), each game (`brave_adventurer`, the Classic edition, and `brave_adventurer_papyrus`, the Egyptian one) and a launcher (`brave_adventurer_modes`) that is its one console script. Its title screen offers Classic and Papyrus; `--game classic` or `--game papyrus` starts one at once. The demos (`dt_demo`, `joystick_demo`, `text_input_demo`) are members of the demos layer (`src/demos/dt-demo/`, console scripts `dt-demo`, `joystick-demo` and `text-input-demo`, each also `python -m <package>`), and Bitmappy is its own package, `src/apps/bitmappy/`.
+Brave Adventurer is one project holding both games: the shared primitives (`brave_adventurer_core`), each game (`brave_adventurer`, the Classic edition, and `brave_adventurer_papyrus`, the Egyptian one) and a launcher (`brave_adventurer_modes`) that is its one console script. Its title screen offers Classic and Papyrus; `--game classic` or `--game papyrus` starts one at once. The demos (`dt_demo`, `joystick_demo`, `mascot_demo`, `sound_board_demo`, `text_input_demo`) are members of the demos layer (each under `src/demos/`, for example `src/demos/dt-demo/`; console scripts `dt-demo`, `joystick-demo`, `mascot-demo`, `sound-board-demo` and `text-input-demo`, each also `python -m <package>`), and Bitmappy is its own package, `src/apps/bitmappy/`.
 
 ## Engine Options
 
@@ -265,12 +270,14 @@ The other replay options (`--replay-fps`, `--audit`, `--compare-processing`, `--
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--font-name` | Font to use: the bundled `Vera`, `VeraBd`, `VeraIt`, `VeraBI`, or a system font | `Vera` |
-| `--font-size` | Size of the default font (text that asks for no font of its own) | `14` |
-| `--font-dpi` | Resolution font sizes are scaled at (a size is in pixels at 72) | `72` |
+| `--font-name` | Font for the engine's text (screens, HUDs, widgets, the debug overlay, Bitmappy's menus): the bundled `Vera`, `VeraBd`, `VeraIt`, `VeraBI`, or a system font; a bold site picks the bold face. Exception: the channel 3 screen's digit | `Vera` |
+| `--font-size` | Size of the default font, and the scale of the other engine text sizes, in proportion to 14 (`28` draws that text twice as large). Exceptions: Zombies and Mr. Muncher keep absolute sizes (their layouts are fitted to them) | `14` |
+| `--font-dpi` | Resolution font sizes are scaled at (a size is in pixels at 72); reaches every engine font, absolute sizes included (not the channel 3 digit) | `72` |
 | `--font-bold`, `--font-italic` | Draw text bold or italic | `False` |
 | `--font-antialias`, `--no-font-antialias` | Antialias text (all but the channel 3 screen's digit) | on |
-| `--font-system` | `freetype` or `pygame` | `freetype` |
+| `--font-system` | `auto` (default): every site keeps the renderer it always used (widgets freetype, the games' and screens' text lines pygame.font), so the option changes nothing by default; `freetype` or `pygame`: every site draws with it (under `pygame` each text line is one pixel taller; under `freetype` a line's size can differ from pygame's by a pixel or two, never losing ink) | `auto` |
+
+The font fixes changed the default look on purpose, apart from `--font-system`: the pause and game-over screens, the Brave Adventurer and Clockwork Keep text and tab labels are bold Vera (they were pygame's default font); labels are centered on the font's line, so they share a baseline; slider letters and numbers are smaller (size 11); the film strip's frame counter sits clear of the border; the text input's text is centered vertically; the debug audio header is drawn at size 26, not scaled; Mr. Muncher's key hints are brighter; and Bitmappy honors `--font-name`.
 
 ### Controller Options
 

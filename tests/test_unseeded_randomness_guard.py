@@ -20,6 +20,8 @@ from tests.workspace_sources import scanned_source_files, write_project_with_mem
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # Modules in the package allowed to use unseeded randomness, and why. randomness.py draws
 # the master seed itself when no --random-seed is given; replay/tools/compare.py draws a token
 # for security, not gameplay (each --compare-trace child proves itself with it).

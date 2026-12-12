@@ -1,0 +1,52 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "leaf_cluster"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+pixels = """
+███████████████ddd██████████████
+██████████████daaadd████████████
+████████ddddddaaaadadddd████████
+██████ddaaaaaaaaaaaaaaaaddd█████
+█████ddaaaaaaaaaaaaaaaaadaad████
+████dadaaaaaaaaaaadaaaaaaaaad███
+███daaadaadddaaaaadaaaaaaaaaad██
+███daaadaaaaaaaaaaaaddaaaaaaad██
+██daadaaaaaaaadddaaaaaaaadaaaad█
+██daaaaaaaaaaaddddaaaaaaadaaaad█
+█daaaaaaaaaaaaaaddaaaaaaaaaaaad█
+█daaaaaadaadaaaaadaaddddaaaaaad█
+daaaaadaaaaadadaaaaaaaaaaaaaad██
+ddaaaddaaaadaaaaadaaaaaaaaaaad██
+█daaaaaaaaaaaaaaaaaaaaaaaaaaad██
+█daaaaaaaaaaaaaaaaaaaaaaaaaaad██
+██daaaaaaaaaaaaaaaaaaaaaaaaaad██
+███dadaaaaaaaaaaadddaaaaaaaad███
+████ddaaaaaaadaaadadddaaaaaad███
+█████daaaaaadaddaaaaaaaaaaad████
+██████dddaaaaaaaaaaaaadaadd█████
+█████████dddaaaaadadddddd███████
+████████████ddddddd█████████████
+████████████████████████████████
+"""
+
+[colors]
+[colors."a"]
+red = 0
+green = 168
+blue = 68
+
+[colors."d"]
+red = 0
+green = 120
+blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+

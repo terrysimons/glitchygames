@@ -65,10 +65,13 @@ from glitchygames import clock
 from glitchygames.audio.accounting import AudioAccountant, AudioFrameAccount
 from glitchygames.audio.buses import BusTree
 from glitchygames.audio.cache_inventory import clear as clear_cache
+from glitchygames.audio.cache_inventory import keep_newest_engine_versions
 from glitchygames.audio.disk_cache import (
     DISK_CACHE_LIMIT_BYTES,
+    ENGINE_DISK_CACHE_LIMIT_BYTES,
     SOUND_CACHE_ROOT_VARIABLE,
     DiskSoundCache,
+    engine_sounds_directory,
     sound_cache_root,
     sounds_directory,
 )
@@ -110,8 +113,13 @@ if TYPE_CHECKING:
 log: logging.Logger = logging.getLogger('game.audio.engine')
 
 
-def _disk_layer(*, game_name: str, root: Path | None) -> DiskSoundCache | None:
-    """Make cache ``disk``'s layer, or say once why there is none (it then runs as ``ram``).
+def _disk_layers(
+    *, game_name: str, root: Path | None
+) -> tuple[DiskSoundCache, DiskSoundCache] | None:
+    """Make cache ``disk``'s layers, or say once why there are none (it then runs as ``ram``).
+
+    The game's own folder, and the engine folder its own sounds are kept in once for every game
+    (disk_cache rule 1; plans/2026-12-03-engine-sound-cache.md).
 
     Args:
         game_name: The game's folder under the cache root (``sounds_directory``).
@@ -119,9 +127,9 @@ def _disk_layer(*, game_name: str, root: Path | None) -> DiskSoundCache | None:
             ``sound_cache_root()``'s.
 
     Returns:
-        The layer under ``sound_cache_root()``, or None with ``GLITCHYGAMES_SOUND_CACHE_ROOT``
-        empty (the test harness's setting). The browser has one too: its page keeps the files in
-        IndexedDB (disk_cache.py, rule 7).
+        The game's layer and the engine's under ``sound_cache_root()``, or None with
+        ``GLITCHYGAMES_SOUND_CACHE_ROOT`` empty (the test harness's setting). The browser has them
+        too: its page keeps the files in IndexedDB (disk_cache.py, rule 7).
     """
     root = sound_cache_root() if root is None else root
     if root is None:
@@ -130,6 +138,10 @@ def _disk_layer(*, game_name: str, root: Path | None) -> DiskSoundCache | None:
             SOUND_CACHE_ROOT_VARIABLE,
         )
         return None
+    # Named first: a name the cache refuses (``engine``, the engine folder's) sweeps nothing
+    game_directory = sounds_directory(
+        root=root, game=game_name, render_version=AUDIO_RENDER_VERSION
+    )
     # Pruning looks only at the current version's folder: sweep this game's older ones
     swept = clear_cache(root=root, game=game_name, stale_only=True)
     if swept.removed_sounds:
@@ -139,10 +151,21 @@ def _disk_layer(*, game_name: str, root: Path | None) -> DiskSoundCache | None:
             game_name,
             swept.freed_bytes,
         )
-    return DiskSoundCache(
-        directory=sounds_directory(root=root, game=game_name, render_version=AUDIO_RENDER_VERSION),
-        limit_bytes=DISK_CACHE_LIMIT_BYTES,
+    # Shared by games of different engine builds: a launch keeps its own version and the newest
+    # other (the owner, 2026-12-03), so two builds alternating never recompile each other's
+    engine_swept = keep_newest_engine_versions(root=root, render_version=AUDIO_RENDER_VERSION)
+    if engine_swept.removed_sounds:
+        log.info(
+            'Removed %d sounds of older render versions from the engine sound cache (%d bytes)',
+            engine_swept.removed_sounds,
+            engine_swept.freed_bytes,
+        )
+    game_layer = DiskSoundCache(directory=game_directory, limit_bytes=DISK_CACHE_LIMIT_BYTES)
+    engine_layer = DiskSoundCache(
+        directory=engine_sounds_directory(root=root, render_version=AUDIO_RENDER_VERSION),
+        limit_bytes=ENGINE_DISK_CACHE_LIMIT_BYTES,
     )
+    return game_layer, engine_layer
 
 
 # Impl spec 7.1 and 10.2: the library's channels (--sound-channels) and the unreserved ones left
@@ -378,7 +401,10 @@ class AudioEngine:
         self.waves: WaveRegistry = current_wave_registry()
         self.buses = BusTree()
         self.tuning = Tuning()
-        disk = _disk_layer(game_name=game_name, root=disk_root) if cache is CacheMode.DISK else None
+        layers = (
+            _disk_layers(game_name=game_name, root=disk_root) if cache is CacheMode.DISK else None
+        )
+        disk, engine_disk = layers if layers is not None else (None, None)
         if cache is CacheMode.DISK and disk is None:
             cache = CacheMode.RAM
         self.cache_mode = cache
@@ -402,6 +428,7 @@ class AudioEngine:
             memory_limit_bytes=memory_limit_bytes,
             is_playing=self._voices.is_playing_sound,
             disk=disk,
+            engine_disk=engine_disk,
         )
         # Scene classes' (package directory, sound directory), looked up once each
         self._scene_paths: dict[type, tuple[Path | None, Path | None]] = {}

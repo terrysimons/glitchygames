@@ -40,13 +40,16 @@ from tests.test_code_tree import git, write
 # at collection, where an import of fcntl would be a collection error before pytestmark applies
 fcntl = pytest.importorskip('fcntl')
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get('CI') == 'true',
-    reason=(
-        "The Raspberry Pi pre-push hook runs only on the owner's machine; "
-        'its tests run there, not in CI'
+pytestmark = [
+    pytest.mark.usefixtures('declared_warnings_only'),
+    pytest.mark.skipif(
+        os.environ.get('CI') == 'true',
+        reason=(
+            "The Raspberry Pi pre-push hook runs only on the owner's machine; "
+            'its tests run there, not in CI'
+        ),
     ),
-)
+]
 
 LEDGER = 'quality/replay-ledger'
 OTHER_ROW = f'{LEDGER}/tree-other-machine-row.json'

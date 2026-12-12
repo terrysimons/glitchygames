@@ -1,0 +1,21 @@
+[sprite]
+name = "legacy_twins"
+pixels = """
+ab█
+ba█
+"""
+
+[colors."a"]
+red = 200
+green = 40
+blue = 40
+
+[colors."b"]
+red = 200
+green = 40
+blue = 40
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255

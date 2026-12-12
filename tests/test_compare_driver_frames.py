@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 from PIL import Image
+from PIL.PngImagePlugin import PngImageFile
 from scripts.compare_driver_frames import main, parse_labelled_run, run
 
 from glitchygames.exit_codes import ExitCode
@@ -51,6 +52,8 @@ from glitchygames.testing.frame_fingerprints import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 FRAME_SIZE = (4, 3)
 RED = (200, 30, 40)
@@ -184,6 +187,39 @@ def png_chunks(path: Path) -> list[tuple[bytes, bytes]]:
     return chunks
 
 
+def open_animation(path: Path) -> PngImageFile:
+    """Open an animated PNG the comparison wrote (Pillow's PNG image has its frame count).
+
+    Returns:
+        The image.
+
+    Raises:
+        TypeError: The file is not a PNG.
+    """
+    image = Image.open(path)
+    if not isinstance(image, PngImageFile):
+        image.close()
+        msg = f'{path} is not a PNG: {type(image).__name__}'
+        raise TypeError(msg)
+    return image
+
+
+def rgb_at(image: Image.Image, point: tuple[int, int]) -> tuple[int, ...]:
+    """Read an RGB image's pixel as its channels.
+
+    Returns:
+        The channels.
+
+    Raises:
+        TypeError: The pixel is not a tuple of channels (the image is not multi-band).
+    """
+    pixel = image.getpixel(point)
+    if not isinstance(pixel, tuple):
+        msg = f'the pixel at {point} is {pixel!r}, not channels'
+        raise TypeError(msg)
+    return pixel
+
+
 def animation_durations(path: Path) -> list[int]:
     """Read each frame's duration (milliseconds) from an animated PNG.
 
@@ -192,7 +228,7 @@ def animation_durations(path: Path) -> list[int]:
 
     """
     durations = []
-    with Image.open(path) as animation:
+    with open_animation(path) as animation:
         for index in range(animation.n_frames):
             animation.seek(index)
             durations.append(animation.info['duration'])
@@ -764,7 +800,7 @@ class TestImagesReport:
         _game_speed, fixed = self.animations_of(reruns=stopped_reruns, output=tmp_path / 'out')
 
         width, height = WINDOW_FRAME_SIZE
-        with Image.open(fixed) as animation:
+        with open_animation(fixed) as animation:
             assert animation.n_frames == 11
             assert animation.size == (3 * width, height + WINDOW_ANIMATION_HEADER_HEIGHT)
             inside = (width // 2, WINDOW_ANIMATION_HEADER_HEIGHT + height // 4)
@@ -828,11 +864,11 @@ class TestImagesReport:
 
         width, height = WINDOW_FRAME_SIZE
         corner = (3, WINDOW_ANIMATION_HEADER_HEIGHT + height - 3)
-        with Image.open(fixed) as animation:
+        with open_animation(fixed) as animation:
             animation.seek(10)
             strip = animation.convert('RGB')
         # Frame 10 is grey 200: the stamp's box darkens the corner
-        assert max(strip.getpixel(corner)) < 200
+        assert max(rgb_at(strip, corner)) < 200
         assert strip.getpixel((width // 2, WINDOW_ANIMATION_HEADER_HEIGHT + height // 4)) == (
             200,
             200,
@@ -843,7 +879,7 @@ class TestImagesReport:
         """A red border on present 5's frame, on no other."""
         _game_speed, fixed = self.animations_of(reruns=stopped_reruns, output=tmp_path / 'out')
 
-        with Image.open(fixed) as animation:
+        with open_animation(fixed) as animation:
             borders = []
             for index in range(animation.n_frames):
                 animation.seek(index)
@@ -898,7 +934,7 @@ class TestImagesReport:
         _game_speed, fixed = self.animations_of(reruns=stopped_reruns, output=tmp_path / 'out')
 
         width = WINDOW_FRAME_SIZE[0]
-        with Image.open(fixed) as animation:
+        with open_animation(fixed) as animation:
             animation.seek(0)
             strip = animation.convert('RGB')
         # Frame 0 is black (grey 0): the header is drawn on its own background, not on it

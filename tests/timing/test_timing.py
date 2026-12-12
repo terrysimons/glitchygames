@@ -57,15 +57,32 @@ class TestConversionFunctions:
 class TestPygameTimer:
     """Test PygameTimer backend."""
 
-    def test_init(self):
+    def test_without_a_clock_given_it_reads_and_sleeps_on_the_clock_doors(self, mocker):
+        """None for get_ticks and delay: clock.py's raw pygame clock, looked up each time."""
+        mocker.patch('glitchygames.clock.raw_ticks_milliseconds', return_value=7)
+        delay = mocker.patch('glitchygames.clock.raw_delay')
         timer = PygameTimer()
-        assert timer._pg is not None
+
+        assert timer.ns_now() == 7_000_000
+        timer.sleep_until_next(deadline_ns=10_000_000)
+
+        delay.assert_called_once_with(3)
+
+    def test_a_clock_given_is_the_one_read_and_slept_on(self):
+        """The get_ticks and delay given replace pygame's."""
+        delays: list[int] = []
+        timer = PygameTimer(get_ticks=lambda: 4, delay=delays.append)
+
+        assert timer.ns_now() == 4_000_000
+        timer.sleep_until_next(deadline_ns=9_000_000)
+
+        assert delays == [5]
 
     def test_close_does_nothing(self):
         """The legacy backend holds nothing, so closing it (as the teardown does) is harmless."""
         timer = PygameTimer()
         timer.close()
-        assert timer._pg is not None
+        assert timer.ns_now() >= 0
 
     def test_ns_now_returns_positive(self):
         timer = PygameTimer()
@@ -653,9 +670,7 @@ def make_timer_on_fake_clock(*, backend: str, clock: FakeClock) -> FastTimer | P
     # about 2 GB in the 1,000-frame test (BUGS.md #85)
     if backend == 'fast':
         return FastTimer(read_counter_ns=clock.perf_counter_ns, sleep=clock.sleep)
-    timer = PygameTimer()
-    timer._pg = SimpleNamespace(time=SimpleNamespace(get_ticks=clock.get_ticks, delay=clock.delay))
-    return timer
+    return PygameTimer(get_ticks=clock.get_ticks, delay=clock.delay)
 
 
 def run_paced_frames(

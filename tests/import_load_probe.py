@@ -479,6 +479,19 @@ class LoadProbe:
         if self.not_recorded is not None:
             self.uninstall()
 
+    def _watched_code(self) -> CodeType:
+        """The code the events are set on: present once ``find_load_points`` has read it.
+
+        Returns:
+            The code.
+
+        Raises:
+            TypeError: There is no code (``install`` stops before watching then).
+        """
+        if self.code is None:
+            raise TypeError(NO_FUNCTION)
+        return self.code
+
     def _watch(self) -> None:
         """Claim the first free tool id, and set the events and the collector's hook."""
         for tool_id in TOOL_IDS:
@@ -494,7 +507,9 @@ class LoadProbe:
         # Local to this one code object: no other code runs any slower. CALL brings the pop's
         # C_RETURN and C_RAISE with it
         events = sys.monitoring.events
-        sys.monitoring.set_local_events(self.tool_id, self.code, events.LINE | events.CALL)
+        sys.monitoring.set_local_events(
+            self.tool_id, self._watched_code(), events.LINE | events.CALL
+        )
         gc.callbacks.append(self.on_collection)
 
     def uninstall(self) -> None:
@@ -508,7 +523,7 @@ class LoadProbe:
             return
         with contextlib.suppress(Exception):
             # Freeing the id clears the callbacks, but leaves a code object's own events set
-            sys.monitoring.set_local_events(tool_id, self.code, 0)
+            sys.monitoring.set_local_events(tool_id, self._watched_code(), 0)
         with contextlib.suppress(Exception):
             sys.monitoring.free_tool_id(tool_id)
 

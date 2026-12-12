@@ -18,6 +18,7 @@ import tomllib
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, override
 
 import pytest
 from src.apps.bitmappy.tests.ai_run_support import WINDOWED_ARGUMENTS, make_engine
@@ -34,13 +35,14 @@ from bitmappy.ai_manager import (
 from bitmappy.ai_worker import run_ai_worker_process
 from bitmappy.constants import (
     AI_VALIDATION_MAX_RETRIES,
-    MAGENTA_TRANSPARENT,
     TRANSPARENT_GLYPH,
 )
 from bitmappy.models import AIRequest, AIRequestState, AIResponse
 from glitchygames import ai_link, feature_flags
 from glitchygames.ai import build_refinement_messages, build_sprite_generation_messages
 from glitchygames.audio import reserve_inner_game_channels
+from glitchygames.checks import MissingValueError, required
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine import ExitCode
 from glitchygames.engine_context import EngineContext
 from glitchygames.inner_game import InnerGame
@@ -48,6 +50,18 @@ from glitchygames.process import OutputCapture, run_command
 from glitchygames.sources import pop_scoped_sources, push_scoped_sources
 from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
+from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, sprite_header_text
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from bitmappy.protocols import AICanvas
+    from glitchygames.events import HashableEvent
+
+# Both color keys at their defaults, as every file the writer writes declares them
+DEFAULT_COLOR_KEYS = {'color_budget': 'Modern', 'color_palette': '32-bit RGBA'}
 
 STATIC_SPRITE_TOML = (
     '[sprite]\nname = "ball"\npixels = """\n#.\n.#\n"""\n\n'
@@ -83,24 +97,27 @@ CHILD_TIMEOUT_SECONDS = 120.0
 DEFAULT_PROMPT_TEXT = 'Enter a description of the sprite you want to create:'
 
 
-class FakeQueue:
-    """A queue standing in for a multiprocessing.Queue between editor and worker."""
+class FakeQueue[ItemT]:
+    """A queue standing in for a multiprocessing.Queue between editor and worker.
+
+    It has the queue's methods the manager calls (``protocols.WorkerQueue``).
+    """
 
     def __init__(self) -> None:
         """Start empty and open."""
-        self.items: deque = deque()
+        self.items: deque[ItemT] = deque()
         self.closed = False
         self.put_error: BaseException | None = None
         self.get_error: BaseException | None = None
         self.close_error: BaseException | None = None
 
-    def put(self, item: object, timeout: float | None = None) -> None:
+    def put(self, obj: ItemT, *, block: bool = True, timeout: float | None = None) -> None:
         """Queue an item, or raise the configured error."""
         if self.put_error is not None:
             raise self.put_error
-        self.items.append(item)
+        self.items.append(obj)
 
-    def get_nowait(self) -> object:
+    def get_nowait(self) -> ItemT:
         """Take the oldest item.
 
         Returns:
@@ -179,21 +196,21 @@ class FakeProcess:
 
 
 class FakeCanvas:
-    """A canvas that loads sprite files into a real AnimatedSprite."""
+    """A canvas that loads sprite files into a real AnimatedSprite (``protocols.AICanvas``)."""
 
     def __init__(
         self,
         *,
-        pixels: list[tuple[int, ...]] | None = None,
+        pixels: Sequence[tuple[int, ...]] | None = None,
         pixels_across: int = 2,
         pixels_tall: int = 2,
     ) -> None:
         """Start with the given pixels and no sprite."""
-        self.pixels = pixels if pixels is not None else []
+        self.pixels: list[tuple[int, ...]] = list(pixels) if pixels is not None else []
         self.pixels_across = pixels_across
         self.pixels_tall = pixels_tall
-        self.animated_sprite = None
-        self.current_animation = None
+        self.animated_sprite: AnimatedSprite | None = None
+        self.current_animation: str | None = None
         self.loaded_paths: list[str] = []
         # Each loaded file's text, read at load time: the manager deletes an AI response's
         # temp file once it is loaded (BUGS.md #178 item 9)
@@ -201,15 +218,17 @@ class FakeCanvas:
         self.dirty = 0
         self.redraw_count = 0
 
-    def on_load_file_event(self, event: object) -> None:
-        """Load the event's file as the canvas sprite."""
-        self.loaded_paths.append(event.text)  # type: ignore[attr-defined]
-        self.loaded_contents.append(Path(event.text).read_text(encoding='utf-8'))  # type: ignore[attr-defined]
-        self.animated_sprite = SpriteFactory.load_sprite(filename=event.text)  # type: ignore[attr-defined]
+    def on_load_file_event(self, event: HashableEvent | str) -> None:
+        """Load the file (or the event's ``text``, the file) as the canvas sprite."""
+        path = event if isinstance(event, str) else str(event.text)
+        self.loaded_paths.append(path)
+        self.loaded_contents.append(Path(path).read_text(encoding='utf-8'))
+        self.animated_sprite = SpriteFactory.load_sprite(filename=path)
 
-    def force_redraw(self) -> None:
-        """Count redraws."""
+    def request_redraw(self) -> None:
+        """Count repaint requests and mark the canvas, as the real canvas's request does."""
         self.redraw_count += 1
+        self.dirty = 1
 
 
 def _write_sprite(*, tmp_path: Path, name: str, content: str) -> str:
@@ -232,11 +251,10 @@ def _canvas_with_sprite(*, tmp_path: Path, content: str) -> FakeCanvas:
 
     """
     canvas = FakeCanvas()
-    canvas.on_load_file_event(
-        SimpleNamespace(text=_write_sprite(tmp_path=tmp_path, name='canvas.toml', content=content)),
-    )
-    canvas.current_animation = next(iter(canvas.animated_sprite.animations))
-    first_frame = next(iter(canvas.animated_sprite.animations.values()))[0]
+    canvas.on_load_file_event(_write_sprite(tmp_path=tmp_path, name='canvas.toml', content=content))
+    sprite = required(canvas.animated_sprite, what='the loaded sprite')
+    canvas.current_animation = next(iter(sprite.animations))
+    first_frame = next(iter(sprite.animations.values()))[0]
     width, height = first_frame.image.get_size()
     canvas.pixels = [
         tuple(first_frame.image.get_at((x, y))) for y in range(height) for x in range(width)
@@ -245,31 +263,113 @@ def _canvas_with_sprite(*, tmp_path: Path, content: str) -> FakeCanvas:
     return canvas
 
 
-def _editor(*, canvas: object = None, with_debug_text: bool = True) -> SimpleNamespace:
+class StandInTextBox:
+    """The editor's AI text box (``protocols.TextBox``): only its text."""
+
+    def __init__(self) -> None:
+        """Start empty."""
+        self.text = ''
+
+
+class StandInEditor:
+    """An editor with only what AIManager reads (``protocols.AIEditorContext``).
+
+    No canvas or no text box is None, as an editor still being built has none.
+    """
+
+    def __init__(self, *, canvas: AICanvas | None = None, with_debug_text: bool = True) -> None:
+        """Hold the canvas, a text box (unless left out) and no other sprites."""
+        self.canvas = canvas
+        self.debug_text: StandInTextBox | None = StandInTextBox() if with_debug_text else None
+        self.all_sprites: list[object] = []
+
+
+def _editor(*, canvas: AICanvas | None = None, with_debug_text: bool = True) -> StandInEditor:
     """Build an editor context with an optional canvas and a debug text box.
 
     Returns:
         The editor.
 
     """
-    editor = SimpleNamespace(all_sprites=[])
-    if canvas is not None:
-        editor.canvas = canvas
-    if with_debug_text:
-        editor.debug_text = SimpleNamespace(text='')
-    return editor
+    return StandInEditor(canvas=canvas, with_debug_text=with_debug_text)
 
 
-def _manager_with_queues(editor: SimpleNamespace) -> AIManager:
+def _text_box(editor: StandInEditor) -> StandInTextBox:
+    """Return the editor's text box (the test built it with one).
+
+    Returns:
+        The text box.
+
+    """
+    return required(editor.debug_text, what="the editor's text box")
+
+
+def _fake_requests(manager: AIManager) -> FakeQueue[AIRequest | None]:
+    """Return the manager's request queue, a fake (``_manager_with_queues``).
+
+    Returns:
+        The fake queue.
+
+    """
+    request_queue = manager.ai_request_queue
+    assert isinstance(request_queue, FakeQueue)
+    return request_queue
+
+
+def _fake_responses(manager: AIManager) -> FakeQueue[tuple[str, AIResponse]]:
+    """Return the manager's response queue, a fake (``_manager_with_queues``).
+
+    Returns:
+        The fake queue.
+
+    """
+    response_queue = manager.ai_response_queue
+    assert isinstance(response_queue, FakeQueue)
+    return response_queue
+
+
+def _queued_requests(manager: AIManager) -> list[AIRequest]:
+    """Return the requests the manager queued (none of them the shutdown sentinel).
+
+    Returns:
+        The requests, oldest first.
+
+    """
+    return [required(request, what='a queued request') for request in _fake_requests(manager).items]
+
+
+def _sprite(canvas: FakeCanvas) -> AnimatedSprite:
+    """Return the sprite a canvas loaded (the test loaded one).
+
+    Returns:
+        The sprite.
+
+    """
+    return required(canvas.animated_sprite, what="the canvas's sprite")
+
+
+def _fake_process(manager: AIManager) -> FakeProcess:
+    """Return the manager's worker process, a fake.
+
+    Returns:
+        The fake process.
+
+    """
+    process = manager.ai_process
+    assert isinstance(process, FakeProcess)
+    return process
+
+
+def _manager_with_queues(editor: StandInEditor) -> AIManager:
     """Build a manager whose request and response queues are fakes.
 
     Returns:
         The manager.
 
     """
-    manager = AIManager(editor)  # type: ignore[arg-type]
-    manager.ai_request_queue = FakeQueue()  # type: ignore[assignment]
-    manager.ai_response_queue = FakeQueue()  # type: ignore[assignment]
+    manager = AIManager(editor)
+    manager.ai_request_queue = FakeQueue[AIRequest | None]()
+    manager.ai_response_queue = FakeQueue[tuple[str, AIResponse]]()
     return manager
 
 
@@ -319,22 +419,25 @@ class TestSetup:
 
     def test_starts_the_worker_process_with_both_queues(self, fake_process_class):
         """In the main process the worker is started as a daemon on the two queues."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         manager.setup()
 
         assert isinstance(manager.ai_process, FakeProcess)
-        assert manager.ai_process.started is True
-        assert manager.ai_process.daemon is True
-        assert manager.ai_process.target is run_ai_worker_process
-        assert manager.ai_process.args == (manager.ai_request_queue, manager.ai_response_queue)
+        assert _fake_process(manager).started is True
+        assert _fake_process(manager).daemon is True
+        assert _fake_process(manager).target is run_ai_worker_process
+        assert _fake_process(manager).args == (manager.ai_request_queue, manager.ai_response_queue)
         assert manager in ai_manager_module._RUNNING_AI_MANAGERS
         manager.cleanup()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error initializing AI worker process'
+    )
     def test_start_failure_leaves_ai_unavailable(self, fake_process_class):
         """A worker that cannot start leaves no queues or process behind."""
         fake_process_class.start_error = OSError('no fork')
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         manager.setup()
 
@@ -345,6 +448,9 @@ class TestSetup:
         )
         assert manager not in ai_manager_module._RUNNING_AI_MANAGERS
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error initializing AI worker process'
+    )
     def test_start_failure_closes_both_queues(self, mocker, fake_process_class):
         """A worker that cannot start closes the two queues it made (BUGS.md #178 item 10)."""
         fake_process_class.start_error = OSError('no fork')
@@ -356,12 +462,15 @@ class TestSetup:
             return created_queue
 
         mocker.patch.object(ai_manager_module.multiprocessing, 'Queue', recording_queue)
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         manager.setup()
 
         assert [created_queue.closed for created_queue in created_queues] == [True, True]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error initializing AI worker process'
+    )
     def test_a_queue_that_cannot_be_made_closes_the_one_that_was(self, mocker, fake_process_class):
         """The second queue failing (out of file descriptors): only the first exists to close."""
         created_queues: list[FakeQueue] = []
@@ -375,7 +484,7 @@ class TestSetup:
             return created_queue
 
         mocker.patch.object(ai_manager_module.multiprocessing, 'Queue', queue_then_failure)
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         manager.setup()
 
@@ -386,6 +495,11 @@ class TestSetup:
             None,
         )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Not in main process, AI processing not available',
+    )
     def test_outside_the_main_process_nothing_starts(self, mocker, fake_process_class):
         """A manager created in a child process does not start a worker."""
         mocker.patch.object(
@@ -393,7 +507,7 @@ class TestSetup:
             'current_process',
             return_value=SimpleNamespace(name='Process-1'),
         )
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         manager.setup()
 
@@ -407,17 +521,17 @@ class TestCleanup:
     def test_worker_that_exits_is_only_joined(self):
         """A worker that exits on the shutdown message is joined, not terminated."""
         manager = _manager_with_queues(_editor())
-        request_queue = manager.ai_request_queue
-        response_queue = manager.ai_response_queue
+        request_queue = _fake_requests(manager)
+        response_queue = _fake_responses(manager)
         process = FakeProcess()
-        manager.ai_process = process  # type: ignore[assignment]
+        manager.ai_process = process
 
         manager.cleanup()
 
-        assert list(request_queue.items) == [None]  # type: ignore[union-attr]
+        assert list(request_queue.items) == [None]
         assert process.calls == [f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})']
-        assert request_queue.closed is True  # type: ignore[union-attr]
-        assert response_queue.closed is True  # type: ignore[union-attr]
+        assert request_queue.closed is True
+        assert response_queue.closed is True
         assert (manager.ai_process, manager.ai_request_queue, manager.ai_response_queue) == (
             None,
             None,
@@ -429,7 +543,7 @@ class TestCleanup:
         manager = _manager_with_queues(_editor())
         process = FakeProcess()
         process.alive_answers.extend([True, False, False])
-        manager.ai_process = process  # type: ignore[assignment]
+        manager.ai_process = process
 
         manager.cleanup()
 
@@ -444,7 +558,7 @@ class TestCleanup:
         manager = _manager_with_queues(_editor())
         process = FakeProcess()
         process.alive_answers.extend([True, True, False])
-        manager.ai_process = process  # type: ignore[assignment]
+        manager.ai_process = process
 
         manager.cleanup()
 
@@ -456,36 +570,51 @@ class TestCleanup:
             'join(0.5)',
         ]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
+    )
     def test_join_error_still_kills_a_live_worker(self):
         """When joining fails, a worker that is still alive is killed in the final step."""
         manager = _manager_with_queues(_editor())
         process = FakeProcess()
         process.join_error = OSError('join failed')
         process.alive_answers.append(True)
-        manager.ai_process = process  # type: ignore[assignment]
+        manager.ai_process = process
 
         manager.cleanup()
 
         assert process.calls == [f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})', 'kill']
         assert manager.ai_process is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
+    )
     def test_error_in_the_final_liveness_check_is_ignored(self):
         """A process whose is_alive fails is still released."""
         manager = _manager_with_queues(_editor())
         process = FakeProcess()
         process.is_alive_error = RuntimeError('gone')
-        manager.ai_process = process  # type: ignore[assignment]
+        manager.ai_process = process
 
         manager.cleanup()
 
         assert manager.ai_process is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error closing request queue'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error closing response queue'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error sending shutdown signal'
+    )
     def test_queue_errors_do_not_stop_cleanup(self):
         """Failing to send the shutdown message or close the queues is logged, not raised."""
         manager = _manager_with_queues(_editor())
-        manager.ai_request_queue.put_error = ValueError('closed')  # type: ignore[union-attr]
-        manager.ai_request_queue.close_error = OSError('broken')  # type: ignore[union-attr]
-        manager.ai_response_queue.close_error = ValueError('broken')  # type: ignore[union-attr]
+        _fake_requests(manager).put_error = ValueError('closed')
+        _fake_requests(manager).close_error = OSError('broken')
+        _fake_responses(manager).close_error = ValueError('broken')
 
         manager.cleanup()
 
@@ -494,13 +623,13 @@ class TestCleanup:
     def test_shut_down_running_ai_workers_cleans_up_each_registered_manager(self):
         """Every registered manager is cleaned up and unregistered."""
         manager = _manager_with_queues(_editor())
-        request_queue = manager.ai_request_queue
+        request_queue = _fake_requests(manager)
         ai_manager_module._RUNNING_AI_MANAGERS.add(manager)
 
         shut_down_running_ai_workers()
 
         assert manager not in ai_manager_module._RUNNING_AI_MANAGERS
-        assert list(request_queue.items) == [None]  # type: ignore[union-attr]
+        assert list(request_queue.items) == [None]
         assert manager.ai_request_queue is None
 
 
@@ -514,26 +643,39 @@ class TestCheckResponses:
 
     def test_without_a_response_queue_nothing_happens(self):
         """A manager with no worker has nothing to check."""
-        AIManager(_editor()).check_responses()  # type: ignore[arg-type]
+        AIManager(_editor()).check_responses()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI response content is None, cannot save sprite',
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI worker reported error: BadRequestError: no credit',
+    )
     def test_queued_responses_are_processed(self):
         """Each queued response is processed; an empty one reports the worker's error."""
         editor = _editor()
         manager = _manager_with_queues(editor)
         manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='ball')
-        manager.ai_response_queue.put(  # type: ignore[union-attr]
+        _fake_responses(manager).put(
             ('request-1', AIResponse(content=None, error='BadRequestError: no credit')),
         )
 
         manager.check_responses()
 
-        assert editor.debug_text.text == 'AI request failed: BadRequestError: no credit'
+        assert _text_box(editor).text == 'AI request failed: BadRequestError: no credit'
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error checking AI responses'
+    )
     def test_queue_error_is_logged_not_raised(self, caplog):
         """A broken response queue is reported in the log."""
         manager = _manager_with_queues(_editor())
-        manager.ai_response_queue.get_error = OSError('broken pipe')  # type: ignore[union-attr]
+        _fake_responses(manager).get_error = OSError('broken pipe')
 
         with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.ai_integration'):
             manager.check_responses()
@@ -550,24 +692,30 @@ class TestCheckResponses:
 class TestOnTextSubmitEvent:
     """Test AIManager.on_text_submit_event."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI request queue is not available'
+    )
     def test_without_a_queue_reports_ai_unavailable(self):
         """With no worker, the debug text says AI processing is unavailable."""
         editor = _editor()
 
-        AIManager(editor).on_text_submit_event('a ball')  # type: ignore[arg-type]
+        AIManager(editor).on_text_submit_event('a ball')
 
-        assert editor.debug_text.text == 'AI processing not available'
+        assert _text_box(editor).text == 'AI processing not available'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI process is not alive'
+    )
     def test_dead_worker_reports_the_process_unavailable(self):
         """With a dead worker, nothing is submitted."""
         editor = _editor()
         manager = _manager_with_queues(editor)
-        manager.ai_process = FakeProcess()  # type: ignore[assignment]
+        manager.ai_process = FakeProcess()
 
         manager.on_text_submit_event('a ball')
 
-        assert editor.debug_text.text == 'AI process not available'
-        assert not manager.ai_request_queue.items  # type: ignore[union-attr]
+        assert _text_box(editor).text == 'AI process not available'
+        assert not _fake_requests(manager).items
 
     def test_new_sprite_request_uses_the_generation_messages(self, mocker):
         """Without a sprite on the canvas, a generation request with the examples is sent."""
@@ -575,12 +723,12 @@ class TestOnTextSubmitEvent:
         use_training_library(mocker, examples=training_examples)
         editor = _editor(canvas=FakeCanvas())
         manager = _manager_with_queues(editor)
-        manager.ai_process = FakeProcess()  # type: ignore[assignment]
-        manager.ai_process.alive_answers.append(True)
+        manager.ai_process = FakeProcess()
+        _fake_process(manager).alive_answers.append(True)
 
         manager.on_text_submit_event('  a red ball  ')
 
-        request = manager.ai_request_queue.items[0]  # type: ignore[union-attr]
+        request = _queued_requests(manager)[0]
         assert isinstance(request, AIRequest)
         assert request.messages == build_sprite_generation_messages(
             user_request='a red ball',
@@ -596,7 +744,7 @@ class TestOnTextSubmitEvent:
                 training_examples=training_examples,
             ),
         }
-        assert editor.debug_text.text == f'Processing AI request... (ID: {request.request_id})'
+        assert _text_box(editor).text == f'Processing AI request... (ID: {request.request_id})'
 
     def test_two_requests_in_one_frame_get_different_ids(self):
         """Request ids stay unique when the wall clock stands still."""
@@ -605,7 +753,7 @@ class TestOnTextSubmitEvent:
         manager.on_text_submit_event('one')
         manager.on_text_submit_event('two')
 
-        first_request, second_request = manager.ai_request_queue.items  # type: ignore[union-attr]
+        first_request, second_request = _queued_requests(manager)
         assert first_request.request_id != second_request.request_id
 
     def test_sprite_on_the_canvas_makes_a_refinement_request(self, tmp_path):
@@ -617,7 +765,7 @@ class TestOnTextSubmitEvent:
 
         manager.on_text_submit_event('make it blink faster')
 
-        request = manager.ai_request_queue.items[0]  # type: ignore[union-attr]
+        request = _queued_requests(manager)[0]
         request_state = manager.pending_ai_requests[request.request_id]
         assert '[[animation]]' in request_state.last_sprite_content
         assert request_state.conversation_history == history
@@ -629,15 +777,18 @@ class TestOnTextSubmitEvent:
             include_animation_hint=True,
         )
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error submitting AI request'
+    )
     def test_failed_submission_is_reported(self):
         """A request that cannot be queued leaves no pending request."""
         editor = _editor()
         manager = _manager_with_queues(editor)
-        manager.ai_request_queue.put_error = OSError('queue full')  # type: ignore[union-attr]
+        _fake_requests(manager).put_error = OSError('queue full')
 
         manager.on_text_submit_event('a ball')
 
-        assert editor.debug_text.text == 'Error: Failed to submit AI request'
+        assert _text_box(editor).text == 'Error: Failed to submit AI request'
         assert manager.pending_ai_requests == {}
 
 
@@ -645,12 +796,12 @@ class TestGatherTrainingExamplesFromFrame:
     """Test AIManager._gather_training_examples_from_frame."""
 
     def test_empty_frame_uses_the_regular_examples(self, mocker):
-        """An all-magenta frame falls back to the training examples."""
+        """An all-transparent frame falls back to the training examples."""
         training_examples = [{'name': 'tree'}]
         use_training_library(mocker, examples=training_examples)
-        canvas = FakeCanvas(pixels=[MAGENTA_TRANSPARENT] * 4)
+        canvas = FakeCanvas(pixels=[TRANSPARENCY_KEY_COLOR] * 4)
 
-        examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('tree')  # type: ignore[arg-type]
+        examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('tree')
 
         assert examples == training_examples
 
@@ -658,7 +809,7 @@ class TestGatherTrainingExamplesFromFrame:
         """A single animation with one frame needs only the frame as context."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=STATIC_SPRITE_TOML)
 
-        examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('x')  # type: ignore[arg-type]
+        examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('x')
 
         assert len(examples) == 1
         assert examples[0]['name'] == 'selected_frame'
@@ -670,7 +821,7 @@ class TestGatherTrainingExamplesFromFrame:
         """With several frames, both the current frame and the strip are examples."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=ANIMATED_SPRITE_TOML)
 
-        examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('x')  # type: ignore[arg-type]
+        examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('x')
 
         assert [example['name'] for example in examples] == ['selected_frame', 'selected_strip']
 
@@ -678,7 +829,7 @@ class TestGatherTrainingExamplesFromFrame:
         """A canvas with pixels but no sprite sends its frame alone."""
         canvas = FakeCanvas(pixels=[(0, 0, 0)] * 4)
 
-        examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('x')  # type: ignore[arg-type]
+        examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('x')
 
         assert [example['name'] for example in examples] == ['selected_frame']
         assert examples[0]['pixels'] == '..\n..'
@@ -688,16 +839,19 @@ class TestGatherTrainingExamplesFromFrame:
         training_examples = [{'name': 'rock'}]
         use_training_library(mocker, examples=training_examples)
         canvas = FakeCanvas(pixels=[(0, 0, 0)] * 4)
-        manager = AIManager(_editor(canvas=canvas))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=canvas))
         mocker.patch.object(manager, '_save_current_frame_to_temp_toml', return_value=None)
 
         assert manager._gather_training_examples_from_frame('rock') == training_examples
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_unreadable_frame_file_falls_back_to_regular_examples(self, mocker):
         """A saved frame that cannot be read back falls back to the training examples."""
         training_examples = [{'name': 'rock'}]
         use_training_library(mocker, examples=training_examples)
-        manager = AIManager(_editor(canvas=FakeCanvas(pixels=[(0, 0, 0)] * 4)))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=FakeCanvas(pixels=[(0, 0, 0)] * 4)))
         mocker.patch.object(
             manager,
             '_save_current_frame_to_temp_toml',
@@ -712,11 +866,11 @@ class TestHasSingleAnimationCanvas:
 
     def test_no_canvas_is_not_single_animation(self):
         """Without a canvas there is no animation."""
-        assert AIManager(_editor())._has_single_animation_canvas() is False  # type: ignore[arg-type]
+        assert AIManager(_editor())._has_single_animation_canvas() is False
 
     def test_canvas_without_a_sprite_is_not_single_animation(self):
         """A canvas with no sprite has no animation."""
-        manager = AIManager(_editor(canvas=FakeCanvas()))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=FakeCanvas()))
 
         assert manager._has_single_animation_canvas() is False
 
@@ -724,7 +878,7 @@ class TestHasSingleAnimationCanvas:
         """A sprite with one animation is a single-animation canvas."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=ANIMATED_SPRITE_TOML)
 
-        assert AIManager(_editor(canvas=canvas))._has_single_animation_canvas() is True  # type: ignore[arg-type]
+        assert AIManager(_editor(canvas=canvas))._has_single_animation_canvas() is True
 
 
 class TestSerializeCurrentSpriteForRefinement:
@@ -732,7 +886,7 @@ class TestSerializeCurrentSpriteForRefinement:
 
     def test_without_a_sprite_is_not_a_refinement(self):
         """An empty canvas is not refined."""
-        manager = AIManager(_editor(canvas=FakeCanvas()))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=FakeCanvas()))
 
         assert manager._serialize_current_sprite_for_refinement() == (False, None, None)
 
@@ -743,46 +897,73 @@ class TestSerializeCurrentSpriteForRefinement:
     ):
         """The sprite's TOML is returned with the conversation so far."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=ANIMATED_SPRITE_TOML)
-        manager = AIManager(_editor(canvas=canvas))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=canvas))
 
         is_refinement, content, history = manager._serialize_current_sprite_for_refinement()
 
         assert is_refinement is True
-        assert tomllib.loads(content)['animation'][0]['namespace'] == 'blink'
+        sprite_text = required(content, what='the sprite text')
+        assert tomllib.loads(sprite_text)['animation'][0]['namespace'] == 'blink'
         assert history is None
         assert list(temporary_files_in_tmp_path.iterdir()) == []
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to serialize sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'Will use standard generation mode instead'
+    )
     def test_save_failure_falls_back_to_generation(self):
         """A sprite that cannot be saved is not refined."""
 
-        class UnsavableSprite:
+        class UnsavableSprite(AnimatedSprite):
             """A sprite whose save fails."""
 
-            def save(self, filename: str, file_format: str) -> None:
+            @override
+            def save(
+                self,
+                filename: str,
+                file_format: str = DEFAULT_FILE_FORMAT,
+                *,
+                version: int = CURRENT_SPRITE_FORMAT_VERSION,
+            ) -> None:
                 msg = 'disk full'
                 raise OSError(msg)
 
         canvas = FakeCanvas()
-        canvas.animated_sprite = UnsavableSprite()  # type: ignore[assignment]
+        canvas.animated_sprite = UnsavableSprite()
 
-        manager = AIManager(_editor(canvas=canvas))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=canvas))
 
         assert manager._serialize_current_sprite_for_refinement() == (False, None, None)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to serialize sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'Will use standard generation mode instead'
+    )
     def test_save_failure_leaves_no_temporary_file(self, temporary_files_in_tmp_path):
         """The temporary file a failed save was meant to fill is removed (it used to stay)."""
 
-        class UnsavableSprite:
+        class UnsavableSprite(AnimatedSprite):
             """A sprite whose save fails."""
 
-            def save(self, filename: str, file_format: str) -> None:
+            @override
+            def save(
+                self,
+                filename: str,
+                file_format: str = DEFAULT_FILE_FORMAT,
+                *,
+                version: int = CURRENT_SPRITE_FORMAT_VERSION,
+            ) -> None:
                 msg = 'disk full'
                 raise OSError(msg)
 
         canvas = FakeCanvas()
-        canvas.animated_sprite = UnsavableSprite()  # type: ignore[assignment]
+        canvas.animated_sprite = UnsavableSprite()
 
-        AIManager(_editor(canvas=canvas))._serialize_current_sprite_for_refinement()  # type: ignore[arg-type]
+        AIManager(_editor(canvas=canvas))._serialize_current_sprite_for_refinement()
 
         assert list(temporary_files_in_tmp_path.iterdir()) == []
 
@@ -795,6 +976,11 @@ class TestSerializeCurrentSpriteForRefinement:
 class TestProcessAiResponse:
     """Test AIManager._process_ai_response."""
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI response content is None, cannot save sprite',
+    )
     def test_empty_response_without_an_error_says_so(self):
         """An empty response with no error reports an empty answer."""
         editor = _editor()
@@ -803,16 +989,21 @@ class TestProcessAiResponse:
 
         manager._process_ai_response('request-1', AIResponse(content=None))
 
-        assert editor.debug_text.text == 'AI response was empty'
+        assert _text_box(editor).text == 'AI response was empty'
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI response content is None, cannot save sprite',
+    )
     def test_empty_response_for_an_unknown_request_is_reported(self):
         """An empty response for a request no longer pending still updates the UI."""
         editor = _editor()
 
         _manager_with_queues(editor)._process_ai_response('gone', AIResponse(content=None))
 
-        assert editor.debug_text.text == 'AI response was empty'
+        assert _text_box(editor).text == 'AI response was empty'
 
     def test_valid_response_loads_the_sprite_and_records_the_turn(self):
         """A valid answer is loaded, described, remembered and its request finished."""
@@ -828,12 +1019,13 @@ class TestProcessAiResponse:
         manager._process_ai_response('request-1', AIResponse(content=STATIC_SPRITE_TOML))
 
         assert len(canvas.loaded_paths) == 1
-        assert canvas.animated_sprite.description == 'a red ball'
+        assert _sprite(canvas).description == 'a red ball'
         loaded_data = tomllib.loads(canvas.loaded_contents[0])
         assert loaded_data['sprite']['description'] == 'a red ball'
-        # The rewrite keeps the pixel block exactly as the answer had it (BUGS.md #110 item 7)
-        assert loaded_data['sprite']['pixels'] == '#.\n.#\n'
-        assert canvas.animated_sprite.animations[canvas.animated_sprite.current_animation][
+        # The rewrite keeps the pixel block as the answer had it (BUGS.md #110 item 7), the
+        # answer's old key glyph moved onto the block by the upgrade to the current version
+        assert loaded_data['sprite']['pixels'] == '#█\n█#\n'
+        assert _sprite(canvas).animations[_sprite(canvas).current_animation][
             0
         ].image.get_size() == (2, 2)
         assert manager.last_successful_sprite_content == canvas.loaded_contents[0]
@@ -844,7 +1036,7 @@ class TestProcessAiResponse:
             {'role': 'user', 'content': 'a red ball'},
             {'role': 'assistant', 'content': manager.last_successful_sprite_content},
         ]
-        assert editor.debug_text.text == 'a red ball'
+        assert _text_box(editor).text == 'a red ball'
         assert manager.pending_ai_requests == {}
 
     def test_fenced_valid_response_loads_without_a_retry(self):
@@ -859,12 +1051,17 @@ class TestProcessAiResponse:
             AIResponse(content=f'```toml\n{STATIC_SPRITE_TOML}```'),
         )
 
-        assert not manager.ai_request_queue.items  # type: ignore[union-attr]
+        assert not _fake_requests(manager).items
         assert len(canvas.loaded_paths) == 1
         loaded_data = tomllib.loads(canvas.loaded_contents[0])
-        assert loaded_data['sprite']['pixels'] == '#.\n.#\n'
+        assert loaded_data['sprite']['pixels'] == '#█\n█#\n'
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Request gone not found in pending requests',
+    )
     def test_response_for_an_unknown_request_is_loaded_anyway(self):
         """A valid answer whose request is not pending is still loaded."""
         canvas = FakeCanvas()
@@ -873,10 +1070,15 @@ class TestProcessAiResponse:
 
         manager._process_ai_response('gone', AIResponse(content=ANIMATED_SPRITE_TOML))
 
-        assert list(canvas.animated_sprite.animations) == ['blink']
-        assert editor.debug_text.text == DEFAULT_PROMPT_TEXT
+        assert list(_sprite(canvas).animations) == ['blink']
+        assert _text_box(editor).text == DEFAULT_PROMPT_TEXT
         assert manager.last_conversation_history is None
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
     @pytest.mark.usefixtures('live_run_with_the_ai_on')
     def test_invalid_response_is_retried_with_a_corrective_prompt(self):
         """An answer missing [colors] is retried under the same id with a correction."""
@@ -889,21 +1091,34 @@ class TestProcessAiResponse:
             AIResponse(content='[sprite]\nname = "x"\npixels = """\n#\n"""\n'),
         )
 
-        retry_request = manager.ai_request_queue.items[0]  # type: ignore[union-attr]
+        retry_request = _queued_requests(manager)[0]
         assert retry_request.request_id == 'request-1'
         assert 'You must include [colors] sections' in str(retry_request.messages)
         request_state = manager.pending_ai_requests['request-1']
         assert request_state.retry_count == 1
         assert request_state.last_error == 'Missing [colors] section'
-        assert editor.debug_text.text.startswith(
+        assert _text_box(editor).text.startswith(
             f'Retrying with corrections... (attempt 2/{AI_VALIDATION_MAX_RETRIES + 1})',
         )
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: AI returned error',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_invalid_response_after_the_last_retry_shows_the_error(self):
         """Out of retries, an apology is shown with the original prompt and not loaded."""
         canvas = FakeCanvas()
         editor = _editor(canvas=canvas)
-        editor.debug_text.text = ''
+        _text_box(editor).text = ''
         manager = _manager_with_queues(editor)
         manager.pending_ai_requests['request-1'] = AIRequestState(
             original_prompt='a red ball',
@@ -914,16 +1129,29 @@ class TestProcessAiResponse:
         manager._process_ai_response('request-1', AIResponse(content=apology))
 
         assert canvas.loaded_paths == []
-        assert not manager.ai_request_queue.items  # type: ignore[union-attr]
+        assert not _fake_requests(manager).items
         # The failure notice is shown first, then the apology is appended below it
-        assert editor.debug_text.text.startswith(
+        assert _text_box(editor).text.startswith(
             f'Failed after {AI_VALIDATION_MAX_RETRIES} retries:',
         )
-        assert editor.debug_text.text.endswith(
+        assert _text_box(editor).text.endswith(
             f'\n\n{apology}\n\n--- Original Prompt ---\na red ball',
         )
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: Missing [colors]',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_invalid_response_after_the_last_retry_says_it_was_not_loaded(self, caplog):
         """Out of retries, the log and the text box say the sprite was not loaded.
 
@@ -932,7 +1160,7 @@ class TestProcessAiResponse:
         """
         canvas = FakeCanvas()
         editor = _editor(canvas=canvas)
-        editor.debug_text.text = ''
+        _text_box(editor).text = ''
         manager = _manager_with_queues(editor)
         manager.pending_ai_requests['request-1'] = AIRequestState(
             original_prompt='a red ball',
@@ -945,28 +1173,56 @@ class TestProcessAiResponse:
         )
 
         assert canvas.loaded_paths == []
-        assert 'Missing [colors] section' in editor.debug_text.text
-        assert 'The sprite was not loaded.' in editor.debug_text.text
-        assert 'anyway' not in editor.debug_text.text
+        assert 'Missing [colors] section' in _text_box(editor).text
+        assert 'The sprite was not loaded.' in _text_box(editor).text
+        assert 'anyway' not in _text_box(editor).text
         assert 'the sprite was not loaded' in caplog.text
         assert 'anyway' not in caplog.text
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
     @pytest.mark.usefixtures('live_run_with_the_ai_on')
     def test_bitmappy_retries_ragged_rows(self):
-        """Rows that need repair are retried with the equal-widths correction."""
+        """Rows that need repair are retried, quoting the loader's own repair message."""
         editor = _editor()
         manager = _manager_with_queues(editor)
         manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='a red ball')
 
         manager._process_ai_response('request-1', AIResponse(content=RAGGED_SPRITE_TOML))
 
-        retry_request = manager.ai_request_queue.items[0]  # type: ignore[union-attr]
-        assert 'every row of a frame must have the same number of characters' in str(
-            retry_request.messages
-        )
+        retry_request = _queued_requests(manager)[0]
+        assert 'sprite: row widths differ (1, 2)' in str(retry_request.messages)
         assert manager.pending_ai_requests['request-1'].retry_count == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'pixel rows repaired: sprite: row widths differ (1, 2); short rows',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, loading the sprite with its pixel rows',
+    )
     def test_bitmappy_loads_ragged_rows_after_last_retry(self):
         """Out of retries, rows that need repair load repaired instead of being thrown away."""
         canvas = FakeCanvas()
@@ -979,13 +1235,33 @@ class TestProcessAiResponse:
 
         manager._process_ai_response('request-1', AIResponse(content=RAGGED_SPRITE_TOML))
 
-        assert not manager.ai_request_queue.items  # type: ignore[union-attr]
+        assert not _fake_requests(manager).items
         assert len(canvas.loaded_paths) == 1
-        frame = canvas.animated_sprite.get_current_frame()
+        frame = required(_sprite(canvas).get_current_frame(), what='the current frame')
         assert frame.image.get_size() == (2, 2)
-        assert canvas.animated_sprite.pixel_row_repairs
+        assert _sprite(canvas).pixel_row_repairs
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'pixel rows repaired: sprite: row widths differ (1, 2); short rows',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, loading the sprite with its pixel rows',
+    )
     def test_ai_load_with_repairs_shows_the_notice(self):
         """After the AI manager puts the prompt back, the repair notice is still below it."""
         canvas = FakeCanvas()
@@ -998,17 +1274,38 @@ class TestProcessAiResponse:
 
         manager._process_ai_response('request-1', AIResponse(content=RAGGED_SPRITE_TOML))
 
-        assert editor.debug_text.text == (
+        assert _text_box(editor).text == (
             'a red ball\nRepaired the pixel rows of 1 block(s) while loading (details in the '
             'log). Saving writes the repaired rows.'
         )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message, skipping processing'
+    )
     def test_row_check_skips_a_response_that_is_not_toml(self):
         """Content that isn't TOML has no rows to check; loading reports what's wrong with it."""
         manager = _manager_with_queues(_editor())
 
         assert not manager._ai_pixel_row_problems('request-1', '[sprite]\nname = = "x"\n')
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: Missing [colors]',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_bitmappy_still_discards_other_failures(self):
         """Out of retries, any other failure is still not loaded."""
         canvas = FakeCanvas()
@@ -1025,12 +1322,17 @@ class TestProcessAiResponse:
         )
 
         assert canvas.loaded_paths == []
-        assert 'The sprite was not loaded.' in editor.debug_text.text
+        assert 'The sprite was not loaded.' in _text_box(editor).text
 
 
 class TestLoadAiSprite:
     """Test AIManager._load_ai_sprite error handling."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI returned error message, cannot load sprite',
+    )
     def test_ai_unavailable_message_asks_to_check_the_configuration(self):
         """The worker's 'AI features not available' answer is explained to the user."""
         editor = _editor()
@@ -1039,19 +1341,35 @@ class TestLoadAiSprite:
 
         manager._load_ai_sprite('request-1', 'AI features not available')
 
-        assert editor.debug_text.text == (
+        assert _text_box(editor).text == (
             'AI features not available. Please check your AI configuration.'
         )
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_error_message_replaces_an_empty_debug_text(self):
         """An apology with no prior text and no pending prompt is shown alone."""
         editor = _editor()
 
         _manager_with_queues(editor)._load_ai_sprite('gone', 'I apologize, unable to help.')
 
-        assert editor.debug_text.text == 'I apologize, unable to help.'
+        assert _text_box(editor).text == 'I apologize, unable to help.'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_error_message_without_a_debug_text_is_only_logged(self):
         """With no debug text box, an apology only finishes the request."""
         manager = _manager_with_queues(_editor(with_debug_text=False))
@@ -1061,11 +1379,14 @@ class TestLoadAiSprite:
 
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
     def test_load_failure_shows_the_error_prompt_and_response(self):
         """A sprite the canvas cannot load shows the error, the prompt and the AI answer."""
 
         class FailingCanvas(FakeCanvas):
-            def on_load_file_event(self, event: object) -> None:
+            def on_load_file_event(self, event: HashableEvent | str) -> None:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1075,19 +1396,22 @@ class TestLoadAiSprite:
 
         manager._load_ai_sprite('request-1', ANIMATED_SPRITE_TOML)
 
-        assert editor.debug_text.text == (
+        assert _text_box(editor).text == (
             'Error loading AI sprite: bad sprite\n\n--- Original Prompt ---\na red ball'
             f'\n\n--- AI Response ---\n{ANIMATED_SPRITE_TOML}'
         )
         assert 'request-1' in manager.pending_ai_requests
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
     def test_a_response_that_fails_to_load_keeps_its_temp_file(
         self, temporary_files_in_tmp_path, caplog
     ):
         """The refused response's file stays, and its path is logged, for inspection (#178.9)."""
 
         class FailingCanvas(FakeCanvas):
-            def on_load_file_event(self, event: object) -> None:
+            def on_load_file_event(self, event: HashableEvent | str) -> None:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1099,6 +1423,11 @@ class TestLoadAiSprite:
         (kept_file,) = temporary_files_in_tmp_path.iterdir()
         assert str(kept_file) in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Could not remove the AI response temp file',
+    )
     def test_a_temp_file_that_cannot_be_removed_only_warns(self, mocker, caplog):
         """A failed delete of a loaded response's file is a warning, not a load failure."""
         manager = _manager_with_queues(_editor())
@@ -1109,37 +1438,48 @@ class TestLoadAiSprite:
 
         assert 'Could not remove the AI response temp file /no/such/response.toml' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite', count=2
+    )
     def test_load_failure_without_a_prompt_or_debug_text(self):
         """Without a pending prompt the error omits it; without a text box nothing is shown."""
 
         class FailingCanvas(FakeCanvas):
-            def on_load_file_event(self, event: object) -> None:
+            def on_load_file_event(self, event: HashableEvent | str) -> None:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
         editor = _editor(canvas=FailingCanvas())
         _manager_with_queues(editor)._load_ai_sprite('gone', ANIMATED_SPRITE_TOML)
-        assert editor.debug_text.text == (
+        assert _text_box(editor).text == (
             f'Error loading AI sprite: bad sprite\n\n--- AI Response ---\n{ANIMATED_SPRITE_TOML}'
         )
 
         silent_editor = _editor(canvas=FailingCanvas(), with_debug_text=False)
         _manager_with_queues(silent_editor)._load_ai_sprite('gone', ANIMATED_SPRITE_TOML)
-        assert not hasattr(silent_editor, 'debug_text')
+        assert silent_editor.debug_text is None
 
 
 class TestPrepareAiContent:
     """Test AIManager._prepare_ai_content."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message, skipping processing'
+    )
     def test_error_message_is_returned_unchanged(self):
         """An apology is not cleaned or rewritten."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         assert manager._prepare_ai_content('id', 'I apologize.') == 'I apologize.'
 
     def test_leading_explanation_is_removed_and_description_added(self):
         """Text before the first section is dropped and the prompt becomes the description."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
         manager.pending_ai_requests['id'] = AIRequestState(original_prompt='a red ball')
 
         prepared = manager._prepare_ai_content('id', f'Here is your sprite:\n{STATIC_SPRITE_TOML}')
@@ -1147,12 +1487,12 @@ class TestPrepareAiContent:
         data = tomllib.loads(prepared)
         assert data['sprite']['name'] == 'ball'
         assert data['sprite']['description'] == 'a red ball'
-        assert data['sprite']['pixels'].rstrip('\n') == '#.\n.#'
+        assert data['sprite']['pixels'].rstrip('\n') == '#█\n█#'
         assert data['colors']['#'] == {'red': 255, 'green': 0, 'blue': 0}
 
     def test_without_a_pending_prompt_only_cleans(self):
         """Without an original prompt, no description is added."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         prepared = manager._prepare_ai_content('id', f'Here you go:\n{STATIC_SPRITE_TOML}')
 
@@ -1161,15 +1501,20 @@ class TestPrepareAiContent:
     def test_non_toml_training_format_adds_no_description(self, mocker):
         """The description is only added for the TOML format."""
         use_training_library(mocker, examples=[], training_format=None)
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
         manager.pending_ai_requests['id'] = AIRequestState(original_prompt='a red ball')
 
         assert manager._prepare_ai_content('id', STATIC_SPRITE_TOML) == STATIC_SPRITE_TOML.strip()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        "Failed to add description to TOML content: 'colors.#: no blue",
+    )
     def test_color_without_all_components_keeps_the_cleaned_content(self):
         """A color missing a component cannot be rewritten, so the cleaned answer is kept."""
         content = '[sprite]\nname = "x"\npixels = """\n#\n"""\n\n[colors."#"]\nred = 1\ngreen = 2\n'
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
         manager.pending_ai_requests['id'] = AIRequestState(original_prompt='x')
 
         assert manager._prepare_ai_content('id', content) == content.strip()
@@ -1177,15 +1522,63 @@ class TestPrepareAiContent:
     def test_sprite_without_a_sprite_table_gets_one_for_the_description(self):
         """Content whose sections parse without [sprite] still gets a described sprite table."""
         content = '# [sprite]\n[colors."#"]\nred = 1\ngreen = 2\nblue = 3\n'
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
         manager.pending_ai_requests['id'] = AIRequestState(original_prompt='dot')
 
         prepared = manager._prepare_ai_content('id', content)
 
         assert tomllib.loads(prepared) == {
-            'sprite': {'description': 'dot'},
-            'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}},
+            'glitchygames': {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION},
+            'sprite': {'description': 'dot', **DEFAULT_COLOR_KEYS},
+            'colors': {
+                '#': {'red': 1, 'green': 2, 'blue': 3},
+                '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+            },
         }
+
+
+class TestTheAiPathUsesTheOneReader:
+    """An AI reply is read by the engine's reader, which repairs and reports (Task 5b step 3)."""
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        "AI response repaired on load: [sprite]: 'name' was given twice; kept the last; "
+        "colors.#: red was '255, 0, 0'; split into red, green and blue",
+    )
+    def test_a_duplicate_key_and_a_one_field_color_are_repaired_and_logged(self):
+        """The written sprite is the repaired one; the log names each repair."""
+        content = (
+            '[sprite]\nname = "first"\nname = "ball"\npixels = """\n#\n"""\n\n'
+            '[colors."#"]\nred = "255, 0, 0"\n'
+        )
+        manager = AIManager(_editor())
+        manager.pending_ai_requests['id'] = AIRequestState(original_prompt='a red ball')
+
+        data = tomllib.loads(manager._prepare_ai_content('id', content))
+
+        assert data['sprite']['name'] == 'ball'
+        assert data['colors']['#'] == {'red': 255, 'green': 0, 'blue': 0}
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: the response is not valid TOML: Expected newline',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message, skipping processing'
+    )
+    def test_a_reply_that_is_not_toml_is_refused_not_guessed_at(self):
+        """Nothing guesses at text that is not TOML: it fails validation, so it is not rewritten.
+
+        In a request, that failure is what retries it, quoting the parser's error
+        (``_process_ai_response``, ``build_retry_prompt``).
+        """
+        content = '[sprite]\nname = "x" oops\n\n[colors."#"]\nred = 1\ngreen = 2\nblue = 3\n'
+        manager = AIManager(_editor())
+        manager.pending_ai_requests['id'] = AIRequestState(original_prompt='x')
+
+        assert manager._prepare_ai_content('id', content) == content
 
 
 class TestConstructTomlWithPreservedFormatting:
@@ -1195,7 +1588,7 @@ class TestConstructTomlWithPreservedFormatting:
         """Animation sections are written back so the TOML parses to the same data."""
         data = tomllib.loads(ANIMATED_SPRITE_TOML)
 
-        content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)  # type: ignore[arg-type]
+        content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)
 
         reparsed = tomllib.loads(content)
         assert reparsed['animation'][0]['loop'] is True
@@ -1204,20 +1597,45 @@ class TestConstructTomlWithPreservedFormatting:
             '#.\n.#\n',
             '.#\n#.\n',
         ]
-        assert reparsed['colors'] == data['colors']
+        assert reparsed['colors'] == {
+            **data['colors'],
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'The AI response was repaired: no [colors."█"]: declared the',
+    )
+    def test_a_version_two_response_missing_its_key_is_logged_and_written_with_it(self, caplog):
+        """Liberal in what we accept: the key is declared, and the repair is in the log."""
+        data = {
+            'glitchygames': {'kind': 'sprite', 'version': 2},
+            'sprite': {'name': 'gem', 'pixels': '█M\n'},
+            'colors': {'M': {'red': 255, 'green': 0, 'blue': 255}},
+        }
+
+        with caplog.at_level(logging.WARNING):
+            content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)
+
+        assert tomllib.loads(content)['colors'] == {
+            'M': {'red': 255, 'green': 0, 'blue': 255},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
+        assert 'no [colors."█"]: declared the transparency key' in caplog.text
 
     def test_the_ais_tags_are_kept_in_their_one_spelling(self):
         """Tags the AI wrote survive the rewrite (it used to keep only name and description)."""
         data = tomllib.loads(STATIC_SPRITE_TOML)
         data['sprite']['tags'] = ['Ball ', 'TOY', 'ball']
 
-        content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)  # type: ignore[arg-type]
+        content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)
 
         assert tomllib.loads(content)['sprite']['tags'] == ['ball', 'toy']
 
     def test_an_untagged_sprite_is_written_without_tags(self):
         """No tags from the AI, no tags line."""
-        content = AIManager(_editor())._construct_toml_with_preserved_formatting(  # type: ignore[arg-type]
+        content = AIManager(_editor())._construct_toml_with_preserved_formatting(
             tomllib.loads(STATIC_SPRITE_TOML)
         )
 
@@ -1225,7 +1643,7 @@ class TestConstructTomlWithPreservedFormatting:
 
     def test_rewriting_twice_adds_no_blank_lines_to_pixel_blocks(self):
         """A rewrite of a rewrite keeps every pixel block unchanged (BUGS.md #110 item 7)."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
         static_data = tomllib.loads(STATIC_SPRITE_TOML)
         animated_data = tomllib.loads(ANIMATED_SPRITE_TOML)
 
@@ -1239,20 +1657,26 @@ class TestConstructTomlWithPreservedFormatting:
         )
 
         assert static_twice == static_once
-        assert tomllib.loads(static_twice)['sprite']['pixels'] == '#.\n.#\n'
+        assert tomllib.loads(static_twice)['sprite']['pixels'] == '#█\n█#\n'
         assert animated_twice == animated_once
 
     def test_sprite_without_name_or_pixels_writes_only_what_it_has(self):
         """Only the sprite fields present are written."""
-        content = AIManager(_editor())._construct_toml_with_preserved_formatting(  # type: ignore[arg-type]
+        content = AIManager(_editor())._construct_toml_with_preserved_formatting(
             {'sprite': {}},
         )
 
-        assert content == '[sprite]\n'
+        # The engine writer's layout: the table with the two color keys every file declares,
+        # then the key's own entry
+        assert content == (
+            sprite_header_text()
+            + '[sprite]\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n\n'
+            + '[colors]\n[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n\n'
+        )
 
     def test_ai_rewrite_accepts_a_non_string_name(self):
         """An AI that writes name = 5 still gets a rewrite, as it did before escaping."""
-        content = AIManager(_editor())._construct_toml_with_preserved_formatting(  # type: ignore[arg-type]
+        content = AIManager(_editor())._construct_toml_with_preserved_formatting(
             {'sprite': {'name': 5}},
         )
 
@@ -1264,7 +1688,7 @@ class TestConstructTomlWithPreservedFormatting:
         first_glyph = next(iter(data['colors']))
         data['colors'][first_glyph]['alpha'] = 128
 
-        content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)  # type: ignore[arg-type]
+        content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)
 
         assert tomllib.loads(content)['colors'][first_glyph]['alpha'] == 128
 
@@ -1291,12 +1715,15 @@ class TestConstructTomlWithPreservedFormatting:
             },
         }
 
-        content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)  # type: ignore[arg-type]
+        content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)
 
         reparsed = tomllib.loads(content)
-        assert reparsed['sprite'] == data['sprite']
+        assert reparsed['sprite'] == {**data['sprite'], **DEFAULT_COLOR_KEYS}
         assert reparsed['animation'][0]['frame'][0]['pixels'] == '"b\nb\\\n'
-        assert reparsed['colors'] == data['colors']
+        assert reparsed['colors'] == {
+            **data['colors'],
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
 
 
 class TestTemporaryFilesAndStaticLoad:
@@ -1304,7 +1731,7 @@ class TestTemporaryFilesAndStaticLoad:
 
     def test_temp_file_uses_the_training_format_extension(self, temporary_files_in_tmp_path):
         """The temp file is named after the training format and holds the content."""
-        temp_path = Path(AIManager(_editor())._create_temp_file_from_content('abc'))  # type: ignore[arg-type]
+        temp_path = Path(AIManager(_editor())._create_temp_file_from_content('abc'))
 
         assert temp_path.parent == temporary_files_in_tmp_path
         assert temp_path.suffix == '.toml'
@@ -1314,7 +1741,7 @@ class TestTemporaryFilesAndStaticLoad:
         """With no detected training format the extension is .toml."""
         use_training_library(mocker, examples=[], training_format=None)
 
-        temp_path = AIManager(_editor())._create_temp_file_from_content('abc')  # type: ignore[arg-type]
+        temp_path = AIManager(_editor())._create_temp_file_from_content('abc')
 
         assert temp_path.endswith('.toml')
 
@@ -1326,7 +1753,7 @@ class TestTemporaryFilesAndStaticLoad:
         editor.all_sprites = [other_sprite, object()]
         sprite_path = _write_sprite(tmp_path=tmp_path, name='s.toml', content=STATIC_SPRITE_TOML)
 
-        AIManager(editor)._load_static_ai_sprite(sprite_path)  # type: ignore[arg-type]
+        AIManager(editor)._load_static_ai_sprite(sprite_path)
 
         assert canvas.loaded_paths == [sprite_path]
         assert canvas.dirty == 1
@@ -1337,14 +1764,13 @@ class TestTemporaryFilesAndStaticLoad:
         """A canvas whose load leaves no sprite is still redrawn."""
 
         class NoSpriteCanvas(FakeCanvas):
-            def on_load_file_event(self, event: object) -> None:
-                self.loaded_paths.append(event.text)  # type: ignore[attr-defined]
+            def on_load_file_event(self, event: HashableEvent | str) -> None:
+                self.loaded_paths.append(event if isinstance(event, str) else str(event.text))
 
         canvas = NoSpriteCanvas()
         editor = _editor(canvas=canvas)
-        del editor.all_sprites
 
-        AIManager(editor)._load_static_ai_sprite('x.toml')  # type: ignore[arg-type]
+        AIManager(editor)._load_static_ai_sprite('x.toml')
 
         assert canvas.redraw_count == 1
 
@@ -1353,7 +1779,7 @@ class TestTemporaryFilesAndStaticLoad:
         canvas = FakeCanvas()
         sprite_path = _write_sprite(tmp_path=tmp_path, name='s.toml', content=STATIC_SPRITE_TOML)
 
-        AIManager(_editor(canvas=canvas))._detect_and_load_ai_sprite(sprite_path)  # type: ignore[arg-type]
+        AIManager(_editor(canvas=canvas))._detect_and_load_ai_sprite(sprite_path)
 
         assert canvas.loaded_paths == [sprite_path]
         assert canvas.redraw_count == 0
@@ -1367,7 +1793,7 @@ class TestTemporaryFilesAndStaticLoad:
             content='[sprite]\nname = "frameless"\n\n[[animation]]\nnamespace = "idle"\n',
         )
 
-        AIManager(_editor(canvas=canvas))._detect_and_load_ai_sprite(sprite_path)  # type: ignore[arg-type]
+        AIManager(_editor(canvas=canvas))._detect_and_load_ai_sprite(sprite_path)
 
         assert canvas.loaded_paths == [sprite_path]
         assert canvas.redraw_count == 1
@@ -1385,27 +1811,39 @@ class TestCheckCurrentFrameHasContent:
         ('pixels', 'has_content'),
         [
             ([], False),
-            ([MAGENTA_TRANSPARENT, (255, 0, 255, 255)], False),
-            ([MAGENTA_TRANSPARENT, (0, 0, 0)], True),
+            ([TRANSPARENCY_KEY_COLOR] * 4, False),
+            ([TRANSPARENCY_KEY_COLOR, (10, 20, 30, 0)], False),
+            ([TRANSPARENCY_KEY_COLOR, (255, 0, 255, 255)], True),
+            ([(255, 0, 255)] * 3, True),
+            ([TRANSPARENCY_KEY_COLOR, (255, 0, 255, 1)], True),
+            ([TRANSPARENCY_KEY_COLOR, (0, 0, 0)], True),
             ([(1, 2, 3)] * 8, True),
             ([(5,)], True),
         ],
+        ids=[
+            'empty',
+            'only the key',
+            'only alpha 0',
+            'opaque magenta',
+            'RGB magenta',
+            'nearly transparent magenta',
+            'black',
+            'a color',
+            'one channel',
+        ],
     )
-    def test_any_non_magenta_pixel_is_content(self, pixels, has_content):
-        """A frame has content when any pixel is not magenta."""
-        manager = AIManager(_editor(canvas=FakeCanvas(pixels=pixels)))  # type: ignore[arg-type]
+    def test_any_visible_pixel_is_content(self, pixels, has_content):
+        """A frame has content when any pixel is visible: only alpha 0 hides (format version 2).
+
+        Opaque magenta is a color since version 2, so a frame of it has content.
+        """
+        manager = AIManager(_editor(canvas=FakeCanvas(pixels=pixels)))
 
         assert manager._check_current_frame_has_content() is has_content
 
     def test_without_a_canvas_there_is_no_content(self):
         """No canvas means no content."""
-        assert AIManager(_editor())._check_current_frame_has_content() is False  # type: ignore[arg-type]
-
-    def test_malformed_pixels_have_no_content(self):
-        """Pixels that are not sequences are treated as an empty frame."""
-        manager = AIManager(_editor(canvas=FakeCanvas(pixels=[7])))  # type: ignore[arg-type]
-
-        assert manager._check_current_frame_has_content() is False
+        assert AIManager(_editor())._check_current_frame_has_content() is False
 
 
 class TestSaveCurrentFrameToTempToml:
@@ -1415,27 +1853,34 @@ class TestSaveCurrentFrameToTempToml:
         """The frame becomes a static sprite TOML in the temp directory."""
         canvas = FakeCanvas(pixels=[(0, 0, 0), (9, 9, 9), (9, 9, 9), (0, 0, 0)])
 
-        temp_path = AIManager(_editor(canvas=canvas))._save_current_frame_to_temp_toml()  # type: ignore[arg-type]
+        temp_path = AIManager(_editor(canvas=canvas))._save_current_frame_to_temp_toml()
 
         assert temp_path is not None
         assert Path(temp_path).parent == temporary_files_in_tmp_path
         data = tomllib.loads(Path(temp_path).read_text(encoding='utf-8'))
-        assert data['sprite'] == {'name': 'current_frame', 'pixels': '.a\na.\n'}
+        assert data['sprite'] == {
+            'name': 'current_frame',
+            **DEFAULT_COLOR_KEYS,
+            'pixels': '.a\na.\n',
+        }
 
     def test_without_a_canvas_nothing_is_saved(self):
         """No canvas, no file."""
-        assert AIManager(_editor())._save_current_frame_to_temp_toml() is None  # type: ignore[arg-type]
+        assert AIManager(_editor())._save_current_frame_to_temp_toml() is None
 
     def test_empty_frame_is_not_saved(self):
         """A canvas without pixels saves nothing."""
-        manager = AIManager(_editor(canvas=FakeCanvas()))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=FakeCanvas()))
 
         assert manager._save_current_frame_to_temp_toml() is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error saving frame to temp TOML'
+    )
     def test_unwritable_temp_directory_saves_nothing(self, mocker, tmp_path):
         """A temp directory that does not exist makes the save fail quietly."""
         mocker.patch.object(tempfile, 'tempdir', str(tmp_path / 'missing'))
-        manager = AIManager(_editor(canvas=FakeCanvas(pixels=[(0, 0, 0)] * 4)))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=FakeCanvas(pixels=[(0, 0, 0)] * 4)))
 
         assert manager._save_current_frame_to_temp_toml() is None
 
@@ -1447,7 +1892,7 @@ class TestSaveCurrentStripToTempToml:
         """The strip file holds only the canvas's current animation."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=ANIMATED_SPRITE_TOML)
 
-        temp_path = AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml()  # type: ignore[arg-type]
+        temp_path = AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml()
 
         assert temp_path is not None
         data = tomllib.loads(Path(temp_path).read_text(encoding='utf-8'))
@@ -1457,11 +1902,11 @@ class TestSaveCurrentStripToTempToml:
 
     def test_without_a_canvas_nothing_is_saved(self):
         """No canvas, no strip."""
-        assert AIManager(_editor())._save_current_strip_to_temp_toml() is None  # type: ignore[arg-type]
+        assert AIManager(_editor())._save_current_strip_to_temp_toml() is None
 
     def test_without_a_sprite_nothing_is_saved(self):
         """A canvas with no sprite has no strip."""
-        manager = AIManager(_editor(canvas=FakeCanvas()))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=FakeCanvas()))
 
         assert manager._save_current_strip_to_temp_toml() is None
 
@@ -1470,15 +1915,21 @@ class TestSaveCurrentStripToTempToml:
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=ANIMATED_SPRITE_TOML)
         canvas.current_animation = 'missing'
 
-        assert AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml() is None  # type: ignore[arg-type]
+        assert AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml() is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error saving strip to temp TOML'
+    )
     def test_unwritable_temp_directory_saves_nothing(self, mocker, tmp_path):
         """A temp directory that does not exist makes the save fail quietly."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=ANIMATED_SPRITE_TOML)
         mocker.patch.object(tempfile, 'tempdir', str(tmp_path / 'missing'))
 
-        assert AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml() is None  # type: ignore[arg-type]
+        assert AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml() is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error saving strip to temp TOML'
+    )
     def test_save_failure_leaves_no_temporary_file(
         self,
         mocker,
@@ -1489,7 +1940,7 @@ class TestSaveCurrentStripToTempToml:
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=ANIMATED_SPRITE_TOML)
         mocker.patch.object(AnimatedSprite, 'save', side_effect=OSError('disk full'))
 
-        assert AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml() is None  # type: ignore[arg-type]
+        assert AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml() is None
         assert list(temporary_files_in_tmp_path.iterdir()) == []
 
 
@@ -1501,7 +1952,7 @@ class TestGenerateFrameTomlContent:
         pixels = [(index * 3, 0, 0) for index in range(80)]
         canvas = FakeCanvas(pixels=pixels, pixels_across=80, pixels_tall=1)
 
-        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(  # type: ignore[arg-type]
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(
             pixels,
             force_single_char_glyphs=True,
         )
@@ -1510,21 +1961,85 @@ class TestGenerateFrameTomlContent:
         assert len(data['colors']) <= 64
         assert set(data['sprite']['pixels'].strip()) <= set(SPRITE_GLYPHS[:64])
 
-    def test_magenta_also_defines_the_transparent_glyph(self):
-        """A frame with magenta defines the transparency glyph as magenta too."""
-        pixels = [MAGENTA_TRANSPARENT, (0, 0, 0)]
+    def test_the_frame_is_written_as_a_current_sprite_file(self):
+        """The training example starts with the format header and loads as a sprite."""
+        pixels = [(0, 0, 0), (255, 0, 0)]
         canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
 
-        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)
+
+        assert content.startswith(sprite_header_text() + '[sprite]\n')
+        assert tomllib.loads(content)['glitchygames'] == {
+            'kind': 'sprite',
+            'version': CURRENT_SPRITE_FORMAT_VERSION,
+        }
+
+    def test_the_key_defines_the_transparent_glyph(self):
+        """A frame with the key defines the transparency glyph as the key, magenta at alpha 0."""
+        pixels = [TRANSPARENCY_KEY_COLOR, (0, 0, 0)]
+        canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
+
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)
 
         colors = tomllib.loads(content)['colors']
-        assert colors[TRANSPARENT_GLYPH] == {'red': 255, 'green': 0, 'blue': 255}
+        assert colors[TRANSPARENT_GLYPH] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}
 
-    def test_canvas_without_a_size_gives_empty_content(self):
-        """Without the canvas dimensions no TOML can be generated."""
-        manager = AIManager(_editor(canvas=SimpleNamespace()))  # type: ignore[arg-type]
+    def test_the_frame_text_is_the_engine_writers_text(self):
+        """The frame is the engine writer's text: its loaded sprite writes it back unchanged."""
+        pixels = [TRANSPARENCY_KEY_COLOR, (0, 0, 0), (255, 0, 0), (255, 0, 0)]
+        canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=2)
 
-        assert not manager._generate_frame_toml_content([(0, 0, 0)])
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)
+
+        assert content == sprite_to_text(sprite=sprite_from_text(text=content, source_name='frame'))
+
+    def test_a_glyph_two_colors_share_is_defined_once_with_the_first(self, mocker):
+        """Past the glyph limit two colors can share a glyph: it is defined once (BUGS.md #171)."""
+        pixels = [(0, 0, 0), (1, 1, 1)]
+        canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
+        mocker.patch(
+            'bitmappy.toml_processing.build_color_to_glyph_mapping',
+            return_value={(0, 0, 0, 255): 'a', (1, 1, 1, 255): 'a'},
+        )
+
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)
+
+        assert tomllib.loads(content)['colors'] == {
+            'a': {'red': 0, 'green': 0, 'blue': 0},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
+
+    def test_only_alpha_zero_becomes_the_key_and_every_other_pixel_keeps_its_color(self):
+        """Opaque magenta stays visible, any alpha-0 pixel is the key, partial alpha is kept.
+
+        Sprite format version 2: only alpha 0 hides. The frame writer used to key colors by red,
+        green and blue alone, so opaque magenta became the key, an alpha-0 black pixel became
+        opaque black and a half-transparent pixel became opaque.
+        """
+        pixels = [(255, 0, 255, 255), (0, 0, 0, 0), TRANSPARENCY_KEY_COLOR, (10, 200, 10, 128)]
+        canvas = FakeCanvas(pixels=pixels, pixels_across=4, pixels_tall=1)
+
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)
+
+        document = tomllib.loads(content)
+        colors = {
+            glyph: (color['red'], color['green'], color['blue'], color.get('alpha', 255))
+            for glyph, color in document['colors'].items()
+        }
+        assert [colors[glyph] for glyph in document['sprite']['pixels'].strip()] == [
+            (255, 0, 255, 255),
+            TRANSPARENCY_KEY_COLOR,
+            TRANSPARENCY_KEY_COLOR,
+            (10, 200, 10, 128),
+        ]
+        assert document['sprite']['pixels'].strip()[1:3] == '██'
+
+    def test_no_canvas_is_refused(self):
+        """Without a canvas to size the frame by, no TOML is generated: it is an error."""
+        manager = AIManager(_editor())
+
+        with pytest.raises(MissingValueError, match='the canvas to size the frame by is missing'):
+            manager._generate_frame_toml_content([(0, 0, 0)])
 
 
 class TestLoadTempTomlAsExample:
@@ -1534,7 +2049,7 @@ class TestLoadTempTomlAsExample:
         """The example has the sprite's name, tags, raw pixel rows and colors; the file goes."""
         sprite_path = _write_sprite(tmp_path=tmp_path, name='e.toml', content=STATIC_SPRITE_TOML)
 
-        example = AIManager(_editor())._load_temp_toml_as_example(sprite_path)  # type: ignore[arg-type]
+        example = AIManager(_editor())._load_temp_toml_as_example(sprite_path)
 
         assert example == {
             'name': 'ball',
@@ -1557,7 +2072,7 @@ class TestLoadTempTomlAsExample:
             tmp_path=tmp_path, name='strip.toml', content=ANIMATED_SPRITE_TOML
         )
 
-        example = AIManager(_editor())._load_temp_toml_as_example(sprite_path)  # type: ignore[arg-type]
+        example = AIManager(_editor())._load_temp_toml_as_example(sprite_path)
 
         assert example is not None
         assert example['name'] == 'blinker'
@@ -1570,35 +2085,47 @@ class TestLoadTempTomlAsExample:
         assert set(example['colors']) == {'#', '.'}
         assert not Path(sprite_path).exists()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'Failed to clean up temp file'
+    )
     def test_file_that_cannot_be_removed_still_gives_an_example(self, mocker, tmp_path):
         """Failing to delete the temp file does not lose the example."""
         sprite_path = _write_sprite(tmp_path=tmp_path, name='e.toml', content=STATIC_SPRITE_TOML)
         mocker.patch.object(Path, 'unlink', side_effect=OSError('busy'))
 
-        example = AIManager(_editor())._load_temp_toml_as_example(sprite_path)  # type: ignore[arg-type]
+        example = AIManager(_editor())._load_temp_toml_as_example(sprite_path)
 
         assert example is not None
         assert example['name'] == 'ball'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_invalid_toml_gives_no_example(self, tmp_path):
         """A file that is not TOML yields no example."""
         sprite_path = _write_sprite(tmp_path=tmp_path, name='bad.toml', content='[sprite\n')
 
-        assert AIManager(_editor())._load_temp_toml_as_example(sprite_path) is None  # type: ignore[arg-type]
+        assert AIManager(_editor())._load_temp_toml_as_example(sprite_path) is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_unreadable_example_file_is_still_removed(self, tmp_path):
         """A temporary file that is not TOML is removed too (it used to be left behind)."""
         sprite_path = _write_sprite(tmp_path=tmp_path, name='bad.toml', content='[sprite\n')
 
-        AIManager(_editor())._load_temp_toml_as_example(sprite_path)  # type: ignore[arg-type]
+        AIManager(_editor())._load_temp_toml_as_example(sprite_path)
 
         assert not Path(sprite_path).exists()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_missing_example_file_gives_no_example(self, tmp_path):
         """A file that is already gone yields no example and no cleanup error."""
         missing_path = str(tmp_path / 'missing.toml')
 
-        assert AIManager(_editor())._load_temp_toml_as_example(missing_path) is None  # type: ignore[arg-type]
+        assert AIManager(_editor())._load_temp_toml_as_example(missing_path) is None
 
 
 class TestSmallHelpers:
@@ -1606,7 +2133,7 @@ class TestSmallHelpers:
 
     def test_glyph_for_color_is_stable_and_single_char(self):
         """A color always gets the same glyph from the first 64."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         glyph = manager._get_glyph_for_color((1, 2, 3))
 
@@ -1617,13 +2144,18 @@ class TestSmallHelpers:
         """Editing the prompt text updates the loaded sprite's description."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=STATIC_SPRITE_TOML)
 
-        AIManager(_editor(canvas=canvas))._on_debug_text_change('a shiny ball')  # type: ignore[arg-type]
+        AIManager(_editor(canvas=canvas))._on_debug_text_change('a shiny ball')
 
-        assert canvas.animated_sprite.description == 'a shiny ball'
+        assert _sprite(canvas).description == 'a shiny ball'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI returned error message instead of sprite content',
+    )
     def test_clean_ai_response_keeps_the_unavailable_message(self):
         """The unavailable message is passed through for upstream handling."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         assert manager._clean_ai_response('AI features not available.') == (
             'AI features not available.'
@@ -1631,7 +2163,7 @@ class TestSmallHelpers:
 
     def test_clean_ai_response_strips_markdown_fences(self):
         """A fenced answer is reduced to its TOML."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         assert manager._clean_ai_response(f'```toml\n{STATIC_SPRITE_TOML}```') == (
             STATIC_SPRITE_TOML.strip()
@@ -1639,7 +2171,7 @@ class TestSmallHelpers:
 
     def test_clean_ai_response_that_cleans_to_nothing_keeps_the_original(self):
         """When cleaning leaves nothing, the original answer is kept."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         assert manager._clean_ai_response('```\n```') == '```\n```'
 
@@ -1648,31 +2180,50 @@ class TestSmallHelpers:
 class TestWithoutDebugText:
     """Every path works on an editor that has no debug text box."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error submitting AI request'
+    )
     def test_submission_and_its_failure_need_no_debug_text(self):
         """Requests are queued, and failures handled, without a debug text box."""
         editor = _editor(with_debug_text=False)
         manager = _manager_with_queues(editor)
 
         manager.on_text_submit_event('a ball')
-        manager.ai_request_queue.put_error = OSError('queue full')  # type: ignore[union-attr]
+        _fake_requests(manager).put_error = OSError('queue full')
         manager.on_text_submit_event('a tree')
 
-        assert len(manager.ai_request_queue.items) == 1  # type: ignore[union-attr]
+        assert len(_fake_requests(manager).items) == 1
         assert len(manager.pending_ai_requests) == 1
-        assert not hasattr(editor, 'debug_text')
+        assert editor.debug_text is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI process is not alive'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI request queue is not available'
+    )
     def test_unavailable_worker_needs_no_debug_text(self):
         """No queue or a dead worker is only logged."""
         editor = _editor(with_debug_text=False)
-        AIManager(editor).on_text_submit_event('a ball')  # type: ignore[arg-type]
+        AIManager(editor).on_text_submit_event('a ball')
         manager = _manager_with_queues(editor)
-        manager.ai_process = FakeProcess()  # type: ignore[assignment]
+        manager.ai_process = FakeProcess()
 
         manager.on_text_submit_event('a ball')
 
-        assert not manager.ai_request_queue.items  # type: ignore[union-attr]
-        assert not hasattr(editor, 'debug_text')
+        assert not _fake_requests(manager).items
+        assert editor.debug_text is None
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI response content is None, cannot save sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI returned error message, cannot load sprite',
+    )
     def test_empty_and_unavailable_responses_need_no_debug_text(self):
         """Empty and 'not available' answers finish their requests silently."""
         manager = _manager_with_queues(_editor(with_debug_text=False))
@@ -1684,6 +2235,20 @@ class TestWithoutDebugText:
 
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: AI returned error',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+        count=3,
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_retries_need_no_debug_text(self):
         """An invalid answer is retried, and finally given up on, without a text box."""
         manager = _manager_with_queues(_editor(with_debug_text=False))
@@ -1692,7 +2257,7 @@ class TestWithoutDebugText:
         for _ in range(AI_VALIDATION_MAX_RETRIES + 1):
             manager._process_ai_response('request-1', AIResponse(content='I apologize.'))
 
-        assert len(manager.ai_request_queue.items) == AI_VALIDATION_MAX_RETRIES  # type: ignore[union-attr]
+        assert len(_fake_requests(manager).items) == AI_VALIDATION_MAX_RETRIES
         assert manager.pending_ai_requests == {}
 
     def test_successful_load_needs_no_debug_text(self):
@@ -1710,11 +2275,14 @@ class TestWithoutDebugText:
 class TestRemainingBranches:
     """Smaller branches of the response and cleanup paths."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
     def test_valid_response_that_fails_to_load_finishes_the_request(self):
         """A valid answer the canvas rejects is still removed from the pending requests."""
 
         class FailingCanvas(FakeCanvas):
-            def on_load_file_event(self, event: object) -> None:
+            def on_load_file_event(self, event: HashableEvent | str) -> None:
                 msg = 'cannot read'
                 raise OSError(msg)
 
@@ -1724,12 +2292,12 @@ class TestRemainingBranches:
 
         manager._process_ai_response('request-1', AIResponse(content=STATIC_SPRITE_TOML))
 
-        assert editor.debug_text.text.startswith('Error loading AI sprite: cannot read')
+        assert _text_box(editor).text.startswith('Error loading AI sprite: cannot read')
         assert manager.pending_ai_requests == {}
 
     def test_first_turn_starts_the_conversation_history(self):
         """A request with no earlier history starts one with its own turn."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
         manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='ball')
 
         manager._update_conversation_history('request-1', 'ball', '[sprite]')
@@ -1741,15 +2309,18 @@ class TestRemainingBranches:
 
     def test_conversation_history_ignores_unknown_requests(self):
         """A request that is not pending leaves the history alone."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         manager._update_conversation_history('gone', 'ball', '[sprite]')
 
         assert manager.last_conversation_history is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_strip_that_cannot_be_read_sends_only_the_frame(self, mocker):
         """When the strip file cannot be read back, the frame is the only example."""
-        manager = AIManager(_editor(canvas=FakeCanvas(pixels=[(0, 0, 0)] * 4)))  # type: ignore[arg-type]
+        manager = AIManager(_editor(canvas=FakeCanvas(pixels=[(0, 0, 0)] * 4)))
         mocker.patch.object(
             manager,
             '_save_current_strip_to_temp_toml',
@@ -1762,15 +2333,21 @@ class TestRemainingBranches:
 
     def test_colors_only_data_writes_only_colors(self):
         """Data with no sprite or animation writes just the color tables."""
-        content = AIManager(_editor())._construct_toml_with_preserved_formatting(  # type: ignore[arg-type]
+        content = AIManager(_editor())._construct_toml_with_preserved_formatting(
             {'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}}},
         )
 
-        assert tomllib.loads(content) == {'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}}}
+        assert tomllib.loads(content) == {
+            'glitchygames': {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION},
+            'colors': {
+                '#': {'red': 1, 'green': 2, 'blue': 3},
+                '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+            },
+        }
 
     def test_cleanup_without_a_worker_does_nothing(self):
         """Cleaning up a manager that never started is safe."""
-        manager = AIManager(_editor())  # type: ignore[arg-type]
+        manager = AIManager(_editor())
 
         manager.cleanup()
         manager.cleanup()
@@ -1828,7 +2405,7 @@ def assert_the_ai_is_off(*, reason: str) -> None:
     assert manager not in ai_manager_module._RUNNING_AI_MANAGERS
     manager.check_responses()
     manager.on_text_submit_event('a ball')
-    assert editor.debug_text.text == off_message(reason=reason)
+    assert _text_box(editor).text == off_message(reason=reason)
     assert manager.pending_ai_requests == {}
     manager.cleanup()
     manager.cleanup()
@@ -1868,7 +2445,7 @@ class TestLucidCircuit:
 
         assert ai_off_reason() is None
         assert isinstance(manager.ai_process, FakeProcess)
-        assert manager.ai_process.started
+        assert _fake_process(manager).started
         manager.cleanup()
 
     def test_a_request_the_ai_is_off_for_needs_no_debug_text(self):
@@ -1879,8 +2456,8 @@ class TestLucidCircuit:
 
         manager.on_text_submit_event('a ball')
 
-        assert not hasattr(editor, 'debug_text')
-        assert not manager.ai_request_queue.items
+        assert editor.debug_text is None
+        assert not _fake_requests(manager).items
         assert manager.pending_ai_requests == {}
 
     def test_the_log_says_why_at_setup_and_at_a_request(self, caplog):
@@ -1901,14 +2478,23 @@ class TestLucidCircuit:
         """A worker started by an allowed run takes no request once a later run turns it off."""
         manager = _manager_with_queues(_editor())
         manager.on_text_submit_event('allowed')
-        assert len(manager.ai_request_queue.items) == 1
+        assert len(_fake_requests(manager).items) == 1
 
         make_engine('--no-lucid-circuit')
         manager.on_text_submit_event('refused')
 
-        assert len(manager.ai_request_queue.items) == 1
-        assert manager.editor.debug_text.text == off_message(reason=OFF_ON_THE_COMMAND_LINE_REASON)
+        assert len(_fake_requests(manager).items) == 1
+        text_box = required(manager.editor.debug_text, what='the text box')
+        assert text_box.text == off_message(reason=OFF_ON_THE_COMMAND_LINE_REASON)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     @pytest.mark.parametrize('with_debug_text', [True, False])
     def test_a_refused_retry_drops_an_answer_that_cannot_load(
         self, live_run_with_the_ai_on, with_debug_text, caplog
@@ -1917,8 +2503,8 @@ class TestLucidCircuit:
         editor = _editor(with_debug_text=with_debug_text)
         manager = _manager_with_queues(editor)
         manager.on_text_submit_event('a ball')
-        (request,) = manager.ai_request_queue.items
-        manager.ai_request_queue.items.clear()
+        (request,) = _queued_requests(manager)
+        _fake_requests(manager).items.clear()
         make_engine('--no-lucid-circuit')
         caplog.clear()
         content = '[sprite]\nname = "x"\npixels = """\n#\n"""\n'
@@ -1927,15 +2513,35 @@ class TestLucidCircuit:
             manager._process_ai_response(request.request_id, AIResponse(content=content))
 
         message = off_message(reason=OFF_ON_THE_COMMAND_LINE_REASON)
-        assert not manager.ai_request_queue.items
+        assert not _fake_requests(manager).items
         assert manager.pending_ai_requests == {}
         assert caplog.messages.count(message) == 1
-        assert hasattr(editor, 'debug_text') is with_debug_text
+        assert (editor.debug_text is not None) is with_debug_text
         if with_debug_text:
-            assert editor.debug_text.text == (
+            assert _text_box(editor).text == (
                 f'{message}\n\n{content}\n\n--- Original Prompt ---\na ball'
             )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'pixel rows repaired: sprite: row widths differ (1, 2); short rows',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'No retry, loading the sprite with its pixel rows repaired',
+    )
     def test_a_refused_retry_still_loads_ragged_rows_repaired(
         self, live_run_with_the_ai_on, caplog
     ):
@@ -1951,13 +2557,13 @@ class TestLucidCircuit:
             manager._process_ai_response('request-1', AIResponse(content=RAGGED_SPRITE_TOML))
 
         message = off_message(reason=OFF_ON_THE_COMMAND_LINE_REASON)
-        assert not manager.ai_request_queue.items
+        assert not _fake_requests(manager).items
         assert len(canvas.loaded_paths) == 1
-        assert canvas.animated_sprite.pixel_row_repairs
+        assert _sprite(canvas).pixel_row_repairs
         assert manager.pending_ai_requests == {}
         assert caplog.messages.count(message) == 1
         assert 'Max retries' not in caplog.text
-        assert editor.debug_text.text == (
+        assert _text_box(editor).text == (
             'a ball\nRepaired the pixel rows of 1 block(s) while loading (details in the log). '
             'Saving writes the repaired rows.'
         )

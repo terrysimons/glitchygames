@@ -1,25 +1,26 @@
 """Tests for bitmappy.pixel_ops: alpha blending, compositing and ASCII layout."""
 
 import os
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
 
 from bitmappy.pixel_ops import (
-    _alpha_blend_pixel,
     _combine_row_frames,
-    _composite_frames_with_alpha,
-    _create_composite_frame_from_pixels,
     render_frame_to_ascii,
     render_frames_side_by_side,
 )
 from glitchygames.sprites.animated import SpriteFrame
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 
 class PassThroughRenderer:
     """An ASCII renderer stand-in that returns the glyph grid without colour codes."""
 
-    def colorize_pixels(self, pixels: str, colors: dict[str, tuple[int, int, int, int]]) -> str:
+    def colorize_pixels(self, pixels: str, colors: Mapping[str, tuple[int, ...]]) -> str:
         """Return the glyph grid unchanged.
 
         Args:
@@ -37,7 +38,7 @@ class PassThroughRenderer:
 class FailingRenderer:
     """An ASCII renderer stand-in whose colouring always fails."""
 
-    def colorize_pixels(self, pixels: str, colors: dict[str, tuple[int, int, int, int]]) -> str:
+    def colorize_pixels(self, pixels: str, colors: Mapping[str, tuple[int, ...]]) -> str:
         """Raise the error a broken colour map would raise.
 
         Args:
@@ -70,90 +71,6 @@ def make_frame(*, pixels: list[tuple[int, ...]], width: int, height: int) -> Spr
     return frame
 
 
-class TestAlphaBlendPixel:
-    """Test _alpha_blend_pixel."""
-
-    def test_negative_additional_alpha_gives_transparent_black(self):
-        """A negative alpha multiplier leaves no coverage, so the result is transparent black."""
-        blended = _alpha_blend_pixel(
-            source=(10, 20, 30, 255),
-            destination=(0, 0, 0, 0),
-            additional_alpha=-1.0,
-        )
-        assert blended == (0, 0, 0, 0)
-
-    def test_rgb_source_is_treated_as_opaque(self):
-        """An RGB source pixel is fully opaque, so it replaces the destination."""
-        blended = _alpha_blend_pixel(
-            source=(10, 20, 30),
-            destination=(200, 200, 200, 255),
-            additional_alpha=1.0,
-        )
-        assert blended == (10, 20, 30, 255)
-
-
-class TestCompositeFramesWithAlpha:
-    """Test _composite_frames_with_alpha."""
-
-    def test_no_frames_gives_no_pixels(self):
-        """Compositing nothing gives an empty pixel list."""
-        assert _composite_frames_with_alpha(frames=[]) == []
-
-    def test_magenta_and_transparent_pixels_leave_the_composite_untouched(self):
-        """Magenta and fully transparent pixels are skipped; opaque ones blend in."""
-        frame = make_frame(
-            pixels=[(255, 0, 255, 255), (10, 20, 30, 0), (100, 50, 0, 255)],
-            width=3,
-            height=1,
-        )
-
-        composite = _composite_frames_with_alpha(frames=[frame], additional_alpha=1.0)
-
-        assert composite == [(0, 0, 0, 0), (0, 0, 0, 0), (100, 50, 0, 255)]
-
-    def test_second_frame_blends_over_the_first(self):
-        """A half-alpha second frame is composited over the first one."""
-        first_frame = make_frame(pixels=[(0, 0, 0, 255)], width=1, height=1)
-        second_frame = make_frame(pixels=[(200, 100, 50, 255)], width=1, height=1)
-
-        composite = _composite_frames_with_alpha(
-            frames=[first_frame, second_frame],
-            additional_alpha=0.5,
-        )
-
-        # The first frame at half alpha gives (0, 0, 0, 127); the second at half alpha over it
-        red, green, blue, alpha = composite[0]
-        assert alpha > 127
-        assert 0 < red < 200
-        assert 0 < green < 100
-        assert 0 < blue < 50
-
-
-class TestCreateCompositeFrameFromPixels:
-    """Test _create_composite_frame_from_pixels."""
-
-    def test_pixels_are_drawn_and_kept(self):
-        """The frame's surface shows the pixels and the frame keeps the pixel list."""
-        pixels: list[tuple[int, ...]] = [(255, 0, 0, 255), (0, 255, 0, 128)]
-
-        frame = _create_composite_frame_from_pixels(pixels=pixels, width=2, height=1, duration=0.25)
-
-        assert frame.get_size() == (2, 1)
-        assert frame.duration == pytest.approx(0.25)
-        assert frame.pixels == pixels
-        assert tuple(frame.image.get_at((0, 0))) == (255, 0, 0, 255)
-        assert tuple(frame.image.get_at((1, 0))) == (0, 255, 0, 128)
-
-    def test_pixels_beyond_the_height_are_ignored(self):
-        """Pixels that would fall below the last row are not drawn."""
-        pixels: list[tuple[int, ...]] = [(1, 2, 3, 255), (4, 5, 6, 255), (7, 8, 9, 255)]
-
-        frame = _create_composite_frame_from_pixels(pixels=pixels, width=2, height=1)
-
-        assert frame.get_size() == (2, 1)
-        assert tuple(frame.image.get_at((1, 0))) == (4, 5, 6, 255)
-
-
 class TestCombineRowFrames:
     """Test _combine_row_frames."""
 
@@ -175,7 +92,7 @@ class TestRenderFramesSideBySide:
 
     def test_no_frames_renders_nothing(self):
         """No frames give an empty string."""
-        assert not render_frames_side_by_side(frames=[], renderer=PassThroughRenderer())  # type: ignore[arg-type]
+        assert not render_frames_side_by_side(frames=[], renderer=PassThroughRenderer())
 
     def test_frames_that_fit_share_one_row(self, mocker):
         """Frames that fit in the terminal width are placed side by side."""
@@ -185,7 +102,7 @@ class TestRenderFramesSideBySide:
 
         output = render_frames_side_by_side(
             frames=[red_frame, blue_frame],
-            renderer=PassThroughRenderer(),  # type: ignore[arg-type]
+            renderer=PassThroughRenderer(),
             separator='  ',
         )
 
@@ -199,7 +116,7 @@ class TestRenderFramesSideBySide:
         mocker.patch('shutil.get_terminal_size', return_value=os.terminal_size((3, 24)))
         frames = [make_frame(pixels=[(255, 0, 0, 255)] * 4, width=2, height=2) for _ in range(3)]
 
-        output = render_frames_side_by_side(frames=frames, renderer=PassThroughRenderer())  # type: ignore[arg-type]
+        output = render_frames_side_by_side(frames=frames, renderer=PassThroughRenderer())
 
         rows = output.split('\n\n')
         # A 3-column terminal holds one 2-wide frame per row (a second needs 2 + 2 + 2 columns)
@@ -214,7 +131,7 @@ class TestRenderFramesSideBySide:
 
         output = render_frames_side_by_side(
             frames=[empty_frame],
-            renderer=PassThroughRenderer(),  # type: ignore[arg-type]
+            renderer=PassThroughRenderer(),
         )
 
         assert not output
@@ -225,7 +142,7 @@ class TestRenderFramesSideBySide:
         mocker.patch('bitmappy.pixel_ops.render_frame_to_ascii', return_value='')
         frame = make_frame(pixels=[(1, 2, 3, 255)] * 6, width=3, height=2)
 
-        output = render_frames_side_by_side(frames=[frame], renderer=PassThroughRenderer())  # type: ignore[arg-type]
+        output = render_frames_side_by_side(frames=[frame], renderer=PassThroughRenderer())
 
         assert output == '   \n   '
 
@@ -237,7 +154,7 @@ class TestRenderFrameToAscii:
         """When the renderer cannot colour the grid, the plain glyph grid is returned."""
         frame = make_frame(pixels=[(10, 10, 10, 255), (20, 20, 20, 255)], width=2, height=1)
 
-        output = render_frame_to_ascii(frame=frame, renderer=FailingRenderer())  # type: ignore[arg-type]
+        output = render_frame_to_ascii(frame=frame, renderer=FailingRenderer())
 
         assert len(output) == 2
         assert output[0] != output[1]
@@ -247,7 +164,7 @@ class TestRenderFrameToAscii:
         frame = mocker.Mock()
         frame.get_pixel_data.side_effect = ValueError('bad frame')
 
-        assert not render_frame_to_ascii(frame=frame, renderer=PassThroughRenderer())  # type: ignore[arg-type]
+        assert not render_frame_to_ascii(frame=frame, renderer=PassThroughRenderer())
 
     def test_renderer_bug_outside_the_colouring_fallback_propagates(self, mocker):
         """A renderer error the plain-glyph fallback does not cover is raised, not hidden.
@@ -260,7 +177,7 @@ class TestRenderFrameToAscii:
         mocker.patch.object(renderer, 'colorize_pixels', side_effect=ValueError('renderer bug'))
 
         with pytest.raises(ValueError, match='renderer bug'):
-            render_frame_to_ascii(frame=frame, renderer=renderer)  # type: ignore[arg-type]
+            render_frame_to_ascii(frame=frame, renderer=renderer)
 
     def test_frame_without_pixels_gives_empty_string(self, mocker):
         """A frame with no pixel data renders as an empty string without colouring anything."""
@@ -269,5 +186,59 @@ class TestRenderFrameToAscii:
         renderer = PassThroughRenderer()
         colorize = mocker.spy(renderer, 'colorize_pixels')
 
-        assert not render_frame_to_ascii(frame=frame, renderer=renderer)  # type: ignore[arg-type]
+        assert not render_frame_to_ascii(frame=frame, renderer=renderer)
         assert colorize.call_count == 0
+
+
+class RecordingRenderer:
+    """An ASCII renderer stand-in that keeps the glyph grid and colors it is given."""
+
+    def __init__(self) -> None:
+        """Start with nothing recorded."""
+        self.pixels = ''
+        self.colors: dict[str, tuple[int, ...]] = {}
+
+    def colorize_pixels(self, pixels: str, colors: Mapping[str, tuple[int, ...]]) -> str:
+        """Record the glyph grid and its colors, and return the grid.
+
+        Args:
+            pixels: The glyph grid.
+            colors: The glyph-to-color map.
+
+        Returns:
+            The glyph grid.
+
+        """
+        self.pixels, self.colors = pixels, dict(colors)
+        return pixels
+
+
+KEY = (255, 0, 255, 0)
+OPAQUE_MAGENTA = (255, 0, 255, 255)
+
+
+class TestEveryColorKeepsItsOwnGlyph:
+    """Each distinct RGBA color gets a glyph of its own, which stands for exactly that color."""
+
+    @pytest.mark.parametrize(
+        'pixels',
+        [
+            [KEY, OPAQUE_MAGENTA, (10, 200, 10, 128), (10, 200, 10, 255), (10, 200, 10, 64)],
+            [(10, 200, 10, 128), (10, 200, 10), (255, 0, 255), KEY],
+            [(1, 2, 3, 0), KEY, (1, 2, 3, 255)],
+        ],
+        ids=['key, magenta and three greens', 'rgb pixels', 'two alpha-0 colors'],
+    )
+    def test_each_cell_stands_for_its_own_pixel(self, pixels):
+        """Reading each cell's glyph back through the colors gives the pixel (RGB is opaque)."""
+        renderer = RecordingRenderer()
+
+        render_frame_to_ascii(
+            frame=make_frame(pixels=pixels, width=len(pixels), height=1),
+            renderer=renderer,
+        )
+
+        drawn = [renderer.colors[glyph] for glyph in renderer.pixels]
+        expected = [pixel if len(pixel) == 4 else (*pixel, 255) for pixel in pixels]
+        assert drawn == expected
+        assert len(set(renderer.pixels)) == len(set(expected))

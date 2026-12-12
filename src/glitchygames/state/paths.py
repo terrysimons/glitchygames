@@ -21,6 +21,11 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Final
+
+# The app name every engine cache folder is named after: one cache per machine, shared by every
+# game (the sound cache and the font cache)
+CACHE_APP_NAME: Final[str] = 'glitchygames'
 
 # Valid app names: lowercase letters, digits, hyphens, underscores
 _APP_NAME_PATTERN = re.compile(r'^[a-z0-9_-]+$')

@@ -17,6 +17,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.scenes import Scene
+
 
 class RunningGame(BaseModel):
     """The game an engine runs.
@@ -24,12 +26,14 @@ class RunningGame(BaseModel):
     Attributes:
         game_class: The game's scene class (``engine.game``). Typed ``Any`` as ``engine.game``
             is: tests and harnesses hand the engine stand-ins that are not ``Scene`` classes.
-        instance: The scene built from it, or None until the engine builds it. ``Any`` for the
-            same reason.
+        instance: The scene built from it, or None until the engine builds it. A ``Scene``:
+            whatever the engine builds is one, stand-ins included, and reading it as ``Any``
+            hid that an unbuilt engine's recording header named ``NoneType`` as its game. Code
+            that can run before the build reads ``game_class``, never ``type(instance)``.
 
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
 
     game_class: Any
-    instance: Any = None
+    instance: Scene | None = None

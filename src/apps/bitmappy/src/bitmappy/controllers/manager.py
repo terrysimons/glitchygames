@@ -413,3 +413,24 @@ class MultiControllerManager:
         }
 
         return summary
+
+
+def controller_color_priority(color: tuple[int, ...]) -> int:
+    """Return where a controller color sorts: its place in the controller palette.
+
+    One rule for everything that orders controllers by color (the film strip's and the sliders'
+    indicators), read from MultiControllerManager.CONTROLLER_COLORS so a palette change reorders
+    them all alike.
+
+    Args:
+        color: The controller's RGB color.
+
+    Returns:
+        The color's index in the palette; a color outside it sorts after every palette color.
+
+    """
+    palette = MultiControllerManager.CONTROLLER_COLORS
+    for position, palette_color in enumerate(palette):
+        if palette_color == color:
+            return position
+    return len(palette)

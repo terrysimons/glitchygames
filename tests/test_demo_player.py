@@ -73,6 +73,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The stand-ins' packages: names no other test's stand-in uses, since this process imports them
 STAND_IN_PACKAGE = 'demo_player_rally'
 CHIMING_STAND_IN_PACKAGE = 'demo_player_chime'
@@ -815,6 +817,11 @@ class TestSound:
         player.set_audible(audible=False)
         assert player.audible is False
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'Demo demo-player-chime/chime.jsonl.gz plays silent: it cannot be heard (no heard set)',
+    )
     def test_a_looped_game_that_cannot_be_heard_plays_silent_and_says_so(
         self,
         chime: InstalledStandIn,
@@ -879,6 +886,14 @@ class TestAFastForward:
         assert player.frame_index == to_frame + 1
         assert pixel_hash(player.surface) == alone.pixel_hashes[to_frame]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game no-such-command-anywhere/rally.jsonl.gz #'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'no-such-command-anywhere/rally.jsonl.gz could not start: no installed command',
+    )
     def test_a_player_that_could_not_start_never_reaches_a_frame(
         self, rally: InstalledStandIn, players: Players
     ):
@@ -901,6 +916,11 @@ class TestAFastForward:
                 to_frame=player.frame_count, budget=players.clock.budget(frame_count=1)
             )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'Demo demo-player-rally/rally.jsonl.gz diverged, restarting once: Replay diverged at frame',
+    )
     def test_a_divergence_on_the_way_is_the_players_divergence(
         self,
         rally: InstalledStandIn,
@@ -930,6 +950,16 @@ class TestAFastForward:
         assert player.generation == 2
         assert player.outcome.state is DemoState.LOOPED
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'rally.jsonl.gz diverged again and is frozen on its diverged frame',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'Demo demo-player-rally/rally.jsonl.gz diverged, restarting once: Replay diverged at frame',
+    )
     def test_a_poster_fast_forward_without_ticks_restarts_then_freezes_on_a_divergence(
         self,
         rally: InstalledStandIn,
@@ -1110,6 +1140,11 @@ class TestOutcomes:
         """
         return players.make(command=rally.command, recording=rally.other_recording)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'Demo demo-player-rally/gone.jsonl.gz could not start: [Errno',
+    )
     def test_a_missing_recording_could_not_start(
         self, rally: InstalledStandIn, players: Players, tmp_path: Path
     ):
@@ -1132,6 +1167,9 @@ class TestOutcomes:
         player.set_audible(audible=True)
         assert player.audible is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.demo_player', 'Demo demo-player-rally/unreadable.jsonl.gz could not start'
+    )
     def test_an_unreadable_recording_could_not_start(
         self, rally: InstalledStandIn, players: Players, tmp_path: Path
     ):
@@ -1147,6 +1185,9 @@ class TestOutcomes:
         assert player.outcome.error is not None
         assert 'not a gzip trace' in player.outcome.error
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.demo_player', 'Demo demo-player-rally/sizeless.jsonl.gz could not start'
+    )
     def test_a_recording_with_no_screen_size_could_not_start(
         self, rally: InstalledStandIn, players: Players, tmp_path: Path
     ):
@@ -1162,6 +1203,14 @@ class TestOutcomes:
         assert player.outcome.error is not None
         assert 'screen size' in player.outcome.error
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game no-such-command-anywhere/rally.jsonl.gz #'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'no-such-command-anywhere/rally.jsonl.gz could not start: no installed command',
+    )
     def test_a_command_that_is_not_installed_could_not_start(
         self,
         rally: InstalledStandIn,
@@ -1179,6 +1228,11 @@ class TestOutcomes:
         assert player.surface is not None
         assert player.generation == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'rally.jsonl.gz could not start: --audit cannot run inside another game',
+    )
     def test_a_refused_argument_could_not_start(
         self,
         rally: InstalledStandIn,
@@ -1197,6 +1251,12 @@ class TestOutcomes:
         assert '--audit' in player.outcome.error
         assert player.inner_game is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game demo-player-rally/rally.jsonl.gz #'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.demo_player', 'Demo demo-player-rally/rally.jsonl.gz crashed on frame'
+    )
     def test_a_scene_that_raises_crashes_frozen_on_its_last_frame(
         self,
         rally: InstalledStandIn,
@@ -1229,6 +1289,9 @@ class TestOutcomes:
             record.levelname == 'ERROR' and record.exc_info is not None for record in caplog.records
         )
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game demo-player-rally/rally.jsonl.gz #'
+    )
     def test_a_scene_that_raises_on_its_first_frame_could_not_start(
         self, rally: InstalledStandIn, players: Players, mocker: MockerFixture
     ):
@@ -1247,6 +1310,16 @@ class TestOutcomes:
         assert player.frame_index == 0
         assert player.generation == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'rally.jsonl.gz diverged again and is frozen on its diverged frame',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'Demo demo-player-rally/rally.jsonl.gz diverged, restarting once: Replay diverged at frame',
+    )
     def test_a_divergence_restarts_once_then_freezes_on_the_diverged_frame(
         self,
         rally: InstalledStandIn,
@@ -1282,6 +1355,11 @@ class TestOutcomes:
         assert 'frozen' in logged[1].getMessage()
         assert player.audible is False
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'Demo demo-player-rally/rally.jsonl.gz diverged, restarting once: Replay diverged at frame',
+    )
     def test_the_first_divergence_reads_playing_until_its_rebuild(
         self, rally: InstalledStandIn, players: Players
     ):
@@ -1307,6 +1385,16 @@ class TestOutcomes:
         assert set(states) == {DemoState.PLAYING}
         assert player.outcome.state is DemoState.LOOPED
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'rally.jsonl.gz diverged again and is frozen on its diverged frame',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'Demo demo-player-rally/rally.jsonl.gz diverged, restarting once: Replay diverged at frame',
+    )
     def test_a_recording_longer_than_the_run_is_a_divergence(
         self,
         rally: InstalledStandIn,
@@ -1325,6 +1413,14 @@ class TestOutcomes:
         assert 'length' in player.outcome.report
         assert player.generation == 2
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game demo-player-rally/rally.jsonl.gz #'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.demo_player',
+        'Demo demo-player-rally/rally.jsonl.gz could not start: RuntimeError: no frames this time',
+    )
     def test_a_game_that_could_not_start_after_a_loop_stops(
         self, rally: InstalledStandIn, players: Players, mocker: MockerFixture
     ):

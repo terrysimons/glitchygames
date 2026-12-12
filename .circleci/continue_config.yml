@@ -108,6 +108,53 @@ commands:
             - ~/.cache/uv
             - ~/.local/share/uv/python
 
+  # The font cache the test sessions fill before their tests and the suite reads, read-only
+  # (noxfile.filled_font_cache_folder, tests/filled_font_cache.py: decision 14 of
+  # plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md). Restored by every job that runs a
+  # session reading it (tests/test_ci_config.py finds them by what they run), the split machines
+  # included, from the newest saved cache (the key's prefix): the fill (idempotent) then downloads
+  # only what that cache lacks. The Raspberry Pi jobs keep no CircleCI cache: their folder is on
+  # the host, outside the checkout (GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER)
+  restore-font-cache-posix:
+    steps:
+      - restore_cache:
+          keys:
+            - font-cache-v2-{{ arch }}-
+
+  # The fill as its own step, right after the restore and before the tests (nox -s font-cache,
+  # in the project's environment): the save after it then depends on the fill alone, never on
+  # the tests. A failed fill fails this step, so the save is skipped; the tests still run (their
+  # step runs always), their own fill reports it, and those needing a face it lacks fail naming
+  # it
+  fill-font-cache-posix:
+    steps:
+      - run:
+          name: "Fill the font cache the tests read (nox -s font-cache)"
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s font-cache
+
+  # Saved right after the fill, under what the folder holds then (nox -s font-cache-manifest: the
+  # fill tool's version and every file), so anything that changes what the fill downloads (a
+  # game's new declaration, a re-recorded golden, a new pin, a new fill tool) saves a new cache.
+  # Only when every step before succeeded, so never after a failed fill: a partial folder is
+  # never saved. Skipped when the key exists (CircleCI never overwrites one): a split job's first
+  # machine saves it
+  save-font-cache-posix:
+    steps:
+      - run:
+          name: "Name what the font cache holds, for its key (nox -s font-cache-manifest)"
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s font-cache-manifest
+      - save_cache:
+          key: font-cache-v2-{{ arch }}-{{ checksum ".cache/font-cache-manifest.txt" }}
+          paths:
+            - .cache/font-cache
+
   install-deps-posix:
     parameters:
       # The Pythons the job's nox sessions run on, and only those (the owner, 2026-11-18: "only
@@ -521,6 +568,38 @@ commands:
             - C:\uv-cache
             - C:\Users\circleci\AppData\Local\uv\python
 
+  # As restore-, fill- and save-font-cache-posix, on Windows
+  fill-font-cache-windows:
+    steps:
+      - run:
+          name: "Fill the font cache the tests read (nox -s font-cache)"
+          no_output_timeout: 30m
+          shell: powershell.exe
+          command: |
+            $ErrorActionPreference = "Stop"
+            $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+            nox -s font-cache
+
+  restore-font-cache-windows:
+    steps:
+      - restore_cache:
+          keys:
+            - font-cache-v2-windows-
+
+  save-font-cache-windows:
+    steps:
+      - run:
+          name: "Name what the font cache holds, for its key (nox -s font-cache-manifest)"
+          shell: powershell.exe
+          command: |
+            $ErrorActionPreference = "Stop"
+            $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+            nox -s font-cache-manifest
+      - save_cache:
+          key: font-cache-v2-windows-{{ checksum ".cache/font-cache-manifest.txt" }}
+          paths:
+            - .cache/font-cache
+
   # As install-deps-posix
   install-deps-windows:
     parameters:
@@ -617,6 +696,9 @@ jobs:
       # one hardware (their real-time relations flip under load: tests/benchmarks/), and the
       # build is the macOS binary
       - nox-timer-report
+      - restore-font-cache-posix
+      - fill-font-cache-posix
+      - save-font-cache-posix
       # 3.15, every session (noxfile.PINNED_PYTHONS; the owner, 2026-11-18: "Only 3.15 for macos
       # too", "Just change that job's name to test-python-3-15-macos"). Linux and Windows run it
       # in jobs of their own (test-python-3-15-linux, -windows), split across six and three
@@ -682,6 +764,9 @@ jobs:
       - restore-uv-cache-posix
       - install-deps-posix:
           pythons: << pipeline.parameters.PYTHON_VERSION >>
+      - restore-font-cache-posix
+      - fill-font-cache-posix
+      - save-font-cache-posix
       - nox-test:
           session: test-3.15
       - save-coverage-share-posix:
@@ -718,6 +803,9 @@ jobs:
       - restore-uv-cache-windows
       - install-deps-windows:
           pythons: << pipeline.parameters.PYTHON_VERSION >>
+      - restore-font-cache-windows
+      - fill-font-cache-windows
+      - save-font-cache-windows
       - nox-test-windows:
           session: test-3.15
       - save-coverage-share-windows:
@@ -844,6 +932,11 @@ jobs:
       GLITCHYGAMES_TEST_RSS_LIMIT_MB: "1500"
       # As on the other test jobs: roll the suite's order (noxfile.choose_suite_order)
       GLITCHYGAMES_TEST_ORDER: "roll"
+      # The font cache the test session fills and the suite reads, on the host outside the
+      # checkout, so it survives the runner's checkouts: it downloads only what changed, with no
+      # CircleCI cache (the suite reads the same variable: tests/harness.py; the owner,
+      # 2026-12-07, Task 18 review I3)
+      GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER: "~/.cache/glitchygames-filled-font-cache"
 
     steps:
       - checkout
@@ -1022,6 +1115,10 @@ jobs:
             set -euo pipefail
             export PATH="$HOME/.local/bin:$PATH"
             nox -s lint-docs
+      # The tests read the font cache as every test job's do (test-markdown fills it first)
+      - restore-font-cache-posix
+      - fill-font-cache-posix
+      - save-font-cache-posix
       # The large-file check (nox -s lint runs it in checks-linux, which this branch skips): the
       # file it was added for was Markdown (plans/future-work.md at 247 MB, 2026-12-06)
       - run:

@@ -4,7 +4,7 @@ import json
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import httpx2
 import pytest
@@ -27,7 +27,10 @@ if TYPE_CHECKING:
 # Every install here runs its control script, on Windows too (tests/ai_service_stand_in.py)
 pytestmark = pytest.mark.usefixtures('stand_in_ai_control_scripts')
 
-ANSWER = {'choices': [{'message': {'content': '42', 'reasoning_content': 'adding'}}], 'timings': {}}
+ANSWER: dict[str, object] = {
+    'choices': [{'message': {'content': '42', 'reasoning_content': 'adding'}}],
+    'timings': {},
+}
 MESSAGES = [{'role': 'user', 'content': 'What is 17 + 25?'}]
 
 
@@ -84,8 +87,10 @@ def service():
             self.end_headers()
             self.wfile.write(payload)
 
-        def log_message(self, *_arguments: object) -> None:
+        @override
+        def log_message(self, format: str, *args: Any) -> None:
             """Keep the test output quiet."""
+            del format, args
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

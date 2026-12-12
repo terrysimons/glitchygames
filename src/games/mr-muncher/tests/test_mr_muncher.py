@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import os
-import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,9 +19,20 @@ import pytest
 import mr_muncher
 from glitchygames.audio.live import LiveAudio
 from glitchygames.camera import Camera2D
+from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    JoyAxisEvent,
+    JoyButtonEvent,
+    JoyHatEvent,
+    KeyEvent,
+    WindowEvent,
+)
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts import FontManager
 from glitchygames.randomness import reset_streams
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
@@ -71,6 +81,7 @@ from mr_muncher.game import (
     Phase,
     maze_geometry,
 )
+from mr_muncher.levels import settings_for_level
 from mr_muncher.maze import Direction, build_maze
 from tests.state.recording_saves import saves_holding
 
@@ -124,6 +135,9 @@ def scene(save_directory):
     """
     reset_streams(seed=TEST_SEED)
     level = MrMuncherScene(options={'input_mode': 'joystick'})
+    # One live voice, as a real run's pool has: the projector starts when play does (a test of
+    # running without one empties it itself)
+    level.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
     yield level
     # The game never ends here (SceneManager.terminate releases them in a real run), so the
     # projector a test started, or stopped with a fade no frame finishes, is released, as the
@@ -152,8 +166,8 @@ def _tick(scene: MrMuncherScene, *, seconds: float) -> None:
         scene.dt_tick(FRAME_SECONDS)
 
 
-def _key_event(event_type: int, key: int) -> HashableEvent:
-    return HashableEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+def _key_event(event_type: int, key: int) -> KeyEvent:
+    return KeyEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
 
 
 def _press(scene: MrMuncherScene, key: int) -> None:
@@ -203,6 +217,59 @@ def _clear_the_way(scene: MrMuncherScene) -> None:
         muncher.place_at(position=scene.maze.house_centre)
         muncher.state = MuncherState.WAITING
     scene.life_seconds = -1000.0  # Nobody is released
+
+
+def _relative_luminance(color):
+    """Return a color's relative luminance (WCAG 2.x).
+
+    Returns:
+        float: The luminance, 0 (black) to 1 (white).
+    """
+
+    def linear(channel):
+        value = channel / 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    red, green, blue = (linear(channel) for channel in color[:3])
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+class TestPanelTextContrast:
+    """Gap: nothing measured the panel's text colors against the film strip they are drawn on."""
+
+    @pytest.mark.parametrize(
+        'text_color',
+        [mr_muncher_game.HINT_COLOR, mr_muncher_game.LABEL_COLOR],
+        ids=['hint', 'label'],
+    )
+    def test_the_key_hints_are_easy_to_read_on_the_film_strip(self, text_color):
+        """WCAG AAA (7:1) for small text, against the panel's film color."""
+        light = _relative_luminance(text_color)
+        dark = _relative_luminance(drawing.FILM_COLOR)
+
+        assert (light + 0.05) / (dark + 0.05) >= 7
+
+
+class TestTextFollowsTheFontSystem:
+    """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_every_font_of_the_game_is_in_the_selected_system(self, save_directory, font_system):
+        FontManager.set_font_system(font_system=font_system)
+        reset_streams(seed=TEST_SEED)
+
+        scene = MrMuncherScene(options={'input_mode': 'joystick'})
+
+        fonts = (
+            scene.message_font,
+            scene.popup_font,
+            scene.title_font,
+            scene.label_font,
+            scene.value_font,
+            scene.key_font,
+            scene.hint_font,
+        )
+        assert all(font.is_freetype is (font_system == 'freetype') for font in fonts)
 
 
 class TestLayout:
@@ -307,7 +374,6 @@ class TestStartingALevel:
         assert again._saved_high_scores() == [{'score': 7777, 'level': 2}]
 
     def test_play_starts_the_projector(self, scene):
-        scene.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
         _tick(scene, seconds=scene.ready_seconds + FRAME_SECONDS)
         assert scene.projector is not None
         assert scene.projector.is_playing
@@ -339,6 +405,11 @@ class TestStartingALevel:
             assert projector.is_playing
             assert not projector.is_paused
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game',
+        'No live voice or audio available; Mr. Muncher plays without its projector',
+    )
     def test_without_a_free_voice_it_plays_without_its_projector(self, scene, caplog):
         scene.scene_manager._live_audio = LiveAudio(channel_indices=())
         _tick(scene, seconds=scene.ready_seconds + FRAME_SECONDS)
@@ -427,7 +498,7 @@ class TestInput:
 
     def test_losing_focus_pauses_but_not_once_the_game_is_over(self, scene, mocker):
         pause = mocker.spy(scene, 'pause')
-        focus_lost = HashableEvent(pygame.WINDOWFOCUSLOST, window=None)
+        focus_lost = WindowEvent(pygame.WINDOWFOCUSLOST, window=None)
         scene.on_window_focus_lost_event(focus_lost)
         pause.assert_called_once_with()
         assert isinstance(scene.next_scene, PauseScene)
@@ -437,7 +508,7 @@ class TestInput:
         assert scene.next_scene is None
 
     def test_joystick_buttons_steer_and_start_pauses(self, scene):
-        dpad_up = HashableEvent(
+        dpad_up = JoyButtonEvent(
             pygame.JOYBUTTONDOWN, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_DPAD_UP
         )
         scene.player.wanted_direction = None
@@ -445,13 +516,13 @@ class TestInput:
         _tick(scene, seconds=FRAME_SECONDS)
         assert scene.player.wanted_direction is Direction.UP
         scene.on_joy_button_up_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONUP, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_DPAD_UP
             )
         )
         assert scene.next_scene is None
         scene.on_joy_button_down_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONDOWN, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_START
             )
         )
@@ -459,7 +530,7 @@ class TestInput:
 
     def test_a_joystick_stick_steers(self, scene):
         scene.on_joy_axis_motion_event(
-            HashableEvent(
+            JoyAxisEvent(
                 pygame.JOYAXISMOTION,
                 instance_id=0,
                 joy=0,
@@ -482,14 +553,14 @@ class TestInput:
     )
     def test_a_joystick_hat_steers(self, scene, value, direction):
         scene.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, instance_id=0, joy=0, hat=0, value=value)
+            JoyHatEvent(pygame.JOYHATMOTION, instance_id=0, joy=0, hat=0, value=value)
         )
         assert scene.player.wanted_direction is direction
 
     def test_controller_mode_steers_with_the_dpad_and_stick(self, save_directory):
         scene = MrMuncherScene(options={'input_mode': 'controller'})
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=0,
                 button=pygame.CONTROLLER_BUTTON_DPAD_DOWN,
@@ -498,12 +569,12 @@ class TestInput:
         _tick(scene, seconds=FRAME_SECONDS)
         assert scene.player.wanted_direction is Direction.DOWN
         scene.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP, instance_id=0, button=pygame.CONTROLLER_BUTTON_DPAD_DOWN
             )
         )
         scene.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=0,
                 axis=pygame.CONTROLLER_AXIS_LEFTY,
@@ -513,7 +584,7 @@ class TestInput:
         _tick(scene, seconds=FRAME_SECONDS)
         assert scene.player.wanted_direction is Direction.UP
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=pygame.CONTROLLER_BUTTON_START
             )
         )
@@ -762,8 +833,7 @@ class TestProjector:
 
     @pytest.fixture
     def projector_scene(self, playing):
-        playing.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
-        playing._start_projector()
+        # Play started the projector on the scene fixture's live voice
         assert playing.projector is not None
         return playing
 
@@ -871,9 +941,9 @@ class TestGameOverScreen:
         screen = self._screen(final_score=500, best=900)
         screen.scene_manager.switch_to_scene(screen)
         getattr(screen, handler)(HashableEvent(event_type, instance_id=0, joy=0, button=button))
-        active = screen.scene_manager.active_scene
+        active = required(screen.scene_manager.active_scene, what='the active scene')
         assert isinstance(active, MrMuncherScene) is restarts
-        active.render(active.screen)
+        active.render(required(active.screen, what="the scene's screen"))
 
 
 class TestWholeGames:
@@ -1172,12 +1242,22 @@ def test_the_projector_is_heard_at_its_chosen_volume_when_centred():
     assert right == pytest.approx(left)
 
 
+@pytest.mark.expected_log(
+    'ERROR',
+    'glitchygames.state.high_scores',
+    'High score not saved, the saved table was left as it is: The high_scores save holds an inv',
+)
+@pytest.mark.expected_log(
+    'ERROR',
+    'glitchygames.state.high_scores',
+    'The saved high scores are refused, the best is 0 for now: The high_scores save holds an in',
+)
 def test_a_refused_high_score_table_still_starts_the_game_and_shows_this_score(caplog):
     """Refused (the default): the best is 0 at start, no save at the end, this game is shown."""
     saves = saves_holding({'scores': [{'score': 50, 'level': 1}, {'score': 40, 'lvl': 2}]})
     scene = object.__new__(mr_muncher_game.MrMuncherScene)
     scene.saves, scene.options, scene.score = saves, {}, 70
-    scene.settings = types.SimpleNamespace(level=5)
+    scene.settings = settings_for_level(5)
 
     with caplog.at_level(logging.ERROR, logger='glitchygames.state.high_scores'):
         best = scene._best_saved_score()

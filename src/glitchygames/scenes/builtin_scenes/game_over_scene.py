@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING, Any, Self, override
 import pygame
 
 from glitchygames.color import BLACK
-from glitchygames.fonts import FontManager, font_manager
+from glitchygames.fonts.font_manager import render_line, screen_font
 from glitchygames.scenes import Scene
 
 if TYPE_CHECKING:
     from glitchygames.events.base import ControllerButtonEvent, JoyButtonEvent, KeyEvent
+    from glitchygames.fonts.font_manager import TextFont
 from glitchygames.scenes.builtin_scenes.gamepad_choice import GamepadChoice, GamepadChoiceButtons
 from glitchygames.sprites import Sprite
 
@@ -63,33 +64,33 @@ class GameOverScene(Scene):
         current_y = self.screen_height // 4
 
         # Title
-        self.text_sprite = TextSprite(
+        self.text_sprite = CenteredLineSprite(
             'GAME OVER',
             (center_x, current_y),
             color=(255, 0, 0),
-            font_size=28,
+            font_size=30,
         )
         self.all_sprites.add(self.text_sprite)
         current_y += 60
 
         # Final score (if provided)
         if self.final_score is not None:
-            score_sprite = TextSprite(
+            score_sprite = CenteredLineSprite(
                 f'Score: {self.final_score}',
                 (center_x, current_y),
                 color=(255, 255, 100),
-                font_size=18,
+                font_size=19,
             )
             self.all_sprites.add(score_sprite)
             current_y += 50
 
         # High scores (top 5)
         if self.high_scores:
-            header = TextSprite(
+            header = CenteredLineSprite(
                 'HIGH SCORES',
                 (center_x, current_y),
                 color=(200, 200, 200),
-                font_size=16,
+                font_size=17,
             )
             self.all_sprites.add(header)
             current_y += 35
@@ -97,22 +98,22 @@ class GameOverScene(Scene):
             max_displayed = 5
             for rank, entry in enumerate(self.high_scores[:max_displayed], start=1):
                 score_value = entry.get('score', 0)
-                entry_sprite = TextSprite(
+                entry_sprite = CenteredLineSprite(
                     f'{rank}. {score_value}',
                     (center_x, current_y),
                     color=(180, 180, 180),
-                    font_size=13,
+                    font_size=14,
                 )
                 self.all_sprites.add(entry_sprite)
                 current_y += 30
 
         # Subtitle
         current_y += 20
-        subtitle = TextSprite(
+        subtitle = CenteredLineSprite(
             'Press SPACE or START to restart, ESC or BACK to quit',
             (center_x, current_y),
             color=(255, 255, 255),
-            font_size=13,
+            font_size=14,
         )
         self.all_sprites.add(subtitle)
         log.info('GameOverScene setup() completed')
@@ -238,15 +239,24 @@ class GameOverScene(Scene):
             self.log.warning('No previous scene found to restart')
 
 
-class TextSprite(Sprite):
-    """A sprite class for displaying text."""
+class CenteredLineSprite(Sprite):
+    """A sprite showing one line of text, centered on a position, in the game's screen font.
+
+    That is the engine's bold Vera unless the running game names its own (``Scene.SCREEN_FONT``,
+    ``font_manager.screen_font``). A caller drawing another face gives that font instead.
+
+    Not ``glitchygames.ui.text_widgets.TextSprite`` (the label widget): this one is the plain
+    line the Game Over scene and the games' title and result screens draw.
+    """
 
     def __init__(
         self: Self,
         text: str,
         position: tuple[int, int],
         color: tuple[int, int, int] = (255, 255, 255),
-        font_size: int = 13,
+        font_size: int = 14,
+        *,
+        font: TextFont | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the text sprite.
@@ -255,17 +265,20 @@ class TextSprite(Sprite):
             text: The text to display.
             position: The position of the text (x, y).
             color: The color of the text.
-            font_size: The point size of the bundled Vera Bold it is drawn in.
+            font_size: The point size of the screen font at the default --font-size; --font-size
+                and --font-dpi scale it (a pixel face rounds it to its grid's nearest multiple).
+                Unused when ``font`` is given.
+            font: The font to draw in, at its own size (None: the game's screen font at
+                ``font_size``).
             **kwargs: Additional keyword arguments.
 
         """
-        # The bundled Vera Bold, never pygame's default font: SDL_ttf lays the default font out
-        # differently on Windows (1 px narrower at 28 points, PR #328), and this sprite's rect is
-        # the text's size, so a recording made on one platform diverged on another
-        font = font_manager.bundled_font(bold=True, size=font_size)
+        # The game's screen font, cached (the shared path), not a font made on every call
+        if font is None:
+            font = screen_font(bold=True, size=font_size)
 
         # Render the text
-        text_surface = font.render(text, FontManager.antialias(), color)
+        text_surface = render_line(font=font, text=text, color=color)
 
         # Initialize the sprite with the text surface
         super().__init__(

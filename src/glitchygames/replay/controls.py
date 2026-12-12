@@ -51,7 +51,6 @@ from typing import TYPE_CHECKING, ClassVar, Self, override
 import pygame
 
 from glitchygames.debug.overlay import (
-    DEBUG_FONT_PATH,
     NEXT_PANEL_KEY,
     OVERLAY_KEYS,
     TOGGLE_KEY,
@@ -63,6 +62,7 @@ from glitchygames.fonts import FontManager
 from glitchygames.ui.message_screen import MessageScreen
 
 if TYPE_CHECKING:
+    from glitchygames.fonts.font_manager import TextFont
     from glitchygames.supervision import ControlEvent
 
 # Status line: 'frame 6120 / 9800 · 1:42.0 · x1 · paused · diverged at 6120', where the x
@@ -148,16 +148,16 @@ def overlay_key_label(*, key: int) -> str:
 class ReplayStartScreen(MessageScreen):
     """The watched replay's start screen: the pause screen's drawing, its own message and look.
 
-    A dark blue dim instead of the pause screen's black, the debug overlay's Vera Sans in yellow
-    instead of pygame's default font in white, and a hint line naming the debug overlay's keys
-    (read from glitchygames/debug/overlay.py).
+    A dark blue dim instead of the pause screen's black, the regular Vera in yellow instead of
+    the pause screen's bold Vera in white, and a hint line naming the debug overlay's keys (read
+    from glitchygames/debug/overlay.py).
     """
 
     MESSAGE = 'Press Spacebar to Start Game Replay'
-    MESSAGE_FONT_PATH = DEBUG_FONT_PATH
+    MESSAGE_FONT_BOLD = False
     MESSAGE_FONT_SIZE = 28
     MESSAGE_COLOR = BANNER_COLOR
-    HINT_FONT_PATH = DEBUG_FONT_PATH
+    HINT_FONT_BOLD = False
     HINT_FONT_SIZE = 15
     HINT_COLOR = HUD_TEXT_COLOR
     HINT_GAP = 12
@@ -315,7 +315,7 @@ class ReplayControls:
         # The lines last rendered, with their surfaces (rendered again only when they change)
         self._rendered_lines: list[tuple[str, tuple[int, int, int], pygame.Surface]] = []
         self._start_screen = ReplayStartScreen()
-        self._font: pygame.font.Font | None = None
+        self._font: TextFont | None = None
 
     def press_key(self: Self, *, key: int, now: float) -> None:
         """Take a real key press: act once per press (a key already held is a repeat, ignored).
@@ -648,7 +648,7 @@ class ReplayControls:
             ),
         )
 
-    def _loaded_font(self: Self) -> pygame.font.Font:
+    def _loaded_font(self: Self) -> TextFont:
         """Return the debug overlay's font, loaded on first use.
 
         Returns:

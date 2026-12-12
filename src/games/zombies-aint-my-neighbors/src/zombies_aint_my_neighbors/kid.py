@@ -1,10 +1,10 @@
 """A kid in the neighborhood: a world sprite that walks, faces, and mirrors its right side.
 
 The kid's TOML holds facings down, up, left, down-left and up-left; the right-hand facings play
-their left animations with each frame flipped (character BOM, section 1). A flipped frame is
-made once and kept in a ``MirrorCache`` the scene owns and hands to every kid, keyed by sprite,
-animation and frame, so four kids walking right flip each frame once between them.
-``hitbox_flip_x`` mirrors the hitbox with the image.
+their left animations mirrored (character BOM, section 1): the engine's ``mirrored``, which
+mirrors the image, the hitbox and the lighting together, and shares each mirrored frame between
+every sprite drawing it, so four kids walking right flip each frame once between them
+(``hit_effects.show_frame``).
 
 The animation advances in ``dt_tick`` (the pose rule, CLAUDE.md World Space) and ``update`` does
 nothing, so it never advances twice a frame; this follows Brave Adventurer's Papyrus player
@@ -38,15 +38,13 @@ from __future__ import annotations
 import math
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Final, Self, override
-
-import pygame
+from typing import TYPE_CHECKING, Any, Final, Self, override
 
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.world import CoordinateSpace
 from zombies_aint_my_neighbors.art.hand_points import KID_HAND_POINTS
 from zombies_aint_my_neighbors.channel_changer import ChannelChanger, LaserPointer
-from zombies_aint_my_neighbors.hit_effects import faded
+from zombies_aint_my_neighbors.hit_effects import fade_alpha, show_frame
 from zombies_aint_my_neighbors.laser import (
     DOT_DISTANCE,
     WARM_UP_SECONDS,
@@ -56,6 +54,9 @@ from zombies_aint_my_neighbors.laser import (
 )
 from zombies_aint_my_neighbors.run_state import Weapon
 from zombies_aint_my_neighbors.tolerances import TIME_TOLERANCE
+
+if TYPE_CHECKING:
+    import pygame
 
 # The kids' sprite files (package data), written by zombies_aint_my_neighbors.art.build
 SPRITES_DIRECTORY: Final = Path(__file__).resolve().parent / 'sprites'
@@ -68,7 +69,6 @@ UNTOUCHABLE_SECONDS: Final = 2.0
 BLINK_SECONDS: Final = 0.1
 # Feature plan 7: a kid out of lives fades out over this long, lying on its last knockout frame
 OUT_FADE_SECONDS: Final = 1.0
-OPAQUE: Final = 255
 # Shooting (feature plan 6): seconds between held shots (4 a second), and how long a standing
 # shot's pose lasts (shoot_<f>: two frames of 0.08 s)
 FIRE_SECONDS: Final = 0.25
@@ -153,71 +153,6 @@ _KNOCKOUT_STEPS: Final[dict[KidState, tuple[float, KidState]]] = {
 }
 
 
-class MirrorCache:
-    """Mirrored frames, made once each and shared by every kid and monster of a scene.
-
-    Keyed by (sprite name, animation, frame), so two kids of the same look (or two zombies)
-    share a flipped frame and different sprites never do. ``flips`` counts the flips made, for
-    checking the reuse.
-    """
-
-    def __init__(self) -> None:
-        """Make an empty cache."""
-        self._mirrored: dict[tuple[str, str, int], pygame.Surface] = {}
-        self.flips = 0
-
-    def mirrored(
-        self, *, sprite_name: str, animation: str, frame: int, drawn: pygame.Surface
-    ) -> pygame.Surface:
-        """Return a frame flipped left to right, flipping it only the first time it is asked for.
-
-        Args:
-            sprite_name: The sprite's name (its TOML ``[sprite] name``).
-            animation: The animation the frame belongs to.
-            frame: The frame's index.
-            drawn: The frame as the engine draws it (``drawn_frame_surface``).
-
-        Returns:
-            The flipped frame (a new surface; the engine's cached frame is never changed).
-
-        """
-        key = (sprite_name, animation, frame)
-        surface = self._mirrored.get(key)
-        if surface is None:
-            surface = pygame.transform.flip(drawn, flip_x=True, flip_y=False)
-            self._mirrored[key] = surface
-            self.flips += 1
-        return surface
-
-    def show_frame(self, *, sprite: AnimatedSprite, sprite_name: str, mirrored: bool) -> None:
-        """Show an animated sprite's current frame, flipped when it faces right.
-
-        The one place a kid or a monster takes its image, so mirroring and the hitbox's flip
-        always agree.
-
-        Args:
-            sprite: The sprite, its animation already advanced this frame.
-            sprite_name: The sprite's name (its TOML ``[sprite] name``), the cache's key.
-            mirrored: Whether to show the frame flipped left to right.
-
-        """
-        drawn = sprite.drawn_frame_surface()
-        image = (
-            self.mirrored(
-                sprite_name=sprite_name,
-                animation=sprite.current_animation,
-                frame=sprite.current_frame,
-                drawn=drawn,
-            )
-            if mirrored
-            else drawn
-        )
-        if sprite.image is not image:
-            sprite.image = image
-            sprite.dirty = 1
-        sprite.hitbox_flip_x = mirrored
-
-
 def facing_for(*, direction_x: float, direction_y: float, current: KidFacing) -> KidFacing:
     """Return the nearest of the eight facings to a movement.
 
@@ -247,7 +182,6 @@ class Kid(AnimatedSprite):
         look_name: str,
         world_x: float,
         world_y: float,
-        mirror_cache: MirrorCache,
         groups: pygame.sprite.LayeredDirty[Any] | None,
     ) -> None:
         """Load a kid's sprite and place it in the world.
@@ -256,7 +190,6 @@ class Kid(AnimatedSprite):
             look_name: The kid (``dex``, ``marisol``, ``theo``, ``june``): its sprite file's name.
             world_x: The frame's left edge in the world.
             world_y: The frame's top edge in the world.
-            mirror_cache: The scene's cache of mirrored frames.
             groups: The sprite group to join (a group of its own when None).
 
         """
@@ -264,7 +197,6 @@ class Kid(AnimatedSprite):
         self.look_name = look_name
         self.world_x = world_x
         self.world_y = world_y
-        self.mirror_cache = mirror_cache
         self.facing = KidFacing.DOWN
         self.moving = False
         self.state = KidState.ACTIVE
@@ -281,9 +213,9 @@ class Kid(AnimatedSprite):
         self._fire_cooldown = 0.0
         self._shot_age = math.inf
         self._fired_this_frame = False
-        self.remote = ChannelChanger(mirror_cache=mirror_cache, groups=groups)
+        self.remote = ChannelChanger(groups=groups)
         # The laser pointer (feature plan 8): its prop, its battery, its dot, whether it shines
-        self.laser_pointer = LaserPointer(mirror_cache=mirror_cache, groups=groups)
+        self.laser_pointer = LaserPointer(groups=groups)
         self.battery = LaserBattery()
         self.dot = LaserDot(groups=groups)
         self.beam = LaserBeam(groups=groups)
@@ -532,11 +464,13 @@ class Kid(AnimatedSprite):
             else self.facing
         )
         facing_right = self.state is KidState.ACTIVE and posed_facing in _MIRRORED_FROM
-        self.mirror_cache.show_frame(sprite=self, sprite_name=self.look_name, mirrored=facing_right)
-        if self.state is KidState.FADING:
-            left = 1.0 - self._state_seconds / OUT_FADE_SECONDS
-            self.image = faded(self.drawn_frame_surface(), alpha=round(OPAQUE * left))
-            self.dirty = 1
+        # Out of lives, it fades: the engine's alpha, applied after lighting like the mirror
+        alpha = (
+            fade_alpha(left=1.0 - self._state_seconds / OUT_FADE_SECONDS)
+            if self.state is KidState.FADING
+            else None
+        )
+        show_frame(sprite=self, mirrored=facing_right, alpha=alpha)
         self._blink()
         self._place_remote(mirrored=facing_right)
         self._place_dot(dt)

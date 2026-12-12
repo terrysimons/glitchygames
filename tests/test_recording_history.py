@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from glitchygames import recording_history
+from glitchygames.checks import required
 from glitchygames.recording import RecordedFrameFields
 from glitchygames.recording_history import (
     AUDIO_SECONDS_FIELD,
@@ -39,6 +40,8 @@ from glitchygames.recording_history import (
     summary_lacks_fields,
 )
 from glitchygames.timing import PacingTimer, SleepModel
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 FRAME = {
     'frame': 3,
@@ -423,9 +426,10 @@ class TestSummariesWhenRunsStack:
         )
 
         assert runs[0]['summary'] is None
-        assert runs[1]['summary'] == run_summary(
-            frames=frames, run_index=0, budget_seconds=None, live_run=False
-        ).model_dump(mode='json')
+        summary = run_summary(frames=frames, run_index=0, budget_seconds=None, live_run=False)
+        assert runs[1]['summary'] == required(summary, what="the run's summary").model_dump(
+            mode='json'
+        )
         assert runs[2]['summary'] == stored
         assert runs[3] == 'unreadable'
 

@@ -15,8 +15,13 @@ from pydantic import BaseModel
 
 # Import the default file format constant
 from glitchygames import clock
-from glitchygames.color import RGBA_COMPONENT_COUNT
+from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
+from glitchygames.ui.checkerboard import (
+    checkerboard_surface,
+    draw_color_over,
+    transparency_shows_as_magenta,
+)
 
 if TYPE_CHECKING:
     from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -29,10 +34,6 @@ LOG.addHandler(logging.NullHandler())
 
 # The colour of the grid drawn around every canvas pixel
 CANVAS_GRID_COLOR = (64, 64, 64)
-
-# Pixels the canvas skips (magenta is the transparency key), so the background shows through.
-# Magenta with any other alpha is drawn like any other pixel.
-SKIPPED_MAGENTA_PIXELS = frozenset({(255, 0, 255), (255, 0, 255, 255)})
 
 
 class MockPixelEvent(BaseModel):
@@ -210,7 +211,7 @@ class StaticCanvasInterface:
             if len(pixel) == RGBA_COMPONENT_COUNT:
                 return pixel
             return (pixel[0], pixel[1], pixel[2], 255)
-        return (255, 0, 255, 255)  # Return magenta for out-of-bounds
+        return TRANSPARENCY_KEY_COLOR  # Out of bounds is transparent
 
     def set_pixel_at(
         self,
@@ -238,34 +239,13 @@ class StaticCanvasInterface:
         self.canvas_sprite.dirty = 1
 
 
-class StaticSpriteSerializer(SpriteSerializer):
-    """Serializer for static BitmappySprites."""
-
-    @override
-    def save(
-        self,
-        sprite: BitmappySprite,
-        filename: str,
-        file_format: str = DEFAULT_FILE_FORMAT,
-    ) -> None:
-        """Save a static sprite to a file."""
-        # Delegate to the sprite's save method
-        sprite.save(filename, file_format)
-
-    @override
-    def load(self, filename: str) -> BitmappySprite | None:
-        """Load a static sprite from a file."""
-        # This will be handled by the CanvasSprite's load method
-        # which maintains the existing event callback structure
-
-
 class AnimatedCanvasInterface:
     """Canvas interface implementation for animated sprites."""
 
     def __init__(self, canvas_sprite: AnimatedCanvasSprite) -> None:
         """Initialize with a CanvasSprite instance."""
-        # Stays Any: typed, it exposes mismatches that need fixes of their own (a
-        # MockPixelEvent passed as a HashableEvent, the scene's missing controller_drags).
+        # Stays Any: typed, it exposes a mismatch that needs a fix of its own (a
+        # MockPixelEvent passed as a HashableEvent).
         self.canvas_sprite: Any = canvas_sprite
         # Set initial animation using sprite introspection
         if hasattr(canvas_sprite, 'animated_sprite') and canvas_sprite.animated_sprite:
@@ -357,7 +337,7 @@ class AnimatedCanvasInterface:
             if len(pixel) == RGBA_COMPONENT_COUNT:
                 return pixel
             return (pixel[0], pixel[1], pixel[2], 255)
-        return (255, 0, 255, 255)  # Return magenta for out-of-bounds
+        return TRANSPARENCY_KEY_COLOR  # Out of bounds is transparent
 
     def _should_track_color_change(
         self,
@@ -459,25 +439,26 @@ class AnimatedCanvasInterface:
         return self.canvas_sprite.pixels[pixel_num]
 
     def _is_controller_drag_active(self) -> bool:
-        """Check if any controller has an active drag with pixels drawn.
+        """Check if any controller has an active drag: it records its own pixels for undo.
+
+        A drag records every pixel it paints, the first (painted as A goes down) included, and
+        submits them as one undo step when it ends, so the canvas interface records none of them.
+        (Leaving the first pixel to the canvas, as before, made it a second, duplicate step.)
 
         Returns:
-            True if a controller drag is active with drawn pixels.
+            True if a controller drag is active.
 
         """
-        if not (
-            hasattr(self.canvas_sprite, 'parent_scene')
-            and self.canvas_sprite.parent_scene
-            and hasattr(self.canvas_sprite.parent_scene, 'controller_drags')
-        ):
+        # The drags live on the editor's controller handler; the editor never had them, so
+        # reading them there was always False and every drag pixel was recorded twice
+        editor = self.canvas_sprite.parent_scene
+        if editor is None:
             return False
 
-        for controller_id, drag_info in self.canvas_sprite.parent_scene.controller_drags.items():
-            if drag_info.get('active', False) and len(drag_info.get('pixels_drawn', [])) > 0:
+        for controller_id, drag_info in editor.controller_handler.controller_drags.items():
+            if drag_info.get('active', False):
                 LOG.debug(
-                    'Controller drag active with pixels'
-                    ' for controller %s, skipping'
-                    ' canvas interface tracking',
+                    'Controller %s drag active, skipping canvas interface tracking',
                     controller_id,
                 )
                 return True
@@ -519,15 +500,8 @@ class AnimatedCanvasInterface:
             # New pixel change
             pixel_changes_dict[pixel_key] = (x, y, old_color, color)
 
-        # Convert dict to list format for compatibility (only when needed, not every time)
-        # We'll convert to list format when submitting, but keep dict for efficient updates
-        # Update the list periodically or convert on-demand
-        if not hasattr(parent_scene, '_pixel_changes_list_dirty'):
-            parent_scene._pixel_changes_list_dirty = True
-
-        # Only convert to list occasionally or when submitting
-        # - this avoids O(n) conversion every drag event
-        # The dict will be converted to list when _submit_pixel_changes_if_ready is called
+        # The dict becomes the undo step's list when _submit_pixel_changes_if_ready submits it,
+        # not on every drag event
 
         # Safety limit: If collection grows beyond 2000 unique pixels, trim oldest entries
         # (Unlikely with deduplication, but protects against edge cases)
@@ -643,6 +617,10 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         # height) it was built for: the cells only change when the canvas geometry does
         self._pixel_cells_geometry: tuple[int, int, int, int] | None = None
         self._pixel_cells_cache: list[tuple[int, int, int, int]] = []
+        # The last _canvas_checkerboard answer and the (width, height, pixel width, pixel height,
+        # magenta backdrop) it was built for
+        self._checkerboard_geometry: tuple[int, int, int, int, bool] | None = None
+        self._checkerboard: pygame.Surface | None = None
 
     @override
     def render(self, sprite: BitmappySprite) -> pygame.Surface:
@@ -699,9 +677,9 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             pygame.SRCALPHA,
         )
         self.canvas_sprite.image = self.canvas_sprite.image.convert_alpha()
-        # Use magenta background pixel (opaque) as the canvas background
-        # Per-pixel alpha pixels will be blended on top
-        self.canvas_sprite.image.fill((255, 0, 255, 255))
+        # The checkerboard shows through every transparent (alpha 0) pixel; opaque magenta is a
+        # color like any other (sprite format version 2)
+        self.canvas_sprite.image.blit(self._canvas_checkerboard(), (0, 0))
 
         self._render_onion_layers(frames, current_animation, current_frame)
 
@@ -752,28 +730,18 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         }
         LOG.debug('Rendering onion frames: %s', onion_frames)
         if not onion_frames:
-            # Nothing to blend: blitting an all-transparent accumulator would change no pixel
+            # No onion frame to draw
             return
 
-        # Create a temporary surface to accumulate onion layers (hardware accelerated)
-        onion_accumulator = pygame.Surface(
-            (self.canvas_sprite.width, self.canvas_sprite.height),
-            pygame.SRCALPHA,
-        )
-        onion_accumulator = onion_accumulator.convert_alpha()
-        onion_accumulator.fill((0, 0, 0, 0))  # Transparent background
-
-        # Blend each onion frame into the accumulator
-        alpha = int(255 * onion_manager.onion_transparency)
-        for frame_idx in onion_frames:
+        # Each onion frame draws straight onto the canvas image (opaque: the checkerboard is
+        # under it), in frame order, each pixel at its own alpha times the onion translucency,
+        # through the one drawing rule. A frame drawn first onto a transparent buffer instead
+        # blended every color with that buffer's transparent black, darkening the onion layer.
+        onion_alpha = int(255 * onion_manager.onion_transparency)
+        for frame_idx in sorted(onion_frames):
             # onion_frames comes from range(len(frames[current_animation])): always in bounds
             frame = frames[current_animation][frame_idx]
-            frame_pixels = self._get_frame_pixel_data(frame)
-            frame_surface = self._render_onion_frame(frame_pixels, alpha)
-            onion_accumulator.blit(frame_surface, (0, 0), special_flags=pygame.BLEND_ALPHA_SDL2)
-
-        # Blit the accumulated onion layers onto the main canvas
-        self.canvas_sprite.image.blit(onion_accumulator, (0, 0))
+            self._draw_onion_frame(self._get_frame_pixel_data(frame), onion_alpha)
 
     def _get_frame_pixel_data(
         self,
@@ -790,54 +758,31 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         return getattr(
             frame,
             'pixels',
-            [(255, 0, 255)] * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
+            [TRANSPARENCY_KEY_COLOR]
+            * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
         )
 
-    def _render_onion_frame(
-        self,
-        frame_pixels: list[tuple[int, ...]],
-        alpha: int,
-    ) -> pygame.Surface:
-        """Render a single onion skinning frame.
+    def _draw_onion_frame(self, frame_pixels: list[tuple[int, ...]], onion_alpha: int) -> None:
+        """Draw one onion frame over what the canvas image already shows.
 
-        Returns:
-            Surface with the onion frame drawn at the specified transparency.
+        Each pixel draws at its own alpha (255 for an RGB pixel) times ``onion_alpha`` / 255,
+        through ``draw_color_over``: alpha 0 draws nothing, so a transparent pixel leaves what is
+        under it showing. Onion layers are not panned: they stay in their original position.
+
+        Args:
+            frame_pixels: The onion frame's pixels, row by row.
+            onion_alpha: The onion translucency, 0 (invisible) to 255 (opaque).
 
         """
-        frame_surface = pygame.Surface(
-            (self.canvas_sprite.width, self.canvas_sprite.height),
-            pygame.SRCALPHA,
-        )
-        frame_surface = frame_surface.convert_alpha()
-        frame_surface.fill((0, 0, 0, 0))  # Transparent background
-
-        # Draw each pixel with onion transparency (skip 255,0,255 pixels).
-        # NOTE: Onion layers should NOT be panned - they stay in original position
-        for i, pixel in enumerate(frame_pixels):
-            # Skip transparent pixels (magenta) - 100% transparent
-            if pixel in {(255, 0, 255), (255, 0, 255, 255)}:
-                continue
-
-            x = (i % self.canvas_sprite.pixels_across) * self.canvas_sprite.pixel_width
-            y = (i // self.canvas_sprite.pixels_across) * self.canvas_sprite.pixel_height
-
-            # Handle both RGB and RGBA pixels
-            if len(pixel) == RGBA_COMPONENT_COUNT:
-                # Already RGBA - combine with onion transparency
-                r, g, b, pixel_alpha = pixel
-                combined_alpha = int((pixel_alpha * alpha) / 255)
-                transparent_pixel = (r, g, b, combined_alpha)
-            else:
-                # RGB pixel - add onion transparency
-                transparent_pixel = (*pixel, alpha)
-
-            pygame.draw.rect(
-                frame_surface,
-                transparent_pixel,
-                (x, y, self.canvas_sprite.pixel_width, self.canvas_sprite.pixel_height),
-            )
-
-        return frame_surface
+        image: pygame.Surface = self.canvas_sprite.image
+        cells = self._pixel_cells(len(frame_pixels))
+        for pixel_index, pixel in enumerate(frame_pixels):
+            pixel_alpha = pixel[3] if len(pixel) == RGBA_COMPONENT_COUNT else 255
+            alpha = pixel_alpha * onion_alpha // 255
+            if alpha:
+                draw_color_over(
+                    image, color=(pixel[0], pixel[1], pixel[2], alpha), rect=cells[pixel_index]
+                )
 
     def _get_current_frame_pixels(
         self,
@@ -867,7 +812,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             frame_pixels = getattr(
                 frame,
                 'pixels',
-                [(255, 0, 255)]
+                [TRANSPARENCY_KEY_COLOR]
                 * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
             )
             LOG.debug(
@@ -877,18 +822,35 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             )
         return frame_pixels
 
-    @staticmethod
-    def _draw_pixel_cell(
-        image: pygame.Surface,
-        pixel: tuple[int, ...],
-        cell: tuple[int, int, int, int],
-    ) -> None:
-        """Fill one pixel's cell with the pixel, an RGB pixel drawn opaque on the alpha surface."""
-        if len(pixel) == RGBA_COMPONENT_COUNT:
-            pygame.draw.rect(image, pixel, cell)
-        else:
-            # RGB pixel - convert to RGBA for alpha surface
-            pygame.draw.rect(image, (pixel[0], pixel[1], pixel[2], 255), cell)
+    def _canvas_checkerboard(self) -> pygame.Surface:
+        """Return the checkerboard under the canvas: two by two checks in every pixel's cell.
+
+        It covers the pixels' cells (pixels across and tall times the pixel size), built once per
+        canvas geometry and backdrop (all magenta while transparency shows as magenta) and only
+        ever blitted.
+
+        Returns:
+            pygame.Surface: The checkerboard.
+
+        """
+        pixel_width: int = self.canvas_sprite.pixel_width
+        pixel_height: int = self.canvas_sprite.pixel_height
+        width = self.canvas_sprite.pixels_across * pixel_width
+        height = self.canvas_sprite.pixels_tall * pixel_height
+        # The backdrop is part of the key: held M shows transparency as magenta instead
+        geometry = (width, height, pixel_width, pixel_height, transparency_shows_as_magenta())
+        if geometry != self._checkerboard_geometry or self._checkerboard is None:
+            cell = checkerboard_surface(
+                size=(pixel_width, pixel_height),
+                check_size=(-(-pixel_width // 2), -(-pixel_height // 2)),
+            )
+            checkerboard = pygame.Surface((max(1, width), max(1, height)))
+            for top in range(0, height, max(1, pixel_height)):
+                for left in range(0, width, max(1, pixel_width)):
+                    checkerboard.blit(cell, (left, top))
+            self._checkerboard = checkerboard
+            self._checkerboard_geometry = geometry
+        return self._checkerboard
 
     def _pixel_cells(self, pixel_count: int) -> list[tuple[int, int, int, int]]:
         """List the canvas cell (x, y, width, height) of each of the first pixels.
@@ -927,13 +889,11 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         image: pygame.Surface = self.canvas_sprite.image
         indicator_colors_by_pixel = self._controller_indicator_colors_by_pixel()
         cells = self._pixel_cells(len(frame_pixels))
-        draw_pixel_cell = self._draw_pixel_cell
 
         for pixel_index, pixel in enumerate(frame_pixels):
             cell = cells[pixel_index]
-            # Skip transparent pixels (magenta) - they should show the background
-            if pixel not in SKIPPED_MAGENTA_PIXELS:
-                draw_pixel_cell(image, pixel, cell)
+            # Each pixel over the checkerboard at its alpha: alpha 0 leaves the checks showing
+            draw_color_over(image, color=pixel, rect=cell)
 
             # Draw plus sign indicator on top if a controller is on this pixel (even for
             # transparent pixels). Drawn right after its pixel, as an indicator on cells under
@@ -1018,6 +978,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         """Redraw the canvas with static pixel data."""
         image: pygame.Surface = self.canvas_sprite.image
         image.fill(self.canvas_sprite.background_color)
+        image.blit(self._canvas_checkerboard(), (0, 0))
         border_thickness = self.canvas_sprite.border_thickness
         cells = self._pixel_cells(len(pixels))
 
@@ -1026,8 +987,8 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         # Pixel, indicator and border are drawn cell by cell, in this order: an indicator on
         # cells under 4 pixels wide reaches past its cell, so the order decides what shows
         for pixel_index, (pixel, cell) in enumerate(zip(pixels, cells, strict=True)):
-            # Draw normal pixel
-            pygame.draw.rect(image, pixel, cell)
+            # Each pixel over the checkerboard at its alpha: alpha 0 leaves the checks showing
+            draw_color_over(image, color=pixel, rect=cell)
             # Draw plus sign indicator on top if a controller is on this pixel
             if indicator_colors_by_pixel and pixel_index in indicator_colors_by_pixel:
                 self._draw_plus_indicator(
@@ -1208,21 +1169,18 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             tuple[int, int, int]: The pixel color at position.
 
         """
-        if hasattr(self, 'canvas_sprite') and self.canvas_sprite:
-            if (
-                0 <= x < self.canvas_sprite.pixels_across
-                and 0 <= y < self.canvas_sprite.pixels_tall
-            ):
-                pixel_index = y * self.canvas_sprite.pixels_across + x
-                if pixel_index < len(self.canvas_sprite.pixels):
-                    return self.canvas_sprite.pixels[pixel_index]
-                LOG.debug(
-                    'Pixel index %s out of range (max: %s)',
-                    pixel_index,
-                    len(self.canvas_sprite.pixels) - 1,
-                )
-            else:
-                LOG.debug('Coordinates (%s, %s) out of bounds', x, y)
+        canvas = self.canvas_sprite
+        if 0 <= x < canvas.pixels_across and 0 <= y < canvas.pixels_tall:
+            pixel_index = y * canvas.pixels_across + x
+            if pixel_index < len(canvas.pixels):
+                return canvas.pixels[pixel_index]
+            LOG.debug(
+                'Pixel index %s out of range (max: %s)',
+                pixel_index,
+                len(canvas.pixels) - 1,
+            )
+        else:
+            LOG.debug('Coordinates (%s, %s) out of bounds', x, y)
         LOG.debug('Pixel not found at (%s, %s), returning black', x, y)
         return (0, 0, 0)  # Default to black if pixel not found
 

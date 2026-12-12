@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pygame
 
+from glitchygames.ai_introspection import ReadOptions, plain_value, read_object
 from glitchygames.camera import Camera2D
 from glitchygames.game_objects.ball import (
     BallSprite,
@@ -20,7 +21,26 @@ from glitchygames.game_objects.ball import (
     SpeedUpSettings,
     SpeedUpTrigger,
 )
+from glitchygames.lighting.lights import (
+    AmbientLight,
+    DirectionalLight,
+    SpriteSpaceLights,
+    SpriteSpacePointLight,
+)
+from glitchygames.lighting.materials import MaterialParameters
+from glitchygames.lighting.model import DEFAULT_LIGHT_MODEL, LightingParameters
+from glitchygames.lighting.normals import DEFAULT_NORMAL_STRATEGY, NormalParameters
+from glitchygames.lighting.parameters import LayeredParameters
+from glitchygames.lighting.pipeline import (
+    LIT_FRAME_CACHE,
+    SHAPE_CACHE,
+    LightingSettings,
+    light_frame,
+    light_frame_with_stages,
+)
+from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
+from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.tracing import read_trace_result
 from glitchygames.world import CoordinateSpace, position_world_sprites
@@ -216,8 +236,9 @@ class _BenchmarkWorldSprite(pygame.sprite.DirtySprite):
         super().__init__()
         self.world_x = world_x
         self.world_y = world_y
-        self.image = pygame.Surface((8, 8))
-        self.rect = self.image.get_rect()
+        image = pygame.Surface((8, 8))
+        self.image = image
+        self.rect = image.get_rect()
 
 
 def test_benchmark_position_world_sprites_for_one_hundred_sprites(benchmark):
@@ -230,3 +251,176 @@ def test_benchmark_position_world_sprites_for_one_hundred_sprites(benchmark):
         for index in range(100)
     ]
     benchmark(position_world_sprites, sprites=sprites, camera=camera, screen_size=(320, 240))
+
+
+# ---------------------------------------------------------------------------
+# Lighting benchmarks (the numbers are recorded in glitchygames.lighting.pipeline's docstring)
+# ---------------------------------------------------------------------------
+LIGHTING_FRAME_SIZE = 32
+
+
+def _lighting_disc_frame() -> pygame.Surface:
+    """A 32x32 per-pixel-alpha frame: a red disc with a blue core, on transparent pixels.
+
+    Returns:
+        pygame.Surface: The frame.
+
+    """
+    size = LIGHTING_FRAME_SIZE
+    surface = pygame.Surface((size, size), pygame.SRCALPHA, 32)
+    surface.fill((0, 0, 0, 0))
+    pygame.draw.circle(surface, (200, 40, 40, 255), (size // 2, size // 2), size * 2 // 5)
+    pygame.draw.circle(surface, (40, 60, 200, 255), (size // 2, size // 2), size // 6)
+    return surface
+
+
+def _four_lights() -> SpriteSpaceLights:
+    """Ambient, a sun and two point lights around the 32x32 frame.
+
+    Returns:
+        SpriteSpaceLights: The lights.
+
+    """
+    return SpriteSpaceLights(
+        ambient=AmbientLight(intensity=0.2),
+        directionals=(DirectionalLight(intensity=0.6),),
+        points=(
+            SpriteSpacePointLight(
+                x=4.0,
+                y=4.0,
+                height=8.0,
+                color=(255, 200, 120),
+                intensity=1.0,
+                minimum_distance=1.0,
+            ),
+            SpriteSpacePointLight(
+                x=28.0,
+                y=30.0,
+                height=6.0,
+                color=(120, 160, 255),
+                intensity=0.8,
+                minimum_distance=1.0,
+            ),
+        ),
+        sprite_width=LIGHTING_FRAME_SIZE,
+        sprite_height=LIGHTING_FRAME_SIZE,
+    )
+
+
+def _default_lighting_settings() -> LightingSettings:
+    """The engine's default strategies, free output.
+
+    Returns:
+        LightingSettings: The settings.
+
+    """
+    return LightingSettings(
+        shape_strategy=DEFAULT_SHAPE_STRATEGY,
+        shape_parameters=LayeredParameters(defaults=DistanceBevelParameters()),
+        normal_strategy=DEFAULT_NORMAL_STRATEGY,
+        normal_parameters=LayeredParameters(defaults=NormalParameters()),
+        materials=LayeredParameters(defaults=MaterialParameters()),
+        light_model=DEFAULT_LIGHT_MODEL,
+        model_parameters=LayeredParameters(defaults=LightingParameters()),
+    )
+
+
+def _empty_lighting_caches() -> None:
+    """Empty both lighting caches, so the next light computes every stage."""
+    SHAPE_CACHE.clear()
+    LIT_FRAME_CACHE.clear()
+
+
+def test_benchmark_light_frame_cold(benchmark):
+    """Light a 32x32 frame with four lights from empty caches: every stage runs."""
+    frame, lights, settings = _lighting_disc_frame(), _four_lights(), _default_lighting_settings()
+
+    def light_cold():
+        return light_frame(
+            frame_surface=frame, frame_fingerprint='disc', lights=lights, settings=settings
+        )
+
+    lit = benchmark.pedantic(light_cold, setup=_empty_lighting_caches, rounds=200)
+    assert lit.surface.get_size() == (LIGHTING_FRAME_SIZE, LIGHTING_FRAME_SIZE)
+
+
+def test_benchmark_light_frame_cached(benchmark):
+    """Light the same frame again under the same key: a lit-frame cache hit.
+
+    Each round builds its own lights and settings, as a caller lighting a frame each draw does,
+    so the lights' key and the settings' fingerprints are worked out every round.
+    """
+    frame = _lighting_disc_frame()
+    first = light_frame(
+        frame_surface=frame,
+        frame_fingerprint='disc',
+        lights=_four_lights(),
+        settings=_default_lighting_settings(),
+    )
+
+    def light_cached():
+        return light_frame(
+            frame_surface=frame,
+            frame_fingerprint='disc',
+            lights=_four_lights(),
+            settings=_default_lighting_settings(),
+        )
+
+    assert benchmark(light_cached) is first
+
+
+def test_benchmark_light_frame_relit_from_the_cached_shape(benchmark):
+    """Light the frame with only the lit-frame cache emptied: a moved light, the shape side kept."""
+    frame, lights, settings = _lighting_disc_frame(), _four_lights(), _default_lighting_settings()
+    light_frame(frame_surface=frame, frame_fingerprint='disc', lights=lights, settings=settings)
+
+    def light_from_the_cached_shape():
+        return light_frame(
+            frame_surface=frame, frame_fingerprint='disc', lights=lights, settings=settings
+        )
+
+    lit = benchmark.pedantic(light_from_the_cached_shape, setup=LIT_FRAME_CACHE.clear, rounds=500)
+    assert len(SHAPE_CACHE) == 1
+    assert lit.surface.get_size() == (LIGHTING_FRAME_SIZE, LIGHTING_FRAME_SIZE)
+
+
+def test_benchmark_light_frame_with_stages_from_warm_caches(benchmark):
+    """Ask for every stage map of a frame already lit: the debug panel's one sprite."""
+    frame, lights, settings = _lighting_disc_frame(), _four_lights(), _default_lighting_settings()
+    lit = light_frame(
+        frame_surface=frame, frame_fingerprint='disc', lights=lights, settings=settings
+    )
+
+    def light_with_stages():
+        return light_frame_with_stages(
+            frame_surface=frame, frame_fingerprint='disc', lights=lights, settings=settings
+        )
+
+    assert benchmark(light_with_stages).lit is lit
+
+
+def test_benchmark_the_ai_reading_an_animated_sprite(benchmark):
+    """What the AI's tools pay per sprite: a loaded sprite read with properties on.
+
+    The path rule runs on every string read; its roots are found once per import path
+    (``ai_introspection.resource_roots``), so a read never walks the file system.
+    """
+    sprite = SpriteFactory.load_sprite()
+    options = ReadOptions(include_properties=True)
+
+    description = benchmark(read_object, value=sprite, depth=3, options=options)
+
+    assert description['source_path'] == 'glitchygames/assets/raspberry.toml'
+
+
+def test_benchmark_the_path_rule_on_strings_that_are_not_paths(benchmark):
+    """A game's text, API routes and paths outside every root: each sent as it is."""
+    strings = [f'/api/v{number}/sprites' for number in range(500)] + [
+        f'score {number}' for number in range(500)
+    ]
+
+    def send_each():
+        # One by one: a list is cut to its first MAXIMUM_ITEMS
+        return [plain_value(value=text, depth=1, sprite_ids=None) for text in strings]
+
+    assert benchmark(send_each) == strings

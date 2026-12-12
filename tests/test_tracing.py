@@ -40,6 +40,8 @@ if TYPE_CHECKING:
 
     from glitchygames.scenes import Scene
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 def _sprite(sprite_id: str, rect: list[float], *, visible: bool = True) -> dict[str, Any]:
     return {'id': sprite_id, 'rect': rect, 'visible': visible}
@@ -359,6 +361,7 @@ class TestTraceFiles:
         assert result.dropped_partial_line == cut_text[cut_text.rindex('\n') + 1 :]
         assert result.dropped_partial_line
 
+    @pytest.mark.expected_log('WARNING', 'glitchygames.tracing', 'dropped a partial final line')
     def test_read_trace_logs_the_dropped_line(self, tmp_path, caplog):
         path = tmp_path / 'cut.jsonl.gz'
         write_trace(trace=self._example_trace(), path=path)

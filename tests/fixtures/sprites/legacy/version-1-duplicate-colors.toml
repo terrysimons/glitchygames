@@ -1,0 +1,54 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "legacy_ripple"
+
+[[animation]]
+namespace = "ripple"
+frame_interval = 0.25
+loop = true
+
+[[animation.frame]]
+namespace = "ripple"
+frame_index = 0
+pixels = """
+uvx
+yu█
+"""
+
+[[animation.frame]]
+namespace = "ripple"
+frame_index = 1
+pixels = """
+vuy
+xv█
+"""
+
+[colors."u"]
+red = 34
+green = 121
+blue = 84
+alpha = 137
+
+[colors."v"]
+red = 34
+green = 121
+blue = 84
+alpha = 137
+
+[colors."x"]
+red = 67
+green = 178
+blue = 104
+
+[colors."y"]
+red = 67
+green = 178
+blue = 104
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255

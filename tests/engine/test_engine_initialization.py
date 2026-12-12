@@ -82,7 +82,9 @@ def surface_rgb(surface: pygame.Surface) -> set[tuple[int, int, int]]:
 
     """
     pixels = pygame.surfarray.array3d(surface)
-    return {tuple(int(channel) for channel in color) for color in pixels.reshape(-1, 3).tolist()}
+    return {
+        (int(red), int(green), int(blue)) for red, green, blue in pixels.reshape(-1, 3).tolist()
+    }
 
 
 class TestEngineInitialization:

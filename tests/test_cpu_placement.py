@@ -25,6 +25,7 @@ from glitchygames.ai_link import (
     LinkState,
     ServiceLocations,
 )
+from glitchygames.checks import required
 from glitchygames.cpu_placement import CpuPlacement, pin_this_process, read_cpu_placement
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import EngineContext
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 # These runs can't be --headless, which turns AI off, so on the dummy driver SCALED asks for a
 # renderer it doesn't have (BUGS.md #178 item 32). Expected here, and harmless to what's tested
 pytestmark = [
+    pytest.mark.usefixtures('declared_warnings_only'),
     pytest.mark.filterwarnings('ignore:no fast renderer available'),
     # Every install here runs its control script, on Windows too (tests/ai_service_stand_in.py)
     pytest.mark.usefixtures('stand_in_ai_control_scripts'),
@@ -118,6 +120,9 @@ def test_a_live_run_with_ai_pins_every_thread_to_the_game_cores(tmp_path, mocker
     assert set_affinity.call_args_list == [mocker.call(thread_id, {0}) for thread_id in THREAD_IDS]
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.cpu_placement', 'Could not pin the game to cores'
+)
 def test_a_core_the_machine_lacks_is_a_warning_not_a_crash(tmp_path, mocker, caplog):
     """EINVAL (a core gone offline since the check) stops at the first thread: none moved."""
     set_affinity = mocker.Mock(side_effect=OSError(errno.EINVAL, 'Invalid argument'))
@@ -137,6 +142,9 @@ def test_a_core_the_machine_lacks_is_a_warning_not_a_crash(tmp_path, mocker, cap
     assert '[2, 3]' in warnings[0].getMessage()
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.cpu_placement', 'This process may not run on cores'
+)
 def test_a_core_the_process_may_not_use_is_a_warning_and_nothing_moves(tmp_path, mocker, caplog):
     """{0, 7} on a four-core machine: the kernel would pin to 0 alone, silently, so it is refused.
 
@@ -160,6 +168,9 @@ def test_a_core_the_process_may_not_use_is_a_warning_and_nothing_moves(tmp_path,
     assert '[7]' in warnings[0].getMessage()
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.cpu_placement', 'Could not read the cores this process may use ([Errno'
+)
 def test_the_allowed_cores_unreadable_is_a_warning_and_nothing_moves(tmp_path, mocker, caplog):
     """If the process's own cores can't be read, nothing is pinned, and the game goes on."""
     set_affinity = mocker.Mock()
@@ -177,6 +188,9 @@ def test_the_allowed_cores_unreadable_is_a_warning_and_nothing_moves(tmp_path, m
     assert len(caplog.records) == 1
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.cpu_placement', 'Could not pin the game to cores'
+)
 def test_a_later_refusal_leaves_the_earlier_threads_pinned(tmp_path, mocker, caplog):
     """No rollback: a thread refused after others were moved stops there, the others stay moved."""
     refused_thread = THREAD_IDS[1]
@@ -240,6 +254,7 @@ def test_only_thread_ids_are_pinned(tmp_path, mocker):
     set_affinity.assert_called_once_with(7, {0})
 
 
+@pytest.mark.expected_log('WARNING', 'glitchygames.cpu_placement', 'Could not list the threads in')
 def test_no_thread_list_is_a_warning_not_a_crash(tmp_path, mocker, caplog):
     """No ``/proc`` (a container without it) means nothing is pinned, and the game goes on."""
     set_affinity = mocker.Mock()
@@ -257,6 +272,13 @@ def test_no_thread_list_is_a_warning_not_a_crash(tmp_path, mocker, caplog):
     assert len(caplog.records) == 1
 
 
+# Linux pins with the system's call; another platform pins nothing and says so. The test runs
+# both, faking the platform, so it logs the one warning on every host
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.cpu_placement',
+    'Pinning threads to cores needs Linux',
+)
 def test_the_affinity_call_is_the_systems_on_linux_and_none_elsewhere(tmp_path, mocker, caplog):
     """Given neither call, Linux uses the system's; another platform pins nothing, and says so.
 
@@ -293,6 +315,7 @@ def test_the_affinity_call_is_the_systems_on_linux_and_none_elsewhere(tmp_path, 
     ],
     ids=['empty-game', 'negative-core', 'unknown-key', 'core-as-text', 'not-utf-8', 'not-json'],
 )
+@pytest.mark.expected_log('WARNING', 'glitchygames.cpu_placement', 'The CPU placement')
 def test_a_malformed_placement_is_ignored_with_a_warning(placement, tmp_path, caplog):
     """A placement that fails validation is no placement: a warning, and the game unpinned.
 
@@ -327,6 +350,9 @@ def test_a_missing_placement_is_quietly_none(tmp_path, caplog):
     assert not caplog.records
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.cpu_placement', 'Could not read the CPU placement'
+)
 def test_an_unreadable_placement_is_a_warning_not_a_crash(tmp_path, caplog):
     """A placement that can't be read (here a folder in its place) is no placement."""
     path = tmp_path / 'cpu-placement.json'
@@ -374,7 +400,7 @@ def started_service(*, engine: GameEngine, state: LinkState) -> None:
         engine.ai_link.stop()
     else:
         engine.ai_link.state = state
-    engine.host.sources.pump_events()
+    required(engine.host, what="the running engine's host").sources.pump_events()
 
 
 @pytest.mark.usefixtures('installed_with_placement')

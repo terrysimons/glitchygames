@@ -12,6 +12,7 @@ import json
 import random
 
 import numpy as np
+import pytest
 
 from glitchygames import randomness
 from glitchygames.engine_context import EngineContext
@@ -29,6 +30,8 @@ from glitchygames.randomness import (
     seed_engine_random,
     stream_seed,
 )
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 DRAW_COUNT = 20
 TEST_SEED = 123

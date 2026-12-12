@@ -27,7 +27,7 @@ def drawn_position(ball: BallSprite) -> tuple[int, int]:
     """
     screen_size = (int(ball.screen_width), int(ball.screen_height))
     position_world_sprites(sprites=[ball], camera=Camera2D(*screen_size), screen_size=screen_size)
-    return ball.rect.topleft
+    return int(ball.rect.x), int(ball.rect.y)
 
 
 def visible_center_offset(ball: BallSprite) -> tuple[float, float]:

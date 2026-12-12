@@ -14,12 +14,16 @@ public struct RGBA: Equatable, Hashable, Sendable {
         self.alpha = alpha
     }
 
-    /// The engine's transparency key, and the color of any glyph missing from [colors]
+    /// Opaque magenta: what sprite format version 0 and 1 files write the key as, on any glyph
     public static let magenta = RGBA(red: 255, green: 0, blue: 255, alpha: 255)
 
-    /// R3: alpha 0, or opaque magenta (an RGB magenta is stored here with alpha 255)
+    /// The engine's transparency key, magenta at alpha 0 (TRANSPARENCY_KEY_COLOR): a file's opaque
+    /// magenta entry loads as it, and so does any glyph missing from [colors]
+    public static let transparencyKey = RGBA(red: 255, green: 0, blue: 255, alpha: 0)
+
+    /// R3: only alpha 0 hides a pixel (sprite clean-up Task 5b step 2)
     public var isTransparent: Bool {
-        alpha == 0 || self == RGBA.magenta
+        alpha == 0
     }
 }
 
@@ -39,18 +43,20 @@ struct ColorPalette {
     }
 
     func color(for glyph: Unicode.Scalar) -> RGBA {
-        colorsByGlyph[glyph] ?? RGBA.magenta
+        colorsByGlyph[glyph] ?? RGBA.transparencyKey
     }
 
-    /// R2: missing channels are 0; alpha 0-254 is kept, anything else (or none) is opaque
+    /// R2: missing channels are 0; alpha 0-254 is kept, anything else (or none) is opaque; an
+    /// opaque magenta entry is the key (versions 0 and 1), translucent magenta a color
     private static func color(of entry: ColorEntry) -> RGBA {
         let alpha = entry.alpha.flatMap { (0...254).contains($0) ? UInt8($0) : nil } ?? 255
-        return RGBA(
+        let color = RGBA(
             red: channel(entry.red),
             green: channel(entry.green),
             blue: channel(entry.blue),
             alpha: alpha
         )
+        return color == RGBA.magenta ? RGBA.transparencyKey : color
     }
 
     private static func channel(_ value: Int?) -> UInt8 {

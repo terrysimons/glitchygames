@@ -72,6 +72,12 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     | `'glitchygames.performance.adaptive_clamping.managers'` | `src/glitchygames/performance/adaptive_clamping.py` | `AdaptiveClamping()` (the context's performance manager: its FPS statistics and shutdown report) |
     | `'glitchygames.events.base.shared_instances'` | `src/glitchygames/events/base.py` | `ResourceManager()` subclasses (the shared event managers and the `FontManager`: one per class per engine context), `ResourceManager.release_shared_instances`, `release_shared_instance` |
     | `'glitchygames.fonts.font_manager.options'` | `src/glitchygames/fonts/font_manager.py` | `FontManager.OPTIONS` (a view of it), `FontManager.set_font_system`, `get_font_system` |
+    | `'glitchygames.fonts.font_manager.resolved_paths'` | `src/glitchygames/fonts/font_manager.py` | `bundled_font_path` (each font name's resolved file per game package: the game's catalog first, then the engine's) |
+    | `'glitchygames.fonts.font_manager.system_font_fallbacks'` | `src/glitchygames/fonts/font_manager.py` | `font_source_file`, `FontManager.font`, `FontManager.pygame_font`, `FontManager.text_font` (the system fonts whose load failed, drawn from the game's `vera` file instead; remembered for the life of the context) |
+    | `'glitchygames.fonts.font_manager.ink_extents'` | `src/glitchygames/fonts/font_manager.py` | `ink_extent_with_shaped_lines`, `ink_extent_key` (measured ink extents per font file, size, style and font system) |
+    | `'glitchygames.fonts.shaping.fonts'` | `src/glitchygames/fonts/shaping.py` | `shaped_font`, `render_shaped_line` (the fonts the shaping helper opens per file, size, script and direction) |
+    | `'glitchygames.ui.checkerboard.transparency_backdrop'` | `src/glitchygames/ui/checkerboard.py` | `transparency_shows_as_magenta`, `show_transparency_as_magenta` (whether transparency shows as the checkerboard or as magenta) |
+    | `'glitchygames.audio.live.live_streams'` | `src/glitchygames/audio/live.py` | `live_streams_holding_chunks`, `take_unreleased_live_stream_reports` (the context's live sound streams and their unreleased reports) |
     | `'glitchygames.sprites.bitmappy_sprite.singletons'` | `src/glitchygames/sprites/bitmappy_sprite.py` | `Singleton()`, `SingletonBitmappySprite()`, `FocusableSingletonBitmappySprite()` (one per class per engine context) |
     | `'glitchygames.events.base.unhandled_event_types'` | `src/glitchygames/events/base.py` | `unhandled_event` (the event types already logged under `--debug-events`) |
     | `'glitchygames.sprites.sprite.counters'` | `src/glitchygames/sprites/sprite.py` | `sprite_counters()` (the sprite creation counters and breakpoints the teardown report logs), `Sprite.break_when` |
@@ -79,6 +85,8 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     | `'glitchygames.recording.private_event_queue'` | `src/glitchygames/recording.py` | `private_event_queue` (an inner context's own event queue: its posts go there and its replay doors drain it, never SDL's) |
     | `'glitchygames.audio.route.audio_route'` | `src/glitchygames/audio/route.py` | `is_audible`, `set_audible` (whether the context's sound is heard: the default context audible, a new inner game silent; `InnerGame.audible`, `InnerGame.set_audible`) |
     | `'glitchygames.audio.voices.inner_channels'` | `src/glitchygames/audio/voices.py` | `inner_context_partition`, `take_heard_set`, `give_back_heard_set`, `heard_set_start`, `release_inner_context_channels`, `plain_plays_followed`, `plain_play_channel_indices`, `stop_plain_plays_and_mute_the_live_pool`, `current_inner_context_channel_indices` (an inner context's channels: its partition, live pool, heard set while heard, and the plain plays it started while heard) |
+    | `'glitchygames.lighting.materials.glow_declarations'` | `src/glitchygames/lighting/materials.py` | `set_emissive`, `glow_declarations`, `material_parameters_for` (the glow a game declares per sprite file and class) |
+    | `'glitchygames.lighting.ambient.ambient_declarations'` | `src/glitchygames/lighting/ambient.py` | `set_ambient`, `ambient_declarations`, `ambient_for` (the ambient a game declares per sprite file and class in place of the scene's; presentation only) |
     | `'glitchygames.feature_flags.options'` | `src/glitchygames/feature_flags.py` | `flag_state`, `flag_state_lines`, `take_flag_options` (what the context's latest engine was asked of each feature flag) |
 
 `tests/test_engine_context.py` proves, for every slot, that two contexts in one process never
@@ -169,9 +177,9 @@ goes through `events.set_event_types_allowed`, which changes nothing in an inner
 private queue is all it reads). What an inner game can still change in the process (each in
 `plans/future-work.md`): `pygame.mixer.music` (no game uses it), SDL's key repeat (the text-input
 demo's tile changes the outer game's), text input start and stop (the engine's text widgets),
-the mouse cursor's visibility (Bitmappy's canvas), pygame's default font resolution (an inner
-`FontManager` sets it from its `--font-dpi`), `SDL_MOUSE_FOCUS_CLICKTHROUGH` when unset
-(`os.environ.setdefault`). (An inner game registers nothing with `pygame.register_quit`: pygame
+the mouse cursor's visibility (Bitmappy's canvas), `SDL_MOUSE_FOCUS_CLICKTHROUGH` when unset
+(`os.environ.setdefault`). pygame's default font resolution is no longer one of them (#346): each
+font gets its context's `--font-dpi` as its own resolution. (An inner game registers nothing with `pygame.register_quit`: pygame
 can't undo it, so only the host's own engine does.) The proof is
 `tests/test_every_recording_replays_inside_an_inner_game.py`: every golden and bundled demo,
 replayed as an inner game beside another, unevenly interleaved, inside an outer window of
@@ -241,7 +249,11 @@ Read on an instance, a class view answers that object's own state (`engine.OPTIO
   member; module- or class-level mutable state that is neither a slot nor listed with its audit
   row and reason fails the suite.
 - `tests/test_shared_font_cache_guard.py`: nothing changes a cached font's style in place, so the
-  process-wide font caches (audit row R9) stay safe to share.
+  process-wide font caches (audit row R9) stay safe to share. Every entry of the font cache made
+  from a file is keyed on that file (`font_cache_key`, the file from `font_source_file`, Vera
+  fallback included), so a game whose catalog overrides a name never reaches another game's
+  font: `tests/fonts/test_font_manager.py`'s
+  `test_every_cached_font_is_keyed_on_the_file_it_was_made_from`.
 - `tests/test_suite_collection.py`: no living document writes a read-only view.
 
 Each game's performance report covers that game alone (its context's `AdaptiveClamping()`); an

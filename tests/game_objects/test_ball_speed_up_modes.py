@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Test each ball speed-up trigger end to end, and how the trigger flags combine."""
 
-import dataclasses
 import math
 
 import pytest
@@ -271,11 +270,11 @@ class TestSpeedUpTriggerFlags:
         assert settings.max_speed is None
 
     def test_settings_are_frozen(self):
-        """Settings cannot be mutated in place; use dataclasses.replace for a variant."""
+        """Settings are a frozen model refusing unknown fields; a variant is a new, checked one."""
+        assert SpeedUpSettings.model_config.get('frozen') is True
+        assert SpeedUpSettings.model_config.get('extra') == 'forbid'
         settings = SpeedUpSettings(triggers=SpeedUpTrigger.PADDLE_BOUNCE)
-        with pytest.raises(dataclasses.FrozenInstanceError):
-            settings.multiplier = 2.0  # type: ignore[misc]
 
-        variant = dataclasses.replace(settings, triggers=ALL_TRIGGERS)
+        variant = SpeedUpSettings.model_validate(settings.model_dump() | {'triggers': ALL_TRIGGERS})
         assert variant.triggers == ALL_TRIGGERS
         assert settings.triggers == SpeedUpTrigger.PADDLE_BOUNCE

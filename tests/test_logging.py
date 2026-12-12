@@ -4,10 +4,13 @@
 import logging
 
 import pygame
+import pytest
 
 from glitchygames.display_mode import set_display_mode
 from glitchygames.game_objects.ball import BallSprite
 from glitchygames.game_objects.paddle import VerticalPaddle
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 LOG = logging.getLogger(__name__)
 

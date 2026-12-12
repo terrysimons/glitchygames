@@ -2,7 +2,9 @@
 
 The screen draws the desert from the shared primitives (brave_adventurer_core's sky and
 pyramids), the title, a card for each game (``GAME_CHOICES``) and a line of help. One card is
-chosen at a time.
+chosen at a time. Every line is drawn in the game's face, Tiny5 (declared in ``FONTS``;
+brave_adventurer_core/fonts.py), at a multiple of its 8-pixel grid, so every glyph lies on whole
+pixels.
 
 Controls, all through the scene's ActionMap (as the games read theirs), keyboard by key position:
 
@@ -30,12 +32,18 @@ import pygame
 from brave_adventurer.game import BraveAdventurerScene
 from brave_adventurer_core.constants import HUD_SHADOW_COLOR, HUD_TEXT_COLOR, SKY_COLOR
 from brave_adventurer_core.drawing import draw_pyramids, draw_sky
+from brave_adventurer_core.fonts import (
+    GAME_FONT_CATALOG_PACKAGE,
+    GAME_FONT_ID,
+    GAME_FONTS,
+    game_font,
+)
 from brave_adventurer_core.sounds import EFFECTS
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
-from glitchygames.fonts import FontManager, font_manager
+from glitchygames.fonts.font_manager import render_line
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
-from glitchygames.scenes.builtin_scenes.game_over_scene import TextSprite
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.sprites import Sprite
 
 if TYPE_CHECKING:
@@ -46,17 +54,18 @@ if TYPE_CHECKING:
 
 log = logging.getLogger('game')
 
-# The title, and the line of help under the cards
+# The title, and the line of help under the cards. The sizes are multiples of 8 (the face's
+# grid) chosen to fit 800 pixels (measured: the title at 48 is 462 wide, the help at 16 is 470)
 TITLE_TEXT = 'BRAVE ADVENTURER'
-TITLE_FONT_SIZE = 42
+TITLE_FONT_SIZE = 48
 TITLE_CENTER_Y = 70
 # Drawn this far down and right of the title, in HUD_SHADOW_COLOR, so it reads over the sky
 TITLE_SHADOW_OFFSET = 3
 SUBTITLE_TEXT = 'Choose your adventure'
-SUBTITLE_FONT_SIZE = 17
+SUBTITLE_FONT_SIZE = 24
 SUBTITLE_CENTER_Y = 120
 HELP_TEXT = 'Arrows or D-pad: choose    Return, Space or A: start    Q or Back: quit'
-HELP_FONT_SIZE = 13
+HELP_FONT_SIZE = 16
 HELP_BOTTOM_MARGIN = 28
 
 # The cards: one per game, stacked, centred
@@ -64,8 +73,9 @@ CARD_SIZE = (620, 96)
 CARD_TOP_Y = 160
 CARD_GAP = 20
 CARD_PADDING = 16
-CARD_NAME_FONT_SIZE = 23
-CARD_DESCRIPTION_FONT_SIZE = 14
+# The longer description at 16 is 374 wide (measured), inside the card's 588 between paddings
+CARD_NAME_FONT_SIZE = 32
+CARD_DESCRIPTION_FONT_SIZE = 16
 CARD_BORDER_RADIUS = 10
 # The chosen card: a darker panel with a gold border and a gold name; the other is fainter
 CHOSEN_PANEL_COLOR = (20, 16, 8, 190)
@@ -186,10 +196,8 @@ class GameChoiceCard(Sprite):
         )
         self.choice = choice
         self.selected = selected
-        self._name_font = font_manager.bundled_font(bold=True, size=CARD_NAME_FONT_SIZE)
-        self._description_font = font_manager.bundled_font(
-            bold=True, size=CARD_DESCRIPTION_FONT_SIZE
-        )
+        self._name_font = game_font(size=CARD_NAME_FONT_SIZE)
+        self._description_font = game_font(size=CARD_DESCRIPTION_FONT_SIZE)
         self._draw()
 
     def select(self: Self, *, selected: bool) -> None:
@@ -215,11 +223,9 @@ class GameChoiceCard(Sprite):
         pygame.draw.rect(
             image, border_color, card_rect, width=border_width, border_radius=CARD_BORDER_RADIUS
         )
-        name = self._name_font.render(self.choice.title, FontManager.antialias(), name_color)
-        description = self._description_font.render(
-            self.choice.description,
-            FontManager.antialias(),
-            DESCRIPTION_COLOR,
+        name = render_line(font=self._name_font, text=self.choice.title, color=name_color)
+        description = render_line(
+            font=self._description_font, text=self.choice.description, color=DESCRIPTION_COLOR
         )
         image.blit(name, (CARD_PADDING, CARD_PADDING))
         image.blit(
@@ -244,6 +250,12 @@ class TitleScene(Scene):
     # The sounds of the game chosen here, compiled when the launcher starts (Scene.SOUNDS), so
     # choosing a game compiles none
     SOUNDS = tuple(EFFECTS.values())
+    # The faces the game draws with (brave_adventurer_core/fonts.py): made ready before the game
+    # is built, and pinned in its recordings (Scene.FONTS)
+    FONTS = GAME_FONTS
+    # The engine's pause and game-over screens draw in the game's face too (Scene.SCREEN_FONT)
+    SCREEN_FONT = GAME_FONT_ID
+    FONT_CATALOG_PACKAGE = GAME_FONT_CATALOG_PACKAGE
 
     def __init__(
         self: Self,
@@ -273,19 +285,19 @@ class TitleScene(Scene):
         TitleBackdrop(size=(self.screen_width, self.screen_height), groups=self.all_sprites)
         for color, offset in ((HUD_SHADOW_COLOR, TITLE_SHADOW_OFFSET), (CHOSEN_NAME_COLOR, 0)):
             self.all_sprites.add(
-                TextSprite(
+                CenteredLineSprite(
                     TITLE_TEXT,
                     (center_x + offset, TITLE_CENTER_Y + offset),
                     color=color,
-                    font_size=TITLE_FONT_SIZE,
+                    font=game_font(size=TITLE_FONT_SIZE),
                 )
             )
         self.all_sprites.add(
-            TextSprite(
+            CenteredLineSprite(
                 SUBTITLE_TEXT,
                 (center_x, SUBTITLE_CENTER_Y),
                 color=HUD_TEXT_COLOR,
-                font_size=SUBTITLE_FONT_SIZE,
+                font=game_font(size=SUBTITLE_FONT_SIZE),
             )
         )
         card_height = CARD_SIZE[1]
@@ -299,11 +311,11 @@ class TitleScene(Scene):
             for index, choice in enumerate(GAME_CHOICES)
         ]
         self.all_sprites.add(
-            TextSprite(
+            CenteredLineSprite(
                 HELP_TEXT,
                 (center_x, self.screen_height - HELP_BOTTOM_MARGIN),
                 color=HUD_TEXT_COLOR,
-                font_size=HELP_FONT_SIZE,
+                font=game_font(size=HELP_FONT_SIZE),
             )
         )
 

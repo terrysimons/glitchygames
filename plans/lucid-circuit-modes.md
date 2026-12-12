@@ -130,8 +130,10 @@ scene's boundary may draw awkwardly.
 mode's loading scene.
 
 - Eighteen candidates were drawn in five clusters (machines, lab elementals, arcane-tech
-  familiars, living signals, neon light). Each is a 32x32 sprite at the `16-bit+` profile, with
-  two looping animations: `idle`, and `thinking` for the loading scene. The contact sheet:
+  familiars, living signals, neon light). Each was drawn as a 32x32 sprite at the `16-bit+`
+  profile (since 2026-11-24 each owl's frame holds its whole drawing, the figure centered, from
+  32x32 to 50x48), with two looping animations: `idle`, and `thinking` for the loading scene.
+  The contact sheet:
   [data/lucid-circuit-mascots/2026-11-23-contact-sheet-16-bit-plus.png](data/lucid-circuit-mascots/2026-11-23-contact-sheet-16-bit-plus.png).
 - **(user)** The owner likes the owl (candidate 7): an arcane-tech familiar with circuit-board
   feathers, vacuum-tube eyes and a rune on its chest that lights up while the AI thinks. Its

@@ -24,6 +24,7 @@ from glitchygames.ai_link import (
     LinkState,
     ServiceLocations,
 )
+from glitchygames.checks import required
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.host import HostSources
 from glitchygames.recording import post_input_event
@@ -139,7 +140,8 @@ def links_connect_to(*, url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     real_init = ai_link.AiLink.__init__
 
     def init_with_url(self: ai_link.AiLink, **arguments: Any) -> None:
-        real_init(self, **{**arguments, 'session_url': url})
+        arguments['session_url'] = url
+        real_init(self, **arguments)
 
     monkeypatch.setattr(ai_link.AiLink, '__init__', init_with_url)
 
@@ -163,9 +165,9 @@ def test_ai_is_on_by_default_and_gets_the_ai_doors(scene):
     with command_line(ARGUMENTS):
         engine = GameEngine(game=scene)
 
-    assert isinstance(engine.host.sources, AiHostSources)
+    assert isinstance(required(engine.host, what="the engine's host").sources, AiHostSources)
     assert engine.ai_link is not None
-    assert engine.ai_link.state is LinkState.NOT_STARTED
+    assert required(engine.ai_link, what="the engine's AI link").state is LinkState.NOT_STARTED
 
 
 @pytest.mark.usefixtures('installed')
@@ -185,7 +187,7 @@ def test_no_lucid_circuit_gets_the_plain_doors(scene):
     with command_line([*ARGUMENTS, '--no-lucid-circuit']):
         engine = GameEngine(game=scene)
 
-    assert type(engine.host.sources) is HostSources
+    assert type(required(engine.host, what="the engine's host").sources) is HostSources
     assert engine.ai_link is None
     assert engine.ai_console is None
 
@@ -198,7 +200,7 @@ def test_a_browser_gets_the_plain_doors(scene, mocker, arguments):
     with command_line([*ARGUMENTS, *arguments]):
         engine = GameEngine(game=scene)
 
-    assert type(engine.host.sources) is HostSources
+    assert type(required(engine.host, what="the engine's host").sources) is HostSources
     assert engine.ai_link is None
     assert engine.ai_console is None
 
@@ -209,7 +211,7 @@ def test_headless_gets_the_plain_doors(scene):
     with command_line([*ARGUMENTS, '--headless', '--lucid-circuit']):
         engine = GameEngine(game=scene)
 
-    assert type(engine.host.sources) is HostSources
+    assert type(required(engine.host, what="the engine's host").sources) is HostSources
     assert engine.ai_link is None
     assert engine.ai_console is None
 
@@ -219,7 +221,7 @@ def test_a_machine_without_the_service_gets_the_plain_doors(scene):
     with command_line(ARGUMENTS):
         engine = GameEngine(game=scene)
 
-    assert type(engine.host.sources) is HostSources
+    assert type(required(engine.host, what="the engine's host").sources) is HostSources
     assert engine.ai_link is None
 
 
@@ -237,7 +239,7 @@ def test_a_proposal_reaches_the_scene_and_the_session_ends_with_the_run(
 
     assert pygame.K_F13 in scene.keys_received
     assert installed.read_text(encoding='utf-8').strip() == 'start'
-    assert engine.ai_link.state is LinkState.STOPPED
+    assert required(engine.ai_link, what="the engine's AI link").state is LinkState.STOPPED
     assert fake_service.sessions_closed.wait(timeout=WAIT_SECONDS), 'hung: the session never closed'
 
 
@@ -289,8 +291,7 @@ def test_a_service_that_never_answers_leaves_the_game_running(installed, monkeyp
     )
     assert installed.read_text(encoding='utf-8').strip() == 'start'
     assert LinkWatchingScene.keys_received == []
-    assert engine.ai_link is not None
-    assert engine.ai_link.state is LinkState.STOPPED
+    assert required(engine.ai_link, what="the engine's AI link").state is LinkState.STOPPED
 
 
 @pytest.mark.draws_frames

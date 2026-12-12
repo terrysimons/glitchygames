@@ -6,9 +6,11 @@ nothing copies their logic. Results are frozen pydantic models.
 
 Rules:
 
-1. A cache folder is ``<root>/<game>/sounds/<render version>/`` (``disk_cache.sounds_directory``):
-   anything else under the root (a stray file, a folder of another shape, a version that is not a
-   number) is not the cache's and is never listed or removed, since the root may be a folder of
+1. A cache folder is ``<root>/<game>/sounds/<render version>/`` (``disk_cache.sounds_directory``),
+   or the engine folder, ``<root>/engine/sounds/<render version>/``, listed as the game
+   ``engine``: the engine's own sounds, kept once for every game (disk_cache rule 1). Anything
+   else under the root (a stray file, a folder of another shape, a version that is not a number)
+   is not the cache's and is never listed or removed, since the root may be a folder of
    the player's (``GLITCHYGAMES_SOUND_CACHE_ROOT``).
 2. A folder's size and count are its sound files' (``*.wav``); a write's temporary files and the
    empty lock files are left out.
@@ -17,8 +19,11 @@ Rules:
    branch with a bumped render version shares the platform cache folder), and removing its files
    would make the two engines recompile everything on every launch.
 4. ``clear`` removes cache folders only: one game's, every game's, or only the stale ones. A
-   game's start clears its own stale versions (``engine._disk_layer``), beside pruning, which
-   looks only at the current version's folder.
+   game's start clears its own stale versions (``engine._disk_layers``), beside pruning, which
+   looks only at the current version's folder; for the engine folder, shared by games of
+   different builds, it keeps its own version and the newest other
+   (``keep_newest_engine_versions``).
+   A game's clear leaves the engine folder; a clear of everything removes it.
 4a. The listening WAVs (glitchygames/audio/listening) are listed apart
    (``CacheInventory.listening``: ``<root>/listening/<render version>/``, stale as rule 3
    says) and only ``clear(listening=True)`` removes them, never a game's clear: rendering them
@@ -27,8 +32,9 @@ Rules:
 5. ``verify`` reads every sound file back and reports each one that is not well formed, and why
    (``disk_cache.file_problem``, the same check a read makes). It removes nothing: a game's read
    already deletes such a file and compiles the sound again, but silently.
-6. ``fill`` puts a game's sounds in its folder ahead of time, with the CRT power-on's (both
-   backgrounds'), so even a first launch reads them all (a slow machine's first-launch stall).
+6. ``fill`` puts a game's sounds in its folder ahead of time, and the engine's own (the CRT
+   power-on's, both backgrounds') once in the engine folder, so even a first launch reads them
+   all (a slow machine's first-launch stall).
    It requests them the way a game's start does, through an ``AudioEngine`` on cache ``disk``
    over the root given, then writes any cacheable sound still without a file: the process shares
    compiled samples, so a sound it held already (GG Sound Studio's case) was neither compiled nor
@@ -50,10 +56,13 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.audio.disk_cache import (
     DISK_CACHE_LIMIT_BYTES,
+    ENGINE_CACHE_FOLDER,
+    ENGINE_DISK_CACHE_LIMIT_BYTES,
     LISTENING_FOLDER,
     SOUND_SUFFIX,
     SOUNDS_FOLDER,
     DiskSoundCache,
+    engine_sounds_directory,
     file_problem,
     sounds_directory,
 )
@@ -180,7 +189,8 @@ class FillReport(BaseModel):
 
     Attributes:
         folder: The game's folder for the current render version.
-        written: Sounds written now.
+        engine_folder: The engine folder for it, where the engine's own sounds go.
+        written: Sounds written now (in either folder).
         already_kept: Sounds that had their file already.
         skipped: Sounds never cached (live sounds, recorded files).
     """
@@ -188,6 +198,7 @@ class FillReport(BaseModel):
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     folder: Path
+    engine_folder: Path
     written: int
     already_kept: int
     skipped: int
@@ -290,6 +301,37 @@ def clear(
     )
 
 
+def keep_newest_engine_versions(*, root: Path | str, render_version: int) -> ClearReport:
+    """Remove the engine folder's render versions but a launch's own and the newest other one.
+
+    The engine folder is shared by games that may carry different engine builds, so a launch does
+    not sweep it as a game sweeps its own folder: two builds alternating then never recompile each
+    other's sounds (the owner, 2026-12-03; plans/2026-12-03-engine-sound-cache.md). A launch never
+    removes its own version, even when newer ones exist.
+
+    Args:
+        root: The cache root, a path or its text.
+        render_version: The launch's own render version.
+
+    Returns:
+        What was removed.
+    """
+    engine_folders = [
+        folder for folder in inventory(root=root).folders if folder.game == ENGINE_CACHE_FOLDER
+    ]
+    others = sorted(
+        (folder for folder in engine_folders if folder.render_version != render_version),
+        key=lambda folder: folder.render_version,
+    )
+    removed = others[:-1]
+    for folder in removed:
+        shutil.rmtree(folder.path, ignore_errors=True)
+    return ClearReport(
+        removed_sounds=sum(folder.sound_count for folder in removed),
+        freed_bytes=sum(folder.size_bytes for folder in removed),
+    )
+
+
 def _clear_listening(*, root: Path, stale_only: bool) -> ClearReport:
     """Remove the listening folders (rule 4a), or only the stale ones.
 
@@ -337,7 +379,10 @@ def verify(*, root: Path | str, game: str | None = None) -> VerifyReport:
 
 
 def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> FillReport:
-    """Put a game's sounds, and the CRT power-on's, in its folder ahead of time (rule 6).
+    """Put a game's sounds in its folder, and the engine's own in the engine folder, ahead of time.
+
+    Rule 6. The engine's own sounds (``engine_sounds.engine_sound_requests``) are kept once for
+    every game (plans/2026-12-03-engine-sound-cache.md): a second game's fill finds them kept.
 
     Args:
         root: The cache root, a path or its text.
@@ -348,29 +393,24 @@ def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> 
         What was written, already kept and skipped.
     """
     from glitchygames.audio.engine import AudioEngine
+    from glitchygames.audio.engine_sounds import engine_sound_requests
     from glitchygames.audio.library import CacheMode
     from glitchygames.audio.voices import ChannelPartition
-    from glitchygames.backgrounds import BackgroundPattern
-    from glitchygames.crt_power_on_sound import crt_sound_schedule
 
     root = Path(root)
     folder = sounds_directory(root=root, game=game_name, render_version=AUDIO_RENDER_VERSION)
-    kept_before = {path.stem for path in folder.rglob(f'*{SOUND_SUFFIX}')}
+    engine_folder = engine_sounds_directory(root=root, render_version=AUDIO_RENDER_VERSION)
+    kept_before = _kept_keys(folder, engine_folder)
     audio = AudioEngine(
         partition=ChannelPartition(live=(), library=(), legacy_count=0),
         cache=CacheMode.DISK,
         game_name=game_name,
         disk_root=root,
     )
-    power_on = {
-        crt_sound.name: crt_sound
-        for background in BackgroundPattern
-        for crt_sound in crt_sound_schedule(background=background)
-    }
     requested = [
         *(
-            audio.engine_sound(crt_sound.instrument, pitch=crt_sound.pitch, length=crt_sound.length)
-            for crt_sound in power_on.values()
+            audio.engine_sound(request.instrument, pitch=request.pitch, length=request.length)
+            for request in engine_sound_requests()
         ),
         *(audio.sound(source) for source in sounds),
     ]
@@ -379,8 +419,11 @@ def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> 
         for sound in requested
         if not sound.is_live and sound.recorded_file is None
     }
-    disk = DiskSoundCache(directory=folder, limit_bytes=DISK_CACHE_LIMIT_BYTES)
+    game_disk = DiskSoundCache(directory=folder, limit_bytes=DISK_CACHE_LIMIT_BYTES)
+    engine_disk = DiskSoundCache(directory=engine_folder, limit_bytes=ENGINE_DISK_CACHE_LIMIT_BYTES)
     for key, sound in cacheable.items():
+        # What the process store already held was not written by its request: write it here
+        disk = engine_disk if sound.is_engine_sound else game_disk
         if disk.path_for(identity_key=key).exists() or sound.samples_int16 is None:
             continue
         disk.write(
@@ -390,14 +433,24 @@ def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> 
             sample_rate=sound.sample_rate,
         )
     # Counted from the folder, not from what was meant to be written
-    kept_after = {path.stem for path in folder.rglob(f'*{SOUND_SUFFIX}')}
+    kept_after = _kept_keys(folder, engine_folder)
     already_kept = len(kept_before & cacheable.keys())
     return FillReport(
         folder=folder,
+        engine_folder=engine_folder,
         written=len((kept_after - kept_before) & cacheable.keys()),
         already_kept=already_kept,
         skipped=len({sound.identity_key for sound in requested}) - len(cacheable),
     )
+
+
+def _kept_keys(*folders: Path) -> set[str]:
+    """Return the identity keys of the sounds kept in some folders.
+
+    Returns:
+        The keys.
+    """
+    return {path.stem for folder in folders for path in folder.rglob(f'*{SOUND_SUFFIX}')}
 
 
 def _child_folders(folder: Path) -> list[Path]:

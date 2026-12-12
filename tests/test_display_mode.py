@@ -14,6 +14,7 @@ import warnings
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.display_mode import FORCIBLY_RESIZED_MESSAGE, set_display_mode
 from tests.display_canvas import show_canvas
 from tests.slow_window_manager import (
@@ -22,6 +23,8 @@ from tests.slow_window_manager import (
     forcibly_resized_warning,
     install_window_manager,
 )
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 ORIGINAL_SIZE = (320, 240)
 REQUESTED_SIZE = (400, 300)
@@ -64,7 +67,9 @@ class TestSetDisplayMode:
             surface = set_display_mode(size=REQUESTED_SIZE)
 
         assert surface.get_size() == REQUESTED_SIZE
-        assert pygame.display.get_surface().get_size() == REQUESTED_SIZE
+        assert (
+            required(pygame.display.get_surface(), what='the display').get_size() == REQUESTED_SIZE
+        )
         assert window_manager.pumps == 3
         # A new display is black: show the canvas (the test display rule)
         show_canvas()

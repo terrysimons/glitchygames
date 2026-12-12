@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 import pygame
 
 from glitchygames.color import BLACK
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.scenes import Scene
 from glitchygames.ui import InputDialog
 from glitchygames.user_files import installed_user_files
@@ -226,9 +227,9 @@ class InputConfirmationDialogScene(Scene):
         # Clear all sprites from our group
         self.all_sprites.empty()
 
-        # Force the previous scene to redraw completely
+        # Force the previous scene to redraw completely (its sprites pinned at 2 stay pinned)
         for sprite in self.previous_scene.all_sprites:
-            sprite.dirty = 1
+            mark_dirty_for_redraw(sprite)
 
     def on_cancel_event(self: Self, event: HashableEvent, trigger: object) -> None:
         """Handle the cancel event.

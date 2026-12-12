@@ -26,6 +26,9 @@ suite needs are declared here; the shared test harness (tests/harness.py) is one
 # sys.modules removals (tests/module_removals.py) and points of the import
 # (tests/import_load_probe.py) to a test that fails inside the import machinery
 # (bugs/2026-11-20-httpcore2-import-keyerror-on-windows.md)
+# glitchygames.testing.expected_logs registers the expected_log marker; a folder's conftest turns
+# on its guard (every WARNING-or-above record a test logs is one it declares); a file at the top of
+# tests/ turns it on for itself with tests.declared_warnings_only's fixture
 pytest_plugins = [
     'tests.harness',
     'pytester',
@@ -37,4 +40,6 @@ pytest_plugins = [
     'tests.circleci_test_split',
     'tests.per_test_limit',
     'tests.import_failure_threads',
+    'glitchygames.testing.expected_logs',
+    'tests.declared_warnings_only',
 ]

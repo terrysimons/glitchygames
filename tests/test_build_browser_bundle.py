@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import errno
 import functools
+import hashlib
 import html
 import importlib.metadata
 import json
@@ -18,7 +19,9 @@ import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, Final
 
+import httpx2
 import pytest
 from packaging.requirements import Requirement
 from scripts import build_browser_bundle
@@ -33,6 +36,7 @@ from scripts.build_browser_bundle import (
     TOUCH_LAYOUTS,
     BundleRequestHandler,
     DistributionMetadata,
+    DownloadClientWheel,
     PortUnavailableError,
     bind_server,
     boot_config,
@@ -58,6 +62,8 @@ from scripts.workspace_packages import (
 
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.children import game_entry_point
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 COMMIT = 'a' * 40
 WHEEL_NAME = 'pygame_ce-2.5.8.post1-cp314-cp314-pyemscripten_2026_0_wasm32.whl'
@@ -95,6 +101,16 @@ def make_package(root: Path) -> Path:
     git(arguments=['init', '--quiet'], directory=root)
     git(arguments=['add', '.'], directory=root)
     return package
+
+
+class WindowsPermissionError(PermissionError):
+    """A PermissionError as Windows raises it, with ``winerror`` (declared only in Windows' stubs).
+
+    Assigned, not put in the instance's dictionary: on Windows ``winerror`` is a descriptor of
+    OSError's, which an instance dictionary entry would not change.
+    """
+
+    winerror: int
 
 
 class TestPackageSelection:
@@ -249,16 +265,247 @@ class TestEngineArchive:
         assert first.read_bytes() == second.read_bytes()
 
 
+# Task 17: the page downloads fonts through httpx2 and its page-fetch transport, installed from
+# the bundle's own wheels only after the player presses Download (fix round 1, review I1)
+FONT_DOWNLOAD_CLIENT = ('httpx2', 'httpx2-jsfetch', 'idna')
+
+
+def locked_package(*, name: str) -> dict[str, Any]:
+    """Read one package's record from uv.lock.
+
+    Returns:
+        Its table.
+    """
+    lock = tomllib.loads((REPOSITORY_DIRECTORY / 'uv.lock').read_text(encoding='utf-8'))
+    (package,) = (package for package in lock['package'] if package['name'] == name)
+    return package
+
+
+def locked_version(*, name: str) -> str:
+    """Read one package's version from uv.lock.
+
+    Returns:
+        The version.
+    """
+    return str(locked_package(name=name)['version'])
+
+
+def test_httpx2s_browser_closure_is_the_download_clients_packages():
+    """httpx2 under Emscripten needs exactly httpx2-jsfetch and idna (uv.lock's markers).
+
+    A new dependency of httpx2 for the browser fails here, before a page fails to import it.
+    """
+    httpx2 = locked_package(name='httpx2')
+    browser_dependencies = {
+        dependency['name']
+        for dependency in httpx2['dependencies']
+        if dependency.get('marker', "sys_platform == 'emscripten'")
+        == "sys_platform == 'emscripten'"
+    }
+
+    assert browser_dependencies == set(FONT_DOWNLOAD_CLIENT) - {'httpx2'}
+
+
+def test_the_client_wheels_are_uv_locks_own_wheels_with_their_hashes():
+    """Each client package's one pure-Python wheel, at the locked version, URL and hash."""
+    wheels = build_browser_bundle.download_client_wheels()
+
+    assert [wheel.name for wheel in wheels] == list(FONT_DOWNLOAD_CLIENT)
+    for wheel in wheels:
+        (locked_wheel,) = locked_package(name=wheel.name)['wheels']
+        assert wheel.version == locked_version(name=wheel.name)
+        assert wheel.url == locked_wheel['url']
+        assert f'sha256:{wheel.sha256}' == locked_wheel['hash']
+        assert wheel.file_name == locked_wheel['url'].rpartition('/')[2]
+        assert wheel.file_name.endswith('-py3-none-any.whl')
+
+
+def test_a_lock_file_without_the_download_client_stops_the_build(tmp_path, mocker):
+    """No unpinned install: a client package uv.lock lacks is named, never fetched at latest."""
+    lock = tmp_path / 'uv.lock'
+    lock.write_text('[[package]]\nname = "idna"\nversion = "3.20"\n', encoding='utf-8')
+    mocker.patch.object(build_browser_bundle, 'LOCK_FILE', lock)
+
+    with pytest.raises(KeyError, match='httpx2, httpx2-jsfetch'):
+        build_browser_bundle.download_client_wheels()
+
+
+def test_a_locked_package_without_one_pure_python_wheel_stops_the_build(tmp_path, mocker):
+    """The page installs only a py3-none-any wheel: an sdist-only or binary-only lock is refused."""
+    lock = tmp_path / 'uv.lock'
+    lock.write_text(
+        ''.join(
+            f'[[package]]\nname = "{name}"\nversion = "1.0"\n'
+            f'wheels = [{{ url = "https://example.com/{name}-1.0-cp314-cp314-linux_x86_64.whl", '
+            f'hash = "sha256:{"0" * 64}" }}]\n'
+            for name in FONT_DOWNLOAD_CLIENT
+        ),
+        encoding='utf-8',
+    )
+    mocker.patch.object(build_browser_bundle, 'LOCK_FILE', lock)
+
+    with pytest.raises(ValueError, match=r'^httpx2: .*one py3-none-any wheel'):
+        build_browser_bundle.download_client_wheels()
+
+
+def stand_in_client_wheels(*, contents: dict[str, bytes]) -> tuple[DownloadClientWheel, ...]:
+    """Describe stand-in client wheels whose bytes are ``contents`` (file name to bytes).
+
+    Returns:
+        The wheels, each pinned to its content's hash.
+    """
+    return tuple(
+        DownloadClientWheel(
+            name=file_name.partition('-')[0],
+            version='1.0',
+            file_name=file_name,
+            url=f'https://files.example.com/{file_name}',
+            sha256=hashlib.sha256(content).hexdigest(),
+        )
+        for file_name, content in contents.items()
+    )
+
+
+CLIENT_WHEEL_CONTENTS = {
+    'httpx2-1.0-py3-none-any.whl': b'httpx2 wheel bytes',
+    'idna-1.0-py3-none-any.whl': b'idna wheel bytes',
+}
+
+
+class TestTheClientWheelsAreFetchedWhenTheBundleIsBuilt:
+    """The build fetches each wheel once, checks it against uv.lock's hash, and keeps it."""
+
+    def test_each_wheel_is_fetched_checked_and_kept(self, tmp_path):
+        requested: list[str] = []
+
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            requested.append(str(request.url))
+            return httpx2.Response(200, content=CLIENT_WHEEL_CONTENTS[request.url.path[1:]])
+
+        paths = build_browser_bundle.fetched_download_client_wheels(
+            wheels=stand_in_client_wheels(contents=CLIENT_WHEEL_CONTENTS),
+            cache_directory=tmp_path / 'cache',
+            transport=httpx2.MockTransport(answer),
+        )
+
+        assert [path.read_bytes() for path in paths] == list(CLIENT_WHEEL_CONTENTS.values())
+        assert [path.name for path in paths] == list(CLIENT_WHEEL_CONTENTS)
+        assert requested == [f'https://files.example.com/{name}' for name in CLIENT_WHEEL_CONTENTS]
+
+    def test_a_kept_wheel_is_not_fetched_again(self, tmp_path):
+        cache = tmp_path / 'cache'
+        cache.mkdir()
+        for file_name, content in CLIENT_WHEEL_CONTENTS.items():
+            (cache / file_name).write_bytes(content)
+
+        def refuse(request: httpx2.Request) -> httpx2.Response:
+            message = f'asked for a kept wheel: {request.url}'
+            raise AssertionError(message)
+
+        paths = build_browser_bundle.fetched_download_client_wheels(
+            wheels=stand_in_client_wheels(contents=CLIENT_WHEEL_CONTENTS),
+            cache_directory=cache,
+            transport=httpx2.MockTransport(refuse),
+        )
+
+        assert [path.read_bytes() for path in paths] == list(CLIENT_WHEEL_CONTENTS.values())
+
+    def test_a_wheel_whose_bytes_are_not_the_locked_ones_stops_the_build_and_is_not_kept(
+        self, tmp_path
+    ):
+        cache = tmp_path / 'cache'
+        (cache).mkdir()
+        (cache / 'idna-1.0-py3-none-any.whl').write_bytes(b'a damaged kept copy')
+
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
+                200, content=b'not the locked bytes ' + request.url.path.encode()
+            )
+
+        with pytest.raises(
+            build_browser_bundle.WheelMismatchError, match=r'httpx2-1\.0-py3-none-any'
+        ):
+            build_browser_bundle.fetched_download_client_wheels(
+                wheels=stand_in_client_wheels(contents=CLIENT_WHEEL_CONTENTS),
+                cache_directory=cache,
+                transport=httpx2.MockTransport(answer),
+            )
+
+        assert not (cache / 'httpx2-1.0-py3-none-any.whl').exists()
+
+    def test_a_failed_answer_stops_the_build_naming_the_url(self, tmp_path):
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            del request
+            return httpx2.Response(404)
+
+        with pytest.raises(
+            build_browser_bundle.WheelMismatchError, match=r'404.*files\.example\.com'
+        ):
+            build_browser_bundle.fetched_download_client_wheels(
+                wheels=stand_in_client_wheels(contents=CLIENT_WHEEL_CONTENTS),
+                cache_directory=tmp_path / 'cache',
+                transport=httpx2.MockTransport(answer),
+            )
+
+
+def test_the_page_loads_no_download_client_package():
+    """Review I1 (the Ledger's ruling): nothing of the client is installed when the page loads.
+
+    pyscript.toml's packages are installed before the game starts, from PyPI for a bare name;
+    the client comes from the bundle's wheels only after the player presses Download.
+    """
+    packages = tomllib.loads(pyscript_config(wheel_name=WHEEL_NAME))['packages']
+    named = {Requirement(package).name for package in packages if not package.startswith('./')}
+    local = {
+        package.rpartition('/')[2].partition('-')[0]
+        for package in packages
+        if package.startswith('./')
+    }
+
+    assert not named & set(FONT_DOWNLOAD_CLIENT)
+    assert not local & {name.replace('-', '_') for name in FONT_DOWNLOAD_CLIENT}
+
+
+def test_the_bundle_carries_the_client_wheels_and_its_config_names_them(tmp_path, mocker):
+    """The wheels go beside pygame-ce's in wheels/, and boot_config.json lists them in order."""
+    mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
+    wheel_path = tmp_path / WHEEL_NAME
+    wheel_path.write_bytes(b'')
+    client_wheels = []
+    for file_name, content in CLIENT_WHEEL_CONTENTS.items():
+        (tmp_path / file_name).write_bytes(content)
+        client_wheels.append(tmp_path / file_name)
+
+    build_browser_bundle.write_bundle(
+        game='paddleslap',
+        output_directory=tmp_path / 'site',
+        wheel_path=wheel_path,
+        download_client_wheel_paths=client_wheels,
+        arguments=[],
+    )
+
+    for file_name, content in CLIENT_WHEEL_CONTENTS.items():
+        assert (tmp_path / 'site' / 'wheels' / file_name).read_bytes() == content
+    config = json.loads((tmp_path / 'site' / 'boot_config.json').read_text(encoding='utf-8'))
+    assert config['font_download_wheels'] == list(CLIENT_WHEEL_CONTENTS)
+
+
 class TestGeneratedFiles:
     """pyscript.toml, boot_config.json and index.html."""
 
     def test_pyscript_config_loads_our_wheel_and_the_engine(self):
         config = tomllib.loads(pyscript_config(wheel_name=WHEEL_NAME))
 
-        assert config['packages'] == [f'./wheels/{WHEEL_NAME}', 'numpy', 'pydantic', 'tomli-w']
+        assert config['packages'] == [f'./wheels/{WHEEL_NAME}', 'numpy', 'pydantic', 'tomlkit']
         assert config['files']['./glitchygames.zip'] == './*'
         assert config['files']['./boot_config.json'] == './boot_config.json'
-        for module in ('browser_storage.py', 'browser_clipboard.py', 'browser_user_files.py'):
+        for module in (
+            'browser_boot.py',
+            'browser_storage.py',
+            'browser_clipboard.py',
+            'browser_user_files.py',
+            'browser_font_client.py',
+        ):
             assert config['files'][f'./{module}'] == f'./{module}'
 
     def test_a_member_games_package_is_its_own_archive(self):
@@ -367,6 +614,7 @@ class TestGeneratedFiles:
             game='two-archive-game',
             output_directory=tmp_path / 'site',
             wheel_path=wheel_path,
+            download_client_wheel_paths=(),
             arguments=[],
         )
 
@@ -391,6 +639,7 @@ class TestGeneratedFiles:
                 game='missing-package-game',
                 output_directory=tmp_path / 'site',
                 wheel_path=wheel_path,
+                download_client_wheel_paths=(),
                 arguments=[],
             )
 
@@ -423,6 +672,7 @@ class TestGeneratedFiles:
             game='two-archive-game',
             output_directory=tmp_path / 'site',
             wheel_path=wheel_path,
+            download_client_wheel_paths=(),
             arguments=[],
         )
 
@@ -432,13 +682,18 @@ class TestGeneratedFiles:
         )
 
     def test_boot_config_names_the_game_and_its_arguments(self):
-        assert boot_config(game='mr-muncher', arguments=['--target-fps', '30']) == {
+        assert boot_config(
+            game='mr-muncher',
+            arguments=['--target-fps', '30'],
+            font_download_wheels=('httpx2-1.0-py3-none-any.whl',),
+        ) == {
             'game': 'mr-muncher',
             'module': 'mr_muncher.game',
             'scene_class': 'MrMuncherScene',
             'title': 'Mr. Muncher',
             'arguments': ['--target-fps', '30'],
             'touch_controls': touch_controls_config(layout=TOUCH_LAYOUTS['mr-muncher']),
+            'font_download_wheels': ['httpx2-1.0-py3-none-any.whl'],
         }
 
     def test_render_page_fills_the_title_and_pyscript_release(self):
@@ -518,6 +773,24 @@ class TestReusableWheel:
 class TestMain:
     """The command line, end to end (no serving)."""
 
+    @pytest.fixture(autouse=True)
+    def client_wheels_fetched_offline(self, tmp_path, mocker) -> list[Path]:
+        """Answer the build's fetch of the client wheels with stand-in files (no network).
+
+        Returns:
+            The stand-in wheels' paths.
+        """
+        folder = tmp_path / 'client-wheels'
+        folder.mkdir()
+        paths = []
+        for file_name, content in CLIENT_WHEEL_CONTENTS.items():
+            (folder / file_name).write_bytes(content)
+            paths.append(folder / file_name)
+        mocker.patch.object(
+            build_browser_bundle, 'fetched_download_client_wheels', return_value=tuple(paths)
+        )
+        return paths
+
     def test_main_writes_the_bundle_with_a_given_wheel(self, tmp_path):
         wheel = tmp_path / WHEEL_NAME
         wheel.write_bytes(b'wheel')
@@ -529,7 +802,9 @@ class TestMain:
         assert sorted(path.name for path in output.iterdir()) == [
             'boot.py',
             'boot_config.json',
+            'browser_boot.py',
             'browser_clipboard.py',
+            'browser_font_client.py',
             'browser_storage.py',
             'browser_user_files.py',
             'glitchygames.zip',
@@ -540,6 +815,10 @@ class TestMain:
             'wheels',
         ]
         assert (output / 'wheels' / WHEEL_NAME).read_bytes() == b'wheel'
+        assert sorted(path.name for path in (output / 'wheels').iterdir()) == sorted([
+            WHEEL_NAME,
+            *CLIENT_WHEEL_CONTENTS,
+        ])
         assert json.loads((output / 'boot_config.json').read_text())['arguments'] == ['-x']
         page = (output / 'index.html').read_text()
         assert '<title>Paddle Slap</title>' in page
@@ -858,7 +1137,7 @@ class TestServerPort:
         HTTPServer binds with SO_REUSEADDR, and Windows answers that for a port a listening
         socket holds with WSAEACCES (CircleCI's Windows job, 2026-10-24).
         """
-        held = PermissionError(errno.EACCES, 'forbidden')
+        held = WindowsPermissionError(errno.EACCES, 'forbidden')
         held.winerror = build_browser_bundle.WINDOWS_ACCESS_DENIED_ERROR
         mocker.patch.object(build_browser_bundle, 'ThreadingHTTPServer', side_effect=held)
 
@@ -1025,13 +1304,48 @@ def test_every_browser_game_imports_with_only_the_browser_packages(game: str):
     assert result.returncode == 0, result.stdout
 
 
+# What a page imports once it starts a game, beyond the game's own modules:
+# GameEngine.start_async's font start and GameHost.prepare_fonts_async import these only then
+BROWSER_START_PATH_MODULES: Final[tuple[str, ...]] = (
+    'glitchygames.fonts.loader',
+    'glitchygames.fonts.loading_screen',
+)
+
+
+@pytest.mark.parametrize('module', BROWSER_START_PATH_MODULES)
+def test_the_browser_start_path_imports_with_only_the_browser_packages(module: str):
+    """Starting a game on a page imports only what the bundle installs.
+
+    The game's own import test above never reaches the start path: the font loader is imported
+    only when the engine starts the game. It imported httpx2 through ``fetch.FetchFailure``, which
+    no page installs, so every page would have stopped as it started its game. The download
+    client is imported only when a download starts.
+    """
+    result = run_command(
+        command=[
+            sys.executable,
+            '-c',
+            BROWSER_IMPORT_PROBE,
+            json.dumps(sorted(browser_modules())),
+            module,
+        ],
+        environment=os.environ,
+        timeout_seconds=120,
+        capture_output=OutputCapture.TOGETHER,
+    )
+
+    assert result.returncode == 0, result.stdout
+
+
 def test_the_games_site_is_stamped_with_its_commit_and_its_games(tmp_path, mocker):
     """``all`` stamps the site: the docs publish it only when it is the deploying commit's."""
     mocker.patch.object(build_browser_bundle, 'write_bundle')
     mocker.patch.object(build_browser_bundle, 'repository_commit', return_value=COMMIT)
     site = tmp_path / 'site'
 
-    build_browser_bundle.write_site(output_directory=site, wheel_path=tmp_path / WHEEL_NAME)
+    build_browser_bundle.write_site(
+        output_directory=site, wheel_path=tmp_path / WHEEL_NAME, download_client_wheel_paths=()
+    )
 
     stamp = json.loads((site / build_browser_bundle.SITE_STAMP_NAME).read_text())
     assert stamp == {'commit': COMMIT, 'games': list(GAMES)}
@@ -1068,7 +1382,11 @@ def unpacked_bundle(*, game: str, directory: Path) -> Path:
     wheel_path.write_bytes(b'')
     site = directory / 'site'
     build_browser_bundle.write_bundle(
-        game=game, output_directory=site, wheel_path=wheel_path, arguments=[]
+        game=game,
+        output_directory=site,
+        wheel_path=wheel_path,
+        download_client_wheel_paths=(),
+        arguments=[],
     )
     unpacked = directory / 'unpacked'
     for archive_path in sorted(site.glob('*.zip')):

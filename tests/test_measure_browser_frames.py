@@ -30,6 +30,8 @@ from scripts.measure_browser_frames import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class TestDevToolsPort:
     """Where Chrome's DevTools listen, from its standard error."""
@@ -71,9 +73,9 @@ class TestConsole:
         assert report_from_console(text='game.browser - INFO - Loading') is None
 
     def test_the_ready_text_is_what_boot_py_says_before_the_click(self):
-        """boot.py's status: f'{config["title"]}: click to play' (browser/boot.py, main)."""
+        """boot.py's status: f'{config["title"]}: click to play' (browser/browser_boot.py, main)."""
         boot_source = (
-            measure_browser_frames.REPOSITORY_DIRECTORY / 'browser' / 'boot.py'
+            measure_browser_frames.REPOSITORY_DIRECTORY / 'browser' / 'browser_boot.py'
         ).read_text(encoding='utf-8')
 
         assert f'set_status(f\'{{config["title"]}}{READY_TEXT}\')' in boot_source

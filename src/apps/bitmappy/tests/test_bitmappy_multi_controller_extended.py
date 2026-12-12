@@ -4,8 +4,6 @@ This module provides comprehensive tests for edge cases, error handling,
 performance scenarios, and integration scenarios for the multi-controller system.
 """
 
-import time
-
 from bitmappy.controllers.manager import (
     ControllerInfo,
     ControllerStatus,
@@ -68,7 +66,6 @@ class TestMultiControllerEdgeCases:
             for i in range(3):
                 self.controller_selections[i].activate()
                 self.controller_selections[i].set_selection(f'animation_{i}', i)
-                time.sleep(0.001)  # Small delay to simulate rapid switching
 
         # Verify all controllers maintain their state
         for i in range(3):

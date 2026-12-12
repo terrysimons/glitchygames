@@ -57,12 +57,16 @@ nav:
     - glitchygames.game_objects: "glitchygames/game_objects/index.md"
     - glitchygames.input: "glitchygames/input/index.md"
     - glitchygames.interfaces: "glitchygames/interfaces/index.md"
+    - glitchygames.lighting: "glitchygames/lighting/index.md"
     - glitchygames.movement: "glitchygames/movement/index.md"
     - glitchygames.physics: "glitchygames/physics/index.md"
     - glitchygames.pixels: "glitchygames/pixels/index.md"
     - glitchygames.replay: "glitchygames/replay/index.md"
     - glitchygames.scenes: "glitchygames/scenes/index.md"
-    - glitchygames.sprites: "glitchygames/sprites/index.md"
+    - glitchygames.sprites:
+      - "glitchygames/sprites/index.md"
+      # Sprite format version 2, planned (plans/2026-11-24-sprite-light-data.md)
+      - Light Data in Sprite Files: "glitchygames/sprites/light-data.md"
     - glitchygames.state: "glitchygames/state/index.md"
     - glitchygames.templates: "glitchygames/templates/index.md"
     - glitchygames.tools: "glitchygames/tools/index.md"
@@ -82,6 +86,8 @@ nav:
   - Demos API Reference:
     - dt_demo: "dt_demo/index.md"
     - joystick_demo: "joystick_demo/index.md"
+    - mascot_demo: "mascot_demo/index.md"
+    - mascot_demo_art: "mascot_demo_art/index.md"
     - sound_board_demo: "sound_board_demo/index.md"
     - text_input_demo: "text_input_demo/index.md"
   - Apps API Reference:
@@ -242,6 +248,8 @@ plugins:
             - src/games/zombies-aint-my-neighbors/src
             - src/demos/dt-demo/src
             - src/demos/joystick-demo/src
+            - src/demos/mascot-demo/src
+            - src/demos/mascot-demo-art/src
             - src/demos/sound-board-demo/src
             - src/demos/text-input-demo/src
             - src/apps/bitmappy/src

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import pygame
+import pytest
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import MouseButtonEvent
 from glitchygames.ui.dialogs import SaveDialogScene
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Error saving file')
 def test_a_save_into_a_missing_folder_shows_the_error_and_keeps_the_drawing(
     bitmap_editor, tmp_path
 ):
@@ -15,7 +17,7 @@ def test_a_save_into_a_missing_folder_shows_the_error_and_keeps_the_drawing(
     sprite_before = bitmap_editor.canvas.animated_sprite
     dialog = SaveDialogScene(previous_scene=bitmap_editor, groups=pygame.sprite.LayeredDirty())
     dialog.dialog.input_box.text = str(tmp_path / 'missing folder' / 'sprite.toml')
-    confirm = HashableEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1)
+    confirm = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1)
 
     dialog.on_confirm_event(confirm, dialog.dialog.confirm_button)
 

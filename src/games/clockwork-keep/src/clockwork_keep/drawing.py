@@ -1,7 +1,9 @@
-"""Primitive-drawing helpers for Clockwork Keep.
+"""Drawing helpers for Clockwork Keep.
 
-All graphics drawn from pygame primitives. Steampunk tower interior
-with walls, windows showing sky, and machinery in the background.
+The game's objects (the Tinker, cogs, platforms, the elevator car and moving gear, the
+background gears, chain links and the clock's dial) are 8-bit+ sprite files in sprites/, loaded
+by sprite_art.py. What stays drawn in code is what is procedural: the clock's rotating hands,
+the tower's scrolling walls and windows, the furnace glow, the pipes and the pendulum chains.
 """
 
 from __future__ import annotations
@@ -28,21 +30,74 @@ from clockwork_keep.constants import (
     CLOCK_SECONDS_PER_MINUTE,
     CLOCK_START_SECONDS,
     LEG_SWING_AMPLITUDE,
-    PLAYER_BOOTS,
-    PLAYER_GOGGLE_FRAME,
-    PLAYER_GOGGLE_LENS,
-    PLAYER_SKIN,
-    PLAYER_VEST,
-    PLAYER_WRENCH,
     PLAYFIELD_LEFT,
     PLAYFIELD_RIGHT,
     PLAYFIELD_WIDTH,
     WALL_WIDTH,
 )
+from clockwork_keep.sprite_art import fitted_surface, load_animation_frames, load_static_surface
 
 # ---------------------------------------------------------------------------
-# Player: The Tinker
+# Game objects: blits of the sprite files in sprites/ (see sprite_art.py)
 # ---------------------------------------------------------------------------
+
+# The running frames, one per (leg, arm) offset pair the swing makes: the legs round
+# sin * LEG_SWING_AMPLITUDE and the arms round -sin * ARM_SWING_AMPLITUDE of one sine, so they
+# change together and only these 11 pairs happen. The order is the sprite file's frame order.
+TINKER_RUNNING_POSES: tuple[tuple[int, int], ...] = (
+    (-3, 2),
+    (-2, 2),
+    (-2, 1),
+    (-1, 1),
+    (-1, 0),
+    (0, 0),
+    (1, 0),
+    (1, -1),
+    (2, -1),
+    (2, -2),
+    (3, -2),
+)
+
+# One cog gear turns through this many frames per tooth step (an eighth of a turn)
+COG_FRAMES_PER_TOOTH_STEP = 8
+COG_TOOTH_STEP = 2 * math.pi / 8
+
+# The platform sprite's animation per floor theme (Boiler Room, Gear Works, Clock Face)
+PLATFORM_THEMES = ('boiler', 'gear', 'clock')
+
+# Rows kept at the top and bottom of the moving gear's tile as it is fitted to a height
+MOVING_GEAR_TOP_ROWS = 3
+MOVING_GEAR_BOTTOM_ROWS = 3
+
+
+def tinker_frame(
+    state: str,
+    *,
+    facing_right: bool,
+    animation_timer: float,
+) -> pygame.Surface:
+    """Return the Tinker's frame for a state, facing and animation time.
+
+    The running frame follows the same sine the leg and arm swing was drawn from, so every
+    pose, and so every hitbox, is the one the drawn figure had.
+
+    Args:
+        state: One of 'idle', 'running', 'jumping', 'falling'.
+        facing_right: True if facing right.
+        animation_timer: Accumulated time for animation cycling.
+
+    Returns:
+        The frame's surface (shared: never draw on it).
+
+    """
+    facing = 'right' if facing_right else 'left'
+    frames = load_animation_frames(sprite_name='tinker')[f'{state}_{facing}']
+    if state != 'running':
+        return frames[0]
+    swing = math.sin(animation_timer * ANIMATION_SPEED)
+    leg_offset = round(swing * LEG_SWING_AMPLITUDE)
+    arm_offset = round(math.sin(animation_timer * ANIMATION_SPEED + math.pi) * ARM_SWING_AMPLITUDE)
+    return frames[TINKER_RUNNING_POSES.index((leg_offset, arm_offset))]
 
 
 def draw_tinker(
@@ -52,7 +107,7 @@ def draw_tinker(
     facing_right: bool,
     animation_timer: float,
 ) -> None:
-    """Draw the Tinker character from primitives.
+    """Draw the Tinker from his sprite file's frames.
 
     Args:
         surface: Surface to draw onto (PLAYER_WIDTH x PLAYER_HEIGHT).
@@ -61,147 +116,65 @@ def draw_tinker(
         animation_timer: Accumulated time for animation cycling.
 
     """
-    width = surface.get_width()
-    work = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-    center_x = width // 2
-
-    # Head
-    pygame.draw.circle(work, PLAYER_SKIN, (center_x, 10), 7)
-
-    # Goggles
-    pygame.draw.circle(work, PLAYER_GOGGLE_FRAME, (center_x - 4, 8), 4)
-    pygame.draw.circle(work, PLAYER_GOGGLE_FRAME, (center_x + 4, 8), 4)
-    pygame.draw.circle(work, PLAYER_GOGGLE_LENS, (center_x - 4, 8), 3)
-    pygame.draw.circle(work, PLAYER_GOGGLE_LENS, (center_x + 4, 8), 3)
-    pygame.draw.line(work, PLAYER_GOGGLE_FRAME, (center_x - 8, 8), (center_x + 8, 8), 1)
-
-    # Vest / torso
-    pygame.draw.rect(work, PLAYER_VEST, (center_x - 7, 17, 14, 14))
-
-    # Belt with buckle
-    pygame.draw.rect(work, (60, 40, 20), (center_x - 7, 28, 14, 3))
-    pygame.draw.rect(work, (180, 160, 60), (center_x - 2, 28, 4, 3))
-
-    # Legs
-    leg_offset = 0.0
-    if state == 'running':
-        leg_offset = math.sin(animation_timer * ANIMATION_SPEED) * LEG_SWING_AMPLITUDE
-    elif state == 'jumping':
-        leg_offset = -3.0
-    elif state == 'falling':
-        leg_offset = 2.0
-
-    left_foot_x = center_x - 4 - round(leg_offset)
-    pygame.draw.line(work, PLAYER_SKIN, (center_x - 4, 31), (left_foot_x, 38), 2)
-    pygame.draw.rect(work, PLAYER_BOOTS, (left_foot_x - 2, 38, 5, 4))
-
-    right_foot_x = center_x + 4 + round(leg_offset)
-    pygame.draw.line(work, PLAYER_SKIN, (center_x + 4, 31), (right_foot_x, 38), 2)
-    pygame.draw.rect(work, PLAYER_BOOTS, (right_foot_x - 2, 38, 5, 4))
-
-    # Arms
-    arm_offset = 0.0
-    if state == 'running':
-        arm_offset = math.sin(animation_timer * ANIMATION_SPEED + math.pi) * ARM_SWING_AMPLITUDE
-
-    pygame.draw.line(
-        work,
-        PLAYER_SKIN,
-        (center_x - 7, 19),
-        (center_x - 10 - round(arm_offset), 28),
-        2,
+    surface.blit(
+        tinker_frame(state, facing_right=facing_right, animation_timer=animation_timer), (0, 0)
     )
 
-    wrench_x = center_x + 10 + round(arm_offset)
-    wrench_y = 28
-    pygame.draw.line(work, PLAYER_SKIN, (center_x + 7, 19), (wrench_x, wrench_y), 2)
-    wrench_top = wrench_y - 5
-    pygame.draw.line(work, PLAYER_WRENCH, (wrench_x, wrench_y), (wrench_x + 3, wrench_top), 2)
-    pygame.draw.line(work, PLAYER_WRENCH, (wrench_x + 1, wrench_top), (wrench_x + 5, wrench_top), 2)
 
-    if not facing_right:
-        work = pygame.transform.flip(work, flip_x=True, flip_y=False)
-
-    surface.blit(work, (0, 0))
-
-
-# ---------------------------------------------------------------------------
-# Terrain
-# ---------------------------------------------------------------------------
-
-
-def draw_platform(
-    surface: pygame.Surface,
-    platform_color: tuple[int, int, int],
-    top_color: tuple[int, int, int],
-) -> None:
-    """Draw a metallic platform.
+def draw_platform(surface: pygame.Surface, theme: str) -> None:
+    """Draw a metallic platform: its theme's 20 px tile, repeated across the width.
 
     Args:
-        surface: Surface to draw onto.
-        platform_color: Main body color.
-        top_color: Highlighted top edge color.
+        surface: Surface to draw onto (any width, PLATFORM_HEIGHT tall).
+        theme: One of PLATFORM_THEMES.
 
     """
-    width = surface.get_width()
-    surface.fill(platform_color)
-    pygame.draw.rect(surface, top_color, (0, 0, width, 3))
-    rivet_spacing = 20
-    for x_pos in range(10, width, rivet_spacing):
-        pygame.draw.circle(surface, (60, 60, 60), (x_pos, 6), 2)
+    (tile,) = load_animation_frames(sprite_name='platforms')[theme]
+    surface.blit(fitted_surface(tile=tile, size=surface.get_size()), (0, 0))
 
 
 def draw_elevator(surface: pygame.Surface) -> None:
-    """Draw an elevator platform with caution stripes and up-arrow.
+    """Draw the elevator car with its caution stripes and up-arrow.
 
     Args:
-        surface: Surface to draw onto.
+        surface: Surface to draw onto (ELEVATOR_WIDTH x ELEVATOR_HEIGHT).
 
     """
-    width = surface.get_width()
-    height = surface.get_height()
-    surface.fill((120, 100, 50))
-    stripe_width = 8
-    for x_pos in range(0, width, stripe_width * 2):
-        pygame.draw.rect(surface, (180, 150, 40), (x_pos, 0, stripe_width, height))
-    center_x = width // 2
-    pygame.draw.polygon(
-        surface,
-        (255, 255, 200),
-        [(center_x, 1), (center_x - 4, height - 1), (center_x + 4, height - 1)],
+    surface.blit(load_static_surface(sprite_name='elevator'), (0, 0))
+
+
+def draw_moving_gear(surface: pygame.Surface) -> None:
+    """Draw the moving gear bar: its toothed 8 px tile, repeated across the width.
+
+    Args:
+        surface: Surface to draw onto (width a multiple of 8, any height of 6 or more).
+
+    """
+    fitted = fitted_surface(
+        tile=load_static_surface(sprite_name='moving_gear'),
+        size=surface.get_size(),
+        top_rows=MOVING_GEAR_TOP_ROWS,
+        bottom_rows=MOVING_GEAR_BOTTOM_ROWS,
     )
+    surface.blit(fitted, (0, 0))
 
 
 def draw_cog_collectible(
     surface: pygame.Surface,
-    color: tuple[int, int, int],
+    cog_type: str,
     rotation: float,
 ) -> None:
-    """Draw a collectible cog (static — bobbing is done by moving the sprite).
+    """Draw a collectible cog (static: bobbing is done by moving the sprite).
 
     Args:
         surface: Surface to draw onto (COG_SIZE x COG_SIZE).
-        color: Cog color.
+        cog_type: One of 'bronze', 'silver', 'gold' (the sprite's animation).
         rotation: Rotation angle in radians for gear tooth animation.
 
     """
-    size = surface.get_width()
-    center = size // 2
-
-    # Gear teeth around the edge
-    tooth_radius = center - 2
-    body_radius = center - 4
-    teeth = 8
-    for i in range(teeth):
-        angle = (2 * math.pi * i / teeth) + rotation
-        tooth_x = center + round(tooth_radius * math.cos(angle))
-        tooth_y = center + round(tooth_radius * math.sin(angle))
-        pygame.draw.circle(surface, color, (tooth_x, tooth_y), 2)
-
-    # Inner body
-    pygame.draw.circle(surface, color, (center, center), body_radius)
-    # Center axle hole
-    pygame.draw.circle(surface, (0, 0, 0, 0), (center, center), 2)
+    frames = load_animation_frames(sprite_name='cogs')[cog_type]
+    turn = (rotation % COG_TOOTH_STEP) / COG_TOOTH_STEP
+    surface.blit(frames[int(turn * COG_FRAMES_PER_TOOTH_STEP) % COG_FRAMES_PER_TOOTH_STEP], (0, 0))
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +321,6 @@ def draw_gear_background(
     """
     from clockwork_keep.constants import (
         GEAR_BG,
-        GEAR_COPPER,
         GEAR_WALL,
         GEAR_WALL_ACCENT,
         GEAR_WINDOW_SKY,
@@ -357,26 +329,22 @@ def draw_gear_background(
     surface.fill(GEAR_BG)
     height = surface.get_height()
 
-    # Background gears (large, slow-spinning silhouettes)
-    gear_color = (45, 45, 50)
+    # Background gears (large, dark silhouettes), a sprite blit at each spot
+    gear = load_static_surface(sprite_name='background_gear')
+    gear_radius = gear.get_width() // 2
     gear_spacing = 200
     y_offset = round(camera_y * 0.15) % gear_spacing
     for gy in range(-y_offset, height + gear_spacing, gear_spacing):
         for gx in [250, 550]:
-            pygame.draw.circle(surface, gear_color, (gx, gy), 40, 3)
-            # Gear teeth
-            for t in range(12):
-                angle = 2 * math.pi * t / 12
-                tx = gx + round(44 * math.cos(angle))
-                ty = gy + round(44 * math.sin(angle))
-                pygame.draw.circle(surface, gear_color, (tx, ty), 4)
+            surface.blit(gear, (gx - gear_radius, gy - gear_radius))
 
     # Copper chain running vertically
+    chain_link = load_static_surface(sprite_name='chain_link')
     chain_x = 400
-    link_height = 12
+    link_height = chain_link.get_height()
     chain_offset = round(camera_y * 0.2) % (link_height * 2)
     for chain_y in range(-chain_offset, height + link_height * 2, link_height * 2):
-        pygame.draw.ellipse(surface, GEAR_COPPER, (chain_x - 4, chain_y, 8, link_height), 2)
+        surface.blit(chain_link, (chain_x - 4, chain_y))
 
     _draw_tower_walls(surface, camera_y, GEAR_WALL, GEAR_WALL_ACCENT, GEAR_WINDOW_SKY)
 
@@ -440,16 +408,9 @@ def draw_clock_background(
     # Large clock face centered in background
     center_x = PLAYFIELD_LEFT + PLAYFIELD_WIDTH // 2
     center_y = height // 2 - round(camera_y * 0.05)
-    clock_radius = 120
-
-    pygame.draw.circle(surface, (20, 20, 45), (center_x, center_y), clock_radius, 3)
-
-    # Hour markers
-    for i in range(12):
-        angle = 2 * math.pi * i / 12 - math.pi / 2
-        mx = center_x + round((clock_radius - 15) * math.cos(angle))
-        my = center_y + round((clock_radius - 15) * math.sin(angle))
-        pygame.draw.circle(surface, (35, 35, 60), (mx, my), 4)
+    # The dial: its ring and twelve hour studs, one sprite centered on the clock
+    dial = load_static_surface(sprite_name='clock_face')
+    surface.blit(dial, (center_x - dial.get_width() // 2, center_y - dial.get_height() // 2))
 
     # Clock hands, sweeping smoothly with clock_seconds
     center = (center_x, center_y)

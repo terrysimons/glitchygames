@@ -20,9 +20,11 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
 - **Its code** is `src/apps/bitmappy/src/bitmappy/`. The engine never imports it, and Bitmappy uses
   the engine's public API (sprite file-format detection, for one, is the engine's
   `src/glitchygames/sprites/file_format.py`).
-- **Its sprite library** is 71 TOML sprite files in `src/apps/bitmappy/src/bitmappy/resources/sprites/`,
-  shipped as package data and found through `bitmappy.SPRITE_CONFIG_DIR`. They are also the AI's
-  training data (`load_ai_training_data()` below), so they stay in the package.
+- **Its sprite library** is 66 TOML sprite files in `src/apps/bitmappy/src/bitmappy/resources/sprites/`,
+  shipped as package data and found through `bitmappy.SPRITE_CONFIG_DIR`. Each is named
+  `<stem>.<color budget>.sprite.gg.toml` (`bomb.8-bit+.sprite.gg.toml`), and its `color_budget`
+  says the same. They are also the AI's training data (`load_ai_training_data()` below), so they
+  stay in the package.
 - **Its other resources** (the window icon and `bitmappy.cfg`) are beside them, in
   `src/apps/bitmappy/src/bitmappy/resources/`.
 - **Its tests** are in `src/apps/bitmappy/tests/`, with no `__init__.py`. Every test module is
@@ -294,7 +296,9 @@ flowchart TD
         BES -->|"Ctrl+C / Ctrl+V"| COPY["Copy / paste frame"]
         BES -->|"Ctrl+Shift+Arrow"| PAN["Pan the frame's pixels"]
         BES -->|"Arrow keys, 0-9, Space"| CANVAS["AnimatedCanvasSprite.handle_keyboard_event()"]
-        BES -->|"O key"| ONION["Toggle Onion Skinning"]
+        BES -->|"O key"| ONION["toggle_global_onion_skinning_at_frame(): on with none marked by hand marks 3 frames"]
+        BES -->|"E key"| ERASER["toggle_eraser(): painting leaves the transparency key"]
+        BES -->|"M held"| BACKDROP["show_transparency_as_magenta(): magenta, not checks (display only)"]
 
         BES2 -->|"Canvas area"| PIXEL["canvas.canvas_interface.set_pixel_at(x, y, color)"]
         BES2 -->|"Ctrl+click"| FLOOD["canvas._flood_fill(x, y, color)"]
@@ -405,7 +409,7 @@ flowchart TD
         SERVICES["4. _update_frame_services()\nshake and rumble"] --> AIM
         AIM["5. _aim_active_camera()\ncamera_target() / follow target\n(skipped when the scene was switched mid-frame)"] --> POSITION
         POSITION["6. _position_active_world_sprites()\nworld sprites' rect from the camera, culling\n(screen-space sprites untouched)"] --> RENDER
-        RENDER["7. _render_scene()\nScene.update() (visual only), LayeredDirty.draw"] --> CHECK{"sprite.dirty?"}
+        RENDER["7. _render_scene()\nScene.update() (visual only), Scene.light_sprites()\n(the lighting step), LayeredDirty.draw"] --> CHECK{"sprite.dirty?"}
         CHECK -->|"dirty=0"| SKIP["Skip - no redraw"]
         CHECK -->|"dirty=1 or 2"| REDRAW["Blit sprite.image at sprite.rect\ncollect changed rects"]
         SKIP --> STILL
@@ -419,6 +423,47 @@ flowchart TD
     end
     RENDER --> FM
 ```
+
+The canvas redraws only when it is marked dirty. Every change to it (a click, undo and redo, a
+load or new canvas, a frame selection, controller painting, an AI sprite, holding M, O, the onion
+fader) asks with `AnimatedCanvasSprite.request_redraw`, which marks it and notes the request; it
+is repainted once that frame, however many changes asked, by `AnimatedCanvasSprite.force_redraw`
+(which repaints and marks it, so every repaint reaches the screen). A request made before the
+canvas updates (from an event) is repainted by the canvas's own `update()`; one made after it (the
+editor's late steps: controller moves, the click timer, AI responses) by the editor's last step
+of the frame, `AnimatedCanvasSprite.repaint_if_requested`, so it still shows in its own frame. Only
+the canvas's first picture, in its constructor, is painted at once. An idle frame redraws nothing,
+and mouse
+motion over the canvas marks it dirty only when the hovered pixel changes (or the mouse enters or
+leaves the canvas), for its hover outline. A drag writes each painted
+pixel into the canvas and the frame's pixel list, and the editor rebuilds the frame's picture
+once a frame, before anything draws (`AnimatedCanvasSprite.rebuild_frame_painted_by_drag`, from
+`BitmapEditorScene.update`): however many drag events a frame holds, the frame's film strip
+thumbnail and visible bounds show every painted pixel in the frame it was painted. Onion skinned
+frames draw over the checkerboard before the current frame, in frame order, each pixel at its own
+alpha times the onion translucency, by the same rule as every canvas pixel (`draw_color_over`), so
+overlapping onion frames blend in turn. Every way of opening a sprite (File > Load, the Load
+dialog, `--file` on launch, a dropped sprite or PNG, an AI sprite) finishes in `_finalize_sprite_loading`, which resets
+onion skinning for it (`AnimatedCanvasSprite.reset_onion_skinning`: nothing marked and onion
+skinning off, so the first O shows it; no mark of the previous sprite kept); a new canvas resets
+it too, and onion skinning starts off at launch. O redraws the canvas and the film strips, whose
+thumbnails show the yellow onion indicator on marked frames only while onion skinning is on. The
+onion manager then follows the sprite's frames (`OnionSkinningManager.follow_frames`): before every
+read or change it moves the marks to where their frames are now, so a frame inserted, deleted or
+moved by any code keeps its own mark and takes no other's. Each mark knows whether the user set it
+(Shift+click, a controller's Y) or a default did (opening a sprite, O's window); O recomputes its
+3-frame window only when no mark is the user's.
+While M is held, transparency shows as magenta instead of the checkerboard
+(`glitchygames.ui.checkerboard.show_transparency_as_magenta`, the engine context's switch that
+`checkerboard_surface` reads): each press and release asks for one repaint of the canvas in its
+frame and marks the color well and film strips for redrawing; a lost window focus shows the checkerboard again. The color
+well (`ColorWellSprite`) is a split swatch: its left half is the brush color opaque, whatever its
+alpha, so a light translucent color stays visible; its right half is the color blended over the
+checkerboard (or magenta), as painting it looks. The eraser fills both halves with the backdrop.
+To time the
+editor's frames (idle, hovering, clicking, dragging, hovering with two onion frames and holding M,
+on a typical and a translucent-heavy 64x64 sprite), run `scripts/benchmark_bitmappy_editor_loop.py`;
+its docstring says how to compare two commits.
 
 ## Undo/Redo & Operations
 
@@ -447,6 +492,7 @@ flowchart LR
         STACK_F["Per-frame Undo/Redo Stacks"]
         STACK_U["Global Undo Stack"]
         STACK_R["Global Redo Stack"]
+        TIMELINE["Undo and redo timelines\nthe order of every step"]
     end
 
     PAINT --> COT
@@ -461,10 +507,35 @@ flowchart LR
     FOM -->|"push to the pasted frame's stack"| STACK_F
     CPOT -->|"submit"| STACK_U
 
-    STACK_F -.->|"Ctrl+Z tries the current frame first"| STACK_U
-    STACK_U -->|"Ctrl+Z"| STACK_R
-    STACK_R -->|"Ctrl+Y / Ctrl+Shift+Z"| STACK_U
+    STACK_F -.->|"each step's place"| TIMELINE
+    STACK_U -.->|"each step's place"| TIMELINE
+    TIMELINE -->|"Ctrl+Z: the latest step, on whichever stack"| STACK_R
+    STACK_R -->|"Ctrl+Y / Ctrl+Shift+Z: the step undone last"| STACK_U
 ```
+
+One user action is one undo step. Adding, deleting or renaming an animation, and adding or
+deleting a frame, select a frame as part of themselves: they run inside
+`BitmapEditorScene.selection_not_recorded()`, so the canvas records no selection step of its own,
+and the action's step is wrapped in a `SelectionRestoringCommand` that remembers the selection
+before and after it. One Ctrl+Z then reverses the action and selects what was selected before it;
+one redo repeats it and selects what it selected. The first selection at start-up is no step at
+all. Undoing a frame selection moves the whole selection (canvas, editor and film strips) through
+`FilmStripCoordinator.select_frame_without_an_undo_step`
+(bugs/2026-11-26-adding-an-animation-took-two-undos.md).
+
+A frame's own undo history (its paints, pans and pastes) belongs to the frame, not to its place:
+`UndoRedoManager.follow_frames` reads an animation and index as the frame object there now, the
+pan and paste commands act on their frame wherever it is, and undoing a frame delete puts the same
+frame back, so inserting, deleting or moving frames, or renaming the animation, never hands one
+frame's history to another (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md).
+
+Undo and redo follow one timeline of every step, in the order it was done, whichever stack holds
+it (`UndoRedoManager.undo_latest_step` and `redo_latest_step`): Ctrl+Z always undoes the latest
+step, never the canvas frame's own older steps first, and Ctrl+Y redoes in the order steps were
+undone. A paint or fill undone while another frame is on the canvas changes its own frame,
+wherever that frame is then. A new step after undoing starts a new history, so it ends every redo,
+the editor's and every frame's
+(bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
 
 ## Sprite Load/Save Pipeline
 

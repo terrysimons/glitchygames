@@ -5,7 +5,7 @@ and test_engine_deeper_coverage.py.
 
 Covers:
 - initialize_arguments method
-- suggested_resolution for different platforms
+- the window size on Linux machines (the removed Raspberry Pi rule)
 - initialize_system_icons method
 - _resolve_scene_name_for_error method
 - _shutdown method
@@ -48,12 +48,14 @@ import pygame
 import pytest
 
 from glitchygames import events
+from glitchygames import screen_fit as screen_fit_module
 from glitchygames.argument_types import non_negative_int, non_negative_percent, unit_interval
 from glitchygames.backgrounds import (
     BackgroundPattern,
     active_default_background_pattern,
     background_pattern_surface,
 )
+from glitchygames.checks import required
 from glitchygames.engine import GameEngine, NoRunningEngineError, current_engine
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.engine.game_engine import (
@@ -83,7 +85,9 @@ from glitchygames.input.input_devices import InputMode, RecordedDevices, recorde
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.recording import json_safe_value
+from glitchygames.replay.driver import apply_recorded_screen_size
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.screen_fit import FitScreen
 from glitchygames.sources import (
     active_sources,
     advance_frame_clock,
@@ -91,6 +95,7 @@ from glitchygames.sources import (
     reset_sources,
 )
 from tests.display_canvas import CANVAS_PATTERN, show_canvas_on_new_display
+from tests.engine.test_screen_fit import skip_unless_on_a_driver_without_a_desktop
 from tests.input.stand_in_devices import (
     STAND_IN_PAD,
     STAND_IN_STICK,
@@ -112,6 +117,15 @@ ENGINE_TEST_ARGUMENTS = ('--resolution', '800x600', '--log-level', 'info')
 UNMAPPED_EVENT_TYPE = pygame.NUMEVENTS - 1
 # Another one, for tests that need two
 OTHER_UNMAPPED_EVENT_TYPE = pygame.NUMEVENTS - 2
+# What a mocked game class reads as a Scene subclass's class attributes, from Scene itself (a
+# Mock's own attributes are Mocks, which the sound compile and the font plan would read as set):
+# no sounds, no fonts, no screen font, the default catalog package
+SCENE_CLASS_ATTRIBUTES: dict[str, object] = {
+    'SOUNDS': (),
+    'FONTS': (),
+    'SCREEN_FONT': Scene.SCREEN_FONT,
+    'FONT_CATALOG_PACKAGE': Scene.FONT_CATALOG_PACKAGE,
+}
 GAME_NAME = 'TestGame'
 GAME_VERSION = '1.0'
 
@@ -132,6 +146,12 @@ class EngineTestGame(Scene):
         """
         parser.add_argument('--test-flag', action='store_true', help='a game option')
         return parser
+
+
+class FittedGame(EngineTestGame):
+    """A game whose default window is the largest 16:9 size that fits the screen."""
+
+    DEFAULT_RESOLUTION = FitScreen(aspect=(16, 9))
 
 
 class RawEventGame(EngineTestGame):
@@ -352,7 +372,7 @@ class TestGameEngineInitializeArguments:
     def test_initialize_arguments_game_without_args_method(self, mocker, caplog):
         """A game without an args() class method gets the engine's options only."""
 
-        class NoArgsGame:
+        class NoArgsGame(Scene):
             NAME = 'NoArgsGame'
             VERSION = '1.0'
             TARGET_FPS = None
@@ -376,16 +396,24 @@ class TestGameEngineInitializeArguments:
         logger here has no handler, as in a game's own process (pytest's are put back after).
         """
 
-        class NoArgsGame:
+        class NoArgsGame(Scene):
             NAME = 'NoArgsGame'
             VERSION = '1.0'
             TARGET_FPS = None
 
-        monkeypatch.setattr(logging.root, 'handlers', [])
         monkeypatch.setattr(logging.root, 'level', logging.root.level)
         mocker.patch.object(sys, 'argv', ['test_game_engine', '--log-level', log_level])
-
-        GameEngine.initialize_arguments(NoArgsGame)
+        # Emptied and refilled in place, not swapped with monkeypatch: monkeypatch is put back
+        # after the folder's warning guard has removed its handler, so a swapped-out list would
+        # bring that handler back for every later test
+        handlers_before = logging.root.handlers[:]
+        logging.root.handlers.clear()
+        try:
+            GameEngine.initialize_arguments(NoArgsGame)
+        finally:
+            for handler in logging.root.handlers:
+                handler.close()
+            logging.root.handlers[:] = handlers_before
 
         assert ('Game does not implement arguments' in capsys.readouterr().err) is shown
 
@@ -423,33 +451,212 @@ class TestGameEngineInitializeArguments:
         assert result['debug_events'] is True
 
 
-class TestGameEngineSuggestedResolution:
-    """Test GameEngine.suggested_resolution for different platforms."""
+# Linux machines the window must open at the asked-for size on: 32-bit Pi OS (armv7l, which a
+# removed 2019 rule forced to 800x480), 64-bit Pi OS and a PC
+LINUX_MACHINES = ('armv7l', 'aarch64', 'x86_64')
 
-    def test_suggested_resolution_returns_tuple(self, mocker):
-        """Test suggested_resolution returns a tuple of ints."""
-        engine = _make_engine(mocker)
-        result = engine.suggested_resolution(1024, 768)
-        assert isinstance(result, tuple)
-        assert len(result) == 2
-        assert result == (1024, 768)
 
-    def test_suggested_resolution_elsewhere_keeps_the_desired_size(self, mocker):
-        """Off Linux the desired resolution is used as given."""
-        engine = _make_engine(mocker)
-        mocker.patch('platform.system', return_value='Darwin')
+class TestTheWindowOpensAtTheAskedForSizeOnLinux:
+    """On every Linux machine the window opens at the requested or fitted size.
 
-        assert engine.suggested_resolution(1024, 768) == (1024, 768)
+    The owner removed the Raspberry Pi 800x480 rule (2026-11-24), to retest on modern OSes.
+    """
 
-    def test_suggested_resolution_linux_arm(self, mocker):
-        """Test suggested_resolution on Linux ARM forces 800x480."""
-        engine = _make_engine(mocker)
-
+    @pytest.mark.parametrize('machine', LINUX_MACHINES)
+    @pytest.mark.parametrize('display_mode_argument', ['--windowed', '--no-windowed'])
+    def test_a_requested_resolution_opens_at_that_size(
+        self, mocker, machine, display_mode_argument
+    ):
+        """--resolution 1024x768 opens a 1024x768 window, windowed or fullscreen."""
         mocker.patch('platform.system', return_value='Linux')
-        mocker.patch('platform.machine', return_value='armv7l')
+        mocker.patch('platform.machine', return_value=machine)
 
-        result = engine.suggested_resolution(1024, 768)
-        assert result == (800, 480)
+        engine = _make_engine(mocker, '--resolution', '1024x768', display_mode_argument)
+
+        assert engine.screen.get_size() == (1024, 768)
+        assert pygame.display.get_window_size() == (1024, 768)
+        assert bool(engine.mode_flags & pygame.FULLSCREEN) is (
+            display_mode_argument == '--no-windowed'
+        )
+
+    @pytest.mark.parametrize('machine', LINUX_MACHINES)
+    @pytest.mark.parametrize('display_mode_argument', ['--windowed', '--no-windowed'])
+    def test_a_fitted_default_opens_at_the_fitted_size(
+        self, mocker, machine, display_mode_argument
+    ):
+        """A FitScreen default opens at its fit (the reference desktop's, on the dummy driver)."""
+        skip_unless_on_a_driver_without_a_desktop()
+        mocker.patch('platform.system', return_value='Linux')
+        mocker.patch('platform.machine', return_value=machine)
+        mocker.patch.object(
+            sys, 'argv', ['test_game_engine', '--log-level', 'info', display_mode_argument]
+        )
+
+        engine = PlainWindowEngine(game=FittedGame)
+
+        assert engine.screen.get_size() == (1728, 972)
+        assert pygame.display.get_window_size() == (1728, 972)
+
+
+# The warning's words that name it, to find it among the engine's log records
+WINDOW_LARGER_THAN_DESKTOP_WARNING = 'is larger than the desktop'
+
+
+def _window_larger_than_desktop_warnings(caplog) -> list[logging.LogRecord]:
+    """Return the WARNING records saying the window is larger than the desktop.
+
+    Returns:
+        The records, in the order logged.
+
+    """
+    return [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and WINDOW_LARGER_THAN_DESKTOP_WARNING in record.getMessage()
+    ]
+
+
+def _on_a_driver_with_a_desktop(mocker, *, desktop_size: tuple[int, int]) -> None:
+    """Make the window check see a real driver's desktop of this size (the window stays dummy's).
+
+    Only the two reads the check makes are replaced: the driver's name and the desktop query.
+    """
+    mocker.patch('glitchygames.screen_fit.video_driver_name', return_value='cocoa')
+    mocker.patch('pygame.display.get_desktop_sizes', return_value=[desktop_size])
+
+
+def _resize_the_window(engine, *, size: tuple[int, int]) -> None:
+    """Resize the open window, then hand the engine the WINDOWSIZECHANGED event SDL sends."""
+    from glitchygames.backgrounds import paint_default_background
+    from glitchygames.events.window import WindowEventManager
+
+    # The resized display shows the default background, as a newly opened one does
+    paint_default_background(surface=pygame.display.set_mode(size, 0))
+    engine.scene_manager.active_scene = EngineTestGame(options={})
+    engine.window_manager = WindowEventManager(game=engine.scene_manager)
+    engine.process_window_event(
+        events.WindowGeometryEvent(pygame.WINDOWSIZECHANGED, x=size[0], y=size[1])
+    )
+
+
+class TestTheWindowLargerThanTheDesktopWarning:
+    """A window wider or taller than its desktop logs one WARNING per distinct size."""
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (800x600) is larger than the desktop (640x480)',
+    )
+    def test_a_window_larger_than_the_desktop_warns_once(self, mocker, caplog):
+        """An 800x600 window on a 640x480 desktop warns, naming both sizes and the remedy."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(640, 480))
+
+        with caplog.at_level(logging.WARNING):
+            _make_engine(mocker)
+
+        warnings = _window_larger_than_desktop_warnings(caplog)
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert '800x600' in message
+        assert '640x480' in message
+        assert '--resolution' in message
+        assert 'FitScreen' in message
+
+    @pytest.mark.parametrize('desktop_size', [(800, 600), (1728, 1117)])
+    def test_a_window_that_fits_does_not_warn(self, mocker, caplog, desktop_size):
+        """An 800x600 window on a desktop as large or larger does not warn."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=desktop_size)
+
+        with caplog.at_level(logging.WARNING):
+            _make_engine(mocker)
+
+        assert _window_larger_than_desktop_warnings(caplog) == []
+
+    @pytest.mark.expected_log('WARNING', 'game.engine', 'is larger than the desktop (900x700)')
+    @pytest.mark.parametrize('too_large_size', [(1000, 600), (800, 1000)])
+    def test_a_resize_past_the_desktop_warns(self, mocker, caplog, too_large_size):
+        """A window that fit and is resized wider or taller than the desktop warns."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(900, 700))
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _resize_the_window(engine, size=too_large_size)
+
+        warnings = _window_larger_than_desktop_warnings(caplog)
+        assert len(warnings) == 1
+        assert f'{too_large_size[0]}x{too_large_size[1]}' in warnings[0].getMessage()
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (1000x600) is larger than the desktop (900x700) and runs off its edge: ask for',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (1100x600) is larger than the desktop (900x700) and runs off its edge: ask for',
+    )
+    def test_the_same_size_twice_warns_once(self, mocker, caplog):
+        """Two resize events at the same too-large size warn once; a new size warns again."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(900, 700))
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _resize_the_window(engine, size=(1000, 600))
+            _resize_the_window(engine, size=(1000, 600))
+            assert len(_window_larger_than_desktop_warnings(caplog)) == 1
+            _resize_the_window(engine, size=(1100, 600))
+
+        assert len(_window_larger_than_desktop_warnings(caplog)) == 2
+
+    def test_the_dummy_driver_never_warns(self, mocker, caplog):
+        """On the dummy driver (no real desktop) no window warns, as it opens or resizes.
+
+        Even when the desktop query would report a smaller desktop.
+        """
+        mocker.patch('pygame.display.get_desktop_sizes', return_value=[(640, 480)])
+
+        with caplog.at_level(logging.WARNING):
+            engine = _make_engine(mocker)
+            _resize_the_window(engine, size=(1000, 900))
+
+        assert _window_larger_than_desktop_warnings(caplog) == []
+
+    def test_a_headless_run_never_warns(self, mocker, caplog):
+        """A headless run has no window to see, whatever the driver reports."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(640, 480))
+
+        with caplog.at_level(logging.WARNING):
+            _make_engine(mocker, '--headless')
+
+        assert _window_larger_than_desktop_warnings(caplog) == []
+
+    def test_a_render_target_never_warns(self, mocker, caplog):
+        """An engine drawing on a render target has no window of its own to check.
+
+        Not as it is built (initialize_display returns before the check), nor on a resize event
+        reaching it, which is where the check's own render-target skip is needed: the process's
+        window behind it is larger than the desktop.
+        """
+        from glitchygames.events.window import WindowEventManager
+        from glitchygames.render_target import set_render_target
+
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(640, 480))
+        set_render_target(surface=pygame.Surface((10, 10)))
+        try:
+            with caplog.at_level(logging.WARNING):
+                engine = _make_engine(mocker)
+                engine.scene_manager.active_scene = EngineTestGame(options={})
+                engine.window_manager = WindowEventManager(game=engine.scene_manager)
+                engine.process_window_event(
+                    events.WindowGeometryEvent(pygame.WINDOWSIZECHANGED, x=800, y=600)
+                )
+        finally:
+            set_render_target(surface=None)
+
+        assert pygame.display.get_window_size()[0] > 640
+        assert _window_larger_than_desktop_warnings(caplog) == []
 
 
 class TestGameEngineResolveSceneName:
@@ -505,13 +712,19 @@ class TestGameEngineDisplayMethods:
         """Test GameEngine screen_width property."""
         engine = _make_engine(mocker)
         assert engine.screen_width == 800
-        assert engine.screen_width == pygame.display.get_surface().get_width()
+        assert (
+            engine.screen_width
+            == required(pygame.display.get_surface(), what='the display').get_width()
+        )
 
     def test_screen_height_property(self, mocker):
         """Test GameEngine screen_height property."""
         engine = _make_engine(mocker)
         assert engine.screen_height == 600
-        assert engine.screen_height == pygame.display.get_surface().get_height()
+        assert (
+            engine.screen_height
+            == required(pygame.display.get_surface(), what='the display').get_height()
+        )
 
     def test_initialize_display_update_mode(self, mocker):
         """initialize_display opens the real display at the resolution and presents by update."""
@@ -579,7 +792,7 @@ class TestGameEngineHandleEvent:
         # Mock handle_event on scene_manager since it's a real method
         mock_handle = mocker.patch.object(engine.scene_manager, 'handle_event')
 
-        key_event = events.HashableEvent(pygame.KEYDOWN)
+        key_event = events.KeyEvent(pygame.KEYDOWN)
         engine.handle_event(key_event)
         mock_handle.assert_called_once_with(key_event)
 
@@ -759,7 +972,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWSIZECHANGED)
+        event = events.WindowGeometryEvent(pygame.WINDOWSIZECHANGED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -770,7 +983,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWRESTORED)
+        event = events.WindowEvent(pygame.WINDOWRESTORED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -780,7 +993,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWHIDDEN)
+        event = events.WindowEvent(pygame.WINDOWHIDDEN)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -790,7 +1003,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWMINIMIZED)
+        event = events.WindowEvent(pygame.WINDOWMINIMIZED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -800,7 +1013,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWMAXIMIZED)
+        event = events.WindowEvent(pygame.WINDOWMAXIMIZED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -810,7 +1023,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWMOVED)
+        event = events.WindowGeometryEvent(pygame.WINDOWMOVED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -820,7 +1033,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWCLOSE)
+        event = events.WindowEvent(pygame.WINDOWCLOSE)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -830,7 +1043,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWEXPOSED)
+        event = events.WindowEvent(pygame.WINDOWEXPOSED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -840,7 +1053,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWRESIZED)
+        event = events.WindowGeometryEvent(pygame.WINDOWRESIZED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -850,7 +1063,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWHITTEST)
+        event = events.WindowEvent(pygame.WINDOWHITTEST)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -942,7 +1155,7 @@ class TestProcessGameEvent:
         engine = _make_engine(mocker)
         engine.game_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.ACTIVEEVENT)
+        event = events.ActiveEvent(pygame.ACTIVEEVENT)
 
         result = engine.process_game_event(event)
         assert result is True
@@ -964,7 +1177,7 @@ class TestProcessGameEvent:
         engine = _make_engine(mocker)
         engine.game_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.VIDEORESIZE)
+        event = events.VideoResizeEvent(pygame.VIDEORESIZE)
 
         result = engine.process_game_event(event)
         assert result is True
@@ -1089,6 +1302,9 @@ class TestSdlOnlyEvents:
         assert engine.process_events() is False
         assert engine.unhandled_event_report()[0].startswith(f'UNKNOWN ({UNUSED_SDL_TYPE}) x1')
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.devices', 'Device 77 is not in the recording; using a named stand-in'
+    )
     def test_every_event_type_pygame_names_is_handled_or_deliberately_ignored(self, mocker):
         """Each named SDL type goes through its handler: declined exactly when listed.
 
@@ -1103,6 +1319,9 @@ class TestSdlOnlyEvents:
         assert declined == set(DELIBERATELY_IGNORED_EVENT_TYPES)
         assert all(DELIBERATELY_IGNORED_EVENT_TYPES.values())
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.devices', 'Device 77 is not in the recording; using a named stand-in'
+    )
     def test_a_newly_named_type_nothing_handles_fails_the_invariant(self, mocker):
         """Planted: pygame-ce names an unused id after the engine built its table."""
         engine, _scene = _engine_with_devices(mocker)
@@ -1119,6 +1338,9 @@ class TestSdlOnlyEvents:
         assert UNUSED_SDL_TYPE in declined
         assert declined != set(DELIBERATELY_IGNORED_EVENT_TYPES)
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.devices', 'Device 77 is not in the recording; using a named stand-in'
+    )
     def test_a_handler_taking_a_listed_type_makes_its_entry_stale(self, mocker):
         engine, _scene = _engine_with_devices(mocker)
         mocker.patch.dict(engine.event_handlers, {pygame.MULTIGESTURE: lambda _event: True})
@@ -1158,10 +1380,10 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
 
         advance_frame_clock(seconds=0.25)
-        engine.process_unimplemented_event(events.HashableEvent(pygame.JOYDEVICEADDED))
+        engine.process_unimplemented_event(events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED))
         advance_frame_clock(seconds=1.75)
-        engine.process_unimplemented_event(events.HashableEvent(pygame.JOYDEVICEADDED))
-        engine.process_unimplemented_event(events.HashableEvent(pygame.DROPBEGIN))
+        engine.process_unimplemented_event(events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED))
+        engine.process_unimplemented_event(events.DropEvent(pygame.DROPBEGIN))
 
         joystick_record = engine.unhandled_events[pygame.JOYDEVICEADDED]
         assert joystick_record.count == 2
@@ -1176,7 +1398,7 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
 
         advance_frame_clock(seconds=0.5)
-        engine.process_unimplemented_event(events.HashableEvent(pygame.JOYDEVICEADDED))
+        engine.process_unimplemented_event(events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED))
 
         assert engine.unhandled_events[pygame.JOYDEVICEADDED].first_seen_seconds == pytest.approx(
             0.5
@@ -1187,10 +1409,10 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
 
         engine.process_unimplemented_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, guid='secret-guid', device_index=3)
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, guid='secret-guid', device_index=3)
         )
         engine.process_unimplemented_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, instance_id=9)
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, instance_id=9)
         )
 
         assert engine.unhandled_events[pygame.JOYDEVICEADDED].attribute_names == (
@@ -1206,10 +1428,10 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
         advance_frame_clock(seconds=0.3)
         engine.process_unimplemented_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='a')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='a')
         )
         for _ in range(3):
-            engine.process_unimplemented_event(events.HashableEvent(pygame.DROPBEGIN))
+            engine.process_unimplemented_event(events.DropEvent(pygame.DROPBEGIN))
 
         report = engine.unhandled_event_report()
 
@@ -1238,7 +1460,7 @@ class TestUnhandledEventTracking:
         mocker.patch('pygame.display.quit')
         mocker.patch('pygame.quit')
         engine.process_unimplemented_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='a')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='a')
         )
 
         with caplog.at_level('INFO', logger='game.engine'):
@@ -1672,7 +1894,7 @@ class TestHandleEventAdditionalPaths:
         engine.scene_manager.active_scene = None
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_q)
+        event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_q)
 
         engine.handle_event(event)
         assert engine.scene_manager.quit_requested is True
@@ -1686,7 +1908,7 @@ class TestHandleEventAdditionalPaths:
         engine.scene_manager.active_scene.all_sprites = [mock_sprite]
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
 
         engine.handle_event(event)
         engine.scene_manager.handle_event.assert_called_once_with(event)
@@ -1701,7 +1923,7 @@ class TestHandleEventAdditionalPaths:
         engine.scene_manager.active_scene.all_sprites = []
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEBUTTONDOWN)
+        event = events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN)
 
         engine.handle_event(event)
         engine.scene_manager.handle_event.assert_called_once_with(event)
@@ -1823,6 +2045,9 @@ class TestInitializeEventManagers:
             device.instance_id: device.controller is not None for device in engine.input_devices
         } == {STAND_IN_STICK.instance_id: False, STAND_IN_PAD.instance_id: True}
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.devices', 'Device 0 is not in the recording; using a named stand-in'
+    )
     @pytest.mark.usefixtures('event_blocking_restored')
     def test_joystick_mode_blocks_controller_events_and_builds_no_controller_manager(self, mocker):
         """--input-mode joystick: no controller manager, and SDL drops controller events."""
@@ -1895,7 +2120,7 @@ class TestProcessAudioEvent:
         engine = _make_engine(mocker)
         engine.audio_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.AUDIODEVICEADDED)
+        event = events.AudioDeviceEvent(pygame.AUDIODEVICEADDED)
 
         result = engine.process_audio_event(event)
         assert result is True
@@ -1906,7 +2131,7 @@ class TestProcessAudioEvent:
         engine = _make_engine(mocker)
         engine.audio_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.AUDIODEVICEREMOVED)
+        event = events.AudioDeviceEvent(pygame.AUDIODEVICEREMOVED)
 
         result = engine.process_audio_event(event)
         assert result is True
@@ -2009,7 +2234,7 @@ class TestProcessDropEvent:
         engine = _make_engine(mocker)
         engine.drop_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.DROPBEGIN)
+        event = events.DropEvent(pygame.DROPBEGIN)
 
         result = engine.process_drop_event(event)
         assert result is True
@@ -2020,7 +2245,7 @@ class TestProcessDropEvent:
         engine = _make_engine(mocker)
         engine.drop_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.DROPCOMPLETE)
+        event = events.DropEvent(pygame.DROPCOMPLETE)
 
         result = engine.process_drop_event(event)
         assert result is True
@@ -2030,7 +2255,7 @@ class TestProcessDropEvent:
         engine = _make_engine(mocker)
         engine.drop_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.DROPFILE)
+        event = events.DropFileEvent(pygame.DROPFILE)
 
         result = engine.process_drop_event(event)
         assert result is True
@@ -2040,7 +2265,7 @@ class TestProcessDropEvent:
         engine = _make_engine(mocker)
         engine.drop_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.DROPTEXT)
+        event = events.DropTextEvent(pygame.DROPTEXT)
 
         result = engine.process_drop_event(event)
         assert result is True
@@ -2064,7 +2289,7 @@ class TestProcessTouchEvent:
         engine = _make_engine(mocker)
         engine.touch_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.FINGERDOWN)
+        event = events.TouchFingerEvent(pygame.FINGERDOWN)
 
         result = engine.process_touch_event(event)
         assert result is True
@@ -2075,7 +2300,7 @@ class TestProcessTouchEvent:
         engine = _make_engine(mocker)
         engine.touch_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.FINGERUP)
+        event = events.TouchFingerEvent(pygame.FINGERUP)
 
         result = engine.process_touch_event(event)
         assert result is True
@@ -2085,7 +2310,7 @@ class TestProcessTouchEvent:
         engine = _make_engine(mocker)
         engine.touch_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.FINGERMOTION)
+        event = events.TouchFingerEvent(pygame.FINGERMOTION)
 
         result = engine.process_touch_event(event)
         assert result is True
@@ -2109,7 +2334,7 @@ class TestProcessMouseEvent:
         engine = _make_engine(mocker)
         engine.mouse_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEMOTION)
+        event = events.MouseMotionEvent(pygame.MOUSEMOTION)
 
         result = engine.process_mouse_event(event)
         assert result is True
@@ -2120,7 +2345,7 @@ class TestProcessMouseEvent:
         engine = _make_engine(mocker)
         engine.mouse_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEBUTTONUP)
+        event = events.MouseButtonEvent(pygame.MOUSEBUTTONUP)
 
         result = engine.process_mouse_event(event)
         assert result is True
@@ -2130,7 +2355,7 @@ class TestProcessMouseEvent:
         engine = _make_engine(mocker)
         engine.mouse_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
+        event = events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
 
         result = engine.process_mouse_event(event)
         assert result is True
@@ -2140,7 +2365,7 @@ class TestProcessMouseEvent:
         engine = _make_engine(mocker)
         engine.mouse_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEWHEEL)
+        event = events.MouseWheelEvent(pygame.MOUSEWHEEL)
 
         result = engine.process_mouse_event(event)
         assert result is True
@@ -2164,7 +2389,7 @@ class TestProcessKeyboardEvent:
         engine = _make_engine(mocker)
         engine.keyboard_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYDOWN)
+        event = events.KeyEvent(pygame.KEYDOWN)
 
         result = engine.process_keyboard_event(event)
         assert result is True
@@ -2175,7 +2400,7 @@ class TestProcessKeyboardEvent:
         engine = _make_engine(mocker)
         engine.keyboard_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYUP)
+        event = events.KeyEvent(pygame.KEYUP)
 
         result = engine.process_keyboard_event(event)
         assert result is True
@@ -2313,11 +2538,11 @@ def _engine_with_devices(mocker, *, input_mode='auto', plugged_in_at_start=True)
 # One input event of each joystick-layer type, as pygame delivers them, by instance id
 def _joystick_input_events(instance_id):
     return [
-        events.HashableEvent(pygame.JOYAXISMOTION, instance_id=instance_id, axis=0, value=0.5),
-        events.HashableEvent(pygame.JOYBALLMOTION, instance_id=instance_id, ball=0, rel=(1, 2)),
-        events.HashableEvent(pygame.JOYHATMOTION, instance_id=instance_id, hat=0, value=(0, 1)),
-        events.HashableEvent(pygame.JOYBUTTONDOWN, instance_id=instance_id, button=1),
-        events.HashableEvent(pygame.JOYBUTTONUP, instance_id=instance_id, button=1),
+        events.JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=instance_id, axis=0, value=0.5),
+        events.JoyBallEvent(pygame.JOYBALLMOTION, instance_id=instance_id, ball=0, rel=(1, 2)),
+        events.JoyHatEvent(pygame.JOYHATMOTION, instance_id=instance_id, hat=0, value=(0, 1)),
+        events.JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=instance_id, button=1),
+        events.JoyButtonEvent(pygame.JOYBUTTONUP, instance_id=instance_id, button=1),
     ]
 
 
@@ -2325,14 +2550,22 @@ def _joystick_input_events(instance_id):
 def _controller_input_events(instance_id):
     touch = {'touch_id': 0, 'finger_id': 0, 'x': 0.5, 'y': 0.5, 'pressure': 1.0}
     return [
-        events.HashableEvent(
+        events.ControllerAxisEvent(
             pygame.CONTROLLERAXISMOTION, instance_id=instance_id, axis=0, value=1000
         ),
-        events.HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=instance_id, button=0),
-        events.HashableEvent(pygame.CONTROLLERBUTTONUP, instance_id=instance_id, button=0),
-        events.HashableEvent(pygame.CONTROLLERTOUCHPADDOWN, instance_id=instance_id, **touch),
-        events.HashableEvent(pygame.CONTROLLERTOUCHPADMOTION, instance_id=instance_id, **touch),
-        events.HashableEvent(pygame.CONTROLLERTOUCHPADUP, instance_id=instance_id, **touch),
+        events.ControllerButtonEvent(
+            pygame.CONTROLLERBUTTONDOWN, instance_id=instance_id, button=0
+        ),
+        events.ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, instance_id=instance_id, button=0),
+        events.ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADDOWN, instance_id=instance_id, **touch
+        ),
+        events.ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADMOTION, instance_id=instance_id, **touch
+        ),
+        events.ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADUP, instance_id=instance_id, **touch
+        ),
         events.HashableEvent(
             pygame.CONTROLLERSENSORUPDATE, instance_id=instance_id, sensor=1, data=(0.0, 0.0, 0.0)
         ),
@@ -2393,7 +2626,7 @@ class TestProcessJoystickEvent:
         engine, scene = _engine_with_devices(mocker)
 
         assert engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYBUTTONDOWN, instance_id=77, button=0)
+            events.JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=77, button=0)
         )
         assert scene.received == []
 
@@ -2431,11 +2664,13 @@ class TestProcessJoystickEvent:
         assert list(engine.input_devices) == []
 
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='g')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='g')
         )
         added = engine.input_devices.get(instance_id=STAND_IN_STICK.instance_id)
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id)
+            events.JoyDeviceRemovedEvent(
+                pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id
+            )
         )
 
         assert added is not None
@@ -2489,22 +2724,24 @@ class TestProcessControllerEvent:
         pad_id = STAND_IN_PAD.instance_id
 
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
         )
         announced_after_joystick = list(scene.devices_added)
         engine.process_controller_event(
-            events.HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=1, guid='g')
+            events.ControllerDeviceAddedEvent(
+                pygame.CONTROLLERDEVICEADDED, device_index=1, guid='g'
+            )
         )
         pad = engine.input_devices.get(instance_id=pad_id)
         engine.process_controller_event(
-            events.HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=pad_id)
+            events.ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=pad_id)
         )
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
+            events.JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
         )
         removed_after_joystick = list(scene.devices_removed)
         engine.process_controller_event(
-            events.HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
+            events.ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
         )
 
         assert announced_after_joystick == []
@@ -2528,7 +2765,7 @@ class TestProcessControllerEvent:
         assert engine.controller_manager is None
         assert (
             engine.process_controller_event(
-                events.HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=9, button=0)
+                events.ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=9, button=0)
             )
             is False
         )
@@ -2669,7 +2906,7 @@ class TestPlaybackDevices:
         )
 
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
         )
         assert [device.instance_id for device in engine.input_devices] == [40, 42]
 
@@ -2868,6 +3105,16 @@ class TestPlaybackDevices:
             {'midi_input': json_safe_value([]), 'midi_output': json_safe_value([])},
         ],
     )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration controller_count(None) is not in the recording; answering 0',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording; answering 0',
+    )
     def test_a_recording_file_naming_no_midi_port_asks_the_scopes_door_nothing(
         self, mocker, options
     ):
@@ -2902,6 +3149,11 @@ class TestPlaybackDevices:
         assert engine.midi_manager.ports is live_ports
         assert engine.joystick_manager.joysticks is live_joysticks
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording; answering 0',
+    )
     def test_entering_twice_is_refused(self, mocker):
         engine, _scene = _engine_with_devices(mocker)
         registry = _playback_door(mocker, descriptors=[], answers=[])
@@ -2928,7 +3180,7 @@ class TestProcessMidiEvent:
         engine = _make_engine(mocker)
         engine.midi_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MIDIIN)
+        event = events.MidiEvent(pygame.MIDIIN)
 
         result = engine.process_midi_event(event)
         assert result is True
@@ -2939,7 +3191,7 @@ class TestProcessMidiEvent:
         engine = _make_engine(mocker)
         engine.midi_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MIDIOUT)
+        event = events.MidiEvent(pygame.MIDIOUT)
 
         result = engine.process_midi_event(event)
         assert result is True
@@ -2964,7 +3216,7 @@ class TestProcessTextEvent:
         engine.scene_manager = mocker.Mock()
         mocker.patch.object(engine, 'process_unimplemented_event')
 
-        event = events.HashableEvent(pygame.TEXTEDITING)
+        event = events.TextEditingEvent(pygame.TEXTEDITING)
 
         result = engine.process_text_event(event)
         assert result is True
@@ -2977,7 +3229,7 @@ class TestProcessTextEvent:
         engine.scene_manager = mocker.Mock()
         mocker.patch.object(engine, 'process_unimplemented_event')
 
-        event = events.HashableEvent(pygame.TEXTINPUT)
+        event = events.TextInputEvent(pygame.TEXTINPUT)
 
         result = engine.process_text_event(event)
         assert result is True
@@ -2998,7 +3250,7 @@ class TestGameEngineHandleEventDeeper:
         engine.scene_manager.active_scene.all_sprites = []
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_q)
+        event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_q)
 
         engine.handle_event(event)
         assert engine.scene_manager.quit_requested is True
@@ -3013,7 +3265,7 @@ class TestGameEngineHandleEventDeeper:
         engine.scene_manager.active_scene.all_sprites = []
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEMOTION)
+        event = events.MouseMotionEvent(pygame.MOUSEMOTION)
 
         engine.handle_event(event)
         engine.scene_manager.handle_event.assert_called_once_with(event)
@@ -3029,20 +3281,6 @@ class TestGameEngineSetCursorDefault:
         assert len(result) == 24
         assert all(len(row) == 24 for row in result)
         _assert_active_cursor_is(result)
-
-
-class TestGameEngineSuggestedResolutionLinuxNonArm:
-    """Test suggested_resolution on Linux non-ARM returns desired resolution."""
-
-    def test_suggested_resolution_linux_non_arm(self, mocker):
-        """Test suggested_resolution on Linux non-ARM returns desired resolution."""
-        engine = _make_engine(mocker)
-
-        mocker.patch('platform.system', return_value='Linux')
-        mocker.patch('platform.machine', return_value='x86_64')
-
-        result = engine.suggested_resolution(1024, 768)
-        assert result == (1024, 768)
 
 
 class TestGameEngineQuitGame:
@@ -3122,6 +3360,11 @@ class TestVideoDriverApplied:
 
         assert environment_holds(name='SDL_VIDEODRIVER', value=None)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        "pygame was started before the engine; restarting the display (video driver 'cocoa')",
+    )
     def test_a_display_on_another_driver_is_restarted(self, mocker):
         mocker.patch.dict(os.environ)
         engine = _make_engine(mocker)
@@ -3135,6 +3378,11 @@ class TestVideoDriverApplied:
         display_quit.assert_called_once_with()
         assert os.environ['SDL_VIDEODRIVER'] == 'dummy'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        "--headless runs on the 'dummy' video driver; --video-driver offscreen is ignored",
+    )
     def test_headless_wins_over_the_video_driver(self, mocker):
         enter_headless_mode = mocker.patch.object(GameEngine, '_enter_headless_mode')
         enter_video_driver = mocker.patch.object(GameEngine, '_enter_video_driver')
@@ -3205,8 +3453,17 @@ class TestWaylandByDefault:
 
     @pytest.mark.parametrize(
         ('running_driver', 'restarted'),
-        [('wayland', False), ('x11', True)],
-        ids=['already-on-the-first-choice', 'on-another'],
+        [
+            pytest.param('wayland', False, id='already-on-the-first-choice'),
+            pytest.param(
+                'x11',
+                True,
+                marks=pytest.mark.expected_log(
+                    'WARNING', 'game.engine', 'pygame was started before the engine; restarting'
+                ),
+                id='on-another',
+            ),
+        ],
     )
     def test_a_started_display_restarts_only_when_not_on_the_first_choice(
         self, mocker, running_driver, restarted
@@ -3313,6 +3570,9 @@ class TestGameEngineFullscreen:
 class TestGameEngineInvalidUpdateType:
     """Test invalid update_type logs error (line 424)."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', 'Screen update type was neither "update" nor "flip".'
+    )
     def test_invalid_update_type_logs_error(self, mocker, caplog):
         """Test invalid update_type logs an error (line 424)."""
         # --update-type only accepts update or flip, so the parsed option is set directly
@@ -3402,8 +3662,9 @@ class TestGameEngineTimerCalibration:
         # The methods start() calls on the current context's performance manager
         for method_name in ('set_trim_percent', 'set_histogram_mode'):
             mocker.patch.object(AdaptiveClamping, method_name, autospec=True)
-        # A Scene subclass's SOUNDS is empty by default (no start-up compile)
-        engine.game = mocker.Mock(SOUNDS=())
+        # A Scene subclass's defaults: no sounds to compile, no fonts to plan
+        # Its scene is a Scene, as RunningGame.instance requires
+        engine.game = mocker.Mock(**SCENE_CLASS_ATTRIBUTES, return_value=mocker.Mock(spec=Scene))
         engine.options = {
             'profile': False,
             'timer_backend': 'auto',
@@ -3442,8 +3703,8 @@ class TestGameEngineTimerBackendError:
         )
 
         # Mock scene manager and game for start()
-        mock_game_class = mocker.Mock(SOUNDS=())
-        mock_game_instance = mocker.Mock()
+        mock_game_class = mocker.Mock(**SCENE_CLASS_ATTRIBUTES)
+        mock_game_instance = mocker.Mock(spec=Scene)
         mock_game_class.return_value = mock_game_instance
         engine.game = mock_game_class
         engine.options = {
@@ -3528,7 +3789,147 @@ class TestResolutionArgument:
         resolution = next(action for action in parser._actions if action.dest == 'resolution')
 
         assert resolution.default == '800x480'
-        assert 'default: 800x480' in parser.format_help()
+        assert 'default: 800x480' in ' '.join(parser.format_help().split())
+
+    def test_the_help_of_a_game_shows_its_own_default(self, mocker, capsys):
+        class WideGame(EngineTestGame):
+            DEFAULT_RESOLUTION = (1920, 1080)
+
+        for game, shown in ((WideGame, '1920x1080'), (EngineTestGame, '800x480')):
+            mocker.patch.object(sys, 'argv', ['test_game_engine', '--help'])
+            with pytest.raises(SystemExit):
+                GameEngine.initialize_arguments(game)
+            help_text = ' '.join(capsys.readouterr().out.split())
+
+            assert f'the resolution to use (default: {shown})' in help_text
+
+    def test_an_undeclared_game_keeps_the_engine_default(self, mocker):
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+
+        assert GameEngine.initialize_arguments(EngineTestGame)['resolution'] == '800x480'
+
+    def test_a_declared_default_resolution_is_used(self, mocker):
+        class WideGame(EngineTestGame):
+            DEFAULT_RESOLUTION = (1920, 1080)
+
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+
+        assert GameEngine.initialize_arguments(WideGame)['resolution'] == '1920x1080'
+
+    def test_an_explicit_resolution_overrides_the_declared_default(self, mocker):
+        class WideGame(EngineTestGame):
+            DEFAULT_RESOLUTION = (1920, 1080)
+
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--resolution', '800x480'])
+
+        assert GameEngine.initialize_arguments(WideGame)['resolution'] == '800x480'
+
+    def test_a_declared_default_resolution_reaches_the_engine(self, mocker):
+        class WideGame(EngineTestGame):
+            DEFAULT_RESOLUTION = (1920, 1080)
+
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+        options = GameEngine.initialize_arguments(WideGame)
+
+        assert options['resolution'] == '1920x1080'
+        # What a recording stores, and what the replay then asks for (a replay's screen_size
+        # replaces it, whatever the game declares now)
+        replay_options = dict(options)
+        apply_recorded_screen_size(options=replay_options, screen_size=(800, 480))
+        assert replay_options['resolution'] == '800x480'
+
+    def test_the_help_of_a_fitted_game_says_it_fits_the_screen(self, mocker, capsys):
+        """A FitScreen default is resolved as the engine starts: --help says what it does."""
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--help'])
+        with pytest.raises(SystemExit):
+            GameEngine.initialize_arguments(FittedGame)
+        help_text = ' '.join(capsys.readouterr().out.split())
+
+        assert 'the resolution to use (default: fits the screen at 16:9)' in help_text
+
+    def test_a_fitted_default_is_kept_until_the_display_starts(self, mocker):
+        """The parsed options hold the fit itself: the desktop can be read only after init."""
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+
+        assert GameEngine.initialize_arguments(FittedGame)['resolution'] == FitScreen(
+            aspect=(16, 9)
+        )
+
+    def test_an_explicit_resolution_overrides_a_fitted_default(self, mocker):
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--resolution', '800x480'])
+
+        assert GameEngine.initialize_arguments(FittedGame)['resolution'] == '800x480'
+
+    def test_a_fitted_default_opens_the_reference_fit_on_the_dummy_driver(self, mocker):
+        """On the dummy driver the fit is the reference desktop's: 1728x972 for 16:9.
+
+        The options then hold the size, as a recording's header stores it.
+        """
+        skip_unless_on_a_driver_without_a_desktop()
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--log-level', 'info'])
+        engine = PlainWindowEngine(game=FittedGame)
+
+        assert engine.options['resolution'] == '1728x972'
+        assert engine.desired_resolution == (1728, 972)
+        assert engine.screen.get_size() == (1728, 972)
+
+    @pytest.mark.parametrize(
+        ('desktop_size', 'expected'),
+        [
+            ((1728, 1117), (1728, 972)),
+            ((1920, 1080), (1728, 972)),
+            ((2560, 1440), (2368, 1332)),
+            ((800, 480), (672, 378)),
+        ],
+    )
+    def test_a_fitted_default_follows_the_desktop(self, mocker, desktop_size, expected):
+        """With a real desktop (only the fit's reads replaced) the fit is that desktop's.
+
+        The engine's other reads of the driver (the system info, the window) see the real one.
+        Skipped on a real driver: the window opens at the fitted size, up to 2368x1332.
+        """
+        skip_unless_on_a_driver_without_a_desktop()
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--log-level', 'info'])
+        mocker.patch.object(screen_fit_module, 'video_driver_name', return_value='cocoa')
+        mocker.patch.object(
+            screen_fit_module.pygame.display, 'get_desktop_sizes', return_value=[desktop_size]
+        )
+        engine = PlainWindowEngine(game=FittedGame)
+
+        assert engine.options['resolution'] == f'{expected[0]}x{expected[1]}'
+        assert engine.desired_resolution == expected
+
+    def test_an_explicit_resolution_overrides_a_fitted_default_in_the_engine(self, mocker):
+        mocker.patch.object(
+            sys, 'argv', ['test_game_engine', '--log-level', 'info', '--resolution', '640x480']
+        )
+        engine = PlainWindowEngine(game=FittedGame)
+
+        assert engine.options['resolution'] == '640x480'
+        assert engine.screen.get_size() == (640, 480)
+
+    def test_a_declared_fit_is_checked_and_returned(self):
+        assert GameEngine.declared_default_resolution(game=FittedGame) == FitScreen(aspect=(16, 9))
+
+    @pytest.mark.parametrize(
+        ('declared', 'error'),
+        [
+            ((1920,), TypeError),
+            ('1920x1080', TypeError),
+            ((1920.0, 1080), TypeError),
+            ((True, 1080), TypeError),
+            ((0, 1080), ValueError),
+            ((1920, -1), ValueError),
+        ],
+    )
+    def test_a_bad_declared_default_resolution_is_refused(self, mocker, declared, error):
+        class BadGame(EngineTestGame):
+            DEFAULT_RESOLUTION = declared
+
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+
+        with pytest.raises(error, match='DEFAULT_RESOLUTION'):
+            GameEngine.initialize_arguments(BadGame)
 
 
 def _engine_parser_action(*, destination: str) -> argparse.Action:
@@ -3582,6 +3983,9 @@ class TestDebugEventsArgument:
         assert debug_events in diagnostics_group._group_actions
         assert 'unhandled event' in str(debug_events.help)
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.events', "Unhandled Event: UserEvent HashableEvent({'type': 65534})"
+    )
     def test_the_flag_logs_each_unhandled_event_type_once(self, mocker, caplog):
         """With --debug-events, unhandled_event() warns once per unhandled event type."""
         mocker.patch.object(sys, 'argv', ['test_game_engine', '--debug-events'])
@@ -3704,7 +4108,9 @@ class TestFpsHistogramArgument:
         action = next(
             action for action in parser._actions if '--fps-histogram' in action.option_strings
         )
-        assert list(action.choices) == [mode.value for mode in FpsHistogramMode]
+        assert list(required(action.choices, what='the choices')) == [
+            mode.value for mode in FpsHistogramMode
+        ]
 
     def test_start_passes_the_mode_to_the_performance_manager(self, mocker):
         """Test start() calls set_histogram_mode with the parsed option."""
@@ -3715,8 +4121,9 @@ class TestFpsHistogramArgument:
         set_histogram_mode = mocker.patch.object(
             AdaptiveClamping, 'set_histogram_mode', autospec=True
         )
-        # A Scene subclass's SOUNDS is empty by default (no start-up compile)
-        engine.game = mocker.Mock(SOUNDS=())
+        # A Scene subclass's defaults: no sounds to compile, no fonts to plan
+        # Its scene is a Scene, as RunningGame.instance requires
+        engine.game = mocker.Mock(**SCENE_CLASS_ATTRIBUTES, return_value=mocker.Mock(spec=Scene))
         engine.options = {
             'profile': False,
             'timer_backend': 'fast',
@@ -3744,8 +4151,9 @@ class TestFpsHistogramArgument:
             performance_manager, '_histogram_mode', performance_manager._histogram_mode
         )
         histogram_mode_before = performance_manager._histogram_mode
-        # A Scene subclass's SOUNDS is empty by default (no start-up compile)
-        engine.game = mocker.Mock(SOUNDS=())
+        # A Scene subclass's defaults: no sounds to compile, no fonts to plan
+        # Its scene is a Scene, as RunningGame.instance requires
+        engine.game = mocker.Mock(**SCENE_CLASS_ATTRIBUTES, return_value=mocker.Mock(spec=Scene))
         engine.options = {
             'profile': False,
             'timer_backend': 'fast',
@@ -3776,8 +4184,9 @@ class TestFpsHistogramArgument:
         set_histogram_mode = mocker.patch.object(
             AdaptiveClamping, 'set_histogram_mode', autospec=True
         )
-        # A Scene subclass's SOUNDS is empty by default (no start-up compile)
-        engine.game = mocker.Mock(SOUNDS=())
+        # A Scene subclass's defaults: no sounds to compile, no fonts to plan
+        # Its scene is a Scene, as RunningGame.instance requires
+        engine.game = mocker.Mock(**SCENE_CLASS_ATTRIBUTES, return_value=mocker.Mock(spec=Scene))
         engine.options = {
             'profile': False,
             'timer_backend': 'fast',
@@ -3803,6 +4212,11 @@ class TestReplayRestartExitStatus:
             "its watched replay shows the live window's mouse focus, which the dummy driver "
             'always has'
         )
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'Replay diverged at frame 3: sprite Marker#1 rect expected [100, 11, 4, 4]',
     )
     def test_a_status_no_exit_code_names_is_passed_through(self, mocker, tmp_path, caplog):
         """A restarted replay that ends with a game's own status (42) ends this run with it."""

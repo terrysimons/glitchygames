@@ -16,6 +16,11 @@ import pytest
 
 from glitchygames import events
 from glitchygames.events.base import FPSEVENT, GAMEEVENT
+from glitchygames.replay.tools.golden_traces import (
+    GoldenTraceEngine,
+    GoldenTraceSceneManager,
+    command_line,
+)
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.testing.keys import qwerty_scancode
 
@@ -43,26 +48,26 @@ class RecordingScene(Scene):
         super().on_fps_event(event)
 
 
-def _key_down(key: int) -> events.HashableEvent:
+def _key_down(key: int) -> events.KeyEvent:
     """Return a real KEYDOWN event for the key, with its US QWERTY scancode.
 
     Returns:
         events.HashableEvent: The event.
 
     """
-    return events.HashableEvent(
+    return events.KeyEvent(
         pygame.KEYDOWN, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
     )
 
 
-def _key_up(key: int) -> events.HashableEvent:
+def _key_up(key: int) -> events.KeyEvent:
     """Return a real KEYUP event for the key, with its US QWERTY scancode.
 
     Returns:
         events.HashableEvent: The event.
 
     """
-    return events.HashableEvent(
+    return events.KeyEvent(
         pygame.KEYUP, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
     )
 
@@ -97,7 +102,7 @@ class TestSceneEvents:
         """A scene stores the FPS an FPS event carries."""
         scene = Scene()
 
-        scene.on_fps_event(events.HashableEvent(FPSEVENT, fps=59.5))
+        scene.on_fps_event(events.FpsEvent(FPSEVENT, fps=59.5))
 
         assert scene.fps == pytest.approx(59.5)
 
@@ -120,7 +125,7 @@ class TestSceneEvents:
         scene1 = RecordingScene()
         manager.switch_to_scene(scene1)
         assert manager.active_scene == scene1
-        motion = events.HashableEvent(
+        motion = events.MouseMotionEvent(
             pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2), buttons=(0, 0, 0)
         )
 
@@ -134,7 +139,7 @@ class TestSceneEvents:
         scene = RecordingScene()
         manager.switch_to_scene(scene)
         assert manager.active_scene == scene
-        fps_event = events.HashableEvent(FPSEVENT, fps=30.0)
+        fps_event = events.FpsEvent(FPSEVENT, fps=30.0)
 
         manager.on_fps_event(fps_event)
 
@@ -184,7 +189,7 @@ class TestSceneEvents:
         manager = self.scene_manager
         scene = CustomScene()
         manager.switch_to_scene(scene)
-        wheel = events.HashableEvent(pygame.MOUSEWHEEL, x=0, y=1, flipped=False)
+        wheel = events.MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1, flipped=False)
 
         manager.on_mouse_wheel_event(wheel)
 
@@ -212,26 +217,25 @@ class TestSceneEvents:
 
         assert _take_quit_events() == []
 
-    def test_scene_event_handling_with_exceptions(self, caplog, mocker):
-        """A game event of an unregistered subtype is logged as an error, not raised."""
-        manager = self.scene_manager
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', "Unregistered Event: GameEvent({'type': 32867, 'subtype': 12345})"
+    )
+    def test_scene_event_handling_with_exceptions(self, caplog):
+        """A game event of an unregistered subtype is logged as an error, not raised.
 
-        class EngineWithoutGameEvents:
-            """An engine stand-in with no registered game events."""
+        On the real harness engine, running a plain scene that registered no game events.
+        """
+        manager = GoldenTraceSceneManager.install()
+        try:
+            with command_line(['--windowed', '--resolution', '64x48', '--log-level', 'warning']):
+                engine = GoldenTraceEngine(game=Scene)
+            engine.install_game(scene_class=Scene)
+            assert 12345 not in engine.registered_events
 
-            def __init__(self):
-                """Hold the options a scene manager reads and no game events."""
-                self.options = {
-                    'update_type': 'update',
-                    'fps_log_interval_ms': 1000,
-                    'target_fps': 60,
-                }
-                self.registered_events = {}
-
-        manager.game_engine = EngineWithoutGameEvents()
-
-        with caplog.at_level('ERROR'):
-            manager.on_game_event(events.HashableEvent(GAMEEVENT, subtype=12345))
+            with caplog.at_level('ERROR'):
+                manager.on_game_event(events.GameEvent(GAMEEVENT, subtype=12345))
+        finally:
+            GoldenTraceSceneManager.uninstall()
 
         assert 'Unregistered Event' in caplog.text
 

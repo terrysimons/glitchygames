@@ -51,7 +51,8 @@ class _FakeCanvas:
 class _FakeScene:
     canvas: _FakeCanvas
     film_strips: dict[str, _FakeStrip] = field(default_factory=dict)
-    selected_animation: str | None = None
+    # As the editor starts: '' while nothing is selected
+    selected_animation: str = ''
     color: tuple[int, int, int, int] = (0, 0, 0, 255)
     onion_transparency: float = 0.5
 
@@ -85,7 +86,7 @@ def _scene(
     animations: dict[str, list[_FakeFrame]],
     *,
     film_strips: dict[str, _FakeStrip] | None = None,
-    selected: str | None = None,
+    selected: str = '',
 ) -> _FakeScene:
     return _FakeScene(
         canvas=_FakeCanvas(_FakeSprite(animations)),

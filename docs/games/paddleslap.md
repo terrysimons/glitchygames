@@ -286,8 +286,17 @@ in `Game.dt_tick`. `HorizontalPaddle` is not used by PaddleSlap; it is shown bec
 
 | Sprite | Space | Size and image | Who writes `rect` |
 | --- | --- | --- | --- |
-| `VerticalPaddle` ×2 | Screen (no `COORDINATE_SPACE`) | 20×100 white rectangle; left at x = 0, right at x = screen width − 20, vertically centred | The paddle itself: `dt_tick` rounds its float `_sub_pixel_y` into `rect.y`, then clamps it to the screen (stopping it at an edge) |
-| `BallSprite` | World (`CoordinateSpace.WORLD`) | 20×20 image with colour key 0 and a filled circle of radius 5 in the middle; colour set through the `color` property, which redraws the circle | The engine: each frame `position_world_sprites` writes `rect` from the snapped `world_x`/`world_y` |
+| `VerticalPaddle` ×2 | Screen (no `COORDINATE_SPACE`) | 20×100 steel bat drawn from `sprites/paddle_left.toml` / `paddle_right.toml`; left at x = 0, right at x = screen width − 20, vertically centred | The paddle itself: `dt_tick` rounds its float `_sub_pixel_y` into `rect.y`, then clamps it to the screen (stopping it at an edge) |
+| `BallSprite` | World (`CoordinateSpace.WORLD`) | 20×20 image with colour key 0 and a spinning sphere (`sprites/ball.toml`) in a radius-5 circle in the middle; colour set through the `color` property, which redraws the sprite multiplied by it | The engine: each frame `position_world_sprites` writes `rect` from the snapped `world_x`/`world_y` |
+
+The sprite files
+:   The paddles and the ball take an optional `sprite_file` (engine `SpriteFileLook`,
+    `src/glitchygames/game_objects/sprite_file_look.py`); PaddleSlap passes the three 8-bit+ files in
+    `src/games/paddleslap/src/paddleslap/sprites/` (package data, so they ship in the wheel). The
+    engine draws the file's first animation scaled to the object's own size, playing by the
+    object's `dt_tick` time and tinted by the object's `color`; rects, sizes, collision (the ball's
+    opaque pixels are the same radius-5 circle) and motion are unchanged. An object given no file
+    draws the plain rectangle or circle, as every other user of these classes does.
 
 The camera never moves
 :   `Game` sets no follow target and no `camera_target()`, so the
@@ -310,8 +319,9 @@ Background
 
 Dirty rendering
 :   All sprites live in one `pygame.sprite.LayeredDirty` (`all_sprites`). The ball and the
-    paddles set `dirty = 1` in every `dt_tick`, so they are redrawn every frame (the ball's
-    constructor also sets `dirty = 2`, which its first tick replaces).
+    paddles mark themselves dirty in every `dt_tick`, so they are redrawn every frame (the
+    ball's constructor pins it at `dirty = 2`, which its ticks keep: the engine's marks never
+    lower a pin, `glitchygames.dirty_marks`).
 
 Pose
 :   Neither sprite changes its image with its state (a ball's image changes only when its
@@ -635,7 +645,7 @@ caches it.
 
 | Recording | What it is | Checked by |
 | --- | --- | --- |
-| `tests/world/golden/paddleslap.jsonl.gz` | Golden trace: the scripted run recorded before the world-space change, by `scripts/record_golden_traces.py` | `tests/world/test_golden_traces.py` compares every sprite's rect and visibility frame by frame; each difference must be explained by one `ExpectedDifference` |
+| `tests/world/golden/paddleslap.jsonl.gz` | Golden trace: the scripted run recorded before the world-space change, by `scripts/record_golden_traces.py` | `tests/world/test_golden_traces.py` compares every sprite's rect and visibility, and the draw order of the sprites visible in both runs, frame by frame; each difference must be explained by one `ExpectedDifference` |
 | `src/games/paddleslap/tests/fixtures/replays/golden.jsonl.gz` | Golden replay: 622 frames at 800×480, seed 20261018, recorded through the real engine loop by `scripts/record_scripted_session.py --game paddleslap --frames 600` | The replay plugin (`src/glitchygames/testing/replays.py`) replays it with `paddleslap --replay-trace ... --headless` and fails unless it exits `SUCCESS`; `tests/replay/test_golden_replays.py` checks the fixture set and the controls rule |
 | `src/games/paddleslap/src/paddleslap/demos/rally.jsonl.gz` | Bundled demo: 450 frames of `Game`, recorded with `--frames 450 --script-only` (before the script's pause, no quit) | `tests/replay/test_bundled_demos.py` replays it headless and plays it through `play_recording` inside a running game |
 
@@ -676,7 +686,7 @@ Replay performance for both recordings is in
 | `src/glitchygames/game_objects/paddle.py` | `BasePaddle`, `VerticalPaddle`, `HorizontalPaddle` |
 | `src/games/paddleslap/src/paddleslap/sounds/` | The two WAV files and `sounds.toml`, which names them |
 | `src/glitchygames/scenes/builtin_scenes/pause_scene.py` | `PauseScene` |
-| `src/glitchygames/scenes/builtin_scenes/game_over_scene.py` | `GameOverScene`, `TextSprite` |
+| `src/glitchygames/scenes/builtin_scenes/game_over_scene.py` | `GameOverScene`, `CenteredLineSprite` |
 | `src/glitchygames/input/action_map.py` | `ActionMap` |
 | `scripts/golden_inputs.py`, `scripts/record_golden_traces.py` | The golden script (`paddleslap_script`, `PaddleTracker`) and the golden trace recorder (on the engine's harness, `src/glitchygames/replay/tools/golden_traces.py`) |
 | `scripts/record_scripted_session.py` | The golden replay and demo recorder, on the engine's scripted-session recorder (`src/glitchygames/replay/tools/scripted_sessions.py`); the controls tail, `paddleslap_controls`, is in `scripts/golden_inputs.py` |

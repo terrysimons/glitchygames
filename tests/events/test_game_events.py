@@ -17,10 +17,18 @@ import pytest
 
 from glitchygames.engine import GameEventManager
 from glitchygames.events import (
+    FPSEVENT,
+    GAMEEVENT,
+    ActiveEvent,
+    FpsEvent,
+    GameEvent,
     GameEvents,
     GameEventStubs,
     HashableEvent,
+    KeyEvent,
+    MouseButtonEvent,
     UnhandledEventError,
+    VideoResizeEvent,
 )
 from glitchygames.scenes import Scene
 
@@ -193,45 +201,10 @@ class TestGameEventManager:
 
         assert game.received == [(handler_name, event)]
 
-    @pytest.mark.parametrize('handler_name', GAME_EVENT_HANDLER_NAMES)
-    def test_manager_forwards_to_every_proxy(self, handler_name):
-        """With several proxies, the manager forwards the event to each of them in turn."""
-        first_game = GameEventRecorder()
-        second_game = GameEventRecorder()
-        manager = GameEventManager(game=first_game)
-        first_proxy = manager.proxies[0]
-        # GameEventProxy is a singleton (ResourceManager), so the second proxy is a plain
-        # object with the same forwarding contract
-        second_proxy = _ForwardingProxy(game=second_game)
-        manager.proxies = [first_proxy, second_proxy]
-        event = HashableEvent(pygame.USEREVENT)
-
-        getattr(manager, handler_name)(event)
-
-        assert first_game.received == [(handler_name, event)]
-        assert second_game.received == [(handler_name, event)]
-
     def test_args(self):
         parser = argparse.ArgumentParser()
         result = GameEventManager.args(parser)
         assert result is parser
-
-
-class _ForwardingProxy:
-    """A proxy that forwards any game event handler call to its game by keyword."""
-
-    def __init__(self, *, game):
-        """Wrap the game."""
-        self.game = game
-
-    def __getattr__(self, attribute_name):
-        if attribute_name in GAME_EVENT_HANDLER_NAMES:
-
-            def forward(event):
-                getattr(self.game, attribute_name)(event=event)
-
-            return forward
-        raise AttributeError(attribute_name)
 
 
 class TestGameEventManagerArgs:
@@ -350,14 +323,15 @@ class TestGameManager:
         manager = GameEventManager.GameEventProxy(game=game)
         events = [
             HashableEvent(pygame.QUIT),
-            HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE),
-            HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100)),
+            KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100)),
         ]
 
         manager.process_events(events)
 
         assert game.processed_batches == [events]
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.events.game', 'No proxies for <class')
     def test_game_manager_missing_attribute_raises(self, caplog):
         """An attribute neither the proxy nor the game has raises AttributeError, logged."""
         manager = GameEventManager.GameEventProxy(game=GameEventRecorder())
@@ -371,9 +345,9 @@ class TestGameManager:
         """Each handler delivers its real event to the game."""
         game = GameEventRecorder()
         manager = GameEventManager.GameEventProxy(game=game)
-        active_event = HashableEvent(pygame.ACTIVEEVENT, gain=1, state=1)
-        fps_event = HashableEvent(pygame.USEREVENT + 1)  # FPSEVENT
-        game_event = HashableEvent(pygame.USEREVENT + 2)  # GAMEEVENT
+        active_event = ActiveEvent(pygame.ACTIVEEVENT, gain=1, state=1)
+        fps_event = FpsEvent(FPSEVENT, fps=60.0)
+        game_event = GameEvent(GAMEEVENT, subtype=1)
         menu_event = HashableEvent(pygame.USEREVENT + 3)  # MENUEVENT
         sys_wm_event = HashableEvent(pygame.SYSWMEVENT)
 
@@ -469,7 +443,7 @@ class TestGameEvents:
         ('handler_name', 'tag', 'event'),
         [
             ('on_quit_event', 'quit', HashableEvent(pygame.QUIT)),
-            ('on_active_event', 'active', HashableEvent(pygame.ACTIVEEVENT, gain=1, state=1)),
+            ('on_active_event', 'active', ActiveEvent(pygame.ACTIVEEVENT, gain=1, state=1)),
             ('on_fps_event', 'fps', HashableEvent(pygame.USEREVENT + 1)),
             ('on_game_event', 'game', HashableEvent(pygame.USEREVENT + 2)),
             ('on_menu_item_event', 'menu_item', HashableEvent(pygame.USEREVENT + 3)),
@@ -479,7 +453,7 @@ class TestGameEvents:
             (
                 'on_video_resize_event',
                 'video_resize',
-                HashableEvent(pygame.VIDEORESIZE, w=800, h=600),
+                VideoResizeEvent(pygame.VIDEORESIZE, w=800, h=600),
             ),
             (
                 'on_render_device_reset_event',
@@ -523,7 +497,7 @@ class TestGameEvents:
         ]
 
         for gain, state in gain_states:
-            event = HashableEvent(pygame.ACTIVEEVENT, gain=gain, state=state)
+            event = ActiveEvent(pygame.ACTIVEEVENT, gain=gain, state=state)
             _route_through_manager(scene, 'on_active_event', event)
 
             assert len(scene.game_events_received) == 1
@@ -561,7 +535,7 @@ class TestGameEvents:
         ]
 
         for width, height in dimensions:
-            event = HashableEvent(pygame.VIDEORESIZE, w=width, h=height)
+            event = VideoResizeEvent(pygame.VIDEORESIZE, w=width, h=height)
             _route_through_manager(scene, 'on_video_resize_event', event)
 
             assert len(scene.game_events_received) == 1

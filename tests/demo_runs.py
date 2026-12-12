@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
     from glitchygames.scenes import Scene
 
+# The frame time a run with a fixed frame time serves every frame (serve_fixed_frame_time)
+FIXED_FRAME_SECONDS = 1 / 60
 # The display a demo run opens unless told otherwise
 DEMO_RUN_RESOLUTION = '320x240'
 # The command line every demo run gets (after --resolution): headless, unpaced, quiet
@@ -110,6 +112,27 @@ def run_demo_main(
     )
     main()
     return script
+
+
+def serve_fixed_frame_time(*, mocker: MockerFixture, seconds: float = FIXED_FRAME_SECONDS) -> None:
+    """Make a live run's frame-time door serve ``seconds`` every frame, not the measurement.
+
+    A run of the real frame loop (``run_demo_main``, ``record_scripted_session``) gives logic
+    each frame's measured time (``LiveSources.frame_seconds``), so anything drawn from the frame
+    clock (the mascot demo's firefly throb) differs between runs and between video drivers, and
+    the driver comparison fails. Through the door, the recording holds the fixed time too, so its
+    replay serves the same. Only the door is patched: pacing and the measurement are untouched.
+
+    Args:
+        mocker: pytest-mock's fixture.
+        seconds: The frame time served.
+
+    """
+    mocker.patch(
+        'glitchygames.live_sources.LiveSources.frame_seconds',
+        autospec=True,
+        side_effect=lambda _sources, *, measured: seconds,
+    )
 
 
 def engine_run_environment(mocker: MockerFixture) -> Generator[None]:

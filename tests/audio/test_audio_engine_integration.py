@@ -25,6 +25,7 @@ from glitchygames.audio.voices import (
     release_inner_context_channels,
     reserved_channel_count,
 )
+from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_history import (
@@ -38,6 +39,7 @@ from glitchygames.replay.driver import REPLAY_LOCAL_OPTIONS
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene
 from glitchygames.tracing import read_trace_result
+from glitchygames.transitions.base import Transition
 from tests import demo_runs
 
 ENGINE_ARGUMENTS = ('--resolution', '320x240', '--log-level', 'warning', '--target-fps', '0')
@@ -179,8 +181,8 @@ class TestSoundOptions:
         manager = engine.scene_manager
         assert pygame.mixer.get_init() is not None  # the harness's dummy-driver mixer
         manager._live_audio = LiveAudio(channel_indices=(0,))
-        ride = object()
-        manager._pending_transition = (mocker.Mock(), ride)
+        ride = Transition()
+        manager._pending_transition = (None, ride)
         audio = manager.audio_for(game_engine=engine)
         motor = audio.sound(Instrument(wave='saw', live=True), pitch='A1').start(owner=ride)
         channel = pygame.mixer.Channel(0)
@@ -219,9 +221,10 @@ class TestSoundOptions:
         engine.start()
 
         assert engine.live_voice_channels == (0, 1)
-        assert engine.channel_partition.live == (0, 1)
-        assert engine.channel_partition.library == tuple(range(2, 14))
-        assert engine.channel_partition.legacy_count >= 8
+        partition = required(engine.channel_partition, what="the started engine's partition")
+        assert partition.live == (0, 1)
+        assert partition.library == tuple(range(2, 14))
+        assert partition.legacy_count >= 8
 
 
 def test_sound_cache_is_replay_local():
@@ -315,6 +318,8 @@ class TestARecordedRun:
 
 @pytest.mark.draws_frames
 @pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.expected_log('ERROR', 'game.engine', 'The teardown failed')
+@pytest.mark.expected_log('ERROR', 'game.engine', 'To report this, run the game again')
 def test_a_failing_audio_close_still_runs_the_rest_of_the_teardown_then_fails_it(mocker, caplog):
     """GameEngine._shutdown: the reservation is given back and pygame quits, then the error.
 
@@ -324,6 +329,8 @@ def test_a_failing_audio_close_still_runs_the_rest_of_the_teardown_then_fails_it
     SoundingGame.seen.clear()
     mocker.patch.object(AudioEngine, 'close', side_effect=RuntimeError('the fades went wrong'))
     release_channels = mocker.spy(voices_module, 'release_channels')
+    # Stood in for by the engine_run_environment fixture too; this test's own stand-in to count
+    pygame_quit = mocker.patch.object(pygame, 'quit')
     engine = build_engine(mocker, game=SoundingGame)
 
     with (
@@ -334,7 +341,7 @@ def test_a_failing_audio_close_still_runs_the_rest_of_the_teardown_then_fails_it
 
     assert exit_info.value.code == ExitCode.INTERNAL_ERROR
     assert release_channels.call_count == 1
-    assert pygame.quit.call_count >= 1  # the engine_run_environment fixture's stand-in
+    assert pygame_quit.call_count >= 1
     assert existing_audio_engine() is None
     (record,) = [record for record in caplog.records if record.exc_info is not None]
     assert 'the fades went wrong' in str(record.exc_info[1])
@@ -514,7 +521,9 @@ def test_a_constructor_that_asks_for_audio_gets_the_games_sound_options(mocker):
     engine = build_engine(mocker, game=EarlyAskingGame, extra_arguments=('--sound-cache', 'none'))
     engine.start()
 
-    assert engine.running_game.instance.cache_mode_seen.value == 'none'
+    game = engine.running_game.instance
+    assert isinstance(game, EarlyAskingGame)
+    assert game.cache_mode_seen.value == 'none'
 
 
 def _declared_effect(name: str, frequency: float) -> Effect:
@@ -559,6 +568,7 @@ def test_a_games_declared_sounds_are_compiled_before_it_is_built(mocker):
     engine.start()
 
     game = engine.running_game.instance
+    assert isinstance(game, DeclaringGame)
     assert game.compiles_before_build == len(DECLARED)
     assert all(game.compiled_at_build)
 
@@ -585,10 +595,13 @@ def test_the_declared_sounds_compile_in_the_power_ons_idle_time(mocker):
     assert slices.call_count >= 1
     finish.assert_called_once()
     game = engine.running_game.instance
+    assert isinstance(game, DeclaringGame)
     assert game.compiles_before_build == len(DECLARED)
     assert all(game.compiled_at_build)
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Runtime error during game execution')
+@pytest.mark.expected_log('ERROR', 'game.engine', 'To report this, run the game again')
 def test_a_declared_sound_that_cannot_compile_ends_the_run_through_the_crash_boundary(mocker):
     """It is raised where it compiles, inside start()'s boundary: logged, exit INTERNAL_ERROR."""
     broken = type('BrokenGame', (DeclaringGame,), {'SOUNDS': ('/nowhere/sounds.toml#gone',)})

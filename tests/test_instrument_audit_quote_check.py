@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
     from scripts.instrument_audit_quote_check import QuoteCheckReport
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 SHEET_COLUMNS = (
     'name',
     'status',

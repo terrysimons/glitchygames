@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from scripts.workspace_packages import members_in_layer, workspace_members
 
 from glitchygames.bundled_demos import bundled_demos
@@ -28,6 +29,8 @@ from glitchygames.replay.tools.recordings import game_recordings
 from glitchygames.replay.tools.settings import load_project_settings
 from tests.workspace_expectations import EXPECTED_BUNDLED_DEMOS, GAMES_LAYER, MEMBER_PACKAGES
 from tests.workspace_goldens import check_every_game_holds_a_golden
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUR_SETTINGS = load_project_settings(project_root=PROJECT_ROOT)

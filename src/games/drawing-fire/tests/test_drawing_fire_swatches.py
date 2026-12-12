@@ -100,10 +100,13 @@ def pixels_of(surface: pygame.Surface) -> list[tuple[int, int, int]]:
     """Read a one-row surface's RGB pixels.
 
     Returns:
-        The pixels' colours.
+        The pixels' colors.
 
     """
-    return [tuple(surface.get_at((x, 0)))[:3] for x in range(surface.get_width())]
+    return [
+        (color.r, color.g, color.b)
+        for color in (surface.get_at((x, 0)) for x in range(surface.get_width()))
+    ]
 
 
 def test_a_scheme_recolors_each_part_by_its_role(swatch_set, surface):
@@ -245,6 +248,19 @@ def test_swatch_sets_load_with_colours_in_the_files_order(tmp_path):
     assert parts['badge'].role is None
 
 
+def test_a_version_one_file_loads_and_a_newer_one_is_refused(tmp_path):
+    """The sprite header is read: version 1 loads as version 0 does, a newer version is refused."""
+    header = '[glitchygames]\nkind = "sprite"\nversion = {version}\n\n'
+    headed = write_toml(directory=tmp_path, text=header.format(version=1) + TEST_TOML)
+    assert load_swatch_sets(path=headed) == load_swatch_sets(
+        path=write_toml(directory=tmp_path, text=TEST_TOML)
+    )
+    with pytest.raises(ValueError, match=r'tiny\.toml: version 3 is newer than this engine'):
+        load_swatch_sets(
+            path=write_toml(directory=tmp_path, text=header.format(version=3) + TEST_TOML)
+        )
+
+
 def test_a_file_without_swatches_has_no_sets(tmp_path):
     """No [swatches] table is no sets."""
     text = TEST_TOML.split('[swatches', maxsplit=1)[0]
@@ -286,8 +302,11 @@ def test_the_soldier_sprite_has_a_livery():
     assert set(parts) == {'helmet', 'uniform'}
     assert parts['helmet'].role == 'primary'
     assert parts['uniform'].role == 'secondary'
-    assert len(parts['helmet'].colors) == 2
+    # 2026-11-23 rework to 8-bit+: each part is a ramp of at least two colors, base first
+    assert len(parts['helmet'].colors) >= 2
     assert len(parts['uniform'].colors) >= 2
+    assert parts['helmet'].colors[0] == (242, 194, 48)
+    assert parts['uniform'].colors[0] == (214, 168, 40)
 
 
 def test_load_frames_gives_each_animations_surfaces():

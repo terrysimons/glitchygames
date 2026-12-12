@@ -13,10 +13,15 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from glitchygames import clock
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from bitmappy.history.undo_redo import OperationType
     from bitmappy.protocols import EditorContext
+    from glitchygames.sprites.animated import SpriteFrame
+
+# A colour a pixel is set to: (red, green, blue) or (red, green, blue, alpha), as
+# CanvasInterface.set_pixel_at takes it
+type PixelColor = tuple[int, int, int] | tuple[int, int, int, int]
 
 LOG = logging.getLogger(__name__)
 LOG.addHandler(logging.NullHandler())
@@ -80,19 +85,97 @@ class _ApplyingUndoRedoGuard:
             editor.applying_undo_redo = False
 
 
+def _set_canvas_pixel(editor: EditorContext, *, x: int, y: int, color: PixelColor) -> bool:
+    """Set one canvas pixel for an undo or redo step (the brush and flood fill commands').
+
+    Returns:
+        bool: True when the pixel was set, False when setting it failed (logged).
+
+    """
+    try:
+        editor.canvas.canvas_interface.set_pixel_at(x, y, color)
+    except Exception:
+        LOG.exception('Error setting pixel at (%s, %s)', x, y)
+        return False
+    return True
+
+
+def _frame_rebuilt_from(frame_data: Mapping[str, Any]) -> SpriteFrame:
+    """Rebuild a frame from its recorded data: pixels, size, duration and explicit hitbox.
+
+    For a frame no command kept (FrameAddCommand and AnimationAddCommand put back the frame
+    itself when they have it).
+
+    Returns:
+        SpriteFrame: The frame.
+
+    """
+    import pygame
+
+    from glitchygames.sprites.animated import SpriteFrame
+
+    # SRCALPHA like the editor's own frames (FilmStripCoordinator._create_blank_frame), so
+    # restored pixels keep their alpha
+    surface = pygame.Surface((frame_data['width'], frame_data['height']), pygame.SRCALPHA)
+    # Only an explicit frame hitbox is recorded; None keeps the hitbox fallback
+    hitbox_data = frame_data.get('hitbox')
+    new_frame = SpriteFrame(
+        surface=surface,
+        duration=frame_data.get('duration', 1.0),
+        hitbox=None if hitbox_data is None else pygame.Rect(hitbox_data),
+    )
+    if frame_data.get('pixels'):
+        # Row-major pixels; also keeps frame.pixels, which saves read. (PixelArray has no
+        # .flat, so an earlier copy raised and every restore failed: BUGS.md #51.)
+        new_frame.set_pixel_data(frame_data['pixels'])
+    return new_frame
+
+
+def _frame_at(editor: EditorContext, *, animation: str, frame: int) -> SpriteFrame:
+    """The frame object at an animation's index now: what a frame command acts on.
+
+    Returns:
+        SpriteFrame: The frame.
+
+    """
+    return editor.canvas.animated_sprite.animation_data[animation][frame]
+
+
+def _where_frame_is(editor: EditorContext, frame: SpriteFrame) -> tuple[str, int] | None:
+    """Where a frame is now: its animation and index, after any inserts, deletes, moves, renames.
+
+    Returns:
+        tuple[str, int] | None: The animation and index, or None when the frame is no longer in
+        the sprite (deleted).
+
+    """
+    for animation, frames in editor.canvas.animated_sprite.animation_data.items():
+        for index, candidate in enumerate(frames):
+            if candidate is frame:
+                return animation, index
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Canvas commands
 # ---------------------------------------------------------------------------
 
 
 class BrushStrokeCommand(_ApplyingUndoRedoGuard):
-    """Command for a brush stroke (one or more pixel changes on the canvas)."""
+    """Command for a brush stroke (one or more pixel changes on a frame).
+
+    Given its frame, undo and redo change that frame wherever it is then, shown or not, as the
+    pan and paste commands do: with one undo timeline a paint can be undone while another frame
+    is on the canvas (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
+    Without one, it changes the frame on the canvas.
+    """
 
     def __init__(
         self,
         editor: EditorContext,
-        pixels: list[tuple[int, int, tuple[int, int, int], tuple[int, int, int]]],
+        pixels: Sequence[tuple[int, int, PixelColor, PixelColor]],
         operation_type: OperationType,
+        frame: SpriteFrame | None = None,
     ) -> None:
         """Initialize a brush-stroke command.
 
@@ -100,10 +183,12 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
             editor: The editor context (satisfies EditorContext protocol).
             pixels: List of (x, y, old_color, new_color) tuples.
             operation_type: The OperationType for this command.
+            frame: The frame painted, or None for the frame on the canvas.
 
         """
         self.editor = editor
         self.pixels = pixels
+        self._frame = frame
         self.operation_type = operation_type
         self.timestamp: float = clock.wall_clock_epoch_seconds()
 
@@ -123,15 +208,10 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
 
 
         """
-
-        def _apply() -> bool:
-            success = True
-            for x, y, _old_color, new_color in self.pixels:
-                if not self._set_pixel(x, y, new_color):
-                    success = False
-            return success
-
-        return self._guard_execute(self.editor, _apply)
+        return self._guard_execute(
+            self.editor,
+            lambda: self._apply([(x, y, new_color) for x, y, _old, new_color in self.pixels]),
+        )
 
     def undo(self) -> bool:
         """Reverse the brush stroke (set each pixel back to old_color).
@@ -139,117 +219,41 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
         Returns:
             True on success, False on failure.
 
-
-
         """
-
-        def _apply() -> bool:
-            success = True
-            for x, y, old_color, _new_color in self.pixels:
-                if not self._set_pixel(x, y, old_color):
-                    success = False
-            return success
-
-        return self._guard_execute(self.editor, _apply)
+        return self._guard_execute(
+            self.editor,
+            lambda: self._apply([(x, y, old_color) for x, y, old_color, _new in self.pixels]),
+        )
 
     # -- internal -----------------------------------------------------------
 
-    def _set_pixel(self, x: int, y: int, color: tuple[int, int, int]) -> bool:
-        try:
-            if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                self.editor.canvas.canvas_interface.set_pixel_at(x, y, color)
-                return True
-            LOG.warning('Canvas not available for pixel change')
-            return False  # ruff: ignore[try-consider-else]
-        except Exception:
-            LOG.exception('Error setting pixel at (%s, %s)', x, y)
+    def _apply(self, changes: Sequence[tuple[int, int, PixelColor]]) -> bool:
+        frame = self._frame
+        canvas = self.editor.canvas
+        place = None if frame is None else _where_frame_is(self.editor, frame)
+        if frame is not None and place is None:
+            LOG.warning('The painted frame is no longer in the sprite: %s', self.description)
             return False
-
-
-class FloodFillCommand(_ApplyingUndoRedoGuard):
-    """Command for a flood fill operation."""
-
-    def __init__(  # ruff: ignore[too-many-arguments]
-        self,
-        editor: EditorContext,
-        *,
-        start_x: int,
-        start_y: int,
-        old_color: tuple[int, int, int],
-        new_color: tuple[int, int, int],
-        affected_pixels: list[tuple[int, int]],
-    ) -> None:
-        """Initialize a flood-fill command.
-
-        Args:
-            editor: The editor context.
-            start_x: Starting X coordinate.
-            start_y: Starting Y coordinate.
-            old_color: Color that was replaced.
-            new_color: Color that was filled.
-            affected_pixels: List of all (x, y) positions that were changed.
-
-        """
-        from bitmappy.history.undo_redo import OperationType
-
-        self.editor = editor
-        self.start_x = start_x
-        self.start_y = start_y
-        self.old_color = old_color
-        self.new_color = new_color
-        self.affected_pixels = affected_pixels
-        self.operation_type = OperationType.CANVAS_FLOOD_FILL
-        self.timestamp: float = clock.wall_clock_epoch_seconds()
-        self.description = f'Flood fill at ({start_x}, {start_y}) - {len(affected_pixels)} pixels'
-
-    def execute(self) -> bool:
-        """Re-apply the flood fill (set all affected pixels to new_color).
-
-        Returns:
-            True on success, False on failure.
-
-
-
-        """
-
-        def _apply() -> bool:
+        if (
+            frame is None
+            or place is None
+            or place == (canvas.current_animation, canvas.current_frame)
+        ):
+            # The frame on the canvas: the canvas's pixels are its newest (a drag rebuilds the
+            # frame from them once a frame), so its pixels are set there
             success = True
-            for x, y in self.affected_pixels:
-                if not self._set_pixel(x, y, self.new_color):
+            for x, y, color in changes:
+                if not _set_canvas_pixel(self.editor, x=x, y=y, color=color):
                     success = False
             return success
-
-        return self._guard_execute(self.editor, _apply)
-
-    def undo(self) -> bool:
-        """Reverse the flood fill (set all affected pixels back to old_color).
-
-        Returns:
-            True on success, False on failure.
-
-
-
-        """
-
-        def _apply() -> bool:
-            success = True
-            for x, y in self.affected_pixels:
-                if not self._set_pixel(x, y, self.old_color):
-                    success = False
-            return success
-
-        return self._guard_execute(self.editor, _apply)
-
-    def _set_pixel(self, x: int, y: int, color: tuple[int, int, int]) -> bool:
-        try:
-            if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                self.editor.canvas.canvas_interface.set_pixel_at(x, y, color)
-                return True
-            LOG.warning('Canvas not available for pixel change')
-            return False  # ruff: ignore[try-consider-else]
-        except Exception:
-            LOG.exception('Error setting pixel at (%s, %s)', x, y)
-            return False
+        # Another frame: change its own pixels where it is now
+        animation, frame_index = place
+        width = frame.image.get_width()
+        pixels: list[tuple[int, ...]] = list(frame.get_pixel_data())
+        for x, y, color in changes:
+            pixels[y * width + x] = color
+        canvas.replace_frame_pixels(animation=animation, frame_index=frame_index, pixels=pixels)
+        return True
 
 
 class CanvasPanCommand(_ApplyingUndoRedoGuard):
@@ -279,6 +283,8 @@ class CanvasPanCommand(_ApplyingUndoRedoGuard):
         self.editor = editor
         self.animation = animation
         self.frame = frame
+        # The frame panned: undo and redo act on it wherever it is then
+        self._frame = _frame_at(editor, animation=animation, frame=frame)
         self.old_pixels = tuple(old_pixels)
         self.new_pixels = tuple(new_pixels)
         self.operation_type = OperationType.CANVAS_PAN
@@ -304,14 +310,17 @@ class CanvasPanCommand(_ApplyingUndoRedoGuard):
         return self._guard_execute(self.editor, lambda: self._apply_pixels(self.old_pixels))
 
     def _apply_pixels(self, pixels: Sequence[tuple[int, ...]]) -> bool:
-        if not self.editor.canvas:
-            LOG.warning('Canvas not available for undoing or redoing a pan')
+        place = _where_frame_is(self.editor, self._frame)
+        if place is None:
+            LOG.warning('The panned frame is no longer in the sprite: %s', self.description)
             return False
-        return self.editor.canvas.replace_frame_pixels(
-            animation=self.animation,
-            frame_index=self.frame,
+        animation, frame_index = place
+        self.editor.canvas.replace_frame_pixels(
+            animation=animation,
+            frame_index=frame_index,
             pixels=pixels,
         )
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -374,19 +383,77 @@ class FrameSelectionCommand(_ApplyingUndoRedoGuard):
         return self._switch_to(self.old_animation, self.old_frame)
 
     def _switch_to(self, animation: str, frame: int) -> bool:
-        def _apply() -> bool:
-            try:
-                if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                    self.editor.canvas.show_frame(animation, frame)
-                    LOG.debug('Applied frame selection: %s[%s]', animation, frame)
-                    return True
-                LOG.warning('Canvas not available for frame selection')
-                return False  # ruff: ignore[try-consider-else]
-            except AttributeError, IndexError, KeyError, TypeError, ValueError:
-                LOG.exception('Error applying frame selection')
-                return False
+        # The whole selection moves, the editor's and the film strips' too, not only the canvas
+        return self._guard_execute(
+            self.editor,
+            lambda: self.editor.film_strip_coordinator.select_frame_without_an_undo_step(
+                animation, frame
+            ),
+        )
 
-        return self._guard_execute(self.editor, _apply)
+
+class SelectionRestoringCommand:
+    """One action's command, with the selection before the action and after it.
+
+    An action that selects a frame as part of itself (adding or deleting an animation or a
+    frame, renaming an animation) is one undo step: undoing it reverses the change and selects
+    the frame selected before it; redoing it repeats the change and selects the frame it
+    selected (bugs/2026-11-26-adding-an-animation-took-two-undos.md). The editor wraps the
+    action's command in this when the action ends (``BitmapEditorScene.selection_not_recorded``).
+    """
+
+    def __init__(
+        self,
+        *,
+        action: UndoRedoCommand,
+        editor: EditorContext,
+        selection_before: tuple[str, int],
+        selection_after: tuple[str, int],
+    ) -> None:
+        """Wrap an action's command with the selections before and after it.
+
+        Args:
+            action: The action's own command.
+            editor: The editor context.
+            selection_before: The (animation, frame) selected before the action.
+            selection_after: The (animation, frame) the action selected.
+
+        """
+        self.action = action
+        self.editor = editor
+        self.selection_before = selection_before
+        self.selection_after = selection_after
+        self.operation_type = action.operation_type
+        self.timestamp = action.timestamp
+        self.description = action.description
+
+    def execute(self) -> bool:
+        """Repeat the action, then select what it selected.
+
+        Returns:
+            True if the action was repeated, False otherwise.
+
+        """
+        if not self.action.execute():
+            return False
+        self._select(self.selection_after)
+        return True
+
+    def undo(self) -> bool:
+        """Reverse the action, then select what was selected before it.
+
+        Returns:
+            True if the action was reversed, False otherwise.
+
+        """
+        if not self.action.undo():
+            return False
+        self._select(self.selection_before)
+        return True
+
+    def _select(self, selection: tuple[str, int]) -> None:
+        animation, frame = selection
+        self.editor.film_strip_coordinator.select_frame_without_an_undo_step(animation, frame)
 
 
 # ---------------------------------------------------------------------------
@@ -403,9 +470,9 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
         *,
         animation: str,
         frame: int,
-        old_pixels: list[tuple[int, ...]],
+        old_pixels: Sequence[tuple[int, ...]],
         old_duration: float,
-        new_pixels: list[tuple[int, ...]],
+        new_pixels: Sequence[tuple[int, ...]],
         new_duration: float,
     ) -> None:
         """Initialize a frame-paste command.
@@ -425,9 +492,11 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
         self.editor = editor
         self.animation = animation
         self.frame = frame
-        self.old_pixels = old_pixels
+        # The frame pasted into: undo and redo act on it wherever it is then
+        self._frame = _frame_at(editor, animation=animation, frame=frame)
+        self.old_pixels = list(old_pixels)
         self.old_duration = old_duration
-        self.new_pixels = new_pixels
+        self.new_pixels = list(new_pixels)
         self.new_duration = new_duration
         self.operation_type = OperationType.FRAME_PASTE
         self.timestamp: float = clock.wall_clock_epoch_seconds()
@@ -456,14 +525,9 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
         return self._apply_frame_data(self.old_pixels, self.old_duration)
 
     def _apply_frame_data(self, pixels: list[tuple[int, ...]], duration: float) -> bool:
-        # Deliberately broad: undo and redo must never crash the editor, so any error setting
-        # the frame is logged and reported as a failed step
-        try:
-            applied = self._write_frame_data(pixels=pixels, duration=duration)
-        except AttributeError, IndexError, KeyError, TypeError, ValueError:
-            LOG.exception('Error applying frame paste')
-            return False
-        return applied
+        # A frame no longer in the sprite is a failed step (_write_frame_data); the pixels are the
+        # editor's own frame data, so nothing else fails here
+        return self._write_frame_data(pixels=pixels, duration=duration)
 
     def _write_frame_data(self, *, pixels: list[tuple[int, ...]], duration: float) -> bool:
         """Set the target frame's pixels and duration, and the canvas when it shows that frame.
@@ -473,44 +537,26 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
             duration: The frame's duration.
 
         Returns:
-            True when the frame was set, False when the canvas, animation or frame is missing.
+            True when the frame was set, False when the frame is no longer in the sprite.
 
         """
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for frame paste')
+        place = _where_frame_is(self.editor, self._frame)
+        if place is None:
+            LOG.warning('The pasted-into frame is no longer in the sprite: %s', self.description)
             return False
 
-        animations = self.editor.canvas.animated_sprite.animation_data
-        if self.animation not in animations:
-            LOG.warning("Animation '%s' not found for frame paste", self.animation)
-            return False
-
-        frames = animations[self.animation]
-        if self.frame >= len(frames):
-            LOG.warning("Frame %s not found in animation '%s'", self.frame, self.animation)
-            return False
-
-        target_frame = frames[self.frame]
-        target_frame.set_pixel_data(pixels)
-        target_frame.duration = duration
+        self._frame.set_pixel_data(pixels)
+        self._frame.duration = duration
 
         # Update the canvas pixels if this is the currently displayed frame
-        if (
-            hasattr(self.editor, 'selected_animation')
-            and hasattr(self.editor, 'selected_frame')
-            and self.editor.selected_animation == self.animation
-            and self.editor.selected_frame == self.frame
-            and hasattr(self.editor.canvas, 'pixels')
+        if (self.editor.selected_animation, self.editor.selected_frame) == place and hasattr(
+            self.editor.canvas, 'pixels'
         ):
             self.editor.canvas.pixels = pixels.copy()
             if hasattr(self.editor.canvas, 'dirty'):
                 self.editor.canvas.dirty = 1
 
-        LOG.debug('Applied frame paste to %s[%s]', self.animation, self.frame)
+        LOG.debug('Applied frame paste to %s[%s]', *place)
         return True
 
 
@@ -536,7 +582,9 @@ class FrameAddCommand:
             frame_index: Index where the frame was/will be added.
             animation_name: Name of the animation.
             frame_data: Serialised frame data (pixels, width, height, duration, and an
-                optional explicit hitbox as an (x, y, width, height) tuple).
+                optional explicit hitbox as an (x, y, width, height) tuple), and optionally the
+                frame itself ('frame'): then that frame is the one put in and taken out, so its
+                own undo history (UndoRedoManager keeps it by frame) goes with it.
 
         """
         from bitmappy.history.undo_redo import OperationType
@@ -545,6 +593,8 @@ class FrameAddCommand:
         self.frame_index = frame_index
         self.animation_name = animation_name
         self.frame_data = frame_data
+        # The frame put in by execute and taken out by undo: the same object each time, once known
+        self._frame: SpriteFrame | None = frame_data.get('frame')
         self.operation_type = OperationType.FILM_STRIP_FRAME_ADD
         self.timestamp: float = clock.wall_clock_epoch_seconds()
         self.description = f"Added frame {frame_index} to '{animation_name}'"
@@ -593,49 +643,34 @@ class FrameAddCommand:
         return added
 
     def _insert_frame(self) -> bool:
-        """Rebuild the frame from frame_data and insert it at frame_index.
+        """Insert the frame at frame_index: the frame itself when known, else one rebuilt.
 
         Returns:
             True when the frame was inserted, False when the canvas or sprite is missing.
 
         """
-        import pygame
-
-        from glitchygames.sprites.animated import SpriteFrame
-
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for frame addition')
-            return False
-
-        # SRCALPHA like the editor's own frames (FilmStripCoordinator._create_blank_frame),
-        # so restored pixels keep their alpha
-        surface = pygame.Surface(
-            (self.frame_data['width'], self.frame_data['height']),
-            pygame.SRCALPHA,
-        )
-        # Only an explicit frame hitbox is recorded; None keeps the hitbox fallback
-        hitbox_data = self.frame_data.get('hitbox')
-        new_frame = SpriteFrame(
-            surface=surface,
-            duration=self.frame_data.get('duration', 1.0),
-            hitbox=None if hitbox_data is None else pygame.Rect(hitbox_data),
-        )
-        if self.frame_data.get('pixels'):
-            # Row-major pixels; also keeps frame.pixels, which saves read. (PixelArray
-            # has no .flat, so the previous copy raised and every restore failed; see
-            # BUGS.md #51 for the same fix in AnimationAddCommand.)
-            new_frame.set_pixel_data(self.frame_data['pixels'])
-
+        if self._frame is None:
+            self._frame = self._rebuilt_frame()
         self.editor.canvas.animated_sprite.add_frame(
             self.animation_name,
-            new_frame,
+            self._frame,
             self.frame_index,
         )
+        self._show_the_canvas_frame_after_the_insert()
+        LOG.debug("Added frame %s to '%s'", self.frame_index, self.animation_name)
+        return True
 
+    def _rebuilt_frame(self) -> SpriteFrame:
+        """Rebuild the frame from frame_data (its pixels, size, duration and hitbox).
+
+        Returns:
+            SpriteFrame: The frame.
+
+        """
+        return _frame_rebuilt_from(self.frame_data)
+
+    def _show_the_canvas_frame_after_the_insert(self) -> None:
+        """Keep the canvas on its frame after the insert, and refresh the film strips."""
         # Adjust canvas frame index if viewing this animation
         frame_manager = self.editor.canvas.animated_sprite.frame_manager
         if frame_manager.current_animation == self.animation_name:
@@ -656,9 +691,6 @@ class FrameAddCommand:
             self.frame_index,
         )
 
-        LOG.debug("Added frame %s to '%s'", self.frame_index, self.animation_name)
-        return True
-
     def _delete_frame(self) -> bool:
         # Deliberately broad: undo and redo must never crash the editor, so any error removing
         # the frame is logged and reported as a failed step
@@ -677,14 +709,6 @@ class FrameAddCommand:
             missing.
 
         """
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for frame deletion')
-            return False
-
         animations = self.editor.canvas.animated_sprite.animation_data
         if self.animation_name not in animations:
             LOG.warning("Animation '%s' not found", self.animation_name)
@@ -705,7 +729,8 @@ class FrameAddCommand:
             self.frame_index,
         )
 
-        frames.pop(self.frame_index)
+        # Kept, so a redo puts this same frame back (with its own history)
+        self._frame = frames.pop(self.frame_index)
 
         _adjust_canvas_frame_after_deletion(self.editor, self.animation_name, self.frame_index)
 
@@ -744,6 +769,9 @@ class FrameDeleteCommand:
         self.frame_index = frame_index
         self.animation_name = animation_name
         self.frame_data = frame_data
+        # Its inverse, one for the command's life, so undo and redo take out and put back the
+        # same frame (FrameAddCommand keeps it)
+        self._inverse = FrameAddCommand(editor, frame_index, animation_name, frame_data)
         self.operation_type = OperationType.FILM_STRIP_FRAME_DELETE
         self.timestamp: float = clock.wall_clock_epoch_seconds()
         self.description = f"Deleted frame {frame_index} from '{animation_name}'"
@@ -756,13 +784,7 @@ class FrameDeleteCommand:
 
         """
         # FrameAddCommand.undo() performs deletion
-        inverse = FrameAddCommand(
-            self.editor,
-            self.frame_index,
-            self.animation_name,
-            self.frame_data,
-        )
-        return inverse.undo()
+        return self._inverse.undo()
 
     def undo(self) -> bool:
         """Re-add the frame (undo the deletion).
@@ -772,13 +794,7 @@ class FrameDeleteCommand:
 
         """
         # FrameAddCommand.execute() performs addition
-        inverse = FrameAddCommand(
-            self.editor,
-            self.frame_index,
-            self.animation_name,
-            self.frame_data,
-        )
-        return inverse.execute()
+        return self._inverse.execute()
 
 
 class FrameReorderCommand:
@@ -854,14 +870,6 @@ class FrameReorderCommand:
             missing.
 
         """
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for frame reorder')
-            return False
-
         animations = self.editor.canvas.animated_sprite.animation_data
         if self.animation_name not in animations:
             LOG.warning("Animation '%s' not found", self.animation_name)
@@ -922,7 +930,9 @@ class AnimationAddCommand:
         Args:
             editor: The editor context.
             animation_name: Name of the animation.
-            animation_data: Serialised animation data (list of frame dicts).
+            animation_data: Serialised animation data (list of frame dicts); a frame dict may
+                hold the frame itself ('frame'): then that frame is the one put back, so its own
+                undo history (UndoRedoManager keeps it by frame) goes with it.
 
         """
         from bitmappy.history.undo_redo import OperationType
@@ -930,6 +940,12 @@ class AnimationAddCommand:
         self.editor = editor
         self.animation_name = animation_name
         self.animation_data = animation_data
+        # The frames put in by execute and taken out by undo: the same objects each time, once
+        # known (recorded with the data, rebuilt on the first add, or taken out by an undo)
+        recorded = [frame_data.get('frame') for frame_data in animation_data.get('frames', [])]
+        self._frames: list[SpriteFrame] | None = (
+            None if any(frame is None for frame in recorded) else recorded
+        )
         self.operation_type = OperationType.FILM_STRIP_ANIMATION_ADD
         self.timestamp: float = clock.wall_clock_epoch_seconds()
         self.description = f"Added animation '{animation_name}'"
@@ -976,37 +992,25 @@ class AnimationAddCommand:
         return added
 
     def _insert_animation(self) -> bool:
-        """Rebuild the animation's frames from animation_data and add them to the sprite.
+        """Add the animation's frames to the sprite: the frames themselves when known, else rebuilt.
 
         Returns:
             True when the animation was added, False when the canvas or sprite is missing.
 
         """
-        import pygame
-
-        from glitchygames.sprites.animated import SpriteFrame
-
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for animation add')
-            return False
-
+        if self._frames is None:
+            self._frames = [
+                _frame_rebuilt_from(frame_data)
+                for frame_data in self.animation_data.get('frames', [])
+            ]
         animations = self.editor.canvas.animated_sprite.animation_data
-        for frame_data in self.animation_data.get('frames', []):
-            surface = pygame.Surface((frame_data['width'], frame_data['height']))
-            new_frame = SpriteFrame(surface=surface, duration=frame_data.get('duration', 1.0))
-            if frame_data.get('pixels'):
-                # Row-major pixels; also keeps frame.pixels, which saves read. (PixelArray
-                # has no .flat, so the previous copy raised and every restore failed.)
-                new_frame.set_pixel_data(frame_data['pixels'])
-
-            animations[self.animation_name] = animations.get(self.animation_name, [])
-            animations[self.animation_name].append(new_frame)
+        animations.setdefault(self.animation_name, []).extend(self._frames)
 
         _refresh_film_strip_widgets(self.editor)
+
+        # Recreate film strips to show the added animation, as _remove_animation does for a
+        # removed one: refreshing the existing strips gave the restored animation none
+        self.editor.film_strip_coordinator.on_sprite_loaded(self.editor.canvas.animated_sprite)
 
         LOG.debug("Added animation '%s'", self.animation_name)
         return True
@@ -1029,20 +1033,13 @@ class AnimationAddCommand:
             missing.
 
         """
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for animation delete')
-            return False
-
         animations = self.editor.canvas.animated_sprite.animation_data
         if self.animation_name not in animations:
             LOG.warning("Animation '%s' not found", self.animation_name)
             return False
 
-        del animations[self.animation_name]
+        # The frames taken out are the ones a redo puts back
+        self._frames = animations.pop(self.animation_name)
 
         _refresh_film_strip_widgets(self.editor)
 
@@ -1075,6 +1072,9 @@ class AnimationDeleteCommand:
         self.editor = editor
         self.animation_name = animation_name
         self.animation_data = animation_data
+        # Its inverse, one for the command's life, so undo and redo put back and take out the
+        # same frames (AnimationAddCommand keeps them)
+        self._inverse = AnimationAddCommand(editor, animation_name, animation_data)
         self.operation_type = OperationType.FILM_STRIP_ANIMATION_DELETE
         self.timestamp: float = clock.wall_clock_epoch_seconds()
         self.description = f"Deleted animation '{animation_name}'"
@@ -1087,8 +1087,7 @@ class AnimationDeleteCommand:
 
         """
         # AnimationAddCommand.undo() performs deletion
-        inverse = AnimationAddCommand(self.editor, self.animation_name, self.animation_data)
-        if not inverse.undo():
+        if not self._inverse.undo():
             return False
         animated_sprite = self.editor.canvas.animated_sprite
         animated_sprite.remove_transitions_for_animation(self.animation_name)
@@ -1108,8 +1107,7 @@ class AnimationDeleteCommand:
 
         """
         # AnimationAddCommand.execute() performs addition
-        inverse = AnimationAddCommand(self.editor, self.animation_name, self.animation_data)
-        if not inverse.execute():
+        if not self._inverse.execute():
             return False
         position = self.animation_data.get('position')
         if position is None:
@@ -1170,16 +1168,13 @@ class AnimationRenameCommand:
         return self._rename(from_name=self.new_name, to_name=self.old_name)
 
     def _rename(self, *, from_name: str, to_name: str) -> bool:
-        animated_sprite = getattr(getattr(self.editor, 'canvas', None), 'animated_sprite', None)
-        if animated_sprite is None:
-            LOG.warning('Canvas or animated sprite not available for animation rename')
-            return False
-        animations = animated_sprite._animations
+        animated_sprite = self.editor.canvas.animated_sprite
+        animations = animated_sprite.animations
         if from_name not in animations or to_name in animations:
             LOG.warning("Cannot rename animation '%s' to '%s'", from_name, to_name)
             return False
         self.editor.film_strip_coordinator.on_animation_rename(from_name, to_name)
-        return to_name in animated_sprite._animations
+        return to_name in animated_sprite.animations
 
 
 # ---------------------------------------------------------------------------
@@ -1265,13 +1260,9 @@ class ControllerPositionCommand(_ApplyingUndoRedoGuard):
             position: The controller's position (x, y).
 
         Returns:
-            True when the position was saved, False when the editor has no mode switcher.
+            True: the position was saved.
 
         """
-        if not (hasattr(self.editor, 'mode_switcher') and self.editor.mode_switcher):
-            LOG.warning('Mode switcher not available for controller position')
-            return False
-
         self.editor.mode_switcher.save_controller_position(self.controller_id, position)
 
         if hasattr(self.editor, 'controller_handler'):
@@ -1354,14 +1345,9 @@ class ControllerModeCommand(_ApplyingUndoRedoGuard):
             mode: The mode's string value.
 
         Returns:
-            True when the mode was switched, False when the editor has no mode switcher or
-            the mode is not a ControllerMode.
+            True when the mode was switched, False when the mode is not a ControllerMode.
 
         """
-        if not (hasattr(self.editor, 'mode_switcher') and self.editor.mode_switcher):
-            LOG.warning('Mode switcher not available for controller mode')
-            return False
-
         from bitmappy.controllers.modes import ControllerMode
 
         try:
@@ -1387,64 +1373,7 @@ class ControllerModeCommand(_ApplyingUndoRedoGuard):
 
 
 # ---------------------------------------------------------------------------
-# Cross-area commands (copy is informational-only, paste is actionable)
-# ---------------------------------------------------------------------------
-
-
-class FrameCopyCommand:
-    """Command for copying a frame (informational — does not modify state)."""
-
-    def __init__(
-        self,
-        editor: EditorContext,
-        source_frame: int,
-        source_animation: str,
-        frame_data: dict[str, Any],
-    ) -> None:
-        """Initialize a frame-copy command.
-
-        Args:
-            editor: The editor context.
-            source_frame: Index of the source frame.
-            source_animation: Name of the source animation.
-            frame_data: Copied frame data.
-
-        """
-        from bitmappy.history.undo_redo import OperationType
-
-        self.editor = editor
-        self.source_frame = source_frame
-        self.source_animation = source_animation
-        self.frame_data = frame_data
-        self.operation_type = OperationType.FRAME_COPY
-        self.timestamp: float = clock.wall_clock_epoch_seconds()
-        self.description = f"Copied frame {source_frame} from '{source_animation}'"
-
-    def execute(self) -> bool:
-        """Copy is informational — always succeeds.
-
-        Returns:
-            True on success, False on failure.
-
-
-
-        """
-        return True
-
-    def undo(self) -> bool:
-        """Copy is informational — always succeeds.
-
-        Returns:
-            True on success, False on failure.
-
-
-
-        """
-        return True
-
-
-# ---------------------------------------------------------------------------
-# Helper functions used by frame add/delete commands
+# Frame deletion helpers (shared by the frame and animation commands)
 # ---------------------------------------------------------------------------
 
 

@@ -69,8 +69,8 @@ class FakeCanvas:
         """Start with no redraws."""
         self.redraw_count = 0
 
-    def force_redraw(self) -> None:
-        """Count a forced redraw."""
+    def request_redraw(self) -> None:
+        """Count repaint requests (the canvas repaints them once in its frame)."""
         self.redraw_count += 1
 
 
@@ -91,6 +91,16 @@ class FakeEditor:
         self.blue_slider = FakeSlider(rect=pygame.Rect(100, 70, 200, 20))
         self.all_sprites = pygame.sprite.Group()
         self.dirty = 0
+
+    @staticmethod
+    def frames_by_animation() -> dict[str, list[object]]:
+        """No sprite is open: no frames for a controller's selection to follow.
+
+        Returns:
+            dict[str, list[object]]: Empty.
+
+        """
+        return {}
 
 
 @pytest.fixture
@@ -193,15 +203,6 @@ class TestUpdateControllerCanvasVisualIndicator:
 
         assert editor.visual_collision_manager.indicators == {}
 
-    def test_without_collision_manager_changes_nothing(self, handler, editor):
-        """An editor with no collision manager is left alone."""
-        add_controller(editor=editor, controller_id=0, mode=ControllerMode.CANVAS)
-        del editor.visual_collision_manager
-
-        handler.indicators.update_controller_canvas_visual_indicator(controller_id=0)
-
-        assert not hasattr(editor, 'visual_collision_manager')
-
     def test_controller_whose_instance_id_differs_gets_indicator(self, handler, editor):
         """A controller whose instance id is not its controller id still gets one (#96)."""
         add_controller(editor=editor, controller_id=0, mode=ControllerMode.CANVAS)
@@ -266,19 +267,6 @@ class TestUpdateControllerVisualIndicatorForMode:
         assert editor.blue_slider.text_sprite.dirty == 2
         assert editor.dirty == 1
 
-    def test_slider_mode_without_sliders_marks_scene_dirty(self, handler, editor):
-        """With no sliders a slider mode still marks the scene dirty."""
-        add_controller(editor=editor, controller_id=0, mode=ControllerMode.R_SLIDER)
-        del editor.red_slider
-        del editor.green_slider
-        del editor.blue_slider
-
-        handler.indicators.update_controller_visual_indicator_for_mode(
-            controller_id=0, new_mode=ControllerMode.R_SLIDER
-        )
-
-        assert editor.dirty == 1
-
     def test_film_strip_mode_marks_strips_dirty(self, handler, editor):
         """Entering film strip mode marks the strips dirty for the mode and the cleanup."""
         add_controller(editor=editor, controller_id=0, mode=ControllerMode.FILM_STRIP)
@@ -290,29 +278,6 @@ class TestUpdateControllerVisualIndicatorForMode:
         assert editor.visual_collision_manager.indicators[0].shape == IndicatorShape.TRIANGLE
         assert all(strip.dirty_mark_count == 2 for strip in editor.film_strips.values())
         assert editor.canvas.redraw_count == 1
-
-    def test_film_strip_mode_without_strips_or_canvas(self, handler, editor):
-        """Without film strips or canvas the indicator is still placed."""
-        add_controller(editor=editor, controller_id=0, mode=ControllerMode.FILM_STRIP)
-        del editor.film_strips
-        del editor.canvas
-
-        handler.indicators.update_controller_visual_indicator_for_mode(
-            controller_id=0, new_mode=ControllerMode.FILM_STRIP
-        )
-
-        assert editor.visual_collision_manager.indicators[0].position == (0, 0)
-
-    def test_canvas_location_without_canvas_marks_strips(self, handler, editor):
-        """A canvas location with no canvas still marks the film strips dirty."""
-        add_controller(editor=editor, controller_id=0, mode=ControllerMode.CANVAS)
-        del editor.canvas
-
-        handler.indicators.update_controller_visual_indicator_for_mode(
-            controller_id=0, new_mode=ControllerMode.CANVAS
-        )
-
-        assert all(strip.dirty_mark_count == 1 for strip in editor.film_strips.values())
 
     def test_unknown_location_type_marks_nothing(self, handler, editor):
         """A location type that is not canvas, slider or film strip marks nothing dirty."""
@@ -341,17 +306,6 @@ class TestUpdateControllerVisualIndicatorForMode:
 
         assert editor.visual_collision_manager.indicators == {}
         assert editor.canvas.redraw_count == 0
-
-    def test_without_collision_manager_still_marks_dirty(self, handler, editor):
-        """With no collision manager the mode change still redraws."""
-        add_controller(editor=editor, controller_id=0, mode=ControllerMode.CANVAS)
-        del editor.visual_collision_manager
-
-        handler.indicators.update_controller_visual_indicator_for_mode(
-            controller_id=0, new_mode=ControllerMode.CANVAS
-        )
-
-        assert editor.canvas.redraw_count == 2
 
     @pytest.mark.parametrize(
         ('new_mode', 'expected_position'),
@@ -398,19 +352,6 @@ class TestRenderVisualIndicators:
         """
         manager.last_scan_time = clock.elapsed_seconds()
         return manager
-
-    def test_creates_missing_services(self, mocker, handler, editor, manager):
-        """An editor without selections, mode switcher or manager gets all three."""
-        mocker.patch.object(manager, 'scan_for_controllers', return_value=[])
-        del editor.controller_selections
-        del editor.mode_switcher
-        del editor.multi_controller_manager
-
-        handler.indicators.render_visual_indicators()
-
-        assert editor.controller_selections == {}
-        assert isinstance(editor.mode_switcher, ModeSwitcher)
-        assert editor.multi_controller_manager is manager
 
     def test_registers_new_controller_and_tracks_film_strip_selection(
         self, handler, editor, recently_scanned_manager
@@ -473,30 +414,11 @@ class TestSliderIndicatorSprites:
         assert indicator.image.get_at((8, 1))[:3] == WHITE
         assert indicator.image.get_at((0, 0))[:3] == BLACK
 
-    def test_remove_slider_indicator_without_sprite_group(self, handler, editor):
-        """Removing still forgets the indicator when the editor has no sprite group."""
-        handler.slider_indicators[0] = handler.indicators._create_slider_indicator_sprite(
-            controller_id=0, color=RED, slider_rect=pygame.Rect(0, 0, 100, 20)
-        )
-        del editor.all_sprites
-
-        handler.indicators._remove_slider_indicator(controller_id=0)
-
-        assert handler.slider_indicators == {}
-
     def test_remove_slider_indicator_for_unknown_controller(self, handler, editor):
         """Removing an indicator that does not exist changes nothing."""
         handler.indicators._remove_slider_indicator(controller_id=5)
 
         assert handler.slider_indicators == {}
-
-    def test_remove_slider_indicator_without_tracking(self, handler, editor):
-        """A handler without indicator tracking is left alone."""
-        del handler.slider_indicators
-
-        handler.indicators._remove_slider_indicator(controller_id=0)
-
-        assert not hasattr(handler, 'slider_indicators')
 
 
 class TestSliderIndicatorsWithCollisionAvoidance:
@@ -525,6 +447,26 @@ class TestSliderIndicatorsWithCollisionAvoidance:
             0: (slider_center[0] + 40, slider_center[1]),
         }
         assert handler.slider_indicators[0].image.get_at((8, 8))[:3] == PURPLE
+
+    def test_slider_order_follows_the_palette(self, mocker, handler, editor):
+        """Controllers on one slider are ordered by the palette itself, whatever its order.
+
+        With the palette reversed (yellow, blue, green, red), yellow sits leftmost: the order is
+        read from MultiControllerManager.CONTROLLER_COLORS, not a copy of it.
+        """
+        mocker.patch.object(MultiControllerManager, 'CONTROLLER_COLORS', [YELLOW, BLUE, GREEN, RED])
+        add_controller(editor=editor, controller_id=0, color=RED, mode=ControllerMode.G_SLIDER)
+        add_controller(editor=editor, controller_id=1, color=GREEN, mode=ControllerMode.G_SLIDER)
+        add_controller(editor=editor, controller_id=2, color=BLUE, mode=ControllerMode.G_SLIDER)
+        add_controller(editor=editor, controller_id=3, color=YELLOW, mode=ControllerMode.G_SLIDER)
+
+        handler.indicators._update_all_slider_indicators()
+
+        left_to_right = sorted(
+            handler.slider_indicators,
+            key=lambda controller_id: handler.slider_indicators[controller_id].rect.centerx,
+        )
+        assert left_to_right == [3, 2, 1, 0]
 
     def test_each_slider_gets_its_controllers(self, handler, editor):
         """Controllers on different sliders are centered on their own slider."""
@@ -558,32 +500,6 @@ class TestSliderIndicatorsWithCollisionAvoidance:
         del editor.multi_controller_manager.controllers[3]
 
         handler.indicators._update_all_slider_indicators()
-
-        assert handler.slider_indicators == {}
-
-    def test_without_mode_switcher_creates_nothing(self, handler, editor):
-        """With no mode switcher no controller is grouped onto a slider."""
-        add_controller(editor=editor, controller_id=0, mode=ControllerMode.R_SLIDER)
-        del editor.mode_switcher
-
-        handler.indicators._update_all_slider_indicators()
-
-        assert handler.slider_indicators == {}
-
-    @pytest.mark.parametrize(
-        'slider_mode', ['a_slider', 'r_slider', 'g_slider', 'b_slider', 'x_slider']
-    )
-    def test_missing_slider_creates_nothing(self, handler, editor, slider_mode):
-        """A slider mode with no slider on the editor creates no indicators."""
-        del editor.alpha_slider
-        del editor.red_slider
-        del editor.green_slider
-        del editor.blue_slider
-
-        handler.indicators._create_slider_indicators_with_collision_avoidance(
-            slider_mode=slider_mode,
-            controllers=[{'controller_id': 0, 'color': RED}],
-        )
 
         assert handler.slider_indicators == {}
 
@@ -629,24 +545,6 @@ class TestFilmStripControllerSelections:
 
         assert handler.film_strip_controller_selections == {}
 
-    def test_without_controller_selections_only_clears(self, handler, editor):
-        """An editor without controller selections leaves the map empty."""
-        handler.film_strip_controller_selections['stale'] = {}
-        del editor.controller_selections
-
-        handler.indicators._update_film_strip_controller_selections()
-
-        assert handler.film_strip_controller_selections == {}
-
-    def test_without_mode_switcher_skips_all(self, handler, editor):
-        """With no mode switcher no controller counts as in film strip mode."""
-        add_controller(editor=editor, controller_id=0)
-        del editor.mode_switcher
-
-        handler.indicators._update_film_strip_controller_selections()
-
-        assert handler.film_strip_controller_selections == {}
-
     def test_a_controller_moving_frames_marks_its_strip_dirty(self, handler, editor):
         """The strip re-renders the moved triangle right away (BUGS.md #154).
 
@@ -686,17 +584,6 @@ class TestFilmStripControllerSelections:
         assert editor.film_strips['walk'].dirty_mark_count == walk_marks_before
         assert editor.film_strips['run'].dirty_mark_count == 0
 
-    def test_selections_update_without_film_strips(self, handler, editor):
-        """An editor with no film strips still gets its selections, with nothing to mark."""
-        add_controller(editor=editor, controller_id=0, selection=('walk', 0))
-        del editor.film_strips
-
-        handler.indicators._update_film_strip_controller_selections()
-
-        assert handler.film_strip_controller_selections == {
-            'walk': {0: {'controller_id': 0, 'frame': 0, 'color': RED}},
-        }
-
 
 class TestCanvasIndicators:
     """Test _update_canvas_indicators."""
@@ -722,24 +609,6 @@ class TestCanvasIndicators:
 
         assert editor.canvas.redraw_count == 0
 
-    def test_without_canvas_does_nothing(self, handler, editor):
-        """An editor with no canvas is left alone."""
-        add_controller(editor=editor, controller_id=0, mode=ControllerMode.CANVAS)
-        editor.canvas = None
-
-        handler.indicators._update_canvas_indicators()
-
-        assert editor.canvas is None
-
-    def test_without_mode_switcher_no_redraw(self, handler, editor):
-        """With no mode switcher no controller is in canvas mode."""
-        add_controller(editor=editor, controller_id=0, mode=ControllerMode.CANVAS)
-        del editor.mode_switcher
-
-        handler.indicators._update_canvas_indicators()
-
-        assert editor.canvas.redraw_count == 0
-
 
 class TestRegisterNewControllers:
     """Test _register_new_controllers."""
@@ -753,22 +622,3 @@ class TestRegisterNewControllers:
 
         assert editor.controller_selections[0] is selection
         assert selection.is_active() is False
-
-    def test_without_mode_switcher_registers_selection_only(self, handler, editor):
-        """With no mode switcher the new controller still gets an active selection."""
-        editor.multi_controller_manager.controllers[0] = ControllerInfo(
-            controller_id=0, instance_id=0, status=ControllerStatus.CONNECTED
-        )
-        del editor.mode_switcher
-
-        handler.indicators._register_new_controllers()
-
-        assert editor.controller_selections[0].is_active()
-
-    def test_without_manager_registers_nothing(self, handler, editor):
-        """With no controller manager nothing is registered."""
-        del editor.multi_controller_manager
-
-        handler.indicators._register_new_controllers()
-
-        assert editor.controller_selections == {}

@@ -585,13 +585,12 @@ class VisualCollisionManager:
                 len(self.canvas_indicators),
             )
             return self.canvas_indicators
-        if location_type == LocationType.SLIDER:
-            LOG.debug(
-                'get_indicators_by_location SLIDER - %s indicators',
-                len(self.slider_indicators),
-            )
-            return self.slider_indicators
-        return self.indicators
+        # The last of the three location types
+        LOG.debug(
+            'get_indicators_by_location SLIDER - %s indicators',
+            len(self.slider_indicators),
+        )
+        return self.slider_indicators
 
     def optimize_positioning(self) -> None:
         """Optimize positioning to minimize collisions and improve visual clarity."""

@@ -11,6 +11,7 @@ from glitchygames.audio.library import CacheMode
 from glitchygames.audio.voices import ChannelState
 from glitchygames.camera import Camera2D
 from glitchygames.debug.overlay import (
+    DEBUG_FONT_SIZE,
     GRAPH_WINDOW_SECONDS,
     DebugOverlay,
     DebugPanel,
@@ -23,6 +24,7 @@ from glitchygames.debug.panels import (
     AUDIO_COMPILE_COLOR,
     AUDIO_DECODE_COLOR,
     AUDIO_FRAME_OUTLINE_COLOR,
+    AUDIO_HEADER_SCALE,
     AUDIO_LABEL_WIDTH,
     AUDIO_LIVE_COLOR,
     AUDIO_PANEL_TOP,
@@ -31,12 +33,15 @@ from glitchygames.debug.panels import (
     GRAPH_WIDTH,
     HUD_LINE_HEIGHT,
     HUD_MARGIN,
+    HUD_TEXT_COLOR,
     TARGET_LINE_COLOR,
     DebugFrameInfo,
+    blit_text,
     draw_audio_header,
     draw_audio_panel,
     draw_performance_panel,
 )
+from glitchygames.fonts.font_manager import bundled_font, render_line
 
 SURFACE_SIZE = (640, 480)
 FRAME_SECONDS = 0.01  # 100 pixels per second: one pixel per frame on the 200 pixel graph
@@ -700,6 +705,34 @@ class TestHeader:
         ]
         assert max(red_rows) - min(red_rows) + 1 > real_font.get_height()
 
+    def test_the_large_cache_mode_is_rendered_at_the_larger_size_not_scaled(self, display):
+        """Gap: the cache mode was rendered at 13 and scaled up 2x, which blurs antialiased text.
+
+        The pixel test only checked it was taller. It is rendered at 26 instead.
+        """
+        real_font = load_debug_font()
+        expected = pygame.Surface(SURFACE_SIZE)
+        large_font = bundled_font(
+            bold=False, size=DEBUG_FONT_SIZE * AUDIO_HEADER_SCALE, relative=True
+        )
+        blit_text(
+            surface=expected,
+            text_surface=render_line(font=large_font, text='CACHE: DISK', color=HUD_TEXT_COLOR),
+            position=(HUD_MARGIN, HUD_MARGIN),
+        )
+
+        draw_audio_header(
+            surface=display,
+            font=real_font,
+            frame_info=frame_info_with(snapshot_with(cache_mode=CacheMode.DISK)),
+            top=HUD_MARGIN,
+        )
+
+        large_area = pygame.Rect(0, 0, 200, HUD_MARGIN + large_font.get_height())
+        assert pygame.image.tobytes(display.subsurface(large_area), 'RGB') == pygame.image.tobytes(
+            expected.subsurface(large_area), 'RGB'
+        )
+
     def test_the_header_names_its_readings(self, display, mocker):
         """The header text carries the cache mode, device, voices, compiles and hit rate."""
         rendered = []
@@ -719,7 +752,7 @@ class TestHeader:
         draw_audio_header(
             surface=display, font=spy, frame_info=frame_info_with(snapshot), top=HUD_MARGIN
         )
-        assert 'CACHE: DISK' in rendered
+        # (the large cache mode line is drawn in its own, larger font)
         assert snapshot.device in rendered
         assert 'voices: live 1 / library 2 / legacy 3' in rendered
         assert 'compiles last second: 4' in rendered
@@ -788,13 +821,15 @@ class TestPanelSelection:
     """F4 order, the All panel and the Performance panel's voices line."""
 
     def test_f4_reaches_the_audio_panel_after_performance(self):
-        """F4 from Performance shows Audio, then AI, which wraps round to All."""
+        """F4 from Performance shows Audio, then AI, then Lighting, which wraps round to All."""
         overlay = DebugOverlay(visible=True)
         overlay.panel = DebugPanel.PERFORMANCE
         overlay.cycle_panel()
         assert overlay.panel is DebugPanel.AUDIO
         overlay.cycle_panel()
         assert overlay.panel is DebugPanel.AI
+        overlay.cycle_panel()
+        assert overlay.panel is DebugPanel.LIGHTING
         overlay.cycle_panel()
         assert overlay.panel is DebugPanel.ALL
 

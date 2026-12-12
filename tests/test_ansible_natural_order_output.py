@@ -22,6 +22,8 @@ import pytest
 if TYPE_CHECKING:
     from types import ModuleType
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUPPORT_PATH = PROJECT_ROOT / 'ansible' / 'plugin_support' / 'natural_order.py'
 PLUGIN_PATH = PROJECT_ROOT / 'ansible' / 'callback_plugins' / 'natural_order.py'

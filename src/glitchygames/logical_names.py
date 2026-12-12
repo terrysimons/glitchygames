@@ -31,6 +31,8 @@ MEMBER_LAYERS: dict[str, str] = {
     'bitmappy': 'apps',
     'dt_demo': 'demos',
     'joystick_demo': 'demos',
+    'mascot_demo': 'demos',
+    'mascot_demo_art': 'demos',
     'sound_board_demo': 'demos',
     'text_input_demo': 'demos',
 }

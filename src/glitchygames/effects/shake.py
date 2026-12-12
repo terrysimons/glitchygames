@@ -10,10 +10,11 @@ hits feel much heavier than small ones and every shake eases out smoothly.
 
 from __future__ import annotations
 
-import dataclasses
 import enum
 import math
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Self, assert_never
+
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from glitchygames.randomness import random_stream
 
@@ -50,8 +51,7 @@ class ShakeAxis(enum.Enum):
     VERTICAL = 'vertical'
 
 
-@dataclasses.dataclass(frozen=True)
-class RumbleSettings:
+class RumbleSettings(BaseModel):
     """Controller motor intensities (0.0-1.0).
 
     By default they are reached at full shake strength (strength / maximum offset), so a small
@@ -59,27 +59,37 @@ class RumbleSettings:
     and only the shake's decay envelope scales them.
     """
 
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
     low_frequency: float
     high_frequency: float
     scale_with_strength: bool = True
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _check_intensities(self) -> Self:
         """Validate motor intensities.
+
+        Returns:
+            The settings, unchanged.
 
         Raises:
             ValueError: If either intensity is outside 0.0-1.0.
 
         """
-        for field_name in ('low_frequency', 'high_frequency'):
-            value = getattr(self, field_name)
+        for field_name, value in (
+            ('low_frequency', self.low_frequency),
+            ('high_frequency', self.high_frequency),
+        ):
             if not 0.0 <= value <= 1.0:
                 message = f'{field_name} must be between 0.0 and 1.0, got {value}'
                 raise ValueError(message)
+        return self
 
 
-@dataclasses.dataclass(frozen=True)
-class Shake:
+class Shake(BaseModel):
     """One shake's settings."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
 
     style: ShakeStyle
     strength: float  # Peak offset in pixels
@@ -88,8 +98,12 @@ class Shake:
     axis: ShakeAxis = ShakeAxis.BOTH
     rumble: RumbleSettings | None = None
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _check_settings(self) -> Self:
         """Validate the settings.
+
+        Returns:
+            The settings, unchanged.
 
         Raises:
             ValueError: If strength is negative or duration/frequency are not positive.
@@ -104,6 +118,7 @@ class Shake:
         if self.frequency <= 0.0:
             message = f'frequency must be > 0, got {self.frequency}'
             raise ValueError(message)
+        return self
 
 
 class _ActiveShake:

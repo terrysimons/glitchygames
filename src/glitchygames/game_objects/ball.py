@@ -5,21 +5,24 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
 from enum import Enum, Flag, auto
 from typing import TYPE_CHECKING, NamedTuple, Self, assert_never, override
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from glitchygames.audio.library import Sound
 
 import pygame
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from glitchygames.collision.detection import get_collision_rect, snapped_world_position
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.collision.solids import entered_from_left
 from glitchygames.color import WHITE
+from glitchygames.dirty_marks import mark_dirty_for_redraw
+from glitchygames.game_objects.sprite_file_look import SpriteFileLook
 from glitchygames.movement import Speed
 
 # PixelSnapMode and snap_to_pixel moved to glitchygames.pixel_snap (with HALF_PIXEL, which
@@ -199,8 +202,7 @@ class SpeedUpSchedule(Enum):
     MINIMUM_GAP = 'minimum_gap'
 
 
-@dataclass(frozen=True)
-class SpeedUpSettings:
+class SpeedUpSettings(BaseModel):
     """How and when a ball speeds up.
 
     Attributes:
@@ -215,6 +217,8 @@ class SpeedUpSettings:
 
     """
 
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
     triggers: SpeedUpTrigger = SpeedUpTrigger.NONE
     curve: SpeedUpCurve = SpeedUpCurve.EXPONENTIAL
     axes: SpeedUpAxes = SpeedUpAxes.BOTH
@@ -223,8 +227,12 @@ class SpeedUpSettings:
     schedule: SpeedUpSchedule = SpeedUpSchedule.FIXED_RATE
     max_speed: float | None = None
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _check_ranges(self) -> Self:
         """Reject settings that would stop, reverse, or break the ball.
+
+        Returns:
+            The settings, unchanged.
 
         Raises:
             ValueError: If a field is outside its valid range.
@@ -241,6 +249,7 @@ class SpeedUpSettings:
         ):
             msg = f'max_speed must be None or a positive number, got {self.max_speed}'
             raise ValueError(msg)
+        return self
 
 
 def speed_up_step_ratio(curve: SpeedUpCurve, multiplier: float, completed_steps: int) -> float:
@@ -295,8 +304,7 @@ class ServeVerticalDirection(Enum):
     EITHER = 'either'  # Chosen at random for each serve
 
 
-@dataclass(frozen=True)
-class ServeSettings:
+class ServeSettings(BaseModel):
     """Where and how a ball is served by reset() and serve().
 
     The defaults suit Pong-style games: a diagonal serve 15-60 degrees above or below
@@ -315,6 +323,8 @@ class ServeSettings:
 
     """
 
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
     minimum_angle_degrees: float = 15.0
     maximum_angle_degrees: float = 60.0
     horizontal: ServeHorizontalDirection = ServeHorizontalDirection.EITHER
@@ -322,8 +332,12 @@ class ServeSettings:
     speed: float = 250.0
     spawn_margin: int = 50
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _check_ranges(self) -> Self:
         """Reject serve settings outside their valid ranges.
+
+        Returns:
+            The settings, unchanged.
 
         Raises:
             ValueError: If a field is outside its valid range.
@@ -346,6 +360,7 @@ class ServeSettings:
         if self.spawn_margin < 0:
             msg = f'spawn_margin must be >= 0, got {self.spawn_margin}'
             raise ValueError(msg)
+        return self
 
 
 class BallSprite(Sprite):
@@ -379,6 +394,7 @@ class BallSprite(Sprite):
         speed_up_settings: SpeedUpSettings | None = None,
         serve_settings: ServeSettings | None = None,
         pixel_snap_mode: PixelSnapMode = PixelSnapMode.NEAREST_HALF_UP,
+        sprite_file: str | Path | None = None,
     ) -> None:
         """Initialize the ball sprite.
 
@@ -400,6 +416,12 @@ class BallSprite(Sprite):
                 ball; None means ServeSettings() (Pong-style diagonal serves).
             pixel_snap_mode (PixelSnapMode): How the sub-pixel world position is rounded
                 to the rect position the ball is drawn at.
+            sprite_file (str | Path | None): A sprite file whose first animation the ball draws
+                instead of its plain circle, each frame scaled to width x height and tinted by
+                ``color`` (white leaves it as drawn). The ball's visible pixels are its hitbox,
+                so the sprite's opaque pixels should be the circle's: with ``radius`` the circle
+                a plain ball draws. Size, rect, collision and motion are the same either way.
+                None draws the circle.
 
         Raises:
             ValueError: If the circle does not fit in the image (it would be clipped silently),
@@ -417,6 +439,11 @@ class BallSprite(Sprite):
         # Sprite.__init__ created the image after the display was set, so it already has the
         # display's pixel format (convert() would return an equivalent copy)
         self.image.set_colorkey(0)
+        self._sprite_look: SpriteFileLook | None = (
+            None
+            if sprite_file is None
+            else SpriteFileLook(sprite_file=sprite_file, size=(width, height))
+        )
         self.radius = radius
         self.direction = 0
         self.speed = Speed(250.0, 125.0)  # 250 pixels/second horizontal, 125 pixels/second vertical
@@ -427,8 +454,8 @@ class BallSprite(Sprite):
         self._pixel_snap_mode = pixel_snap_mode
         self.world_x = float(x)
         self.world_y = float(y)
-        if collision_sound is not None:
-            self.snd = collision_sound
+        # The wall-bounce sound, None for a silent ball: always there to read
+        self.snd: Sound | None = collision_sound
         self.color = WHITE
 
         # Configure boundary bouncing behavior
@@ -566,6 +593,13 @@ class BallSprite(Sprite):
 
         """
         self._color = new_color
+        self._draw_image()
+
+    def _draw_image(self: Self) -> None:
+        """Draw the ball's image in its color: its sprite file's current frame, else its circle."""
+        if self._sprite_look is not None:
+            self._sprite_look.draw_onto(image=self.image, tint=self._color)
+            return
         pygame.draw.circle(
             self.image, self._color, (self.width // 2, self.height // 2), self.radius, 0
         )
@@ -743,8 +777,12 @@ class BallSprite(Sprite):
         self.world_x += self.speed.x * dt
         self.world_y += self.speed.y * dt
 
-        # Ensure the ball is marked as dirty for redrawing
-        self.dirty = 1
+        # Ensure the ball is marked as dirty for redrawing (it is pinned at 2 from __init__)
+        mark_dirty_for_redraw(self)
+
+        # A sprite file's animation plays by the ball's own time, redrawn when its frame changes
+        if self._sprite_look is not None and self._sprite_look.advance(dt):
+            self._draw_image()
 
         # Paddle hits are found by the game's CollisionManager after the balls move and
         # resolved by handle_paddle_collision() (see PaddleSlap's Game.dt_tick, which resolves
@@ -835,7 +873,7 @@ class BallSprite(Sprite):
 
     def _finish_wall_bounce(self: Self) -> None:
         """Play the bounce sound, apply any WALL_BOUNCE speed-up, then call on_wall_bounce."""
-        if hasattr(self, 'snd') and self.snd is not None:  # type: ignore[reportUnnecessaryComparison]
+        if self.snd is not None:
             self.snd.play()
         self._apply_triggered_speed_up(SpeedUpTrigger.WALL_BOUNCE)
         if self.on_wall_bounce is not None:

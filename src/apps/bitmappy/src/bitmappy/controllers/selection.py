@@ -14,13 +14,17 @@ Features:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from glitchygames import clock
 from glitchygames.checks import required
 
 LOG = logging.getLogger('game.tools.controller_selection')
+
+# The edited sprite's frames by animation, as they are when called (the live lists)
+type FramesByAnimation = Callable[[], Mapping[str, Sequence[object]]]
 
 
 class NavigationEntry(TypedDict):
@@ -29,6 +33,8 @@ class NavigationEntry(TypedDict):
     animation: str
     frame: int
     timestamp: float
+    # The frame left, when there were frames to follow: a return finds it where it is now
+    frame_object: NotRequired[object]
 
 
 @dataclass
@@ -59,18 +65,96 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
     for a single controller.
     """
 
-    def __init__(self, controller_id: int, instance_id: int) -> None:
+    def __init__(
+        self, controller_id: int, instance_id: int, *, frames: FramesByAnimation | None = None
+    ) -> None:
         """Initialize controller selection state.
 
         Args:
             controller_id: Unique controller ID (0-3)
             instance_id: Pygame controller instance ID
+            frames: The edited sprite's frames by animation (the editor's
+                ``frames_by_animation``). With them the selected frame is a frame, not a place:
+                a frame inserted, deleted or moved before it leaves the selection on it. Without
+                them (no edited sprite) the selection is the index it was given.
 
         """
         self.controller_id = controller_id
         self.instance_id = instance_id
         self.state = ControllerSelectionState(controller_id=controller_id, instance_id=instance_id)
         self.creation_time = clock.elapsed_seconds()
+        self._frames_of = frames
+        # The frame object the selection is on, when there are frames to follow
+        self._selected_frame_object: object | None = None
+
+    def _frames_of_selected_animation(self) -> Sequence[object] | None:
+        if self._frames_of is None:
+            return None
+        return self._frames_of().get(self.state.selected_animation)
+
+    def _remember_selected_frame(self) -> None:
+        """Take the frame at the selected place as the one the selection is on."""
+        frames = self._frames_of_selected_animation()
+        index = self.state.selected_frame
+        self._selected_frame_object = (
+            frames[index] if frames is not None and 0 <= index < len(frames) else None
+        )
+
+    def _entry_for_the_frame_left(self) -> NavigationEntry:
+        """The history entry for leaving the selected animation: its frame, by place and object.
+
+        Returns:
+            NavigationEntry: The entry.
+
+        """
+        entry: NavigationEntry = {
+            'animation': self.state.selected_animation,
+            'frame': self.state.selected_frame,
+            'timestamp': clock.wall_clock_epoch_seconds(),
+        }
+        if self._selected_frame_object is not None:
+            entry['frame_object'] = self._selected_frame_object
+        return entry
+
+    def _where_the_frame_left_is(self, entry: NavigationEntry) -> int:
+        """Where a history entry's frame is now: found by object, else the place it was at.
+
+        Returns:
+            int: The frame index (not yet kept within the animation's frames).
+
+        """
+        frame_left = entry.get('frame_object')
+        frames = None if self._frames_of is None else self._frames_of().get(entry['animation'])
+        if frame_left is None or frames is None:
+            return entry['frame']
+        return next(
+            (place for place, frame in enumerate(frames) if frame is frame_left), entry['frame']
+        )
+
+    def _follow_selected_frame(self) -> None:
+        """Move the selected index to where its frame is now.
+
+        A frame no longer there (deleted, or replaced in place) leaves the selection at its
+        place, kept within the animation: the frame now there, or the last.
+        """
+        frames = self._frames_of_selected_animation()
+        if frames is None or self._selected_frame_object is None:
+            return
+        index = next(
+            (place for place, frame in enumerate(frames) if frame is self._selected_frame_object),
+            None,
+        )
+        if index is None:
+            index = max(0, min(self.state.selected_frame, len(frames) - 1))
+        if index != self.state.selected_frame:
+            LOG.debug(
+                'Controller %s selection followed its frame: %s -> %s',
+                self.controller_id,
+                self.state.selected_frame,
+                index,
+            )
+            self.state.selected_frame = index
+        self._remember_selected_frame()
 
     def set_animation(self, animation_name: str) -> None:
         """Set the selected animation for this controller.
@@ -80,18 +164,16 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
 
         """
         if self.state.selected_animation != animation_name:
+            self._follow_selected_frame()
             # Preserve frame index when switching animations
             navigation_history = required(
                 self.state.navigation_history, what="the controller's navigation history"
             )
-            navigation_history.append({
-                'animation': self.state.selected_animation,
-                'frame': self.state.selected_frame,
-                'timestamp': clock.wall_clock_epoch_seconds(),
-            })
+            navigation_history.append(self._entry_for_the_frame_left())
 
             self.state.selected_animation = animation_name
             self.state.last_update_time = clock.elapsed_seconds()
+            self._remember_selected_frame()
 
             LOG.debug("Controller %s selected animation '%s'", self.controller_id, animation_name)
 
@@ -102,11 +184,13 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             frame_index: Index of the frame
 
         """
+        self._follow_selected_frame()
         if self.state.selected_frame != frame_index:
             self.state.selected_frame = frame_index
             self.state.last_update_time = clock.elapsed_seconds()
 
             LOG.debug('Controller %s selected frame %s', self.controller_id, frame_index)
+        self._remember_selected_frame()
 
     def set_selection(self, animation_name: str, frame_index: int) -> None:
         """Set both animation and frame selection.
@@ -116,6 +200,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             frame_index: Index of the frame
 
         """
+        self._follow_selected_frame()
         animation_changed = self.state.selected_animation != animation_name
         frame_changed = self.state.selected_frame != frame_index
 
@@ -126,11 +211,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
                 navigation_history = required(
                     self.state.navigation_history, what="the controller's navigation history"
                 )
-                navigation_history.append({
-                    'animation': self.state.selected_animation,
-                    'frame': self.state.selected_frame,
-                    'timestamp': clock.wall_clock_epoch_seconds(),
-                })
+                navigation_history.append(self._entry_for_the_frame_left())
 
             self.state.selected_animation = animation_name
             self.state.selected_frame = frame_index
@@ -142,6 +223,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
                 animation_name,
                 frame_index,
             )
+        self._remember_selected_frame()
 
     def get_selection(self) -> tuple[str, int]:
         """Get current selection (animation, frame).
@@ -150,6 +232,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             Tuple of (animation_name, frame_index)
 
         """
+        self._follow_selected_frame()
         return (self.state.selected_animation, self.state.selected_frame)
 
     def get_animation(self) -> str:
@@ -168,6 +251,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             Current frame index
 
         """
+        self._follow_selected_frame()
         return self.state.selected_frame
 
     def set_fill_direction(self, direction: str) -> None:
@@ -242,7 +326,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
 
         """
         # Try to preserve the current frame index
-        target_frame = self.state.selected_frame
+        target_frame = self.get_frame()
 
         # Clamp to available range
         if target_frame >= available_frames:
@@ -256,8 +340,8 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
         )
         for history_entry in reversed(navigation_history):
             if history_entry['animation'] == new_animation:
-                # Use the frame from the last time we were on this animation
-                target_frame = history_entry['frame']
+                # The frame from the last time we were on this animation, wherever it is now
+                target_frame = self._where_the_frame_left_is(history_entry)
                 if target_frame >= available_frames:
                     target_frame = max(0, available_frames - 1)
                 elif target_frame < 0:
@@ -309,7 +393,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             'controller_id': self.controller_id,
             'instance_id': self.instance_id,
             'selected_animation': self.state.selected_animation,
-            'selected_frame': self.state.selected_frame,
+            'selected_frame': self.get_frame(),
             'is_active': self.state.is_active,
             'last_update_time': self.state.last_update_time,
             'activity_age': self.get_activity_age(),
@@ -323,6 +407,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
         """Reset controller selection to default state."""
         self.state.selected_animation = ''
         self.state.selected_frame = 0
+        self._selected_frame_object = None
         self.state.is_active = False
         self.state.last_update_time = clock.elapsed_seconds()
         navigation_history = required(
@@ -338,7 +423,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             target_controller: Controller to clone state to
 
         """
-        target_controller.set_selection(self.state.selected_animation, self.state.selected_frame)
+        target_controller.set_selection(*self.get_selection())
         if self.state.is_active:
             target_controller.activate()
         else:

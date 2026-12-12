@@ -10,7 +10,6 @@ This module contains:
 from __future__ import annotations
 
 import logging
-import tomllib
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast, override
@@ -25,17 +24,25 @@ if TYPE_CHECKING:
         MouseWheelEvent,
     )
 
+    from .animated import AnimatedSprite
+    from .frame import SpriteFrame
+
 import pygame
-import tomli_w
 
-from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import ContextSlot, current_context
-from glitchygames.output_files import write_text_whole
 
-from .constants import DEFAULT_FILE_FORMAT, SPRITE_GLYPHS
+from .constants import DEFAULT_FILE_FORMAT
 from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
+from .sprite_text import surface_rgba_pixels
+from .sprite_toml import (
+    CURRENT_SPRITE_FORMAT_VERSION,
+    parse_sprite_toml,
+    parse_sprite_toml_with_repairs,
+    transparency_key_repairs,
+)
 
 LOG = logging.getLogger('game.sprites')
 
@@ -64,11 +71,11 @@ def _glyph_colors(rows: list[str], color_map: dict[str, Any]) -> list[list[Any]]
                 row_colors.append(color_map[glyph])
             else:
                 unknown_glyphs.add(glyph)
-                row_colors.append(MAGENTA_TRANSPARENCY_KEY)
+                row_colors.append(TRANSPARENCY_KEY_COLOR)
         colors.append(row_colors)
     if unknown_glyphs:
         LOG.warning(
-            "Pixel glyphs %s are not in the sprite's colors; drawing them transparent (magenta)",
+            "Pixel glyphs %s are not in the sprite's colors; drawing them transparent (the key)",
             sorted(unknown_glyphs),
         )
     return colors
@@ -83,7 +90,6 @@ _ERR_ANIMATED_SPRITE_USE_CORRECT_CLASS = (
 _ERR_UNSUPPORTED_FORMAT_TOML_ONLY = (
     'Unsupported file format: {file_format}. Only TOML format is supported.'
 )
-_ERR_TOO_MANY_COLORS = 'Too many colors: {color_count} > {max_glyphs}'
 _ERR_UNSUPPORTED_FORMAT = 'Unsupported format: {file_format}'
 
 
@@ -94,9 +100,6 @@ class BitmappySprite(Sprite):
     DEFAULT_SURFACE_W = 42
     DEFAULT_SURFACE_H = 42
     DEFAULT_SURFACE = pygame.Surface((DEFAULT_SURFACE_W, DEFAULT_SURFACE_H))
-
-    # Use the universal character set from constants
-    from .constants import SPRITE_GLYPHS
 
     def __init__(  # ruff: ignore[too-many-arguments]
         self: Self,
@@ -137,10 +140,14 @@ class BitmappySprite(Sprite):
         self.is_active: bool = False
         self.focusable: bool = focusable
         self.filename: str = filename or ''
-        # Pixel data (deflate and the TOML writers read it)
+        # Pixel data, which every save writes (_sprite_to_save)
         self.pixels: list[tuple[int, ...]] = []
         self.pixels_across: int = int(width)
         self.pixels_tall: int = int(height)
+        # The sprite a file loaded as, kept whole: a save writes the pixels into its current
+        # frame and saves it, so the file's other frames, alpha, glyphs, hitboxes and comments
+        # all survive; see bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md
+        self._loaded_sprite: AnimatedSprite | None = None
 
         super().__init__(
             x=x,
@@ -200,16 +207,53 @@ class BitmappySprite(Sprite):
             if filename is None:
                 message = 'filename must be provided for static-only loading'
                 raise ValueError(message) from e
-            return self._load_static_only(filename)
+            loaded = self._load_static_only(filename)
+            # No sprite to keep: the save writes these pixels as a sprite of its own
+            self._loaded_sprite = None
+            self.pixels = list(surface_rgba_pixels(surface=loaded[0]))
+            (self.pixels_across, self.pixels_tall) = loaded[0].get_size()
+            return loaded
 
-        # Convert AnimatedSprite to BitmappySprite format: a copy of its current image
+        # Convert AnimatedSprite to BitmappySprite format: a copy of its current image, and
+        # its current frame's pixels, which every save writes
         self.image = animated_sprite.image.copy()
+        self._loaded_sprite = animated_sprite
+        self._take_pixels_of_the_frame(frame=self._loaded_frame_or_none())
 
         self.rect = self.image.get_rect()
         self.name = animated_sprite.name
         self.width = self.rect.width
         self.height = self.rect.height
         return (self.image, self.rect, self.name)
+
+    def _loaded_frame_or_none(self: Self) -> SpriteFrame | None:
+        """Return the loaded sprite's current frame.
+
+        Returns:
+            The frame, or None when no file was loaded or the file is the empty sprite (no
+            frames).
+
+        """
+        if self._loaded_sprite is None:
+            return None
+        frames = self._loaded_sprite.animation_data.get(self._loaded_sprite.current_animation)
+        if not frames:
+            return None
+        return frames[self._loaded_sprite.current_frame]
+
+    def _take_pixels_of_the_frame(self: Self, *, frame: SpriteFrame | None) -> None:
+        """Fill the pixels and their size from a loaded frame (none: the empty sprite, 0x0).
+
+        Args:
+            frame: The loaded sprite's current frame, or None for a file with no frames.
+
+        """
+        if frame is None:
+            self.pixels = []
+            self.pixels_across = self.pixels_tall = 0
+            return
+        self.pixels = list(frame.read_only_pixels)
+        (self.pixels_across, self.pixels_tall) = frame.get_size()
 
     @staticmethod
     def _raise_animated_sprite_error(filename: str) -> None:
@@ -246,17 +290,6 @@ class BitmappySprite(Sprite):
             _ERR_UNSUPPORTED_FORMAT_TOML_ONLY.format(file_format=file_format),
         )
 
-    def _raise_too_many_colors_error(self, color_count: int) -> None:
-        """Raise an error for too many colors.
-
-        Raises:
-            ValueError: If the color count exceeds the maximum number of sprite glyphs.
-
-        """
-        raise ValueError(
-            _ERR_TOO_MANY_COLORS.format(color_count=color_count, max_glyphs=len(SPRITE_GLYPHS)),
-        )
-
     def _load_static_toml(self: Self, filename: str) -> tuple[pygame.Surface, pygame.Rect, str]:
         """Load a static sprite from a TOML file.
 
@@ -270,7 +303,7 @@ class BitmappySprite(Sprite):
         self.log.debug('Read %s (%s characters)', filename, len(raw_content))
 
         # Parse TOML, then check every value once (sprite_file_schema.py)
-        data = tomllib.loads(raw_content)
+        data = self._document_repaired_on_load(text=raw_content, filename=filename)
         self.log.debug('TOML data keys: %s', list(data.keys()))
         validate_sprite_file(data=data, source_name=filename)
 
@@ -316,29 +349,54 @@ class BitmappySprite(Sprite):
         rows = list(normalized.rows)
         self.log.debug('Total rows processed: %s', len(rows))
 
-        # Get color definitions
+        # Get color definitions (the load's key repair always declares [colors])
         color_map: dict[str, Any] = {}
-        if 'colors' in data:
-            for color_key, color_data in data['colors'].items():
-                red = color_data['red']
-                green = color_data['green']
-                blue = color_data['blue']
-                if color_key == PADDING_GLYPH:
-                    # normalize_pixel_rows pads with it, so it can't be a color
-                    continue
-                color_map[str(color_key)] = (red, green, blue)
-                self.log.debug(
-                    "Color map entry: '%s' -> RGB(%s, %s, %s)",
-                    color_key,
-                    red,
-                    green,
-                    blue,
-                )
+        for color_key, color_data in data['colors'].items():
+            red = color_data['red']
+            green = color_data['green']
+            blue = color_data['blue']
+            if color_key == PADDING_GLYPH:
+                # normalize_pixel_rows pads with it, so it can't be a color
+                continue
+            # Alpha kept: since version 2 only alpha 0 hides, so the key (alpha 0) must stay
+            # the key and opaque magenta a color
+            color_map[str(color_key)] = (
+                (red, green, blue, color_data['alpha'])
+                if 'alpha' in color_data
+                else (red, green, blue)
+            )
+            self.log.debug(
+                "Color map entry: '%s' -> RGB(%s, %s, %s)",
+                color_key,
+                red,
+                green,
+                blue,
+            )
 
         # A padded pixel draws as the transparency key, as in AnimatedSprite
-        color_map[PADDING_GLYPH] = MAGENTA_TRANSPARENCY_KEY
+        color_map[PADDING_GLYPH] = TRANSPARENCY_KEY_COLOR
         self.log.debug('Total colors in map: %s', len(color_map))
         return (str(name), rows, color_map)
+
+    def _document_repaired_on_load(self: Self, *, text: str, filename: str) -> dict[str, Any]:
+        """Parse a sprite's text, repairing what AnimatedSprite's load repairs, and log it.
+
+        The repairs are the one reader's (``sprite_toml.parse_sprite_toml_with_repairs``: a key
+        given twice, a color written as one string or list; ``transparency_key_repairs``: a
+        missing or wrong key). Pixel rows are repaired where they are drawn.
+
+        Returns:
+            The document, repaired.
+
+        """
+        data, text_repairs, color_repairs = parse_sprite_toml_with_repairs(
+            text=text, source_name=filename
+        )
+        repaired, key_repairs = transparency_key_repairs(document=data)
+        repairs = text_repairs + color_repairs + key_repairs
+        if repairs:
+            self.log.warning('%s: repaired on load: %s', filename, '; '.join(repairs))
+        return repaired
 
     def _static_sprite_from_toml_data(
         self: Self,
@@ -382,8 +440,9 @@ class BitmappySprite(Sprite):
     ) -> tuple[pygame.Surface, pygame.Rect]:
         """Inflate a sprite from a list of pixels.
 
-        A pixel character missing from the color map draws magenta, the transparency key, with
-        a warning (BUGS.md #178 item 2; see _glyph_colors).
+        A pixel character missing from the color map draws as the transparency key (transparent),
+        with a warning (BUGS.md #178 item 2; see _glyph_colors). The image has per-pixel alpha, so
+        only alpha 0 hides (sprite format version 2).
 
         Args:
             width: the width of the sprite.
@@ -395,29 +454,48 @@ class BitmappySprite(Sprite):
             A tuple containing the sprite's image and rect.
 
         """
-        # Keep convert()'s result: the converted copy is the one in the display's format (#178.1)
-        image = pygame.Surface((width, height)).convert()
+        # Keep convert_alpha()'s result: the converted copy is in the display's format (#178.1)
+        image = pygame.Surface((width, height), pygame.SRCALPHA).convert_alpha()
 
         for y, row_colors in enumerate(_glyph_colors(pixels, color_map)):
             for x, color in enumerate(row_colors):
-                pygame.draw.rect(image, color, (x, y, 1, 1))
+                image.set_at((x, y), color)
 
         return (image, image.get_rect())
 
-    def save(self: Self, filename: str, file_format: str = DEFAULT_FILE_FORMAT) -> None:
-        """Save a sprite to a file using the factory for backwards compatibility."""
+    def save(
+        self: Self,
+        filename: str,
+        file_format: str = DEFAULT_FILE_FORMAT,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
+        """Save a sprite to a file using the factory for backwards compatibility.
+
+        The save is ``AnimatedSprite.save`` of the sprite the file loaded as, with the current
+        pixels in its current frame (or a one-frame sprite of the pixels when no file was
+        loaded): see ``_write_static_toml``. ``version`` is the format version written.
+        """
         self.log.debug('Starting save in %s format to %s', file_format, filename)
 
         # Use the factory to save the sprite
         from .factory import SpriteFactory
 
-        SpriteFactory.save_sprite(sprite=self, filename=filename, file_format=file_format)
+        SpriteFactory.save_sprite(
+            sprite=self, filename=filename, file_format=file_format, version=version
+        )
 
         self.log.debug('Successfully saved to %s', filename)
 
-    def _save(self: Self, filename: str, file_format: str = DEFAULT_FILE_FORMAT) -> None:
+    def _save(
+        self: Self,
+        filename: str,
+        file_format: str = DEFAULT_FILE_FORMAT,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
         """Save static sprite to file."""
-        self._save_static_only(filename, file_format)
+        self._save_static_only(filename, file_format, version=version)
 
     def _load(self: Self, filename: str) -> tuple[pygame.Surface, pygame.Rect, str]:
         """Load static sprite from file.
@@ -432,269 +510,89 @@ class BitmappySprite(Sprite):
         self: Self,
         filename: str,
         file_format: str = DEFAULT_FILE_FORMAT,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> None:
         """Save a static sprite to a file (legacy method).
 
         Currently only supports TOML format. To add new formats:
         1. Add format detection in SpriteFactory.detect_file_format()
-        2. Add save logic here (e.g., _save_json(), _save_xml())
+        2. Add save logic to AnimatedSprite.save, which every save goes through, and let the
+           format past _write_static_toml's check
         3. Add load methods in _load_static_only()
         4. Update tests
         See LOADER_README.md for detailed implementation guide.
         """
         try:
-            self._write_static_toml(filename=filename, file_format=file_format)
+            self._write_static_toml(filename=filename, file_format=file_format, version=version)
         except Exception:
             self.log.exception('Error in save')
             raise
 
-    def _write_static_toml(self: Self, filename: str, file_format: str) -> None:
-        """Deflate the sprite and write it as TOML (the body of _save_static_only).
+    def _write_static_toml(
+        self: Self,
+        filename: str,
+        file_format: str,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
+        """Save the sprite through the engine's one writer (the body of _save_static_only).
+
+        The pixels go into the loaded sprite's current frame, or into a one-frame sprite of their
+        own when no file was loaded, and that sprite saves: ``AnimatedSprite.save`` (the header,
+        the file's comments, glyphs and alpha, a whole-or-nothing write) is the only writer.
 
         Args:
             filename: The file to write.
-            file_format: The format to deflate to; deflate() refuses anything but TOML.
+            file_format: The format; only TOML is supported.
+            version: The sprite format version written.
 
         """
         self.log.debug('Starting static-only save in %s format to %s', file_format, filename)
-        config = self.deflate(file_format=file_format)
-        self.log.debug('Got config from deflate: %s', config)
-
-        # deflate() refused any other format, so this is TOML
-        self.log.debug('About to write TOML')
-        # Whole or nothing: a stopped save leaves the earlier file
-        # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
-        write_text_whole(destination=Path(filename), text=tomli_w.dumps(config))
-        self.log.debug('TOML write complete')
-
-        self.log.debug('Successfully saved to %s', filename)
-
-    def _validate_and_normalize_pixels(
-        self: Self,
-        pixels_across: int,
-        pixels_tall: int,
-    ) -> None:
-        """Validate and normalize the pixel list to match expected dimensions.
-
-        Pads with magenta (255, 0, 255) if too short, truncates if too long.
-
-        Args:
-            pixels_across: Number of pixels across.
-            pixels_tall: Number of pixels tall.
-
-        """
-        expected_pixels = pixels_across * pixels_tall
-
-        # Validate pixels list
-        if len(self.pixels) != expected_pixels:
-            self.log.error(
-                'Pixels list length mismatch: %s vs expected %s',
-                len(self.pixels),
-                expected_pixels,
-            )
-            # Pad with default color if too short
-            if len(self.pixels) < expected_pixels:
-                self.pixels.extend([(255, 0, 255)] * (expected_pixels - len(self.pixels)))
-            # Truncate if too long
-            else:
-                self.pixels = self.pixels[:expected_pixels]
-
-    def deflate(self: Self, file_format: str = 'toml') -> dict[str, Any]:
-        """Deflate a sprite to a configuration format.
-
-        Currently only supports TOML format. To add new formats:
-        1. Add format detection in SpriteFactory.detect_file_format()
-        2. Add deflate logic here (e.g., _deflate_json(), _deflate_xml())
-        3. Add inflate methods in _load_static_only()
-        4. Update tests
-        See LOADER_README.md for detailed implementation guide.
-
-        Returns:
-            dict: The result.
-
-        """
-        try:
-            config = self._deflate_config(file_format=file_format)
-        except Exception:
-            self.log.exception('Error in deflate')
-            raise
-
-        # Return the successfully created configuration
-        return config
-
-    def _deflate_config(self: Self, file_format: str) -> dict[str, Any]:
-        """Build the sprite's configuration (the body of deflate).
-
-        Args:
-            file_format: The configuration format; only TOML is supported.
-
-        Returns:
-            dict: The configuration.
-
-        """
-        self.log.debug('Starting deflate for %s in %s format', self.name, file_format)
-
-        # Handle empty surfaces
-        pixels_across: int = int(self.pixels_across)
-        pixels_tall: int = int(self.pixels_tall)
-        expected_pixels = pixels_across * pixels_tall
-
-        if expected_pixels == 0:
-            # Return minimal config for empty surface
-            if file_format == 'toml':
-                return {
-                    'sprite': {
-                        'name': self.name,
-                        'pixels_across': 0,
-                        'pixels_tall': 0,
-                        'pixels': [],
-                    },
-                }
-            self._raise_unsupported_format_error(file_format)
-
-        self._validate_and_normalize_pixels(pixels_across, pixels_tall)
-
-        # Get unique colors from the pixels list
-        unique_colors = set(self.pixels)
-        self.log.debug('Found %s unique colors', len(unique_colors))
-        self.log.debug('Pixels list length: %s', len(self.pixels))
-        self.log.debug('Expected pixels: %s', pixels_across * pixels_tall)
-        self.log.debug('Sample pixels: %s', self.pixels[:10])
-
-        # Check if there are too many colors
-        if len(unique_colors) > len(SPRITE_GLYPHS):
-            self._raise_too_many_colors_error(len(unique_colors))
-
-        # Create color to character mapping using the helper method
-        color_map = self._create_color_map()
-
-        # Process pixels row by row
-        pixel_rows = self._process_pixel_rows(color_map, pixels_across, pixels_tall)
-
-        # Create configuration based on format
         if file_format != 'toml':
             self._raise_unsupported_format_error(file_format)
-        return self._create_toml_config(pixel_rows, color_map)
+        self._sprite_to_save().save(filename, file_format, version=version)
 
-    def _process_pixel_rows(
-        self,
-        color_map: dict[str, Any],
-        pixels_across: int | None = None,
-        pixels_tall: int | None = None,
-    ) -> list[str]:
-        """Process pixels into rows of characters.
-
-        Args:
-            color_map: Mapping of colors to characters
-            pixels_across: Number of pixels across
-                (optional, uses self.pixels_across if not provided)
-            pixels_tall: Number of pixels tall
-                (optional, uses self.pixels_tall if not provided)
+    def _sprite_to_save(self: Self) -> AnimatedSprite:
+        """Return the sprite a save writes: the loaded one, or one built from the pixels.
 
         Returns:
-            List of pixel rows as strings
+            The sprite, holding the current pixels and name.
 
         Raises:
-            ValueError: If a pixel's color is not in the color map (writing it as another glyph,
-                such as '.', would save a different sprite).
+            ValueError: If the pixels don't fill pixels_across x pixels_tall (padding or
+                cutting them would save a different sprite).
 
         """
-        if pixels_across is None:
-            pixels_across = int(self.pixels_across)
-        if pixels_tall is None:
-            pixels_tall = int(self.pixels_tall)
+        from .animated import AnimatedSprite
+        from .frame import SpriteFrame
 
-        pixel_rows: list[str] = []
-        for y in range(pixels_tall):
-            row = ''
-            for x in range(pixels_across):
-                pixel_color = self.pixels[y * pixels_across + x]
-                # Find the character for this color
-                for ch, color in color_map.items():
-                    if color == pixel_color:
-                        char = ch
-                        break
-                else:
-                    message = (
-                        f'Pixel ({x}, {y}) has color {pixel_color}, which is not in the color map'
-                    )
-                    raise ValueError(message)
-                row += char
-            pixel_rows.append(row)
-        self.log.debug('Wrote %s pixel rows', len(pixel_rows))
-        return pixel_rows
-
-    def _generate_pixel_rows(
-        self,
-        color_map: dict[str, Any] | None = None,
-    ) -> tuple[list[str], dict[str, Any]]:
-        """Generate pixel rows from the sprite's pixel data.
-
-        Args:
-            color_map: Mapping of colors to characters (optional, will be generated if not provided)
-
-        Returns:
-            Tuple of (pixel_rows list, color_map dict)
-
-        """
-        if color_map is None:
-            color_map = self._create_color_map()
-
-        # Process pixels into rows
-        pixel_rows: list[str] = []
-        pixels_tall: int = int(self.pixels_tall)
-        pixels_across: int = int(self.pixels_across)
-
-        for y in range(pixels_tall):
-            row: str = ''
-            for x in range(pixels_across):
-                pixel_index = y * pixels_across + x
-                if pixel_index < len(self.pixels):
-                    pixel_color = self.pixels[pixel_index]
-                    matched_char: str = cast('str', color_map.get(pixel_color, '.'))  # type: ignore[arg-type]
-                    row += matched_char
-                else:
-                    row += '.'  # Default character for missing pixels
-            pixel_rows.append(row)
-
-        return pixel_rows, color_map
-
-    def _create_toml_config(
-        self,
-        pixel_rows: list[str] | None = None,
-        color_map: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Create TOML configuration.
-
-        Args:
-            pixel_rows: List of pixel rows as strings (optional, will be generated if not provided)
-            color_map: Mapping of colors to characters (optional, will be generated if not provided)
-
-        Returns:
-            TOML configuration dictionary
-
-        To add new formats, create similar methods like _create_json_config(), _create_xml_config()
-        See LOADER_README.md for detailed implementation guide.
-
-        """
-        # Generate pixel_rows and color_map if not provided
-        if pixel_rows is None:
-            if not self.pixels:
-                pixel_rows = []
-            else:
-                pixel_rows, color_map = self._generate_pixel_rows(color_map)
-
-        if color_map is None:
-            color_map = self._create_color_map()
-
-        pixels_str = '\n'.join(pixel_rows)
-        return {
-            'sprite': {'name': self.name or 'unnamed', 'pixels': pixels_str},
-            'colors': {
-                char: {'red': color[0], 'green': color[1], 'blue': color[2]}
-                for char, color in color_map.items()
-            },
-        }
+        size = (int(self.pixels_across), int(self.pixels_tall))
+        if len(self.pixels) != size[0] * size[1]:
+            message = (
+                f'{self.name}: {len(self.pixels)} pixels for a {size[0]}x{size[1]} sprite; '
+                'refusing to save a different sprite'
+            )
+            raise ValueError(message)
+        frame = self._loaded_frame_or_none()
+        if frame is not None:
+            sprite = cast('AnimatedSprite', self._loaded_sprite)
+            if frame.get_size() != size:
+                # Resized: the same frame, so its interval and the file's other frames stay
+                frame.image = pygame.Surface(size, pygame.SRCALPHA)
+            if list(frame.read_only_pixels) != self.pixels:
+                frame.set_pixel_data(self.pixels)
+        elif self._loaded_sprite is not None and size == (0, 0):
+            # The empty sprite, still empty
+            sprite = self._loaded_sprite
+        else:
+            # Pixels of their own: into the loaded empty sprite (keeping its text), or a new one
+            sprite = self._loaded_sprite or AnimatedSprite(groups=None)
+            new_frame = SpriteFrame(pygame.Surface(size, pygame.SRCALPHA))
+            new_frame.set_pixel_data(self.pixels)
+            sprite.add_animation(self.name or 'unnamed', [new_frame])
+        sprite.name = self.name
+        return sprite
 
     @staticmethod
     def _raise_unsupported_format_error(file_format: str) -> NoReturn:
@@ -705,40 +603,6 @@ class BitmappySprite(Sprite):
 
         """
         raise ValueError(_ERR_UNSUPPORTED_FORMAT.format(file_format=file_format))
-
-    def _create_color_map(self: Self) -> dict[str, Any]:
-        """Create a color map from the sprite's pixels.
-
-        Returns:
-            dict: Mapping of colors to characters
-
-        """
-        if not self.pixels:
-            return {}
-
-        # Get unique colors from the pixels list
-        unique_colors = set(self.pixels)
-        color_map: dict[str, Any] = {}
-
-        # Filter out dangerous characters that could break file formats
-        dangerous_chars = {'\n', '\r', '\t', '\0', '\b', '\f', '\v', '\a'}
-        printable_chars = ''.join(c for c in SPRITE_GLYPHS if c not in dangerous_chars)
-
-        # Assign characters sequentially from SPRITE_CHARS (every glyph is printable and none is
-        # dangerous, so each is used as it is); colors past the last glyph get none
-        for char_index, color in enumerate(unique_colors):
-            if char_index >= len(printable_chars):
-                break
-            color_map[printable_chars[char_index]] = color
-
-        # Always include the magenta padding color (255, 0, 255) with a special character
-        padding_color = (255, 0, 255)
-        if padding_color in unique_colors and padding_color not in color_map.values():
-            # Use a special character for padding (like 'X' or '#')
-            padding_char = 'X' if 'X' not in color_map else '#'
-            color_map[padding_char] = padding_color
-
-        return color_map
 
     def _inflate_toml(self: Self, filename: str) -> dict[str, Any]:
         """Inflate a sprite from a TOML file.
@@ -756,7 +620,7 @@ class BitmappySprite(Sprite):
         self.log.debug('Read %s (%s characters)', filename, len(raw_content))
 
         # Parse TOML, then check every value once (sprite_file_schema.py)
-        data = tomllib.loads(raw_content)
+        data = self._document_repaired_on_load(text=raw_content, filename=filename)
         self.log.debug('TOML data keys: %s', list(data.keys()))
         validate_sprite_file(data=data, source_name=filename)
 
@@ -1058,7 +922,9 @@ class BitmappySprite(Sprite):
         from glitchygames.tools.ascii_renderer import ASCIIRenderer
 
         # Load TOML data from file
-        toml_data = tomllib.loads(Path(filename).read_text(encoding='utf-8'))
+        toml_data = parse_sprite_toml(
+            text=Path(filename).read_text(encoding='utf-8'), source_name=filename
+        )
 
         # Check if it's an animated sprite and show all frames
         if 'animation' in toml_data and len(toml_data['animation']) > 0:
@@ -1210,58 +1076,4 @@ class FocusableSingletonBitmappySprite(BitmappySprite):
 
 
 # Add helper methods to BitmappySprite for AI training data extraction
-def _get_pixel_string(self: BitmappySprite) -> str:
-    """Get pixel data as a string for AI training.
-
-    Returns:
-        str: The pixel string.
-
-    """
-    if not self.pixels:
-        return ''
-
-    # Convert pixels to character representation
-    pixel_string = ''
-    for y in range(self.pixels_tall):
-        for x in range(self.pixels_across):
-            pixel_index = y * self.pixels_across + x
-            if pixel_index < len(self.pixels):
-                # For now, just use a placeholder - this would need proper character mapping
-                pixel_string += '.'
-            else:
-                pixel_string += '.'
-        if y < self.pixels_tall - 1:  # Don't add newline after last row
-            pixel_string += '\n'
-
-    return pixel_string
-
-
-def _get_color_map(self: BitmappySprite) -> dict[str, Any]:
-    """Get color mapping for AI training.
-
-    Returns:
-        dict[str, Any]: The color map.
-
-    """
-    if not self.pixels:
-        return {}
-
-    # Get unique colors and create mapping
-    unique_colors = list(set(self.pixels))
-    color_map: dict[str, Any] = {}
-
-    max_colors = 8  # Limit to 8 colors
-    for i, color in enumerate(unique_colors):
-        if i < max_colors:
-            color_map[str(i)] = {
-                'red': color[0],
-                'green': color[1],
-                'blue': color[2],
-            }
-
-    return color_map
-
-
 # Add methods to BitmappySprite class
-BitmappySprite._get_pixel_string = _get_pixel_string  # type: ignore[attr-defined] # ty: ignore[missing-attribute]
-BitmappySprite._get_color_map = _get_color_map  # type: ignore[attr-defined] # ty: ignore[missing-attribute]

@@ -192,6 +192,12 @@ class TestInvalidEntries:
         with pytest.raises(SaveCorruptedError):
             getattr(table_of(saves_holding(INVALID_PAYLOAD)), read)()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.state.high_scores',
+        'Dropping an invalid high score from high_scores',
+        count=2,
+    )
     def test_dropping_keeps_the_valid_entries_and_warns_once_for_each(self, caplog):
         saves = saves_holding(INVALID_PAYLOAD)
         table = table_of(saves, invalid_entries=InvalidEntries.DROP)
@@ -204,6 +210,12 @@ class TestInvalidEntries:
         assert len(warnings) == 2
         assert "{'floor': 3}" in warnings[0].getMessage()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.state.high_scores',
+        'Dropping an invalid high score from high_scores',
+        count=2,
+    )
     def test_dropping_saves_the_table_without_the_invalid_entries(self):
         saves = saves_holding(INVALID_PAYLOAD)
 

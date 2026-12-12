@@ -16,7 +16,7 @@ import tomllib
 import weakref
 from pathlib import Path
 from queue import Empty
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 
@@ -36,22 +36,20 @@ from glitchygames.ai_link import (
     reason_lucid_circuit_is_off,
 )
 from glitchygames.checks import required
-from glitchygames.color import (
-    RGB_COMPONENT_COUNT,
-)
 from glitchygames.engine import NoRunningEngineError, current_engine
-from glitchygames.sources import has_scoped_sources
+from glitchygames.sources import is_replaying
 from glitchygames.sprites import (
     SPRITE_GLYPHS,
     SpriteFactory,
 )
-from glitchygames.sprites.animated import (
-    toml_basic_string,
-    toml_multiline_basic_string,
-    toml_pixel_block,
-    toml_tags_line,
-)
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
+from glitchygames.sprites.pixel_utils import is_color_transparent
+from glitchygames.sprites.sprite_toml import (
+    parse_sprite_toml_with_repairs,
+    transparency_key_repairs,
+    upgrade_sprite_document,
+    write_sprite_toml,
+)
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 from .ai_worker import (
@@ -64,27 +62,19 @@ from .constants import (
     AI_TRAINING_SINGLE_FRAME_EXAMPLE_COUNT,
     AI_VALIDATION_MAX_RETRIES,
     DEBUG_LOG_FIRST_N_PIXELS,
-    MAGENTA_TRANSPARENT,
-    MAX_COLORS_FOR_AI_TRAINING,
-    TRANSPARENT_GLYPH,
 )
-from .models import AIRequest, AIRequestState, AIResponse, MockEvent
+from .models import AIRequest, AIRequestState, AIResponse
 from .toml_processing import (
-    build_color_to_glyph_mapping,
-    build_pixel_string_from_pixels,
-    collect_unique_colors_from_pixels,
-    normalize_toml_data,
-    parse_toml_robustly,
-    quantize_colors_if_needed,
+    sprite_text_from_pixels,
 )
 from .training_library import TRAINING_FORMAT, ai_training_library
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from glitchygames.sprites.animated import AnimatedSprite
 
-    from .protocols import EditorContext
+    from .protocols import AIEditorContext, WorkerProcess, WorkerQueue
 
 
 # How long cleanup waits for the worker to exit on its shutdown message before terminating it
@@ -144,7 +134,7 @@ def ai_off_reason() -> str | None:
         return 'no game engine is running'
     return reason_lucid_circuit_is_off(
         options=engine.options,
-        in_replay=engine.replay_sources is not None or has_scoped_sources(),
+        in_replay=is_replaying(replay_sources=engine.replay_sources),
     )
 
 
@@ -173,7 +163,7 @@ class AIManager:
     sprite loading from AI-generated content, and AI worker lifecycle.
     """
 
-    def __init__(self, editor: EditorContext) -> None:
+    def __init__(self, editor: AIEditorContext) -> None:
         """Initialize the AIManager.
 
         Args:
@@ -185,9 +175,11 @@ class AIManager:
 
         # AI state
         self.pending_ai_requests: dict[str, Any] = {}
-        self.ai_request_queue: multiprocessing.Queue[AIRequest] | None = None
-        self.ai_response_queue: multiprocessing.Queue[tuple[str, AIResponse]] | None = None
-        self.ai_process: multiprocessing.Process | None = None
+        # The worker's queues and process (multiprocessing's; any WorkerQueue or WorkerProcess)
+        # None is the request queue's shutdown sentinel
+        self.ai_request_queue: WorkerQueue[AIRequest | None] | None = None
+        self.ai_response_queue: WorkerQueue[tuple[str, AIResponse]] | None = None
+        self.ai_process: WorkerProcess | None = None
         self.last_successful_sprite_content: str | None = None
         self.last_conversation_history: list[dict[str, str]] | None = None
 
@@ -276,13 +268,27 @@ class AIManager:
             True if the canvas has a single animation.
 
         """
-        if not (hasattr(self.editor, 'canvas') and self.editor.canvas):
-            return False
-        if not (
-            hasattr(self.editor.canvas, 'animated_sprite') and self.editor.canvas.animated_sprite
-        ):
-            return False
-        return len(self.editor.canvas.animated_sprite.animations) == 1
+        canvas_sprite = self._canvas_sprite()
+        return canvas_sprite is not None and len(canvas_sprite.animations) == 1
+
+    def _canvas_pixels(self) -> Sequence[tuple[int, ...]] | None:
+        """Return the editor's canvas pixels, or None while there is no canvas.
+
+        Returns:
+            The canvas's pixels, or None.
+
+        """
+        return getattr(getattr(self.editor, 'canvas', None), 'pixels', None)
+
+    def _canvas_sprite(self) -> AnimatedSprite | None:
+        """Return the sprite the editor's canvas edits, or None while there is none.
+
+        Returns:
+            The canvas's sprite, or None (no canvas yet, or a canvas with no sprite).
+
+        """
+        canvas = getattr(self.editor, 'canvas', None)
+        return getattr(canvas, 'animated_sprite', None) or None
 
     def _gather_training_examples_from_frame(self, text: str) -> list[dict[str, Any]]:
         """Gather training examples from the current frame and strip.
@@ -337,7 +343,8 @@ class AIManager:
             len(examples) == AI_TRAINING_SINGLE_FRAME_EXAMPLE_COUNT
             and self._has_single_animation_canvas()
         ):
-            single_animation = next(iter(self.editor.canvas.animated_sprite.animations.values()))
+            canvas_sprite = required(self._canvas_sprite(), what="the canvas's sprite")
+            single_animation = next(iter(canvas_sprite.animations.values()))
             frame_count = len(single_animation)
 
             if frame_count == 1:
@@ -356,12 +363,7 @@ class AIManager:
             Tuple of (is_refinement, last_sprite_content, conversation_history).
 
         """
-        if not (
-            hasattr(self.editor, 'canvas')
-            and self.editor.canvas
-            and hasattr(self.editor.canvas, 'animated_sprite')
-            and self.editor.canvas.animated_sprite
-        ):
+        if self._canvas_sprite() is None:
             return (False, None, None)
 
         try:
@@ -393,7 +395,7 @@ class AIManager:
             The sprite's TOML text.
 
         """
-        canvas_sprite = self.editor.canvas.animated_sprite
+        canvas_sprite = required(self._canvas_sprite(), what="the canvas's sprite")
         temporary_path = _write_temporary_toml_file(
             prefix='bitmappy_refinement_',
             write=lambda path: canvas_sprite.save(path, DEFAULT_FILE_FORMAT),
@@ -432,8 +434,7 @@ class AIManager:
             ai_request_queue.put(request)
         except AttributeError, OSError, ValueError:
             self.log.exception('Error submitting AI request')
-            if hasattr(self.editor, 'debug_text'):
-                self.editor.debug_text.text = 'Error: Failed to submit AI request'
+            self._show_ai_text('Error: Failed to submit AI request')
             return
 
         self.pending_ai_requests[request_id] = AIRequestState(
@@ -444,8 +445,17 @@ class AIManager:
             last_sprite_content=last_sprite_content,
         )
 
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = f'Processing AI request... (ID: {request_id})'
+        self._show_ai_text(f'Processing AI request... (ID: {request_id})')
+
+    def _show_ai_text(self, text: str) -> None:
+        """Show a message in the editor's AI text box, when the editor has one.
+
+        Every path works on an editor with no text box (one being built, or a test's): the
+        message is then only in the log.
+        """
+        text_box = getattr(self.editor, 'debug_text', None)
+        if text_box is not None:
+            text_box.text = text
 
     def _refuse_while_the_ai_is_off(self) -> bool:
         """Ask ``ai_off_reason``, and log and show why when the AI is off.
@@ -458,8 +468,7 @@ class AIManager:
         if off_reason is None:
             return False
         log_lucid_circuit_off(reason=off_reason)
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = lucid_circuit_off_message(reason=off_reason)
+        self._show_ai_text(lucid_circuit_off_message(reason=off_reason))
         return True
 
     def on_text_submit_event(self, text: str) -> None:
@@ -473,14 +482,12 @@ class AIManager:
 
         if not self.ai_request_queue:
             self.log.error('AI request queue is not available')
-            if hasattr(self.editor, 'debug_text'):
-                self.editor.debug_text.text = 'AI processing not available'
+            self._show_ai_text('AI processing not available')
             return
 
         if hasattr(self, 'ai_process') and self.ai_process and not self.ai_process.is_alive():
             self.log.error('AI process is not alive')
-            if hasattr(self.editor, 'debug_text'):
-                self.editor.debug_text.text = 'AI process not available'
+            self._show_ai_text('AI process not available')
             return
 
         relevant_examples = self._gather_training_examples_from_frame(text)
@@ -524,10 +531,7 @@ class AIManager:
         self.log.error('AI response content is None, cannot save sprite')
         if error:
             self.log.error('AI worker reported error: %s', error)
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = (
-                f'AI request failed: {error}' if error else 'AI response was empty'
-            )
+        self._show_ai_text(f'AI request failed: {error}' if error else 'AI response was empty')
         # Clean up
         if request_id in self.pending_ai_requests:
             del self.pending_ai_requests[request_id]
@@ -571,11 +575,10 @@ class AIManager:
                 AI_VALIDATION_MAX_RETRIES,
                 validation_error,
             )
-            if hasattr(self.editor, 'debug_text'):
-                self.editor.debug_text.text = (
-                    f'Failed after {AI_VALIDATION_MAX_RETRIES} retries:\n{validation_error}\n\n'
-                    f'The sprite was not loaded.'
-                )
+            self._show_ai_text(
+                f'Failed after {AI_VALIDATION_MAX_RETRIES} retries:\n{validation_error}\n\n'
+                f'The sprite was not loaded.'
+            )
             # Show the answer (and the original prompt) below the notice, then drop the request
             self._handle_ai_error_message(request_id, response.content)
             return
@@ -627,11 +630,8 @@ class AIManager:
                 that); otherwise the error (pixel_row_problems).
 
         """
-        try:
-            data = tomllib.loads(self._prepare_ai_content(request_id, content))
-        except tomllib.TOMLDecodeError:
-            return ''
-        return pixel_row_problems(data)
+        # What the one loader repairs loading this text (pixel_row_problems asks the loader)
+        return pixel_row_problems(self._prepare_ai_content(request_id, content))
 
     def _retry_ai_request(
         self, request_id: str, request_state: AIRequestState, validation_error: str
@@ -681,12 +681,11 @@ class AIManager:
         ai_request_queue.put(retry_request)
 
         # Update UI
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = (
-                f'Retrying with corrections... (attempt'
-                f' {request_state.retry_count + 1}/{AI_VALIDATION_MAX_RETRIES + 1})\n'
-                f'Error: {validation_error}'
-            )
+        self._show_ai_text(
+            f'Retrying with corrections... (attempt'
+            f' {request_state.retry_count + 1}/{AI_VALIDATION_MAX_RETRIES + 1})\n'
+            f'Error: {validation_error}'
+        )
         return True
 
     def _log_ai_response_content(self, content: str) -> None:
@@ -731,11 +730,8 @@ class AIManager:
 
         # Add description to the content if we have an original prompt
         if original_prompt and ai_training_library().training_format == TRAINING_FORMAT:
-            # Parse the TOML content with robust duplicate key handling
             try:
-                data = parse_toml_robustly(cleaned_content, self.log)
-                # Normalize the TOML data to convert escaped newlines to actual newlines
-                data = normalize_toml_data(data)
+                data = self._read_ai_reply(cleaned_content)
                 data.setdefault('sprite', {})['description'] = original_prompt
 
                 # Manually construct TOML to preserve formatting instead of using toml.dumps()
@@ -747,94 +743,74 @@ class AIManager:
 
         return cleaned_content
 
-    def _format_animation_sections(self, animation_list: list[dict[str, Any]]) -> list[str]:
-        """Format animation sections as TOML lines.
+    def _read_ai_reply(self, cleaned_content: str) -> dict[str, Any]:
+        """Read an AI reply with the engine's one reader, logging what it repaired.
 
-        Args:
-            animation_list: List of animation dictionaries with frame data.
+        A key given twice, escaped newlines in pixel strings and a color written as one string or
+        list are repaired and reported (``sprite_toml.parse_sprite_toml_with_repairs``). Text that
+        is not TOML is a ValueError from the reader.
 
         Returns:
-            List of formatted TOML lines for animation sections.
+            The reply's document at the current version.
 
         """
-        lines: list[str] = []
-        for animation in animation_list:
-            lines.extend([
-                '[[animation]]',
-                f'namespace = "{animation["namespace"]}"',
-                f'frame_interval = {animation["frame_interval"]}',
-                f'loop = {str(animation["loop"]).lower()}',
-                '',
-            ])
-
-            for frame in animation.get('frame', []):
-                lines.extend([
-                    '[[animation.frame]]',
-                    f'namespace = "{animation["namespace"]}"',
-                    f'frame_index = {frame["frame_index"]}',
-                    # toml_pixel_block escapes each row and drops the parsed trailing newline:
-                    # the closing quotes' line ends the last row, and keeping it too would add a
-                    # blank line per rewrite (BUGS.md #110 item 7)
-                    f'pixels = {toml_pixel_block(frame["pixels"].removesuffix(chr(10)) + chr(10))}',
-                    '',
-                ])
-        return lines
+        data, text_repairs, color_repairs = parse_sprite_toml_with_repairs(
+            text=cleaned_content, source_name='the AI response'
+        )
+        if text_repairs or color_repairs:
+            self.log.warning(
+                'AI response repaired on load: %s', '; '.join(text_repairs + color_repairs)
+            )
+        return data
 
     def _construct_toml_with_preserved_formatting(self, data: dict[str, Any]) -> str:
-        """Construct TOML content while preserving original formatting for pixel data.
+        """Write an AI response's parsed document back as text, through the engine's one writer.
+
+        ``write_sprite_toml`` writes the current format version, the ``[glitchygames]`` header
+        first (an AI response's own header was read and replaced by the reader), pixel
+        rows as given (the loader then repairs and reports what needs it), and refuses a key it
+        does not know with a ValueError, so the caller keeps the response as it was.
+
+        Before writing, the response's tags are put in their one spelling, a name that is not a
+        string is written as text (an AI can write ``name = 5``), and a color missing red, green or
+        blue is refused with a KeyError, as the AI rewrite always did. A missing or wrong
+        transparency key is logged (``sprite_toml.transparency_key_repairs``); the writer declares
+        it.
 
         Args:
             data: Parsed TOML data
 
         Returns:
-            TOML content string with preserved formatting
+            TOML content string
+
+        Raises:
+            KeyError: For a color missing red, green or blue.
 
         """
-        lines: list[str] = []
-
-        # Add sprite section
-        if 'sprite' in data:
-            lines.append('[sprite]')
-            sprite_data = data['sprite']
-            if 'name' in sprite_data:
-                # str(): an AI can write a non-string name, which the rewrite used to accept
-                lines.append(f'name = {toml_basic_string(str(sprite_data["name"]))}')
-            if 'description' in sprite_data:
-                lines.append(
-                    f'description = {toml_multiline_basic_string(sprite_data["description"])}'
-                )
-            # The AI's tags (the format asks for them), in their one spelling; none, no line
-            tags_line = toml_tags_line(normalize_sprite_tags(sprite_data.get(TAGS_KEY)))
-            if tags_line:
-                lines.append(tags_line.removesuffix('\n'))
-            if 'pixels' in sprite_data:
-                # Escaped rows, the closing quotes' line ending the last (see
-                # _format_animation_sections)
-                pixel_text = sprite_data['pixels'].removesuffix('\n') + '\n'
-                lines.append(f'pixels = {toml_pixel_block(pixel_text)}')
-            lines.append('')
-
-        # Add animation sections
-        if 'animation' in data:
-            lines.extend(self._format_animation_sections(data['animation']))
-
-        # Add colors section
-        if 'colors' in data:
-            lines.append('[colors]')
-            # Dict keys are unique, so each color is written once
-            for color_key, color_data in data['colors'].items():
-                lines.extend([
-                    f'[colors.{toml_basic_string(color_key)}]',
-                    f'red = {color_data["red"]}',
-                    f'green = {color_data["green"]}',
-                    f'blue = {color_data["blue"]}',
-                ])
-                # A see-through color keeps its alpha (it used to be dropped, so it loaded opaque)
-                if 'alpha' in color_data:
-                    lines.append(f'alpha = {color_data["alpha"]}')
-                lines.append('')
-
-        return '\n'.join(lines)
+        document = dict(data)
+        sprite = document.get('sprite')
+        if isinstance(sprite, dict):
+            sprite = dict(cast('dict[str, Any]', sprite))
+            if 'name' in sprite:
+                sprite['name'] = str(sprite['name'])
+            if TAGS_KEY in sprite:
+                sprite[TAGS_KEY] = list(normalize_sprite_tags(sprite[TAGS_KEY]))
+            document['sprite'] = sprite
+        colors = document.get('colors')
+        color_tables = cast('dict[str, Any]', colors) if isinstance(colors, dict) else {}
+        for glyph, color in color_tables.items():
+            missing = [part for part in ('red', 'green', 'blue') if part not in color]
+            if missing:
+                message = f'colors.{glyph}: no {", ".join(missing)}'
+                raise KeyError(message)
+        # The writer repairs a missing or wrong transparency key silently (every write is
+        # clean); the response's own repairs are logged here, as the loader logs a file's
+        _, key_repairs = transparency_key_repairs(
+            document=upgrade_sprite_document(document=document, source_name='the AI response')
+        )
+        if key_repairs:
+            self.log.warning('The AI response was repaired: %s', '; '.join(key_repairs))
+        return write_sprite_toml(data=document)
 
     def _remove_temp_file(self, tmp_path: str) -> None:
         """Delete a loaded AI response's temp file; failing to only logs a warning.
@@ -875,8 +851,7 @@ class AIManager:
         """Load animated AI sprite into canvas."""
         self.log.info('Loading animated sprite into existing animated canvas...')
 
-        mock_event = MockEvent(text=tmp_path)
-        self.editor.canvas.on_load_file_event(mock_event)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+        required(self.editor.canvas, what='the canvas').on_load_file_event(tmp_path)
 
         # Animation will be started by on_load_file_event, no need to start here
         self.log.info('AI animated sprite loaded successfully')
@@ -886,51 +861,44 @@ class AIManager:
         self.log.info('Loading static sprite into animated canvas...')
 
         # Load the static sprite into the current animated canvas
-        mock_event = MockEvent(text=tmp_path)
-        self.editor.canvas.on_load_file_event(mock_event)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+        canvas = required(self.editor.canvas, what='the canvas')
+        canvas.on_load_file_event(tmp_path)
 
         # Animation will be started by on_load_file_event, no need to start here
         # Just verify the state after loading
-        if hasattr(self.editor.canvas, 'animated_sprite') and self.editor.canvas.animated_sprite:
+        canvas_sprite = self._canvas_sprite()
+        if canvas_sprite is not None:
             self.log.debug(
                 "AI sprite loaded - animated_sprite state: current_animation='%s', is_playing=%s",
-                self.editor.canvas.animated_sprite.current_animation,
-                self.editor.canvas.animated_sprite.is_playing,
+                canvas_sprite.current_animation,
+                canvas_sprite.is_playing,
             )
-            animations = (
-                list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
-                if hasattr(self.editor.canvas.animated_sprite, '_animations')
-                else 'No _animations'
-            )
-            self.log.debug('AI sprite animations: %s', animations)
+            self.log.debug('AI sprite animations: %s', list(canvas_sprite.animations))
 
             # Note: Live preview functionality is now integrated into the film strip
 
         # Force canvas redraw to show the new sprite
-        self.editor.canvas.dirty = 1
-        self.editor.canvas.force_redraw()
+        canvas.request_redraw()
 
         # Also force a scene update to ensure everything is redrawn
-        if hasattr(self.editor, 'all_sprites'):
-            for sprite in list(self.editor.all_sprites):
-                if hasattr(sprite, 'dirty'):
-                    sprite.dirty = 1
+        for sprite in list(self.editor.all_sprites):
+            if hasattr(sprite, 'dirty'):
+                sprite.dirty = 1
 
         self.log.info('AI static sprite loaded successfully into animated canvas')
 
     def _update_ui_after_ai_load(self, request_id: str) -> None:
         """Update UI components after AI sprite load."""
-        if hasattr(self.editor, 'debug_text'):
-            # Restore the original prompt text that was submitted
-            if request_id in self.pending_ai_requests:
-                request_state = self.pending_ai_requests[request_id]
-                original_prompt = request_state.original_prompt
-            else:
-                original_prompt = 'Enter a description of the sprite you want to create:'
+        # Restore the original prompt text that was submitted
+        if request_id in self.pending_ai_requests:
+            request_state = self.pending_ai_requests[request_id]
+            original_prompt = request_state.original_prompt
+        else:
+            original_prompt = 'Enter a description of the sprite you want to create:'
 
-            # The canvas's own load notice is replaced along with its text, so it goes back too
-            canvas_sprite = getattr(getattr(self.editor, 'canvas', None), 'animated_sprite', None)
-            self.editor.debug_text.text = original_prompt + pixel_row_repair_notice(canvas_sprite)
+        # The canvas's own load notice is replaced along with its text, so it goes back too
+        canvas_sprite = getattr(getattr(self.editor, 'canvas', None), 'animated_sprite', None)
+        self._show_ai_text(original_prompt + pixel_row_repair_notice(canvas_sprite))
 
     def _cleanup_ai_request(self, request_id: str) -> None:
         """Clean up pending AI request."""
@@ -939,58 +907,45 @@ class AIManager:
             del self.pending_ai_requests[request_id]
 
     def _check_current_frame_has_content(self) -> bool:
-        """Check if the current frame has any non-magenta pixels.
+        """Check if the current frame has any visible pixel.
+
+        Only alpha 0 hides (sprite format version 2): opaque magenta is content.
 
         Returns:
-            True if frame has content (non-magenta pixels), False if all magenta
+            True if the frame has a visible pixel, False if every pixel is transparent
 
         """
-        if not (hasattr(self.editor, 'canvas') and hasattr(self.editor.canvas, 'pixels')):
+        pixels = self._canvas_pixels()
+        if pixels is None:
             self.log.debug('No canvas or canvas.pixels found, returning False')
             return False
 
-        pixels = self.editor.canvas.pixels
-        try:
-            self.log.debug('Checking frame content: %s pixels', len(pixels))
-            if not pixels:
-                self.log.debug('No pixels found, returning False')
-                return False
-
-            non_magenta_count = self._count_non_magenta_pixels(pixels)
-        except AttributeError, TypeError, IndexError:
-            self.log.exception('Error checking frame content')
+        self.log.debug('Checking frame content: %s pixels', len(pixels))
+        if not pixels:
+            self.log.debug('No pixels found, returning False')
             return False
-        else:
-            return non_magenta_count > 0
+        return self._count_visible_pixels(pixels) > 0
 
-    def _count_non_magenta_pixels(self, pixels: list[tuple[int, ...]]) -> int:
-        """Count the pixels that are not magenta (255, 0, 255).
+    def _count_visible_pixels(self, pixels: Sequence[Sequence[int]]) -> int:
+        """Count the pixels that are not transparent (is_color_transparent: alpha 0).
 
         Args:
-            pixels: The frame's pixels; a pixel that is not a sequence raises TypeError.
+            pixels: The frame's pixels.
 
         Returns:
-            The number of non-magenta pixels.
+            The number of visible pixels.
 
         """
-        non_magenta_count = 0
+        visible_count = 0
         for pixel_index, pixel in enumerate(pixels):
-            color = (
-                (int(pixel[0]), int(pixel[1]), int(pixel[2]))
-                if len(pixel) >= RGB_COMPONENT_COUNT
-                else pixel
-            )
-            if color != (255, 0, 255):
-                non_magenta_count += 1
-                if non_magenta_count <= DEBUG_LOG_FIRST_N_PIXELS:
-                    self.log.debug('Found non-magenta pixel %s: %s', pixel_index, color)
+            color = tuple(int(channel) for channel in pixel)
+            if not is_color_transparent(color):
+                visible_count += 1
+                if visible_count <= DEBUG_LOG_FIRST_N_PIXELS:
+                    self.log.debug('Found visible pixel %s: %s', pixel_index, color)
 
-        self.log.debug(
-            'Found %s non-magenta pixels out of %s total',
-            non_magenta_count,
-            len(pixels),
-        )
-        return non_magenta_count
+        self.log.debug('Found %s visible pixels out of %s total', visible_count, len(pixels))
+        return visible_count
 
     def _save_current_frame_to_temp_toml(self) -> str | None:
         """Save the current frame to a temporary TOML file.
@@ -1000,16 +955,12 @@ class AIManager:
 
         """
         # Get current frame data
-        if not hasattr(self.editor, 'canvas') or not hasattr(self.editor.canvas, 'pixels'):
-            return None
-
-        pixels = self.editor.canvas.pixels
+        pixels = self._canvas_pixels()
         if not pixels:
             return None
 
         # Generate TOML content with single-char glyphs only
         # This ensures the AI sees only single-character glyphs in the training data
-        # (it logs its own errors and returns '' rather than raising)
         toml_content = self._generate_frame_toml_content(pixels, force_single_char_glyphs=True)
 
         try:
@@ -1055,14 +1006,8 @@ class AIManager:
 
         """
         # Get current animation data
-        if not hasattr(self.editor, 'canvas') or not hasattr(
-            self.editor.canvas,
-            'animated_sprite',
-        ):
-            return None
-
-        animated_sprite = self.editor.canvas.animated_sprite
-        if not animated_sprite or not hasattr(animated_sprite, '_animations'):
+        animated_sprite = self._canvas_sprite()
+        if animated_sprite is None or not hasattr(animated_sprite, '_animations'):
             return None
 
         current_animation = getattr(self.editor.canvas, 'current_animation', None)
@@ -1089,11 +1034,11 @@ class AIManager:
 
     def _generate_frame_toml_content(
         self,
-        pixels: list[tuple[int, ...]],
+        pixels: Sequence[Sequence[int]],
         *,
         force_single_char_glyphs: bool = False,
     ) -> str:
-        """Generate TOML content for the current frame.
+        """Generate TOML content for the current frame, sized by the canvas.
 
         Args:
             pixels: List of pixel colors
@@ -1103,99 +1048,17 @@ class AIManager:
             TOML content string
 
         """
-        # Pixel and color processing can fail in many ways (a canvas without a size, malformed
-        # pixels): every failure gives empty content, so the whole build is one call here
-        try:
-            return self._build_frame_toml_content(
-                pixels,
-                force_single_char_glyphs=force_single_char_glyphs,
-            )
-        except AttributeError, IndexError, KeyError, TypeError, ValueError:
-            self.log.exception('Error generating frame TOML content')
-            return ''
-
-    def _build_frame_toml_content(
-        self,
-        pixels: list[tuple[int, ...]],
-        *,
-        force_single_char_glyphs: bool,
-    ) -> str:
-        """Build the TOML content for the current frame (_generate_frame_toml_content's body).
-
-        Args:
-            pixels: List of pixel colors
-            force_single_char_glyphs: If True, limit to 64 single-character glyphs for AI training
-
-        Returns:
-            TOML content string
-
-        """
-        width = self.editor.canvas.pixels_across
-        height = self.editor.canvas.pixels_tall
-
-        unique_colors = collect_unique_colors_from_pixels(pixels)
-
-        if force_single_char_glyphs and len(unique_colors) > MAX_COLORS_FOR_AI_TRAINING:
-            self.log.info('Quantizing %s colors down to 64 for AI training', len(unique_colors))
-            unique_colors = quantize_colors_if_needed(
-                unique_colors,
-                has_transparency=False,
-                max_colors=64,
-                log=self.log,
-            )
-
-        color_to_glyph = build_color_to_glyph_mapping(
-            unique_colors,
-            has_transparency=False,
+        canvas = required(self.editor.canvas, what='the canvas to size the frame by')
+        # The one path from pixels to sprite text, shared with the PNG import: only alpha 0
+        # becomes the key, every other pixel keeps its color and alpha
+        return sprite_text_from_pixels(
+            pixels,
+            width=canvas.pixels_across,
+            height=canvas.pixels_tall,
+            name='current_frame',
             force_single_char_glyphs=force_single_char_glyphs,
             log=self.log,
         )
-
-        sorted_colors = sorted(color_to_glyph.keys())
-
-        pixel_string = build_pixel_string_from_pixels(
-            pixels,
-            width,
-            height,
-            color_to_glyph,
-            sorted_colors,
-            force_single_char_glyphs=force_single_char_glyphs,
-        )
-
-        # Generate color definitions using the consistent mapping (every color is an
-        # RGB tuple: collect_unique_colors_from_pixels keeps three components)
-        # Past the glyph limit, build_color_to_glyph_mapping gives a color the glyph of its
-        # closest mapped color, so several colors can share a glyph: write each glyph's table
-        # once, with the color that owns it (the first in sorted order), or the TOML declares a
-        # table twice and cannot be parsed (BUGS.md #171)
-        color_definitions = ''
-        defined_glyphs: set[str] = set()
-        for color in sorted_colors:
-            glyph: str = color_to_glyph[color]
-            if glyph in defined_glyphs:
-                continue
-            defined_glyphs.add(glyph)
-            red = int(color[0])
-            green = int(color[1])
-            blue = int(color[2])
-            color_definitions += (
-                f'[colors."{glyph}"]\nred = {red}\ngreen = {green}\nblue = {blue}\n\n'
-            )
-
-        # Always ensure block character is mapped to magenta for transparency
-        if MAGENTA_TRANSPARENT in color_to_glyph:
-            color_definitions += (
-                f'[colors."{TRANSPARENT_GLYPH}"]\nred = 255\ngreen = 0\nblue = 255\n\n'
-            )
-
-        # Build complete TOML
-        return f"""[sprite]
-name = "current_frame"
-pixels = \"\"\"
-{pixel_string}
-\"\"\"
-
-{color_definitions}"""
 
     def _get_glyph_for_color(self, color: tuple[int, int, int] | int) -> str:
         """Get a glyph for a specific color.
@@ -1378,10 +1241,7 @@ pixels = \"\"\"
 
         """
         self.log.warning('AI returned error message, cannot load sprite')
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = (
-                'AI features not available. Please check your AI configuration.'
-            )
+        self._show_ai_text('AI features not available. Please check your AI configuration.')
         self._cleanup_ai_request(request_id)
 
     def _handle_ai_error_message(self, request_id: str, content: str) -> None:
@@ -1397,16 +1257,17 @@ pixels = \"\"\"
 
         original_prompt = self._get_original_prompt_for_request(request_id)
 
-        if hasattr(self.editor, 'debug_text'):
+        text_box = getattr(self.editor, 'debug_text', None)
+        if text_box is not None:
             # Append the error message to the input box, with original prompt at the bottom
-            current_text = getattr(self.editor.debug_text, 'text', '')
+            current_text = text_box.text
             error_text = current_text + '\n\n' + content if current_text else content
 
             # Add original prompt at the bottom if we have it
             if original_prompt:
                 error_text = error_text + '\n\n--- Original Prompt ---\n' + original_prompt
 
-            self.editor.debug_text.text = error_text
+            text_box.text = error_text
             self.log.info('Appended error message to debug_text input box')
 
         self._cleanup_ai_request(request_id)
@@ -1506,7 +1367,7 @@ pixels = \"\"\"
 
         original_prompt = self._get_original_prompt_for_request(request_id)
 
-        if not hasattr(self.editor, 'debug_text'):
+        if getattr(self.editor, 'debug_text', None) is None:
             return
 
         # Show error with original prompt at the bottom
@@ -1517,7 +1378,7 @@ pixels = \"\"\"
         # Also include the AI response content for debugging
         error_text = error_text + '\n\n--- AI Response ---\n' + content
 
-        self.editor.debug_text.text = error_text
+        self._show_ai_text(error_text)
 
     def _load_ai_sprite(self, request_id: str, content: str) -> None:
         """Load sprite from AI content using SpriteFactory APIs."""
@@ -1596,7 +1457,7 @@ pixels = \"\"\"
         if hasattr(self, 'ai_request_queue') and self.ai_request_queue:
             try:
                 self.log.info('Sending shutdown signal to AI worker...')
-                self.ai_request_queue.put(None, timeout=1.0)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]  # Sentinel for shutdown
+                self.ai_request_queue.put(None, timeout=1.0)  # Sentinel for shutdown
                 self.log.info('Shutdown signal sent successfully')
             except OSError, ValueError:
                 self.log.exception('Error sending shutdown signal')
@@ -1619,7 +1480,7 @@ pixels = \"\"\"
             except OSError, AttributeError, RuntimeError:
                 self.log.debug('Error during final AI process cleanup (ignored)')
 
-    def _stop_ai_process(self, ai_process: multiprocessing.Process) -> None:
+    def _stop_ai_process(self, ai_process: WorkerProcess) -> None:
         """Join the worker, terminating and then killing it only if it does not exit.
 
         Args:

@@ -517,6 +517,7 @@ def test_the_game_flag_finds_this_games_recordings_in_the_current_directory(
     assert 'verify: no recordings found' in capsys.readouterr().out
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--verify')
 def test_settings_that_cannot_be_read_refuse_the_run(tmp_path, monkeypatch, capsys, caplog):
     """A ``[tool.glitchygames]`` that can't be read is unusable input, on both front ends."""
     (tmp_path / 'pyproject.toml').write_text('[tool.glitchygames]\nno-such-setting = 1\n')
@@ -680,6 +681,7 @@ def test_this_games_command_is_refused_when_its_arguments_were_changed(mocker):
         running_game_command()
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--verify: cannot tell how this game was started')
 def test_a_game_that_cannot_start_itself_again_is_refused(tmp_path, mocker, monkeypatch, caplog):
     """When this process can't tell how it was started, nothing is replayed: INTERNAL_ERROR."""
     monkeypatch.chdir(tmp_path)
@@ -928,6 +930,9 @@ def test_a_seed_is_found_among_game_arguments_as_a_game_would_read_it(arguments,
     assert verify.seed_given(arguments=arguments) is expected
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', '--verify: verify always replays each recording under its recorded seed'
+)
 def test_the_game_flag_refuses_a_seed_before_looking_for_recordings(mocker, caplog):
     """On the game a seed is refused at once: nothing is looked for or replayed."""
     found = mocker.patch.object(verify, 'game_recordings')

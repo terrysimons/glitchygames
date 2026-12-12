@@ -2,7 +2,11 @@
 
 import signal
 
+import pytest
+
 from tests.signal_handlers import ISOLATED_SIGNAL_NAMES, preserved_signal_handlers
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 
 def stand_in_handler(_signal_number: int, _frame: object) -> None:

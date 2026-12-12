@@ -25,6 +25,8 @@ from glitchygames.code_tree import (
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.settings import load_project_settings
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # This repository's settings: what a code tree holds, where the rows are, what counts as landed
 OUR_SETTINGS = load_project_settings(project_root=PROJECT_ROOT)

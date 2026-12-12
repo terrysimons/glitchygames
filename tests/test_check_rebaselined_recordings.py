@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pygame
 import pytest
-import tomli_w
+import tomlkit
 from scripts.check_rebaselined_recordings import main, run
 
 from glitchygames.exit_codes import ExitCode
@@ -26,6 +26,8 @@ from glitchygames.tracing import TraceWriter
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 NODE_A = 'tests/test_a.py::test_a'
 NODE_B = 'tests/test_b.py::test_b'
@@ -73,13 +75,13 @@ def _pair(old: Path, new: Path, **allowances: Any) -> dict[str, Any]:
 
 
 def _toml_plan(tmp_path: Path, *pairs: dict[str, Any], **sections: Any) -> Path:
-    """Return a plan of these pairs, written by tomli_w so any path is quoted correctly.
+    """Return a plan of these pairs, written by tomlkit so any path is quoted correctly.
 
     Returns:
         The plan's file.
 
     """
-    return _plan(tmp_path, tomli_w.dumps({'pair': list(pairs), **sections}))
+    return _plan(tmp_path, tomlkit.dumps({'pair': list(pairs), **sections}))
 
 
 def _labelled_plan(tmp_path: Path, **sections: Any) -> Path:

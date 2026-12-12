@@ -24,7 +24,7 @@ HUD_LAYER = 9
 
 
 @pytest.fixture
-def font() -> pygame.font.Font:
+def font() -> font_manager.TextFont:
     """Return the font both games' HUDs use.
 
     Returns:
@@ -67,7 +67,7 @@ def _blitted(font, *blits: tuple[str, tuple[int, int], tuple[int, int, int]]) ->
     surface.fill(BACKGROUND)
     antialias = font_manager.FontManager.antialias()
     for text, position, color in blits:
-        surface.blit(font.render(text, antialias, color), position)
+        surface.blit(font.render(text, antialias=antialias, color=color), position)
     return pygame.image.tobytes(surface, 'RGB')
 
 

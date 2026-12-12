@@ -13,9 +13,10 @@ TOML with SpriteCore and compare against the JSON, so the preview draws what the
 Test-only: it reads AnimatedSprite's private attributes (_animation_order, _animations,
 _loop_flags), which have no public equivalent for "every frame of every animation".
 
-Usage (from the repo root):
+Usage (from the repo root), regenerating the goldens from the golden sprites themselves:
     SDL_VIDEODRIVER=dummy uv run python src/quicklook/tools/dump_engine_frames.py \
-        --out src/quicklook/Tests/SpriteCoreTests/Golden <sprite.toml>...
+        --out src/quicklook/Tests/SpriteCoreTests/Golden \
+        src/quicklook/Tests/SpriteCoreTests/Golden/*.toml
 """
 
 from __future__ import annotations
@@ -72,6 +73,19 @@ def dump_sprite(sprite_path: Path) -> dict[str, object]:
     return {'animations': animations}
 
 
+def golden_json_text(*, sprite_path: Path) -> str:
+    """Return a sprite's golden JSON text, exactly as this tool writes it.
+
+    Args:
+        sprite_path: The sprite TOML.
+
+    Returns:
+        The JSON text, with its final newline.
+
+    """
+    return json.dumps(dump_sprite(sprite_path), indent=1) + '\n'
+
+
 def main() -> None:
     """Dump every sprite named on the command line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -89,9 +103,12 @@ def main() -> None:
     arguments.out.mkdir(parents=True, exist_ok=True)
     for sprite_path in arguments.sprites:
         golden_toml = arguments.out / f'{sprite_path.stem}.toml'
-        shutil.copyfile(sprite_path, golden_toml)
+        # The goldens regenerate from themselves (a sprite already in the golden directory is
+        # read in place), so a loader change redraws exactly the same art
+        if sprite_path.resolve() != golden_toml.resolve():
+            shutil.copyfile(sprite_path, golden_toml)
         golden_json = arguments.out / f'{sprite_path.stem}.json'
-        golden_json.write_text(json.dumps(dump_sprite(sprite_path), indent=1) + '\n')
+        golden_json.write_text(golden_json_text(sprite_path=sprite_path))
         print(f'{sprite_path} -> {golden_json}')  # ruff: ignore[print] - command-line tool output
 
     pygame.quit()

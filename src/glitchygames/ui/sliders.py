@@ -13,12 +13,18 @@ from typing import TYPE_CHECKING, Any, Self, override
 import pygame
 from pygame import Rect
 
-from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
-from glitchygames.fonts import FontManager, font_manager
+from glitchygames.color import (
+    MAX_COLOR_CHANNEL_VALUE,
+    RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
+)
+from glitchygames.dirty_marks import mark_dirty_for_redraw
+from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 from glitchygames.opacity import make_opaque
 from glitchygames.sprites import (
     BitmappySprite,
 )
+from glitchygames.ui.checkerboard import checkerboard_surface, draw_color_over
 from glitchygames.ui.text_widgets import TextSprite
 
 if TYPE_CHECKING:
@@ -51,11 +57,11 @@ MAX_COLOR_TEXT_INPUT_LENGTH = 3
 # The slider text box formats, as the tab control names them
 DECIMAL_INPUT_FORMAT = '%d'
 HEX_INPUT_FORMAT = '%X'
+# The tab labels' bold Vera size at the default --font-size (the old default font's 16)
+TAB_FONT_SIZE = 10
+# The value boxes' text size (the default font's 14 filled the 13 pixel rows of the sliders)
+SLIDER_VALUE_FONT_SIZE = 11
 HEX_DIGIT_LETTERS = 'abcdef'
-
-# The tabs' labels: the bundled Vera Bold at the height pygame's default font had at 16 (a
-# default-font size draws at 0.6875 of itself, and Vera Bold is taller per point)
-TAB_FONT_SIZE = 9
 
 
 class ColorChannel(StrEnum):
@@ -257,6 +263,7 @@ class SliderSprite(BitmappySprite):
             width=text_width,
             height=text_height,
             text='0',
+            font_size=SLIDER_VALUE_FONT_SIZE,
             background_color=(0, 0, 0),  # Solid black background like color well
             groups=groups,
         )
@@ -526,7 +533,7 @@ class ColorWellSprite(BitmappySprite):
             self.alpha = active_color[3]
         else:
             self.alpha = 255  # Default to fully opaque if not specified
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @override
     def update_nested_sprites(self: Self) -> None:
@@ -537,8 +544,28 @@ class ColorWellSprite(BitmappySprite):
         """Update the color well sprite."""
         pygame.draw.rect(self.image, (128, 128, 255), Rect(0, 0, self.width, self.height), 1)
 
-        # Draw the color directly on the alpha-compatible surface
-        pygame.draw.rect(self.image, self.active_color, Rect(1, 1, self.width - 2, self.height - 2))
+        interior = Rect(1, 1, self.width - 2, self.height - 2)
+        check = max(1, interior.height // 2)
+        if self.active_color == TRANSPARENCY_KEY_COLOR:
+            # The eraser (the transparency key) paints nothing visible: the whole well shows the
+            # backdrop, so neither half shows the key's magenta as if it were a color
+            self.image.blit(
+                checkerboard_surface(size=interior.size, check_size=(check, check)),
+                interior.topleft,
+            )
+            return
+        # A split swatch: the left half is the color itself, opaque whatever its alpha, so a
+        # light translucent color is never lost over the light checks; the right half is the
+        # color as painting it looks, blended over the checkerboard (magenta while M is held)
+        left = Rect(interior.x, interior.y, interior.width // 2, interior.height)
+        right = Rect(left.right, interior.y, interior.width - left.width, interior.height)
+        self.image.fill((self.red, self.green, self.blue, MAX_COLOR_CHANNEL_VALUE), left)
+        if self.alpha < MAX_COLOR_CHANNEL_VALUE:
+            self.image.blit(
+                checkerboard_surface(size=right.size, check_size=(check, check)),
+                right.topleft,
+            )
+        draw_color_over(self.image, color=self.active_color, rect=right)
 
 
 class TabControlSprite(BitmappySprite):
@@ -592,7 +619,7 @@ class TabControlSprite(BitmappySprite):
         self.text_color = (0, 0, 0)
 
         # Built on the first draw and kept: the tab labels never change size (BUGS.md #155 item 2)
-        self._tab_font: pygame.font.Font | None = None
+        self._tab_font: TextFont | None = None
 
     @override
     def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
@@ -640,9 +667,9 @@ class TabControlSprite(BitmappySprite):
                 # Draw tab text
                 try:
                     if self._tab_font is None:
-                        self._tab_font = font_manager.bundled_font(bold=True, size=TAB_FONT_SIZE)
-                    text_surface = self._tab_font.render(
-                        tab_text, FontManager.antialias(), self.text_color
+                        self._tab_font = bundled_font(bold=True, size=TAB_FONT_SIZE, relative=True)
+                    text_surface = render_line(
+                        font=self._tab_font, text=tab_text, color=self.text_color
                     )
                     text_rect = text_surface.get_rect(center=tab_rect.center)
                     self.image.blit(text_surface, text_rect)

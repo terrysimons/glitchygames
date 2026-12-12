@@ -26,6 +26,8 @@ from tests.stand_in_games import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # A stand-in recording's frames: a bookmark on frame 2 needs at least 2, and 3 leaves a frame
 # after the bookmark
 STAND_IN_RECORDING_FRAMES = 3
@@ -69,7 +71,8 @@ def test_a_bundled_demo_is_a_frozen_record(tmp_path):
     )
 
     with pytest.raises(dataclasses.FrozenInstanceError):
-        demo.console_script = 'other'  # type: ignore[misc]
+        # The write the frozen record must refuse (a ty suppression, the owner's yes, 2026-11-29)
+        demo.console_script = 'other'  # type: ignore[misc]  # ty: ignore[invalid-assignment]
 
 
 def test_package_demo_paths_lists_only_recordings_and_leaves_out_bookmarked_copies(tmp_path):

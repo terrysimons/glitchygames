@@ -226,6 +226,9 @@ class TestSpriteGenerationEndpoint:
         assert call_args.kwargs['width'] == 32
         assert call_args.kwargs['height'] == 32
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.api.sprite_requests', 'Generation failed: AI response invalid'
+    )
     def test_generate_sprite_generation_failure(self, client, mocker):
         """Test handling of generation failure."""
         failed_result = GenerationResult(
@@ -344,6 +347,9 @@ class TestSpriteRefinementEndpoint:
         assert data['png_base64'] is not None
         assert data['toml_content'] is None
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.api.sprite_requests', 'Refinement failed: Refinement failed'
+    )
     def test_refine_sprite_failure(self, client, mocker):
         """Test handling of refinement failure."""
         failed_result = GenerationResult(
@@ -573,6 +579,9 @@ class TestApngExtractFramesEndpoint:
         assert data['frames'][0]['index'] == 0
         assert data['frames'][1]['index'] == 1
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.api.sprite_requests', 'Failed to decode base64: Incorrect padding'
+    )
     def test_extract_frames_invalid_base64(self, client):
         """Test handling of invalid base64 data."""
         response = client.post(

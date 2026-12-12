@@ -8,6 +8,7 @@ tests check what execute and undo do to the frames, pixels and controller state.
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 
 from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
 from bitmappy.history.commands import (
@@ -17,13 +18,12 @@ from bitmappy.history.commands import (
     BrushStrokeCommand,
     ControllerModeCommand,
     ControllerPositionCommand,
-    FloodFillCommand,
     FrameAddCommand,
-    FrameCopyCommand,
     FrameDeleteCommand,
     FramePasteCommand,
     FrameReorderCommand,
     FrameSelectionCommand,
+    SelectionRestoringCommand,
 )
 from bitmappy.history.undo_redo import OperationType
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
@@ -107,6 +107,19 @@ class _FilmStripCoordinator:
     def on_animation_rename(self, old_name, new_name):
         """Rename the animation in the sprite, as the real coordinator does."""
         self.animated_sprite.rename_animation(old_name=old_name, new_name=new_name)
+
+    def select_frame_without_an_undo_step(self, animation, frame):
+        """Record a selection; a frame the sprite does not have is not selected.
+
+        Returns:
+            bool: Whether the frame exists.
+
+        """
+        frames = self.animated_sprite.animation_data.get(animation)
+        if frames is None or not 0 <= frame < len(frames):
+            return False
+        self.notifications.append(('selected', animation, frame))
+        return True
 
 
 class _FilmStripWidget:
@@ -195,6 +208,30 @@ def _first_pixel_colors(sprite, animation_name):
     return [frame.get_pixel_data()[0] for frame in sprite.animation_data[animation_name]]
 
 
+@pytest.fixture
+def two_frame_editor(bitmap_editor, tmp_path):
+    """The real editor with a two-frame 'idle' sprite open, frame 0 on the canvas.
+
+    Returns:
+        BitmapEditorScene: The editor.
+
+    """
+    sprite_path = tmp_path / 'two_frames.toml'
+    sprite_path.write_text(
+        '[sprite]\nname = "two_frames"\n\n'
+        '[[animation]]\nnamespace = "idle"\n\n'
+        '[[animation.frame]]\nnamespace = "idle"\nframe_index = 0\n'
+        'pixels = """\n#.\n..\n"""\n\n'
+        '[[animation.frame]]\nnamespace = "idle"\nframe_index = 1\n'
+        'pixels = """\n.#\n..\n"""\n\n'
+        '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n\n'
+        '[colors."."]\nred = 255\ngreen = 255\nblue = 255\n',
+        encoding='utf-8',
+    )
+    bitmap_editor.canvas.on_load_file_event(str(sprite_path))
+    return bitmap_editor
+
+
 class TestBrushStrokeCommand:
     """Test the brush-stroke command."""
 
@@ -228,20 +265,53 @@ class TestBrushStrokeCommand:
         assert editor.canvas.canvas_interface.pixels == {(0, 0): RED, (1, 1): BLUE}
         assert editor.applying_undo_redo is False
 
-    def test_undo_without_canvas_fails(self, editor):
-        """Without a canvas nothing can be painted, so undo reports failure."""
+    def test_a_paint_on_another_frame_changes_that_frame_and_not_the_canvas(self, two_frame_editor):
+        """Given its frame, a stroke undone or redone off the canvas changes that frame only.
+
+        With one undo timeline a paint can be undone while another frame is shown
+        (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
+        """
+        editor = two_frame_editor
+        shown, painted = editor.canvas.animated_sprite.animation_data['idle']
+        shown_before = list(shown.get_pixel_data())
+        painted_before = list(painted.get_pixel_data())
+        command = BrushStrokeCommand(
+            editor=editor,
+            pixels=[(0, 0, painted_before[0], GREEN)],
+            operation_type=OperationType.CANVAS_PIXEL_CHANGE,
+            frame=painted,
+        )
+
+        assert command.execute() is True
+        assert painted.get_pixel_data()[0] == GREEN
+        assert shown.get_pixel_data() == shown_before
+        assert command.undo() is True
+        assert painted.get_pixel_data() == painted_before
+
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'The painted frame is no longer in the sprite'
+    )
+    def test_a_paint_on_a_deleted_frame_fails(self, two_frame_editor):
+        """A stroke whose frame was deleted since changes nothing and reports failure."""
+        editor = two_frame_editor
+        shown, painted = editor.canvas.animated_sprite.animation_data['idle']
+        editor.canvas.animated_sprite.animation_data['idle'].remove(painted)
+        shown_before = list(shown.get_pixel_data())
         command = BrushStrokeCommand(
             editor=editor,
             pixels=[(0, 0, RED, GREEN)],
             operation_type=OperationType.CANVAS_PIXEL_CHANGE,
+            frame=painted,
         )
-        editor.canvas = None
 
-        assert command.undo() is False
         assert command.execute() is False
+        assert shown.get_pixel_data() == shown_before
 
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.commands', 'Error setting pixel at (0, 0)', count=2
+    )
     def test_failing_pixel_write_fails_the_command(self, editor):
-        """A pixel write that raises makes the command report failure, not raise."""
+        """A pixel write that raises makes execute and undo report failure, not raise."""
         command = BrushStrokeCommand(
             editor=editor,
             pixels=[(0, 0, RED, GREEN)],
@@ -250,65 +320,15 @@ class TestBrushStrokeCommand:
         editor.canvas.canvas_interface.error_to_raise = IndexError('outside the canvas')
 
         assert command.execute() is False
+        assert command.undo() is False
         assert editor.applying_undo_redo is False
-
-
-class TestFloodFillCommand:
-    """Test the flood-fill command."""
-
-    def test_execute_fills_and_undo_restores(self, editor):
-        """Execute fills every affected pixel; undo puts the old color back."""
-        command = FloodFillCommand(
-            editor,
-            start_x=0,
-            start_y=0,
-            old_color=RED,
-            new_color=BLUE,
-            affected_pixels=[(0, 0), (1, 0)],
-        )
-
-        assert command.description == 'Flood fill at (0, 0) - 2 pixels'
-        assert command.operation_type == OperationType.CANVAS_FLOOD_FILL
-        assert command.execute() is True
-        assert editor.canvas.canvas_interface.pixels == {(0, 0): BLUE, (1, 0): BLUE}
-        assert command.undo() is True
-        assert editor.canvas.canvas_interface.pixels == {(0, 0): RED, (1, 0): RED}
-
-    def test_fill_without_canvas_fails(self, editor):
-        """Without a canvas both directions report failure."""
-        command = FloodFillCommand(
-            editor,
-            start_x=0,
-            start_y=0,
-            old_color=RED,
-            new_color=BLUE,
-            affected_pixels=[(0, 0)],
-        )
-        editor.canvas = None
-
-        assert command.execute() is False
-        assert command.undo() is False
-
-    def test_failing_pixel_write_fails_the_fill(self, editor):
-        """A pixel write that raises makes the fill report failure."""
-        command = FloodFillCommand(
-            editor,
-            start_x=0,
-            start_y=0,
-            old_color=RED,
-            new_color=BLUE,
-            affected_pixels=[(0, 0)],
-        )
-        editor.canvas.canvas_interface.error_to_raise = ValueError('bad color')
-
-        assert command.undo() is False
 
 
 class TestFrameSelectionCommand:
     """Test the frame-selection command."""
 
-    def test_execute_and_undo_switch_frames(self, editor):
-        """Execute shows the new frame; undo shows the old one."""
+    def test_execute_and_undo_select_through_the_coordinator(self, editor):
+        """Execute selects the new frame, undo the old one: the whole selection, no new step."""
         command = FrameSelectionCommand(
             editor=editor,
             old_animation='idle',
@@ -319,23 +339,14 @@ class TestFrameSelectionCommand:
 
         assert command.execute() is True
         assert command.undo() is True
-        assert editor.canvas.shown_frames == [('idle', 2), ('idle', 0)]
+        assert editor.film_strip_coordinator.notifications == [
+            ('selected', 'idle', 2),
+            ('selected', 'idle', 0),
+        ]
+        assert editor.applying_undo_redo is False
 
-    def test_selection_without_canvas_fails(self, editor):
-        """Without a canvas the selection cannot be shown."""
-        command = FrameSelectionCommand(
-            editor=editor,
-            old_animation='idle',
-            old_frame=0,
-            new_animation='idle',
-            new_frame=1,
-        )
-        editor.canvas = None
-
-        assert command.execute() is False
-
-    def test_show_frame_error_fails_the_selection(self, editor, mocker):
-        """An error from show_frame makes the selection report failure."""
+    def test_a_frame_that_does_not_exist_fails_the_selection(self, editor):
+        """A selection of a missing animation or frame reports failure."""
         command = FrameSelectionCommand(
             editor=editor,
             old_animation='idle',
@@ -343,9 +354,91 @@ class TestFrameSelectionCommand:
             new_animation='missing',
             new_frame=1,
         )
-        mocker.patch.object(editor.canvas, 'show_frame', side_effect=KeyError('missing'))
 
         assert command.execute() is False
+
+
+class _RecordedAction:
+    """An action's command that records its steps and answers each with a given outcome."""
+
+    def __init__(self, *, succeeds=True):
+        self.operation_type = OperationType.FILM_STRIP_ANIMATION_ADD
+        self.timestamp = 1.5
+        self.description = 'Added animation'
+        self.succeeds = succeeds
+        self.steps = []
+
+    def execute(self):
+        """Record a repeat.
+
+        Returns:
+            bool: The outcome it was given.
+
+        """
+        self.steps.append('execute')
+        return self.succeeds
+
+    def undo(self):
+        """Record a reversal.
+
+        Returns:
+            bool: The outcome it was given.
+
+        """
+        self.steps.append('undo')
+        return self.succeeds
+
+
+class TestSelectionRestoringCommand:
+    """One action's step: undo and redo restore the selection around the action too."""
+
+    def test_undo_reverses_then_selects_what_was_selected_before(self, editor):
+        """Undo selects the frame selected before the action, after reversing it."""
+        action = _RecordedAction()
+        command = SelectionRestoringCommand(
+            action=action, editor=editor, selection_before=('idle', 0), selection_after=('idle', 2)
+        )
+
+        assert command.undo() is True
+        assert action.steps == ['undo']
+        assert editor.film_strip_coordinator.notifications == [('selected', 'idle', 0)]
+
+    def test_redo_repeats_then_selects_what_the_action_selected(self, editor):
+        """Redo selects the frame the action selected, after repeating it."""
+        action = _RecordedAction()
+        command = SelectionRestoringCommand(
+            action=action, editor=editor, selection_before=('idle', 0), selection_after=('idle', 2)
+        )
+
+        assert command.execute() is True
+        assert action.steps == ['execute']
+        assert editor.film_strip_coordinator.notifications == [('selected', 'idle', 2)]
+
+    @pytest.mark.parametrize('step', ['execute', 'undo'])
+    def test_a_failed_action_selects_nothing(self, editor, step):
+        """When the action's own step fails, the selection stays as it is."""
+        command = SelectionRestoringCommand(
+            action=_RecordedAction(succeeds=False),
+            editor=editor,
+            selection_before=('idle', 0),
+            selection_after=('idle', 2),
+        )
+
+        assert getattr(command, step)() is False
+        assert editor.film_strip_coordinator.notifications == []
+
+    def test_it_is_named_and_timed_as_its_action(self, editor):
+        """The undo and redo labels and the operation type are the action's."""
+        action = _RecordedAction()
+        command = SelectionRestoringCommand(
+            action=action, editor=editor, selection_before=('idle', 0), selection_after=('idle', 2)
+        )
+
+        assert (command.operation_type, command.timestamp, command.description) == (
+            action.operation_type,
+            action.timestamp,
+            action.description,
+        )
 
 
 class TestFramePasteCommand:
@@ -377,6 +470,33 @@ class TestFramePasteCommand:
         assert frame.duration == pytest.approx(0.5)
         assert editor.canvas.pixels == old_pixels
 
+    def test_undo_acts_on_the_pasted_frame_after_a_frame_goes_in_before_it(self, editor):
+        """A frame inserted before the pasted one: undo restores the pasted frame, now at 2.
+
+        The frame now at 1 (the old frame 0) is left alone.
+        """
+        frames = editor.canvas.animated_sprite.animation_data['idle']
+        pasted_into, old_first = frames[1], frames[0]
+        old_pixels = pasted_into.get_pixel_data()
+        command = FramePasteCommand(
+            editor,
+            animation='idle',
+            frame=1,
+            old_pixels=old_pixels,
+            old_duration=0.5,
+            new_pixels=[BLUE] * (FRAME_WIDTH * FRAME_HEIGHT),
+            new_duration=0.5,
+        )
+        assert command.execute() is True
+        old_first_pixels = old_first.get_pixel_data()
+        frames.insert(0, _make_frame(GREEN))
+
+        assert command.undo() is True
+
+        assert pasted_into.get_pixel_data() == old_pixels
+        assert frames[1] is old_first
+        assert old_first.get_pixel_data() == old_first_pixels
+
     def test_paste_into_other_frame_leaves_canvas_alone(self, editor):
         """Pasting into a frame that is not shown changes only that frame."""
         canvas_pixels_before = list(editor.canvas.pixels)
@@ -397,58 +517,38 @@ class TestFramePasteCommand:
         )
         assert editor.canvas.pixels == canvas_pixels_before
 
-    def test_paste_without_canvas_fails(self, editor):
-        """Without a canvas the paste reports failure."""
-        command = FramePasteCommand(
-            editor,
-            animation='idle',
-            frame=0,
-            old_pixels=[RED] * 4,
-            old_duration=0.5,
-            new_pixels=[BLUE] * 4,
-            new_duration=0.5,
-        )
-        editor.canvas = None
-
-        assert command.execute() is False
-
-    def test_paste_of_malformed_pixels_fails(self, editor):
-        """Pixel data that is not color tuples is reported as a failure."""
-        command = FramePasteCommand(
+    @pytest.mark.expected_log(
+        'WARNING',
+        'bitmappy.history.commands',
+        'The pasted-into frame is no longer in the sprite',
+        count=2,
+    )
+    def test_paste_into_a_deleted_frame_or_animation_fails(self, editor):
+        """A paste into a frame deleted since, alone or with its animation, fails."""
+        animations = editor.canvas.animated_sprite.animation_data
+        into_a_frame_deleted = FramePasteCommand(
             editor,
             animation='idle',
             frame=2,
             old_pixels=[RED] * 4,
             old_duration=0.5,
-            new_pixels=[None],
+            new_pixels=[BLUE] * 4,
             new_duration=0.5,
         )
-
-        assert command.execute() is False
-
-    def test_paste_into_unknown_animation_or_frame_fails(self, editor):
-        """A paste aimed at a missing animation or frame index fails."""
-        unknown_animation = FramePasteCommand(
+        into_an_animation_deleted = FramePasteCommand(
             editor,
-            animation='missing',
+            animation='idle',
             frame=0,
             old_pixels=[RED] * 4,
             old_duration=0.5,
             new_pixels=[BLUE] * 4,
             new_duration=0.5,
         )
-        unknown_frame = FramePasteCommand(
-            editor,
-            animation='idle',
-            frame=3,
-            old_pixels=[RED] * 4,
-            old_duration=0.5,
-            new_pixels=[BLUE] * 4,
-            new_duration=0.5,
-        )
 
-        assert unknown_animation.execute() is False
-        assert unknown_frame.execute() is False
+        animations['idle'].pop(2)
+        assert into_a_frame_deleted.execute() is False
+        del animations['idle']
+        assert into_an_animation_deleted.execute() is False
 
     def test_paste_into_canvas_without_dirty_tracking(self, editor):
         """A canvas with no dirty flags still gets the pasted pixels."""
@@ -552,13 +652,7 @@ class TestFrameAddCommand:
         assert added_frame.get_size() == (FRAME_WIDTH, FRAME_HEIGHT)
         assert added_frame.duration == pytest.approx(1.0)
 
-    def test_add_without_canvas_fails(self, editor):
-        """Without a canvas the frame cannot be added."""
-        command = FrameAddCommand(editor, 0, 'idle', self._frame_data())
-        editor.canvas = None
-
-        assert command.execute() is False
-
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error adding frame')
     def test_add_with_missing_size_fails(self, editor, animated_sprite):
         """Frame data without a size is reported as a failure and adds nothing."""
         command = FrameAddCommand(editor, 0, 'idle', {'pixels': [RED]})
@@ -566,19 +660,18 @@ class TestFrameAddCommand:
         assert command.execute() is False
         assert len(animated_sprite.animation_data['idle']) == 3
 
-    def test_undo_without_canvas_fails(self, editor):
-        """Without a canvas the frame cannot be removed."""
-        command = FrameAddCommand(editor, 0, 'idle', self._frame_data())
-        editor.canvas = None
-
-        assert command.undo() is False
-
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found"
+    )
     def test_undo_for_unknown_animation_fails(self, editor):
         """Removing a frame from an animation that does not exist fails."""
         command = FrameAddCommand(editor, 0, 'missing', self._frame_data())
 
         assert command.undo() is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Frame index 7 out of range for 'idle"
+    )
     def test_undo_out_of_range_fails(self, editor, animated_sprite):
         """Removing a frame index past the end fails and keeps every frame."""
         command = FrameAddCommand(editor, 7, 'idle', self._frame_data())
@@ -586,6 +679,7 @@ class TestFrameAddCommand:
         assert command.undo() is False
         assert len(animated_sprite.animation_data['idle']) == 3
 
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error deleting frame')
     def test_undo_error_while_refreshing_fails(self, editor, mocker):
         """An error from the film strip refresh is reported as a failure."""
         command = FrameAddCommand(editor, 0, 'idle', self._frame_data())
@@ -627,13 +721,11 @@ class TestFrameDeleteCommand:
         assert animated_sprite.frame_manager.current_frame == 0
         assert editor.canvas.shown_frames[-1] == ('idle', 0)
 
-    def test_deleting_last_frame_of_animation_shows_frame_zero(self, editor):
-        """Deleting an animation's only frame leaves the canvas on frame 0."""
-        single_frame_sprite = AnimatedSprite()
-        single_frame_sprite.add_animation('solo', [_make_frame(RED)])
-        single_frame_sprite.frame_manager.current_animation = 'solo'
-        single_frame_editor = _Editor(single_frame_sprite)
-        command = FrameDeleteCommand(single_frame_editor, 0, 'solo', {'width': 2, 'height': 2})
+    def test_deleting_last_frame_of_animation_shows_frame_zero(self, bitmap_editor, tmp_path):
+        """Deleting an animation's only frame leaves the canvas on frame 0 (the real editor)."""
+        open_sprite(editor=bitmap_editor, directory=tmp_path, frame_counts={'solo': 1})
+        single_frame_sprite = bitmap_editor.canvas.animated_sprite
+        command = FrameDeleteCommand(bitmap_editor, 0, 'solo', {'width': 4, 'height': 4})
 
         assert command.execute() is True
         assert single_frame_sprite.animation_data['solo'] == []
@@ -708,21 +800,22 @@ class TestFrameReorderCommand:
         assert FrameReorderCommand(editor, 2, 0, 'idle').execute() is True
         assert _first_pixel_colors(animated_sprite, 'idle') == [BLUE, RED, GREEN]
 
-    def test_reorder_without_canvas_fails(self, editor):
-        """Without a canvas nothing can be reordered."""
-        editor.canvas = None
-
-        assert FrameReorderCommand(editor, 0, 1, 'idle').execute() is False
-
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found"
+    )
     def test_reorder_of_unknown_animation_fails(self, editor):
         """Reordering an animation that does not exist fails."""
         assert FrameReorderCommand(editor, 0, 1, 'missing').execute() is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Frame indices out of range for 'idle"
+    )
     def test_reorder_out_of_range_fails(self, editor, animated_sprite):
         """An index past the end fails and keeps the order."""
         assert FrameReorderCommand(editor, 0, 5, 'idle').execute() is False
         assert _first_pixel_colors(animated_sprite, 'idle') == [RED, GREEN, BLUE]
 
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error reordering frame')
     def test_reorder_widget_error_fails(self, editor, mocker):
         """An error while refreshing the widget is reported as a failure."""
         film_strip_widget = _FilmStripWidget()
@@ -765,8 +858,36 @@ class TestAnimationAddCommand:
         assert sprite_widget.refresh_count == 1
         assert film_strip_sprite.dirty == 1
 
-    def test_undo_deletes_animation_and_reloads_film_strips(self, editor, animated_sprite):
-        """Undo removes the animation and tells the coordinator to rebuild."""
+    def test_restored_frames_draw_their_transparent_and_translucent_pixels(
+        self, editor, animated_sprite
+    ):
+        """Undoing an animation delete restores what each frame drew, not just its pixels.
+
+        The frames were rebuilt on a surface without per-pixel alpha, so the key came back as
+        opaque magenta and a translucent pixel as opaque, though the saved pixels kept alpha.
+        """
+        pixels = [(255, 0, 255, 0), (0, 200, 0, 128), (255, 0, 255, 255), GREEN]
+        command = AnimationAddCommand(
+            editor, 'walk', {'frames': [{'pixels': pixels, 'width': 2, 'height': 2}]}
+        )
+
+        assert command.execute() is True
+
+        (restored,) = animated_sprite.animation_data['walk']
+        image = restored.image
+        assert image.get_flags() & pygame.SRCALPHA
+        assert [tuple(image.get_at((x, y))) for y in range(2) for x in range(2)] == [
+            (255, 0, 255, 0),
+            (0, 200, 0, 128),
+            (255, 0, 255, 255),
+            GREEN,
+        ]
+
+    def test_execute_and_undo_each_rebuild_the_film_strips(self, editor, animated_sprite):
+        """Adding the animation and removing it again each tell the coordinator to rebuild.
+
+        A restored animation (the add's redo, or a delete's undo) gets its own film strip.
+        """
         command = AnimationAddCommand(editor, 'walk', self._animation_data())
         command.execute()
 
@@ -774,30 +895,24 @@ class TestAnimationAddCommand:
         assert 'walk' not in animated_sprite.animation_data
         assert editor.film_strip_coordinator.notifications == [
             ('sprite_loaded', animated_sprite),
+            ('sprite_loaded', animated_sprite),
         ]
 
-    def test_add_without_canvas_fails(self, editor):
-        """Without a canvas the animation cannot be added."""
-        editor.canvas = None
-
-        assert AnimationAddCommand(editor, 'walk', self._animation_data()).execute() is False
-
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error adding animation')
     def test_add_with_missing_size_fails(self, editor):
         """Frame data without a size is reported as a failure."""
         command = AnimationAddCommand(editor, 'walk', {'frames': [{'pixels': [RED]}]})
 
         assert command.execute() is False
 
-    def test_delete_without_canvas_fails(self, editor):
-        """Without a canvas the animation cannot be removed."""
-        editor.canvas = None
-
-        assert AnimationAddCommand(editor, 'walk', {}).undo() is False
-
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found"
+    )
     def test_delete_of_unknown_animation_fails(self, editor):
         """Removing an animation that does not exist fails."""
         assert AnimationAddCommand(editor, 'missing', {}).undo() is False
 
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error deleting animation')
     def test_delete_error_while_reloading_fails(self, editor, mocker):
         """An error while rebuilding the film strips is reported as a failure."""
         mocker.patch.object(
@@ -851,15 +966,20 @@ class TestAnimationDeleteCommand:
         assert command.undo() is True
         assert list(animated_sprite.animation_data) == ['idle', 'walk']
 
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error adding animation')
+    def test_undo_fails_when_the_animation_cannot_be_added_back(self, editor, animated_sprite):
+        """A capture whose frames have no size cannot be rebuilt: the undo fails, adds nothing."""
+        command = AnimationDeleteCommand(editor, 'walk', {'frames': [{'pixels': [RED]}]})
+
+        assert command.undo() is False
+        assert list(animated_sprite.animation_data) == ['idle']
+
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found"
+    )
     def test_execute_of_unknown_animation_fails(self, editor):
         """Deleting an animation that does not exist fails."""
         assert AnimationDeleteCommand(editor, 'missing', {}).execute() is False
-
-    def test_undo_without_canvas_fails(self, editor):
-        """Without a canvas the animation cannot be restored."""
-        editor.canvas = None
-
-        assert AnimationDeleteCommand(editor, 'idle', {'frames': []}).undo() is False
 
 
 class TestAnimationRenameCommand:
@@ -874,12 +994,9 @@ class TestAnimationRenameCommand:
         assert command.undo() is True
         assert list(animated_sprite.animation_data) == ['idle']
 
-    def test_rename_without_canvas_fails(self, editor):
-        """Without a canvas there is nothing to rename."""
-        editor.canvas = None
-
-        assert AnimationRenameCommand(editor, 'idle', 'rest').execute() is False
-
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Cannot rename animation 'idle' to 'walk"
+    )
     def test_rename_onto_existing_name_fails(self, editor, animated_sprite):
         """Renaming onto a name already in use fails and keeps both animations."""
         animated_sprite.add_animation('walk', [_make_frame(RED)])
@@ -923,12 +1040,9 @@ class TestControllerPositionCommand:
         assert command.execute() is True
         assert mode_switcher.get_controller_position(0).position == (3, 2)
 
-    def test_position_without_mode_switcher_fails(self, editor):
-        """Without a mode switcher the position cannot be applied."""
-        command = ControllerPositionCommand(editor, 0, old_position=(0, 0), new_position=(1, 1))
-
-        assert command.execute() is False
-
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.commands', 'Error applying controller position'
+    )
     def test_position_error_fails(self, editor, mocker):
         """An error from the mode switcher is reported as a failure."""
         self._editor_with_controller(editor)
@@ -975,6 +1089,9 @@ class TestControllerModeCommand:
         assert ControllerModeCommand(editor, 0, 'canvas', 'r_slider').execute() is True
         assert mode_switcher.get_controller_mode(0) == ControllerMode.R_SLIDER
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'Invalid controller mode: not_a_mode'
+    )
     def test_invalid_mode_fails(self, editor):
         """A mode name that is not a ControllerMode fails and keeps the mode."""
         mode_switcher = self._editor_with_controller(editor)
@@ -982,25 +1099,11 @@ class TestControllerModeCommand:
         assert ControllerModeCommand(editor, 0, 'canvas', 'not_a_mode').execute() is False
         assert mode_switcher.get_controller_mode(0) == ControllerMode.CANVAS
 
-    def test_mode_without_mode_switcher_fails(self, editor):
-        """Without a mode switcher the mode cannot be applied."""
-        assert ControllerModeCommand(editor, 0, 'canvas', 'film_strip').execute() is False
-
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.commands', 'Error applying controller mode'
+    )
     def test_unregistered_controller_fails(self, editor):
         """A controller the mode switcher does not know is reported as a failure."""
         self._editor_with_controller(editor)
 
         assert ControllerModeCommand(editor, 9, 'canvas', 'film_strip').execute() is False
-
-
-class TestFrameCopyCommand:
-    """Test the informational frame-copy command."""
-
-    def test_copy_is_informational(self, editor, animated_sprite):
-        """Execute and undo succeed without changing any frame."""
-        command = FrameCopyCommand(editor, 1, 'idle', {'pixels': [GREEN] * 4})
-
-        assert command.description == "Copied frame 1 from 'idle'"
-        assert command.execute() is True
-        assert command.undo() is True
-        assert _first_pixel_colors(animated_sprite, 'idle') == [RED, GREEN, BLUE]

@@ -248,7 +248,8 @@ class PhysicsBody:
         Args:
             world_x: Initial X position.
             world_y: Initial Y position.
-            friction: Friction coefficient (0.0 to 1.0).
+            friction: Friction coefficient (0.0 to 1.0): the fraction of velocity removed per
+                1/60 s, at any frame rate (``FrictionBehavior``).
 
         Returns:
             A configured PhysicsBody.

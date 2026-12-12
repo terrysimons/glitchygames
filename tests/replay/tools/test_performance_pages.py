@@ -196,6 +196,9 @@ def published_and_pending(*, tmp_path: Path) -> tuple[Path, Path, list[LedgerRow
     return clone, pending, [older, live_row(), newer, demo]
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
+)
 def test_the_ledgers_merge_into_the_directory_with_a_page_per_recording(tmp_path, caplog):
     """The merged ledger (by the published one's name) and one graph page per recording."""
     clone, pending, rows = published_and_pending(tmp_path=tmp_path)
@@ -250,6 +253,9 @@ def test_the_ledgers_merge_into_the_directory_with_a_page_per_recording(tmp_path
     assert again.written == ()
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
+)
 def test_the_engines_published_build_leaves_out_rows_from_uncommitted_changes(tmp_path):
     """The merged ledger and every graph lose the trial; the rest is kept."""
     clone, pending, rows = published_and_pending(tmp_path=tmp_path)
@@ -498,6 +504,9 @@ def assert_the_pages_flag_writes_what_the_command_writes(
     assert f'{summary} into command-pages' in capsys.readouterr().out
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
+)
 def test_report_and_performance_pages_as_a_flag_and_a_command(
     tmp_path, capsys, monkeypatch, stand_in_game
 ):
@@ -517,6 +526,9 @@ def test_report_and_performance_pages_as_a_flag_and_a_command(
     )
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
+)
 def test_performance_pages_never_builds_the_game(mocker, tmp_path, monkeypatch, capsys):
     """``--performance-pages`` on a game runs while the engine is built: no pygame, no scene."""
     from glitchygames.replay.tools.golden_traces import GoldenTraceEngine

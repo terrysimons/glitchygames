@@ -264,7 +264,8 @@ pulse = Instrument(wave='pulse_25', envelope='pluck')               # how it sou
 
 audio.sound(pulse, pitch='C5')                                      # one note
 audio.sound(pulse, notes='B5:0.06 E6:0.18')                         # a melody: the coin
-audio.sound(pulse, chord=('C4', 'E4', 'G4'), length=0.5)            # notes together
+chords = Instrument(wave='pulse_25', envelope='pluck', normalize=True)
+audio.sound(chords, chord=('C4', 'E4', 'G4'), length=0.5)           # notes together
 
 thick = Instrument(sources={
     'a': Wave('saw'),
@@ -278,7 +279,8 @@ audio.sound(thick, pitch=Hz(110))                                   # all three 
   of `(pitch, seconds)` pairs, where a pitch may be a note, `Hz`, `Midi` or scale step (§4.1). The
   notes are baked into one sound, sample-accurately.
 - `chord` plays its pitches together. In a baked sound they are rendered together into one
-  voice's audio.
+  voice's audio. Their levels add: three notes at full level peak near 3 and clip (§6.5), so a
+  chord's instrument is normalized or its sources' levels lowered.
 - `transpose=semitones` shifts a `notes` or `chord` sound. `pitch` with `notes` or `chord` is a
   `ValueError` (use `transpose`).
 - An **unpitched** instrument (noise, the CRT static, an explosion) needs no pitch. If given, its

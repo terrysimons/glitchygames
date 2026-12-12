@@ -17,6 +17,7 @@ from .constants import (
     RED,
     RGB_COMPONENT_COUNT,
     RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
     WHITE,
     YELLOW,
 )
@@ -43,6 +44,7 @@ __all__ = [
     'RGBA_COMPONENT_COUNT',
     'RGB_COMPONENT_COUNT',
     'SYSTEM',
+    'TRANSPARENCY_KEY_COLOR',
     'VGA',
     'WHITE',
     'YELLOW',

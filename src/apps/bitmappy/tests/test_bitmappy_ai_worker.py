@@ -110,7 +110,7 @@ class TestInitializeAiClient:
         create_chat_client.assert_called_once_with(timeout_seconds=AI_TIMEOUT)
 
     def test_a_service_that_is_not_installed_gives_no_client(self, mocker, caplog):
-        """No installed service: the failure is logged and there is no client."""
+        """No installed service is a supported setup: AI is off, said at info, no traceback."""
         from glitchygames.ai.local_service import LocalAIServiceNotInstalledError
 
         mocker.patch(
@@ -118,90 +118,14 @@ class TestInitializeAiClient:
             side_effect=LocalAIServiceNotInstalledError('not installed'),
         )
 
-        with caplog.at_level(logging.ERROR, logger=LOG.name):
+        with caplog.at_level(logging.INFO, logger=LOG.name):
             assert ai_worker._initialize_ai_client(LOG) is None
 
-        assert 'AI features disabled' in caplog.text
-
-
-class TestQueryModelCapabilities:
-    """Test _query_model_capabilities."""
-
-    def test_two_numbers_give_context_size_and_output_limit(self, mocker):
-        """A 'context,output' answer is parsed into both limits."""
-        completions = FakeCompletions(response=_response_with_content('200000,64000'))
-
-        capabilities = ai_worker._query_model_capabilities(LOG, _client_with(completions))
-
-        assert capabilities == {
-            'max_tokens': 64000,
-            'context_size': 200000,
-            'output_limit': 64000,
-        }
-        assert completions.calls[0]['max_tokens'] == 256
-
-    def test_response_without_choices_has_unknown_max_tokens(self):
-        """An empty answer leaves max_tokens unknown."""
-        completions = FakeCompletions(response=SimpleNamespace(choices=[]))
-
-        assert ai_worker._query_model_capabilities(LOG, _client_with(completions)) == {
-            'max_tokens': None,
-        }
-
-    def test_message_without_content_has_unknown_max_tokens(self):
-        """A choice whose message has no content (the message's content is None) is no answer.
-
-        It used to reach _parse_capabilities_response, which raised AttributeError on None.
-        """
-        completions = FakeCompletions(response=_response_with_content(None))
-
-        assert ai_worker._query_model_capabilities(LOG, _client_with(completions)) == {
-            'max_tokens': None,
-        }
-
-
-class TestParseCapabilitiesResponse:
-    """Test ai_worker._parse_capabilities_response's unparseable answers."""
-
-    @pytest.mark.parametrize('content', ['65536,8192,1', 'lots,8192', '8192,', ''])
-    def test_anything_but_one_or_two_numbers_cannot_be_parsed(self, content):
-        """Three numbers, a word or an empty part give no max tokens and keep the answer."""
-        assert ai_worker._parse_capabilities_response(LOG, content) == {
-            'max_tokens': None,
-            'raw_response': content,
-        }
-
-
-class TestGetModelCapabilities:
-    """Test _get_model_capabilities."""
-
-    def test_without_a_client_uses_default_capabilities(self, mocker):
-        """When the local service is not installed the defaults are returned."""
-        mocker.patch.object(ai_worker, '_initialize_ai_client', return_value=None)
-
-        assert ai_worker._get_model_capabilities(LOG) == {'max_tokens': 8192, 'num_ctx': 65536}
-
-    def test_with_a_client_queries_the_model(self, mocker):
-        """With a client, the model is asked for its limits."""
-        completions = FakeCompletions(response=_response_with_content('1024'))
-        mocker.patch.object(
-            ai_worker,
-            '_initialize_ai_client',
-            return_value=_client_with(completions),
-        )
-
-        assert ai_worker._get_model_capabilities(LOG) == {'max_tokens': 1024}
-
-    def test_connection_failure_gives_unknown_max_tokens(self, mocker):
-        """A connection error while querying is logged and yields unknown limits."""
-        completions = FakeCompletions(error=ConnectionError('refused'))
-        mocker.patch.object(
-            ai_worker,
-            '_initialize_ai_client',
-            return_value=_client_with(completions),
-        )
-
-        assert ai_worker._get_model_capabilities(LOG) == {'max_tokens': None}
+        (record,) = [
+            record for record in caplog.records if 'AI features disabled' in record.message
+        ]
+        assert record.levelno == logging.INFO
+        assert record.exc_info is None
 
 
 class TestIsNonRetryableAiError:
@@ -213,8 +137,7 @@ class TestIsNonRetryableAiError:
 
     def test_error_without_an_integer_status_is_retried(self):
         """A status code that is not an integer says nothing, so the error is retried."""
-        error = RuntimeError('odd')
-        error.status_code = 'unknown'  # type: ignore[attr-defined]
+        error = ProviderError('odd', status_code='unknown')
 
         assert ai_worker._is_non_retryable_ai_error(error) is False
 
@@ -230,10 +153,18 @@ class TestIsNonRetryableAiError:
     )
     def test_client_errors_stop_except_transient_ones(self, status_code, non_retryable):
         """4xx errors give up, except timeouts, conflicts and rate limits; 5xx retry."""
-        error = RuntimeError('http')
-        error.status_code = int(status_code)  # type: ignore[attr-defined]
+        error = ProviderError('http', status_code=int(status_code))
 
         assert ai_worker._is_non_retryable_ai_error(error) is non_retryable
+
+
+class ProviderError(RuntimeError):
+    """An AI provider's error: its HTTP status, as the providers' client errors carry one."""
+
+    def __init__(self, message: str, *, status_code: object) -> None:
+        """Make the error with its message and status."""
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class TestMakeAiApiCall:
@@ -267,6 +198,7 @@ class TestMakeAiApiCall:
         ]
         assert [record.levelno for record in argument_records] == [logging.DEBUG]
 
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.00 seconds')
     def test_failed_call_is_reraised(self):
         """An error from the API propagates to the retry logic."""
         completions = FakeCompletions(error=ConnectionError('down'))
@@ -274,6 +206,7 @@ class TestMakeAiApiCall:
         with pytest.raises(ConnectionError, match='down'):
             ai_worker._make_ai_api_call(_request(), _client_with(completions), LOG)
 
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.00 seconds')
     def test_failed_call_is_logged_once(self, caplog):
         """A failed call logs one error record with its traceback (BUGS.md #178 item 8)."""
         completions = FakeCompletions(error=ConnectionError('down'))
@@ -285,6 +218,7 @@ class TestMakeAiApiCall:
         assert len(error_records) == 1
         assert error_records[0].exc_info is not None
 
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.00 seconds')
     def test_completions_without_create_fails(self):
         """A client with no create() cannot make the call."""
         with pytest.raises(AttributeError):
@@ -314,14 +248,19 @@ def _retrying(*, outcomes: list[object]) -> tuple[Callable[[], object], list[flo
             raise outcome
         return outcome
 
-    decorated = ai_worker._create_ai_retry_decorator(LOG)(api_call)
-    decorated.retry.sleep = waits.append  # type: ignore[attr-defined]
+    decorated = ai_worker._create_ai_retry_decorator(LOG, sleep=waits.append)(api_call)
     return decorated, waits, calls
 
 
 class TestCreateAiRetryDecorator:
     """Test _create_ai_retry_decorator: exponential retries of retryable AI errors."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test.ai_worker', 'AI request failed (attempt 1), retrying in'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'test.ai_worker', 'AI request failed (attempt 2), retrying in'
+    )
     def test_a_retryable_error_is_retried_with_exponential_waits(self):
         """Server errors are retried after AI_BASE_DELAY, then twice that, and so on."""
         decorated, waits, calls = _retrying(
@@ -332,6 +271,9 @@ class TestCreateAiRetryDecorator:
         assert len(calls) == 3
         assert waits == [ai_worker.AI_BASE_DELAY, 2 * ai_worker.AI_BASE_DELAY]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.ai_worker', 'AI request failed permanently after 5 attempts: busy 4'
+    )
     def test_it_gives_up_after_the_last_attempt_and_reraises(self, caplog):
         """After AI_MAX_RETRIES attempts the last error is raised and the give-up is logged."""
         decorated, waits, calls = _retrying(
@@ -346,6 +288,9 @@ class TestCreateAiRetryDecorator:
         assert all(wait <= ai_worker.AI_MAX_DELAY for wait in waits)
         assert 'failed permanently' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.ai_worker', 'AI request failed permanently (not retryable): bad request'
+    )
     def test_a_non_retryable_error_is_not_retried(self):
         """A client error (bad request) is raised at once, with no wait."""
         decorated, waits, calls = _retrying(outcomes=[ValueError('bad request')])
@@ -368,6 +313,11 @@ class TestProcessAiRequest:
 
         assert response == AIResponse(content='[sprite]\nname = "x"')
 
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'AI request failed permanently')
+    @pytest.mark.expected_log(
+        'ERROR', 'test.ai_worker', 'AI request failed permanently (not retryable): bad request'
+    )
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.00 seconds')
     def test_api_error_becomes_an_error_response(self):
         """An error from the API is reported back as an error response, not raised."""
         completions = FakeCompletions(error=ValueError('bad request'))
@@ -451,12 +401,13 @@ class TestRunAiWorker:
         request_queue.put(_request('second'))
         request_queue.put(None)
 
-        ai_worker.run_ai_worker(request_queue, response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(request_queue, response_queue)
 
         assert response_queue.get_nowait() == ('first', AIResponse(content='[sprite]'))
         assert response_queue.get_nowait() == ('second', AIResponse(content='[sprite]'))
         assert response_queue.empty()
 
+    @pytest.mark.expected_log('ERROR', 'game.ai', 'Error processing AI request')
     def test_request_error_is_answered_with_an_error_response(self, mocker):
         """An error while processing a request sends that request an error response."""
         mocker.patch.object(ai_worker, '_initialize_ai_client', return_value=None)
@@ -466,7 +417,7 @@ class TestRunAiWorker:
         request_queue.put(_request('broken'))
         request_queue.put(None)
 
-        ai_worker.run_ai_worker(request_queue, response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(request_queue, response_queue)
 
         assert response_queue.get_nowait() == (
             'broken',
@@ -474,6 +425,9 @@ class TestRunAiWorker:
         )
         assert response_queue.empty()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.ai', 'The AI request queue cannot be read; stopping the AI worker'
+    )
     def test_queue_error_before_any_request_sends_nothing(self, mocker):
         """A failed read with no request yet has no one to answer."""
         mocker.patch.object(ai_worker, '_initialize_ai_client', return_value=None)
@@ -492,10 +446,16 @@ class TestRunAiWorker:
 
         response_queue: queue.Queue = queue.Queue()
 
-        ai_worker.run_ai_worker(FailingOnceQueue(), response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(FailingOnceQueue(), response_queue)
 
         assert response_queue.empty()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.ai', 'The AI request queue cannot be read; stopping the AI worker'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.ai', 'AI client not available, returning empty response'
+    )
     def test_queue_error_after_a_request_does_not_answer_it_again(self, mocker):
         """A failed read after an answered request sends that request nothing more.
 
@@ -521,7 +481,7 @@ class TestRunAiWorker:
 
         response_queue: queue.Queue = queue.Queue()
 
-        ai_worker.run_ai_worker(FailingSecondReadQueue(), response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(FailingSecondReadQueue(), response_queue)
 
         assert response_queue.get_nowait() == (
             'first',
@@ -529,6 +489,9 @@ class TestRunAiWorker:
         )
         assert response_queue.empty()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.ai', 'The AI request queue cannot be read; stopping the AI worker'
+    )
     @pytest.mark.parametrize('error_type', [ValueError, OSError, EOFError])
     def test_a_permanently_broken_queue_stops_the_worker(self, mocker, error_type):
         """A queue whose every get() fails ends the worker after one read (BUGS.md #178.7).
@@ -551,17 +514,18 @@ class TestRunAiWorker:
         broken_queue = BrokenQueue()
         response_queue: queue.Queue = queue.Queue()
 
-        ai_worker.run_ai_worker(broken_queue, response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(broken_queue, response_queue)
 
         assert broken_queue.reads == 1
         assert response_queue.empty()
 
+    @pytest.mark.expected_log('ERROR', 'game.ai', 'Fatal error in AI worker process')
     def test_client_initialization_failure_is_fatal(self, mocker):
         """An OSError while creating the client ends the worker with that error."""
         mocker.patch.object(ai_worker, '_initialize_ai_client', side_effect=OSError('no client'))
 
         with pytest.raises(OSError, match='no client'):
-            ai_worker.run_ai_worker(queue.Queue(), queue.Queue())  # type: ignore[arg-type]
+            ai_worker.run_ai_worker(queue.Queue(), queue.Queue())
 
 
 class TestImportWithoutTenacity:

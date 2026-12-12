@@ -34,6 +34,8 @@ from glitchygames.sources import (
 )
 from glitchygames.state import MemorySaveManager
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # Every door and clock module, each imported first and alone in a fresh interpreter: an import
 # cycle between them fails here instead of at game start (layering rule, core Task 2)
 DOOR_MODULES = (
@@ -126,6 +128,19 @@ def test_raw_sleep_is_time_sleep(mocker):
     mocker.patch.object(clock, 'time', types.SimpleNamespace(sleep=sleep))
     clock.raw_sleep(0.25)
     sleep.assert_called_once_with(0.25)
+
+
+def test_raw_ticks_milliseconds_is_pygames_ticks(mocker):
+    """raw_ticks_milliseconds() reads pygame's clock, pygame.time.get_ticks."""
+    mocker.patch.object(pygame.time, 'get_ticks', return_value=1234)
+    assert clock.raw_ticks_milliseconds() == 1234
+
+
+def test_raw_delay_is_pygames_delay(mocker):
+    """raw_delay(milliseconds) sleeps on pygame's clock, through pygame.time.delay."""
+    delay = mocker.patch.object(pygame.time, 'delay')
+    clock.raw_delay(16)
+    delay.assert_called_once_with(16)
 
 
 def test_raw_wall_clock_time_is_real_now_even_in_a_replay():

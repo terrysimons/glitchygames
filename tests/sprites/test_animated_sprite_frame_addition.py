@@ -20,7 +20,8 @@ def _solid_rgb(image: pygame.Surface) -> tuple[int, int, int]:
     unique_colors = {tuple(int(channel) for channel in pixel) for pixel in pixels}
     assert len(unique_colors) == 1, f'expected one color, got {sorted(unique_colors)}'
     (only_color,) = unique_colors
-    return only_color
+    red, green, blue = only_color
+    return red, green, blue
 
 
 class TestAnimatedSpriteFrameAddition:
