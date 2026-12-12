@@ -308,12 +308,19 @@ def test_a_lost_connection_is_retried(service, started_link, mocker):
 
 
 def test_a_service_that_is_down_is_retried_without_error(started_link, mocker):
-    """Nothing listening is only a state, on the link's thread."""
+    """Nothing listening is only a state, on the link's thread.
+
+    Refused at once, not by a real closed port: on Windows a refused connect takes seconds, and the
+    stop at the end must not land inside one, or its wait for the thread runs out (the leaked-state
+    guard gives this thread no grace).
+    """
+    attempts = refuse_every_connection_at_once(mocker)
     mocker.patch.object(ai_link, 'RECONNECT_DELAY_SECONDS', 0.01)
 
     link = started_link(session_url='ws://127.0.0.1:9/v1/session')
 
     wait_until(lambda: link.state is LinkState.RECONNECTING)
+    wait_until(lambda: attempts.call_count >= 2)
 
 
 def refuse_every_connection_at_once(mocker: MockerFixture) -> Any:
