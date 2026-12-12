@@ -35,12 +35,13 @@ from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.frame_operations import FrameOperationManager
 from bitmappy.history.undo_redo import OperationType
 from bitmappy.models import AIRequestState, AIResponse
+from bitmappy.scroll_arrow import ScrollArrowSprite
 from bitmappy.slider_manager import SliderManager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
-from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.checkerboard import (
     CHECKERBOARD_DARK,
     CHECKERBOARD_LIGHT,
@@ -72,9 +73,8 @@ def _setup_sliders(editor, mocker):
         ('alpha_slider', 255, '255', (13, 540, 256, 9), 'alpha_slider_bbox', (10, 538, 260, 13)),
     ]
 
-    # Create a SliderManager for the editor (bypass __init__ to avoid real setup)
-    slider_manager = SliderManager.__new__(SliderManager)
-    slider_manager.editor = editor
+    # The real __init__ (it only declares the manager's own state); setup is not run
+    slider_manager = SliderManager(editor)
     slider_manager.log = mocker.Mock()
 
     for slider_name, value, text, text_rect, bbox_name, bbox_rect in slider_configs:
@@ -95,12 +95,6 @@ def _setup_sliders(editor, mocker):
         # Bounding boxes are now owned by the SliderManager
         setattr(slider_manager, bbox_name, bbox)
 
-    # Initialize SliderManager labels as None (they'd be created during setup)
-    slider_manager.alpha_label = None
-    slider_manager.red_label = None
-    slider_manager.green_label = None
-    slider_manager.blue_label = None
-
     editor._slider_manager = slider_manager
 
 
@@ -114,8 +108,10 @@ def _setup_canvas(editor, mocker):
     editor.canvas.pixels = [(255, 0, 255)] * (32 * 32)
     editor.canvas.current_animation = 'default'
     editor.canvas.current_frame = 0
-    # No pan gesture in progress, as on a real canvas (a Mock attribute would look like one)
+    # No pan gesture in progress and not erasing, as on a real canvas (a Mock attribute would
+    # look like one, and is truthy)
     editor.canvas.pan_session = None
+    editor.canvas.erasing = False
     editor.canvas.pixel_width = 10
     editor.canvas.pixel_height = 10
     editor.canvas.rect = pygame.Rect(0, 24, 320, 320)
@@ -153,7 +149,6 @@ def _setup_editor_state(editor, mocker):
     editor.canvas_operation_tracker = mocker.Mock()
     editor.film_strip_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
-    editor.current_pixel_changes = []
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
@@ -168,6 +163,9 @@ def _setup_editor_state(editor, mocker):
     editor.film_strips = {}
     editor.film_strip_sprites = {}
     editor.film_strip_scroll_offset = 0
+    # Set by the real __init__ (None until the strips and their arrow are made)
+    editor.scroll_up_arrow = None
+    editor.film_strip_widget = None
     editor.max_visible_strips = 2
     editor.is_dragging_film_strips = False
     editor.film_strip_drag_start_y = None
@@ -195,6 +193,16 @@ def _setup_editor_state(editor, mocker):
     editor._last_debug_controller_frame = -1
     editor._last_debug_keyboard_animation = ''
     editor._last_debug_keyboard_frame = -1
+    _setup_late_state(editor)
+
+
+def _setup_late_state(editor):
+    """Declare what the real __init__ sets to its empty value (voice, dialog, debug state)."""
+    editor.voice_manager = None
+    editor.confirmation_dialog = None
+    editor._debug_animation_counter = 0
+    editor._last_animation_log_time = None
+    editor._last_animation_frame = None
 
 
 def _setup_ai_state(editor, mocker):
@@ -551,10 +559,13 @@ class TestUpdateFilmStripVisibility:
 class TestNavigateFrame:
     """Tests for _navigate_frame."""
 
-    def test_no_canvas_does_nothing(self, mock_editor):
-        """Does nothing when canvas is not available."""
-        mock_editor.canvas = None
+    def test_animation_with_no_frames_does_nothing(self, mock_editor):
+        """An animation with no frames has nowhere to go."""
+        mock_editor.canvas.current_animation = 'empty'
+        mock_editor.canvas.animated_sprite._animations = {'empty': []}
+        mock_editor.selected_frame = 0
         mock_editor.film_strip_coordinator._navigate_frame(1)
+        assert mock_editor.selected_frame == 0
 
     def test_no_current_animation(self, mock_editor):
         """Does nothing when no animation is selected."""
@@ -771,10 +782,13 @@ class TestSwitchToFilmStrip:
 class TestScrollToCurrentAnimation:
     """Tests for _scroll_to_current_animation."""
 
-    def test_no_canvas(self, mock_editor):
-        """Does nothing when canvas is not available."""
-        mock_editor.canvas = None
+    def test_animation_missing_from_the_sprite(self, mock_editor):
+        """Does nothing when the canvas's animation is not one of the sprite's."""
+        mock_editor.canvas.current_animation = 'missing'
+        mock_editor.canvas.animated_sprite._animations = {'a': []}
+        mock_editor.film_strip_scroll_offset = 1
         mock_editor.film_strip_coordinator.scroll_to_current_animation()
+        assert mock_editor.film_strip_scroll_offset == 1
 
     def test_no_current_animation(self, mock_editor):
         """Does nothing when no animation is selected."""
@@ -989,7 +1003,7 @@ class TestSingleClickTimer:
 
         frame_operations = mock_editor._frame_operations
         submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes = [(0, 0, (255, 0, 0), (0, 0, 0))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
         mock_editor.pixel_change_timer = 0.0
 
         sources.advance_frame_clock(seconds=PIXEL_CHANGE_DEBOUNCE_SECONDS * 2)
@@ -1002,7 +1016,7 @@ class TestSingleClickTimer:
         """Within the debounce the single pixel waits (it may become a drag)."""
         frame_operations = mock_editor._frame_operations
         submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes = [(0, 0, (255, 0, 0), (0, 0, 0))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
         mock_editor.pixel_change_timer = 0.0
 
         frame_operations.check_single_click_timer()
@@ -1136,15 +1150,13 @@ class TestSelectionNotRecorded:
             ('walk', 2),
         )
 
-    def test_an_editor_without_undo_history_pauses_too(self, mock_editor):
-        """Without an undo manager there is no step to wrap; selections are still paused."""
-        if hasattr(mock_editor, 'undo_redo_manager'):
-            del mock_editor.undo_redo_manager
-
+    def test_a_block_that_pushes_no_step_pauses_and_wraps_nothing(self, mock_editor):
+        """A block that records no step has nothing to wrap; selections are still paused."""
         with mock_editor.selection_not_recorded():
             assert mock_editor.selection_recording_paused is True
 
         assert mock_editor.selection_recording_paused is False
+        assert mock_editor.undo_redo_manager.undo_stack == []
 
 
 class TestFrameSelectionCommandUndoRedo:
@@ -1294,7 +1306,7 @@ class TestUpdateFilmStrips:
         mock_strip = mocker.Mock()
         mock_editor.film_strip_sprites = {'default': mock_sprite}
         mock_editor.film_strips = {'default': mock_strip}
-        mock_editor.film_strip_coordinator._update_film_strips_for_pixel_update()
+        mock_editor.film_strip_coordinator.update_film_strips_for_pixel_update()
         mock_strip.mark_dirty.assert_called_once()
 
     def test_update_for_animated_sprite_update(self, mock_editor, mocker):
@@ -1380,10 +1392,14 @@ class TestAnimationRename:
         mock_editor.on_animation_rename('nonexistent', 'new_name')
         # Should not raise
 
-    def test_get_sprite_to_update(self, mock_editor):
-        """Returns canvas animated_sprite for rename."""
-        result = mock_editor.film_strip_coordinator._get_sprite_to_update_for_rename()
-        assert result == mock_editor.canvas.animated_sprite
+    def test_rename_renames_the_canvas_sprite(self, mock_editor):
+        """The rename goes to the canvas's own animated sprite."""
+        mock_editor.canvas.animated_sprite._animations = {'old': []}
+        mock_editor.canvas.current_animation = 'other'
+        mock_editor.film_strip_coordinator.on_animation_rename('old', 'new')
+        mock_editor.canvas.animated_sprite.rename_animation.assert_called_once_with(
+            old_name='old', new_name='new'
+        )
 
 
 # ===========================================================================
@@ -1522,17 +1538,23 @@ class TestAiMethods:
 
 
 class TestUpdateAiSpritePosition:
-    """Tests for _update_ai_sprite_position."""
+    """Tests for update_ai_sprite_position."""
 
     def test_updates_positions_with_color_well(self, mock_editor):
         """Updates AI sprite positions based on color well position."""
-        mock_editor._update_ai_sprite_position()
+        mock_editor.update_ai_sprite_position()
         # Should update rect positions without raising
 
-    def test_no_ai_label(self, mock_editor):
-        """Does nothing when AI label is not initialized."""
-        del mock_editor.ai_label
-        mock_editor._update_ai_sprite_position()
+    def test_the_ai_panel_follows_a_resized_canvas(self, bitmap_editor):
+        """After the canvas grows, the AI text box and its label move to the new panel."""
+        from bitmappy import editor_setup
+
+        bitmap_editor.canvas.rect.width += 64
+
+        bitmap_editor.update_ai_sprite_position()
+
+        assert bitmap_editor.debug_text.rect == editor_setup.editor_ai_panel_rect(bitmap_editor)
+        assert bitmap_editor.ai_label.rect.bottom == bitmap_editor.debug_text.rect.top
 
     def test_positions_below_second_strip(self, mock_editor, mocker):
         """Positions AI sprite below second film strip."""
@@ -1541,7 +1563,7 @@ class TestUpdateAiSpritePosition:
         strip2 = mocker.Mock()
         strip2.rect = pygame.Rect(400, 150, 400, 145)
         mock_editor.film_strips = {'a': strip1, 'b': strip2}
-        mock_editor._update_ai_sprite_position()
+        mock_editor.update_ai_sprite_position()
         # Should calculate position below second strip
 
 
@@ -1578,7 +1600,7 @@ class TestOnNewFileEvent:
         mocker.patch.object(mock_editor, '_create_fresh_animated_sprite')
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
         mocker.patch.object(mock_editor, 'clear_ai_sprite_box')
-        mocker.patch.object(mock_editor, '_update_ai_sprite_position')
+        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
         mock_editor.on_new_file_event('16x16')
         mock_editor._reset_canvas_for_new_file.assert_called_once()
 
@@ -1600,7 +1622,7 @@ class TestOnNewFileEvent:
         mocker.patch.object(mock_editor, '_create_fresh_animated_sprite')
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
         mocker.patch.object(mock_editor, 'clear_ai_sprite_box')
-        mocker.patch.object(mock_editor, '_update_ai_sprite_position')
+        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
         mock_editor.on_new_file_event('32x32')
         assert len(mock_editor._ai_integration.pending_ai_requests) == 0
 
@@ -1768,7 +1790,7 @@ class TestOnMouseButtonUpEvent:
     def test_mouse_up_resets_drag_state(self, mock_editor, mocker):
         """Mouse button up always resets the drag operation flag."""
         mock_editor._is_drag_operation = True
-        mock_editor.current_pixel_changes = []
+        mock_editor.current_pixel_changes_dict = {}
         # all_sprites is iterated in on_mouse_button_up_event, make it iterable
         mock_editor.all_sprites = []
         event = _make_event(pos=(0, 0))
@@ -1814,7 +1836,7 @@ class TestSliderBboxHover:
     def test_hover_shows_border(self, mock_editor, mocker):
         """Hovering draws a 2-pixel border in the colour and leaves the inside transparent."""
         mock_editor._slider_manager._update_slider_bbox_hover(
-            'red_slider_bbox',
+            mock_editor._slider_manager.red_slider_bbox,
             is_hovered=True,
             border_color=(255, 0, 0),
         )
@@ -1831,7 +1853,7 @@ class TestSliderBboxHover:
         """Hides border on unhover."""
         mock_editor._slider_manager.red_slider_bbox.visible = True
         mock_editor._slider_manager._update_slider_bbox_hover(
-            'red_slider_bbox',
+            mock_editor._slider_manager.red_slider_bbox,
             is_hovered=False,
             border_color=(255, 0, 0),
         )
@@ -1843,7 +1865,7 @@ class TestSliderBboxHover:
         bbox.visible = True
         bbox.dirty = 0
         mock_editor._slider_manager._update_slider_bbox_hover(
-            'red_slider_bbox',
+            mock_editor._slider_manager.red_slider_bbox,
             is_hovered=True,
             border_color=(255, 0, 0),
         )
@@ -1851,13 +1873,15 @@ class TestSliderBboxHover:
         assert bbox.dirty == 0
         assert bbox.image.get_at((0, 0)).a == 0
 
-    def test_nonexistent_bbox(self, mock_editor):
-        """Does nothing when bbox attribute does not exist."""
+    def test_a_box_not_set_up_yet_is_skipped(self, mock_editor):
+        """Before setup_sliders_and_color_well a box is None: hovering draws nothing."""
+        mock_editor._slider_manager.red_slider_bbox = None
         mock_editor._slider_manager._update_slider_bbox_hover(
-            'nonexistent_bbox',
+            mock_editor._slider_manager.red_slider_bbox,
             is_hovered=True,
             border_color=(255, 0, 0),
         )
+        assert mock_editor._slider_manager.red_slider_bbox is None
 
 
 # ===========================================================================
@@ -1870,17 +1894,18 @@ class TestSliderTextHoverBorder:
 
     def test_add_hover_border(self, mock_editor, mocker):
         """Adds white border on hover."""
-        mock_editor.red_slider.text_sprite.hover_border_added = False
-        del mock_editor.red_slider.text_sprite.hover_border_added
         text_image = pygame.Surface((50, 10), flags=0, depth=32)
         text_image.fill((0, 0, 0))
         mock_editor.red_slider.text_sprite.image = text_image
         mock_editor.red_slider.text_sprite.rect = pygame.Rect(0, 0, 50, 10)
         mock_editor._slider_manager._update_slider_text_hover_border(
-            'red_slider',
+            mock_editor.red_slider,
             is_text_hovered=True,
         )
-        assert mock_editor.red_slider.text_sprite.hover_border_added is True
+        assert (
+            mock_editor.red_slider.text_sprite
+            in mock_editor._slider_manager.text_boxes_with_hover_border
+        )
         assert mock_editor.red_slider.text_sprite.dirty == 1
         # A white 2-pixel border around the text, the inside left as it was
         for border_pixel in ((0, 0), (1, 1), (49, 9), (25, 0), (0, 5)):
@@ -1888,20 +1913,23 @@ class TestSliderTextHoverBorder:
         assert tuple(text_image.get_at((25, 5)))[:3] == (0, 0, 0)
 
     def test_remove_hover_border(self, mock_editor, mocker):
-        """Removes hover border when no longer hovering."""
-        mock_editor.red_slider.text_sprite.hover_border_added = True
+        """Removes hover border when no longer hovering, redrawing the text."""
+        text_sprite = mock_editor.red_slider.text_sprite
+        mock_editor._slider_manager.text_boxes_with_hover_border.add(text_sprite)
         mock_editor._slider_manager._update_slider_text_hover_border(
-            'red_slider',
+            mock_editor.red_slider,
             is_text_hovered=False,
         )
-        assert mock_editor.red_slider.text_sprite.hover_border_added is False
+        assert text_sprite not in mock_editor._slider_manager.text_boxes_with_hover_border
+        text_sprite.update_text.assert_called_once_with(text_sprite.text)
 
-    def test_nonexistent_slider(self, mock_editor):
-        """Does nothing for nonexistent slider."""
+    def test_leaving_a_text_box_without_a_border_redraws_nothing(self, mock_editor):
+        """A text box that never had the border is left alone when not hovered."""
         mock_editor._slider_manager._update_slider_text_hover_border(
-            'nonexistent_slider',
-            is_text_hovered=True,
+            mock_editor.red_slider,
+            is_text_hovered=False,
         )
+        mock_editor.red_slider.text_sprite.update_text.assert_not_called()
 
 
 # ===========================================================================
@@ -1980,8 +2008,8 @@ class TestCheckCurrentFrameHasContent:
         assert result is True
 
     def test_no_canvas(self, mock_editor):
-        """Returns False when canvas is not available."""
-        del mock_editor.canvas
+        """Returns False while the editor has no canvas (AIEditorContext's canvas is None)."""
+        mock_editor.canvas = None
         result = mock_editor._ai_integration._check_current_frame_has_content()
         assert result is False
 
@@ -2282,19 +2310,21 @@ class TestEnsureDefaultAnimationExists:
 
     def test_already_has_animations(self, mock_editor, mocker):
         """Does nothing when animations already exist."""
-        animated_sprite = mocker.Mock()
-        animated_sprite._animations = {'walk': [mocker.Mock()]}
+        animated_sprite = AnimatedSprite()
+        walk_frames = [SpriteFrame(pygame.Surface((1, 1)))]
+        animated_sprite.animation_data = {'walk': walk_frames}
         mock_editor.film_strip_coordinator._ensure_default_animation_exists(animated_sprite)
-        # Should not modify existing animations
+        assert animated_sprite.animation_data == {'walk': walk_frames}
+        assert 'default' not in animated_sprite.animation_data
 
     def test_creates_default_animation(self, mock_editor, mocker):
         """Creates default animation when none exist."""
-        animated_sprite = mocker.Mock()
-        animated_sprite._animations = {}
+        animated_sprite = AnimatedSprite()
         mock_editor.canvas.pixels_across = 16
         mock_editor.canvas.pixels_tall = 16
         mock_editor.film_strip_coordinator._ensure_default_animation_exists(animated_sprite)
-        assert 'default' in animated_sprite._animations
+        assert list(animated_sprite.animation_data) == ['default']
+        assert len(animated_sprite.animation_data['default']) == 1
 
 
 # ===========================================================================
@@ -2313,14 +2343,14 @@ class TestCalculateFilmStripDimensions:
         # Color well right is 340 (300 + 40), so film_strip_x = 341
         assert film_strip_x == 341
 
-    def test_without_color_well(self, mock_editor):
-        """Calculates dimensions using canvas position."""
-        mock_editor.color_well = None
-        film_strip_x, _film_strip_width = (
+    def test_width_is_at_least_three_hundred(self, mock_editor):
+        """A color well near the screen's right edge still leaves a 300-pixel strip."""
+        mock_editor.color_well.rect = pygame.Rect(700, 540, 40, 40)
+        film_strip_x, film_strip_width = (
             mock_editor.film_strip_coordinator._calculate_film_strip_dimensions()
         )
-        # Canvas rect right is 320, so film_strip_x = 324
-        assert film_strip_x == 324
+        assert film_strip_x == 741
+        assert film_strip_width == 300
 
     def test_inside_another_game_the_strip_runs_to_its_own_screen(self, mock_editor):
         """In an Arcade tile the strip ends at the tile's render target, not the host's window.
@@ -2434,7 +2464,7 @@ class TestGetGlyphForColor:
 
 
 class TestUpdateAiSpritePositionDuringTransition:
-    """Tests for _update_ai_sprite_position while film strips are being rebuilt."""
+    """Tests for update_ai_sprite_position while film strips are being rebuilt."""
 
     def test_box_below_second_strip_spans_from_color_well_to_screen_edge(self, mock_editor):
         """The box starts right of the color well and sits 30 pixels below the second strip."""
@@ -2443,7 +2473,7 @@ class TestUpdateAiSpritePositionDuringTransition:
             'walk': SimpleNamespace(rect=pygame.Rect(400, 124, 400, 100)),
         }
 
-        mock_editor._update_ai_sprite_position()
+        mock_editor.update_ai_sprite_position()
 
         assert mock_editor.debug_text.rect.x == mock_editor.color_well.rect.right + 1
         assert mock_editor.debug_text.rect.width == 800 - (mock_editor.color_well.rect.right + 1)
@@ -2473,12 +2503,12 @@ class TestNewCanvasCreation:
         assert mock_editor.canvas.rect.topleft == (0, 24)
         mock_editor.canvas.request_redraw.assert_called_once()
 
-    def test_new_file_without_ai_integration(self, mock_editor, mocker):
-        """A new file still resets the canvas when no AI integration exists."""
-        del mock_editor._ai_integration
+    def test_new_file_forgets_the_pending_ai_requests(self, mock_editor, mocker):
+        """A new file resets the canvas and forgets the AI requests of the old one."""
+        mock_editor._ai_integration.pending_ai_requests['earlier'] = object()
         mock_editor.debug_text.text = EARLIER_TEXT
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
-        mocker.patch.object(mock_editor, '_update_ai_sprite_position')
+        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
 
         mock_editor.on_new_file_event('8x4')
 
@@ -2487,6 +2517,7 @@ class TestNewCanvasCreation:
         assert len(mock_editor.canvas.animated_sprite._animations['default']) == 1
         assert not mock_editor.debug_text.text
         assert mock_editor.dirty == 1
+        assert mock_editor._ai_integration.pending_ai_requests == {}
 
 
 # ===========================================================================
@@ -2543,9 +2574,11 @@ class TestRightMouseButtonSampling:
 
         assert _slider_values(mock_editor) == (128, 64, 32, 255)
 
-    def test_sprite_without_a_right_click_handler_is_skipped(self, mock_editor, mocker):
-        """A sprite under the cursor with no right click handler lets the canvas sample."""
-        mock_editor.sprites_at_position = mocker.Mock(return_value=[SimpleNamespace()])
+    def test_a_sprite_that_does_not_handle_the_right_click_lets_the_canvas_sample(
+        self, mock_editor, mocker
+    ):
+        """A sprite under the cursor with RootSprite's silent handler lets the canvas sample."""
+        mock_editor.sprites_at_position = mocker.Mock(return_value=[ScrollArrowSprite()])
         mock_editor.canvas.pixels[0] = (11, 22, 33, 44)
 
         mock_editor.on_right_mouse_button_up_event(_make_event(pos=(1, 25)))
@@ -2634,7 +2667,8 @@ class TestOnLeftMouseButtonDownEvent:
 
     def test_visible_up_arrow_goes_to_previous_animation(self, mock_editor, mocker):
         """Clicking the visible up arrow moves the canvas to the previous animation."""
-        up_arrow = SimpleNamespace(direction='up', visible=True)
+        up_arrow = ScrollArrowSprite(direction='up')
+        up_arrow.visible = True
         mock_editor.sprites_at_position = mocker.Mock(return_value=[up_arrow])
         mocker.patch.object(mock_editor.film_strip_coordinator, 'scroll_to_current_animation')
         mocker.patch.object(
@@ -2647,12 +2681,14 @@ class TestOnLeftMouseButtonDownEvent:
         mock_editor.canvas.previous_animation.assert_called_once()
         assert mock_editor.is_dragging_film_strips is False
 
-    def test_up_arrow_without_canvas_is_still_consumed(self, mock_editor, mocker):
-        """With no canvas the up arrow click is consumed without navigating."""
-        mock_editor.canvas = None
-        up_arrow = SimpleNamespace(direction='up', visible=True)
+    def test_a_hidden_up_arrow_or_a_visible_down_arrow_is_not_consumed(self, mock_editor):
+        """Only a visible up arrow takes the click: a hidden one or a down arrow does not."""
+        hidden_up_arrow = ScrollArrowSprite(direction='up')
+        down_arrow = ScrollArrowSprite(direction='down')
+        down_arrow.visible = True
 
-        assert mock_editor._handle_scroll_arrow_click([up_arrow]) is True
+        assert mock_editor._handle_scroll_arrow_click([hidden_up_arrow, down_arrow]) is False
+        mock_editor.canvas.previous_animation.assert_not_called()
 
     def test_hidden_and_other_arrows_are_not_consumed(self, mock_editor):
         """Hidden arrows and arrows of other directions do not consume the click."""
@@ -2687,10 +2723,10 @@ class TestOnLeftMouseButtonDownEvent:
         assert mock_editor.film_strip_drag_start_y == 562
         assert mock_editor.film_strip_drag_start_offset == 3
 
-    def test_missing_sliders_are_skipped(self, mock_editor, mocker):
-        """Sliders the editor does not have are not committed; the alpha text box is."""
-        del mock_editor.red_slider
-        del mock_editor.blue_slider
+    def test_only_the_editing_text_boxes_are_committed(self, mock_editor, mocker):
+        """Text boxes not being edited are not committed; the editing alpha text box is."""
+        mock_editor.red_slider.text_sprite.is_active = False
+        mock_editor.blue_slider.text_sprite.is_active = False
         mock_editor.green_slider.text_sprite.is_active = True
         mock_editor.alpha_slider.text_sprite.is_active = True
         mocker.patch.object(mock_editor._slider_manager, 'detect_clicked_slider', return_value=None)
@@ -2705,6 +2741,8 @@ class TestOnLeftMouseButtonDownEvent:
 
         mock_editor.green_slider.commit_text.assert_called_once_with(event=event)
         mock_editor.alpha_slider.commit_text.assert_called_once_with(event=event)
+        mock_editor.red_slider.commit_text.assert_not_called()
+        mock_editor.blue_slider.commit_text.assert_not_called()
         assert mock_editor.is_dragging_film_strips is False
 
 
@@ -2859,18 +2897,17 @@ class TestSceneLifecycleAndUpdate:
         click_timer.assert_called_once()
         ai_responses.assert_called_once()
 
-    def test_update_without_animated_sprite_skips_the_canvas(self, mock_editor, mocker):
-        """With no animated sprite on the canvas, the canvas is not animated."""
+    def test_update_animates_the_canvas_once_a_frame(self, mock_editor, mocker):
+        """Each update animates the canvas once (the canvas always has a sprite)."""
         from glitchygames.scenes.scene import Scene
 
         mocker.patch.object(Scene, 'update')
-        mock_editor.canvas.animated_sprite = None
         update_canvas = mocker.patch.object(mock_editor, '_update_animated_canvas')
         mocker.patch.object(mock_editor._ai_integration, 'check_responses')
 
         mock_editor.update()
 
-        update_canvas.assert_not_called()
+        update_canvas.assert_called_once_with()
 
     def test_animated_canvas_update_on_the_same_frame_keeps_the_last_frame(
         self,
@@ -2963,13 +3000,13 @@ class TestKeyboardHandling:
         assert handled is True
         panning.assert_called_once_with(delta_x=-1, delta_y=0)
 
-    def test_arrow_navigation_without_canvas_is_consumed(self, mock_editor):
-        """UP and DOWN are consumed even when there is no canvas to navigate."""
-        mock_editor.canvas = None
-
+    def test_arrow_navigation_is_consumed_and_moves_the_canvas(self, mock_editor):
+        """UP and DOWN are consumed and move the canvas; another key is not consumed."""
         assert mock_editor._handle_arrow_key_navigation(_make_event(key=pygame.K_UP)) is True
         assert mock_editor._handle_arrow_key_navigation(_make_event(key=pygame.K_DOWN)) is True
         assert mock_editor._handle_arrow_key_navigation(_make_event(key=pygame.K_a)) is False
+        mock_editor.canvas.previous_animation.assert_called_once_with()
+        mock_editor.canvas.next_animation.assert_called_once_with()
 
     def test_down_arrow_moves_to_next_animation(self, mock_editor, mocker):
         """DOWN moves the canvas to the next animation and scrolls the film strips to it."""
@@ -3027,30 +3064,31 @@ class TestKeyboardHandling:
 
         mock_editor.canvas.handle_keyboard_event.assert_not_called()
 
-    def test_onion_toggle_without_canvas(self, mock_editor, mocker):
-        """O toggles onion skinning even with no canvas to redraw."""
+    def test_onion_toggle_toggles_and_asks_the_canvas_to_redraw(self, mock_editor):
+        """O toggles onion skinning and asks the canvas for a repaint."""
         from bitmappy.onion_skinning import get_onion_skinning_manager
 
         onion_manager = get_onion_skinning_manager()
         state_before = onion_manager.global_onion_skinning_enabled
-        mock_editor.canvas = None
+        mock_editor.canvas.animated_sprite.animations = {'default': [object()]}
         try:
             mock_editor._handle_key_down_actions(_make_event(key=pygame.K_o, mod=0))
             assert onion_manager.global_onion_skinning_enabled is not state_before
+            mock_editor.canvas.request_redraw.assert_called_once_with()
         finally:
             onion_manager.global_onion_skinning_enabled = state_before
 
-    def test_key_without_canvas_handler_goes_to_parent(self, mock_editor, mocker):
-        """With no canvas keyboard handler the key goes to the parent scene's handler."""
+    def test_a_key_goes_to_the_canvas_not_the_parent_scene(self, mock_editor, mocker):
+        """A key goes to the canvas's keyboard handler (the canvas always has one)."""
         from glitchygames.scenes.scene import Scene
 
         parent_handler = mocker.patch.object(Scene, 'on_key_down_event')
-        mock_editor.canvas = SimpleNamespace()
         event = _make_event(key=pygame.K_a, mod=0)
 
         mock_editor._route_to_canvas_or_parent(event)
 
-        parent_handler.assert_called_once_with(event)
+        mock_editor.canvas.handle_keyboard_event.assert_called_once_with(pygame.K_a)
+        parent_handler.assert_not_called()
 
     def test_key_with_editing_film_strip_is_not_routed(self, mock_editor):
         """While a film strip name is being edited, keys do not reach the canvas."""
@@ -3138,13 +3176,11 @@ class TestEventHandlingAndDropFiles:
         handle_event called super().handle_event, which no parent class defines.
         """
         mock_editor.confirmation_dialog = None
-        leave_window_sprite = mocker.Mock()
-        mock_editor.all_sprites = [leave_window_sprite]
         event = _make_event(type=pygame.WINDOWLEAVE)
 
         mock_editor.handle_event(event)
 
-        leave_window_sprite.on_mouse_leave_window_event.assert_called_once_with(event)
+        mock_editor.canvas.on_mouse_leave_window_event.assert_called_once_with(event)
 
     def test_click_outside_the_confirmation_dialog_is_not_consumed(self, mock_editor, mocker):
         """A click outside the dialog leaves it open and falls through without raising."""
@@ -3190,16 +3226,17 @@ class TestEventHandlingAndDropFiles:
 
         assert f'KEYDOWN event received in handle_event: key={pygame.K_a}' in caplog.messages
 
-    def test_window_leave_skips_sprites_without_a_handler(self, mock_editor, mocker):
-        """Only sprites with a leave-window handler hear that the mouse left the window."""
+    def test_window_leave_reaches_the_canvas_only(self, mock_editor, mocker):
+        """The canvas, the only sprite with a leave-window handler, hears the mouse left."""
         mock_editor.confirmation_dialog = None
-        listening_sprite = mocker.Mock()
-        mock_editor.all_sprites = [SimpleNamespace(), listening_sprite]
+        other_sprite = mocker.Mock()
+        mock_editor.all_sprites = [other_sprite]
         event = _make_event(type=pygame.WINDOWLEAVE)
 
         mock_editor.handle_event(event)
 
-        listening_sprite.on_mouse_leave_window_event.assert_called_once_with(event)
+        mock_editor.canvas.on_mouse_leave_window_event.assert_called_once_with(event)
+        other_sprite.on_mouse_leave_window_event.assert_not_called()
 
     def test_drop_file_goes_to_file_io(self, mock_editor, mocker):
         """A dropped file is handed to the file I/O manager."""
@@ -3228,12 +3265,12 @@ class TestDelegation:
         delegate.assert_called_once()
 
     def test_submit_pixel_changes_if_ready(self, mock_editor, mocker):
-        """_submit_pixel_changes_if_ready is handled by the frame operations manager."""
+        """submit_pixel_changes_if_ready is handled by the frame operations manager."""
         delegate = mocker.patch.object(
             mock_editor._frame_operations, 'submit_pixel_changes_if_ready'
         )
 
-        mock_editor._submit_pixel_changes_if_ready()
+        mock_editor.submit_pixel_changes_if_ready()
 
         delegate.assert_called_once()
 
@@ -3853,7 +3890,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         """
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
         bitmap_editor.canvas.on_load_file_event(first_sprite)
-        bitmap_editor.film_strip_coordinator._add_new_animation()
+        bitmap_editor.film_strip_coordinator.add_new_animation()
         assert 'strip_3' in bitmap_editor.canvas.animated_sprite.animations
         second_sprite = tmp_path / 'second.toml'
         second_sprite.write_text(
@@ -4478,113 +4515,101 @@ class TestTheNewDialogSaysWhyASizeIsRefused:
             assert _debug_box_screen_digest(editor) != before
 
 
-# How Bitmappy's code names the editor where it looks an attribute up by string
-EDITOR_NAMED_AS = (
-    r'self\.editor|self\.handler\.editor|self\.widget\.parent_scene'
-    r'|self\.canvas_sprite\.parent_scene|self\.parent_scene|editor|parent_scene|scene'
-)
-ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
-    rf"(?:hasattr|getattr)\(\s*(?:{EDITOR_NAMED_AS})\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
-)
-# The same on the controller handler: its delegates name it self.handler
-HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
-    r"(?:hasattr|getattr)\(\s*self\.handler\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
-)
-# The handler's own module names it self
-HANDLER_MODULE = 'controllers/event_handler.py'
-OWN_ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
-    r"(?:hasattr|getattr)\(\s*self\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
-)
+# The Bitmappy modules not yet free of getattr (the probe with a default, which hid a misspelled
+# attribute in the hasattr sweep's batch 1). Their getattr calls read no Bitmappy state: debug
+# logs of engine sprites' animation state (film_strip, film_strip_animation) and a third-party
+# error's optional status_code (ai_worker). Every other module, and every new one, is held free of
+# getattr; plans/future-work.md tracks these three.
+MODULES_NOT_YET_SWEPT_OF_NAMED_LOOKUPS = frozenset({
+    'ai_worker.py',
+    'film_strip.py',
+    'film_strip_animation.py',
+})
+ATTRIBUTE_PROBE = re.compile(r'\bhasattr\(')
+NAMED_LOOKUP = re.compile(r'\bgetattr\(')
 
 
-def _attributes_looked_up_by_name(
-    *, pattern: re.Pattern[str], own_module_pattern: re.Pattern[str] | None = None
-) -> dict[str, list[str]]:
-    """Each attribute name Bitmappy's source looks up by string, as ``pattern`` names the object.
-
-    Args:
-        pattern: Matches a lookup on the object, the name in its group.
-        own_module_pattern: Matches a lookup on ``self`` in the object's own module, if any.
+def _package_modules(package: Path) -> tuple[str, ...]:
+    """Every Python module of the package, as a path relative to it, in order.
 
     Returns:
-        dict[str, list[str]]: Name to its 'file:line' places.
+        tuple[str, ...]: The modules.
 
     """
-    package = Path(bitmappy.__file__).parent
-    found: dict[str, list[str]] = {}
-    for source in sorted(package.rglob('*.py')):
-        patterns = [pattern]
-        if own_module_pattern is not None and source.relative_to(package).as_posix() == (
-            HANDLER_MODULE
-        ):
-            patterns.append(own_module_pattern)
-        for number, line in enumerate(source.read_text(encoding='utf-8').splitlines(), start=1):
-            for each_pattern in patterns:
-                for name in each_pattern.findall(line):
-                    found.setdefault(name, []).append(f'{source.name}:{number}')
-    return found
+    return tuple(sorted(source.relative_to(package).as_posix() for source in package.rglob('*.py')))
 
 
-def _editor_attributes_looked_up_by_name() -> dict[str, list[str]]:
-    """Each attribute name Bitmappy's source looks up on the editor by string, with its places.
+def _attribute_probes(
+    *, package: Path, modules: tuple[str, ...], probe: re.Pattern[str] = ATTRIBUTE_PROBE
+) -> list[str]:
+    """Each call ``probe`` matches (hasattr by default) in the given modules, as 'module:line'.
 
     Returns:
-        dict[str, list[str]]: Name to its 'file:line' places.
+        list[str]: The places, in module and line order.
 
     """
-    return _attributes_looked_up_by_name(pattern=ATTRIBUTE_LOOKED_UP_BY_NAME)
+    return [
+        f'{module}:{number}'
+        for module in modules
+        for number, line in enumerate(
+            (package / module).read_text(encoding='utf-8').splitlines(), start=1
+        )
+        if probe.search(line)
+    ]
 
 
-def _handler_attributes_looked_up_by_name() -> dict[str, list[str]]:
-    """Each attribute name looked up on the controller handler by string, with its places.
+class TestSweptModulesProbeNoAttributes:
+    """Bitmappy's source is free of hasattr, package-wide (the hasattr sweep is finished).
 
-    Returns:
-        dict[str, list[str]]: Name to its 'file:line' places.
-
-    """
-    return _attributes_looked_up_by_name(
-        pattern=HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME,
-        own_module_pattern=OWN_ATTRIBUTE_LOOKED_UP_BY_NAME,
-    )
-
-
-class TestEveryEditorAttributeLookedUpByNameExists:
-    """What Bitmappy's code looks up on the editor by name, the real editor has.
-
-    The class of bug: state looked for on the editor that lives elsewhere, so the lookup is
-    always false and the branch never runs (controller_drags, on the controller handler, made a
-    controller drag two undo steps; BUGS.md #178 item 22, applying_undo_redo on the handler).
-    A test's stand-in editor given the attribute hides it; the real editor shows it.
+    The class of bug: code probing for an attribute of its own app that should simply exist,
+    so a renamed or misspelled attribute reads as absent and the branch silently never runs
+    (state looked for on the editor that lived on the controller handler made a controller drag
+    two undo steps: BUGS.md #178 item 22). Its attributes are declared (None or empty until
+    set) and read plainly instead. This replaces the guard on attributes looked up on the
+    editor and the controller handler by name, which the sweep made redundant.
     """
 
-    def test_the_source_has_lookups_to_check(self):
-        """The scan finds the lookups (a pattern that matched nothing would pass anything)."""
-        assert len(_editor_attributes_looked_up_by_name()) >= 20
+    def test_no_bitmappy_module_has_hasattr(self):
+        package = Path(bitmappy.__file__).parent
+        modules = _package_modules(package)
 
-    def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
-        missing = {
-            name: places
-            for name, places in _editor_attributes_looked_up_by_name().items()
-            if not hasattr(bitmap_editor, name)
-        }
+        assert 'controllers/event_handler.py' in modules
+        assert _attribute_probes(package=package, modules=modules) == []
 
-        assert missing == {}
+    def test_a_planted_hasattr_is_found(self, tmp_path):
+        """The scan finds a probe (a pattern that matched nothing would pass anything)."""
+        (tmp_path / 'planted.py').write_text(
+            "if hasattr(self.editor, 'canvas'):\n    pass\n", encoding='utf-8'
+        )
 
-    def test_the_source_has_handler_lookups_to_check(self):
-        """The handler scan finds lookups too (a pattern matching nothing would pass anything)."""
-        assert _handler_attributes_looked_up_by_name()
+        assert _attribute_probes(package=tmp_path, modules=_package_modules(tmp_path)) == [
+            'planted.py:1'
+        ]
 
-    def test_the_controller_handler_has_every_attribute_looked_up(self, bitmap_editor):
-        """What the code looks up on the controller handler by name, the real handler has.
+    def test_bitmappy_modules_have_no_getattr_but_the_three_not_yet_swept(self):
+        package = Path(bitmappy.__file__).parent
+        modules = _package_modules(package)
 
-        The selection lives on the editor: a debug log read the handler's selected_animation and
-        selected_frame by name, so it always logged their default, 'None'.
-        """
-        handler = bitmap_editor.controller_handler
-        missing = {
-            name: places
-            for name, places in _handler_attributes_looked_up_by_name().items()
-            if not hasattr(handler, name)
-        }
+        assert set(modules) >= MODULES_NOT_YET_SWEPT_OF_NAMED_LOOKUPS
+        assert (
+            _attribute_probes(
+                package=package,
+                modules=tuple(
+                    module
+                    for module in modules
+                    if module not in MODULES_NOT_YET_SWEPT_OF_NAMED_LOOKUPS
+                ),
+                probe=NAMED_LOOKUP,
+            )
+            == []
+        )
 
-        assert missing == {}
+    def test_a_planted_getattr_is_found(self, tmp_path):
+        """The getattr scan finds a lookup with a default (a pattern matching nothing passes)."""
+        (tmp_path / 'planted.py').write_text(
+            "pixels = getattr(frame, 'pixels', None)\n", encoding='utf-8'
+        )
+
+        assert _attribute_probes(package=tmp_path, modules=('planted.py',), probe=NAMED_LOOKUP) == [
+            'planted.py:1'
+        ]

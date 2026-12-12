@@ -8,7 +8,7 @@ and hit-testing helpers.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pygame
 
@@ -149,27 +149,8 @@ class FilmStripLayout:  # ruff: ignore[too-many-public-methods]
             self.widget.animation_label_height + self.widget.frame_height + 20
         ) * visible_animations + 20  # Increased by 20 pixels
 
-        # Update the rect height
+        # Update the rect height (the film strip coordinator sizes the strip's sprite to it)
         self.widget.rect.height = required_height
-
-        # Update the parent film strip sprite height if it exists
-        if (
-            hasattr(self.widget, 'parent_canvas')
-            and self.widget.parent_canvas
-            and hasattr(self.widget.parent_canvas, 'film_strip_sprite')
-        ):
-            parent_canvas_any: Any = self.widget.parent_canvas
-            parent_canvas_any.film_strip_sprite.rect.height = (
-                required_height  # Also update the surface size
-            )
-            parent_canvas_any.film_strip_sprite.image = pygame.Surface(
-                (
-                    parent_canvas_any.film_strip_sprite.rect.width,
-                    required_height,
-                ),
-                pygame.SRCALPHA,
-            )
-            parent_canvas_any.film_strip_sprite.dirty = 1
 
     def update_layout(self) -> None:
         """Update the layout of frames and sprockets."""
@@ -177,15 +158,6 @@ class FilmStripLayout:  # ruff: ignore[too-many-public-methods]
 
         # Create film tabs after layout is calculated
         self.create_film_tabs()
-
-        # Mark the parent film strip sprite as dirty if it exists
-        if (
-            hasattr(self.widget, 'parent_canvas')
-            and self.widget.parent_canvas
-            and hasattr(self.widget.parent_canvas, 'film_strip_sprite')
-        ):
-            parent_canvas_any: Any = self.widget.parent_canvas
-            parent_canvas_any.film_strip_sprite.dirty = 1
 
     def calculate_scroll_offset(self, frame_index: int, frames: list[SpriteFrame]) -> int:
         """Calculate the scroll offset to center a frame.
@@ -366,9 +338,6 @@ class FilmStripLayout:  # ruff: ignore[too-many-public-methods]
             actual_frame_idx,
             removal_button_rect,
         )
-        if not hasattr(self.widget, 'removal_button_layouts'):
-            self.widget.removal_button_layouts = {}
-            LOG.debug('FilmStripWidget: Initialized removal_button_layouts dictionary')
         self.widget.removal_button_layouts[anim_name, actual_frame_idx] = removal_button_rect
         LOG.debug(
             'FilmStripWidget: Added removal button to layouts: %s[%s]',
@@ -589,10 +558,7 @@ class FilmStripLayout:  # ruff: ignore[too-many-public-methods]
             Tuple of (animation_name, frame_idx) if a removal button is found, None otherwise
 
         """
-        if (
-            not hasattr(self.widget, 'removal_button_layouts')
-            or not self.widget.removal_button_layouts
-        ):
+        if not self.widget.removal_button_layouts:
             return None
 
         for (anim_name, frame_idx), button_rect in self.widget.removal_button_layouts.items():
@@ -634,20 +600,13 @@ class FilmStripLayout:  # ruff: ignore[too-many-public-methods]
         return frames_width + self.widget.preview_width + self.widget.preview_padding
 
     def has_valid_canvas_sprite(self) -> bool:
-        """Check if the parent scene has a valid canvas with an animated sprite.
+        """Check if the strip has its editor, whose canvas always holds an animated sprite.
 
         Returns:
-            True if the parent scene has a valid canvas sprite.
+            True if the strip's editor (its parent scene) is set.
 
         """
-        if not (hasattr(self.widget, 'parent_scene') and self.widget.parent_scene):
-            return False
-        parent = self.widget.parent_scene
-        return (
-            hasattr(parent, 'canvas')
-            and parent.canvas
-            and hasattr(parent.canvas, 'animated_sprite')
-        )
+        return self.widget.parent_scene is not None
 
     def create_film_tabs(self) -> None:
         """Create film tabs for frame insertion points."""
@@ -706,8 +665,9 @@ class FilmStripLayout:  # ruff: ignore[too-many-public-methods]
         # Show delete button if there's more than one animation
         # (to prevent deleting the last strip)
         # (frames is never empty here: an empty animation returned above)
-        if self.has_valid_canvas_sprite():
-            animations = list(self.widget.parent_scene.canvas.animated_sprite.animations.keys())
+        parent_scene = self.widget.parent_scene
+        if parent_scene is not None:
+            animations = list(parent_scene.canvas.animated_sprite.animations.keys())
             if len(animations) > 1:
                 # Calculate center x position of the film strip
                 center_x = self.widget.rect.width // 2

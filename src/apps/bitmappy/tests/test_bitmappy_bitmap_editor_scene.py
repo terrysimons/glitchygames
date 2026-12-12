@@ -13,7 +13,6 @@ from bitmappy.constants import (
     JOYSTICK_HAT_LEFT,
     JOYSTICK_HAT_RIGHT,
     JOYSTICK_HAT_UP,
-    JOYSTICK_LEFT_SHOULDER_BUTTON,
 )
 from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.editor import BitmapEditorScene
@@ -99,7 +98,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.undo_redo_manager.undo_stack = []
     editor.canvas_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
-    editor.current_pixel_changes = []
+    editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
 
@@ -118,13 +117,9 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.animated_sprite = mocker.Mock()
 
     # -- Slider manager (extracted subsystem) --
-    slider_manager = SliderManager.__new__(SliderManager)
-    slider_manager.editor = editor
+    # The real __init__: it only declares the manager's own state
+    slider_manager = SliderManager(editor)
     slider_manager.log = editor.log
-    slider_manager.alpha_label = None
-    slider_manager.red_label = None
-    slider_manager.green_label = None
-    slider_manager.blue_label = None
     slider_manager.alpha_slider_bbox = mocker.Mock()
     slider_manager.alpha_slider_bbox.visible = False
     slider_manager.red_slider_bbox = mocker.Mock()
@@ -155,31 +150,25 @@ class TestGetCurrentColor:
         result = mock_editor.get_current_color()
         assert result == (100, 150, 200, 128)
 
-    def test_returns_white_when_no_sliders(self, mock_editor):
-        """Test fallback to opaque white when sliders are missing."""
-        del mock_editor.red_slider
-        del mock_editor.green_slider
-        del mock_editor.blue_slider
-        result = mock_editor.get_current_color()
-        assert result == (255, 255, 255, 255)
+    def test_a_new_editor_reports_opaque_white(self, bitmap_editor):
+        """The real editor's sliders exist from its __init__ and start at opaque white."""
+        assert bitmap_editor.get_current_color() == (255, 255, 255, 255)
 
-    def test_returns_white_without_the_alpha_slider(self, mock_editor):
-        """Test fallback to opaque white when only the alpha slider is missing."""
-        del mock_editor.alpha_slider
-        result = mock_editor.get_current_color()
-        assert result == (255, 255, 255, 255)
+    def test_alpha_comes_from_the_alpha_slider(self, bitmap_editor):
+        """A transparent color set on the real sliders reports its alpha, not opaque."""
+        bitmap_editor.apply_color(red=255, green=255, blue=255, alpha=0)
+        assert bitmap_editor.get_current_color() == (255, 255, 255, 0)
 
-    def test_returns_white_on_value_error(self, mock_editor):
-        """Test fallback to white when slider values raise ValueError."""
-        mock_editor.red_slider.value = 'invalid'
-        result = mock_editor.get_current_color()
-        assert result == (255, 255, 255, 255)
+    def test_a_slider_set_out_of_range_reports_its_clamped_value(self, bitmap_editor):
+        """The real sliders clamp to 0-255, so the color read back is always in range."""
+        bitmap_editor.red_slider.value = 300
+        bitmap_editor.green_slider.value = -5
+        assert bitmap_editor.get_current_color()[:2] == (255, 0)
 
-    def test_returns_white_on_attribute_error(self, mock_editor):
-        """Test fallback to white when slider has no .value attribute."""
-        mock_editor.red_slider = object()  # No .value attribute
-        result = mock_editor.get_current_color()
-        assert result == (255, 255, 255, 255)
+    def test_reports_the_color_set_through_apply_color(self, bitmap_editor):
+        """What apply_color sets on the real sliders is what get_current_color reads."""
+        bitmap_editor.apply_color(red=10, green=20, blue=30, alpha=40)
+        assert bitmap_editor.get_current_color() == (10, 20, 30, 40)
 
     def test_zero_slider_values(self, mock_editor):
         """Test that zero slider values produce transparent black."""
@@ -237,11 +226,11 @@ class TestInitializeSliderValues:
         mock_editor._slider_manager._initialize_slider_values()
         assert mock_editor.canvas.active_color == (255, 255, 255, 255)
 
-    def test_no_canvas_does_not_crash(self, mock_editor):
-        """Test that missing canvas is handled gracefully."""
-        mock_editor.canvas = None
+    def test_picking_the_starting_color_turns_the_eraser_off(self, mock_editor):
+        """Setting the color means painting with it: the canvas's eraser goes off."""
+        mock_editor.canvas.erasing = True
         mock_editor._slider_manager._initialize_slider_values()
-        assert mock_editor.red_slider.value == 255
+        assert mock_editor.canvas.erasing is False
 
 
 # ===========================================================================
@@ -309,34 +298,6 @@ class TestCalculateCanvasDimensions:
 # ===========================================================================
 
 
-class TestGetControllerIdFromEvent:
-    """Tests for _get_controller_id_from_event()."""
-
-    def test_extracts_from_instance_id(self, mock_editor, mocker):
-        """Test extraction from controller event with instance_id."""
-        event = mocker.Mock()
-        event.instance_id = 42
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 1
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 1
-        mock_editor.multi_controller_manager.get_controller_id.assert_called_once_with(42)
-
-    def test_falls_back_to_joy_device_index(self, mock_editor, mocker):
-        """Test fallback to joy device index for joystick events."""
-        event = mocker.Mock(spec=[])  # No instance_id attribute
-        event.joy = 3
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 3
-
-    def test_instance_id_none_falls_back_to_joy(self, mock_editor, mocker):
-        """Test that instance_id=None causes fallback to joy attribute."""
-        event = mocker.Mock()
-        event.instance_id = None
-        event.joy = 2
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 2
-
-
 def _snapshot_with_devices(**device_fields):
     """Return an input snapshot holding the given device fields (and idle keys and mouse).
 
@@ -370,7 +331,7 @@ def _register_controller(*, editor, controller_id: int, instance_id: int) -> Non
 
 
 class TestIsControllerButtonHeld:
-    """Tests for is_controller_button_held(): the frame's snapshot, by instance id."""
+    """is_controller_button_held(): the frame's snapshot's controller layer, by instance id."""
 
     def test_unknown_controller_is_not_held(self, mock_editor, mocker):
         """A controller slot the manager does not know reads as not held."""
@@ -378,7 +339,7 @@ class TestIsControllerButtonHeld:
 
         real_joystick = mocker.patch('pygame.joystick.Joystick')
         _register_controller(editor=mock_editor, controller_id=0, instance_id=12)
-        set_current_input(snapshot=_snapshot_with_devices(device_buttons={12: (True, True)}))
+        set_current_input(snapshot=_snapshot_with_devices(controller_buttons={12: (True, True)}))
 
         result = mock_editor.controller_handler.is_controller_button_held(99, 0)
 
@@ -386,13 +347,19 @@ class TestIsControllerButtonHeld:
         real_joystick.assert_not_called()
 
     def test_returns_the_snapshot_button_of_the_slots_instance_id(self, mock_editor, mocker):
-        """The slot's instance id (not the slot number) selects the snapshot's device."""
+        """The slot's instance id (not the slot number) selects the snapshot's device.
+
+        The controller layer is read: the joystick layer holds the opposite, and is ignored.
+        """
         from glitchygames.input.state import set_current_input
 
         real_joystick = mocker.patch('pygame.joystick.Joystick')
         _register_controller(editor=mock_editor, controller_id=0, instance_id=12)
         set_current_input(
-            snapshot=_snapshot_with_devices(device_buttons={0: (True, True), 12: (False, True)})
+            snapshot=_snapshot_with_devices(
+                controller_buttons={0: (True, True), 12: (False, True)},
+                device_buttons={12: (True, False)},
+            )
         )
 
         assert mock_editor.controller_handler.is_controller_button_held(0, 1) is True
@@ -401,53 +368,48 @@ class TestIsControllerButtonHeld:
 
 
 class TestTriggerValuesFromSnapshot:
-    """Trigger values are read from the frame's snapshot, never from a device mid-frame."""
+    """Trigger values are read from the controller layer, never from a device mid-frame."""
 
-    def test_bitmappy_trigger_values_come_from_the_snapshot_by_instance_id(
+    def test_bitmappy_trigger_values_come_from_the_controller_layer_by_instance_id(
         self, mock_editor, mocker
     ):
-        """A controller event's triggers come from the snapshot of its instance id."""
+        """A controller event's triggers are read on the controller layer (0..32767).
+
+        The moved one comes from the event, the other from the snapshot's controller layer of
+        its instance id. This test used to pin the defect: it fed the snapshot's joystick-layer
+        axes 4 and 5 (triggers there at -1..1) for a controller event. The joystick layer now
+        holds the opposite of the controller layer and is ignored.
+        """
         from glitchygames.input.state import set_current_input
 
         real_joystick = mocker.patch('pygame.joystick.Joystick')
         set_current_input(
-            snapshot=_snapshot_with_devices(device_axes={12: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
+            snapshot=_snapshot_with_devices(
+                device_axes={12: (0.0, 0.0, 0.0, 0.0, -1.0, 1.0)},
+                controller_axes={12: (0, 0, 0, 0, 0, 16384)},
+            )
         )
         # HashableEvent: the editor fixture's pygame mocks replace pygame.event.Event
         event = ControllerAxisEvent(
-            pygame.CONTROLLERAXISMOTION, instance_id=12, axis=4, value=32767
+            pygame.CONTROLLERAXISMOTION,
+            instance_id=12,
+            axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+            value=32767,
         )
-
-        left_trigger, right_trigger = mock_editor.controller_handler._read_trigger_values(event, 12)
-
-        assert (left_trigger, right_trigger) == (1.0, 0.0)
-        real_joystick.assert_not_called()
-
-    def test_joystick_trigger_values_come_from_the_snapshot_by_joy(self, mock_editor, mocker):
-        """An event without an instance id reads the snapshot of its ``joy`` id."""
-        from glitchygames.input.state import set_current_input
-
-        real_joystick = mocker.patch('pygame.joystick.Joystick')
-        set_current_input(
-            snapshot=_snapshot_with_devices(device_axes={12: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
-        )
-        event = mocker.Mock(spec=['joy'])
-        event.joy = 12
 
         left_trigger, right_trigger = mock_editor.controller_handler._read_trigger_values(event, 0)
 
-        # pygame 2's -1.0..1.0 axis scale, as the controller path reads it (BUGS.md #67)
-        assert (left_trigger, right_trigger) == (1.0, 0.0)
+        assert left_trigger == pytest.approx(1.0)
+        assert right_trigger == pytest.approx(16384 / 32767)
         real_joystick.assert_not_called()
 
 
 class TestIsAnyControllerInSliderMode:
     """Tests for SliderManager.is_any_controller_in_slider_mode()."""
 
-    def test_returns_false_when_no_mode_switcher(self, mock_editor):
-        """Test returns False when mode_switcher is absent."""
-        del mock_editor.mode_switcher
-        assert mock_editor._slider_manager.is_any_controller_in_slider_mode() is False
+    def test_a_new_editor_has_no_controller_in_slider_mode(self, bitmap_editor):
+        """The real editor's mode switcher exists from __init__ and starts with no controller."""
+        assert bitmap_editor.slider_manager.is_any_controller_in_slider_mode() is False
 
     def test_returns_false_when_no_controllers(self, mock_editor):
         """Test returns False when no controllers are registered."""
@@ -639,15 +601,17 @@ class TestStopSliderContinuousAdjustment:
 class TestTrackControllerDragPixel:
     """Tests for _track_controller_drag_pixel()."""
 
-    def test_no_controller_drags_attr(self, mock_editor):
-        """Test no-op when controller_drags attribute is missing."""
-        del mock_editor.controller_handler.controller_drags
-        mock_editor.controller_handler.canvas._track_controller_drag_pixel(
+    def test_no_drag_yet_tracks_nothing(self, bitmap_editor):
+        """The real handler starts with no drags (declared in its __init__): nothing is tracked."""
+        handler = bitmap_editor.controller_handler
+        assert handler.controller_drags == {}
+        handler.canvas._track_controller_drag_pixel(
             0,
             (1, 2),
             (255, 0, 0),
             (0, 0, 0),
         )
+        assert handler.controller_drags == {}
 
     def test_controller_not_in_drags(self, mock_editor):
         """Test no-op when controller_id is not tracked."""
@@ -742,51 +706,55 @@ class TestCollectDragPixelChanges:
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
         assert result[0][2] == (0, 0, 0)
 
-    def test_merges_pending_pixel_changes(self, mock_editor):
-        """Test that pending single pixel changes are merged with drag changes."""
-        mock_editor.current_pixel_changes = [(0, 0, (0, 0, 0), (128, 128, 128))]
+    def test_pending_mouse_paint_is_not_merged(self, mock_editor):
+        """The mouse's pending paint is neither merged into the drag nor cleared.
+
+        The owner, 2026-12-07: the merge branch and the pixel list it read are deleted (nothing
+        filled the list, and its undo-stack pop removed an unrelated step).
+        """
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (0, 0, 0), (128, 128, 128))}
         drag_info = {
             'pixels_drawn': [
                 {'position': (1, 1), 'color': (255, 0, 0), 'old_color': (0, 0, 0)},
             ],
         }
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
-        assert len(result) == 2
-        # Pending pixels are prepended
-        assert result[0] == (0, 0, (0, 0, 0), (128, 128, 128))
-        assert result[1] == (1, 1, (0, 0, 0), (255, 0, 0))
-        # Pending pixels should be cleared
-        assert mock_editor.current_pixel_changes == []
+        assert result == [(1, 1, (0, 0, 0), (255, 0, 0))]
+        assert mock_editor.current_pixel_changes_dict == {
+            (0, 0): (0, 0, (0, 0, 0), (128, 128, 128))
+        }
 
-    def test_pops_undo_stack_when_merging(self, mock_editor, mocker):
-        """Test that old single-pixel operation is removed from undo stack on merge."""
+    def test_the_undo_stack_is_kept_with_pending_mouse_paint(self, mock_editor, mocker):
+        """No undo step is popped, whatever paint the mouse has pending."""
         mock_operation = mocker.Mock()
         mock_operation.operation_type = 'pixel_change'
         mock_editor.undo_redo_manager.undo_stack = [mock_operation]
-        mock_editor.current_pixel_changes = [(0, 0, (0, 0, 0), (100, 100, 100))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (0, 0, 0), (100, 100, 100))}
         drag_info = {
             'pixels_drawn': [
                 {'position': (1, 1), 'color': (200, 200, 200), 'old_color': (0, 0, 0)},
             ],
         }
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
-        assert len(mock_editor.undo_redo_manager.undo_stack) == 0
+        assert result == [(1, 1, (0, 0, 0), (200, 200, 200))]
+        assert mock_editor.undo_redo_manager.undo_stack == [mock_operation]
 
-    def test_empty_undo_stack_during_merge(self, mock_editor):
-        """Test safe handling when undo stack is empty during merge attempt."""
+    def test_an_empty_undo_stack_stays_empty_with_pending_mouse_paint(self, mock_editor):
+        """With an empty undo stack and pending mouse paint, only the drag's pixels come back."""
         mock_editor.undo_redo_manager.undo_stack = []
-        mock_editor.current_pixel_changes = [(0, 0, (0, 0, 0), (50, 50, 50))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (0, 0, 0), (50, 50, 50))}
         drag_info = {
             'pixels_drawn': [
                 {'position': (1, 1), 'color': (100, 100, 100), 'old_color': (0, 0, 0)},
             ],
         }
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
-        assert len(result) == 2  # Still merges even without undo stack pop
+        assert result == [(1, 1, (0, 0, 0), (100, 100, 100))]
+        assert mock_editor.undo_redo_manager.undo_stack == []
 
     def test_no_pending_changes_no_merge(self, mock_editor):
         """Test that no merge happens when there are no pending changes."""
-        mock_editor.current_pixel_changes = []
+        mock_editor.current_pixel_changes_dict = {}
         drag_info = {
             'pixels_drawn': [
                 {'position': (5, 5), 'color': (1, 2, 3), 'old_color': (4, 5, 6)},
@@ -810,10 +778,15 @@ class TestScrollToControllerAnimation:
         mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
         # Should not crash
 
-    def test_no_film_strips_attr_returns_early(self, mock_editor):
-        """Test early return when film_strips attribute is missing."""
-        del mock_editor.film_strips
+    def test_a_visible_animation_keeps_the_scroll(self, mock_editor, mocker):
+        """An animation already in view scrolls nothing."""
+        mock_editor.film_strips = {'idle': mocker.Mock()}
+        mock_editor.film_strip_scroll_offset = 0
+        mock_editor.max_visible_strips = 2
+        mock_editor.update_film_strip_visibility = mocker.Mock()
+        mock_editor.update_scroll_arrows = mocker.Mock()
         mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
+        assert mock_editor.film_strip_scroll_offset == 0
 
     def test_animation_not_found_returns_early(self, mock_editor, mocker):
         """Test early return when animation name is not in film strips."""
@@ -880,12 +853,14 @@ class TestTrackControllerModeChange:
         mock_editor.controller_handler._track_controller_mode_change(0, new_mode)
         mock_editor.controller_position_operation_tracker.add_controller_mode_change.assert_not_called()
 
-    def test_skips_without_tracker(self, mock_editor, mocker):
-        """Test that mode changes are not tracked when tracker is missing."""
-        del mock_editor.controller_position_operation_tracker
+    def test_a_controller_with_no_mode_yet_is_not_tracked(self, mock_editor, mocker):
+        """A switch from no mode (a controller not registered yet) records no undo step."""
+        mock_editor.applying_undo_redo = False
+        mock_editor.mode_switcher.get_controller_mode.return_value = None
         new_mode = mocker.Mock()
         new_mode.value = 'canvas'
         mock_editor.controller_handler._track_controller_mode_change(0, new_mode)
+        mock_editor.controller_position_operation_tracker.add_controller_mode_change.assert_not_called()
 
     def test_tracks_mode_change(self, mock_editor, mocker):
         """Test that mode change is tracked properly."""
@@ -1007,14 +982,14 @@ class TestJoystickEventHandlers:
         event.value = 0.5
         mock_editor.on_joy_axis_motion_event(event)
 
-    def test_on_joy_axis_motion_event_trigger_axis(self, mock_editor, mocker):
-        """Test on_joy_axis_motion_event dispatches trigger axis to handler."""
+    def test_on_joy_axis_motion_event_axis_4_is_not_a_trigger(self, mock_editor, mocker):
+        """Joystick axis 4 is not taken for the left trigger (it was: SDL promises no order)."""
         event = mocker.Mock()
-        event.axis = 4  # TRIGGERLEFT
+        event.axis = 4
         event.value = 0.8
-        mock_editor.controller_handler._handle_trigger_axis_motion = mocker.Mock()
+        trigger_motion = mocker.spy(mock_editor.controller_handler, '_handle_trigger_axis_motion')
         mock_editor.on_joy_axis_motion_event(event)
-        mock_editor.controller_handler._handle_trigger_axis_motion.assert_called_once_with(event)
+        trigger_motion.assert_not_called()
 
     def test_on_joy_ball_motion_event(self, mock_editor, mocker):
         """Test on_joy_ball_motion_event is a no-op (disabled)."""
@@ -1044,31 +1019,29 @@ class TestJoystickEventHandlers:
         event.value = JOYSTICK_HAT_UP
         mock_editor.on_joy_hat_motion_event(event)
 
-    def test_on_joy_button_down_event_a_button(self, mock_editor, mocker):
-        """Test joystick A button down triggers multi-controller select."""
+    def test_on_joy_button_down_event_raw_a_selects_nothing(self, mock_editor, mocker):
+        """Raw joystick button 0 selects no frame (it handed its instance id over as a slot)."""
         event = mocker.Mock()
-        event.button = 0  # A button
+        event.button = 0
         event.instance_id = 0
-        mock_editor.controller_handler.film_strip.multi_controller_select_current_frame = (
-            mocker.Mock()
+        select = mocker.spy(
+            mock_editor.controller_handler.film_strip, 'multi_controller_select_current_frame'
         )
         mock_editor.on_joy_button_down_event(event)
-        mock_editor.controller_handler.film_strip.multi_controller_select_current_frame.assert_called_once_with(
-            0,
-        )
+        select.assert_not_called()
 
-    def test_on_joy_button_down_event_b_button(self, mock_editor, mocker):
-        """Test joystick B button down triggers cancel."""
+    def test_on_joy_button_down_event_raw_b_cancels_nothing(self, mock_editor, mocker):
+        """Raw joystick button 1 is no film strip cancel: joystick-layer buttons do nothing."""
         event = mocker.Mock()
-        event.button = 1  # B button
-        mock_editor.controller_handler.film_strip.controller_cancel = mocker.Mock()
+        event.button = 1
+        cancel = mocker.spy(mock_editor.controller_handler.film_strip, 'controller_cancel')
         mock_editor.on_joy_button_down_event(event)
-        mock_editor.controller_handler.film_strip.controller_cancel.assert_called_once()
+        cancel.assert_not_called()
 
     def test_on_joy_button_down_event_shoulder(self, mock_editor, mocker):
-        """Test joystick shoulder button is handled (pass/no-op)."""
+        """Test joystick shoulder button (raw 9) is a no-op."""
         event = mocker.Mock()
-        event.button = JOYSTICK_LEFT_SHOULDER_BUTTON
+        event.button = 9
         mock_editor.on_joy_button_down_event(event)
 
     def test_on_joy_button_down_event_unknown(self, mock_editor, mocker):
@@ -1248,10 +1221,12 @@ class TestSliderAdjustValue:
         mock_editor.controller_handler.slider._slider_adjust_value(0, 10)
         assert mock_editor.red_slider.value == original_red
 
-    def test_no_mode_switcher(self, mock_editor):
-        """Test graceful handling when mode_switcher is absent."""
-        del mock_editor.mode_switcher
-        mock_editor.controller_handler.slider._slider_adjust_value(0, 10)  # Should not raise
+    def test_a_controller_with_no_mode_adjusts_nothing(self, mock_editor):
+        """A controller the mode switcher has no mode for leaves every slider as it was."""
+        mock_editor.mode_switcher.get_controller_mode.return_value = None
+        original_red = mock_editor.red_slider.value
+        mock_editor.controller_handler.slider._slider_adjust_value(0, 10)
+        assert mock_editor.red_slider.value == original_red
 
 
 # ===========================================================================
@@ -1262,10 +1237,10 @@ class TestSliderAdjustValue:
 class TestHandleSliderModeNavigation:
     """Tests for handle_slider_mode_navigation()."""
 
-    def test_no_mode_switcher_returns(self, mock_editor):
-        """Test early return when mode_switcher is absent."""
-        del mock_editor.mode_switcher
-        mock_editor.controller_handler.slider.handle_slider_mode_navigation('up')
+    def test_keyboard_navigation_with_no_controller_changes_nothing(self, bitmap_editor):
+        """On the real editor, with no controller registered, navigation registers none."""
+        bitmap_editor.controller_handler.slider.handle_slider_mode_navigation('up')
+        assert bitmap_editor.mode_switcher.controller_modes == {}
 
     def test_no_controller_in_slider_mode_returns(self, mock_editor, mocker):
         """Test early return when no controller is in slider mode (keyboard nav)."""

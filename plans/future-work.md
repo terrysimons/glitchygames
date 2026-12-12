@@ -2621,6 +2621,45 @@ standard library's `tomllib`. In order:
 
 ## Code quality
 
+- **Browser code paths: what the static guard leaves to run-time gates** (2026-12-08, the
+  browser path sweep on feature/bitmappy-controller-layers). `tests/test_build_browser_bundle.py`
+  `TestBrowserCodePaths` reads every module that loads with what a page imports and fails on a
+  desktop-only import (httpx2, an engine subpackage the bundle leaves out) and on any thread or
+  process start not listed with its gate (`BROWSER_UNREACHED_STARTS`). Open:
+  - Imports inside functions are not followed, so lazily imported desktop paths rest on their
+    gates alone. Each, with its gate (followed to a fixed point by the 2026-12-08 review):
+    - The AI console (`ai_console.py`): its thread (1055), `glitchygames.ai.local_service`
+      (1060, httpx2), `glitchygames.services` (1061-1062, left out of the bundle), and through
+      `saved_sprites.save_sprite` `glitchygames.api.client` (left out). The console exists only
+      with an AI link (`game_engine.py` `_host_sources`, `self.ai_link is None`), and Lucid
+      Circuit is unavailable on emscripten.
+    - The font download session (`fonts/session.py` 249, its `ThreadPoolExecutor`): font
+      downloads are unavailable on emscripten (`loader._reason_there_is_no_session`).
+    - `replay/tools/traces.py` 389 -> `replay/tools/golden_traces` -> `glitchygames.testing.keys`
+      (left out): `--record-golden-trace` only, a tool option no page passes.
+    - `replay/tools/font_cache_tools.py` 396 -> `glitchygames.fonts.fetch` (httpx2): the
+      font-cache fill tools only.
+    Done in part (2026-12-08): `test_every_browser_game_starts_no_thread_or_process_on_a_page`
+    runs each browser game on the browser's platform, faked before the game's import, through
+    `start_async` for 10 ticks, every start API the static guard lists made to fail
+    (`BROWSER_STARTER_CALLS` proves each is refused; it found `print_system_info`'s `uname -p`,
+    now skipped on a page). Open: it covers only a start with the page's default arguments and no
+    input, so paths behind a player's action (the AI console, a font Download, Load and Save) rest
+    on their gates; a scripted input per game would reach them. It also skips boot.py's install
+    steps (clipboard, user files, disk-save observer, font client, Masterhub bridge, frame
+    probe), which need Pyodide's js module; a stand-in `js` module would let it run them.
+  - Done (2026-12-08): the six starts once kept off a page only by what Pyodide lacks
+    (`build_info._git_output`, `machine_state._tool_output`, ControllerAudio's three players,
+    `VoiceAssistant.start_listening`, which tells the player, with
+    `stop_listening_and_respond` as a backstop) now check `browser_platform.in_browser()` first.
+  - Done (2026-12-08): every standard-library read of the processor, which asks `uname -p` in a
+    child process, is skipped on a page: `print_system_info`, `replay/processing.py`
+    `machine_description` and `machine_state`'s other-systems branch. Not gated:
+    `src/glitchygames/testing/text_metrics.py` (`platform.platform()`), as no bundle ships
+    `glitchygames.testing`.
+  - A `threading.Thread` subclass started by `.start()` is not seen by the scan.
+  - Done (2026-12-08): the font loader invariant (`tests/fonts/test_font_loader.py`) uses
+    `tests/ast_scanning.py`'s `import_closure`, so one walker remains.
 - **Four scripts still start their children themselves** (2026-11-22, the launcher fix,
   bugs/2026-11-20-process-stop-tests-failed-under-load.md). `scripts/audio_glitch_probe.py`,
   `scripts/build_browser_bundle.py` (two) and `scripts/generate_sbom.py` call `subprocess.run`, so
@@ -2922,8 +2961,104 @@ the extent's height and refuses a font of neither kind, and the `GameFont` proto
 claims `get_linesize` (no other caller relied on it; games' `TextFont`s have their own). Left as
 pygame's own behavior: pygame.font clips ink above its ascent (Vera 14's 'A-grave' loses its top
 pixel). `voice_portaudio.py` stays: its suppression is for redefining an uppercase attribute,
-and its `hasattr` is a fair check on a third-party object. Bitmappy's 12 remain. The record below is the to-do as it
-stood.
+and its `hasattr` is a fair check on a third-party object. Bitmappy's 12 are done (2026-12-06): `AnimatedSprite` always sets its animations, so readers in
+`ai_manager`, `animated_canvas`, `film_strip_coordinator` and `sprite_inspection` read the public
+`animation_data` plainly (`sprite_inspection` checks `isinstance` instead; `SpriteFrame` always has
+`image` and `duration`). The 3 in `ai_worker._extract_response_content` read the local service's own
+`ChatResponse` (`src/glitchygames/ai/local_service.py`): choices are validated into `ChatChoice`, so a
+missing message or content gives the same handled error with no probe; the retry decorator now keeps
+its callee's return type. Tests build responses from that contract, not from fakes lacking attributes.
+The sweep of Bitmappy's own `hasattr` calls (334 on 2026-12-06, none suppressed) runs in three
+batches. **Batch 1, the film strip, done** (2026-12-06): its 162 calls are gone (`film_strip_coordinator`
+96, `film_strip_events` 30, `film_strip_sprite` 11, `film_strip_rendering` 10, `film_strip_layout` 9,
+`film_strip_animation` 3, `film_strip` 1, `controllers/film_strip_operations` 2), with the
+`getattr` lookups of the same state beside them. The editor sets everything the coordinator reads
+before its first call, so those read plainly; the strip's `parent_scene`, `parent_canvas` and
+`film_strip_sprite` are declared None until the coordinator connects the strip (`parent_canvas` and
+`film_strip_sprite` typed), and readers test `is not None`. The strip's `parent_scene` is typed
+as the editor (option A, the owner's call, 2026-12-06): `EditorContext | None`, the protocol the
+coordinator itself holds the editor as (it gained `on_animation_rename`), and the coordinator
+methods the strip calls through it are public (`add_new_animation`, `delete_animation`,
+`create_blank_frame`, `show_delete_frame_confirmation`), so a misspelled name there is a
+type-checker error. Two probes guarded code that never
+ran: the strip's layout resized and dirtied `parent_canvas.film_strip_sprite`, which the canvas never
+has (the coordinator sizes the strip's sprite itself), so that code is gone. Tests that deleted
+editor attributes to reach the probes now drive the real editor through the behavior around them;
+`TestSweptModulesProbeNoAttributes` keeps swept modules free of `hasattr` (each batch adds its
+modules). **Batch 2, the canvas and editor, done** (2026-12-06): its 122 calls are gone
+(`animated_canvas` 55, `editor` 39, `canvas_interfaces` 20, `controllers/canvas_operations` 7,
+`editor_setup` 1), and those modules are also free of `getattr` (a second scan in the same test
+class). The canvas always has an `AnimatedSprite`, so every static-sprite else-branch in the canvas,
+its interface and renderer is gone; its `parent_scene` is optional (readers test `is not None`;
+typed `EditorContext | None` since the owner's calls below), `on_sprite_loaded` is declared, and its hover and drag state is declared in
+`__init__` (hover before the first redraw, which draws hover effects). The editor declares
+`voice_manager`, `confirmation_dialog` and the animation update's debug state; the editor's
+`convert_png_to_bitmappy` (public, as the canvas calls it) delegates to the file I/O manager's,
+renamed public too. One probe hid a bug: a drag over a frame with no pixel list (a `SpriteFrame`
+built from a surface) erased the frame's art but for the stroke, because the probe for `pixels`, which
+every frame has, kept the `set_pixel_data` path from running; latent, as no app path makes such a frame
+today (fixed, with regression tests; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md).
+The canvas interface's `canvas_sprite` is typed `AnimatedCanvasSprite` (2026-12-07), so its plain reads
+are type-checked. Dead code
+found and removed: the static branches, `from_file`'s frame check, and the static save's frame name
+probe (always `'frame'`). For the owner: `show_frame` updates the film strips twice. **One editor
+type, done** (2026-12-07): the film strip sprite's `parent_scene` is `EditorContext | None`, as the
+widget's is, so the coordinator's assignment needs no suppression. **The owner's calls after Batch 2,
+done** (2026-12-07): the editor has a public read-only `slider_manager` property, which
+`EditorContext` declares and the film strip sprite samples through (its suppression is gone); the
+canvas renderer's `canvas_sprite` is typed `AnimatedCanvasSprite` (its pixel types now fit); the
+canvas's `parent_scene` is `EditorContext | None`, so the editor link is typed one way everywhere and
+the coordinator's suppression on that assignment is gone. What the canvas asks of its editor joins the
+protocol as `CanvasEditorServices` (part of `EditorContext`), and the private methods it called
+became public: `start_new_undo_history`, `convert_png_to_bitmappy`, `submit_pixel_changes_if_ready`,
+`update_ai_sprite_position` and the coordinator's `update_film_strips_for_pixel_update`. A drag
+past a smaller frame no longer erases it either (the same bug file). **Batch 3, mostly done**
+(2026-12-07): `frame_operations`, `history/commands`, `controllers/strategies`, `slider_manager`,
+`controllers/slider_operations`, `controllers/visual_indicators`, `ai_manager`, `file_io`,
+`sprite_inspection` and part of `controllers/event_handler` are free of `hasattr` and `getattr`.
+The sliders are read plainly (`SliderManager.slider_for_channel` replaces the lookups by name;
+`SLIDER_MODE_CHANNELS` maps a mode to its `ColorChannel`); `AIEditorContext` and
+`FileIOEditorContext` declare the canvas `| None` and are read plainly; the file I/O manager loads
+into the editor's canvas (typed `FileIOCanvas`) instead of scanning the scene's sprites for one. One
+probe hid a bug: a slider text box showed its hover border only the first time
+(bugs/2026-12-07-a-slider-text-box-showed-its-hover-border-only-once.md). **The controller layers, done**
+(2026-12-07, branch `feature/bitmappy-controller-layers`, the owner's root fix): Bitmappy reads only
+mapped game controllers, from the engine's device list (`Scene.input_devices`), each on its own
+controller layer (triggers from the event and the snapshot's `controller_axis`, buttons from
+`controller_button`); an unmapped device or a fifth controller takes no slot (logged once); slots
+are the lowest free 0..3. The joystick fallback is gone (`event.joy`, the joystick trigger reader,
+the joystick A/B actions), and with it the last `hasattr` and the `getattr` in `controllers/`, so
+the package-wide `hasattr` guard replaces the lookup-by-name guard, and every module but three
+(`ai_worker`, `film_strip`, `film_strip_animation`: debug logs of engine sprites and a third-party
+error's field, still to sweep) is held free of `getattr`. Tests drive both SDL layers through the
+engine on stand-in devices (`running_editor_with_devices`; the golden harness's `golden_game` takes
+`input_mode` and `stand_in_devices`, `PostedPolledInput` follows controller-layer events, a lone
+stand-in pad is found). Bug files: the four `bugs/2026-12-07-*` on triggers and buttons, slots, the
+scripted-session snapshots and the lone stand-in pad. After review: a freed slot starts fresh
+for its next pad (`scan_for_controllers(on_slot_freed=...)` calls
+`ControllerEventHandler.forget_slot`: mode, trigger history, selection, drag, indicators), a found
+pad is set up before its first event (`on_slot_taken` calls `ControllerEventHandler.set_up_slot`,
+the owner's choice, 2026-12-07: a press in its arrival frame used to leave it without a mode), and
+the one-second scan throttle is gone (the owner, 2026-12-07: "we can remove it but we'll need to be
+sure to test it"); the scan reads the device list once per drawn frame and once per controller
+button press, so a pad plugged in or unplugged is followed from that frame or press, and the tests
+that leaned on the throttle see real stand-in pads. Still open: one posted event moving both layers of a stand-in waits for the hardware check of real
+rests (#184.5); `MultiControllerManager` is still a process-wide singleton. The 78 private `_animations` reads
+in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
+owner, unchanged. The record below is the to-do as it stood.
+
+To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
+dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls
+`scene.handle_event`, so its WINDOWLEAVE branch and the dialog routing never run (their tests drive
+them directly on a stand-in editor). The owner's idea: use that dialog to confirm quitting Bitmappy
+on Esc. Check first:
+- how Esc and quit reach the editor today (the engine's quit, and Esc on the shared pause and
+  game-over screens, which quit);
+- what unsaved-changes state the editor keeps, so the dialog asks only when there is something to
+  lose;
+- Bitmappy's golden replay, which ends with the controls tail including Bitmappy's own quit. A
+  gate on quitting changes that recording, so it needs a deliberate re-record.
+Not implemented. `EditorContext.confirmation_dialog` goes or stays with the outcome.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:

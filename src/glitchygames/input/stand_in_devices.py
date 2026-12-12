@@ -28,6 +28,7 @@ Task 1).
 from __future__ import annotations
 
 import collections
+import dataclasses
 from typing import TYPE_CHECKING, Any, Self, override
 
 import pygame
@@ -556,6 +557,12 @@ def stand_in_registry(
 ) -> StandInDeviceRegistry:
     """Return a registry of stand-in devices, answering enumeration as SDL would for them.
 
+    SDL numbers the devices present at the start 0..count-1, and the engine opens exactly those
+    indexes. So devices plugged in at the start whose indexes are not already 0..count-1 (in any
+    order) are renumbered by their position: ``STAND_IN_PAD`` (index 1, beside a stick at 0)
+    used alone is the pad at index 0, as SDL would give it, and the engine finds it.
+    Devices to be hot-plugged keep their indexes, which their device-added events name.
+
     Args:
         descriptors: The devices; a CONTROLLER_KIND one is a mapped game controller.
         plugged_in_at_start: False counts no devices (they are to be hot-plugged).
@@ -566,6 +573,13 @@ def stand_in_registry(
 
     """
     device_count = len(descriptors) if plugged_in_at_start else 0
+    if plugged_in_at_start and sorted(
+        descriptor.device_index for descriptor in descriptors
+    ) != list(range(device_count)):
+        descriptors = [
+            dataclasses.replace(descriptor, device_index=position)
+            for position, descriptor in enumerate(descriptors)
+        ]
     answers = [
         EnumerationAnswer(call=JOYSTICK_COUNT_CALL, device_index=None, value=device_count),
         EnumerationAnswer(call=CONTROLLER_COUNT_CALL, device_index=None, value=device_count),

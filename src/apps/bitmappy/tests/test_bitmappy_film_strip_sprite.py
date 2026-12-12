@@ -460,18 +460,19 @@ class TestFilmStripSpriteUpdateAndKill:
 
         assert tuple(sprite.image.get_at((0, 0))) != (1, 2, 3, 255)
 
-    def test_update_of_a_killed_sprite_without_widget_attribute_does_nothing(
+    def test_update_of_a_sprite_outside_every_group_drops_its_widget(
         self,
         real_film_strip_sprite,
     ):
-        """A sprite outside every group with no widget attribute returns quietly."""
+        """A sprite taken out of its groups (not killed) lets go of its widget on update."""
         sprite = real_film_strip_sprite
-        sprite.kill()
-        del sprite.film_strip_widget
+        for group in sprite.groups():
+            group.remove(sprite)
+        assert sprite.film_strip_widget is not None
 
         sprite.update()
 
-        assert not hasattr(sprite, 'film_strip_widget')
+        assert sprite.film_strip_widget is None
 
     def test_kill_without_widget_attribute_still_leaves_the_groups(self, real_film_strip_sprite):
         """Killing a sprite whose widget attribute is gone still removes it from its groups."""

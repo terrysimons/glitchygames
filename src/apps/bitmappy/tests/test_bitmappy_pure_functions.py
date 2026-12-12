@@ -438,7 +438,7 @@ class TestLogColorizedSpriteOutput:
         sprite.name = 'test_sprite'
         sprite.is_static_sprite.return_value = True
         sprite.get_total_frame_count.return_value = 1
-        sprite._animations = {'idle': [mocker.Mock()]}
+        sprite.animation_data = {'idle': [mocker.Mock()]}
 
         renderer = mocker.Mock()
         renderer.render_sprite.return_value = 'colorized output'
@@ -471,7 +471,7 @@ class TestLogColorizedSpriteOutput:
         sprite.name = 'walk_sprite'
         sprite.is_static_sprite.return_value = False
         sprite.get_total_frame_count.return_value = 4
-        sprite._animations = {'walk': [mocker.Mock()] * 4}
+        sprite.animation_data = {'walk': [mocker.Mock()] * 4}
 
         renderer = mocker.Mock()
         renderer.render_sprite.return_value = 'output'
@@ -506,8 +506,8 @@ class TestLogColorizedSpriteOutput:
         _log_colorized_sprite_output(config_file, config_data, sprite, renderer)
         renderer.render_sprite.assert_called_once()
 
-    def test_non_animated_sprite_without_pixels(self, mocker):
-        """Test logging for non-AnimatedSprite without pixels attribute."""
+    def test_non_animated_sprite_with_no_pixels(self, mocker, caplog):
+        """A static sprite with an empty pixel list (BitmappySprite always has one) has no alpha."""
         mocker.patch(
             'bitmappy.sprite_inspection._get_sprite_color_count',
             return_value=0,
@@ -517,8 +517,9 @@ class TestLogColorizedSpriteOutput:
             return_value=(0.0, False),
         )
 
-        sprite = mocker.Mock(spec=[])
-        # spec=[] means no attributes, so hasattr(sprite, 'pixels') is False
+        sprite = mocker.Mock()
+        sprite.name = 'empty_sprite'
+        sprite.pixels = []
 
         renderer = mocker.Mock()
         renderer.render_sprite.return_value = 'output'
@@ -526,7 +527,13 @@ class TestLogColorizedSpriteOutput:
         config_file = Path('nopixels.toml')
         config_data = {}
 
-        _log_colorized_sprite_output(config_file, config_data, sprite, renderer)
+        with caplog.at_level(logging.INFO):
+            _log_colorized_sprite_output(config_file, config_data, sprite, renderer)
+
+        assert any(
+            '"empty_sprite"' in message and 'per-pixel alpha: False' in message
+            for message in caplog.messages
+        )
 
 
 # ---------------------------------------------------------------------------

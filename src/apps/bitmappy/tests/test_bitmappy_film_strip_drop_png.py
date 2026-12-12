@@ -113,7 +113,7 @@ class TestFilmStripDropPNG:
             editor.settle()
             strip = editor.strip_sprite('strip_1')
             frames = editor.scene.canvas.animated_sprite.animations['strip_1']
-            blank_frame = editor.scene.film_strip_coordinator._create_blank_frame(
+            blank_frame = editor.scene.film_strip_coordinator.create_blank_frame(
                 editor.scene.canvas.pixels_across, editor.scene.canvas.pixels_tall, duration=0.5
             )
             strip.film_strip_widget.event_handler.insert_frame_as_one_undo_step(blank_frame, 1)

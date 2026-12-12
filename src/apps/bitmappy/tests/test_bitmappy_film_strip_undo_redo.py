@@ -14,9 +14,12 @@ from typing import TYPE_CHECKING
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
+from src.apps.bitmappy.tests.running_editor_support import (
+    UndoingEditor,
+    editor_sees_stand_in_pads,
+    running_editor_manager,
+)
 
-from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.events import ControllerButtonEvent
 
@@ -62,7 +65,7 @@ def _add_frame(editor: _UndoingEditor) -> None:
 
 def _delete_animation(editor: _UndoingEditor) -> None:
     # What the delete confirmation dialog calls when the user confirms
-    editor.scene.film_strip_coordinator._delete_animation('strip_2', confirmed=True)
+    editor.scene.film_strip_coordinator.delete_animation('strip_2', confirmed=True)
     editor.settle()
 
 
@@ -302,7 +305,7 @@ def second_animation_painted(tmp_path):
 
 def _delete_the_animation(editor: _PaintingEditor) -> None:
     # What the delete confirmation dialog calls when the user confirms
-    editor.scene.film_strip_coordinator._delete_animation(editor.animation, confirmed=True)
+    editor.scene.film_strip_coordinator.delete_animation(editor.animation, confirmed=True)
     editor.settle()
 
 
@@ -320,18 +323,15 @@ class TestAControllersSelectionFollowsItsFrame:
     """
 
     @staticmethod
-    def _controller_on_frame_one(editor: _PaintingEditor) -> ControllerSelection:
-        """Connect a controller and press B through the editor's handler, then select frame 1.
+    def _controller_on_frame_one(editor: _PaintingEditor, mocker) -> ControllerSelection:
+        """Plug a pad in and press B through the editor's handler, then select frame 1.
 
         Returns:
             ControllerSelection: The selection the editor made for it.
 
         """
-        manager = editor.scene.multi_controller_manager
-        manager.controllers[CONTROLLER_INSTANCE] = ControllerInfo(
-            controller_id=0, instance_id=CONTROLLER_INSTANCE, status=ControllerStatus.CONNECTED
-        )
-        manager.last_scan_time = 0.0
+        # The press's scan finds the pad and gives it slot 0
+        editor_sees_stand_in_pads(mocker, instance_ids=[CONTROLLER_INSTANCE])
         editor.scene.controller_handler.on_controller_button_down_event(
             ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
@@ -345,10 +345,10 @@ class TestAControllersSelectionFollowsItsFrame:
 
     @pytest.mark.draws_frames
     def test_an_insert_before_the_controllers_frame_keeps_it_on_that_frame(
-        self, middle_frame_painted
+        self, middle_frame_painted, mocker
     ):
         editor, painted, _after = middle_frame_painted
-        selection = self._controller_on_frame_one(editor)
+        selection = self._controller_on_frame_one(editor, mocker)
 
         editor.insert_frame_before_the_first()
 
@@ -356,10 +356,10 @@ class TestAControllersSelectionFollowsItsFrame:
 
     @pytest.mark.draws_frames
     def test_a_delete_before_the_controllers_frame_keeps_it_on_that_frame(
-        self, middle_frame_painted
+        self, middle_frame_painted, mocker
     ):
         editor, _painted, after = middle_frame_painted
-        selection = self._controller_on_frame_one(editor)
+        selection = self._controller_on_frame_one(editor, mocker)
         selection.set_selection(editor.animation, 2)
 
         editor.strip_sprite(editor.animation).film_strip_widget._remove_frame(editor.animation, 0)

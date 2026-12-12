@@ -105,7 +105,6 @@ class _Editor:
         self.selected_frame = 0
         self.undo_redo_manager = UndoRedoManager(max_history=10)
         self.canvas_operation_tracker = _OperationTracker()
-        self.current_pixel_changes = []
         self.current_pixel_changes_dict = {}
         self.pixel_change_timer = None
 
@@ -272,42 +271,42 @@ class TestSubmitPixelChanges:
         """Collected changes are submitted for the canvas's frame and then cleared."""
         change = (0, 0, RED, GREEN)
         editor.current_pixel_changes_dict = {(0, 0): change}
-        editor.current_pixel_changes = [change]
 
         manager.submit_pixel_changes_if_ready()
 
         assert editor.canvas_operation_tracker.frame_submissions == [('idle', 0, [change])]
         assert editor.current_pixel_changes_dict == {}
-        assert editor.current_pixel_changes == []
 
-    def test_list_changes_without_frame_go_to_global_tracking(self, editor, manager):
-        """Without a current frame, list changes go to the global history."""
+    def test_changes_go_to_the_canvas_frames_history(self, editor, manager):
+        """Changes go to the frame the canvas shows (every canvas shows one)."""
         change = (1, 1, RED, BLUE)
-        editor.current_pixel_changes = [change]
-        editor.canvas = None
+        editor.current_pixel_changes_dict = {(1, 1): change}
+        editor.canvas.current_frame = 1
 
         manager.submit_pixel_changes_if_ready()
 
-        assert editor.canvas_operation_tracker.global_submissions == [[change]]
-        assert editor.current_pixel_changes == []
+        assert editor.canvas_operation_tracker.frame_submissions == [('idle', 1, [change])]
+        assert editor.canvas_operation_tracker.global_submissions == []
+        assert editor.current_pixel_changes_dict == {}
 
-    def test_list_changes_without_dict_are_submitted(self, editor, manager):
-        """An editor with only the list collection still submits and clears it."""
-        change = (1, 0, RED, BLUE)
-        del editor.current_pixel_changes_dict
-        editor.current_pixel_changes = [change]
+    def test_several_changes_are_submitted_in_the_order_they_were_painted(self, editor, manager):
+        """Every collected pixel goes into the one step, in the order it was painted."""
+        first_change = (1, 0, RED, BLUE)
+        second_change = (0, 1, GREEN, BLUE)
+        editor.current_pixel_changes_dict = {(1, 0): first_change, (0, 1): second_change}
 
         manager.submit_pixel_changes_if_ready()
 
-        assert editor.canvas_operation_tracker.frame_submissions == [('idle', 0, [change])]
-        assert editor.current_pixel_changes == []
+        assert editor.canvas_operation_tracker.frame_submissions == [
+            ('idle', 0, [first_change, second_change]),
+        ]
 
-    def test_dict_changes_without_list_are_submitted(self, editor, manager):
-        """An editor with only the dict collection still submits and clears it."""
+    def test_changes_are_submitted_once(self, editor, manager):
+        """A second submit finds the collection empty and submits nothing more."""
         change = (0, 1, RED, BLUE)
-        del editor.current_pixel_changes
         editor.current_pixel_changes_dict = {(0, 1): change}
 
+        manager.submit_pixel_changes_if_ready()
         manager.submit_pixel_changes_if_ready()
 
         assert editor.canvas_operation_tracker.frame_submissions == [('idle', 0, [change])]
@@ -337,7 +336,7 @@ class TestCheckSingleClickTimer:
 
     def test_single_pixel_waits_during_debounce(self, editor, manager):
         """A single pixel inside the debounce window is not submitted yet."""
-        editor.current_pixel_changes = [(0, 0, RED, GREEN)]
+        editor.current_pixel_changes_dict = {(0, 0): (0, 0, RED, GREEN)}
         editor.pixel_change_timer = 0.0
 
         manager.check_single_click_timer()

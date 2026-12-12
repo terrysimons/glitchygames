@@ -4,6 +4,12 @@ This module provides the core multi-controller system for the bitmappy tool,
 enabling up to 4 simultaneous controllers with independent navigation and
 visual distinction.
 
+Bitmappy uses mapped game controllers only: the devices the engine lists
+(``Scene.input_devices``, glitchygames/input/input_devices.py) that have a controller layer.
+Each takes the lowest free slot (0..3) as it appears; a joystick SDL has no mapping for (or any
+device in ``--input-mode joystick``) takes none, and neither does a fifth controller. Both are
+logged once, as a warning, so a player can tell why a device does nothing.
+
 Features:
 - Automatic controller assignment on first button press
 - Controller reconnection handling
@@ -15,12 +21,14 @@ Features:
 import logging
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, ClassVar, Self
-
-import pygame
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from glitchygames import clock
-from glitchygames.sources import active_sources
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+    from glitchygames.input.input_devices import InputDevice
 
 LOG = logging.getLogger('game.tools.multi_controller_manager')
 
@@ -32,6 +40,10 @@ class ControllerStatus(Enum):
     CONNECTED = 'connected'
     ASSIGNED = 'assigned'
     ACTIVE = 'active'
+
+
+# A found controller's color until its first A or Start gives it one (it shows no indicator)
+NO_COLOR_YET = (128, 128, 128)
 
 
 @dataclass
@@ -82,12 +94,8 @@ class MultiControllerManager:
 
         self.controllers: dict[int, ControllerInfo] = {}
         self.assigned_controllers: dict[int, int] = {}  # instance_id -> controller_id
-        self.next_controller_id = 0
-        self.next_color_index = 0  # Track color assignment order
-        # Never scanned: -inf, so the first scan runs even when elapsed_seconds() reads
-        # near 0 (the frame clock, from 0)
-        self.last_scan_time = float('-inf')
-        self.scan_interval = 1.0  # seconds
+        # Devices present that take no slot and were logged as such (logged once while present)
+        self.devices_without_a_slot: set[int] = set()
         self._initialized = True
 
         LOG.debug('MultiControllerManager singleton initialized')
@@ -104,49 +112,87 @@ class MultiControllerManager:
             cls._instance = cls()
         return cls._instance
 
-    def scan_for_controllers(self) -> list[int]:
-        """Scan for connected controllers and return list of instance IDs.
+    def scan_for_controllers(
+        self,
+        *,
+        input_devices: Iterable[InputDevice],
+        on_slot_freed: Callable[[int], None],
+        on_slot_taken: Callable[[ControllerInfo], None],
+    ) -> list[int]:
+        """Follow the engine's mapped controllers: connect new ones, disconnect gone ones.
+
+        Every call reads the device list, a walk over the few devices the engine already
+        holds (no device is opened or counted here), so a pad plugged in or unplugged is
+        followed from the very frame or press that next scans. The editor scans once per frame
+        it draws and once per controller button press.
+
+        Args:
+            input_devices: The devices the game sees (``Scene.input_devices``). Only those with
+                a controller layer (``device.controller``) are used.
+            on_slot_freed: Called with each slot a gone controller freed, before any new
+                controller can take it, so the editor drops everything it keeps for that slot
+                (``ControllerEventHandler.forget_slot``): the next occupant, often another pad,
+                starts fresh.
+            on_slot_taken: Called with each newly found controller's info once it holds a
+                slot, before any of its events is handled, so the editor sets the slot up
+                (``ControllerEventHandler.set_up_slot``: selection and Film Strip mode).
 
         Returns:
-            List of controller instance IDs that are connected
+            The instance ids of the controllers that hold a slot.
 
         """
-        current_time = clock.elapsed_seconds()
-        if current_time - self.last_scan_time < self.scan_interval:
-            return list(self.controllers.keys())
+        present = list(input_devices)
+        mapped_instance_ids = [
+            device.instance_id for device in present if device.controller is not None
+        ]
+        for device in present:
+            if device.controller is None:
+                self._say_once_that_a_device_has_no_slot(
+                    instance_id=device.instance_id,
+                    reason=(
+                        f'Device {device.instance_id} ({device.name}) has no game-controller '
+                        'mapping (or the game runs in --input-mode joystick): Bitmappy uses '
+                        'mapped game controllers only, so it does nothing here'
+                    ),
+                )
+        present_instance_ids = {device.instance_id for device in present}
+        self.devices_without_a_slot &= present_instance_ids
 
-        self.last_scan_time = current_time
-
-        # Get all connected controllers, through the devices door (glitchygames/input/devices.py)
-        devices = active_sources().devices()
-        connected_instance_ids: list[int] = []
-        for device_index in range(devices.joystick_count()):
-            try:
-                joystick = devices.open_joystick(device_index=device_index)
-                if joystick.get_init():
-                    instance_id = joystick.get_instance_id()
-                    connected_instance_ids.append(instance_id)
-            except pygame.error:
-                continue
-
-        # Update controller status
         for instance_id in list(self.controllers.keys()):
-            if instance_id not in connected_instance_ids:
-                # Controller disconnected
+            if instance_id not in mapped_instance_ids:
+                freed_slot = self.controllers[instance_id].controller_id
                 self._handle_controller_disconnect(instance_id)
+                on_slot_freed(freed_slot)
 
-        # Add new controllers
-        for instance_id in connected_instance_ids:
+        for instance_id in mapped_instance_ids:
             if instance_id not in self.controllers:
                 self._handle_controller_connect(instance_id)
+                if instance_id in self.controllers:
+                    on_slot_taken(self.controllers[instance_id])
 
-        return connected_instance_ids
+        return list(self.controllers.keys())
+
+    def _say_once_that_a_device_has_no_slot(self, *, instance_id: int, reason: str) -> None:
+        """Log, once while the device stays present, why a device takes no slot."""
+        if instance_id in self.devices_without_a_slot:
+            return
+        self.devices_without_a_slot.add(instance_id)
+        LOG.warning(reason)
 
     def _handle_controller_connect(self, instance_id: int) -> None:
-        """Handle a new controller connection."""
-        controller_id = self._get_next_controller_id()
-        # Don't assign color here - it will be assigned when controller is activated
-        color = (128, 128, 128)  # Default gray color until activated
+        """Give a newly found mapped controller the lowest free slot, if one is free."""
+        controller_id = self._free_slot()
+        if controller_id is None:
+            self._say_once_that_a_device_has_no_slot(
+                instance_id=instance_id,
+                reason=(
+                    f'Controller {instance_id}: all {self.MAX_CONTROLLERS} controller slots are '
+                    'taken, so Bitmappy does not use it'
+                ),
+            )
+            return
+        # No color yet: the first A or Start gives it one (assign_color_to_controller)
+        color = NO_COLOR_YET
 
         self.controllers[instance_id] = ControllerInfo(
             controller_id=controller_id,
@@ -162,69 +208,87 @@ class MultiControllerManager:
             color,
         )
 
-    def _get_next_controller_id(self) -> int:
-        """Get the next available controller ID.
+    def _free_slot(self) -> int | None:
+        """Return the lowest slot (0..MAX_CONTROLLERS - 1) no controller holds.
+
+        (Slots were handed out round robin, so a fifth device shared slot 0 with the first,
+        and a device found after one left took the next slot, not the freed one.)
 
         Returns:
-            int: The next controller id.
+            The slot, or None when every slot is held.
 
         """
-        controller_id = self.next_controller_id
-        self.next_controller_id = (self.next_controller_id + 1) % self.MAX_CONTROLLERS
-        return controller_id
+        held = {info.controller_id for info in self.controllers.values()}
+        for slot in range(self.MAX_CONTROLLERS):
+            if slot not in held:
+                return slot
+        return None
 
     def _handle_controller_disconnect(self, instance_id: int) -> None:
-        """Handle controller disconnection."""
-        if instance_id in self.controllers:
-            controller_info = self.controllers[instance_id]
-            LOG.debug(
-                'Controller %s disconnected (instance_id=%s)',
-                controller_info.controller_id,
-                instance_id,
-            )
+        """Handle controller disconnection: the one path that frees a slot."""
+        if instance_id not in self.controllers:
+            return
+        controller_info = self.controllers[instance_id]
+        LOG.debug(
+            'Controller %s disconnected (instance_id=%s)',
+            controller_info.controller_id,
+            instance_id,
+        )
 
-            # Remove from assigned controllers
-            if instance_id in self.assigned_controllers:
-                del self.assigned_controllers[instance_id]
+        # Remove from assigned controllers
+        if instance_id in self.assigned_controllers:
+            del self.assigned_controllers[instance_id]
 
-            del self.controllers[instance_id]
+        del self.controllers[instance_id]
 
     def assign_color_to_controller(self, controller_id: int) -> None:
-        """Assign a color to a controller based on activation order."""
-        LOG.debug('assign_color_to_controller called with controller_id=%s', controller_id)
-        LOG.debug('Available controllers: %s', list(self.controllers.keys()))
-        LOG.debug('Current next_color_index: %s', self.next_color_index)
+        """Give the controller in this slot its color, or move it to the next free one.
 
-        # Find the controller by controller_id and assign the next color
-        for instance_id, info in self.controllers.items():
-            LOG.debug(
-                'Checking instance_id=%s, info.controller_id=%s',
-                instance_id,
-                info.controller_id,
-            )
-            if info.controller_id == controller_id:
-                color = self.CONTROLLER_COLORS[self.next_color_index % len(self.CONTROLLER_COLORS)]
-                old_color = info.color
-                info.color = color
-                self.next_color_index += 1
+        A controller still gray (``NO_COLOR_YET``) takes the first color no other controller
+        holds, in palette order (Red, Green, Blue, Yellow): what it gets depends only on the
+        controllers present, never on how many were colored before (an activation counter gave a
+        pad plugged back in alone Green, though no pad held Red). One that has a color moves to
+        the next color after its own, wrapping after the last. Either way a color another
+        controller holds is skipped; if every other color is held, a colored controller keeps
+        its own.
+
+        Args:
+            controller_id: The slot.
+
+        """
+        LOG.debug('assign_color_to_controller called with controller_id=%s', controller_id)
+        palette = self.CONTROLLER_COLORS
+        for info in self.controllers.values():
+            if info.controller_id != controller_id:
+                continue
+            held_by_others = {
+                other.color for other in self.controllers.values() if other is not info
+            }
+            is_first_color = info.color == NO_COLOR_YET
+            if is_first_color:
+                first_candidate = 0
+            else:
+                # A color outside the palette steps to the first one
+                own_position = palette.index(info.color) if info.color in palette else -1
+                first_candidate = (own_position + 1) % len(palette)
+            for step in range(len(palette)):
+                candidate = (first_candidate + step) % len(palette)
+                if palette[candidate] in held_by_others:
+                    continue
                 LOG.debug(
-                    'Assigned color %s to controller %s (was %s)',
-                    color,
-                    controller_id,
-                    old_color,
+                    'Controller %s: color %s -> %s', controller_id, info.color, palette[candidate]
                 )
-                LOG.debug('next_color_index is now %s', self.next_color_index)
-                break
-        else:
-            LOG.debug(
-                'Controller %s not found in controllers: %s',
-                controller_id,
-                list(self.controllers.keys()),
-            )
-            LOG.debug(
-                'Available controller_ids: %s',
-                [info.controller_id for info in self.controllers.values()],
-            )
+                info.color = palette[candidate]
+                return
+            # Only a gray controller gets here (a colored one's own color is always free to it):
+            # every color is held (more controllers than colors), so share the first one
+            info.color = palette[first_candidate]
+            return
+        LOG.debug(
+            'Controller %s not found; controller_ids are %s',
+            controller_id,
+            [info.controller_id for info in self.controllers.values()],
+        )
 
     def assign_controller(self, instance_id: int) -> int | None:
         """Assign a controller on first button press.

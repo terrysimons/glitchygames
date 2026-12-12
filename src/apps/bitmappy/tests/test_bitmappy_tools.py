@@ -3,7 +3,9 @@
 import logging
 from typing import cast
 
+import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import make_sprite_of_pixel_rows
 
 from bitmappy.ai_worker import (
     _extract_response_content,
@@ -19,7 +21,9 @@ from bitmappy.sprite_inspection import (
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
+from glitchygames.ai.chat_models import ChatChoice, ChatMessage
 from glitchygames.sprites import BitmappySprite
+from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 
 class TestGetVisibleWidth:
@@ -83,45 +87,35 @@ class TestPixelsHaveAlpha:
 
 
 class TestSpriteHasPerPixelAlpha:
-    """Test _sprite_has_per_pixel_alpha function."""
+    """Test _sprite_has_per_pixel_alpha function, on real animated sprites."""
 
-    def test_sprite_without_animations_attribute(self):
-        """Test sprite without _animations returns False."""
-
-        class DummySprite:
-            pass
-
-        assert _sprite_has_per_pixel_alpha(DummySprite()) is False  # type: ignore[invalid-argument-type]
-
-    def test_sprite_with_opaque_frames(self, mocker):
-        """Test sprite with only opaque pixels returns False."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0, 255), (0, 255, 0, 255)]
-        sprite._animations = {'idle': [frame]}
+    def test_a_sprite_whose_animations_have_no_frames_has_no_alpha(self):
+        """An animation with no frames has no pixel to be translucent."""
+        sprite = make_sprite_of_pixel_rows(animations={'idle': []})
         assert _sprite_has_per_pixel_alpha(sprite) is False
 
-    def test_sprite_with_transparent_frames(self, mocker):
+    def test_sprite_with_opaque_frames(self):
+        """Test sprite with only opaque pixels returns False."""
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0, 255), (0, 255, 0, 255)]]}
+        )
+        assert _sprite_has_per_pixel_alpha(sprite) is False
+
+    def test_sprite_with_transparent_frames(self):
         """Test sprite with transparent pixels returns True."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0, 128), (0, 255, 0, 255)]
-        sprite._animations = {'idle': [frame]}
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0, 128), (0, 255, 0, 255)]]}
+        )
         assert _sprite_has_per_pixel_alpha(sprite) is True
 
-    def test_sprite_with_rgb_only_frames(self, mocker):
+    def test_sprite_with_rgb_only_frames(self):
         """Test sprite with RGB-only pixels (no alpha) returns False."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0), (0, 255, 0)]
-        sprite._animations = {'idle': [frame]}
+        sprite = make_sprite_of_pixel_rows(animations={'idle': [[(255, 0, 0), (0, 255, 0)]]})
         assert _sprite_has_per_pixel_alpha(sprite) is False
 
-    def test_sprite_with_empty_animations(self, mocker):
+    def test_sprite_with_empty_animations(self):
         """Test sprite with empty animations dict returns False."""
-        sprite = mocker.Mock()
-        sprite._animations = {}
-        assert _sprite_has_per_pixel_alpha(sprite) is False
+        assert _sprite_has_per_pixel_alpha(make_sprite_of_pixel_rows(animations={})) is False
 
 
 class TestCalculateAnimationDuration:
@@ -133,22 +127,22 @@ class TestCalculateAnimationDuration:
         assert total_duration == pytest.approx(0.0)
         assert is_looped is False
 
-    def test_animated_sprite_without_animations_attr(self, mocker):
-        """Test animated sprite without _animations attribute."""
-        sprite = mocker.Mock(spec=[])
+    def test_animated_type_for_a_sprite_that_is_not_animated(self):
+        """A sprite that is not an AnimatedSprite has no animations to total, whatever its type."""
+        sprite = BitmappySprite()
         total_duration, is_looped = _calculate_animation_duration(sprite, 'animated')
         assert total_duration == pytest.approx(0.0)
         assert is_looped is False
 
     def test_animated_sprite_with_frames(self, mocker):
         """Test animated sprite with frames that have durations."""
-        sprite = mocker.Mock()
-        frame1 = mocker.Mock()
-        frame1.duration = 0.5
-        frame2 = mocker.Mock()
-        frame2.duration = 1.0
-        sprite._animations = {'walk': [frame1, frame2]}
-        sprite.is_looping = False
+        sprite = AnimatedSprite()
+        sprite.animation_data = {
+            'walk': [
+                SpriteFrame(pygame.Surface((1, 1)), duration=0.5),
+                SpriteFrame(pygame.Surface((1, 1)), duration=1.0),
+            ]
+        }
 
         total_duration, is_looped = _calculate_animation_duration(sprite, 'animated')
         assert total_duration == pytest.approx(1.5)
@@ -156,22 +150,18 @@ class TestCalculateAnimationDuration:
 
     def test_animated_sprite_looping(self, mocker):
         """Test animated sprite with looping enabled."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock()
-        frame.duration = 0.5
-        sprite._animations = {'idle': [frame]}
-        sprite.is_looping = True
+        sprite = AnimatedSprite()
+        sprite.animation_data = {'idle': [SpriteFrame(pygame.Surface((1, 1)), duration=0.5)]}
+        sprite._is_looping = True
 
         total_duration, is_looped = _calculate_animation_duration(sprite, 'animated')
         assert total_duration == pytest.approx(0.5)
         assert is_looped is True
 
-    def test_frames_without_duration_default_to_half_second(self, mocker):
-        """Test that frames without duration attribute default to 0.5s."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock(spec=[])  # spec=[] means no attributes
-        sprite._animations = {'walk': [frame]}
-        sprite.is_looping = False
+    def test_frames_without_a_stated_duration_default_to_half_second(self):
+        """A frame built without a duration holds for 0.5s, and the total counts it."""
+        sprite = AnimatedSprite()
+        sprite.animation_data = {'walk': [SpriteFrame(pygame.Surface((1, 1)))]}
 
         total_duration, _is_looped = _calculate_animation_duration(sprite, 'animated')
         assert total_duration == pytest.approx(0.5)
@@ -365,18 +355,23 @@ class TestBuildRetryPrompt:
         assert 'Make a cool mushroom sprite' in result
 
 
-class TestExtractResponseContent:
-    """Test _extract_response_content function."""
+class ChatResponseDouble:
+    """A declared double of the ``ChatResponse`` protocol: it has the ``choices`` it is given."""
 
-    def test_valid_response(self, mocker):
+    def __init__(self, choices: list[object]) -> None:
+        """Keep the choices."""
+        self.choices = choices
+
+
+class TestExtractResponseContent:
+    """Test _extract_response_content function, built from the ChatResponse contract."""
+
+    def test_valid_response(self):
         """Test extracting content from a valid response."""
         log = logging.getLogger('test')
-        message = mocker.Mock()
-        message.content = '[sprite]\nname = "test"'
-        choice = mocker.Mock()
-        choice.message = message
-        response = mocker.Mock()
-        response.choices = [choice]
+        response = ChatResponseDouble([
+            ChatChoice(message=ChatMessage(content='[sprite]\nname = "test"'))
+        ])
 
         result = _extract_response_content(response, log)
         assert isinstance(result, AIResponse)
@@ -384,51 +379,32 @@ class TestExtractResponseContent:
         assert result.error is None
 
     @pytest.mark.expected_log('ERROR', 'test', 'No choices in response or empty choices')
-    def test_empty_choices(self, mocker):
+    def test_empty_choices(self):
         """Test response with empty choices list."""
         log = logging.getLogger('test')
-        response = mocker.Mock()
-        response.choices = []
 
-        result = _extract_response_content(response, log)
+        result = _extract_response_content(ChatResponseDouble([]), log)
         assert result.content is None
-        assert result.error is not None
-
-    @pytest.mark.expected_log('ERROR', 'test', 'No choices in response or empty choices')
-    def test_no_choices_attribute(self, mocker):
-        """Test response without choices attribute."""
-        log = logging.getLogger('test')
-        response = mocker.Mock(spec=[])  # No attributes
-
-        result = _extract_response_content(response, log)
-        assert result.content is None
-        assert result.error is not None
+        assert result.error == 'No choices in response'
 
     @pytest.mark.expected_log('ERROR', 'test', "No 'message' attribute in choice")
-    def test_no_message_attribute(self, mocker):
-        """Test choice without message attribute."""
+    def test_choice_without_message(self):
+        """A choice that carries no message is reported, not raised."""
         log = logging.getLogger('test')
-        choice = mocker.Mock(spec=[])  # No attributes
-        response = mocker.Mock()
-        response.choices = [choice]
 
-        result = _extract_response_content(response, log)
+        result = _extract_response_content(ChatResponseDouble([object()]), log)
         assert result.content is None
-        assert result.error is not None
+        assert result.error == 'No message in response choice'
 
     @pytest.mark.expected_log('ERROR', 'test', "No 'content' attribute in message")
-    def test_no_content_attribute(self, mocker):
-        """Test message without content attribute."""
+    def test_message_without_content(self):
+        """A message that carries no content (the contract allows None) is reported."""
         log = logging.getLogger('test')
-        message = mocker.Mock(spec=[])  # No attributes
-        choice = mocker.Mock()
-        choice.message = message
-        response = mocker.Mock()
-        response.choices = [choice]
+        response = ChatResponseDouble([ChatChoice(message=ChatMessage())])
 
         result = _extract_response_content(response, log)
         assert result.content is None
-        assert result.error is not None
+        assert result.error == 'No content in response message'
 
 
 class TestColorDistanceStaticMethod:

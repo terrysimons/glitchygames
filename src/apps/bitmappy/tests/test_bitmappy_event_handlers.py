@@ -15,6 +15,7 @@ from bitmappy.controllers.modes import ControllerMode
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.controllers.visual_indicators import VisualIndicators
 from bitmappy.editor import BitmapEditorScene
+from bitmappy.scroll_arrow import ScrollArrowSprite
 from bitmappy.slider_manager import SliderManager
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
@@ -152,7 +153,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.undo_redo_manager.undo_stack = []
     editor.canvas_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
-    editor.current_pixel_changes = []
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
@@ -215,13 +215,9 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.next_scene = None
 
     # -- Slider manager (extracted subsystem) --
-    slider_manager = SliderManager.__new__(SliderManager)
-    slider_manager.editor = editor
+    # The real __init__: it only declares the manager's own state
+    slider_manager = SliderManager(editor)
     slider_manager.log = editor.log
-    slider_manager.alpha_label = None
-    slider_manager.red_label = None
-    slider_manager.green_label = None
-    slider_manager.blue_label = None
     slider_manager.alpha_slider_bbox = mocker.Mock()
     slider_manager.alpha_slider_bbox.visible = False
     slider_manager.red_slider_bbox = mocker.Mock()
@@ -334,7 +330,7 @@ class TestOnNewFileEvent:
         mocker.patch.object(mock_editor, '_create_fresh_animated_sprite')
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
         mocker.patch.object(mock_editor, 'clear_ai_sprite_box')
-        mocker.patch.object(mock_editor, '_update_ai_sprite_position')
+        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
         mock_editor.on_new_file_event('16x16')
         mock_editor._reset_canvas_for_new_file.assert_called_once()
         assert mock_editor.dirty == 1
@@ -491,8 +487,7 @@ class TestOnLeftMouseButtonDownEvent:
 
     def test_scroll_arrow_up_navigates(self, mock_editor, mocker):
         """Clicking visible up scroll arrow navigates to previous animation."""
-        arrow = mocker.Mock()
-        arrow.direction = 'up'
+        arrow = ScrollArrowSprite(direction='up')
         arrow.visible = True
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[arrow])
         mocker.patch.object(mock_editor.film_strip_coordinator, 'scroll_to_current_animation')
@@ -892,13 +887,13 @@ class TestHandleArrowKeyNavigation:
         result = mock_editor._handle_arrow_key_navigation(event)
         assert result is False
 
-    def test_no_canvas_skips(self, mock_editor, mocker):
-        """UP arrow with no canvas doesn't crash."""
-        mock_editor.canvas = None
+    def test_up_arrow_moves_the_canvas_to_the_previous_animation(self, mock_editor, mocker):
+        """UP arrow is consumed and moves the canvas (the editor always has one)."""
         event = mocker.Mock()
         event.key = pygame.K_UP
         result = mock_editor._handle_arrow_key_navigation(event)
         assert result is True
+        mock_editor.canvas.previous_animation.assert_called_once_with()
 
 
 # ===========================================================================
@@ -1104,8 +1099,8 @@ class TestHandleFilmStripTextInput:
     """Tests for _handle_film_strip_text_input."""
 
     def test_no_film_strips_returns_false(self, mock_editor, mocker):
-        """No film_strips attribute returns False."""
-        del mock_editor.film_strips
+        """An editor with no film strips (built empty in __init__) returns False."""
+        mock_editor.film_strips = {}
         result = mock_editor._handle_film_strip_text_input(mocker.Mock())
         assert result is False
 
@@ -1150,8 +1145,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_connected_controller_assigned(self, mock_editor, mocker):
         """Connected controller gets assigned on first press."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'connected'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.CONNECTED
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.assign_controller.return_value = 0
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
@@ -1165,8 +1161,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_canvas_mode_dispatches_to_strategy(self, mock_editor, mocker):
         """Canvas mode dispatches to strategy's handle_button_down."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'active'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.ACTIVE
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
         mock_strategy = mocker.Mock()
@@ -1182,8 +1179,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_slider_mode_dispatches_to_strategy(self, mock_editor, mocker):
         """Slider mode dispatches to strategy's handle_button_down."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'active'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.ACTIVE
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
         mock_strategy = mocker.Mock()
@@ -1684,10 +1682,13 @@ class TestFilmStripDragScroll:
 class TestNavigateFrame:
     """Tests for _navigate_frame."""
 
-    def test_no_canvas_returns(self, mock_editor):
-        """No canvas returns early."""
-        mock_editor.canvas = None
+    def test_animation_missing_from_the_sprite_returns(self, mock_editor):
+        """A current animation the canvas sprite does not have moves nothing."""
+        mock_editor.canvas.current_animation = 'missing'
+        mock_editor.canvas.animated_sprite._animations = {}
+        mock_editor.selected_frame = 1
         mock_editor.film_strip_coordinator._navigate_frame(1)
+        assert mock_editor.selected_frame == 1
 
     def test_no_current_animation_returns(self, mock_editor):
         """No current animation returns early."""
@@ -1769,9 +1770,10 @@ class TestApplyColor:
 class TestIsAnyControllerInSliderMode:
     """Tests for SliderManager.is_any_controller_in_slider_mode."""
 
-    def test_no_mode_switcher_returns_false(self, mock_editor):
-        """No mode_switcher returns False."""
-        del mock_editor.mode_switcher
+    def test_a_controller_with_no_mode_is_not_in_slider_mode(self, mock_editor, mocker):
+        """A registered controller the mode switcher has no mode for returns False."""
+        mock_editor.mode_switcher.controller_modes = {0: mocker.Mock()}
+        mock_editor.mode_switcher.get_controller_mode.return_value = None
         assert mock_editor._slider_manager.is_any_controller_in_slider_mode() is False
 
     def test_no_slider_modes_returns_false(self, mock_editor, mocker):
@@ -2056,19 +2058,25 @@ class TestIsSliderHovered:
     def test_hovered_returns_true(self, mock_editor):
         """Returns True when mouse is over slider."""
         mock_editor.alpha_slider.rect = pygame.Rect(100, 100, 200, 30)
-        assert mock_editor._slider_manager._is_slider_hovered('alpha_slider', (150, 115)) is True
+        assert (
+            mock_editor._slider_manager._is_slider_hovered(mock_editor.alpha_slider, (150, 115))
+            is True
+        )
 
     def test_not_hovered_returns_false(self, mock_editor):
         """Returns False when mouse is not over slider."""
         mock_editor.alpha_slider.rect = pygame.Rect(100, 100, 200, 30)
-        assert mock_editor._slider_manager._is_slider_hovered('alpha_slider', (0, 0)) is False
-
-    def test_missing_slider_returns_false(self, mock_editor):
-        """Returns False for nonexistent slider."""
         assert (
-            mock_editor._slider_manager._is_slider_hovered('nonexistent_slider', (100, 100))
+            mock_editor._slider_manager._is_slider_hovered(mock_editor.alpha_slider, (0, 0))
             is False
         )
+
+    def test_the_slider_edge_is_inclusive_left_and_exclusive_right(self, mock_editor):
+        """A rect holds its left column and not the column one past its width."""
+        mock_editor.alpha_slider.rect = pygame.Rect(100, 100, 200, 30)
+        slider_manager = mock_editor._slider_manager
+        assert slider_manager._is_slider_hovered(mock_editor.alpha_slider, (100, 100)) is True
+        assert slider_manager._is_slider_hovered(mock_editor.alpha_slider, (300, 100)) is False
 
 
 class TestIsSliderTextHovered:
@@ -2078,12 +2086,18 @@ class TestIsSliderTextHovered:
         """Returns True when hovering over slider text sprite."""
         mock_editor.red_slider.text_sprite = mocker.Mock()
         mock_editor.red_slider.text_sprite.rect = pygame.Rect(100, 100, 50, 20)
-        assert mock_editor._slider_manager._is_slider_text_hovered('red_slider', (110, 110)) is True
-
-    def test_missing_slider_returns_false(self, mock_editor):
-        """Returns False for nonexistent slider."""
         assert (
-            mock_editor._slider_manager._is_slider_text_hovered('nonexistent', (100, 100)) is False
+            mock_editor._slider_manager._is_slider_text_hovered(mock_editor.red_slider, (110, 110))
+            is True
+        )
+
+    def test_off_the_text_box_returns_false(self, mock_editor, mocker):
+        """Returns False when the mouse is beside the slider's text box."""
+        mock_editor.red_slider.text_sprite = mocker.Mock()
+        mock_editor.red_slider.text_sprite.rect = pygame.Rect(100, 100, 50, 20)
+        assert (
+            mock_editor._slider_manager._is_slider_text_hovered(mock_editor.red_slider, (150, 110))
+            is False
         )
 
 
@@ -2152,43 +2166,21 @@ class TestSubmitPixelChangesIfReady:
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
         mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_called_once()
 
-    def test_list_fallback_submits(self, mock_editor):
-        """List-based pixel changes are submitted as fallback."""
-        mock_editor.current_pixel_changes = [(1, 1, (0, 0, 0), (255, 0, 0))]
+    def test_the_submitted_changes_leave_the_collection(self, mock_editor):
+        """The submitted step holds the painted pixel, and the collection is emptied."""
+        change = (1, 1, (0, 0, 0), (255, 0, 0))
+        mock_editor.current_pixel_changes_dict = {(1, 1): change}
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
-        mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_called_once()
+        submitted_changes = mock_editor.canvas_operation_tracker.add_frame_pixel_changes.call_args
+        assert submitted_changes.args[2] == [change]
+        assert mock_editor.current_pixel_changes_dict == {}
 
     def test_empty_no_submission(self, mock_editor):
         """Empty pixel changes don't trigger submission."""
-        mock_editor.current_pixel_changes = []
+        mock_editor.current_pixel_changes_dict = {}
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
         mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_not_called()
         mock_editor.canvas_operation_tracker.add_pixel_changes.assert_not_called()
-
-
-# ===========================================================================
-# 30. Controller ID from Event
-# ===========================================================================
-
-
-class TestGetControllerIdFromEvent:
-    """Tests for _get_controller_id_from_event."""
-
-    def test_instance_id_path(self, mock_editor, mocker):
-        """Gets controller ID from instance_id."""
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 2
-        event = mocker.Mock()
-        event.instance_id = 42
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 2
-
-    def test_joystick_fallback(self, mock_editor, mocker):
-        """Falls back to joy device index."""
-        event = mocker.Mock(spec=[])
-        event.joy = 3
-        # No instance_id attribute
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 3
 
 
 class TestUpdateCanvasIndicators:
@@ -2264,11 +2256,10 @@ class TestUpdateCanvasIndicators:
     @pytest.mark.parametrize(
         'controller_state',
         [
-            {'active': False},
             {'mode': ControllerMode.FILM_STRIP},
             {'position_valid': False},
         ],
-        ids=['inactive', 'other_mode', 'invalid_position'],
+        ids=['other_mode', 'invalid_position'],
     )
     def test_no_canvas_controller_means_no_redraw(self, controller_state):
         """No controller in canvas mode at a valid position: the canvas image is left alone."""
@@ -2280,3 +2271,23 @@ class TestUpdateCanvasIndicators:
         canvas.repaint_if_requested()
 
         assert canvas.image is image_before
+
+    def test_an_inactive_controllers_marker_is_drawn_once_then_left_alone(self):
+        """The canvas draws an inactive controller's marker too, so its first update redraws.
+
+        The canvas redraws when the markers it would draw change (an unplugged pad's marker
+        used to stay on screen); a later update with the same markers leaves the image alone,
+        as nothing keeps an inactive controller's canvas redrawing.
+        """
+        indicators, canvas = self._make_indicators(active=False)
+        image_before = canvas.image
+
+        indicators._update_canvas_indicators()
+        canvas.repaint_if_requested()
+        image_with_the_marker = canvas.image
+        indicators._update_canvas_indicators()
+        canvas.repaint_if_requested()
+
+        assert image_with_the_marker is not image_before
+        assert tuple(image_with_the_marker.get_at((31, 41)))[:3] == (255, 0, 0)
+        assert canvas.image is image_with_the_marker

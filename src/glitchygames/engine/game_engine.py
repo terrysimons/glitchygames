@@ -36,7 +36,7 @@ from typing import (
 import pygame
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames import clock, events
+from glitchygames import browser_platform, clock, events
 from glitchygames.ai_link import AiLink, create_link, log_lucid_circuit_off
 from glitchygames.argument_types import non_negative_int, unit_interval
 from glitchygames.backgrounds import (
@@ -233,6 +233,8 @@ LOG: logging.Logger = logging.getLogger('game.engine')
 LOG.addHandler(logging.NullHandler())
 # How the log lines of a game's run read, and those of the glitchygames command too
 LOG_FORMAT = '%(name)s - %(levelname)s - %(message)s'
+# What print_system_info logs on a browser page for what only ``uname -p`` (a child process) answers
+NOT_ASKED_IN_A_BROWSER = 'not asked (a browser page starts no process)'
 
 
 # The glitchygames package directory, and its assets (the default window icon). This module is
@@ -2216,9 +2218,15 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self.log.info('CPU Count: %s', multiprocessing.cpu_count())
         self.log.info('System: %s', platform.system())
         self.log.info('Machine: %s', platform.machine())
-        self.log.info('Platform: %s', platform.platform())
-        self.log.info('Platform (Terse): %s', platform.platform(aliased=False, terse=True))
-        self.log.info('Processor: %s', platform.processor())
+        # platform.platform() and platform.processor() read the processor, which runs ``uname -p``
+        # in a child process, and a browser page starts no process
+        if browser_platform.in_browser():
+            for label in ('Platform', 'Platform (Terse)', 'Processor'):
+                self.log.info('%s: %s', label, NOT_ASKED_IN_A_BROWSER)
+        else:
+            self.log.info('Platform: %s', platform.platform())
+            self.log.info('Platform (Terse): %s', platform.platform(aliased=False, terse=True))
+            self.log.info('Processor: %s', platform.processor())
         self.log.info('Release: %s', platform.release())
 
         # Set up a display mode.

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
 
 from glitchygames import events
 from glitchygames.display_mode import set_display_mode
@@ -197,7 +198,7 @@ class TestHoverEffects:
 
         slider_manager.update_slider_hover_effects(text_center)
 
-        assert text_sprite.hover_border_added is True
+        assert text_sprite in slider_manager.text_boxes_with_hover_border
         assert tuple(text_sprite.image.get_at((0, 0)))[:3] == (255, 255, 255)
 
         # Hovering again keeps the border without redrawing it
@@ -207,8 +208,25 @@ class TestHoverEffects:
 
         slider_manager.update_slider_hover_effects(_outside_everything())
 
-        assert text_sprite.hover_border_added is False
+        assert text_sprite not in slider_manager.text_boxes_with_hover_border
         assert tuple(text_sprite.image.get_at((0, 0)))[:3] != (255, 255, 255)
+
+    def test_a_text_box_hovered_a_second_time_gets_its_border_again(self, editor):
+        """Leaving a text box and coming back shows the white border again.
+
+        The border was drawn only while the text sprite had no hover_border_added attribute
+        (a hasattr probe):
+        leaving set it to False, so it existed, and no later hover drew the border again.
+        """
+        slider_manager = editor._slider_manager
+        text_sprite = editor.green_slider.text_sprite
+        text_center = _center_of(text_sprite.rect)
+
+        slider_manager.update_slider_hover_effects(text_center)
+        slider_manager.update_slider_hover_effects(_outside_everything())
+        slider_manager.update_slider_hover_effects(text_center)
+
+        assert tuple(text_sprite.image.get_at((0, 0)))[:3] == (255, 255, 255)
 
 
 class TestSliderEvents:
@@ -511,14 +529,12 @@ class TestColorApi:
         assert editor.color_well.active_color == (0, 255, 0, 255)
         assert editor.canvas.active_color == (0, 255, 0, 255)
 
-    def test_apply_color_without_a_canvas_sets_the_color_well(self, editor):
-        """An editor without a canvas still gets its sliders and color well set."""
-        editor.canvas = None
-
+    def test_apply_color_sets_the_color_well_and_the_canvas(self, editor):
+        """The real editor's canvas exists before its sliders: both take the color."""
         editor._slider_manager.apply_color(red=5, green=6, blue=7, alpha=8)
 
         assert editor.color_well.active_color == (5, 6, 7, 8)
-        assert editor.canvas is None
+        assert editor.canvas.active_color == (5, 6, 7, 8)
 
 
 class TestSampleColorFromScreen:
@@ -707,7 +723,7 @@ class TestSliderModeIndicatorsInTheRealEditor:
     CONTROLLER_ID = 0
     CONTROLLER_YELLOW = (255, 255, 0)
 
-    def _put_controller_in_red_slider_mode(self, editor) -> None:
+    def _put_controller_in_red_slider_mode(self, editor, mocker) -> None:
         """Connect a yellow controller and switch it to the red slider mode, as L2/R2 do."""
         from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
         from bitmappy.controllers.modes import ControllerMode
@@ -720,8 +736,8 @@ class TestSliderModeIndicatorsInTheRealEditor:
             status=ControllerStatus.ACTIVE,
             color=self.CONTROLLER_YELLOW,
         )
-        # Just scanned: no joystick is plugged in, so a scan now would disconnect it
-        manager.last_scan_time = clock.elapsed_seconds()
+        # Its pad is plugged in, so the scan each render makes keeps it
+        editor_sees_stand_in_pads(mocker, instance_ids=[self.CONTROLLER_ID])
         editor.controller_handler.render_visual_indicators()
         editor.mode_switcher.controller_modes[self.CONTROLLER_ID].switch_to_mode(
             ControllerMode.R_SLIDER,
@@ -734,13 +750,13 @@ class TestSliderModeIndicatorsInTheRealEditor:
         editor.controller_handler.render_visual_indicators()
 
     @pytest.mark.draws_frames
-    def test_only_the_controllers_slider_shows_its_indicator(self, real_editor, screen):
+    def test_only_the_controllers_slider_shows_its_indicator(self, real_editor, screen, mocker):
         """The indicator is drawn centred on the red slider, and on no other slider.
 
         The slider widget used to draw every slider-mode indicator again at the top-left of
         all four sliders.
         """
-        self._put_controller_in_red_slider_mode(real_editor)
+        self._put_controller_in_red_slider_mode(real_editor, mocker)
         screen.fill((0, 0, 0))
 
         real_editor.all_sprites.update()

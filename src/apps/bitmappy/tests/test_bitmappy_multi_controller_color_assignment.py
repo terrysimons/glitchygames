@@ -1,7 +1,7 @@
 """Test suite for multi-controller color assignment and ordering.
 
-This module tests the color assignment system that assigns colors based on
-activation order rather than controller ID, and the color-based sorting of
+This module tests the color assignment system (a controller's first color is the first one
+no other controller holds, whatever its controller ID) and the color-based sorting of
 controller indicators.
 """
 
@@ -16,7 +16,7 @@ from bitmappy.controllers.selection import ControllerSelection
 
 
 class TestColorAssignmentOrder:
-    """Test color assignment based on activation order."""
+    """Test first color assignment: the first color no other controller holds."""
 
     def setup_method(self):
         """Set up test fixtures."""
@@ -36,7 +36,7 @@ class TestColorAssignmentOrder:
         assert id(manager1) == id(manager2)
 
     def test_color_assignment_activation_order(self):
-        """Test that colors are assigned based on activation order, not controller ID."""
+        """The first free color goes to whichever controller is colored first, not by its ID."""
         # Add controllers with different IDs
         self.manager.controllers[0] = ControllerInfo(
             controller_id=0,
@@ -54,12 +54,10 @@ class TestColorAssignmentOrder:
         # Activate controller 1 first (should get red)
         self.manager.assign_color_to_controller(1)
         assert self.manager.controllers[1].color == (255, 0, 0)  # Red
-        assert self.manager.next_color_index == 1
 
         # Activate controller 0 second (should get green)
         self.manager.assign_color_to_controller(0)
         assert self.manager.controllers[0].color == (0, 255, 0)  # Green
-        assert self.manager.next_color_index == 2
 
     def test_color_assignment_sequence(self):
         """Test complete color assignment sequence."""
@@ -84,7 +82,34 @@ class TestColorAssignmentOrder:
         for i, controller_id in enumerate(activation_order):
             self.manager.assign_color_to_controller(controller_id)
             assert self.manager.controllers[controller_id].color == expected_colors[i]
-            assert self.manager.next_color_index == i + 1
+            held = {info.color for info in self.manager.controllers.values()}
+            assert held - {(128, 128, 128)} == set(expected_colors[: i + 1])
+
+    def test_a_fifth_gray_controller_shares_the_next_color_when_all_are_held(self):
+        """With every color held (more controllers than colors), a gray one shares the first."""
+        for i in range(5):
+            self.manager.controllers[i] = ControllerInfo(
+                controller_id=i,
+                instance_id=i,
+                status=ControllerStatus.CONNECTED,
+                color=(128, 128, 128),
+            )
+        for i in range(5):
+            self.manager.assign_color_to_controller(i)
+
+        assert self.manager.controllers[4].color == self.manager.CONTROLLER_COLORS[0]
+
+    def test_a_color_outside_the_palette_steps_to_the_first_free_one(self):
+        """A controller holding a color the palette lacks steps to the palette's first color."""
+        self.manager.controllers[0] = ControllerInfo(
+            controller_id=0,
+            instance_id=0,
+            status=ControllerStatus.CONNECTED,
+            color=(1, 2, 3),
+        )
+        self.manager.assign_color_to_controller(0)
+
+        assert self.manager.controllers[0].color == self.manager.CONTROLLER_COLORS[0]
 
     def test_color_assignment_unknown_controller(self):
         """Test color assignment for unknown controller."""
@@ -111,9 +136,16 @@ class TestColorAssignmentOrder:
         MultiControllerManager._initialized = False
         new_manager = MultiControllerManager.get_instance()
 
-        # Should start fresh
-        assert new_manager.next_color_index == 0
+        # Should start fresh: no controllers, so the next one colored takes Red again
         assert len(new_manager.controllers) == 0
+        new_manager.controllers[0] = ControllerInfo(
+            controller_id=0,
+            instance_id=0,
+            status=ControllerStatus.CONNECTED,
+            color=(128, 128, 128),
+        )
+        new_manager.assign_color_to_controller(0)
+        assert new_manager.controllers[0].color == (255, 0, 0)
 
 
 class TestColorBasedSorting:

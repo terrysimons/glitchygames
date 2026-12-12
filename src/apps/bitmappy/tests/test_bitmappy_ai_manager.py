@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, override
 
+import pygame
 import pytest
 from src.apps.bitmappy.tests.ai_run_support import WINDOWED_ARGUMENTS, make_engine
 from src.apps.bitmappy.tests.training_library_support import use_training_library
@@ -210,7 +211,7 @@ class FakeCanvas:
         self.pixels_across = pixels_across
         self.pixels_tall = pixels_tall
         self.animated_sprite: AnimatedSprite | None = None
-        self.current_animation: str | None = None
+        self.current_animation = ''
         self.loaded_paths: list[str] = []
         # Each loaded file's text, read at load time: the manager deletes an AI response's
         # temp file once it is loaded (BUGS.md #178 item 9)
@@ -281,7 +282,7 @@ class StandInEditor:
         """Hold the canvas, a text box (unless left out) and no other sprites."""
         self.canvas = canvas
         self.debug_text: StandInTextBox | None = StandInTextBox() if with_debug_text else None
-        self.all_sprites: list[object] = []
+        self.all_sprites: list[pygame.sprite.DirtySprite] = []
 
 
 def _editor(*, canvas: AICanvas | None = None, with_debug_text: bool = True) -> StandInEditor:
@@ -1748,9 +1749,10 @@ class TestTemporaryFilesAndStaticLoad:
     def test_static_load_redraws_the_canvas_and_marks_sprites_dirty(self, tmp_path):
         """Loading a static sprite redraws the canvas and dirties every scene sprite."""
         canvas = FakeCanvas()
-        other_sprite = SimpleNamespace(dirty=0)
+        other_sprite = pygame.sprite.DirtySprite()
+        other_sprite.dirty = 0
         editor = _editor(canvas=canvas)
-        editor.all_sprites = [other_sprite, object()]
+        editor.all_sprites = [other_sprite]
         sprite_path = _write_sprite(tmp_path=tmp_path, name='s.toml', content=STATIC_SPRITE_TOML)
 
         AIManager(editor)._load_static_ai_sprite(sprite_path)
@@ -2634,7 +2636,7 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
             feature_flags.sys = SimpleNamespace(platform='emscripten')
         if arguments['engine']:
             GameEngine(game=BitmapEditorScene)
-        editor = SimpleNamespace(debug_text=SimpleNamespace(text=''), all_sprites=[])
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
         threads_before = set(threading.enumerate())
         manager = AIManager(editor)
         manager.setup()

@@ -37,7 +37,7 @@ class TestControllerDragContinuousMovement:
         )
 
         # Set up pixel change tracking
-        scene.current_pixel_changes = []
+        scene.current_pixel_changes_dict = {}
         scene.applying_undo_redo = False
 
         # Set up controller handler with drag and movement tracking

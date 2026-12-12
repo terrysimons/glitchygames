@@ -50,9 +50,6 @@ class SliderOperations:
         controller_id: int | None = None,
     ) -> None:
         """Handle arrow key navigation between slider modes."""
-        if not hasattr(self.handler.editor, 'mode_switcher'):
-            return
-
         # If no specific controller provided, find the first controller in slider mode (for keyboard
         # navigation)
         if controller_id is None:
@@ -121,38 +118,32 @@ class SliderOperations:
         )
 
         # Get the controller's current mode to determine which slider
-        if hasattr(self.handler.editor, 'mode_switcher'):
-            controller_mode = self.handler.editor.mode_switcher.get_controller_mode(controller_id)
+        controller_mode = self.handler.editor.mode_switcher.get_controller_mode(controller_id)
+        self.handler.log.debug(
+            'DEBUG: Controller %s mode: %s',
+            controller_id,
+            controller_mode.value if controller_mode else 'None',
+        )
+
+        # Adjust the slider the mode names (A, R, G or B, BUGS.md #153)
+        mode_value = controller_mode.value if controller_mode else None
+        channel_name = SLIDER_CHANNELS_BY_MODE_VALUE.get(mode_value) if mode_value else None
+        if channel_name is not None:
+            slider = self.handler.editor.slider_manager.slider_for_channel(channel_name)
+            old_value = slider.value
+            new_value = max(0, min(255, old_value + delta))
+            self.handler.log.debug('DEBUG: %s slider: %s -> %s', channel_name, old_value, new_value)
+            # Update the slider value
+            slider.value = new_value
+            # Create a trigger event to properly update the color well
+            trigger = events.HashableEvent(0, name=channel_name, value=new_value)
+            self.handler.editor.on_slider_event(events.HashableEvent(0), trigger)
+            self.handler.log.debug('DEBUG: Adjusted %s slider to %s', channel_name, new_value)
+        else:
             self.handler.log.debug(
-                'DEBUG: Controller %s mode: %s',
-                controller_id,
+                'DEBUG: No matching slider mode for %s',
                 controller_mode.value if controller_mode else 'None',
             )
-
-            # Adjust the slider the mode names (A, R, G or B, BUGS.md #153)
-            mode_value = controller_mode.value if controller_mode else None
-            slider_channel = SLIDER_CHANNELS_BY_MODE_VALUE.get(mode_value) if mode_value else None
-            if slider_channel is not None:
-                slider_attribute, channel_name = slider_channel
-                slider = getattr(self.handler.editor, slider_attribute)
-                old_value = slider.value
-                new_value = max(0, min(255, old_value + delta))
-                self.handler.log.debug(
-                    'DEBUG: %s slider: %s -> %s', channel_name, old_value, new_value
-                )
-                # Update the slider value
-                slider.value = new_value
-                # Create a trigger event to properly update the color well
-                trigger = events.HashableEvent(0, name=channel_name, value=new_value)
-                self.handler.editor.on_slider_event(events.HashableEvent(0), trigger)
-                self.handler.log.debug('DEBUG: Adjusted %s slider to %s', channel_name, new_value)
-            else:
-                self.handler.log.debug(
-                    'DEBUG: No matching slider mode for %s',
-                    controller_mode.value if controller_mode else 'None',
-                )
-        else:
-            self.handler.log.debug('DEBUG: No mode_switcher found')
 
     def start_slider_continuous_adjustment(
         self,

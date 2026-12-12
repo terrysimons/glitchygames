@@ -10,11 +10,13 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from bitmappy.controllers.selection import ControllerSelection
+from bitmappy.controllers.manager import NO_COLOR_YET
 from glitchygames.checks import required
 
 if TYPE_CHECKING:
     from bitmappy.controllers.event_handler import ControllerEventHandler
+    from bitmappy.controllers.manager import ControllerInfo
+    from bitmappy.controllers.selection import ControllerSelection
 
 log = logging.getLogger('game.tools.bitmappy.controllers.film_strip_operations')
 log.addHandler(logging.NullHandler())
@@ -130,6 +132,23 @@ class FilmStripOperations:
     # Multi-controller activation and navigation
     # ------------------------------------------------------------------
 
+    def place_on_the_first_animation(self, controller_selection: ControllerSelection) -> None:
+        """Put a selection with no animation yet on the first film strip's frame 0.
+
+        Args:
+            controller_selection: The selection (one already on an animation is left there).
+
+        """
+        if controller_selection.get_animation() or not self.handler.editor.film_strips:
+            return
+        first_animation = next(iter(self.handler.editor.film_strips.keys()))
+        controller_selection.set_selection(first_animation, 0)
+        self.handler.log.debug(
+            "DEBUG: Controller %s initialized to '%s', frame 0",
+            controller_selection.controller_id,
+            first_animation,
+        )
+
     def multi_controller_activate(
         self,
         controller_id: int,
@@ -147,7 +166,7 @@ class FilmStripOperations:
         controller_selection = self.handler.editor.controller_selections[controller_id]
         controller_selection.activate()
 
-        # Assign color based on activation order using singleton
+        # The first free color (the singleton manager's assign_color_to_controller)
         from .manager import MultiControllerManager
 
         manager = MultiControllerManager.get_instance()
@@ -165,19 +184,7 @@ class FilmStripOperations:
             )
         manager.assign_color_to_controller(controller_id)
 
-        # Initialize to first available animation if not set
-        if (
-            not controller_selection.get_animation()
-            and hasattr(self.handler.editor, 'film_strips')
-            and self.handler.editor.film_strips
-        ):
-            first_animation = next(iter(self.handler.editor.film_strips.keys()))
-            controller_selection.set_selection(first_animation, 0)
-            self.handler.log.debug(
-                "DEBUG: Controller %s initialized to '%s', frame 0",
-                controller_id,
-                first_animation,
-            )
+        self.place_on_the_first_animation(controller_selection)
 
         # Update visual collision manager
         self._update_controller_visual_indicator(controller_id)
@@ -456,6 +463,11 @@ class FilmStripOperations:
                 controller_id,
                 position,
             )
+            # A later Start may have moved the pad to another color
+            self.handler.editor.visual_collision_manager.set_indicator_color(
+                controller_id,
+                controller_info.color,
+            )
 
     # ------------------------------------------------------------------
     # Onion skinning and frame visibility
@@ -573,6 +585,10 @@ class FilmStripOperations:
         if not controller_selection.is_active():
             self.handler.log.debug('DEBUG: Controller %s is not active', controller_id)
             return
+        # A first press of A shows the pad as Start would: its color, once, and its indicators
+        controller_info = self.handler.find_controller_info(controller_id)
+        if controller_info is not None and controller_info.color == NO_COLOR_YET:
+            self.multi_controller_activate(controller_id)
 
         animation, frame = controller_selection.get_selection()
         self.handler.log.debug(
@@ -665,7 +681,7 @@ class FilmStripOperations:
         animation_name: str,
     ) -> None:
         """Scroll film strips to show the specified animation for multi-controller system."""
-        if not hasattr(self.handler.editor, 'film_strips') or not self.handler.editor.film_strips:
+        if not self.handler.editor.film_strips:
             return
 
         # Get all animation names in order
@@ -741,7 +757,10 @@ class FilmStripOperations:
             len(active_controllers),
         )
 
-        self.handler.editor.multi_controller_manager.scan_for_controllers()
+        # A pad swapped in by this scan is set up fresh (set_up_slot); restoring the old pad's
+        # active state on its slot then changes nothing, as both put an active selection on the
+        # first animation's frame 0 (the preserved frame is never restored)
+        self.handler.scan_for_controllers()
         controller_count = len(self.handler.editor.multi_controller_manager.controllers)
         self.handler.log.debug('DEBUG: Found %s controllers in manager', controller_count)
 
@@ -818,32 +837,19 @@ class FilmStripOperations:
             if controller_info.status.value not in {'connected', 'assigned', 'active'}:
                 continue
 
-            controller_id = controller_info.controller_id
-            self._ensure_controller_selection_exists(controller_id, instance_id)
-            self._restore_controller_active_state(controller_id, active_controllers)
+            self._ensure_controller_selection_exists(controller_info)
+            self._restore_controller_active_state(controller_info.controller_id, active_controllers)
 
-    def _ensure_controller_selection_exists(
-        self,
-        controller_id: int,
-        instance_id: int,
-    ) -> None:
-        """Ensure a controller selection exists for the given controller.
+    def _ensure_controller_selection_exists(self, controller_info: ControllerInfo) -> None:
+        """Ensure a known controller's slot is set up (``handler.set_up_slot`` if it is not).
 
         Args:
-            controller_id: The controller ID.
-            instance_id: The instance ID for creating new selections.
+            controller_info: The controller and its slot.
 
         """
+        controller_id = controller_info.controller_id
         if controller_id not in self.handler.editor.controller_selections:
-            self.handler.editor.controller_selections[controller_id] = ControllerSelection(
-                controller_id,
-                instance_id,
-                frames=self.handler.editor.frames_by_animation,
-            )
-            self.handler.log.debug(
-                'DEBUG: Created new controller selection for controller %s (inactive)',
-                controller_id,
-            )
+            self.handler.set_up_slot(controller_info)
         else:
             controller_selection = self.handler.editor.controller_selections[controller_id]
             controller_selection.update_activity()

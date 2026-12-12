@@ -111,7 +111,7 @@ class TestPNGLoading:
         self, bitmap_editor: BitmapEditorScene, tmp_path, mocker
     ):
         """A conversion that fails (injected) is refused with a ValueError, nothing loaded."""
-        mocker.patch.object(bitmap_editor._file_io, '_convert_png_to_bitmappy', return_value=None)
+        mocker.patch.object(bitmap_editor._file_io, 'convert_png_to_bitmappy', return_value=None)
 
         with pytest.raises(ValueError, match='Failed to convert PNG to bitmappy format'):
             bitmap_editor.canvas._load_sprite_from_file(str(write_blue_red_png(tmp_path)))
@@ -221,7 +221,7 @@ class TestPNGConversionIntegration:
         """Test that PNG conversion writes a TOML sprite that decodes to the PNG's pixels."""
         png_path = write_blue_red_png(tmp_path)
 
-        result = bitmap_editor._file_io._convert_png_to_bitmappy(str(png_path))
+        result = bitmap_editor._file_io.convert_png_to_bitmappy(str(png_path))
 
         assert result == str(tmp_path / 'blue_red.toml')
         content = Path(result).read_text(encoding='utf-8')
@@ -237,7 +237,7 @@ class TestPNGConversionIntegration:
         png_path = tmp_path / 'transparent_corner.png'
         pygame.image.save(surface, str(png_path))
 
-        result = bitmap_editor._file_io._convert_png_to_bitmappy(str(png_path))
+        result = bitmap_editor._file_io.convert_png_to_bitmappy(str(png_path))
 
         assert result is not None
         decoded_pixels = decode_converted_sprite(result)

@@ -278,7 +278,8 @@ class AIManager:
             The canvas's pixels, or None.
 
         """
-        return getattr(getattr(self.editor, 'canvas', None), 'pixels', None)
+        canvas = self.editor.canvas
+        return canvas.pixels if canvas is not None else None
 
     def _canvas_sprite(self) -> AnimatedSprite | None:
         """Return the sprite the editor's canvas edits, or None while there is none.
@@ -287,8 +288,8 @@ class AIManager:
             The canvas's sprite, or None (no canvas yet, or a canvas with no sprite).
 
         """
-        canvas = getattr(self.editor, 'canvas', None)
-        return getattr(canvas, 'animated_sprite', None) or None
+        canvas = self.editor.canvas
+        return canvas.animated_sprite if canvas is not None else None
 
     def _gather_training_examples_from_frame(self, text: str) -> list[dict[str, Any]]:
         """Gather training examples from the current frame and strip.
@@ -453,7 +454,7 @@ class AIManager:
         Every path works on an editor with no text box (one being built, or a test's): the
         message is then only in the log.
         """
-        text_box = getattr(self.editor, 'debug_text', None)
+        text_box = self.editor.debug_text
         if text_box is not None:
             text_box.text = text
 
@@ -485,7 +486,7 @@ class AIManager:
             self._show_ai_text('AI processing not available')
             return
 
-        if hasattr(self, 'ai_process') and self.ai_process and not self.ai_process.is_alive():
+        if self.ai_process and not self.ai_process.is_alive():
             self.log.error('AI process is not alive')
             self._show_ai_text('AI process not available')
             return
@@ -882,8 +883,7 @@ class AIManager:
 
         # Also force a scene update to ensure everything is redrawn
         for sprite in list(self.editor.all_sprites):
-            if hasattr(sprite, 'dirty'):
-                sprite.dirty = 1
+            sprite.dirty = 1
 
         self.log.info('AI static sprite loaded successfully into animated canvas')
 
@@ -897,7 +897,7 @@ class AIManager:
             original_prompt = 'Enter a description of the sprite you want to create:'
 
         # The canvas's own load notice is replaced along with its text, so it goes back too
-        canvas_sprite = getattr(getattr(self.editor, 'canvas', None), 'animated_sprite', None)
+        canvas_sprite = self._canvas_sprite()
         self._show_ai_text(original_prompt + pixel_row_repair_notice(canvas_sprite))
 
     def _cleanup_ai_request(self, request_id: str) -> None:
@@ -1007,10 +1007,11 @@ class AIManager:
         """
         # Get current animation data
         animated_sprite = self._canvas_sprite()
-        if animated_sprite is None or not hasattr(animated_sprite, '_animations'):
+        if animated_sprite is None:
             return None
 
-        current_animation = getattr(self.editor.canvas, 'current_animation', None)
+        # The canvas exists: _canvas_sprite found its sprite
+        current_animation = required(self.editor.canvas, what='the canvas').current_animation
         if not current_animation or current_animation not in animated_sprite._animations:  # type: ignore[reportPrivateUsage]
             return None
 
@@ -1257,7 +1258,7 @@ class AIManager:
 
         original_prompt = self._get_original_prompt_for_request(request_id)
 
-        text_box = getattr(self.editor, 'debug_text', None)
+        text_box = self.editor.debug_text
         if text_box is not None:
             # Append the error message to the input box, with original prompt at the bottom
             current_text = text_box.text
@@ -1283,11 +1284,10 @@ class AIManager:
 
         # Use SpriteFactory to detect the sprite type
         sprite = SpriteFactory.load_sprite(filename=tmp_path)
-        is_animated = hasattr(sprite, '_animations') and sprite._animations  # type: ignore[reportPrivateUsage]
+        is_animated = bool(sprite.animation_data)
         self.log.info('AI sprite type: %s', 'Animated' if is_animated else 'Static')
-        self.log.debug('AI sprite has _animations: %s', hasattr(sprite, '_animations'))
-        # SpriteFactory.load_sprite always returns an AnimatedSprite, which has _animations
-        self.log.debug('AI sprite _animations: %s', list(sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
+        # SpriteFactory.load_sprite always returns an AnimatedSprite, which always has them
+        self.log.debug('AI sprite animations: %s', list(sprite.animation_data.keys()))
         self.log.debug('AI sprite current_animation: %s', sprite.current_animation)
         self.log.debug('AI sprite is_playing: %s', sprite.is_playing)
 
@@ -1303,16 +1303,11 @@ class AIManager:
             original_prompt: The original prompt used to generate the sprite.
 
         """
-        if not (
-            original_prompt
-            and hasattr(self.editor, 'canvas')
-            and self.editor.canvas
-            and hasattr(self.editor.canvas, 'animated_sprite')
-            and self.editor.canvas.animated_sprite
-        ):
+        canvas_sprite = self._canvas_sprite()
+        if not original_prompt or canvas_sprite is None:
             return
 
-        self.editor.canvas.animated_sprite.description = original_prompt
+        canvas_sprite.description = original_prompt
         self.log.info("Updated sprite description with generation prompt: '%s'", original_prompt)
 
     def _update_conversation_history(
@@ -1367,7 +1362,7 @@ class AIManager:
 
         original_prompt = self._get_original_prompt_for_request(request_id)
 
-        if getattr(self.editor, 'debug_text', None) is None:
+        if self.editor.debug_text is None:
             return
 
         # Show error with original prompt at the bottom
@@ -1454,7 +1449,7 @@ class AIManager:
 
     def _shutdown_ai_worker(self) -> None:
         """Signal AI worker to shut down."""
-        if hasattr(self, 'ai_request_queue') and self.ai_request_queue:
+        if self.ai_request_queue:
             try:
                 self.log.info('Sending shutdown signal to AI worker...')
                 self.ai_request_queue.put(None, timeout=1.0)  # Sentinel for shutdown
@@ -1464,7 +1459,7 @@ class AIManager:
 
     def _cleanup_ai_process(self) -> None:
         """Clean up AI process."""
-        if not hasattr(self, 'ai_process') or not self.ai_process:
+        if not self.ai_process:
             return
 
         try:
@@ -1502,14 +1497,14 @@ class AIManager:
 
     def _cleanup_queues(self) -> None:
         """Clean up AI queues."""
-        if hasattr(self, 'ai_request_queue') and self.ai_request_queue:
+        if self.ai_request_queue:
             try:
                 self.ai_request_queue.close()
                 self.log.info('AI request queue closed')
             except OSError, ValueError:
                 self.log.exception('Error closing request queue')
 
-        if hasattr(self, 'ai_response_queue') and self.ai_response_queue:
+        if self.ai_response_queue:
             try:
                 self.ai_response_queue.close()
                 self.log.info('AI response queue closed')

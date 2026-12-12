@@ -47,6 +47,7 @@ from .history.commands import SelectionRestoringCommand
 from .indicators.collision import VisualCollisionManager
 from .masterhub import installed_masterhub
 from .panning import PAN_GESTURE_KEYS
+from .scroll_arrow import ScrollArrowSprite
 from .slider_manager import SliderManager
 from .sprite_inspection import load_ai_training_data
 
@@ -77,7 +78,6 @@ if TYPE_CHECKING:
     )
     from .history.undo_redo import UndoRedoManager
     from .masterhub_push import MasterHubPush
-    from .scroll_arrow import ScrollArrowSprite
 
 
 class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
@@ -110,13 +110,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     canvas_operation_tracker: CanvasOperationTracker
     film_strip_operation_tracker: FilmStripOperationTracker
     controller_position_operation_tracker: ControllerPositionOperationTracker
-    current_pixel_changes: list[tuple[int, int, tuple[int, ...], tuple[int, ...]]]
     _is_drag_operation: bool
     pixel_change_timer: float | None
     applying_undo_redo: bool
     # See selection_not_recorded
     selection_recording_paused: bool
-    _initialized: bool
 
     # The MasterHUB display mirror (browser only): wired lazily on the first frame, then fed the
     # canvas each frame. None/False off the browser (there is no sibling hub to push to).
@@ -127,15 +125,17 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     NAME = 'Bitmappy'
     VERSION = '1.0'
 
-    def _update_ai_sprite_position(self) -> None:
-        """Update AI sprite positioning when canvas changes."""
-        if not hasattr(self, 'ai_label') or not hasattr(self, 'debug_text'):
-            return  # AI sprites not initialized yet
-
+    def update_ai_sprite_position(self) -> None:
+        """Update AI sprite positioning when canvas changes (a load or a new canvas)."""
         # The one placement rule (editor_setup.ai_panel_rect), as at setup
         panel = editor_ai_panel_rect(self)
         self.ai_label.rect.update(panel.x, panel.y - AI_LABEL_HEIGHT, panel.width, AI_LABEL_HEIGHT)
         self.debug_text.rect.update(panel)
+
+    @property
+    def slider_manager(self) -> SliderManager:
+        """The color sliders' manager, for the editor's other parts (read-only)."""
+        return self._slider_manager
 
     def clear_ai_sprite_box(self) -> None:
         """Clear the AI sprite text box."""
@@ -170,7 +170,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Used by _refresh_all_film_strip_widgets and undo/redo methods
         self.film_strip_widget: FilmStripWidget | None = None
 
-        # Pixel change tracking dict for deduplication (used alongside _current_pixel_changes list):
+        # The pixel changes not yet submitted to the history, deduplicated by pixel:
         # (x, y) -> (x, y, old_color, new_color), as canvas_interfaces and the canvas's drag fill it
         self.current_pixel_changes_dict: dict[
             tuple[int, int],
@@ -218,6 +218,18 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # Selected frame visibility toggle for canvas comparison
         self.selected_frame_visible = True
+
+        # Voice recognition is off (see EditorSetup.setup_voice_recognition, which sets it)
+        self.voice_manager = None
+        # A dialog that takes clicks before anything else (handle_event). Nothing in Bitmappy
+        # opens one today; EditorContext types it Any
+        self.confirmation_dialog: Any = None
+
+        # The animation update's debug state (_update_animated_canvas): frames counted, when
+        # it last logged, and the frame it last saw (None before the first update)
+        self._debug_animation_counter = 0
+        self._last_animation_log_time: float | None = None
+        self._last_animation_frame: int | None = None
 
         # Initialize extracted subsystem managers
         self._file_io = FileIOManager(self)
@@ -392,11 +404,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.film_strip_coordinator.clear_film_strips_for_new_canvas()
             self.clear_ai_sprite_box()
 
-            if hasattr(self, '_ai_integration'):
-                self._ai_integration.pending_ai_requests.clear()
-                self.log.info('Cleared AI request cache for new canvas')
+            self._ai_integration.pending_ai_requests.clear()
+            self.log.info('Cleared AI request cache for new canvas')
 
-            self._update_ai_sprite_position()
+            self.update_ai_sprite_position()
             self.canvas.update()
             self.canvas.dirty = 1
             # The previous sprite's undo steps must not apply to the new canvas (BUGS.md #150)
@@ -501,11 +512,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # First, check if any sprites have handled the event
         collided_sprites = self.sprites_at_position(pos=event.pos)
+        # Every sprite has the handler (RootSprite's, silent); a film strip's returns True
         for sprite in collided_sprites:
-            if hasattr(sprite, 'on_right_mouse_button_up_event'):
-                result = sprite.on_right_mouse_button_up_event(event)
-                if result:  # Event was handled by sprite
-                    return
+            result = sprite.on_right_mouse_button_up_event(event)
+            if result:  # Event was handled by sprite
+                return
 
         # If no sprite handled the event, proceed with scene-level handling
         # Check if the click is on the canvas to sample canvas pixel data
@@ -548,9 +559,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         """
         if not (
-            hasattr(self, 'canvas')
-            and self.canvas
-            and self.canvas.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
+            self.canvas.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
             and self.canvas.rect.collidepoint(event.pos)
         ):
             return False
@@ -651,16 +660,15 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         """
         for sprite in sprites:
-            if hasattr(sprite, 'direction') and hasattr(sprite, 'visible') and sprite.visible:
+            if isinstance(sprite, ScrollArrowSprite) and sprite.visible:
                 LOG.debug(
                     f'Scroll arrow clicked: direction={sprite.direction}, visible={sprite.visible}',
                 )
                 if sprite.direction == 'up':
                     LOG.debug('Navigating to previous animation')
-                    if hasattr(self, 'canvas') and self.canvas:
-                        self.canvas.previous_animation()
-                        self.film_strip_coordinator.scroll_to_current_animation()
-                        self.film_strip_coordinator.update_film_strips_for_animated_sprite_update()
+                    self.canvas.previous_animation()
+                    self.film_strip_coordinator.scroll_to_current_animation()
+                    self.film_strip_coordinator.update_film_strips_for_animated_sprite_update()
                     return True
         return False
 
@@ -714,9 +722,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Optimized: If dragging on canvas, skip expensive sprite collision detection
         # The canvas already handles its own drag events efficiently
         if (
-            hasattr(self, 'canvas')
-            and self.canvas is not None  # pyright: ignore[reportUnnecessaryComparison]
-            and self.canvas.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
+            self.canvas.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
             and self.canvas.rect.collidepoint(event.pos)
         ):
             # Directly call canvas drag handler - skip sprite iteration
@@ -739,9 +745,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Handle mouse button up events."""
         # Check if debug text box should handle the event
         if (
-            hasattr(self, 'debug_text')
-            and self.debug_text is not None  # pyright: ignore[reportUnnecessaryComparison]
-            and self.debug_text.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
+            self.debug_text.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
             and self.debug_text.rect.collidepoint(event.pos)
         ):
             self.debug_text.on_mouse_up_event(event)
@@ -754,42 +758,14 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self._is_drag_operation = False
 
         # Always release all sliders on mouse up to prevent stickiness
-        if (
-            hasattr(self, 'red_slider')
-            and hasattr(self.red_slider, 'dragging')
-            and self.red_slider.dragging
-        ):
-            self.red_slider.dragging = False
-            self.red_slider.on_left_mouse_button_up_event(event)
-        if (
-            hasattr(self, 'green_slider')
-            and hasattr(self.green_slider, 'dragging')
-            and self.green_slider.dragging
-        ):
-            self.green_slider.dragging = False
-            self.green_slider.on_left_mouse_button_up_event(event)
-        if (
-            hasattr(self, 'blue_slider')
-            and hasattr(self.blue_slider, 'dragging')
-            and self.blue_slider.dragging
-        ):
-            self.blue_slider.dragging = False
-            self.blue_slider.on_left_mouse_button_up_event(event)
-        if (
-            hasattr(self, 'alpha_slider')
-            and hasattr(self.alpha_slider, 'dragging')
-            and self.alpha_slider.dragging
-        ):
-            self.alpha_slider.dragging = False
-            self.alpha_slider.on_left_mouse_button_up_event(event)
+        for slider in (self.red_slider, self.green_slider, self.blue_slider, self.alpha_slider):
+            if slider.dragging:
+                slider.dragging = False
+                slider.on_left_mouse_button_up_event(event)
 
-        # Pass to other visible sprites
+        # Pass to other visible sprites (every sprite has the handler: RootSprite's, silent)
         for sprite in self.all_sprites:
-            if (
-                sprite.visible
-                and hasattr(sprite, 'on_mouse_button_up_event')
-                and sprite.rect.collidepoint(event.pos)
-            ):
+            if sprite.visible and sprite.rect.collidepoint(event.pos):
                 sprite.on_mouse_button_up_event(event)
 
     @override
@@ -802,7 +778,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         """
         for sprite in self.all_sprites:
-            if sprite.visible and hasattr(sprite, 'on_mouse_drag_event'):
+            if sprite.visible:
                 sprite.on_mouse_drag_event(event, trigger)
 
     @override
@@ -817,7 +793,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self._slider_manager.update_slider_hover_effects(event.pos)
 
         for sprite in self.all_sprites:
-            if sprite.visible and hasattr(sprite, 'on_mouse_motion_event'):
+            if sprite.visible:
                 sprite.on_mouse_motion_event(event)
 
     # ──────────────────────────────────────────────────────────────────────
@@ -843,13 +819,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def _update_animated_canvas(self) -> None:
         """Update the animated canvas with delta time, film strips, and frame transitions."""
         # Debug animation state
-        if hasattr(self, '_debug_animation_counter'):
-            self._debug_animation_counter += 1
-        else:
-            self._debug_animation_counter = 1
+        self._debug_animation_counter += 1
 
         # Log animation state approximately once per second, regardless of fps
-        if not hasattr(self, '_last_animation_log_time'):
+        if self._last_animation_log_time is None:
             self._last_animation_log_time = clock.frame_clock_seconds()
         current_time = clock.frame_clock_seconds()
         if current_time - self._last_animation_log_time >= 1.0:
@@ -866,7 +839,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Check for frame transitions
         frame_index = self.canvas.animated_sprite.current_frame
 
-        if not hasattr(self, '_last_animation_frame') or self._last_animation_frame != frame_index:
+        if self._last_animation_frame != frame_index:
             self._last_animation_frame = frame_index
 
             # Don't update the canvas frame - it should stay on the frame being edited
@@ -907,15 +880,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Update scene state."""
         # Advance film strip animations BEFORE Scene.update() so that
         # mark_dirty() sets dirty=1 before the dirty-sprite loop runs.
-        if (
-            hasattr(self, 'canvas')
-            and hasattr(self.canvas, 'animated_sprite')
-            and self.canvas.animated_sprite
-        ):
-            # A frame a drag painted is rebuilt once, before anything draws it this frame
-            self.canvas.rebuild_frame_painted_by_drag()
-            self._update_animated_canvas()
-            self._mirror_canvas_to_masterhub()  # browser only: push the canvas to the hub
+        # A frame a drag painted is rebuilt once, before anything draws it this frame
+        self.canvas.rebuild_frame_painted_by_drag()
+        self._update_animated_canvas()
+        self._mirror_canvas_to_masterhub()  # browser only: push the canvas to the hub
 
         super().update()  # Call the base Scene.update() method
 
@@ -955,7 +923,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         See EditorSetup.setup_voice_recognition() documentation for more information about
         the voice recognition feature status.
         """
-        if hasattr(self, 'voice_manager') and self.voice_manager:
+        if self.voice_manager is not None:
             try:
                 self.log.info('Stopping voice recognition...')
                 self.voice_manager.stop_listening()
@@ -983,12 +951,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         Releasing any key of Ctrl+Shift+Arrow (in any order) ends the pan gesture in
         progress and records it as one undoable step.
         """
-        if (
-            event.key in PAN_GESTURE_KEYS
-            and hasattr(self, 'canvas')
-            and self.canvas
-            and self.canvas.pan_session is not None
-        ):
+        if event.key in PAN_GESTURE_KEYS and self.canvas.pan_session is not None:
             self.log.debug('Pan key released - finishing the pan')
             self._frame_operations.finish_canvas_panning()
 
@@ -1015,15 +978,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             or False if no film strip was in editing mode.
 
         """
-        if not hasattr(self, 'film_strips'):
-            return False
-
         for film_strip in self.film_strips.values():
-            if (
-                hasattr(film_strip, 'editing_animation')
-                and film_strip.editing_animation
-                and film_strip.handle_keyboard_input(event)
-            ):
+            if film_strip.editing_animation and film_strip.handle_keyboard_input(event):
                 # If escape was pressed, consume the event to prevent game quit
                 if event.key == pygame.K_ESCAPE:
                     return True
@@ -1069,7 +1025,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             return True
 
         # Handle panning with Ctrl+Shift+Arrow keys
-        if (mod & pygame.KMOD_SHIFT) and hasattr(self, 'canvas') and self.canvas:
+        if mod & pygame.KMOD_SHIFT:
             panning_map = {
                 pygame.K_LEFT: (-1, 0, 'LEFT'),
                 pygame.K_RIGHT: (1, 0, 'RIGHT'),
@@ -1100,22 +1056,20 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         if event.key == pygame.K_UP:
             self.log.debug('UP arrow pressed - navigating to previous animation')
-            if hasattr(self, 'canvas') and self.canvas:
-                self.canvas.previous_animation()
-                self.film_strip_coordinator.scroll_to_current_animation()
+            self.canvas.previous_animation()
+            self.film_strip_coordinator.scroll_to_current_animation()
             return True
 
         if event.key == pygame.K_DOWN:
             self.log.debug('DOWN arrow pressed - navigating to next animation')
-            if hasattr(self, 'canvas') and self.canvas:
-                self.canvas.next_animation()
-                self.film_strip_coordinator.scroll_to_current_animation()
+            self.canvas.next_animation()
+            self.film_strip_coordinator.scroll_to_current_animation()
             return True
 
         return False
 
     def _route_to_canvas_or_parent(self, event: events.KeyEvent) -> None:
-        """Route keyboard event to canvas or fall back to parent handler.
+        """Route a keyboard event to the canvas, unless a film strip is renaming an animation.
 
         Args:
             event: The key down event.
@@ -1123,16 +1077,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         # Check if any film strip is in text editing mode before routing to canvas
         for film_strip in self.film_strips.values():
-            if hasattr(film_strip, 'editing_animation') and film_strip.editing_animation:
+            if film_strip.editing_animation:
                 return
 
-        if hasattr(self, 'canvas') and hasattr(self.canvas, 'handle_keyboard_event'):
-            self.log.debug('Routing keyboard event to canvas')
-            self.canvas.handle_keyboard_event(event.key)
-        else:
-            # Fall back to parent class handling
-            self.log.debug('No canvas found, using parent class handling')
-            super().on_key_down_event(event)
+        self.log.debug('Routing keyboard event to canvas')
+        self.canvas.handle_keyboard_event(event.key)
 
     @override
     def on_key_down_event(self, event: events.KeyEvent) -> None:
@@ -1140,7 +1089,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.log.debug('Key down event received: key=%s', event.key)
 
         # Check if debug text box is active and handle text input
-        if hasattr(self, 'debug_text') and self.debug_text.is_active:
+        if self.debug_text.is_active:
             self.debug_text.on_key_down_event(event)
             return
 
@@ -1171,7 +1120,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             return
 
         # Handle undo/redo and Ctrl-based keyboard shortcuts
-        mod = getattr(event, 'mod', 0)
+        mod = event.mod
         if self._handle_ctrl_key_shortcuts(event, mod):
             return
 
@@ -1207,10 +1156,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         from .onion_skinning import get_onion_skinning_manager
 
         onion_manager = get_onion_skinning_manager()
-        canvas = getattr(self, 'canvas', None)
-        if not canvas:
-            onion_manager.toggle_global_onion_skinning()
-            return
+        canvas = self.canvas
         new_state = onion_manager.toggle_global_onion_skinning_at_frame(
             animation=canvas.current_animation,
             current_frame=canvas.current_frame,
@@ -1250,7 +1196,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         (BUGS.md #150).
         """
         self.undo_redo_manager.clear_history()
-        self.current_pixel_changes = []
         self.current_pixel_changes_dict.clear()
         self.pixel_change_timer = None
         self.log.debug('Started a new undo history')
@@ -1263,8 +1208,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         own, which clears the redo stack as any new edit does; holding the arrow afterwards
         starts a new gesture.
         """
-        canvas = getattr(self, 'canvas', None)
-        if canvas and canvas.pan_session is not None:
+        if self.canvas.pan_session is not None:
             self._frame_operations.finish_canvas_panning()
 
     @contextlib.contextmanager
@@ -1282,10 +1226,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         """
         paused_before = self.selection_recording_paused
-        # An editor built without undo history (some tests) records no steps to wrap
-        steps_before = (
-            len(self.undo_redo_manager.undo_stack) if hasattr(self, 'undo_redo_manager') else 0
-        )
+        steps_before = len(self.undo_redo_manager.undo_stack)
         selection_before = self._selection()
         self.selection_recording_paused = True
         try:
@@ -1326,8 +1267,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         Only when the action pushed exactly one step to the global stack.
         """
-        if not hasattr(self, 'undo_redo_manager'):
-            return
         undo_stack = self.undo_redo_manager.undo_stack
         selection_after = self._selection()
         if len(undo_stack) != steps_before + 1:
@@ -1365,8 +1304,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         3. The canvas state is consistent with the current animation structure
         """
         animations = self.canvas.animated_sprite._animations  # type: ignore[reportPrivateUsage]
-        current_animation = getattr(self.canvas, 'current_animation', None)
-        current_frame = getattr(self.canvas, 'current_frame', None)
+        current_animation = self.canvas.current_animation
+        current_frame = self.canvas.current_frame
 
         self.log.debug(
             'Canvas state before sync: animation=%s, frame=%s',
@@ -1392,7 +1331,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # Check if current frame index is valid
         frames = animations[current_animation]
-        if current_frame is None or current_frame < 0 or current_frame >= len(frames):
+        if current_frame < 0 or current_frame >= len(frames):
             self.log.warning(
                 "Current frame %s is invalid for animation '%s' with %s frames",
                 current_frame,
@@ -1416,7 +1355,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.canvas.request_redraw()
 
         # Update film strips to reflect the current state. Only the coordinator has this
-        # method; the old hasattr(self, ...) guard was always False (BUGS.md #98)
+        # method; the old guard probing self for it was always False (BUGS.md #98)
         self.film_strip_coordinator.update_film_strips_for_frame(
             current_animation,
             current_frame,
@@ -1483,6 +1422,18 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Handle drop file event by delegating to FileIOManager."""
         self._file_io.on_drop_file_event(event)
 
+    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
+        """Convert a PNG to our sprite format, through the file I/O delegate (a canvas load).
+
+        Args:
+            file_path: The PNG to convert.
+
+        Returns:
+            str | None: The converted sprite file's path, or None when the conversion failed.
+
+        """
+        return self._file_io.convert_png_to_bitmappy(file_path)
+
     def handle_event(self, event: events.HashableEvent) -> None:
         """Handle pygame events."""
         # Debug logging for keyboard events
@@ -1490,11 +1441,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.log.debug('KEYDOWN event received in handle_event: key=%s', event.key)
 
         # Handle confirmation dialog clicks first (highest priority)
-        if (
-            event.type == pygame.MOUSEBUTTONDOWN
-            and hasattr(self, 'confirmation_dialog')
-            and self.confirmation_dialog
-        ):
+        if event.type == pygame.MOUSEBUTTONDOWN and self.confirmation_dialog is not None:
             mouse_position = current_input().mouse_position
             if self.confirmation_dialog.rect.collidepoint(mouse_position):
                 # Convert to dialog-relative coordinates
@@ -1511,10 +1458,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # every event the dialog did not take (BUGS.md #91). Nothing more to pass on here.
 
         if event.type == pygame.WINDOWLEAVE:
-            # Notify sprites that mouse left window
-            for sprite in self.all_sprites:
-                if hasattr(sprite, 'on_mouse_leave_window_event'):
-                    sprite.on_mouse_leave_window_event(event)
+            # Notify the canvas that the mouse left the window (the only sprite with the handler)
+            self.canvas.on_mouse_leave_window_event(event)
 
     # ──────────────────────────────────────────────────────────────────────
     # Film strip delegation (methods extracted to film_strip_coordinator.py)
@@ -1560,10 +1505,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     # ──────────────────────────────────────────────────────────────────────
     # Frame operation delegation (methods extracted to frame_operations.py)
-    # animated_canvas.py calls _submit_pixel_changes_if_ready via parent_scene.
+    # animated_canvas.py calls submit_pixel_changes_if_ready via parent_scene.
     # ──────────────────────────────────────────────────────────────────────
 
-    def _submit_pixel_changes_if_ready(self) -> None:
+    def submit_pixel_changes_if_ready(self) -> None:
         """Delegate to FrameOperationManager."""
         self._frame_operations.submit_pixel_changes_if_ready()
 
