@@ -395,7 +395,9 @@ def start_from_another_thread(
         except process.StartOffTheMainThreadError as raised:
             outcomes.append(raised)
 
-    starter = threading.Thread(target=start_here, name=STARTING_THREAD_NAME)
+    # A daemon: a start that hangs fails the test below, and the hung thread cannot hold the
+    # interpreter open at exit
+    starter = threading.Thread(target=start_here, name=STARTING_THREAD_NAME, daemon=True)
     starter.start()
     starter.join(timeout=WAIT_SECONDS)
     if starter.is_alive():

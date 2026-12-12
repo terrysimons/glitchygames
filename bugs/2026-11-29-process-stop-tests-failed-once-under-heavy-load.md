@@ -88,24 +88,24 @@ started it, and the tests could not tell that apart from load.
 - **Product** (`src/glitchygames/process.py`): `start_command` starts its child with SIGINT and
   SIGTERM (`STOP_SIGNALS`, the signals `stop_command` sends first that a process can ignore) at
   their default, whatever its caller had. On the main thread each one the caller ignores gets a
-  do-nothing handler while `Popen` runs and is ignored again after (`_stop_signals_at_their_default`):
-  exec resets a caught signal to its default, so the child starts at the default, and a Python
-  child installs KeyboardInterrupt. `start_command` runs on the main thread only, the one thread
-  that can set a handler: from any other thread it raises `StartOffTheMainThreadError` and starts
-  nothing, whatever is ignored (the owner, 2026-12-12; a refusal only while a signal is ignored
-  would show only in runs launched with `&`, which the harness refuses, so the suite could never
-  see a new caller off the main thread). No caller starts it off the main thread today (every call
-  site in src/, scripts/ and tests/ checked). Not `preexec_fn` (Python in the forked child, unsafe while other
-  threads run); `restore_signals` resets only SIGPIPE, SIGXFZ and SIGXFSZ. Windows: a child gets
-  no disposition from its parent and `stop_command` sends no signal there, so nothing applies.
-  A child in its own session never gets a terminal's Ctrl-C, so the ignored SIGINT protected it
-  from nothing; `run_command`'s child, which shares the caller's group and terminal, still keeps
-  what the caller ignores (`nohup`).
+  do-nothing handler while `Popen` runs and is ignored again after
+  (`_stop_signals_at_their_default`): exec resets a caught signal to its default, so the child
+  starts at the default, and a Python child installs KeyboardInterrupt. `start_command` runs on the
+  main thread only, the one thread that can set a handler: from any other thread it raises
+  `StartOffTheMainThreadError` and starts nothing, whatever is ignored (the owner, 2026-12-12; a
+  refusal only while a signal is ignored would show only in runs launched with `&`, which the
+  harness refuses, so the suite could never see a new caller off the main thread). No caller starts
+  it off the main thread today (every call site in src/, scripts/ and tests/ checked). Not
+  `preexec_fn` (Python in the forked child, unsafe while other threads run); `restore_signals`
+  resets only SIGPIPE, SIGXFZ and SIGXFSZ. Windows: a child gets no disposition from its parent and
+  `stop_command` sends no signal there, so nothing applies. A child in its own session never gets a
+  terminal's Ctrl-C, so the ignored SIGINT protected it from nothing; `run_command`'s child, which
+  shares the caller's group and terminal, still keeps what the caller ignores (`nohup`).
 - **Harness** (`tests/inherited_signals_guard.py`, called from `tests/harness.py`'s
-  `pytest_sessionstart`, which runs before xdist spawns its workers): a run started with SIGINT or SIGTERM ignored stops
-  once, before any test, with USAGE_ERROR, naming the signal, the usual cause (`cmd &`) and the
-  launch to use (foreground, or the tool's background mode). A reset there would hide the launch
-  mistake.
+  `pytest_sessionstart`, which runs before xdist spawns its workers): a run started with SIGINT or
+  SIGTERM ignored stops once, before any test, with USAGE_ERROR, naming the signal, the usual cause
+  (`cmd &`) and the launch to use (foreground, or the tool's background mode). A reset there would
+  hide the launch mistake.
 - **Tests**, each shown failing before the fix (7 failed, 12 passed) and passing after:
   - `tests/test_process.py`: a `start_command` child started while this process ignores SIGINT
     (and SIGTERM) reports it not ignored, and a stop with that first signal ends it by that

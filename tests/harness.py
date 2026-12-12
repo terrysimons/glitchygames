@@ -412,7 +412,7 @@ def pytest_configure(config):
         config.option.frame_markers_report_only = True
 
 
-def pytest_sessionstart(session: pytest.Session) -> None:
+def pytest_sessionstart() -> None:
     """Stop the run before any test when it started with a stop signal ignored, or loaded twice.
 
     A run launched with ``cmd &`` starts with SIGINT ignored, so every SIGINT stop its tests make
@@ -423,12 +423,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     state the code under test reads (a dotted --cov does it; tests/module_copies_guard.py).
     The engine's own directory is checked as well as the checkout's ``src`` and ``tests``:
     ``nox -s test`` runs an installed copy.
-
-    Args:
-        session: The run (unused).
-
     """
-    del session
     stop_if_stop_signals_are_ignored()
     stop_if_modules_are_loaded_twice(
         roots=(

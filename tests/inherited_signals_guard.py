@@ -17,9 +17,8 @@ signals here would.
 tests/harness.py calls ``stop_if_stop_signals_are_ignored`` at the session's start, so a run
 launched that way stops once, before any test, with the cause and the fix. Once: the harness's
 ``pytest_sessionstart`` runs before xdist's (``trylast``), which spawns the workers, so under
-``-n`` the controller stops the run before any worker exists. A worker that did start with a
-stop signal ignored (the controller not) would say so too. Tests:
-tests/test_inherited_signals_guard.py (under ``-n 2`` too).
+``-n`` the controller stops the run before any worker exists (and a worker inherits the
+controller's dispositions). Tests: tests/test_inherited_signals_guard.py (under ``-n 2`` too).
 """
 
 from __future__ import annotations

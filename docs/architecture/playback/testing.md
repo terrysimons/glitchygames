@@ -194,9 +194,9 @@ bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
   ignored, so a new caller off the main thread fails on its first run. `run_command`'s child keeps
   what its caller ignores (`nohup`): it shares the caller's group and terminal.
 - The harness's session start stops the run, once and before any test (under xdist, before any
-  worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the usual launch and the one to use:
-  run the suite, a gate or a nox session in the foreground or with the tool's own background
-  mode (Claude Code's `run_in_background`), never with `&` or `& disown`.
+  worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the
+  usual launch and the one to use: run the suite, a gate or a nox session in the foreground or with
+  the tool's own background mode (Claude Code's `run_in_background`), never with `&` or `& disown`.
 - The three tests that stop a child with SIGINT (`test_command_crash_boundary.py`,
   `test_driver_comparison.py`'s `TestStoppingTheNativeRun`, and
   `test_reproduce_orphaned_test_processes.py`'s `TestTrials`) also run with SIGINT ignored where
