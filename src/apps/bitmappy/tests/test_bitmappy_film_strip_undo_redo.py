@@ -220,7 +220,7 @@ class _PaintingEditor(_UndoingEditor):
             list[SpriteFrame]: The frames.
 
         """
-        return self.scene.canvas.animated_sprite._animations[animation or self.animation]
+        return self.scene.canvas.animated_sprite.animation_data[animation or self.animation]
 
     def undo_until_unpainted(self, frame: SpriteFrame) -> None:
         """Press Ctrl+Z until the frame's paint is undone (undo walks back over later steps).
@@ -261,7 +261,7 @@ def middle_frame_painted(tmp_path):
         editor.settle()
         editor.scene.load_opened_file(FLAME)
         editor.settle()
-        editor.animation = next(iter(editor.scene.canvas.animated_sprite._animations))
+        editor.animation = next(iter(editor.scene.canvas.animated_sprite.animation_data))
         one, two = editor.frames()[1].get_pixel_data(), editor.frames()[2].get_pixel_data()
         editor.pixel = next(index for index, (a, b) in enumerate(zip(one, two)) if a != b)
         editor.click_frame(animation=editor.animation, frame=1)
@@ -290,7 +290,7 @@ def second_animation_painted(tmp_path):
         editor.settle()
         editor.scene.load_opened_file(GHOSTY)
         editor.settle()
-        editor.animation = list(editor.scene.canvas.animated_sprite._animations)[1]
+        editor.animation = list(editor.scene.canvas.animated_sprite.animation_data)[1]
         painted = editor.frames()[0]
         editor.pixel = next(
             index
@@ -399,7 +399,7 @@ class TestAnAnimationsFramesComeBackWithTheirHistory:
         _delete_the_animation(editor)
         editor.press_with_control(pygame.K_z)
         editor.press_with_control(pygame.K_y)
-        assert editor.animation not in editor.scene.canvas.animated_sprite._animations
+        assert editor.animation not in editor.scene.canvas.animated_sprite.animation_data
         editor.press_with_control(pygame.K_z)
 
         assert editor.frames()[0] is painted

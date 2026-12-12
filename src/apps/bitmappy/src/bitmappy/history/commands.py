@@ -701,6 +701,9 @@ class FrameAddCommand:
     def _remove_frame(self) -> bool:
         """Remove the frame at frame_index and keep the canvas on a valid frame.
 
+        The animation's frame list is edited in place, never rebuilt: undo and redo tell the
+        canvas's animation by that list (``BitmapEditorScene._frames_of_the_canvas_animation``).
+
         Returns:
             True when the frame was removed, False when the canvas, animation or frame is
             missing.
@@ -858,6 +861,9 @@ class FrameReorderCommand:
     def _move_frame(self, *, source: int, destination: int) -> bool:
         """Move the frame at source to destination and refresh the film strip.
 
+        The animation's frame list is edited in place, never rebuilt: undo and redo tell the
+        canvas's animation by that list (``BitmapEditorScene._frames_of_the_canvas_animation``).
+
         Args:
             source: The frame's index before the move.
             destination: The frame's index after the move.
@@ -996,8 +1002,16 @@ class AnimationAddCommand:
                 _frame_rebuilt_from(frame_data)
                 for frame_data in self.animation_data.get('frames', [])
             ]
-        animations = self.editor.canvas.animated_sprite.animation_data
-        animations.setdefault(self.animation_name, []).extend(self._frames)
+        animated_sprite = self.editor.canvas.animated_sprite
+        animated_sprite.animation_data.setdefault(self.animation_name, []).extend(self._frames)
+        # Back in its place in the order when the place was recorded (an insert's, a delete's);
+        # appended it would come back last, in the sprite and the saved file
+        # (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md)
+        position = self.animation_data.get('position')
+        if position is not None:
+            animated_sprite.restore_animation_settings(
+                self.animation_name, position=position, loop_flag=None, frame_interval=None
+            )
 
         _refresh_film_strip_widgets(self.editor)
 
@@ -1106,6 +1120,8 @@ class AnimationDeleteCommand:
         if position is None:
             return True
         animated_sprite = self.editor.canvas.animated_sprite
+        # The inverse already put the frames at `position` (so its strips are built in order);
+        # this call is for the loop flag and frame interval, and leaves the order as it is
         animated_sprite.restore_animation_settings(
             self.animation_name,
             position=position,

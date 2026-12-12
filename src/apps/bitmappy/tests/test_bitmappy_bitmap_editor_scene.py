@@ -764,76 +764,8 @@ class TestCollectDragPixelChanges:
         assert len(result) == 1
 
 
-# ===========================================================================
-# 8. Scroll to Controller Animation
-# ===========================================================================
-
-
-class TestScrollToControllerAnimation:
-    """Tests for _scroll_to_controller_animation()."""
-
-    def test_no_film_strips_returns_early(self, mock_editor):
-        """Test early return when no film strips exist."""
-        mock_editor.film_strips = {}
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
-        # Should not crash
-
-    def test_a_visible_animation_keeps_the_scroll(self, mock_editor, mocker):
-        """An animation already in view scrolls nothing."""
-        mock_editor.film_strips = {'idle': mocker.Mock()}
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.max_visible_strips = 2
-        mock_editor.update_film_strip_visibility = mocker.Mock()
-        mock_editor.update_scroll_arrows = mocker.Mock()
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
-        assert mock_editor.film_strip_scroll_offset == 0
-
-    def test_animation_not_found_returns_early(self, mock_editor, mocker):
-        """Test early return when animation name is not in film strips."""
-        mock_editor.film_strips = {'idle': mocker.Mock(), 'walk': mocker.Mock()}
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('jump')
-
-    def test_scrolls_up_to_show_animation(self, mock_editor, mocker):
-        """Test scrolling up when target animation is above visible area."""
-        mock_editor.film_strips = {
-            'idle': mocker.Mock(),
-            'walk': mocker.Mock(),
-            'run': mocker.Mock(),
-            'jump': mocker.Mock(),
-        }
-        mock_editor.film_strip_scroll_offset = 3  # Currently scrolled past 'idle'
-        mock_editor.max_visible_strips = 2
-        mock_editor.update_film_strip_visibility = mocker.Mock()
-        mock_editor.update_scroll_arrows = mocker.Mock()
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
-        assert mock_editor.film_strip_scroll_offset == 0
-
-    def test_scrolls_down_to_show_animation(self, mock_editor, mocker):
-        """Test scrolling down when target animation is below visible area."""
-        mock_editor.film_strips = {
-            'idle': mocker.Mock(),
-            'walk': mocker.Mock(),
-            'run': mocker.Mock(),
-            'jump': mocker.Mock(),
-        }
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.max_visible_strips = 2
-        mock_editor.update_film_strip_visibility = mocker.Mock()
-        mock_editor.update_scroll_arrows = mocker.Mock()
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('jump')
-        # 'jump' is at index 3, max_visible=2, so offset = 3 - 2 + 1 = 2
-        assert mock_editor.film_strip_scroll_offset == 2
-
-    def test_calls_visibility_and_scroll_updates(self, mock_editor, mocker):
-        """Test that visibility and scroll arrow updates are called."""
-        mock_editor.film_strips = {'idle': mocker.Mock(), 'walk': mocker.Mock()}
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.max_visible_strips = 2
-        mock_editor.update_film_strip_visibility = mocker.Mock()
-        mock_editor.update_scroll_arrows = mocker.Mock()
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
-        mock_editor.update_film_strip_visibility.assert_called_once()
-        mock_editor.update_scroll_arrows.assert_called_once()
+# 8. Scroll to Controller Animation: test_bitmappy_film_strip_operations.py's
+# TestScrollToControllerAnimation, on the real editor and the screen
 
 
 # ===========================================================================

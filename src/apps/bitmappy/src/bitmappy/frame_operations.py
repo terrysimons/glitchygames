@@ -108,11 +108,11 @@ class FrameOperationManager:
         frame = self.editor.selected_frame
 
         # Get the frame data
-        if animation not in self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if animation not in self.editor.canvas.animated_sprite.animation_data:
             self.log.warning("Animation '%s' not found for copying", animation)
             return
 
-        frames = self.editor.canvas.animated_sprite._animations[animation]  # type: ignore[reportPrivateUsage]
+        frames = self.editor.canvas.animated_sprite.animation_data[animation]
         if frame >= len(frames):
             self.log.warning("Frame %s not found in animation '%s'", frame, animation)
             return
@@ -153,11 +153,11 @@ class FrameOperationManager:
         frame = self.editor.selected_frame
 
         # Get the target frame
-        if animation not in self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if animation not in self.editor.canvas.animated_sprite.animation_data:
             self.log.warning("Animation '%s' not found for pasting", animation)
             return
 
-        frames = self.editor.canvas.animated_sprite._animations[animation]  # type: ignore[reportPrivateUsage]
+        frames = self.editor.canvas.animated_sprite.animation_data[animation]
         if frame >= len(frames):
             self.log.warning("Frame %s not found in animation '%s'", frame, animation)
             return

@@ -10,6 +10,7 @@ from pathlib import Path
 import pygame
 import pytest
 from src.apps.bitmappy.tests.film_strip_support import FRAME_SIZE, FilmStripTestBase
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 
 from bitmappy.editor import BitmapEditorScene
 from glitchygames.sprites import AnimatedSprite, SpriteFrame
@@ -42,46 +43,33 @@ class TestAISStripIntegration:
         ai_manager.last_conversation_history = None
         scene._ai_integration = ai_manager  # type: ignore[attr-defined]
 
-    def test_save_current_strip_to_temp_toml(self, mocker):
-        """Test that current strip is saved to temporary TOML file."""
-        mocker.patch.object(BitmapEditorScene, '__init__', return_value=None)
-        scene = BitmapEditorScene({})
-        self._setup_ai_integration(scene)
-
-        # Mock canvas with animated sprite
-        scene.canvas = self._mocker.Mock()
-        scene.canvas.animated_sprite = self._mocker.Mock()
-        scene.canvas.current_animation = 'test_animation'
-
-        # Mock animation data
-        mock_frame1 = self._mocker.Mock()
-        mock_frame1.pixels = [(255, 0, 0), (0, 255, 0)]  # Red, Green
-        mock_frame2 = self._mocker.Mock()
-        mock_frame2.pixels = [(0, 0, 255), (255, 255, 0)]  # Blue, Yellow
-
-        scene.canvas.animated_sprite._animations = {'test_animation': [mock_frame1, mock_frame2]}
-
-        # Mock the AnimatedSprite.save method
-        mock_sprite_class = mocker.patch('glitchygames.sprites.animated.AnimatedSprite')
-        mock_sprite_instance = self._mocker.Mock()
-        mock_sprite_class.return_value = mock_sprite_instance
-        mock_sprite_instance.save = self._mocker.Mock()
+    def test_save_current_strip_to_temp_toml(self, bitmap_editor, tmp_path):
+        """Test that current strip is saved to temporary TOML file: that animation only, whole."""
+        open_sprite(editor=bitmap_editor, directory=tmp_path, frame_counts={'idle': 1, 'walk': 2})
+        bitmap_editor.canvas.show_frame('walk', 0)
+        walk_frames = bitmap_editor.canvas.animated_sprite.animation_data['walk']
 
         # Test the method
-        temp_path = scene._ai_integration._save_current_strip_to_temp_toml()
+        temp_path = bitmap_editor._ai_integration._save_current_strip_to_temp_toml()
 
-        # Verify temp file was created
-        assert temp_path is not None
-        assert Path(temp_path).exists()
-        assert temp_path.endswith('.toml')
-        assert 'bitmappy_strip_' in temp_path
+        try:
+            # Verify temp file was created
+            assert temp_path is not None
+            assert Path(temp_path).exists()
+            assert temp_path.endswith('.toml')
+            assert 'bitmappy_strip_' in temp_path
 
-        # Verify save was called
-        mock_sprite_instance.save.assert_called_once_with(temp_path)
-
-        # Clean up
-        if temp_path and Path(temp_path).exists():
-            Path(temp_path).unlink()
+            # The file loads back through the engine as the walk strip alone, frame for frame
+            saved = AnimatedSprite()
+            saved.load(temp_path)
+            assert list(saved.animation_data) == ['walk']
+            assert [frame.get_pixel_data() for frame in saved.animation_data['walk']] == [
+                frame.get_pixel_data() for frame in walk_frames
+            ]
+        finally:
+            # Clean up
+            if temp_path and Path(temp_path).exists():
+                Path(temp_path).unlink()
 
     def test_save_current_strip_handles_missing_animation(self, mocker):
         """Test that saving strip handles missing animation gracefully."""

@@ -4,7 +4,9 @@ import logging
 from pathlib import Path
 from typing import cast
 
+import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import make_sprite_of_pixel_rows
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
 from bitmappy.ai_worker import (
@@ -17,14 +19,35 @@ from bitmappy.pixel_ops import (
     _build_color_to_glyph_map,
     _build_renderer_color_dict,
     render_frame_to_ascii,
+    render_frames_side_by_side,
 )
 from bitmappy.sprite_inspection import (
     _log_colorized_sprite_output,
     _render_animated_sprite_ascii,
     _render_static_sprite_ascii,
 )
-from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.sprite_toml import TRANSPARENCY_KEY_GLYPH
+from glitchygames.tools.ascii_renderer import ASCIIRenderer
+
+INSPECTION_LOGGER = 'game.tools.bitmappy'
+RED = (255, 0, 0, 255)
+GREEN = (0, 255, 0, 255)
+
+
+def _sprite_of_frames_with_no_pixels(*animation_names: str) -> AnimatedSprite:
+    """A real AnimatedSprite whose animations each hold one zero-size frame (no pixel data).
+
+    Returns:
+        AnimatedSprite: The sprite.
+
+    """
+    sprite = AnimatedSprite()
+    sprite.animation_data = {
+        name: [SpriteFrame(pygame.Surface((0, 0), pygame.SRCALPHA))] for name in animation_names
+    }
+    return sprite
+
 
 # ---------------------------------------------------------------------------
 # Alpha Detection
@@ -269,30 +292,35 @@ class TestRenderFrameToAscii:
 class TestRenderStaticSpriteAscii:
     """Test _render_static_sprite_ascii function."""
 
-    def test_renders_first_frame_of_first_animation(self, mocker):
-        """Test that the first frame of the first animation is rendered."""
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0)]
-        frame.get_size.return_value = (1, 1)
+    def test_renders_first_frame_of_first_animation(self, caplog):
+        """Test that the first frame of the first animation is rendered (and logged)."""
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[RED, GREEN], [GREEN, GREEN]], 'walk': [[GREEN, GREEN]]}
+        )
+        renderer = ASCIIRenderer()
+        expected = render_frame_to_ascii(sprite.animation_data['idle'][0], renderer)
+        assert expected
+        assert expected != render_frame_to_ascii(sprite.animation_data['idle'][1], renderer)
 
-        sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame]}
+        unexpected = render_frame_to_ascii(sprite.animation_data['walk'][0], renderer)
+        assert unexpected != expected
+        caplog.clear()
 
-        renderer = mocker.Mock()
-        renderer.colorize_pixels.return_value = 'output'
+        with caplog.at_level(logging.INFO, logger=INSPECTION_LOGGER):
+            _render_static_sprite_ascii(sprite, renderer)
 
-        _render_static_sprite_ascii(sprite, renderer)
-        # Verify frame was accessed
-        frame.get_pixel_data.assert_called_once()
+        # The ASCII is logged last (the renderer logs its color count first)
+        assert caplog.messages[-1] == expected
+        assert unexpected not in caplog.messages
 
-    def test_handles_empty_animation_list(self, mocker):
-        """Test that an empty animation frame list is handled gracefully."""
-        sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': []}
+    def test_handles_empty_animation_list(self, caplog):
+        """Test that an empty animation frame list is handled gracefully: nothing is logged."""
+        sprite = make_sprite_of_pixel_rows(animations={'idle': []})
 
-        renderer = mocker.Mock()
-        _render_static_sprite_ascii(sprite, renderer)
-        # Should not raise an error
+        with caplog.at_level(logging.DEBUG, logger=INSPECTION_LOGGER):
+            _render_static_sprite_ascii(sprite, ASCIIRenderer())
+
+        assert caplog.records == []
 
     def test_a_sprite_that_is_no_animated_sprite_renders_nothing(self, mocker, caplog):
         """A sprite without animations (not an AnimatedSprite) is logged at debug and skipped."""
@@ -304,27 +332,21 @@ class TestRenderStaticSpriteAscii:
         assert 'No ASCII for a single-frame sprite without animations: Mock' in caplog.text
         renderer.assert_not_called()
 
-    def test_frame_that_renders_to_nothing_logs_nothing(self, mocker, caplog):
+    def test_frame_that_renders_to_nothing_logs_nothing(self, caplog):
         """A first frame with no pixel data renders no ASCII, so nothing is logged."""
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = []
-        sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame]}
+        sprite = _sprite_of_frames_with_no_pixels('idle')
 
-        with caplog.at_level(logging.INFO, logger='game.tools.bitmappy'):
-            _render_static_sprite_ascii(sprite, mocker.Mock())
+        with caplog.at_level(logging.INFO, logger=INSPECTION_LOGGER):
+            _render_static_sprite_ascii(sprite, ASCIIRenderer())
 
         assert caplog.records == []
 
     def test_renderer_error_is_logged_not_raised(self, mocker, caplog):
         """A renderer error that render_frame_to_ascii raises is caught here and logged."""
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0)]
-        frame.get_size.return_value = (1, 1)
-        sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame]}
-        renderer = mocker.Mock()
-        renderer.colorize_pixels.side_effect = ValueError('renderer bug')
+        sprite = make_sprite_of_pixel_rows(animations={'idle': [[RED]]})
+        renderer = ASCIIRenderer()
+        # An injected failure in the real renderer
+        mocker.patch.object(renderer, 'colorize_pixels', side_effect=ValueError('renderer bug'))
 
         with caplog.at_level(logging.DEBUG, logger='game.tools.bitmappy'):
             _render_static_sprite_ascii(sprite, renderer)
@@ -335,50 +357,37 @@ class TestRenderStaticSpriteAscii:
 class TestRenderAnimatedSpriteAscii:
     """Test _render_animated_sprite_ascii function."""
 
-    def test_renders_all_animation_names(self, mocker):
-        """Test that all animation names are processed."""
-        frame1 = mocker.Mock()
-        frame2 = mocker.Mock()
+    def test_renders_all_animation_names(self, caplog):
+        """Test that all animation names are processed: a heading and the frames for each."""
+        sprite = make_sprite_of_pixel_rows(animations={'idle': [[RED]], 'walk': [[GREEN], [RED]]})
+        renderer = ASCIIRenderer()
 
-        sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {
-            'idle': [frame1],
-            'walk': [frame2],
-        }
+        with caplog.at_level(logging.INFO, logger=INSPECTION_LOGGER):
+            _render_animated_sprite_ascii(sprite, renderer)
 
-        renderer = mocker.Mock()
+        assert caplog.messages == [
+            '  Animation: "idle" (1 frames)',
+            render_frames_side_by_side(sprite.animation_data['idle'], renderer),
+            '  Animation: "walk" (2 frames)',
+            render_frames_side_by_side(sprite.animation_data['walk'], renderer),
+        ]
 
-        # Mock the _render_frames_side_by_side function
-        mocker.patch(
-            'bitmappy.sprite_inspection.render_frames_side_by_side',
-            return_value='ascii output',
-        )
+    def test_skips_empty_frame_lists(self, caplog):
+        """Test that empty animation frame lists are skipped (no heading for them)."""
+        sprite = make_sprite_of_pixel_rows(animations={'idle': [], 'walk': [[GREEN]]})
 
-        _render_animated_sprite_ascii(sprite, renderer)
+        with caplog.at_level(logging.INFO, logger=INSPECTION_LOGGER):
+            _render_animated_sprite_ascii(sprite, ASCIIRenderer())
 
-    def test_skips_empty_frame_lists(self, mocker):
-        """Test that empty animation frame lists are skipped."""
-        sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': []}
-
-        renderer = mocker.Mock()
-
-        mocker.patch(
-            'bitmappy.sprite_inspection.render_frames_side_by_side',
-            return_value='output',
-        )
-
-        _render_animated_sprite_ascii(sprite, renderer)
+        assert caplog.messages[0] == '  Animation: "walk" (1 frames)'
+        assert not any('"idle"' in message for message in caplog.messages)
 
     def test_a_renderer_error_is_logged_not_raised(self, mocker, caplog):
         """A renderer error from render_frames_side_by_side is caught here and logged."""
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0)]
-        frame.get_size.return_value = (1, 1)
-        sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame]}
-        renderer = mocker.Mock()
-        renderer.colorize_pixels.side_effect = ValueError('renderer bug')
+        sprite = make_sprite_of_pixel_rows(animations={'idle': [[RED]]})
+        renderer = ASCIIRenderer()
+        # An injected failure in the real renderer
+        mocker.patch.object(renderer, 'colorize_pixels', side_effect=ValueError('renderer bug'))
 
         with caplog.at_level(logging.DEBUG, logger='game.tools.bitmappy'):
             _render_animated_sprite_ascii(sprite, renderer)
@@ -395,16 +404,12 @@ class TestRenderAnimatedSpriteAscii:
         assert 'No ASCII for an animated sprite without animations: Mock' in caplog.text
         renderer.assert_not_called()
 
-    def test_animation_that_renders_to_nothing_logs_only_its_heading(self, mocker, caplog):
+    def test_animation_that_renders_to_nothing_logs_only_its_heading(self, caplog):
         """Frames with no pixels give no ASCII, so only the animation heading is logged."""
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = []
-        frame.get_size.return_value = (0, 0)
-        sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame], 'walk': [frame]}
+        sprite = _sprite_of_frames_with_no_pixels('idle', 'walk')
 
-        with caplog.at_level(logging.INFO, logger='game.tools.bitmappy'):
-            _render_animated_sprite_ascii(sprite, mocker.Mock())
+        with caplog.at_level(logging.INFO, logger=INSPECTION_LOGGER):
+            _render_animated_sprite_ascii(sprite, ASCIIRenderer())
 
         assert [record.getMessage() for record in caplog.records] == [
             '  Animation: "idle" (1 frames)',

@@ -49,7 +49,7 @@ class TestFilmStripNavigation(FilmStripTestBase):
     def test_up_arrow_navigation(self):
         """Test UP arrow navigates to previous animation."""
         # Get the list of animations in the order they appear
-        animation_names = list(self.animated_sprite._animations.keys())
+        animation_names = list(self.animated_sprite.animation_data.keys())
 
         # Start at the last animation
         self.scene.canvas.current_animation = animation_names[-1]
@@ -69,7 +69,7 @@ class TestFilmStripNavigation(FilmStripTestBase):
     def test_down_arrow_navigation(self):
         """Test DOWN arrow navigates to next animation."""
         # Get the list of animations in the order they appear
-        animation_names = list(self.animated_sprite._animations.keys())
+        animation_names = list(self.animated_sprite.animation_data.keys())
 
         # Start at the first animation
         self.scene.canvas.current_animation = animation_names[0]
@@ -121,7 +121,7 @@ class TestFilmStripNavigation(FilmStripTestBase):
     def test_animation_wraparound(self):
         """Test animation navigation wraps around at boundaries."""
         # Get the list of animations in the order they appear
-        animation_names = list(self.animated_sprite._animations.keys())
+        animation_names = list(self.animated_sprite.animation_data.keys())
 
         # Start at the last animation
         self.scene.canvas.current_animation = animation_names[-1]
@@ -144,7 +144,7 @@ class TestFilmStripNavigation(FilmStripTestBase):
     def test_frame_wraparound(self):
         """Test frame navigation wraps around at boundaries."""
         # Get the number of frames for the idle animation
-        idle_frames = len(self.animated_sprite._animations['idle'])
+        idle_frames = len(self.animated_sprite.animation_data['idle'])
         last_frame_index = idle_frames - 1
 
         # Start at the last frame of "idle"
@@ -200,7 +200,7 @@ class TestFilmStripNavigation(FilmStripTestBase):
         assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_0
 
         # Calculate actual max scroll based on total animations
-        total_animations = len(self.scene.canvas.animated_sprite._animations)
+        total_animations = len(self.scene.canvas.animated_sprite.animation_data)
         max_scroll = max(0, total_animations - self.scene.max_visible_strips)
 
         # Try to scroll down from max offset (should not exceed max)
@@ -218,7 +218,7 @@ class TestFilmStripNavigation(FilmStripTestBase):
         self.scene.canvas.current_animation = 'attack'
 
         # Find the index of "attack" in the animation list
-        animation_names = list(self.scene.canvas.animated_sprite._animations.keys())
+        animation_names = list(self.scene.canvas.animated_sprite.animation_data.keys())
         attack_index = animation_names.index('attack')
 
         # Call auto-scroll
@@ -295,7 +295,7 @@ class TestFilmStripNavigation(FilmStripTestBase):
         self.scene.film_strip_scroll_offset = SCROLL_OFFSET_0
 
         # Find "idle" and "attack" positions in the animation list
-        animation_names = list(self.scene.canvas.animated_sprite._animations.keys())
+        animation_names = list(self.scene.canvas.animated_sprite.animation_data.keys())
         idle_index = animation_names.index('idle')
         attack_index = animation_names.index('attack')
         steps_needed = attack_index - idle_index
