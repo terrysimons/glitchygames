@@ -313,6 +313,7 @@ code the urgent decisions, as the brief says.
 | Worker ports | Bonsai `23232`-`23235`, Qwen `23236`-`23238`: private. Avoids Ollama's `11434` and exoneris's `11435`, `11437`, `11439` and `11440`. Checked at install; a conflict is reported, and no other process is ever killed |
 | Running | Nothing until a game loads, then one Bonsai and one Qwen, which settles the session's open question and matches the brief's one resident Qwen. The game never sees a port |
 | Unloading | `llama-server --sleep-idle-seconds`, 1800 by default: `ai_service_sleep_idle_seconds`, or `AI_SLEEP_IDLE_SECONDS` in a model's `.env.runtime` |
+| Stopping | The service stops the models 30 s after the last session closes, and `unclaimed_models_seconds` (120 by default: `ai_service_unclaimed_models_seconds`) after they are ready with no session and no request in flight; a REST request in flight holds them (bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md) |
 | Auth | A locally generated token in a `0600` file. Loopback alone isn't authentication. CORS restricted |
 
 **Kept from exoneris's agents:** one agent per model with a backend-named label, `RunAtLoad`, restart on

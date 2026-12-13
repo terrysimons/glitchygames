@@ -915,6 +915,18 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   the service now stops models no session claims within `UNCLAIMED_MODELS_SECONDS` (120 s) of
   their being ready.
 
+- **The AI service refuses a session while its stop script runs** (review of
+  fix/ai-link-launch-after-quit, M1): a game connecting while `ai-service.sh stop` runs ends with
+  the models and then the API stopped under it, and its link never runs `start` again (rule 3 of
+  `ai_link.py`). Predates the 120 s window, which adds a second trigger. Close the session with a
+  "stopping" code and let the link run `start` once more after it; this changes rule 3 (the owner).
+
+- **Does the AI service's 5 s `/health` poll interact with `--sleep-idle-seconds`?** (review, I3):
+  llama-server's `--help` says nothing. When the service can be measured again, record one sleep
+  cycle: whether `/health` counts as activity (a connected but idle game would then never let a
+  model sleep), and what it returns while a model sleeps (a 503 would read as "gone" to the
+  watcher, which cancels a pending wait; the next poll arms it again).
+
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the
   AI on the rest). macOS has no hard CPU affinity: `thread_policy_set` with

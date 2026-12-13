@@ -1,6 +1,7 @@
 """The service: REST for models, status and docs, and a WebSocket for each game's live link."""
 
 import asyncio
+import contextlib
 import hmac
 import json
 import logging
@@ -82,14 +83,16 @@ class ServiceError(Exception):
 class RequestSlots:
     """A limit on requests in progress: over it, refuse rather than build an unbounded queue."""
 
-    def __init__(self, *, limit: int) -> None:
+    def __init__(self, *, limit: int, tracker: SessionTracker) -> None:
         """Start with every slot free.
 
         Args:
             limit: How many requests may run at once.
+            tracker: Told of each request in flight: it uses the models, as a session does.
 
         """
         self.limit = limit
+        self.tracker = tracker
         self.in_use = 0
 
     def take(self) -> None:
@@ -106,10 +109,12 @@ class RequestSlots:
                 message='Every request slot is in use; try again shortly',
             )
         self.in_use += 1
+        self.tracker.request_started()
 
     def release(self) -> None:
         """Give a slot back."""
         self.in_use -= 1
+        self.tracker.request_ended()
 
 
 def error_json(*, code: str, message: str) -> dict[str, Any]:
@@ -347,7 +352,10 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
     async def stop_models() -> None:
         """Run ``ai-service.sh stop``, which stops this service last."""
         process = await asyncio.create_subprocess_exec(str(settings.control_script), 'stop')
-        await process.wait()
+        returncode = await process.wait()
+        if returncode != 0:
+            # The models may be running still: the watcher sees them, and a later window stops them
+            LOG.warning('ai-service.sh stop exited with %s', returncode)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -357,7 +365,9 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
             on_last_session_gone=stop_models,
             unclaimed_seconds=settings.unclaimed_models_seconds,
         )
-        application.state.slots = RequestSlots(limit=settings.maximum_concurrent_requests)
+        application.state.slots = RequestSlots(
+            limit=settings.maximum_concurrent_requests, tracker=application.state.sessions
+        )
 
         async def models_answer() -> bool:
             workers: Workers = application.state.workers
@@ -365,15 +375,19 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
                 models=await workers.describe_all(), selected=workers.selected_models()
             )
 
-        watcher = asyncio.create_task(
+        application.state.watcher = asyncio.create_task(
             application.state.sessions.watch_readiness(
                 models_are_ready=models_answer, poll_seconds=settings.readiness_poll_seconds
             )
         )
-        yield
-        watcher.cancel()
-        application.state.sessions.close()
-        await application.state.workers.close()
+        try:
+            yield
+        finally:
+            application.state.watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await application.state.watcher
+            application.state.sessions.close()
+            await application.state.workers.close()
 
     application = FastAPI(
         title='GlitchyGames Local AI',

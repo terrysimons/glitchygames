@@ -2404,6 +2404,34 @@ def test_the_api_reads_the_selection_the_picker_writes(
     )
 
 
+@pytest.mark.parametrize('system', SYSTEMS)
+def test_the_rendered_settings_carry_the_services_waits_as_its_own_constants(
+    tmp_path: Path, system: Literal['Darwin', 'Linux']
+):
+    """service.json names the grace and the unclaimed window, and its window is the service's own.
+
+    The role's default for the window equals the service's constant (settings.py), so a machine
+    that never sets it behaves as the service's own tests do, and the Linux package's template
+    (the same file) carries it too.
+    """
+    service = ServiceHome(system=system, home=tmp_path / 'home', tools=tmp_path / 'tools')
+    rendered = json.loads(
+        render_template(
+            path=TEMPLATES / 'service.json.j2',
+            variables=service.variables | {'ai_service_agents': service.agents()},
+        )
+    )
+    service_settings = (
+        PROJECT_ROOT / 'services/ai-service/src/glitchygames_ai_service/settings.py'
+    ).read_text(encoding='utf-8')
+    (service_window,) = re.findall(
+        r'^UNCLAIMED_MODELS_SECONDS = (.+)$', service_settings, re.MULTILINE
+    )
+
+    assert rendered['shutdown_grace_seconds'] == 30
+    assert rendered['unclaimed_models_seconds'] == float(service_window)
+
+
 @needs_a_posix_shell
 @pytest.mark.parametrize('system', SYSTEMS)
 def test_a_port_held_by_another_user_exits_4_and_starts_nothing(

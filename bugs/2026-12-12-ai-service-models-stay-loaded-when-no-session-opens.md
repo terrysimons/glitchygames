@@ -2,7 +2,9 @@
 
 - **Description**: A game that quits while its link's `ai-service.sh start` is under way (a fork
   slowed by load) still gets the service started, and no session ever opens. The service only
-  stops its models after a session has opened and then closed, so the models stay loaded for good.
+  stops its models after a session has opened and then closed, so the models stay loaded until
+  someone stops them (the weights sleep after 30 minutes idle, `--sleep-idle-seconds`; the
+  processes and the agents stay).
 - **Status**: Fixed (2026-12-12, `fix/ai-link-launch-after-quit`).
 - **Priority**: Medium: about 5.9 GB of resident memory (bonsai 2b and qwen 0.6b, the choice on a
   128 GB Mac) held until some later game connects and leaves, or someone runs `ai-service.sh stop`.
@@ -14,36 +16,61 @@
   `.ledger/briefs/item-ai-link-launch-after-quit-report.md`): `ai-service.sh start` with no
   session, sampled every 25 s for 175 s (grace is 30 s): three launchd agents up, models' resident
   memory 5856-5967 MB at every sample, no unload; stopped by hand after.
-- **Fix**: `SessionTracker` also arms a window when the models become ready with no session:
-  `UNCLAIMED_MODELS_SECONDS = 120.0` (`settings.py`, `Settings.unclaimed_models_seconds`). The
-  service polls its models' readiness (`readiness_poll_seconds`, 5 s; `watch_readiness`, the same
-  test as `/health/ready`, now `models_are_ready`), so the window starts at readiness and a slow
-  first load doesn't count. A session opening cancels it; closing the last session takes the 30 s
-  grace path as before; a start after an unload is a new not-ready to ready change and arms it
-  again. Rejected: the link stopping the service itself after a late launch (it cannot know
-  whether another game has claimed the models since), and a lock across the launch (a stop would
-  wait up to the script's 60 s). `ai_link.py` rule 6 and 7 and
+- **Fix**: `SessionTracker` counts two kinds of claim, sessions and REST requests in flight
+  (`RequestSlots.take`/`release` tell it), and while any is held no shutdown is pending or fires.
+  The last claim ending starts the one wait: the 30 s grace if a session closed since the models
+  were last idle, else `UNCLAIMED_MODELS_SECONDS = 120.0` (`settings.py`,
+  `Settings.unclaimed_models_seconds`, `ai_service_unclaimed_models_seconds` in the Ansible role,
+  `service.json`). A request in flight when the last session closes holds the models, and the
+  grace starts when that request ends: the game has gone, so the models are owed the grace, not the
+  longer window. The service polls its models' readiness (`readiness_poll_seconds`, 5 s, internal;
+  `watch_readiness`, the same test as `/health/ready`, now `models_are_ready`) at every poll, so the
+  window starts at readiness (a slow first load doesn't count), a start after an unload arms it
+  again, and models a failed stop left running are stopped at the next window (the stop script's
+  exit status is logged). One wait at most is pending, by construction (`_schedule` cancels the
+  one before); a stop script already running is left to finish once. The watcher survives a failed
+  check and is awaited at the end. Review round 1 (owner decisions) added the request claims after
+  the first version counted sessions only, which would have stopped the models 120 s after
+  readiness under a REST-only client's request.
+  Rejected: the link stopping the service itself after a late launch (it cannot know whether
+  another game has claimed the models since), and a lock across the launch (a stop would wait up
+  to the script's 60 s). `ai_link.py` rules 6 and 7, `plans/lucid-circuit.md` and
   `plans/lucid-circuit-1-local-service.md` say so.
 - **Test gap**: nothing tested the service's shutdown for a start no session followed; the tests
   covered open-then-close only, and the link's tests used a fake service that never counted
   sessions.
-- **Invariant**: Every start of the models is followed by a session opening or by a stop. Tests in
+- **Invariant**: Every start of the models is followed by a claim (a session or a request) or by a
+  stop, and no claim is ever stopped under: while one is held, nothing is pending. Tests in
   `services/ai-service/tests/test_session.py` (time driven by a manual sleep, no real waiting for
-  the window): no session in the window unloads; a session in time cancels it; open then close
-  takes the 30 s path and not the window; models ready while a game is connected arm nothing;
-  models that stopped by themselves disarm it; a restart arms it again; end to end through the
-  app, unclaimed models are stopped and a game connecting in time keeps them. Planting a no-op
-  `models_ready` fails three of them. `tests/test_ai_link.py` holds the link's side (it never
-  stops the service after a late launch).
+  the window): no claim in the window unloads; a session in time cancels it; a request in flight at
+  the window's end blocks the stop and the window restarts when the last request ends; a request
+  overlapping a game's exit holds the models and the grace runs after it; open then close takes
+  the 30 s path; models ready while the grace is pending arm nothing and the grace fires once;
+  every sequence of three events leaves at most one wait pending; a stop running is left to finish
+  once; a restart arms again, and fires again; a failed check does not end the watch; the app
+  leaves no wait and no watcher behind; a failed stop script is logged. Planting defects (a no-op
+  `models_ready`, `_is_pending` guard dropped, the `_shutting_down` guard dropped, `close()` a
+  no-op, the request claim dropped, the watcher not cancelled) each fails a test; dropping the
+  `_cancel_pending` call in `_schedule` fails none, as no reachable event order reaches it (the
+  claims cancel first), so it stays as the by-construction guard. `tests/test_ai_link.py` holds
+  the link's side (it never stops the service after a late launch).
 - **Defect class and sweep**: Property: a resource a start acquires is released on every path
-  after it, including the path where the event that normally triggers its release never occurs.
-  Siblings: `src/glitchygames/ai/local_service.py` (`_start`, Bitmappy's AI client) starts the
-  service with the same script, and is covered by the same timer, as the timer is in the service;
-  the engine's other child launches (git, tts, metrics, replay audits) are one-shot commands that
-  exit by themselves. Not covered: a service started by hand with `ai-service.sh start` is now
-  stopped after 120 s unclaimed too (intended: nothing starts at login).
+  after it, including the path where the event that normally triggers its release never occurs,
+  and never while something still uses it. Siblings: REST-only clients, such as
+  `glitchygames-server` (`services/sprite_generation_service.py`, through
+  `src/glitchygames/ai/local_service.py`'s `LocalAIClient._ensure_ready` and `_start`), start the
+  service with the same script and never open a session. The first version of this fix would have
+  stopped their models 120 s after readiness, mid-request; request claims fix that, and a client
+  whose requests are idle for 120 s now has the models stopped (and `_ensure_ready` starts them
+  again at its next request), which is the intended cost of nothing being claimed. The grace path
+  had the same hole before this branch (a request overlapping a game's exit) and is closed too. The
+  engine's other child launches (git, tts, metrics, replay audits) are one-shot commands that exit
+  by themselves. Not covered, to-dos in `plans/future-work.md`: sessions refused while a stop
+  script runs (a game connecting during the stop ends with no AI and no restart, before and after
+  this fix), and whether polling `/health` every 5 s affects `--sleep-idle-seconds`.
 - **Files**: `services/ai-service/src/glitchygames_ai_service/{sessions,settings,app}.py`,
-  `services/ai-service/tests/test_session.py`, `src/glitchygames/ai_link.py`,
-  `tests/test_ai_link.py`, `plans/lucid-circuit-1-local-service.md`, `plans/future-work.md`.
+  `services/ai-service/tests/test_session.py`, `ansible/roles/ai_service/{defaults/main.yml,
+  templates/service.json.j2}`, `tests/test_ansible_ai_service.py`, `src/glitchygames/ai_link.py`,
+  `tests/test_ai_link.py`, `plans/lucid-circuit.md`, `plans/lucid-circuit-1-local-service.md`, `plans/future-work.md`.
 - **Reporter**: Claude
 - **Date Reported**: 2026-12-12
