@@ -1242,22 +1242,25 @@ def test_a_streamed_request_holds_the_models_until_its_body_ends(settings, worke
 
 
 def record_upstream_streams(*, client, mocker):
-    """Wrap the service's HTTP client so a test sees every upstream response it opened."""
+    """Wrap the service's HTTP client so a test sees every upstream stream it opened."""
     opened = []
     workers = client.app.state.workers
     real_send = workers.client.send
 
     async def recording_send(*args, **kwargs):
         response = await real_send(*args, **kwargs)
-        opened.append(response)
+        # Only the streams: the service's health reads go through the same client
+        if kwargs.get('stream'):
+            opened.append(response)
         return response
 
     mocker.patch.object(workers.client, 'send', side_effect=recording_send)
     return opened
 
 
+@pytest.mark.parametrize('spec_version', ['2.3', '2.4'])
 @pytest.mark.parametrize('leaves_at', ['before the response starts', 'mid-stream', 'never'])
-def test_every_upstream_stream_opened_is_closed(client, worker, mocker, leaves_at):
+def test_every_upstream_stream_opened_is_closed(client, worker, mocker, leaves_at, spec_version):
     """The invariant: however the client's side of a stream ends, the model's side is closed.
 
     A stream left open is a model generating an answer nobody reads, in one of llama-server's
@@ -1293,7 +1296,7 @@ def test_every_upstream_stream_opened_is_closed(client, worker, mocker, leaves_a
         if message_that_fails is None:
             worker.stream_released.set()
         with contextlib.suppress(Exception):
-            await client.app(chat_scope(spec_version='2.4'), receive, send)
+            await client.app(chat_scope(spec_version=spec_version), receive, send)
 
     try:
         client.portal.call(drive)
@@ -1303,3 +1306,40 @@ def test_every_upstream_stream_opened_is_closed(client, worker, mocker, leaves_a
     assert opened
     assert all(response.is_closed for response in opened)
     assert client.app.state.slots.in_use == 0
+
+
+def test_the_claim_is_released_even_when_closing_the_upstream_raises(client, worker, mocker):
+    """The close and the release are separate: a failing close must not keep the claim."""
+    opened = record_upstream_streams(client=client, mocker=mocker)
+    body = json.dumps({'stream': True, 'messages': [{'role': 'user', 'content': 'hi'}]}).encode()
+
+    async def drive():
+        messages = [{'type': 'http.request', 'body': body, 'more_body': False}]
+
+        async def receive():
+            if messages:
+                return messages.pop(0)
+            await asyncio.sleep(0.2)
+            return {'type': 'http.disconnect'}
+
+        gone_once = []
+
+        async def send(message):
+            # Only the response's own start fails: the error handler's reply then goes through
+            if message['type'] == 'http.response.start' and not gone_once:
+                gone_once.append(True)
+                # The upstream is open by now: its close is the thing that fails
+                text = 'the close failed'
+                mocker.patch.object(opened[0], 'aclose', side_effect=RuntimeError(text))
+                gone = 'the client is gone'
+                raise OSError(gone)
+
+        # Whatever the middleware makes of the failures, the close was tried and failed
+        with contextlib.suppress(Exception):
+            await client.app(chat_scope(spec_version='2.4'), receive, send)
+
+    client.portal.call(drive)
+
+    opened[0].aclose.assert_awaited()
+    assert client.app.state.slots.in_use == 0
+    assert client.app.state.sessions.requests == 0

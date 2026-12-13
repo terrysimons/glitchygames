@@ -84,14 +84,15 @@
   again at its next request), which is the intended cost of nothing being claimed. The grace path
   had the same hole before this branch (a request overlapping a game's exit) and is closed too. The
   engine's other child launches (git, tts, metrics, replay audits) are one-shot commands that exit
-  by themselves. Not covered, to-dos in `plans/future-work.md` (R9, predating this branch, fixed 2026-12-12 on
-  `fix/ai-service-close-upstream-stream`: a streamed request whose client was gone before the
-  stream started, or left mid-stream, left its upstream connection open until collected, so the
-  model kept generating the abandoned answer. `ClaimedStreamingResponse` now closes the upstream
-  with the claim; invariant: every upstream stream opened is closed,
-  `test_every_upstream_stream_opened_is_closed`): sessions refused while a stop
-  script runs (a game connecting during the stop ends with no AI and no restart, before and after
-  this fix), and whether polling `/health` every 5 s affects `--sleep-idle-seconds`.
+  by themselves. A streamed request whose client was gone before the stream started, or left
+  mid-stream, left its upstream connection open until collected, so the model kept generating the
+  abandoned answer (R9, predating this branch, fixed 2026-12-12 on
+  `fix/ai-service-close-upstream-stream`): `ClaimedStreamingResponse` now closes the upstream with
+  the claim, the claim is released even when that close raises, and the invariant is that every
+  upstream stream opened is closed (`test_every_upstream_stream_opened_is_closed`, both ASGI
+  versions). Not covered, to-dos in `plans/future-work.md`: sessions refused while a stop script
+  runs (a game connecting during the stop ends with no AI and no restart, before and after this
+  fix), and whether polling `/health` every 5 s affects `--sleep-idle-seconds`.
 - **Files**: `services/ai-service/src/glitchygames_ai_service/{sessions,settings,app}.py`,
   `services/ai-service/tests/test_session.py`, `ansible/roles/ai_service/{defaults/main.yml,
   templates/service.json.j2}`, `tests/test_ansible_ai_service.py`, `src/glitchygames/ai_link.py`,
