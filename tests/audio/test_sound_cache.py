@@ -795,7 +795,10 @@ def test_threads_asking_for_one_sound_compile_it_once(mocker):
     real_lock_for = library_module.SharedSoundCache.lock_for
 
     def note_arrival(cache, identity_key):
-        arrivals.append(identity_key)
+        # Only this test's own threads: the patch is on the class, so any thread of the process
+        # asking for a lock would otherwise count
+        if threading.current_thread() in threads:
+            arrivals.append(identity_key)
         return real_lock_for(cache, identity_key)
 
     def compile_after_everyone_arrived(sound):
@@ -814,7 +817,7 @@ def test_threads_asking_for_one_sound_compile_it_once(mocker):
             library, _ = make_library()
             _request(library)
 
-    threads = [
+    threads: list[threading.Thread] = [
         threading.Thread(target=request_in_a_context_of_its_own) for _ in range(thread_count)
     ]
     for thread in threads:

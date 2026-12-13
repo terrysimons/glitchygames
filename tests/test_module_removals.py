@@ -25,7 +25,7 @@ from tests.module_removals import (
     STACK_LINES_KEPT,
     LoadInProgress,
 )
-from tests.wait_for_work import WAIT_SECONDS
+from tests.wait_for_work import wait_at_barrier
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -296,11 +296,16 @@ def test_an_entry_pushed_out_before_its_call_ended_stays_out(recorder):
 def test_removals_on_several_threads_are_all_recorded(recorder):
     """Each is kept once, with its own order number and its own thread's name."""
     barrier = threading.Barrier(4)
+    hung: list[str] = []
     each = REMOVALS_KEPT // 8
     before = newest_order(recorder)
 
     def record() -> None:
-        barrier.wait(timeout=WAIT_SECONDS)
+        try:
+            wait_at_barrier(barrier=barrier, what='every recording thread starting')
+        except pytest.fail.Exception as failure:
+            hung.append(str(failure))
+            raise
         for _ in range(each):
             recorder.complete(recorder.begin(made_by='t', whole_dictionary=False, caller=None))
 
@@ -310,6 +315,7 @@ def test_removals_on_several_threads_are_all_recorded(recorder):
     for thread in threads:
         thread.join()
 
+    assert hung == []
     made = [removal for removal in recorder.removals() if removal.order > before]
     assert [removal.order for removal in made] == list(range(before + 4 * each, before, -1))
     assert not any(removal.on_main_thread for removal in made)

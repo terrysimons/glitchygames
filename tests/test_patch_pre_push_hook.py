@@ -436,7 +436,10 @@ class TestTheStepNeverFailsTheHook:
                 environment=clean_environment(),
                 output=target,
             )
-            wait_until(lambda: process.poll() is not None, what='the hook to end')
+            try:
+                wait_until(lambda: process.poll() is not None, what='the hook to end')
+            finally:
+                stop_command(process=process)
             on_a_file = process.returncode
 
         assert on_a_pipe.returncode == 0

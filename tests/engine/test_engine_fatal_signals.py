@@ -44,12 +44,13 @@ CRASH_DEADLINE_SECONDS = 60.0
 # "(pygame parachute) Segmentation Fault" when it gets that far, which it does not off the GIL)
 FAULTHANDLER_SEGFAULT_LINE = 'Fatal Python error: Segmentation fault'
 
-# The crash: a thread that has released the GIL (sleeping, as SDL's threads never hold it) is
-# sent SIGSEGV, so the handler runs on it, as on the audio thread that crashed. The sender holds
-# the GIL, so the target cannot be holding it when the signal arrives, whether it is yet in its
-# sleep or not: the signal is sent once the thread has started (its Event), with no sleep to
-# "let it get there". Planting the defect (the engine's handler not installed) still hangs the
-# child, which shows the order holds.
+# The crash: a thread without the GIL (as SDL's threads are) is sent SIGSEGV, so the handler runs
+# on it, as on the audio thread that crashed. The order rests on a GIL build: the sender holds the
+# GIL when it sends, so the target cannot hold it, whether it is in its sleep or waiting for the
+# GIL to get there. The signal is sent once the thread has started (its Event), with no sleep to
+# "let it get there". On a free-threaded build the target could run Python at the same time, so
+# the tests skip there (needs_a_gil_build). Planting the defect (the engine's handler not
+# installed) still hangs the child, which shows the test can fail.
 CRASH_A_THREAD_WITHOUT_THE_GIL = textwrap.dedent(
     """
     import signal
@@ -98,6 +99,11 @@ A_GAME_THAT_CRASHES = (
 # A test worker: the harness (the root conftest's first plugin) imports pygame at its top
 A_TEST_WORKER_THAT_CRASHES = 'import tests.harness\n' + CRASH_A_THREAD_WITHOUT_THE_GIL
 
+needs_a_gil_build = pytest.mark.skipif(
+    not sys._is_gil_enabled(),
+    reason='the sender must hold the GIL to keep the target off it: a free-threaded build has none',
+)
+
 needs_pthread_kill = pytest.mark.skipif(
     not hasattr(signal, 'pthread_kill'),
     reason='signal.pthread_kill (sending a signal to one thread) is Unix only',
@@ -134,6 +140,7 @@ def assert_ended_by_its_crash(*, child: CompletedProcess[str]) -> None:
 
 
 @needs_pthread_kill
+@needs_a_gil_build
 def test_a_game_crashing_on_a_thread_without_the_gil_ends_at_once():
     """A game that imported pygame first and built its engine dies of the crash, not hangs."""
     child = run_crashing_child(source=A_GAME_THAT_CRASHES)
@@ -142,6 +149,7 @@ def test_a_game_crashing_on_a_thread_without_the_gil_ends_at_once():
 
 
 @needs_pthread_kill
+@needs_a_gil_build
 def test_a_test_worker_crashing_on_a_thread_without_the_gil_ends_at_once():
     """A process that loaded the test harness dies of the crash, so its test fails, not hangs."""
     child = run_crashing_child(source=A_TEST_WORKER_THAT_CRASHES)

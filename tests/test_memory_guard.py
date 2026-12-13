@@ -333,6 +333,7 @@ def test_the_plugin_stops_a_run_past_the_limit_naming_its_test(
     stops = RecordedStops()
     real_interval_seconds = memory_guard_module.SAMPLE_INTERVAL_SECONDS
     waits = mocker.spy(threading.Event, 'wait')
+    starts = mocker.spy(memory_guard_module.ResidentMemoryGuard, 'start')
     monkeypatch.setattr('tests.memory_guard.STATM_PATH', statm)
     # No container cgroup here, wherever this runs (the Linux CI job has one)
     monkeypatch.setattr('tests.memory_guard.CGROUP_DIRECTORY', tmp_path / 'no-cgroup')
@@ -354,7 +355,14 @@ def test_the_plugin_stops_a_run_past_the_limit_naming_its_test(
     (message,) = stops.messages
     assert f'{STATM_SOURCE} reached 300 MiB, past the limit of 200 MiB, in ' in message
     assert 'test_inner_run.py::test_first (+0 MiB since it started)' in message
-    timeouts = [call.args[1] for call in waits.call_args_list if len(call.args) > 1]
+    # Only the inner guard's own event: this process may run the outer run's guard too (the
+    # serial Linux and Pi jobs), which waits the real interval on an event of its own
+    (inner_guard,) = [call.args[0] for call in starts.call_args_list]
+    timeouts = [
+        call.args[1]
+        for call in waits.call_args_list
+        if call.args[0] is inner_guard._finished and len(call.args) > 1
+    ]
     assert SECONDS_PER_HOUR in timeouts
     assert real_interval_seconds not in timeouts
 

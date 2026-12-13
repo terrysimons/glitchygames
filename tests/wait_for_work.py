@@ -8,6 +8,7 @@ wrong result: it is long, as a loaded machine starts a real child or thread slow
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
@@ -43,3 +44,20 @@ def wait_until(
         clock.raw_sleep(POLL_SECONDS)
     described = what if isinstance(what, str) else what()
     pytest.fail(f'hung: {described} did not happen within {seconds} s')
+
+
+def wait_at_barrier(
+    *, barrier: threading.Barrier, what: str, seconds: float = WAIT_SECONDS
+) -> None:
+    """Wait at a barrier for the other parties; fail as hung, not as a broken barrier.
+
+    Args:
+        barrier: The barrier the parties meet at.
+        what: What the other parties were expected to do, for the failure message.
+        seconds: The hang backstop.
+
+    """
+    try:
+        barrier.wait(timeout=seconds)
+    except threading.BrokenBarrierError:
+        pytest.fail(f'hung: {what} did not happen within {seconds} s')

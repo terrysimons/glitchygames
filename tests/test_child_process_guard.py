@@ -30,19 +30,24 @@ from tests.child_process_guard import (
     processes_to_sweep,
     sweep_processes_naming,
 )
-from tests.wait_for_work import wait_until
+from tests.wait_for_work import WAIT_SECONDS, wait_until
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
+# Children that must be killed sleep past the hang backstop, so a kill that did not happen shows
+# as the wait running out (hung), never as a child that ended on its own
+SLEEP_SECONDS = int(WAIT_SECONDS) * 2
 OWN_PID = 1000
 OWN_GROUP = 900
 # A child in a session of its own that starts a grandchild (in its group), prints the
 # grandchild's pid, then waits
 SESSION_CHILD_WITH_GRANDCHILD = (
     'import subprocess, sys, time\n'
-    "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    'grandchild = subprocess.Popen(\n'
+    f"    [sys.executable, '-c', 'import time; time.sleep({SLEEP_SECONDS})']\n"
+    ')\n'
     'print(grandchild.pid, flush=True)\n'
-    'time.sleep(60)\n'
+    f'time.sleep({SLEEP_SECONDS})\n'
 )
 
 
@@ -264,6 +269,11 @@ class TestChildProcessGuard:
             grandchild_pid = int(first_line(path=output_path))
             try:
                 leftovers = guard.stop_leftovers()
+                # Before the cleanup below, which would kill it too: only the guard can end it
+                wait_until(
+                    lambda: not process_exists(pid=grandchild_pid),
+                    what='the grandchild to be stopped by the guard',
+                )
             finally:
                 # Our own child through its Popen (its pid stays ours until reaped); the
                 # grandchild is not ours, so by pid
@@ -273,9 +283,6 @@ class TestChildProcessGuard:
 
         assert sorted(process.pid for process in leftovers) == sorted([child.pid, grandchild_pid])
         assert child.returncode == -signal.SIGKILL
-        wait_until(
-            lambda: not process_exists(pid=grandchild_pid), what='the stopped grandchild to be gone'
-        )
 
     def test_children_that_all_ended_leave_nothing_and_list_no_processes(self, mocker):
         """A test whose children ran in this group and ended pays for no ``ps``."""
@@ -411,7 +418,7 @@ class TestSweepingARunsTemporaryDirectory:
         run_temporary.mkdir()
         elsewhere = tmp_path / 'elsewhere'
         elsewhere.mkdir()
-        sleeper = 'import sys, time; time.sleep(60)'
+        sleeper = f'import sys, time; time.sleep({SLEEP_SECONDS})'
         with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
             left_behind = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - sys.executable, fixed source
                 [sys.executable, '-c', sleeper, str(run_temporary / 'game.py')],
@@ -463,7 +470,7 @@ class TestTheControllersSweep:
         game.parent.mkdir(parents=True)
         with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
             left_behind = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - sys.executable, fixed source
-                [sys.executable, '-c', 'import time; time.sleep(60)', str(game)],
+                [sys.executable, '-c', f'import time; time.sleep({SLEEP_SECONDS})', str(game)],
                 stdout=output,
                 start_new_session=True,
             )
@@ -480,7 +487,8 @@ class TestTheControllersSweep:
         # interpreter inside Python.app, not sys.executable, so any Python is accepted there
         assert len(lines) == 1
         named = re.fullmatch(
-            rf'pid {left_behind.pid}: (?P<interpreter>.+) -c import time; time\.sleep\(60\) '
+            rf'pid {left_behind.pid}: (?P<interpreter>.+) -c '
+            rf'import time; time\.sleep\({SLEEP_SECONDS}\) '
             rf'{re.escape(str(game))}',
             lines[0],
         )

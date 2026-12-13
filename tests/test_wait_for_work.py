@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from tests.wait_for_work import WAIT_SECONDS, wait_until
+from tests.wait_for_work import WAIT_SECONDS, wait_at_barrier, wait_until
 
 
 def test_a_wait_keeps_polling_until_the_work_makes_the_condition_true():
@@ -24,7 +24,8 @@ def test_a_wait_ends_on_a_worker_the_second_poll_releases():
     """A worker gated on an Event the condition releases ends the wait only after a failed poll."""
     release = threading.Event()
     done = threading.Event()
-    worker = threading.Thread(target=lambda: (release.wait(), done.set()))
+    # A timeout, and released below whatever happens, so a broken helper cannot hang shutdown
+    worker = threading.Thread(target=lambda: (release.wait(timeout=WAIT_SECONDS), done.set()))
     worker.start()
     polls = []
 
@@ -34,10 +35,35 @@ def test_a_wait_ends_on_a_worker_the_second_poll_releases():
             release.set()
         return done.is_set()
 
-    wait_until(release_on_the_second_poll_then_check, what='the worker finishing')
-
-    worker.join()
+    try:
+        wait_until(release_on_the_second_poll_then_check, what='the worker finishing')
+    finally:
+        release.set()
+        worker.join()
     assert len(polls) >= 2
+
+
+def test_a_barrier_the_other_party_reaches_lets_both_through():
+    """Two parties meeting at a barrier both leave it."""
+    barrier = threading.Barrier(2)
+    arrived = threading.Event()
+
+    def other_party() -> None:
+        wait_at_barrier(barrier=barrier, what='the main thread')
+        arrived.set()
+
+    worker = threading.Thread(target=other_party)
+    worker.start()
+    wait_at_barrier(barrier=barrier, what='the worker')
+    worker.join()
+
+    assert arrived.is_set()
+
+
+def test_a_barrier_nobody_else_reaches_says_hung_and_what_it_waited_for():
+    """The backstop is a hung failure naming the party, not a broken barrier."""
+    with pytest.raises(pytest.fail.Exception, match=r'hung: the other fetch did not happen'):
+        wait_at_barrier(barrier=threading.Barrier(2), what='the other fetch', seconds=0.05)
 
 
 def test_a_condition_already_true_returns_at_once():
