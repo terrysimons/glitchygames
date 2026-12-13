@@ -915,11 +915,12 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   the service now stops models no session claims within `UNCLAIMED_MODELS_SECONDS` (120 s) of
   their being ready.
 
-- **A streamed AI request whose client leaves before the stream starts keeps its upstream open**
-  (review R9; predates fix/ai-link-launch-after-quit): `stream_chat` closes the upstream only in
-  `forward()`'s `finally`, which never runs for a generator that never started, so the model keeps
-  generating the abandoned answer in one of llama-server's `--parallel` slots, up to `max_tokens`.
-  Close the upstream in `ClaimedStreamingResponse.__call__`'s `finally`, with the claim, idempotent.
+- ~~**A streamed AI request whose client leaves before the stream starts keeps its upstream
+  open**~~ **Done** 2026-12-12 (`fix/ai-service-close-upstream-stream`, stacked on
+  fix/ai-link-launch-after-quit; review R9): `ClaimedStreamingResponse` now owns the model's stream
+  as well as the claim and closes it when its ASGI call ends, whether the client left before the
+  response started, mid-stream or never (a client leaving mid-stream also left it to the garbage
+  collector). Test: `test_every_upstream_stream_opened_is_closed`.
 
 - **The AI service refuses a session while its stop script runs** (review of
   fix/ai-link-launch-after-quit, M1): a game connecting while `ai-service.sh stop` runs ends with
