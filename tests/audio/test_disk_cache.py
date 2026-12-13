@@ -337,16 +337,20 @@ def test_in_the_browser_a_write_lock_takes_no_lock_and_needs_no_filelock(
 ) -> None:
     """A page runs one Python process: the lock is held at once, no file and no filelock.
 
-    The browser bundle does not install filelock, so an import of it there stops the page.
+    The browser bundle does not install filelock, so an import of it there stops the page. Here
+    filelock is made unimportable the way an absent module is (a None entry in ``sys.modules``),
+    so an import would raise ImportError, as on the page. The test never imports filelock itself:
+    filelock picks its lock classes from ``sys.platform`` as it is first imported, and a first
+    import under the faked platform left every later filelock user on a Windows worker with a
+    stub lock that raises (bugs/2026-12-12-filelock-first-imported-under-a-faked-platform.md).
     """
+    mocker.patch.dict(sys.modules, {'filelock': None})
     mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
-    file_lock = mocker.patch('filelock.FileLock')
     cache = make_cache(tmp_path)
 
     with cache.write_lock(identity_key=KEY) as held:
         assert held is True
 
-    file_lock.assert_not_called()
     assert not list(tmp_path.rglob(f'*{disk_cache.LOCK_SUFFIX}'))
 
 
