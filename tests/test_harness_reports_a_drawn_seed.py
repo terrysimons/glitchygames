@@ -14,12 +14,12 @@ controller as any report does.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 from tests.harness import DRAWN_SEED_PROPERTY, DRAWN_SEED_SECTION, drawn_seed_note
 from tests.inner_pytest_run import run_inner_pytest
@@ -148,11 +148,11 @@ def test_only_a_failed_test_that_drew_its_seed_reports_it(pytester, monkeypatch)
 
 
 # An inner test that runs the stand-in game through a GameEngine given no seed (unless
-# REPLAY_SEED names one), writes what the run played to RUN_RESULT, and fails
+# REPLAY_SEED names one) and fails with what the run played, as JSON in its message. It writes
+# no file: the outer test reads the result from the inner run's output once it has ended
 ENGINE_TEST = """
 import json
 import os
-from pathlib import Path
 
 from glitchygames.engine import GameEngine
 from glitchygames.replay.tools.golden_traces import command_line
@@ -181,14 +181,35 @@ def test_an_engine_run_fails():
         engine = GameEngine(game=WatchedScene)
     engine.start()
     scene = engine.running_game.instance
-    Path(os.environ['RUN_RESULT']).write_text(
-        json.dumps({{'seed': engine.random_seed, 'mover_positions': scene.mover_positions}}),
-        encoding='utf-8',
-    )
-    assert False, 'planted failure'
+    played = {{'seed': engine.random_seed, 'mover_positions': scene.mover_positions}}
+    assert False, 'played ' + json.dumps(played)
 """
 # The reported seed in the note (drawn_seed_note's first words)
 REPORTED_SEED = re.compile(r'master seed (\d+), drawn at random')
+# The engine test's failure line, holding what its run played
+PLAYED = re.compile(r'^E +AssertionError: played (\{.*\})$', re.MULTILINE)
+
+
+class PlayedRun(BaseModel):
+    """What an inner engine run played: its master seed and the mover's x after each frame."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    seed: int
+    mover_positions: tuple[int, ...]
+
+
+def played_in(result: pytest.RunResult) -> PlayedRun:
+    """Return what an inner engine run played, from its one failure message.
+
+    Returns:
+        The run.
+
+    """
+    played = PLAYED.findall(result.stdout.str())
+    if len(played) != 1:
+        pytest.fail(f'expected one "played" failure line, found {len(played)}')
+    return PlayedRun.model_validate_json(played[0])
 
 
 def test_a_failed_engine_run_names_the_engines_seed_and_it_replays_the_run(
@@ -208,28 +229,24 @@ def test_a_failed_engine_run_names_the_engines_seed_and_it_replays_the_run(
     tests = pytester.makepyfile(
         test_engine_seed=ENGINE_TEST.format(package=game.package, scene_name=game.scene_name)
     )
-    first_result = tmp_path / 'first.json'
-    monkeypatch.setenv('RUN_RESULT', str(first_result))
 
     first = run_inner_pytest(
         pytester=pytester, arguments=[str(tests)], timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS
     )
 
     first.assert_outcomes(failed=1)
-    played = json.loads(first_result.read_text(encoding='utf-8'))
+    played = played_in(first)
     reported = REPORTED_SEED.findall(first.stdout.str())
-    assert reported == [str(played['seed'])]
+    assert reported == [str(played.seed)]
     # The game ran its frames to its own quit, so the sequence below has something to compare
-    assert len(played['mover_positions']) >= STAND_IN_GAME_FRAMES
-    assert drawn_seed_note(seed=played['seed']) in first.stdout.str()
+    assert len(played.mover_positions) >= STAND_IN_GAME_FRAMES
+    assert drawn_seed_note(seed=played.seed) in first.stdout.str()
 
-    replay_result = tmp_path / 'replay.json'
-    monkeypatch.setenv('RUN_RESULT', str(replay_result))
     monkeypatch.setenv('REPLAY_SEED', reported[0])
     replay = run_inner_pytest(
         pytester=pytester, arguments=[str(tests)], timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS
     )
 
     replay.assert_outcomes(failed=1)
-    assert json.loads(replay_result.read_text(encoding='utf-8')) == played
+    assert played_in(replay) == played
     assert DRAWN_SEED_SECTION not in replay.stdout.str()
