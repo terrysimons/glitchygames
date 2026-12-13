@@ -1116,6 +1116,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-run-started-with-a-stop-signal-ignored" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A run started with a stop signal ignored
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-host-sleep" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3202,6 +3213,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-run-started-with-a-stop-signal-ignored" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A run started with a stop signal ignored
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-host-sleep" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3534,6 +3556,41 @@ test, instead of the kernel killing the job silently (<code>tests/memory_guard.p
 <li>It matters for playback because the golden replays and the tools' tests start child processes,
   and the container's figure counts them.</li>
 </ul>
+<h2 id="a-run-started-with-a-stop-signal-ignored">A run started with a stop signal ignored<a class="headerlink" href="#a-run-started-with-a-stop-signal-ignored" title="Permanent link">#</a></h2>
+<p><strong>Intent:</strong> a test that stops a child with a signal gets the child's default handling of it,
+however the run was launched (<code>tests/inherited_signals_guard.py</code>;
+<code>tests/test_inherited_signals_guard.py</code>;
+bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).</p>
+<ul>
+<li>A command run with <code>cmd &amp;</code> by a shell without job control (a script, an agent's tool call)
+  starts with SIGINT ignored (POSIX), and every process under it inherits that. A Python process
+  keeps an inherited SIG_IGN for SIGINT instead of installing KeyboardInterrupt, so a stop that
+  starts with SIGINT, as Ctrl-C stops a pytest run, does nothing, and the SIGTERM a grace later
+  kills the child's workers without their cleanup. From 2026-11-20 to 2026-12-11 three such tests
+  failed together in every run launched that way, which was read as "under load".</li>
+<li><code>process.start_command</code> starts its child with SIGINT and SIGTERM at their default
+  (<code>process.STOP_SIGNALS</code>) whatever its caller had, so the product and every test that starts a
+  child through it are immune. It runs on the main thread only (the one thread that can set the
+  handlers this needs): from any other thread it raises <code>StartOffTheMainThreadError</code>, whatever is
+  ignored, so a new caller off the main thread fails on its first run. Each of its child's
+  streams names its own destination (<code>output</code>: a file or None for a pipe; <code>errors</code>: merged into
+  standard output, a pipe, or <code>ErrorOutput.TO_FILE</code> with <code>StartOptions.error_file</code>;
+  <code>StartOptions</code>: a piped input and a working directory), so a child it talks to over pipes
+  (scripts/ai_behaviour/paired.py's workers) starts the same way. <code>run_command</code>'s child keeps
+  what its caller ignores (<code>nohup</code>): it shares the caller's group and terminal.</li>
+<li>The harness's session start stops the run, once and before any test (under xdist, before any
+  worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the
+  usual launch and the one to use: run the suite, a gate or a nox session in the foreground or with
+  the tool's own background mode (Claude Code's <code>run_in_background</code>), never with <code>&amp;</code> or <code>&amp; disown</code>.</li>
+<li>The three tests that stop a child with SIGINT (<code>test_command_crash_boundary.py</code>,
+  <code>test_driver_comparison.py</code>'s <code>TestStoppingTheNativeRun</code>, and
+  <code>test_reproduce_orphaned_test_processes.py</code>'s <code>TestTrials</code>) also run with SIGINT ignored where
+  they start their child (<code>tests/signal_handlers.py</code>, <code>LAUNCHER_SIGINT</code>).</li>
+<li>All of this is POSIX. On Windows a signal disposition belongs to the C runtime, which starts
+  every process at the defaults, so no run or child starts with a stop signal ignored. The guard
+  finds nothing there, and the tests that start a child with SIGINT ignored skip
+  (<code>IGNORED_SIGNALS_REACH_A_CHILD_ON_POSIX_ONLY</code>).</li>
+</ul>
 <h2 id="a-host-sleep">A host sleep<a class="headerlink" href="#a-host-sleep" title="Permanent link">#</a></h2>
 <p><strong>Intent:</strong> a gate run that spans a system sleep says so, instead of reporting the deadlines
 that ran out while the host slept as ordinary failures. On 2026-12-11 a pre-push
@@ -3804,7 +3861,7 @@ when each step happened, and show a timing dependency on purpose
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 22:22:58 UTC">December 12, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 13, 2026 06:11:40 UTC">December 13, 2026</span>
   </span>
 
     
