@@ -903,18 +903,12 @@ class TestRecordingDuringAPlayback:
         """
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         session_path = tmp_path / 'session.jsonl.gz'
-        live_frame_seconds = mocker.patch.object(
-            LiveSources, 'frame_seconds', return_value=FRAME_SECONDS
-        )
+        mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
         with running_scene(CountingScene) as manager:
             engine = manager.game_engine
             assert engine is not None
             engine.start_trace_recording(path=session_path)
-            self._play_after_a_long_frame(
-                manager=manager,
-                recording_path=recording_path,
-                live_frame_seconds=live_frame_seconds,
-            )
+            self._play_after_a_long_frame(manager=manager, recording_path=recording_path)
             engine.stop_trace_recording()
         _header, session_frames = recorded_trace(path=session_path)
         scope_start_frame = LIVE_FRAMES_BEFORE
@@ -935,19 +929,13 @@ class TestRecordingDuringAPlayback:
             assert engine is not None
             replay_sources = engine.replay_sources
             assert replay_sources is not None
-            self._play_after_a_long_frame(
-                manager=manager,
-                recording_path=recording_path,
-                live_frame_seconds=live_frame_seconds,
-            )
+            self._play_after_a_long_frame(manager=manager, recording_path=recording_path)
             replay_sources.finish_run()
             assert replay_sources.result.divergence is None
             assert replay_sources.result.frames_replayed == len(session_frames)
 
     @staticmethod
-    def _play_after_a_long_frame(
-        *, manager: Any, recording_path: Path, live_frame_seconds: Any
-    ) -> None:
+    def _play_after_a_long_frame(*, manager: Any, recording_path: Path) -> None:
         """Run live frames, the last of them long, then a playback and live frames after it.
 
         Frames run as start() runs them (``step_finishing``), so the frame clock advances and
@@ -957,13 +945,11 @@ class TestRecordingDuringAPlayback:
         again, so the long time stays the answer until the scope's first frame has ended.
         """
         step_finishing(manager, frames=LIVE_FRAMES_BEFORE - 1)
-        live_frame_seconds.return_value = LONG_LIVE_FRAME_SECONDS
-        step_finishing(manager)
+        step_finishing(manager, live_frame_seconds=LONG_LIVE_FRAME_SECONDS)
         start_playback_from_recording(
             manager=manager, path=recording_path, then=active_counting_scene(manager)
         )
-        step_finishing(manager)
-        live_frame_seconds.return_value = FRAME_SECONDS
+        step_finishing(manager, live_frame_seconds=LONG_LIVE_FRAME_SECONDS)
         step_finishing(manager, frames=SHORT_RECORDED_FRAMES - 1 + LIVE_FRAMES_AFTER)
         assert manager.playback_session is None
         result = manager.last_playback_result
