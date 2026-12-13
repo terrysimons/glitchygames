@@ -16,7 +16,6 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - a stand-in chi
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import IO, Any, TextIO, cast
@@ -28,15 +27,13 @@ from glitchygames import process
 from glitchygames.process import ErrorOutput, OutputCapture, start_command, stop_command
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOPPED
+from tests.wait_for_work import WAIT_SECONDS, wait_for_exit, wait_until
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # SIGKILL's number on POSIX (Windows' signal module has no SIGKILL)
 SIGKILL_NUMBER = 9
 
-# How long a test waits for a child to write its line, or for a stopped process to be gone
-WAIT_SECONDS = 10.0
-POLL_SECONDS = 0.05
 # A child that starts a grandchild, prints the grandchild's pid, then waits to be stopped
 CHILD_WITH_GRANDCHILD = (
     'import subprocess, sys, time\n'
@@ -122,18 +119,12 @@ def first_line(*, path: Path) -> str:
     Returns:
         The line, without its newline.
 
-    Raises:
-        AssertionError: If no whole line arrives within WAIT_SECONDS.
-
     """
-    deadline = time.monotonic() + WAIT_SECONDS
-    while time.monotonic() < deadline:
-        text = path.read_text(encoding='utf-8')
-        if '\n' in text:
-            return text.split('\n', 1)[0]
-        time.sleep(POLL_SECONDS)
-    message = f'{path}: no line within {WAIT_SECONDS} s'
-    raise AssertionError(message)
+    wait_until(
+        lambda: '\n' in path.read_text(encoding='utf-8'),
+        what=f'the child writing a whole line to {path}',
+    )
+    return path.read_text(encoding='utf-8').split('\n', 1)[0]
 
 
 def is_running(*, pid: int) -> bool:
@@ -235,7 +226,7 @@ class TestStartCommand:
                 environment=os.environ,
                 output=output,
             )
-            assert child.wait(timeout=WAIT_SECONDS) == 3
+            assert wait_for_exit(child=child) == 3
 
         assert sorted(output_path.read_text(encoding='utf-8').split()) == ['err', 'out']
 
@@ -284,7 +275,7 @@ class TestStartCommand:
                 errors=ErrorOutput.PIPED,
             )
             if source == 'pass':
-                child.wait(timeout=WAIT_SECONDS)
+                wait_for_exit(child=child)
 
             stop_command(process=child)
 
@@ -303,7 +294,7 @@ class TestStartCommand:
             )
             try:
                 pipes = (child.stdin, child.stdout, child.stderr)
-                child.wait(timeout=WAIT_SECONDS)
+                wait_for_exit(child=child)
             finally:
                 stop_command(process=child)
 
@@ -325,7 +316,7 @@ class TestStartCommand:
                 assert child.stdout is None
                 child.stdin.write('the question\n')
                 child.stdin.flush()
-                child.wait(timeout=WAIT_SECONDS)
+                wait_for_exit(child=child)
             finally:
                 stop_command(process=child)
 
@@ -340,7 +331,7 @@ class TestStartCommand:
             assert child.stdin is None
             assert child.stdout is not None
             written = child.stdout.read()
-            child.wait(timeout=WAIT_SECONDS)
+            wait_for_exit(child=child)
         finally:
             stop_command(process=child)
 
@@ -357,7 +348,7 @@ class TestStartCommand:
             assert child.stdout is not None
             assert child.stderr is None
             written = child.stdout.read()
-            child.wait(timeout=WAIT_SECONDS)
+            wait_for_exit(child=child)
         finally:
             stop_command(process=child)
 
@@ -393,7 +384,7 @@ class TestStartCommand:
                 child.stdin.write('the question\n')
                 child.stdin.flush()
                 answer = child.stdout.readline()
-                child.wait(timeout=WAIT_SECONDS)
+                wait_for_exit(child=child)
             finally:
                 stop_command(process=child)
 
@@ -419,7 +410,7 @@ class TestStartCommand:
                 options=process.StartOptions(error_file=error_file),
             )
             try:
-                child.wait(timeout=WAIT_SECONDS)
+                wait_for_exit(child=child)
             finally:
                 stop_command(process=child)
             written = [read_back(file=file) for file in (output, error_file)]
@@ -490,7 +481,7 @@ class TestStartCommand:
                 environment={**os.environ, 'PROCESS_TEST': 'given'},
                 output=output,
             )
-            child.wait(timeout=WAIT_SECONDS)
+            wait_for_exit(child=child)
 
         assert output_path.read_text(encoding='utf-8').strip() == 'given'
 
@@ -635,7 +626,7 @@ def test_a_start_that_succeeds_ignores_the_stop_signals_here_again(
             command=[sys.executable, '-c', 'pass'], environment=os.environ, output=output
         )
         try:
-            returncode = child.wait(timeout=LAUNCH_TIMEOUT_SECONDS)
+            returncode = wait_for_exit(child=child, what='the launched child ending')
         finally:
             stop_command(process=child)
     handlers_afterwards = [
@@ -662,7 +653,7 @@ def start_from_another_thread(
         The started child (reaped), or the refusal the call raised.
 
     Raises:
-        AssertionError: If the thread has not finished within WAIT_SECONDS.
+        AssertionError: If the thread has not finished within the hang backstop.
 
     """
     outcomes: list[process.StartOffTheMainThreadError | subprocess.Popen[str]] = []
@@ -679,12 +670,12 @@ def start_from_another_thread(
     starter.start()
     starter.join(timeout=WAIT_SECONDS)
     if starter.is_alive():
-        message = f'start_command did not return within {WAIT_SECONDS} s on another thread'
+        message = f'hung: start_command did not return within {WAIT_SECONDS} s on another thread'
         raise AssertionError(message)
     (outcome,) = outcomes
     # process.RunningProcess: the class itself, which a test's spy on subprocess.Popen replaces
     if isinstance(outcome, process.RunningProcess):
-        outcome.wait(timeout=WAIT_SECONDS)
+        wait_for_exit(child=outcome)
     return outcome
 
 
@@ -1175,10 +1166,7 @@ class TestStopCommand:
             stop_command(process=child)
 
         assert child.returncode is not None
-        deadline = time.monotonic() + WAIT_SECONDS
-        while is_running(pid=grandchild_pid) and time.monotonic() < deadline:
-            time.sleep(POLL_SECONDS)
-        assert not is_running(pid=grandchild_pid)
+        wait_until(lambda: not is_running(pid=grandchild_pid), what='the grandchild being gone')
 
     def test_a_child_ignoring_sigterm_is_killed(self, tmp_path, mocker):
         """After the grace period the group is killed."""
@@ -1305,7 +1293,7 @@ class TestStopCommand:
             )
             member_pid = int(first_line(path=output_path))
             os.kill(child.pid, signal.SIGTERM)
-            child.wait()
+            wait_for_exit(child=child, what='the child ending after its SIGTERM')
 
             stop_command(process=child)
 
@@ -1368,8 +1356,8 @@ class TestStopCommand:
         finally:
             with contextlib.suppress(ProcessLookupError):
                 leader.kill()
-            leader.wait()
-            member.wait()
+            wait_for_exit(child=leader, what='the leader ending')
+            wait_for_exit(child=member, what='the member ending')
 
     def test_a_finished_child_is_only_reaped(self, tmp_path):
         """Nothing is signalled once the child has ended."""
@@ -1377,7 +1365,7 @@ class TestStopCommand:
             child = start_command(
                 command=[sys.executable, '-c', 'pass'], environment=os.environ, output=output
             )
-            child.wait(timeout=WAIT_SECONDS)
+            wait_for_exit(child=child)
 
             stop_command(process=child)
 
@@ -1544,7 +1532,7 @@ def test_a_child_acts_on_a_signal_that_interrupts_no_sleep(tmp_path, source, sig
         try:
             line_once_written(path=file_path)
             child.send_signal(getattr(signal, signal_name))
-            returncode = child.wait(timeout=WAIT_SECONDS)
+            returncode = wait_for_exit(child=child)
         finally:
             stop_command(process=child, first_signal=signal.SIGKILL)
 
@@ -1618,17 +1606,12 @@ def line_once_written(*, path: Path) -> str:
     Returns:
         The line, without its newline.
 
-    Raises:
-        AssertionError: If no whole line arrives within WAIT_SECONDS.
-
     """
-    deadline = time.monotonic() + WAIT_SECONDS
-    while time.monotonic() < deadline:
-        if path.is_file() and '\n' in (text := path.read_text(encoding='utf-8')):
-            return text.split('\n', 1)[0]
-        time.sleep(POLL_SECONDS)
-    message = f'{path}: no line within {WAIT_SECONDS} s'
-    raise AssertionError(message)
+    wait_until(
+        lambda: path.is_file() and '\n' in path.read_text(encoding='utf-8'),
+        what=f'the child writing a whole line to {path}',
+    )
+    return path.read_text(encoding='utf-8').split('\n', 1)[0]
 
 
 def was_reaped(*, pid: int) -> bool:
@@ -1716,6 +1699,9 @@ class TestAnInterruptedLaunchStopsAndReapsItsChild:
                     command=[sys.executable, '-c', CHILD_THAT_SAYS_IT_WAS_TERMINATED, str(pid_file)]
                 )
             interrupter.join(timeout=WAIT_SECONDS)
+            assert not interrupter.is_alive(), (
+                f'hung: the interrupter did not end in {WAIT_SECONDS} s'
+            )
             child_pid = int(line_once_written(path=pid_file))
             reaped = was_reaped(pid=child_pid)
         finally:
@@ -1855,6 +1841,7 @@ class TestAnInterruptedLaunchStopsAndReapsItsChild:
         launcher.start()
         launcher.join(timeout=WAIT_SECONDS)
 
+        assert not launcher.is_alive(), f'hung: the launch did not end within {WAIT_SECONDS} s'
         assert statuses == [3]
 
 

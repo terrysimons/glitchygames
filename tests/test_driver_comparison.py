@@ -14,7 +14,6 @@ import re
 import signal
 import sys
 import textwrap
-import time
 from pathlib import Path
 
 import pytest
@@ -46,6 +45,7 @@ from tests.driver_comparison import (
 )
 from tests.sdl_defaults import SDL_DRIVER_VARIABLES
 from tests.signal_handlers import LAUNCHER_SIGINT, sigint_as_launched
+from tests.wait_for_work import wait_for_exit, wait_until
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -408,9 +408,6 @@ class TestEndToEnd:
         ])
 
 
-# How long the stopping test waits for its stand-in run to start, or for a process to be gone
-STAND_IN_WAIT_SECONDS = 60.0
-STAND_IN_POLL_SECONDS = 0.05
 # A stand-in test that starts a child in a session of its own (as a test of the engine's tools
 # starts the tool it checks), writes the child's pid where it is told, then waits to be stopped;
 # its cleanup ends the child
@@ -459,17 +456,14 @@ def written_pid(*, path: Path, log_path: Path) -> int:
     Returns:
         The pid.
 
-    Raises:
-        AssertionError: If none is written within STAND_IN_WAIT_SECONDS (with the run's log).
-
     """
-    deadline = time.monotonic() + STAND_IN_WAIT_SECONDS
-    while time.monotonic() < deadline:
-        text = path.read_text(encoding='utf-8') if path.exists() else ''
-        if text:
-            return int(text)
-        time.sleep(STAND_IN_POLL_SECONDS)
-    raise AssertionError(log_path.read_text(encoding='utf-8'))
+    wait_until(
+        lambda: path.exists() and path.read_text(encoding='utf-8'),
+        what=lambda: (
+            f"the stand-in test's child pid; the run's log:\n{log_path.read_text(encoding='utf-8')}"
+        ),
+    )
+    return int(path.read_text(encoding='utf-8'))
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='process groups and SIGINT are POSIX')
@@ -526,10 +520,10 @@ class TestStoppingTheNativeRun:
 
             comparison.stop_native_run()
 
-            deadline = time.monotonic() + STAND_IN_WAIT_SECONDS
-            while process_exists(pid=child_pid) and time.monotonic() < deadline:
-                time.sleep(STAND_IN_POLL_SECONDS)
-            assert not process_exists(pid=child_pid), 'the stand-in test left its child running'
+            wait_until(
+                lambda: not process_exists(pid=child_pid),
+                what='the stand-in test cleaning up its child (it left it running)',
+            )
             assert comparison.native_process.returncode is not None
         finally:
             comparison.stop_native_run()
@@ -563,7 +557,7 @@ class TestStoppingTheNativeRun:
             try:
                 lines = comparison.sweep_native_run()
 
-                left_behind.wait(timeout=STAND_IN_WAIT_SECONDS)
+                wait_for_exit(child=left_behind, what='the sweep killing the process it names')
             finally:
                 if left_behind.poll() is None:
                     left_behind.kill()

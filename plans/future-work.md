@@ -926,9 +926,10 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   `test_measure_on_raspberry_pi.py`, `test_generate_complexity_graphs.py`,
   `test_import_failure_threads.py`, `test_import_load_probe.py`, `test_module_removals.py` now
   wait on the work's event (shared `tests/wait_for_work.py`), the deadline only a "hung" backstop.
-  Waits for the SIGINT branch (`fix/children-start-with-sigint-default`) to merge: `tests/test_process.py`,
-  `tests/replay/tools/test_command_crash_boundary.py`,
-  `tests/test_reproduce_orphaned_test_processes.py`, `tests/test_driver_comparison.py`. Left as
+  Done 2026-12-13 (`fix/process-tests-wait-on-the-works-event`, after the SIGINT branch merged):
+  `tests/test_process.py`, `tests/replay/tools/test_command_crash_boundary.py`,
+  `tests/test_reproduce_orphaned_test_processes.py` and `tests/test_driver_comparison.py` wait on
+  the child's line, pid file or exit (`wait_until`, `wait_for_exit`), the 60 s deadline only a "hung" backstop. Left as
   they are (not waits on work): the audio probes (`channel_fade_probe.py`, `live_pan_probe.py`,
   `channel_fade_analysis.py`), the timer benchmarks, the stall-latency bounds in
   `test_compare_trace.py` (they bound how fast the product stops a child; replacing them needs an
