@@ -95,6 +95,27 @@
   `test_a_module_popped_and_imported_again_in_a_block_is_the_reverse_case`) by the per-test
   invariant, which names the test. Not covered: coverage's `sys_modules_saved` (guarded at the
   run's start by a different check), `run_package_as_main`'s `__main__` pop (on purpose).
+- **Known limits** (latent: nothing in the suite triggers either today; to-dos in
+  plans/future-work.md, "The put-back of second copies: two latent limits"):
+  1. A fixture wider than one test that holds a patch of `sys.modules` between its tests gets a
+     false report. Trigger: a class-, module- or session-scoped fixture holding
+     `patch.dict(sys.modules, {'glitchygames.x': stub})` (the run-wide wrapper covers such
+     lifetimes on purpose). After each test the check sees the package's attribute differ from
+     `sys.modules`, reports it, and the put-back sets the attribute to the stub, or deletes the
+     real one when the stub is no `ModuleType` (a MagicMock); when the scope ends the real module
+     returns to `sys.modules` and the package still holds the stub, so the next innocent test is
+     named. Fix suggested by the review: state the limit in `put_back_second_copies`' docstring
+     and here, as tests/leaked_state_guard.py does ("a fixture wider than one test must not hold
+     a change of these states between its tests"). None of the 27 scoped fixtures patches
+     `sys.modules`.
+  2. Deleting an alias removes a name the next import does not bring back. Trigger: a package
+     exposes a submodule under another name (`pkg.short = pkg.long_name`) and that copy is dropped
+     from `sys.modules`: the put-back deletes `pkg.short`, and an import rebinds only the
+     attribute named by the module's last component, so every later `from pkg import short`
+     fails in innocent tests. Fix suggested by the review: delete only when
+     `attribute == name.rpartition('.')[2]`; for an alias, rebind when `sys.modules` has the
+     name, and otherwise leave it and report. No such alias exists today (probed over the
+     harness-loaded packages; the `__init__.py` files hold only router objects in `api/routes`).
 - **Unverified**: that this is what failed on the Windows job (no log of the first importing
   test; only the identical symptom, reproduced on macOS by both restorers). `tests` and `src`
   (every member suite) under the per-test invariant, namespace packages included, with
