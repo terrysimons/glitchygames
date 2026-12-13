@@ -24,7 +24,12 @@ from glitchygames.state.manager import (
     stop_observing_disk_save_changes,
 )
 from glitchygames.user_files import install_user_files, installed_user_files
-from tests.browser_page_stand_ins import StandInPage, load_browser_module, stand_in_module
+from tests.browser_page_stand_ins import (
+    StandInPage,
+    StandInProxy,
+    load_browser_module,
+    stand_in_module,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
@@ -306,8 +311,8 @@ def test_the_tick_callback_is_one_proxy_kept_until_destroyed(mocker: MockerFixtu
 # --- the pieces main() uses
 
 
-def test_the_start_overlay_ignores_a_second_click(mocker: MockerFixture) -> None:
-    """A click after the wait ended changes nothing (the wait ends once)."""
+def test_the_start_overlay_listener_is_gone_after_the_click(mocker: MockerFixture) -> None:
+    """The overlay's listener is a once-callable on a once listener: a second click reaches none."""
     page = StandInPage(element_ids=('start-overlay',))
     boot = load_browser_boot(mocker=mocker, page=page)
     overlay = page.document.body.children[0]
@@ -322,6 +327,31 @@ def test_the_start_overlay_ignores_a_second_click(mocker: MockerFixture) -> None
     asyncio.run(click_twice())
 
     assert overlay.style.display == 'none'
+    assert overlay.listeners == []
+
+
+def test_the_start_handler_tolerates_being_called_again(mocker: MockerFixture) -> None:
+    """Defensive: the handler itself does nothing the second time (the page cannot call it twice).
+
+    The page's once-callable and ``once`` listener make a repeat impossible, so this calls the
+    wrapped function directly, as the one way to reach the guard.
+    """
+    page = StandInPage(element_ids=('start-overlay',))
+    boot = load_browser_boot(mocker=mocker, page=page)
+    overlay = page.document.body.children[0]
+
+    async def call_the_handler_twice() -> None:
+        waiting = asyncio.create_task(boot.wait_for_click())
+        await asyncio.sleep(0)
+        handler = overlay.listeners[0][1]
+        assert isinstance(handler, StandInProxy)
+        handler.function(None)
+        handler.function(None)
+        await waiting
+
+    asyncio.run(call_the_handler_twice())
+
+    assert overlay.style.display == 'none'
 
 
 def test_a_required_element_that_the_page_has_is_returned(mocker: MockerFixture) -> None:
@@ -329,7 +359,7 @@ def test_a_required_element_that_the_page_has_is_returned(mocker: MockerFixture)
     page = StandInPage(element_ids=('canvas',))
     boot = load_browser_boot(mocker=mocker, page=page)
 
-    assert boot.required_element(element_id='canvas') is page.document.body.children[0]
+    assert boot.required_element(element_id='canvas') == page.document.body.children[0]
 
 
 def test_the_boot_config_is_read_from_its_file(mocker: MockerFixture, tmp_path: Path) -> None:
@@ -347,7 +377,7 @@ def test_a_save_flushes_the_storage_in_the_background(
     mocker: MockerFixture, tmp_path: Path
 ) -> None:
     """glitchygames.state tells the page about each save; the page writes the storage back."""
-    storage = StandInBootStorage()
+    storage = StandInBootStorage(events=[])
     boot = load_browser_boot(
         mocker=mocker, page=StandInPage(), siblings={'browser_storage': storage}
     )
@@ -431,14 +461,32 @@ def test_a_real_break_importing_the_seam_is_not_swallowed(mocker: MockerFixture)
     assert caught.value.name == 'bitmappy.masterhub'
 
 
-def test_a_normal_bundle_installs_no_frame_probe(mocker: MockerFixture) -> None:
-    """Without ``frame_probe`` in the config nothing is imported or installed."""
+def test_a_normal_bundle_installs_no_frame_probe(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without ``frame_probe`` in the config the probe is never installed or logged."""
     boot = load_browser_boot(mocker=mocker, page=StandInPage())
-    mocker.patch.dict('sys.modules', {'frame_phase_probe': None})  # importing it would raise
+    installed: list[dict[str, Any]] = []
 
+    def install_in_browser(*, settings: dict[str, Any], emit: Callable[[str], None]) -> None:
+        installed.append(settings)
+        emit('installed')
+
+    mocker.patch.dict(
+        'sys.modules',
+        {
+            'frame_phase_probe': stand_in_module(
+                'frame_phase_probe', install_in_browser=install_in_browser
+            )
+        },
+    )
     config: Any = {'title': TITLE}
 
-    boot.install_frame_probe(config=config)
+    with caplog.at_level(logging.INFO, logger='game.browser'):
+        boot.install_frame_probe(config=config)
+
+    assert installed == []
+    assert not any('Frame-phase probe' in message for message in caplog.messages)
 
 
 def test_a_measurement_bundle_installs_the_probe_with_its_settings(
@@ -482,6 +530,8 @@ class StandInGameEngine:
 
     FRAMES = 3
     created: list[StandInGameEngine]
+    # One ordered list of what the boot did, shared with the stand-in storage and canvas
+    events: list[str]
     ending: BaseException | None = None
 
     def __init__(self, *, game: type) -> None:
@@ -491,11 +541,14 @@ class StandInGameEngine:
         self.tick_seconds: list[float] = []
         self.argv_at_construction = list(sys.argv)
         StandInGameEngine.created.append(self)
+        StandInGameEngine.events.append('engine built')
 
     async def start_async(self, *, wait_for_tick: Callable[[], Awaitable[float]]) -> None:
         """Run frames, one tick each, then end the way the test says."""
+        StandInGameEngine.events.append('engine started')
         for _frame in range(self.FRAMES):
             self.tick_seconds.append(await wait_for_tick())
+        StandInGameEngine.events.append('engine ended')
         if self.ending is not None:
             raise self.ending
 
@@ -503,10 +556,15 @@ class StandInGameEngine:
 class StandInBootStorage(types.ModuleType):
     """browser_storage.py as boot uses it, recording each call in order."""
 
-    def __init__(self) -> None:
-        """Start with no calls."""
+    def __init__(self, *, events: list[str]) -> None:
+        """Start with no calls; each is also added to the boot's ordered ``events``."""
         super().__init__('browser_storage')
         self.calls: list[str] = []
+        self._events = events
+
+    def _record(self, call: str) -> None:
+        self.calls.append(call)
+        self._events.append(call)
 
     async def mount_persistent_directory(self, path: str) -> dict[str, object]:
         """Record the mount.
@@ -514,7 +572,7 @@ class StandInBootStorage(types.ModuleType):
         Returns:
             A report.
         """
-        self.calls.append(f'mount {path}')
+        self._record(f'mount {path}')
         return {'path': path, 'mounted': True}
 
     async def mount_engine_caches(self) -> list[dict[str, object]]:
@@ -523,20 +581,20 @@ class StandInBootStorage(types.ModuleType):
         Returns:
             One report.
         """
-        self.calls.append('mount caches')
+        self._record('mount caches')
         return [{'path': 'caches', 'mounted': True}]
 
     def flush_on_page_hide(self) -> None:
         """Record the listener installation."""
-        self.calls.append('flush on page hide')
+        self._record('flush on page hide')
 
     def flush_in_background(self) -> None:
         """Record a background flush."""
-        self.calls.append('flush in background')
+        self._record('flush in background')
 
     async def flush(self) -> None:
         """Record the final flush."""
-        self.calls.append('flush')
+        self._record('flush')
 
 
 class StandInBootBridge:
@@ -557,7 +615,8 @@ class BootRun:
     def __init__(self, *, mocker: MockerFixture, tmp_path: Path, page: StandInPage) -> None:
         """Load boot on ``page`` with stand-in siblings and a stand-in engine."""
         self.page = page
-        self.storage = StandInBootStorage()
+        self.events: list[str] = []
+        self.storage = StandInBootStorage(events=self.events)
         self.canvases: list[object] = []
         self.font_client_configs: list[object] = []
         self.opened_directories: list[Path] = []
@@ -597,7 +656,7 @@ class BootRun:
         )
         pyodide_js = stand_in_module(
             'pyodide_js',
-            canvas=types.SimpleNamespace(setCanvas2D=self.canvases.append),
+            canvas=types.SimpleNamespace(setCanvas2D=self.give_canvas_to_sdl),
         )
         self.boot = load_browser_boot(
             mocker=mocker,
@@ -630,9 +689,15 @@ class BootRun:
         config_path.write_text(json.dumps(self.config), encoding='utf-8')
         mocker.patch.object(self.boot, 'BOOT_CONFIG_PATH', config_path)
         StandInGameEngine.created = []
+        StandInGameEngine.events = self.events
         StandInGameEngine.ending = None
         mocker.patch('glitchygames.engine.GameEngine', StandInGameEngine)
         mocker.patch.object(self.boot, 'install_masterhub_bridge', self.install_bridge)
+
+    def give_canvas_to_sdl(self, canvas: object) -> None:
+        """Stand in for ``pyodide_js.canvas.setCanvas2D``."""
+        self.canvases.append(canvas)
+        self.events.append('canvas given to SDL')
 
     def install_bridge(self) -> StandInBootBridge | None:
         """Stand in for ``install_masterhub_bridge``.
@@ -671,9 +736,12 @@ def process_state_restored(mocker: MockerFixture) -> Iterator[None]:
         None.
     """
     mocker.patch.object(sys, 'argv', list(sys.argv))
-    level = logging.getLogger().level
+    root = logging.getLogger()
+    level = root.level
+    handlers = list(root.handlers)
     yield
-    logging.getLogger().setLevel(level)
+    root.setLevel(level)
+    root.handlers[:] = handlers  # main() calls logging.basicConfig, which adds one if there is none
     install_clipboard(clipboard=None)
     install_user_files(user_files=None)
 
@@ -730,22 +798,26 @@ def test_the_engines_log_level_is_applied_to_the_page(boot_run: BootRun) -> None
     assert logging.getLogger().level == logging.WARNING
 
 
-def test_saves_and_caches_are_mounted_before_the_game_and_flushed_after_it(
+def test_the_boot_runs_in_order_canvas_storage_engine_then_the_final_flush(
     boot_run: BootRun,
 ) -> None:
-    """Storage: saves mounted at SAVE_ROOT, caches mounted, flush on page hide, final flush last."""
+    """SDL gets the canvas, storage is mounted and loaded, then the game runs, then it flushes."""
     asyncio.run(boot_run.play())
 
-    assert boot_run.storage.calls == [
+    assert boot_run.events == [
+        'canvas given to SDL',
         f'mount {boot_run.save_root}',
         'mount caches',
         'flush on page hide',
+        'engine built',
+        'engine started',
+        'engine ended',
         'flush',
     ]
 
 
-def test_the_canvas_is_given_to_sdl_before_anything_is_mounted(boot_run: BootRun) -> None:
-    """SDL draws on the page's canvas element."""
+def test_sdl_draws_on_the_pages_canvas_element(boot_run: BootRun) -> None:
+    """The element given to SDL is the page's canvas."""
     asyncio.run(boot_run.play())
 
     assert boot_run.canvases == [boot_run.page.document.get_element_by_id('canvas')]

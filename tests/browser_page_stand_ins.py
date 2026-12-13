@@ -7,6 +7,8 @@ Built from the page's and Pyodide's contracts, not from what the modules expect:
   falsy and is not None, and reading an attribute of it raises ``AttributeError: 'JsNull' object
   has no attribute ...`` (measured in Chrome:
   bugs/2026-12-13-browser-page-lookup-misses-js-null.md).
+- Every lookup (``getElementById``, ``createElement``) hands Python a fresh JsProxy of the element:
+  ``is`` between two of them is False, ``==`` (JavaScript's ``===``) compares the element.
 - ``createElement`` makes a detached element; ``getElementById`` finds it only once it is
   appended to the document.
 - ``window.setInterval(callback, milliseconds)`` returns an id; ``clearInterval(id)`` stops it.
@@ -99,7 +101,9 @@ class StandInStyle:
 class StandInElement:
     """A page element: its id, text, inline style, attributes and listeners."""
 
-    def __init__(self, *, tag: str, element_id: str = '') -> None:
+    def __init__(
+        self, *, tag: str, element_id: str = '', jsnull: StandInJsNull | None = None
+    ) -> None:
         """Make a detached element."""
         self.tag = tag
         self.id = element_id
@@ -113,7 +117,7 @@ class StandInElement:
         self.attributes: dict[str, str] = {}
         self.listeners: list[tuple[str, Callable[[object], None], object]] = []
         # An <input type=file>'s FileList: empty until the player chooses
-        self.files = StandInFileList(files=[])
+        self.files = StandInFileList(files=[], jsnull=jsnull or StandInJsNull())
         self.clicks = 0
         # What a click does (an anchor with ``download`` starts one); set by the document
         self.on_click: Callable[[StandInElement], None] | None = None
@@ -139,9 +143,62 @@ class StandInElement:
 
     def dispatch(self, *, event_type: str) -> None:
         """Call each listener for ``event_type`` once, as the page does for one event."""
-        for listened_type, listener, _options in list(self.listeners):
-            if listened_type == event_type:
-                listener(types.SimpleNamespace(type=event_type))
+        for entry in list(self.listeners):
+            listened_type, listener, options = entry
+            if listened_type != event_type:
+                continue
+            # A listener added with {once: true} is removed as it is called (the DOM's contract)
+            if isinstance(options, dict) and options.get('once') and entry in self.listeners:
+                self.listeners.remove(entry)
+            listener(types.SimpleNamespace(type=event_type))
+
+
+class StandInElementProxy:
+    """What a lookup gives Python for an element: a fresh JsProxy each time.
+
+    ``is`` between two proxies of one element is False; ``==`` and ``!=`` (JavaScript's ``===``
+    and ``!==``) compare the elements. Reads and writes go to the element.
+    """
+
+    def __init__(self, element: StandInElement) -> None:
+        """Wrap ``element``."""
+        object.__setattr__(self, 'wrapped', element)
+
+    def __eq__(self, other: object) -> bool:
+        """``===`` on the elements (a proxy, or the element itself as a test holds it).
+
+        Returns:
+            Whether both are the same element.
+        """
+        return self.wrapped is getattr(other, 'wrapped', other)
+
+    def __ne__(self, other: object) -> bool:
+        """``!==`` on the elements.
+
+        Returns:
+            Whether they are different elements.
+        """
+        return not self == other
+
+    def __hash__(self) -> int:
+        """Hash the element, as ``==`` compares it.
+
+        Returns:
+            The element's identity hash.
+        """
+        return id(self.wrapped)
+
+    def __getattr__(self, name: str) -> Any:
+        """Read from the element.
+
+        Returns:
+            The attribute.
+        """
+        return getattr(self.wrapped, name)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """Write to the element."""
+        setattr(self.wrapped, name, value)
 
 
 class StandInArrayBuffer:
@@ -182,18 +239,19 @@ class StandInFile:
 class StandInFileList:
     """A ``FileList``: ``length`` and ``item(index)``."""
 
-    def __init__(self, *, files: list[StandInFile]) -> None:
+    def __init__(self, *, files: list[StandInFile], jsnull: StandInJsNull) -> None:
         """Hold the chosen files (none: the player chose nothing)."""
         self._files = files
+        self._jsnull = jsnull
         self.length = len(files)
 
-    def item(self, index: int) -> StandInFile | None:
+    def item(self, index: int) -> StandInFile | StandInJsNull:
         """Return the file at ``index``.
 
         Returns:
-            The file, or None past the end (as the DOM's ``item``).
+            The file, or JavaScript's null past the end (``jsnull`` in Python, never None).
         """
-        return self._files[index] if 0 <= index < len(self._files) else None
+        return self._files[index] if 0 <= index < len(self._files) else self._jsnull
 
 
 class StandInBody:
@@ -204,14 +262,15 @@ class StandInBody:
         self.children: list[StandInElement] = []
         self.appendChild = self.append_child  # the DOM's name
 
-    def append_child(self, element: StandInElement) -> StandInElement:
-        """Append an element to the page.
+    def append_child(self, element: StandInElement | StandInElementProxy) -> StandInElement:
+        """Append an element (or the proxy of one) to the page.
 
         Returns:
             The element, as the DOM does.
         """
-        self.children.append(element)
-        return element
+        appended = element.wrapped if isinstance(element, StandInElementProxy) else element
+        self.children.append(appended)
+        return appended
 
 
 class StandInDocument:
@@ -223,7 +282,7 @@ class StandInDocument:
         self.body = StandInBody()
         # The DOM's names, bound to this document's methods
         # Replaceable: an older Pyodide answered None for null (tests/test_browser_page.py)
-        self.getElementById: Callable[[str], StandInElement | StandInJsNull | None] = (
+        self.getElementById: Callable[[str], StandInElementProxy | StandInJsNull | None] = (
             self.get_element_by_id
         )
         self.createElement = self.create_element
@@ -237,29 +296,30 @@ class StandInDocument:
             self.body.appendChild(element)
         self.lookups: list[str] = []
 
-    def get_element_by_id(self, element_id: str) -> StandInElement | StandInJsNull:
+    def get_element_by_id(self, element_id: str) -> StandInElementProxy | StandInJsNull:
         """Return the page's element with this id, or JavaScript's null.
 
         Returns:
-            The element, or ``jsnull`` (never None: Pyodide's conversion of null).
+            A fresh proxy of the element, or ``jsnull`` (never None: Pyodide's conversion of
+            null).
         """
         self.lookups.append(element_id)
         for element in self.body.children:
             if element.id == element_id:
-                return element
+                return StandInElementProxy(element)
         return self._jsnull
 
-    def create_element(self, tag: str) -> StandInElement:
+    def create_element(self, tag: str) -> StandInElementProxy:
         """Make a detached element.
 
         Returns:
-            The element, not yet in the page.
+            A proxy of the element, not yet in the page.
         """
-        element = StandInElement(tag=tag)
+        element = StandInElement(tag=tag, jsnull=self._jsnull)
         self.created_elements.append(element)
         if tag == 'a':
             element.on_click = self._click_anchor
-        return element
+        return StandInElementProxy(element)
 
     def _click_anchor(self, anchor: StandInElement) -> None:
         if self.on_anchor_click is not None:
@@ -304,6 +364,21 @@ class StandInProxy:
         """Release the proxy."""
         self.destroyed = True
         self.destroy_count += 1
+
+
+class StandInOnceProxy(StandInProxy):
+    """What ``create_once_callable`` returns: it destroys itself after its first call."""
+
+    def __call__(self, *arguments: object) -> Any:
+        """Call the wrapped function, then release the proxy (a second call fails).
+
+        Returns:
+            Its result.
+        """
+        try:
+            return super().__call__(*arguments)
+        finally:
+            self.destroy()
 
 
 class StandInParentWindow:
@@ -441,6 +516,12 @@ class StandInWindow:
         """Drop the listener (an unknown one is ignored, as on the page)."""
         if (event_type, listener) in self.listeners:
             self.listeners.remove((event_type, listener))
+
+    def dispatch(self, *, event_type: str, event: object) -> None:
+        """Call each listener for ``event_type`` once, with ``event``."""
+        for listened_type, listener in list(self.listeners):
+            if listened_type == event_type:
+                listener(event)
 
     def run_interval_callbacks(self) -> None:
         """Call each live interval's callback once: one period passes."""
@@ -584,13 +665,13 @@ class StandInNavigator:
 class StandInBlob:
     """A ``Blob``: the parts it was made from and its options."""
 
-    def __init__(self, parts: list[StandInUint8Array], options: dict[str, str]) -> None:
-        """Keep the parts and options."""
+    def __init__(self, parts: list[StandInUint8Array], options: object) -> None:
+        """Keep the parts and the options a plain object gives (a ``Map`` gives none)."""
         self.parts = parts
-        self.options = options
+        self.options: dict[str, str] = options if isinstance(options, dict) else {}
 
     @classmethod
-    def new(cls, parts: list[StandInUint8Array], options: dict[str, str]) -> StandInBlob:
+    def new(cls, parts: list[StandInUint8Array], options: object) -> StandInBlob:
         """Make a blob (Pyodide's ``js.Blob.new(parts, options)``).
 
         Returns:
@@ -697,7 +778,7 @@ class StandInPage:
             'pyodide.ffi',
             jsnull=self.jsnull,
             create_proxy=self.create_proxy,
-            create_once_callable=self.create_proxy,
+            create_once_callable=self.create_once_callable,
             JsException=StandInJsError,
             to_js=stand_in_to_js,
         )
@@ -741,6 +822,16 @@ class StandInPage:
         for callback, _milliseconds in pending:
             callback()
 
+    def create_once_callable(self, function: Callable[..., Any]) -> StandInProxy:
+        """``create_once_callable``: a proxy that destroys itself after one call.
+
+        Returns:
+            The proxy.
+        """
+        proxy = StandInOnceProxy(function)
+        self.proxies.append(proxy)
+        return proxy
+
     def create_proxy(self, function: Callable[..., Any]) -> StandInProxy:
         """``create_proxy``: a proxy the page keeps until destroyed.
 
@@ -752,13 +843,28 @@ class StandInPage:
         return proxy
 
 
+class StandInMap:
+    """JavaScript's ``Map``: what ``to_js(dict)`` makes without a ``dict_converter``."""
+
+    def __init__(self, entries: dict[object, object]) -> None:
+        """Hold the entries."""
+        self.entries = dict(entries)
+
+
 def stand_in_to_js(value: object, *, dict_converter: Callable[..., Any] | None = None) -> object:
-    """``pyodide.ffi.to_js``: a dict goes through ``dict_converter`` (entries in), a list stays.
+    """``pyodide.ffi.to_js``: a dict becomes a ``Map``, or what ``dict_converter`` makes of it.
+
+    Pyodide's documented behavior: without ``dict_converter`` a dict converts to a JavaScript
+    ``Map``, which is not a plain object (an API reading options from one sees none). With
+    ``js.Object.fromEntries`` as the converter the dict becomes a plain object (a dict here). A
+    list becomes an Array (a list here).
 
     Returns:
         The converted value.
     """
-    if isinstance(value, dict) and dict_converter is not None:
+    if isinstance(value, dict):
+        if dict_converter is None:
+            return StandInMap(value)
         return dict_converter(list(value.items()))
     return value
 

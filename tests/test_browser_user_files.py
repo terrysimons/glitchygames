@@ -54,9 +54,9 @@ def opened_picker(*, page: StandInPage) -> StandInElement:
     return created[0]
 
 
-def choose(*, picker: StandInElement, files: list[StandInFile]) -> None:
+def choose(*, page: StandInPage, picker: StandInElement, files: list[StandInFile]) -> None:
     """The player chooses files in the picker: its list fills and ``change`` fires."""
-    picker.files = StandInFileList(files=files)
+    picker.files = StandInFileList(files=files, jsnull=page.jsnull)
     picker.dispatch(event_type='change')
 
 
@@ -105,6 +105,7 @@ def test_a_chosen_file_is_copied_into_the_directory_and_handed_to_the_game(
     async def pick() -> None:
         user_files.open_file(accepted_extensions=['.toml'], on_opened=opened.append)
         choose(
+            page=page,
             picker=opened_picker(page=page),
             files=[StandInFile(name='sprite.toml', data=b'[sprite]\nname = "x"\n')],
         )
@@ -130,7 +131,9 @@ def test_a_chosen_name_never_leaves_the_directory(
 
     async def pick() -> None:
         user_files.open_file(accepted_extensions=['.toml'], on_opened=opened.append)
-        choose(picker=opened_picker(page=page), files=[StandInFile(name=name, data=b'data')])
+        choose(
+            page=page, picker=opened_picker(page=page), files=[StandInFile(name=name, data=b'data')]
+        )
         await settle_copies()
 
     asyncio.run(pick())
@@ -154,7 +157,7 @@ def test_choosing_nothing_hands_the_game_nothing_and_releases_the_listeners(
 
     async def pick() -> None:
         user_files.open_file(accepted_extensions=['.toml'], on_opened=opened.append)
-        choose(picker=opened_picker(page=page), files=[])
+        choose(page=page, picker=opened_picker(page=page), files=[])
         await settle_copies()
 
     asyncio.run(pick())
@@ -194,7 +197,11 @@ def test_a_chosen_file_releases_both_listeners_once(mocker: MockerFixture, tmp_p
 
     async def pick() -> None:
         user_files.open_file(accepted_extensions=['.toml'], on_opened=lambda _path: None)
-        choose(picker=opened_picker(page=page), files=[StandInFile(name='a.toml', data=b'a')])
+        choose(
+            page=page,
+            picker=opened_picker(page=page),
+            files=[StandInFile(name='a.toml', data=b'a')],
+        )
         await settle_copies()
 
     asyncio.run(pick())

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.browser_page_stand_ins import StandInDocument, StandInJsNull, StandInWindow
 from tests.harness import PROJECT_ROOT
 
 if TYPE_CHECKING:
@@ -123,31 +124,12 @@ class StandInPyodideJs(types.ModuleType):
     FS: StandInFileSystem
 
 
-class StandInEventTarget:
-    """``window`` or ``document``: keeps the listeners added, and fires an event on demand."""
-
-    def __init__(self) -> None:
-        """Start with no listener."""
-        self.listeners: list[tuple[str, Callable[[object], None]]] = []
-        self.addEventListener = self.add_event_listener  # the DOM's name
-
-    def add_event_listener(self, event_type: str, listener: Callable[[object], None]) -> None:
-        """Keep the listener."""
-        self.listeners.append((event_type, listener))
-
-    def fire(self, *, event_type: str) -> None:
-        """Call each listener of ``event_type`` once, as the page does for one event."""
-        for listened_type, listener in list(self.listeners):
-            if listened_type == event_type:
-                listener(types.SimpleNamespace(type=event_type))
-
-
 class StandInJs(types.ModuleType):
     """``js`` as far as browser_storage uses it: a mount's options, ``window`` and ``document``."""
 
     Object: types.SimpleNamespace
-    window: StandInEventTarget
-    document: StandInEventTarget
+    window: StandInWindow
+    document: StandInDocument
 
 
 def stand_in_js() -> StandInJs:
@@ -158,8 +140,8 @@ def stand_in_js() -> StandInJs:
     """
     module = StandInJs('js')
     module.Object = types.SimpleNamespace(new=object)
-    module.window = StandInEventTarget()
-    module.document = StandInEventTarget()
+    module.window = StandInWindow(framed=False)
+    module.document = StandInDocument(jsnull=StandInJsNull(), elements=[])
     return module
 
 
@@ -683,11 +665,11 @@ def test_hiding_the_page_starts_a_flush(
 ) -> None:
     """The page's pagehide and visibilitychange events each start a write-back to IndexedDB."""
     storage, file_system = load_browser_storage(mocker=mocker)
-    target: StandInEventTarget = getattr(storage.js, target_name)
+    target: StandInWindow | StandInDocument = getattr(storage.js, target_name)
     storage.flush_on_page_hide()
 
     async def hide_the_page() -> None:
-        target.fire(event_type=event_type)
+        target.dispatch(event_type=event_type, event=object())
         await settle(storage=storage, file_system=file_system)
 
     asyncio.run(hide_the_page())
