@@ -23,7 +23,7 @@ import pytest
 
 from tests.harness import DRAWN_SEED_PROPERTY, DRAWN_SEED_SECTION, drawn_seed_note
 from tests.inner_pytest_run import run_inner_pytest
-from tests.stand_in_games import write_stand_in_game
+from tests.stand_in_games import STAND_IN_GAME_FRAMES, write_stand_in_game
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -88,20 +88,23 @@ TESTCASE_NAME = re.compile(r'<testcase [^>]*\bname="([^"]+)"')
 PROPERTY = re.compile(r'<property name="([^"]+)" value="([^"]*)"')
 
 
-def junit_properties(path: Path) -> dict[str, list[tuple[str, str]]]:
-    """Return each inner test's junit properties, by test name.
+def junit_properties(path: Path) -> dict[str, list[list[tuple[str, str]]]]:
+    """Return each inner test's junit properties, by test name, one list per testcase element.
+
+    A test that fails in its call and again in teardown has two elements of one name (pytest's
+    own behavior), so each element's properties are kept, in the order written.
 
     Returns:
-        Test name -> (property name, value) pairs.
+        Test name -> each element's (property name, value) pairs.
 
     """
-    properties: dict[str, list[tuple[str, str]]] = {}
+    properties: dict[str, list[list[tuple[str, str]]]] = {}
     for testcase in path.read_text(encoding='utf-8').split('<testcase ')[1:]:
         name = TESTCASE_NAME.match(f'<testcase {testcase}')
         if name is None:
             pytest.fail(f'a junit testcase without a name: {testcase[:200]}')
         testcase_body = testcase.split('</testcase>', maxsplit=1)[0]
-        properties[name.group(1)] = PROPERTY.findall(testcase_body)
+        properties.setdefault(name.group(1), []).append(PROPERTY.findall(testcase_body))
     return properties
 
 
@@ -130,7 +133,11 @@ def test_only_a_failed_test_that_drew_its_seed_reports_it(pytester, monkeypatch)
     for seed in (DRAWN_SEED, TEARDOWN_DRAWN_SEED, BOTH_DRAWN_SEED):
         assert output.count(drawn_seed_note(seed=seed)) == 1, seed
     assert output.count(DRAWN_SEED_SECTION) == 3
-    assert junit_properties(junit) == {
+    elements = junit_properties(junit)
+    # Across all of a test's elements: a call and teardown failure is named exactly once
+    assert {
+        name: [pair for element in each for pair in element] for name, each in elements.items()
+    } == {
         'test_draws_and_fails': [(DRAWN_SEED_PROPERTY, str(DRAWN_SEED))],
         'test_draws_and_passes': [],
         'test_seeds_itself_and_fails': [],
@@ -151,6 +158,18 @@ from glitchygames.engine import GameEngine
 from glitchygames.replay.tools.golden_traces import command_line
 from {package} import {scene_name}
 
+
+# The stand-in's scene, keeping the mover's position after every frame
+class WatchedScene({scene_name}):
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.mover_positions = []
+
+    def dt_tick(self, dt):
+        super().dt_tick(dt)
+        self.mover_positions.append(self.mover.rect.x)
+
+
 # Headless: a plain window, as SDL's dummy driver has no renderer for a SCALED one
 ARGUMENTS = ['--headless', '--log-level', 'warning']
 
@@ -159,11 +178,11 @@ def test_an_engine_run_fails():
     replay_seed = os.environ.get('REPLAY_SEED')
     seed_arguments = [] if replay_seed is None else ['--random-seed', replay_seed]
     with command_line([*ARGUMENTS, *seed_arguments]):
-        engine = GameEngine(game={scene_name})
+        engine = GameEngine(game=WatchedScene)
     engine.start()
     scene = engine.running_game.instance
     Path(os.environ['RUN_RESULT']).write_text(
-        json.dumps({{'seed': engine.random_seed, 'mover_x': scene.mover.rect.x}}),
+        json.dumps({{'seed': engine.random_seed, 'mover_positions': scene.mover_positions}}),
         encoding='utf-8',
     )
     assert False, 'planted failure'
@@ -177,8 +196,9 @@ def test_a_failed_engine_run_names_the_engines_seed_and_it_replays_the_run(
 ):
     """A GameEngine given no seed draws one; the failure names it, and --random-seed replays it.
 
-    The replay is a second inner run of the same test given that seed: it plays the same game
-    (the stand-in's mover steps by draws from the seeded stream) and, its seed given, is not named.
+    The replay is a second inner run of the same test given that seed: it plays the same game,
+    the mover at the same place after every frame (it steps by draws from the seeded stream, so
+    another seed moves it differently), and, its seed given, is not named.
     """
     game = write_stand_in_game(directory=tmp_path / 'install', package='stand_in_seeded')
     use_dummy_drivers(monkeypatch)
@@ -199,6 +219,8 @@ def test_a_failed_engine_run_names_the_engines_seed_and_it_replays_the_run(
     played = json.loads(first_result.read_text(encoding='utf-8'))
     reported = REPORTED_SEED.findall(first.stdout.str())
     assert reported == [str(played['seed'])]
+    # The game ran its frames to its own quit, so the sequence below has something to compare
+    assert len(played['mover_positions']) >= STAND_IN_GAME_FRAMES
     assert drawn_seed_note(seed=played['seed']) in first.stdout.str()
 
     replay_result = tmp_path / 'replay.json'
