@@ -25,6 +25,7 @@ from tests.held_modules import (
 from tests.module_copies_guard import packages_holding_other_copies
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -243,18 +244,51 @@ def test_another_innocent():
 """
 
 
-def test_a_second_copy_fails_only_the_test_that_made_it(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """One leak fails one test: the next tests start clean, and the copy is named once."""
+@pytest.fixture
+def lazily_imported_module_put_back(pytester: pytest.Pytester) -> Iterator[types.ModuleType]:
+    """Import the lazily imported module, and leave it held once, where pytester's restore keeps it.
+
+    Run alone, the module is first imported here, after the harness made ``pytester`` and took
+    its snapshot of ``sys.modules`` (the harness's autouse ``inner_runs_keep_their_order``). The
+    inner run's repair takes the module out of its package; the inner run's own restore puts it
+    back in ``sys.modules`` only; pytester's restore at its teardown then drops it, as no package
+    holds it. An attribute put back after that (a ``monkeypatch.setattr`` undo: monkeypatch is
+    pytester's own fixture, so it is torn down last) left the module held twice. This fixture
+    needs ``pytester``, so its teardown runs before pytester's: it puts the module back in both
+    places, and pytester's restore keeps it (tests/held_modules.py).
+
+    Yields:
+        The module, as ``sys.modules`` and its package hold it.
+
+    """
     package_name, _, module_name = LAZILY_IMPORTED_MODULE.rpartition('.')
-    leaked = importlib.import_module(LAZILY_IMPORTED_MODULE)
-    # Undone after the inner run: its repair of the package may have changed the attribute
-    monkeypatch.setattr(sys.modules[package_name], module_name, leaked)
+    module = importlib.import_module(LAZILY_IMPORTED_MODULE)
+    yield module
+    sys.modules[LAZILY_IMPORTED_MODULE] = module
+    setattr(sys.modules[package_name], module_name, module)
+
+
+@pytest.mark.usefixtures('lazily_imported_module_put_back')
+def test_a_second_copy_fails_only_the_test_that_made_it(pytester: pytest.Pytester) -> None:
+    """One leak fails one test: the next tests start clean, and the copy is named once.
+
+    Read from the inner run's reports, not its terminal output, whose short summary repeats or
+    cuts the message by the terminal's width.
+    """
     pytester.makepyfile(test_inner=LEAKS_THEN_PASSES)
 
-    result = pytester.runpytest_inprocess('-p', 'tests.harness', '-p', 'no:cacheprovider')
+    recorder = pytester.inline_run('-p', 'tests.harness', '-p', 'no:cacheprovider')
 
-    result.assert_outcomes(passed=3, errors=1)
-    assert result.stdout.str().count('left a module held twice') == 1
-    assert 'test_inner.py::test_leaks left a module held twice' in result.stdout.str()
+    recorder.assertoutcome(passed=3, failed=1)
+    reports_naming_the_copy = [
+        report
+        for report in recorder.getreports('pytest_runtest_logreport')
+        if 'left a module held twice' in report.longreprtext
+    ]
+    assert [(report.nodeid, report.when) for report in reports_naming_the_copy] == [
+        ('test_inner.py::test_leaks', 'teardown')
+    ]
+    assert reports_naming_the_copy[0].longreprtext.count(LAZILY_IMPORTED_MODULE) == 1
+    assert 'test_inner.py::test_leaks left a module held twice' in (
+        reports_naming_the_copy[0].longreprtext
+    )
