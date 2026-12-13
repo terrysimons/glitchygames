@@ -852,7 +852,10 @@ class AIManager:
         """Load animated AI sprite into canvas."""
         self.log.info('Loading animated sprite into existing animated canvas...')
 
-        required(self.editor.canvas, what='the canvas').on_load_file_event(tmp_path)
+        # Not a file of the user's (its temp file is deleted): the sprite stays unsaved
+        required(self.editor.canvas, what='the canvas').on_load_file_event(
+            tmp_path, counts_as_saved=False
+        )
 
         # Animation will be started by on_load_file_event, no need to start here
         self.log.info('AI animated sprite loaded successfully')
@@ -863,7 +866,8 @@ class AIManager:
 
         # Load the static sprite into the current animated canvas
         canvas = required(self.editor.canvas, what='the canvas')
-        canvas.on_load_file_event(tmp_path)
+        # Not a file of the user's (its temp file is deleted): the sprite stays unsaved
+        canvas.on_load_file_event(tmp_path, counts_as_saved=False)
 
         # Animation will be started by on_load_file_event, no need to start here
         # Just verify the state after loading
