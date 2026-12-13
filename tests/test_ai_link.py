@@ -519,14 +519,19 @@ def test_a_stop_before_the_control_script_runs_means_it_never_runs(tmp_path):
 
 
 @pytest.mark.expected_log('WARNING', 'game.ai_link', 'The AI link did not end within')
-def test_a_launch_under_way_at_the_stop_completes_and_nothing_stops_the_service(tmp_path, mocker):
-    """SHOWS TODAY'S DEFECT, not a fix: a stop during the launch still starts the service.
+def test_a_launch_under_way_at_the_stop_completes_and_the_link_leaves_the_models_to_the_service(
+    tmp_path, mocker
+):
+    """A launch under way at the stop still completes; the link never stops the service itself.
 
-    The control script is held mid-launch, the game stops, and the script then succeeds. The
-    service is started for a game that has gone, no session ever opens, and the link never runs
-    ``stop`` (rule 7 of ai_link.py; item 4.2 of
-    bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md). When a remedy lands,
-    this test changes with it.
+    The control script is held mid-launch, the game stops, and the script then succeeds: the
+    service is started for a game that has gone, no session opens, and the link sends no ``stop``
+    (rule 7 of ai_link.py). That is by design now: the service stops models no session claimed
+    within ``UNCLAIMED_MODELS_SECONDS`` of their being ready (rule 6), which a link-side stop could
+    not do safely, as another game may have claimed them meanwhile. The service's side is proven in
+    ``services/ai-service/tests/test_session.py`` (the window, its cancelling, the 30 s grace path
+    and a restart); this test holds the link's side, so neither half can move without the other
+    (bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md).
     """
     release = tmp_path / 'release'
     calls = install(root=tmp_path, exit_code=0, waits_for=release)

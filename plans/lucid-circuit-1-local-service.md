@@ -34,6 +34,10 @@ a sidecar Python and is the one thing games talk to:
   (30 s, so a scene reload or quick relaunch doesn't reload a model) and runs `ai-service.sh stop`, which
   stops it too. This fills the master plan's gap of nothing calling `stop`, and counts sessions, so one
   game exiting doesn't take the models from another. A crashed game's socket closes the same way.
+  Models that become ready and are never claimed (a game quit during its launch, so no session
+  ever opened) stop `UNCLAIMED_MODELS_SECONDS` (120 s, `settings.py`) after readiness, so a slow
+  first load doesn't count; a session opening cancels it, and a start after an unload arms it again
+  (bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md).
 - **Two tokens.** Clients use `service-api-key`, and only the service holds `worker-api-key`.
 - **Ask for a role, get what's running.** `model` may be `reasoning`, `vision` or `embedding`, which
   resolve to the running size, or an exact alias such as `bonsai-2-27b`. Asking for a size that isn't

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import time
 
 import pytest
@@ -15,6 +16,7 @@ from glitchygames_ai_service.app import (
     create_app,
 )
 from glitchygames_ai_service.sessions import SessionTracker
+from glitchygames_ai_service.settings import UNCLAIMED_MODELS_SECONDS
 from tests.conftest import AUTHORIZED
 
 HELLO = {'type': 'hello', 'protocol_version': PROTOCOL_VERSION}
@@ -205,3 +207,200 @@ def test_the_tracker_runs_the_shutdown_once_after_the_grace_period():
     asyncio.run(scenario())
 
     assert calls == ['stop']
+
+
+class ManualTimers:
+    """A sleep that waits until the test says its time has come: no real time passes.
+
+    Each call to ``sleep`` registers a wait of that many seconds; ``pass_time`` ends every wait
+    registered for exactly that many seconds and lets the loop run until it is idle.
+    """
+
+    def __init__(self):
+        self.waits: list[tuple[float, asyncio.Event]] = []
+
+    async def sleep(self, seconds):
+        event = asyncio.Event()
+        self.waits.append((seconds, event))
+        try:
+            await event.wait()
+        finally:
+            # Over, whether time passed or the wait was cancelled: it is no longer pending
+            event.set()
+
+    def pending_seconds(self):
+        return sorted(seconds for seconds, event in self.waits if not event.is_set())
+
+    async def settle(self):
+        """Let every task run until it waits again."""
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+    async def pass_time(self, *, seconds):
+        await self.settle()
+        for waited, event in self.waits:
+            if waited == seconds:
+                event.set()
+        await self.settle()
+
+
+def make_tracker(*, timers, calls):
+    async def shut_down():
+        calls.append('stop')
+
+    return SessionTracker(
+        grace_seconds=30.0,
+        unclaimed_seconds=UNCLAIMED_MODELS_SECONDS,
+        on_last_session_gone=shut_down,
+        sleep=timers.sleep,
+    )
+
+
+def test_the_unclaimed_window_is_two_minutes():
+    assert UNCLAIMED_MODELS_SECONDS == 120.0
+
+
+def test_models_no_session_claims_within_the_window_are_stopped(caplog):
+    """A game that quit during its launch never opens a session: bugs/2026-12-12-...-unclaimed."""
+    timers = ManualTimers()
+    calls = []
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        tracker.models_ready()
+        await asyncio.sleep(0)
+        assert timers.pending_seconds() == [UNCLAIMED_MODELS_SECONDS]
+        await timers.pass_time(seconds=UNCLAIMED_MODELS_SECONDS)
+
+    with caplog.at_level(logging.INFO, logger='glitchygames_ai_service.sessions'):
+        asyncio.run(scenario())
+
+    assert calls == ['stop']
+    assert any('No session opened' in message for message in caplog.messages)
+
+
+def test_a_session_opened_in_time_cancels_the_window():
+    timers = ManualTimers()
+    calls = []
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        tracker.models_ready()
+        await asyncio.sleep(0)
+        tracker.opened()
+        await timers.pass_time(seconds=UNCLAIMED_MODELS_SECONDS)
+
+    asyncio.run(scenario())
+
+    assert calls == []
+
+
+def test_a_session_that_opens_and_closes_still_takes_the_grace_path():
+    timers = ManualTimers()
+    calls = []
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        tracker.models_ready()
+        await asyncio.sleep(0)
+        tracker.opened()
+        tracker.closed()
+        await asyncio.sleep(0)
+        assert UNCLAIMED_MODELS_SECONDS not in timers.pending_seconds()
+        await timers.pass_time(seconds=UNCLAIMED_MODELS_SECONDS)
+        assert calls == []
+        await timers.pass_time(seconds=30.0)
+
+    asyncio.run(scenario())
+
+    assert calls == ['stop']
+
+
+def test_models_that_become_ready_while_a_game_is_connected_arm_no_window():
+    timers = ManualTimers()
+    calls = []
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        tracker.opened()
+        tracker.models_ready()
+        await asyncio.sleep(0)
+        assert timers.pending_seconds() == []
+
+    asyncio.run(scenario())
+
+    assert calls == []
+
+
+def test_models_that_stop_by_themselves_disarm_the_window():
+    timers = ManualTimers()
+    calls = []
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        tracker.models_ready()
+        await asyncio.sleep(0)
+        tracker.models_gone()
+        await timers.pass_time(seconds=UNCLAIMED_MODELS_SECONDS)
+
+    asyncio.run(scenario())
+
+    assert calls == []
+
+
+def test_a_start_after_an_unload_arms_the_window_again():
+    timers = ManualTimers()
+    calls = []
+    # Ready and unclaimed, unloaded by the window, gone, then ready again after a new start
+    answers = [True, True, False, True]
+
+    async def models_are_ready():
+        return answers.pop(0)
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        watcher = asyncio.create_task(
+            tracker.watch_readiness(models_are_ready=models_are_ready, poll_seconds=5.0)
+        )
+        await asyncio.sleep(0)
+        await timers.pass_time(seconds=UNCLAIMED_MODELS_SECONDS)
+        assert calls == ['stop']
+        # A second poll finds it still ready: not a new start
+        await timers.pass_time(seconds=5.0)
+        # The third finds it stopped, the fourth ready again
+        await timers.pass_time(seconds=5.0)
+        await timers.pass_time(seconds=5.0)
+        armed = [seconds for seconds, _ in timers.waits].count(UNCLAIMED_MODELS_SECONDS)
+        watcher.cancel()
+        tracker.close()
+        return armed
+
+    assert asyncio.run(scenario()) == 2
+
+
+def test_the_service_arms_the_window_when_its_models_answer(settings, worker, control_log):
+    """End to end: a started service whose models are ready and that no game claims unloads them."""
+    quick = settings.model_copy(
+        update={'unclaimed_models_seconds': 0.2, 'readiness_poll_seconds': 0.05}
+    )
+    with TestClient(create_app(settings=quick)):
+        assert wait_for_file(path=control_log)
+
+    assert control_log.read_text(encoding='utf-8').strip() == 'stop'
+
+
+def test_a_game_connecting_in_time_keeps_the_models_of_a_started_service(
+    settings, worker, control_log
+):
+    patient = settings.model_copy(
+        update={'unclaimed_models_seconds': 1.0, 'readiness_poll_seconds': 0.05}
+    )
+    with (
+        TestClient(create_app(settings=patient)) as client,
+        client.websocket_connect('/v1/session', headers=AUTHORIZED) as session,
+    ):
+        session.send_json(HELLO)
+        session.receive_json()
+        time.sleep(1.3)
+
+        assert not control_log.exists()

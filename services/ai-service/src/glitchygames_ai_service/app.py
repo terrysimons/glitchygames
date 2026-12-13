@@ -17,13 +17,14 @@ from glitchygames_ai_service.schemas import (
     ErrorBody,
     ErrorResponse,
     LiveResponse,
+    ModelDescription,
     ModelList,
     ModelState,
     ReadyResponse,
     StatusResponse,
 )
 from glitchygames_ai_service.sessions import SessionTracker
-from glitchygames_ai_service.settings import ModelRole, Settings
+from glitchygames_ai_service.settings import ModelEntry, ModelRole, Settings
 from glitchygames_ai_service.workers import ModelUnavailableError, Workers
 
 if TYPE_CHECKING:
@@ -308,6 +309,29 @@ async def read_hello(*, websocket: WebSocket) -> dict[str, Any] | None:
     return None
 
 
+def models_are_ready(
+    *, models: list[ModelDescription], selected: tuple[ModelEntry, ...] | None
+) -> bool:
+    """Say whether every model a run started answers, a reasoning model among them.
+
+    Args:
+        models: Every installed model as it is now.
+        selected: The models the last start chose, or None when no start has named any.
+
+    Returns:
+        Whether they are ready. Before any run has named its models, a reasoning and an embedding
+        model must both answer.
+
+    """
+    if selected is None:
+        ready_roles = {model.role for model in models if model.state is ModelState.READY}
+        return {ModelRole.REASONING.value, ModelRole.EMBEDDING.value} <= ready_roles
+    selected_aliases = {model.alias for model in selected}
+    return any(model.role is ModelRole.REASONING for model in selected) and all(
+        model.state is ModelState.READY for model in models if model.id in selected_aliases
+    )
+
+
 def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every route, in one place
     """Build the service.
 
@@ -331,9 +355,24 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
         application.state.sessions = SessionTracker(
             grace_seconds=settings.shutdown_grace_seconds,
             on_last_session_gone=stop_models,
+            unclaimed_seconds=settings.unclaimed_models_seconds,
         )
         application.state.slots = RequestSlots(limit=settings.maximum_concurrent_requests)
+
+        async def models_answer() -> bool:
+            workers: Workers = application.state.workers
+            return models_are_ready(
+                models=await workers.describe_all(), selected=workers.selected_models()
+            )
+
+        watcher = asyncio.create_task(
+            application.state.sessions.watch_readiness(
+                models_are_ready=models_answer, poll_seconds=settings.readiness_poll_seconds
+            )
+        )
         yield
+        watcher.cancel()
+        application.state.sessions.close()
         await application.state.workers.close()
 
     application = FastAPI(
@@ -389,15 +428,7 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
         Before any run has named its models, a reasoning and an embedding model must both answer.
         """
         models = await workers.describe_all()
-        selected = workers.selected_models()
-        if selected is None:
-            ready_roles = {model.role for model in models if model.state is ModelState.READY}
-            ready = {ModelRole.REASONING.value, ModelRole.EMBEDDING.value} <= ready_roles
-        else:
-            selected_aliases = {model.alias for model in selected}
-            ready = any(model.role is ModelRole.REASONING for model in selected) and all(
-                model.state is ModelState.READY for model in models if model.id in selected_aliases
-            )
+        ready = models_are_ready(models=models, selected=workers.selected_models())
         return JSONResponse(
             status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
             content=ReadyResponse(ready=ready, models=models).model_dump(mode='json'),

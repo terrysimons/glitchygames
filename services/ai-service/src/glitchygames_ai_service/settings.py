@@ -12,6 +12,13 @@ CONFIG_ENVIRONMENT_VARIABLE = 'GLITCHYGAMES_AI_SERVICE_CONFIG'
 # What ai-service.sh start writes beside the settings file (the ai_service role's
 # ai_service_selection_file_name)
 SELECTION_FILE_NAME = 'selected-models.json'
+# How long the models may be ready with no game's session opened before the service stops them. The
+# last session's close has its own grace (Settings.shutdown_grace_seconds); this covers a start no
+# session ever followed, such as a game that quit while its launch was under way (ai_link.py,
+# rule 6; bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md)
+UNCLAIMED_MODELS_SECONDS = 120.0
+# How often the service checks whether its models have become ready or have stopped
+READINESS_POLL_SECONDS = 5.0
 
 
 class ModelRole(StrEnum):
@@ -60,6 +67,9 @@ class Settings(BaseModel):
             role (plans/lucid-circuit-linux.md, 6.4.1).
         allowed_origins: Browser origins allowed in. Native clients send none.
         shutdown_grace_seconds: How long after the last session closes the models stop.
+        unclaimed_models_seconds: How long after the models are ready, with no session opened, they
+            stop (``UNCLAIMED_MODELS_SECONDS``). A session opening cancels it.
+        readiness_poll_seconds: How often the models' readiness is checked, which starts that wait.
         maximum_concurrent_requests: Requests served at once; more get a 503.
         request_timeout_seconds: The longest one model request may take.
         maximum_message_bytes: The largest WebSocket message accepted.
@@ -78,6 +88,8 @@ class Settings(BaseModel):
     selection_file: Path | None = None
     allowed_origins: tuple[str, ...] = ()
     shutdown_grace_seconds: float = 30.0
+    unclaimed_models_seconds: float = UNCLAIMED_MODELS_SECONDS
+    readiness_poll_seconds: float = READINESS_POLL_SECONDS
     maximum_concurrent_requests: int = 4
     request_timeout_seconds: float = 900.0
     maximum_message_bytes: int = 1_048_576
