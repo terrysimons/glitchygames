@@ -27,7 +27,9 @@ What it costs: the hook runs for every audit event in the process (each ``open``
 but ``import``: about 175 ns an event more than no hook (M-series Mac, 2026-12-12). A test raises
 a median of 240 events and a mean of 799, so about 0.1 ms; the busiest, a scripted replay session
 that sleeps in a loop, raised 390,000 (about 70 ms of a multi-second test); about 6 CPU-seconds
-over the whole suite. The method is in the bug record.
+over the whole suite. The check at a test's end costs about 0.5 microseconds for a test naming no
+stand-in (nearly all), and about 180 for one that names some (a scan of ``sys.modules``, 1,051
+modules loaded). The method is in the bug record.
 
 Which tests it judges: everything from the start of a test's setup to the end of its teardown,
 fixtures included (tests/harness.py starts the watch in ``pytest_runtest_setup`` and checks it in
@@ -176,9 +178,7 @@ class PlatformPatchedImports:
                 f'patched to {platform!r} (really {self.real_platform!r}): '
                 f'{_modules_by_package(modules=modules)}. {WAYS_OUT}'
             )
-        # The submodules too: an import that fails drops only the module it failed in, and a
-        # submodule left behind, built for the faked platform, is what the next import binds
-        left = sorted(module for module in sys.modules if _is_named(module=module, names=stand_ins))
+        left = stand_ins_left_behind(stand_ins=stand_ins)
         if left:
             problems.append(
                 f'{test.nodeid} left its stand-in module(s) {", ".join(left)} in sys.modules: a '
@@ -197,6 +197,29 @@ class PlatformPatchedImports:
                 'sys.platform was patched: remove them from the mark'
             )
         return problems
+
+
+def stand_ins_left_behind(*, stand_ins: tuple[str, ...]) -> list[str]:
+    """Return the named stand-ins, and their submodules, still in ``sys.modules``.
+
+    The submodules too: an import that fails drops only the module it failed in, and a submodule
+    left behind, built for the faked platform, is what the next import binds. A test naming no
+    stand-in (nearly every test) costs nothing: the scan of ``sys.modules`` (a thousand modules
+    and more, about 0.1 ms) is not run. It reads a snapshot, so a thread importing meanwhile
+    cannot change the dictionary under it.
+
+    Args:
+        stand_ins: The names the test's marks give.
+
+    Returns:
+        The modules, sorted.
+
+    """
+    if not stand_ins:
+        return []
+    return sorted(
+        module for module in tuple(sys.modules) if _is_named(module=module, names=stand_ins)
+    )
 
 
 def _is_named(*, module: str, names: Iterable[str]) -> bool:

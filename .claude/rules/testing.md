@@ -27,4 +27,4 @@ counts. The ways out, as the failure message says:
   `sys.modules` after teardown, and a name never imported under a faked platform is a stale mark.
 
 The guard fires only where the module is not yet loaded (a test alone, or first on a worker), so
-check a platform-faking test alone: `uv run pytest -n 0 --dummy-only path::test`.
+check a platform-faking test alone: `uv run pytest -n 0 --dummy-only --no-cov path::test`.

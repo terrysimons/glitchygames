@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests import platform_patched_imports_guard
 from tests.inner_pytest_run import run_inner_pytest
 from tests.platform_patched_imports_guard import (
     PROCESS_RECORD,
@@ -20,10 +21,13 @@ from tests.platform_patched_imports_guard import (
     STAND_IN_MODULES_MARKER,
     WAYS_OUT,
     PlatformPatchedImports,
+    stand_ins_left_behind,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
+
+    from pytest_mock import MockerFixture
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -312,3 +316,40 @@ def test_an_in_process_inner_run_fails_only_its_own_test(pytester: pytest.Pytest
     result.assert_outcomes(passed=1, errors=1)
     assert 'first imported 1 module(s)' in result.stdout.str()
     assert 'inner_in_process_module' in result.stdout.str()
+
+
+MID_SCAN_MODULE = 'platform_guard_imported_mid_scan'
+
+
+def test_an_import_during_the_left_behind_scan_cannot_break_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scan reads a snapshot: a module added while it runs raises nothing.
+
+    Each comparison of a module with the stand-ins adds an entry to ``sys.modules`` first, as a
+    thread importing during teardown would; a scan of the live dictionary raises "dictionary
+    changed size during iteration".
+    """
+    compare = platform_patched_imports_guard._is_named
+
+    def import_then_compare(*, module: str, names: Iterable[str]) -> bool:
+        sys.modules.setdefault(MID_SCAN_MODULE, sys.modules[__name__])
+        return compare(module=module, names=names)
+
+    monkeypatch.setattr(platform_patched_imports_guard, '_is_named', import_then_compare)
+    monkeypatch.delitem(sys.modules, MID_SCAN_MODULE, raising=False)
+
+    left = stand_ins_left_behind(stand_ins=('platform_guard_stand_in',))
+    imported_mid_scan = MID_SCAN_MODULE in sys.modules
+    monkeypatch.delitem(sys.modules, MID_SCAN_MODULE, raising=False)
+
+    assert left == []
+    assert imported_mid_scan
+
+
+def test_a_test_naming_no_stand_in_never_scans_the_modules(mocker: MockerFixture) -> None:
+    """Nearly every test names none, and pays nothing: no module is compared."""
+    compared = mocker.spy(platform_patched_imports_guard, '_is_named')
+
+    assert stand_ins_left_behind(stand_ins=()) == []
+    assert compared.call_count == 0

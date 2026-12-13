@@ -76,6 +76,12 @@
   with the harness is not failed again for an inner test's import; the hook reads
   `getattr(sys, 'platform', None)`, so a deleted `sys.platform` raises from no audited operation;
   a background thread's import counts against the test faking the platform at that moment.
+- **Review round 2** (2026-12-12): the left-behind scan of `sys.modules` ran for every test and
+  read the live dictionary. It now runs only for a test naming a stand-in, over a snapshot
+  (`tuple(sys.modules)`), so a thread importing during teardown cannot raise "dictionary changed
+  size". The check at a test's end, timed in a process that imported the harness (1,051 modules
+  loaded; best of three loops of 2,000 calls): before, 125 microseconds for a test naming no
+  stand-in and 180 for one naming one; after, 0.5 and 180.
 - **Rule**: `.claude/rules/testing.md` (path-scoped to tests).
 - **Not covered**: other globals modules read at import (`os.name`, `platform.system()`,
   environment variables); imports between tests or during collection; a first import that
