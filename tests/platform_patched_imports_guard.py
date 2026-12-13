@@ -13,28 +13,35 @@ How it detects a first import under a patched platform: an ``import`` audit hook
 (``sys.addaudithook``), installed once when this module is imported. CPython raises the ``import``
 event only when a module is about to be loaded (not for a name already in ``sys.modules``), from
 any route (``import``, ``importlib.import_module``, a string ``mock.patch`` target) and any
-thread. The hook compares ``sys.platform`` with ``REAL_PLATFORM`` (read as this module is
+thread. An import made by another thread (a thread an earlier test left running, a desktop lookup
+thread) counts against the test that has faked the platform at that moment, so such a failure
+can look like a flake; the module it names leads to the thread. The hook compares ``sys.platform``
+with ``REAL_PLATFORM`` (read as this module is
 imported, before any test runs) and records the module and the faked value when they differ. It
 cannot be removed, by a test or anything else, which is why it is a hook and not a
 ``sys.meta_path`` finder (a finder ahead of it, pytest's assertion rewriter, answers first for
 test modules, and a test can replace the list).
 
 What it costs: the hook runs for every audit event in the process (each ``open``, ``exec``,
-``compile`` ...), returning after one string comparison for every event but ``import``, and after
-a second comparison for an import under the real platform: about 50 ns an event (M-series Mac,
-2026-12-12), and a median of 216 events a test (3,392 at most, in 1,601 tests counted), so about
-10 microseconds a test. The measurement is in the bug record.
+``time.sleep``, ``object.__getattr__`` ...), returning after one string comparison for every event
+but ``import``: about 175 ns an event more than no hook (M-series Mac, 2026-12-12). A test raises
+a median of 240 events and a mean of 799, so about 0.1 ms; the busiest, a scripted replay session
+that sleeps in a loop, raised 390,000 (about 70 ms of a multi-second test); about 6 CPU-seconds
+over the whole suite. The method is in the bug record.
 
 Which tests it judges: everything from the start of a test's setup to the end of its teardown,
 fixtures included (tests/harness.py starts the watch in ``pytest_runtest_setup`` and checks it in
-``end_of_item_problems``). An import made between tests, while collecting, is not judged.
+``end_of_item_problems``). An import made between tests, while collecting, is not judged. Each
+record is judged once: an in-process inner run with the harness (``runpytest_inprocess``) judges
+its own tests' records, and the outer test that ran it is then not failed for them again.
 
 A test stand-in module, one the test builds and removes itself (a package written to
 ``tmp_path``), may be first imported under a patched platform: nothing outlives the test to be
 built wrongly. Such a test names each one with ``@pytest.mark.stand_in_modules('name', ...)``
 (``STAND_IN_MODULES_MARKER``): a named module and its submodules are allowed, and the guard then
-fails the test if a named module is still in ``sys.modules`` after its teardown (the stand-in
-outlived the test) or was never first imported under a patched platform (the mark is stale).
+fails the test if a named module, or any submodule of one, is still in ``sys.modules`` after its
+teardown (the stand-in outlived the test), or if a named module was never first imported under a
+patched platform (the mark is stale).
 
 What it reports: the test, each faked platform with the modules first imported under it (a
 package's submodules counted after its name), the real platform, and the ways out.
@@ -107,6 +114,9 @@ class PlatformPatchedImports:
         # hide the outer test's records. At most one entry per module ever loaded; in a clean
         # run none
         self.imports: list[tuple[str, str]] = []
+        # The indices into imports some test has been judged on: a test's span includes an
+        # in-process inner run's, whose tests judged those records first
+        self.judged: set[int] = set()
 
     def record(self, event: str, arguments: tuple[object, ...]) -> None:
         """Record a module about to be first imported while ``sys.platform`` is patched.
@@ -121,7 +131,8 @@ class PlatformPatchedImports:
         """
         if event != 'import':
             return
-        platform = sys.platform
+        # getattr: a test that deleted sys.platform must not make every audited operation raise
+        platform = getattr(sys, 'platform', None)
         if platform == self.real_platform:
             return
         self.imports.append((str(arguments[0]), str(platform)))
@@ -142,13 +153,18 @@ class PlatformPatchedImports:
             test: The test, after its teardown.
             since: Its watch's start (``watch``, at its setup).
 
+        The records read are then judged: a test whose span holds them (the outer test of an
+        in-process inner run) is not judged on them again.
+
         Returns:
             One message per problem; nothing when the test first imported nothing under a
             patched platform but its named stand-ins, and those are gone.
 
         """
         stand_ins = stand_in_module_names(test=test)
-        records = self.imports[since:]
+        span = range(since, len(self.imports))
+        records = [self.imports[index] for index in span if index not in self.judged]
+        self.judged.update(span)
         problems: list[str] = []
         modules_by_platform: dict[str, list[str]] = {}
         for module, platform in records:
@@ -160,7 +176,9 @@ class PlatformPatchedImports:
                 f'patched to {platform!r} (really {self.real_platform!r}): '
                 f'{_modules_by_package(modules=modules)}. {WAYS_OUT}'
             )
-        left = [name for name in stand_ins if name in sys.modules]
+        # The submodules too: an import that fails drops only the module it failed in, and a
+        # submodule left behind, built for the faked platform, is what the next import binds
+        left = sorted(module for module in sys.modules if _is_named(module=module, names=stand_ins))
         if left:
             problems.append(
                 f'{test.nodeid} left its stand-in module(s) {", ".join(left)} in sys.modules: a '

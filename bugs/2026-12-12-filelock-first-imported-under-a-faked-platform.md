@@ -58,11 +58,25 @@
   imports; a test's own stand-in modules are allowed only when named by
   `@pytest.mark.stand_in_modules(...)`, and each must then be gone from `sys.modules` after
   teardown (a named one never imported under a faked platform is a stale mark, also a failure).
-  Cost: about 50 ns per audit event in the process (a hook doing the two comparisons, timed
-  against `sys.audit` with no hook, M-series Mac, 2026-12-12). Counted over tests/fonts and
-  tests/audio/test_sound_cache.py (1,601 tests): a median of 216 audit events per test, 260 on
-  average, 1,307 at the 99th percentile, 3,392 at most; so about 10 microseconds for a typical
-  test and 0.2 ms for the busiest, against tests that take milliseconds.
+  Cost (corrected after review): about 175 ns per audit event more than no hook. Method: in
+  fresh processes, the best of three loops of 2,000,000 `sys.audit` calls, with no hook (22 ns an
+  event, three processes) and with the guard's own hook installed by importing the guard (197 to
+  200 ns), M-series Mac, 2026-12-12; the review measured about 170 ns. Events per test, counted by
+  a counting hook over tests/replay, tests/engine and tests/scenes (3,052 tests): a median of 240,
+  a mean of 799, 2,806 at the 99th percentile, and at most 389,999
+  (`tests/replay/tools/test_scripted_sessions.py::test_a_polled_input_session_shows_the_posted_keys_held`;
+  the count varies with timing: most events there are `time.sleep` and `object.__getattr__`; the
+  review counted 131,635 for its neighbor `test_scripted_session_records_and_replays`, this run
+  180,703). So about 0.14 ms for a mean test, about 70 ms for the busiest (multi-second) one, and
+  about 6 CPU-seconds over the suite's 42,000 tests (the mean extrapolated). The first count, over
+  tests/fonts alone, had understated it (48 ns, from a plain function hook, and a 3,392 maximum).
+- **Review fixes** (2026-12-12): the stand-in left-behind check covers a named module's submodules
+  (a package popped alone leaves its submodules built for the faked platform, the filelock
+  mechanism itself); each record is judged once, so an outer test running an in-process inner run
+  with the harness is not failed again for an inner test's import; the hook reads
+  `getattr(sys, 'platform', None)`, so a deleted `sys.platform` raises from no audited operation;
+  a background thread's import counts against the test faking the platform at that moment.
+- **Rule**: `.claude/rules/testing.md` (path-scoped to tests).
 - **Not covered**: other globals modules read at import (`os.name`, `platform.system()`,
   environment variables); imports between tests or during collection; a first import that
   happens on a platform the worker never fakes (the set of modules already imported differs by

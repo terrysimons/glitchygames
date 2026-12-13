@@ -200,20 +200,28 @@ def test_a_tests_problems_are_read_from_its_watch() -> None:
     ]
 
 
-def test_named_stand_ins_are_allowed_but_must_be_gone(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A named stand-in and its submodules pass while it is gone; a left one is reported."""
+def stand_in_record() -> PlatformPatchedImports:
+    """Return a record holding a stand-in package's first imports under a faked platform.
+
+    Returns:
+        The record, its watch at 0.
+    """
     record = PlatformPatchedImports(real_platform=NOT_THIS_PLATFORM)
-    since = record.watch()
     record.record('import', ('stand_in_package.game',))
     record.record('import', ('stand_in_package',))
+    return record
+
+
+def test_named_stand_ins_are_allowed_but_must_be_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A named stand-in and its submodules pass while it is gone; a left one is reported."""
     test = StandInTest(nodeid='test_y.py::test_y', stand_ins=('stand_in_package',))
     monkeypatch.delitem(sys.modules, 'stand_in_package', raising=False)
 
-    assert record.problems(test=test, since=since) == []
+    assert stand_in_record().problems(test=test, since=0) == []
 
     monkeypatch.setitem(sys.modules, 'stand_in_package', sys.modules[__name__])
 
-    assert record.problems(test=test, since=since) == [
+    assert stand_in_record().problems(test=test, since=0) == [
         (
             'test_y.py::test_y left its stand-in module(s) stand_in_package in sys.modules: a '
             f'module named by @pytest.mark.{STAND_IN_MODULES_MARKER} may be built under a faked '
@@ -225,3 +233,82 @@ def test_named_stand_ins_are_allowed_but_must_be_gone(monkeypatch: pytest.Monkey
 def test_the_process_record_is_on_the_real_platform() -> None:
     """The harness's record compares with the platform the process started on."""
     assert PROCESS_RECORD.real_platform == REAL_PLATFORM == sys.platform
+
+
+def test_a_stand_ins_submodule_left_behind_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The package gone but a submodule left: the submodule is built for the faked platform."""
+    record = PlatformPatchedImports(real_platform=NOT_THIS_PLATFORM)
+    since = record.watch()
+    for module in ('stand_in_package', 'stand_in_package._native', 'stand_in_package._native.os'):
+        record.record('import', (module,))
+    test = StandInTest(nodeid='test_z.py::test_z', stand_ins=('stand_in_package',))
+    monkeypatch.delitem(sys.modules, 'stand_in_package', raising=False)
+    monkeypatch.delitem(sys.modules, 'stand_in_package._native', raising=False)
+    monkeypatch.setitem(sys.modules, 'stand_in_package._native.os', sys.modules[__name__])
+
+    problems = record.problems(test=test, since=since)
+
+    assert problems == [
+        (
+            'test_z.py::test_z left its stand-in module(s) stand_in_package._native.os in '
+            f'sys.modules: a module named by @pytest.mark.{STAND_IN_MODULES_MARKER} may be built '
+            'under a faked platform only because the test removes it before it ends'
+        )
+    ]
+
+
+def test_a_record_is_judged_once() -> None:
+    """A test whose span holds records another test was judged on is not judged on them again."""
+    record = PlatformPatchedImports(real_platform=NOT_THIS_PLATFORM)
+    outer_since = record.watch()
+    inner_since = record.watch()
+    record.record('import', ('inner_module',))
+    inner_problems = record.problems(test=StandInTest(nodeid='inner'), since=inner_since)
+    record.record('import', ('outer_module',))
+
+    outer_problems = record.problems(test=StandInTest(nodeid='outer'), since=outer_since)
+
+    assert len(inner_problems) == 1
+    assert 'inner_module' in inner_problems[0]
+    assert len(outer_problems) == 1
+    assert 'outer_module' in outer_problems[0]
+    assert 'inner_module' not in outer_problems[0]
+
+
+def test_a_missing_sys_platform_never_makes_the_hook_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With sys.platform deleted, every audited operation still works; an import is recorded."""
+    record = PlatformPatchedImports(real_platform=sys.platform)
+    monkeypatch.delattr(sys, 'platform')
+    record.record('open', ('a_file', 'r', 0))
+    record.record('import', ('some_module',))
+    monkeypatch.undo()
+
+    assert record.imports == [('some_module', 'None')]
+
+
+INNER_IN_PROCESS_TEST = f"""
+import importlib
+import sys
+
+
+def test_first_import_under_a_faked_platform(monkeypatch):
+    monkeypatch.setattr(sys, 'platform', {FAKED_PLATFORM!r})
+    importlib.import_module('inner_in_process_module')
+"""
+
+
+def test_an_in_process_inner_run_fails_only_its_own_test(pytester: pytest.Pytester) -> None:
+    """The inner test that imported is failed by the inner run's harness, and this test is not.
+
+    This test is itself judged by the harness: were the inner record judged twice, it would fail
+    at its teardown with the inner test's report.
+    """
+    pytester.makepyfile(test_inner=INNER_IN_PROCESS_TEST, inner_in_process_module='')
+
+    result = pytester.runpytest_inprocess(
+        '-p', 'tests.harness', '-p', 'no:randomly', '-p', 'no:cacheprovider'
+    )
+
+    result.assert_outcomes(passed=1, errors=1)
+    assert 'first imported 1 module(s)' in result.stdout.str()
+    assert 'inner_in_process_module' in result.stdout.str()
