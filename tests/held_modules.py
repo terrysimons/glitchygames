@@ -29,10 +29,10 @@ the new one; ``packages_holding_other_copies`` (tests/module_copies_guard.py) fi
 The harness installs both (``keep_held_modules_in_patch_dict`` once, in ``pytest_configure``;
 ``keep_held_modules_in_pytester`` for each test that uses ``pytester``; tests/harness.py), and
 checks after every test that no project package holds a module in a copy ``sys.modules`` does not
-have (``packages_holding_other_copies`` in ``end_of_item_problems``), so the test that leaks is the
-one named. tests/module_removals.py wraps the same methods to record removals;
-each wrapper calls what it replaced, and this one carries the recorder's mark over
-(``functools.wraps``), so the two stack in either order.
+have (``put_back_second_copies`` in ``end_of_item_problems``, which also puts the package's
+attribute back), so the test that leaks is the one named, once. tests/module_removals.py wraps the
+same methods to record removals; each wrapper calls what it replaced, and this one carries the
+recorder's mark over (``functools.wraps``), so the two stack in either order.
 Tests: tests/test_held_modules.py, tests/test_inner_runs.py.
 """
 

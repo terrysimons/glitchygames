@@ -221,3 +221,40 @@ def test_a_test_that_leaves_a_second_copy_is_named(
         'tests/planted.py::test_it' in problem and 'held_modules_planted.state' in problem
         for problem in problems
     )
+    # The advice is for a test that restored or popped sys.modules, not for a dotted --cov
+    assert all('--cov' not in problem for problem in problems)
+    assert any('tests/held_modules.py' in problem for problem in problems)
+
+
+LEAKS_THEN_PASSES = f"""
+import sys
+
+
+def test_leaks():
+    del sys.modules['{LAZILY_IMPORTED_MODULE}']
+
+
+def test_innocent():
+    pass
+
+
+def test_another_innocent():
+    pass
+"""
+
+
+def test_a_second_copy_fails_only_the_test_that_made_it(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One leak fails one test: the next tests start clean, and the copy is named once."""
+    package_name, _, module_name = LAZILY_IMPORTED_MODULE.rpartition('.')
+    leaked = importlib.import_module(LAZILY_IMPORTED_MODULE)
+    # Undone after the inner run: its repair of the package may have changed the attribute
+    monkeypatch.setattr(sys.modules[package_name], module_name, leaked)
+    pytester.makepyfile(test_inner=LEAKS_THEN_PASSES)
+
+    result = pytester.runpytest_inprocess('-p', 'tests.harness', '-p', 'no:cacheprovider')
+
+    result.assert_outcomes(passed=3, errors=1)
+    assert result.stdout.str().count('left a module held twice') == 1
+    assert 'test_inner.py::test_leaks left a module held twice' in result.stdout.str()
