@@ -17,14 +17,13 @@ import aws_cdk
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_s3 as s3
 
+from glitchy_site.deploy_role_stack import main_branch_jobs_principal
 from glitchy_site.settings import (
-    DEPLOY_REF,
     NONCURRENT_VERSION_DAYS,
     PERFORMANCE_HISTORY_PREFIX,
     PERFORMANCE_READ_ROLE_NAME,
     PERFORMANCE_ROWS_PREFIX,
     PERFORMANCE_WRITE_ROLE_NAME,
-    REPOSITORY_ORIGIN,
 )
 
 if TYPE_CHECKING:
@@ -85,23 +84,6 @@ class PerformanceDataStack(aws_cdk.Stack):
         )
         self._add_roles()
 
-    def _web_identity_principal(self) -> iam.WebIdentityPrincipal:
-        """Return the principal of this project's main-branch CircleCI jobs."""
-        organization_id = self.settings.circleci_organization_id
-        issuer = f'oidc.circleci.com/org/{organization_id}'
-        # Any user may have started the job; the project, repository and ref are fixed
-        main_branch_jobs = (
-            f'org/{organization_id}/project/{self.settings.circleci_project_id}/user/*'
-            f'/vcs-origin/{REPOSITORY_ORIGIN}/vcs-ref/{DEPLOY_REF}'
-        )
-        return iam.WebIdentityPrincipal(
-            self.provider_arn,
-            conditions={
-                'StringEquals': {f'{issuer}:aud': organization_id},
-                'StringLike': {f'{issuer}:sub': main_branch_jobs},
-            },
-        )
-
     def _add_roles(self) -> None:
         """Add the read role and the write role, each with its output."""
         rows_arn = self.bucket.arn_for_objects(f'{PERFORMANCE_ROWS_PREFIX}*')
@@ -112,7 +94,9 @@ class PerformanceDataStack(aws_cdk.Stack):
             'PerformanceReadRole',
             role_name=PERFORMANCE_READ_ROLE_NAME,
             description='CircleCI on main: read the performance rows and history',
-            assumed_by=self._web_identity_principal(),
+            assumed_by=main_branch_jobs_principal(
+                provider_arn=self.provider_arn, settings=self.settings
+            ),
         )
         read_role.add_to_policy(
             iam.PolicyStatement(actions=['s3:ListBucket'], resources=[self.bucket.bucket_arn])
@@ -126,7 +110,9 @@ class PerformanceDataStack(aws_cdk.Stack):
             'PerformanceWriteRole',
             role_name=PERFORMANCE_WRITE_ROLE_NAME,
             description='CircleCI on main: add performance rows, never replace or delete one',
-            assumed_by=self._web_identity_principal(),
+            assumed_by=main_branch_jobs_principal(
+                provider_arn=self.provider_arn, settings=self.settings
+            ),
         )
         write_role.add_to_policy(
             iam.PolicyStatement(actions=['s3:ListBucket'], resources=[self.bucket.bucket_arn])

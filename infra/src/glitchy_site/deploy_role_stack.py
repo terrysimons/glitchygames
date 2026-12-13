@@ -58,6 +58,37 @@ def circleci_provider_arn(*, scope: constructs.Construct, settings: SiteSettings
     ).oidc_provider_arn
 
 
+def main_branch_jobs_principal(
+    *, provider_arn: str, settings: SiteSettings
+) -> iam.WebIdentityPrincipal:
+    """Return the principal of this project's CircleCI jobs building ``main`` of this repository.
+
+    Every role CircleCI assumes (deploy, performance read and write) trusts exactly this.
+
+    Args:
+        provider_arn: CircleCI's OIDC provider.
+        settings: The CircleCI organization and project IDs.
+
+    Returns:
+        The web identity principal, conditioned on the token's audience and ``sub``.
+
+    """
+    organization_id = settings.circleci_organization_id
+    issuer = f'oidc.circleci.com/org/{organization_id}'
+    # Any user may have started the job; the project, repository and ref are fixed
+    main_branch_jobs = (
+        f'org/{organization_id}/project/{settings.circleci_project_id}/user/*'
+        f'/vcs-origin/{REPOSITORY_ORIGIN}/vcs-ref/{DEPLOY_REF}'
+    )
+    return iam.WebIdentityPrincipal(
+        provider_arn,
+        conditions={
+            'StringEquals': {f'{issuer}:aud': organization_id},
+            'StringLike': {f'{issuer}:sub': main_branch_jobs},
+        },
+    )
+
+
 class CircleCiDeployRoleStack(aws_cdk.Stack):
     """CircleCI as an identity provider, and the site's deploy role."""
 
@@ -83,25 +114,14 @@ class CircleCiDeployRoleStack(aws_cdk.Stack):
 
         """
         super().__init__(scope, construct_id, **kwargs)
-        organization_id = settings.circleci_organization_id
-        issuer = f'oidc.circleci.com/org/{organization_id}'
         self.provider_arn = circleci_provider_arn(scope=self, settings=settings)
-        # Any user may have started the job; the project, repository and ref are fixed
-        main_branch_jobs = (
-            f'org/{organization_id}/project/{settings.circleci_project_id}/user/*'
-            f'/vcs-origin/{REPOSITORY_ORIGIN}/vcs-ref/{DEPLOY_REF}'
-        )
         role = iam.Role(
             self,
             'DeployRole',
             role_name=DEPLOY_ROLE_NAME,
             description='CircleCI deploy-site on main: publish the glitchy.games site',
-            assumed_by=iam.WebIdentityPrincipal(
-                self.provider_arn,
-                conditions={
-                    'StringEquals': {f'{issuer}:aud': organization_id},
-                    'StringLike': {f'{issuer}:sub': main_branch_jobs},
-                },
+            assumed_by=main_branch_jobs_principal(
+                provider_arn=self.provider_arn, settings=settings
             ),
         )
         role.add_to_policy(
