@@ -24,6 +24,7 @@ from tests.harness import (
     silence_every_channel,
     unreleased_live_stream_problems,
 )
+from tests.inner_pytest_run import run_inner_pytest
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -233,27 +234,10 @@ def test_a_leaked_live_stream_fails_only_the_test_that_leaked_it(
     monkeypatch.setenv('SDL_AUDIODRIVER', 'dummy')
     tests = pytester.makepyfile(test_leaks=LEAKS_THEN_CLEAN)
 
-    # As tests/test_harness_every_item_starts_on_the_canvas.py runs the harness
-    result = pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'tests.harness',
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        '-rE',
-        str(tests),
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=['-rE', str(tests)],
+        timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
     result.assert_outcomes(passed=2, errors=1)

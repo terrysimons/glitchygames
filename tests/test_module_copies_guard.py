@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import glitchygames
+from tests.inner_pytest_run import run_inner_pytest
 from tests.module_copies_guard import dotted_project_coverage_sources, modules_loaded_twice
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
@@ -131,26 +132,16 @@ def test_a_dotted_coverage_source_stops_the_run_with_the_cause(
     pytester.makeconftest("pytest_plugins = ['tests.harness']")
     tests = pytester.makepyfile(test_one=ONE_TEST)
 
-    result = pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        '--cov=glitchygames.sprites.hud_label',
-        '--cov-report=',
-        '--cov-fail-under=0',
-        str(tests),
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    result = run_inner_pytest(
+        pytester=pytester,
+        plugins=(),
+        arguments=[
+            '--cov=glitchygames.sprites.hud_label',
+            '--cov-report=',
+            '--cov-fail-under=0',
+            str(tests),
+        ],
+        timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
     # Stopped at the session's start: no test ran, so there is no summary line to count

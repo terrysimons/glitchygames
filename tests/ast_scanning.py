@@ -689,7 +689,8 @@ def import_closure(
     """Follow what loads with each entry point, through every module of the followed packages.
 
     Each entry point's parent packages are read too, as Python runs every parent's
-    ``__init__`` before the module itself (their importer is the entry point). A module outside
+    ``__init__`` before the module itself: the outermost first, each deeper one chained after the
+    one above it, the outermost after the entry point. A module outside
     ``followed_packages`` is listed among its importer's ``imports`` but not followed (the
     standard library, third-party packages).
 
@@ -700,14 +701,26 @@ def import_closure(
 
     Returns:
         Every reached module with a Python source, by name.
+
+    Raises:
+        ModuleNotFoundError: An entry point has no Python source (a mistyped name), named in the
+            message.
     """
     reached: dict[str, ReachedModule] = {}
     pending: list[tuple[str, str | None]] = []
     for entry_point in entry_points:
+        if module_source(module_name=entry_point, search_locations=search_locations) is None:
+            message = (
+                f'entry point {entry_point!r} has no Python source '
+                f'(searched {"sys.path" if search_locations is None else list(search_locations)})'
+            )
+            raise ModuleNotFoundError(message, name=entry_point)
         pending.append((entry_point, None))
-        pending.extend(
-            (parent, entry_point) for parent in sorted(parent_modules(module=entry_point))
-        )
+        # Loading order: the outermost package first, each deeper one after it
+        previous = entry_point
+        for parent in sorted(parent_modules(module=entry_point), key=lambda name: name.count('.')):
+            pending.append((parent, previous))
+            previous = parent
     looked_up: set[str] = set()
     while pending:
         module_name, importer = pending.pop(0)

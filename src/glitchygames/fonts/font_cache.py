@@ -403,6 +403,7 @@ def write_text_atomically(*, destination: Path, text: str) -> None:
         destination: Where the file goes.
         text: Its content (written with the platform's own line ends).
 
+    Missing parent folders are created here; the caller makes none.
     A folder or file that cannot be written raises ``OSError`` from the write, and nothing is
     left half-written: the caller decides what that means.
     """
@@ -457,6 +458,7 @@ def require_cache_root(*, root: Path | None, purpose: str) -> Path:
         FontCacheReadOnlyError: The root is read-only.
     """
     reason = reason_the_cache_cannot_store(root=root)
+    # A None root always has a reason; testing it too narrows the type and picks the error class
     if root is None or reason is not None:
         message = f'cannot store {purpose}: {reason}'
         if root is None:

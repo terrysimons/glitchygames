@@ -434,7 +434,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 
 # Optional: a run may load the harness without the frame fingerprints plugin that specifies the
-# hook (tests/world/test_mock_isolation.py's inner run), where pytest would refuse it as unknown
+# hook (the inner runs of tests/inner_pytest_run.py), where pytest would refuse it as unknown
 @pytest.hookimpl(optionalhook=True)
 def pytest_frame_fingerprints_blank_screen(size: tuple[int, int]) -> bytes | None:
     """Tell the draws_frames check what a test that draws nothing leaves: the canvas at its size.

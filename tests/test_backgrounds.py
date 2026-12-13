@@ -39,6 +39,7 @@ from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
 from tests.display_canvas import CANVAS_PATTERN
 from tests.fonts.test_font_manager import engine_catalog_with_corrupt_file, run_engine_of
+from tests.inner_pytest_run import run_inner_pytest
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -397,27 +398,10 @@ def test_the_harness_keeps_only_its_canvas_in_the_pattern_cache(
     monkeypatch.delenv('GLITCHYGAMES_TEST_CANVAS', raising=False)
     tests_file = pytester.makepyfile(test_pattern_cache=INNER_PATTERN_CACHE_TESTS)
 
-    # As tests/test_harness_every_item_starts_on_the_canvas.py runs its sequence: the project's
-    # settings without its addopts, the harness as a plugin, in this order, in one process
-    result = pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'tests.harness',
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        str(tests_file),
-        timeout=INNER_RUN_TIMEOUT_SECONDS,
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=[str(tests_file)],
+        timeout_seconds=INNER_RUN_TIMEOUT_SECONDS,
     )
 
     result.assert_outcomes(passed=6)
