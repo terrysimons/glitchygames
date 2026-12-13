@@ -637,6 +637,8 @@ class TestProcessAiRequest:
         loop's caught exception types, so propagating them kills the worker process and
         the UI never receives a response.
         """
+        # The duration the worker logs is read from this clock: fixed, so "0.00 seconds" is exact
+        mocker.patch('glitchygames.clock.measured_seconds', return_value=0.0)
         client = mocker.Mock()
         client.chat.completions.create.side_effect = ProviderStatusError(
             'Your credit balance is too low to access the Anthropic API.',
