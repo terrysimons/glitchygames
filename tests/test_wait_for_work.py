@@ -1,11 +1,15 @@
 """The shared wait for another thread's work: it ends on the result, and a deadline says hung."""
 
 import contextlib
+import os
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 
-from tests.wait_for_work import WAIT_SECONDS, wait_at_barrier, wait_until
+from glitchygames.process import start_command, stop_command
+from tests.wait_for_work import WAIT_SECONDS, wait_at_barrier, wait_for_exit, wait_until
 
 
 def test_a_wait_keeps_polling_until_the_work_makes_the_condition_true():
@@ -117,3 +121,32 @@ def test_a_description_given_as_a_function_is_read_only_when_the_wait_ran_out():
 def test_the_backstop_is_long_enough_for_a_loaded_machine():
     """A short backstop failed as a wrong result under load (bugs/2026-12-11-ai-link-stop...)."""
     assert WAIT_SECONDS >= 60.0
+
+
+def test_waiting_for_a_child_to_exit_returns_its_status():
+    """The child's own exit status comes back once it ended."""
+    with Path(os.devnull).open('w', encoding='utf-8') as output:
+        child = start_command(
+            command=[sys.executable, '-c', 'import sys; sys.exit(3)'],
+            environment=os.environ,
+            output=output,
+        )
+        try:
+            assert wait_for_exit(child=child) == 3
+        finally:
+            stop_command(process=child)
+
+
+def test_a_child_that_never_ends_says_hung_and_what_it_waited_for(tmp_path):
+    """A child still running at the backstop fails as hung (stopped by its group afterwards)."""
+    with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
+        child = start_command(
+            command=[sys.executable, '-c', 'import time; time.sleep(120)'],
+            environment=os.environ,
+            output=output,
+        )
+        try:
+            with pytest.raises(pytest.fail.Exception, match=r'hung: the sleeper ending'):
+                wait_for_exit(child=child, what='the sleeper ending', seconds=0.05)
+        finally:
+            stop_command(process=child)

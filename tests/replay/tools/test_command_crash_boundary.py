@@ -16,7 +16,6 @@ import logging
 import os
 import signal
 import sys
-import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -28,15 +27,12 @@ from glitchygames.replay.tools.registry import Tool, ToolOption, run_game_flag_t
 from glitchygames.scenes import Scene
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.signal_handlers import LAUNCHER_SIGINT, sigint_as_launched
+from tests.wait_for_work import wait_for_exit, wait_until
 
 if TYPE_CHECKING:
     import argparse
     from pathlib import Path
 
-# How long the command may take to start its child, and to end once signalled
-COMMAND_DEADLINE_SECONDS = 60.0
-# How often a deadline loop looks again
-POLL_SECONDS = 0.05
 # A game that writes its process id next to itself, then never ends on its own
 SLEEPING_GAME_SOURCE = (
     PUBLISH_FILE_SOURCE
@@ -149,23 +145,17 @@ def child_is_running(*, process_id: int) -> bool:
     return True
 
 
-def wait_for_file(*, path: Path, deadline_seconds: float) -> str:
-    """Wait for a file to have text in it.
+def wait_for_file(*, path: Path) -> str:
+    """Wait for a file to have text in it (the hang backstop is ``WAIT_SECONDS``).
 
     Returns:
         Its text.
 
-    Raises:
-        AssertionError: If it has none by the deadline.
-
     """
-    deadline = time.monotonic() + deadline_seconds
-    while time.monotonic() < deadline:
-        if path.is_file() and (text := path.read_text(encoding='utf-8')):
-            return text
-        time.sleep(POLL_SECONDS)
-    message = f'{path} was never written'
-    raise AssertionError(message)
+    wait_until(
+        lambda: path.is_file() and path.read_text(encoding='utf-8'), what=f'{path} being written'
+    )
+    return path.read_text(encoding='utf-8')
 
 
 @POSIX_SIGNALS_ONLY
@@ -209,11 +199,9 @@ def test_a_signal_stops_and_reaps_the_commands_child_and_exits_with_its_code(
                     environment=os.environ,
                     output=output,
                 )
-            child_pid = int(
-                wait_for_file(path=child_pid_file, deadline_seconds=COMMAND_DEADLINE_SECONDS)
-            )
+            child_pid = int(wait_for_file(path=child_pid_file))
             os.kill(running.pid, signal_number)
-            status = running.wait(timeout=COMMAND_DEADLINE_SECONDS)
+            status = wait_for_exit(child=running, what='the command ending after its signal')
             child_left_running = child_is_running(process_id=child_pid)
         finally:
             if running is not None:
