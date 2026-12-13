@@ -85,6 +85,7 @@ from tests.stand_in_games import (
     use_stand_in_game,
     write_stand_in_distribution,
 )
+from tests.wait_for_work import WAIT_SECONDS, wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -128,8 +129,6 @@ SAMPLE_POINT = (8, 100)
 STAND_IN_SIZE = (320, 240)
 # The frame stream token's length (compare.FRAME_STREAM_TOKEN_LENGTH), for parametrize ids
 FRAME_STREAM_TOKEN_LENGTH_FOR_TESTS = 32
-# How long a stand-in child may take to stream its frame and end, however loaded the machine
-CHILD_ENDS_WITHIN_SECONDS = 60.0
 # How long the end-to-end children may run
 CHILD_TIMEOUT_SECONDS = 120.0
 # Every frame time of a recording the watched replays present: exactly one paced frame, so the
@@ -850,8 +849,8 @@ class FrameStreamListener:
             Every frame read, in order.
 
         """
-        self._thread.join(timeout=CHILD_TIMEOUT_SECONDS)
-        assert not self._thread.is_alive()
+        self._thread.join(timeout=WAIT_SECONDS)
+        assert not self._thread.is_alive(), "hung: the frame stream's end never came"
         self.stop()
         return self._frames
 
@@ -931,7 +930,7 @@ def test_a_stream_nobody_reads_any_more_ends_the_replay(color_game, mocker, fram
         *, address: compare.FrameStreamAddress, first_frame: int
     ) -> compare.FrameStream:
         stream = connect(address=address, first_frame=first_frame)
-        assert listener.closed.wait(timeout=CHILD_TIMEOUT_SECONDS)
+        assert listener.closed.wait(timeout=WAIT_SECONDS), 'hung: the listener never closed'
         return stream
 
     mocker.patch.object(
@@ -2005,7 +2004,7 @@ def test_a_silent_connection_that_stays_open_is_refused_after_the_token_wait(
         with socket.create_connection((compare.FRAME_STREAM_HOST, int(port))):
             go.touch()
             process = required(onion_skin.process, what="the onion skin's child")
-            process.wait(timeout=CHILD_ENDS_WITHIN_SECONDS)
+            wait_until(lambda: process.poll() is not None, what='the child to end')
             onion_skin.draw(surface=surface_of(color=NEW_RED), frame_index=0)
     finally:
         onion_skin.stop()

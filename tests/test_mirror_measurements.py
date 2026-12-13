@@ -24,6 +24,7 @@ from glitchygames.process import OutputCapture, run_command, start_command, stop
 from glitchygames.replay.tools import children
 from tests.replay.replay_helpers import tamper_first_sprite_rect
 from tests.stand_in_games import record_stand_in_game, use_stand_in_game, write_stand_in_game
+from tests.wait_for_work import wait_until
 
 if TYPE_CHECKING:
     from tests.stand_in_games import StandInGame
@@ -172,7 +173,8 @@ def test_a_live_run_whose_clone_ended_early_fails_naming_the_clone_and_its_exit(
     started = mocker.spy(live_stream_cost, 'start_clone')
 
     def live_session(**_arguments: object) -> None:
-        started.spy_return.wait(timeout=CHILD_TIMEOUT_SECONDS)
+        clone = started.spy_return
+        wait_until(lambda: clone.poll() is not None, what='the diverging clone to end')
 
     mocker.patch('scripts.record_scripted_session.record_golden_session', side_effect=live_session)
 

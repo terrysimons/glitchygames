@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests import memory_guard as memory_guard_module
 from tests.leaked_state_guard import environment_holds
 from tests.memory_guard import (
     BYTES_PER_MEBIBYTE,
@@ -28,6 +29,7 @@ from tests.memory_guard import (
     statm_resident_reader,
     stop_the_run,
 )
+from tests.wait_for_work import WAIT_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,9 +38,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 LIMIT_BYTES = 100 * BYTES_PER_MEBIBYTE
-# How long the sampling thread may take to see a reading past the limit (it samples every few
-# milliseconds here; the wait ends as soon as it stops)
-THREAD_WAIT_SECONDS = 30.0
 # A thread interval short enough that the test never waits on it
 SHORT_INTERVAL_SECONDS = 0.001
 
@@ -214,10 +213,10 @@ def test_the_thread_samples_until_the_limit_is_passed():
     guard.test_started(nodeid='tests/test_x.py::test_long')
 
     guard.start()
-    stopped = stops.stopped.wait(THREAD_WAIT_SECONDS)
+    stopped = stops.stopped.wait(WAIT_SECONDS)
     guard.finish()
 
-    assert stopped
+    assert stopped, 'hung: the sampling thread never stopped the run'
     (message,) = stops.messages
     assert 'in tests/test_x.py::test_long (+490 MiB since it started)' in message
     assert not guard.sampling()
@@ -313,27 +312,28 @@ def test_second():
 
 
 SECONDS_PER_HOUR = 3600.0
-# Longer than the guard's real interval (0.25 s): a sampling thread would sample in it
-SLOW_COLLECTION_CONFTEST = """
-import time
 
 
-def pytest_collection_finish(session):
-    time.sleep(0.6)
-"""
-
-
-def test_the_plugin_stops_a_run_past_the_limit_naming_its_test(pytester, monkeypatch, tmp_path):
+def test_the_plugin_stops_a_run_past_the_limit_naming_its_test(
+    pytester, monkeypatch, tmp_path, mocker
+):
     """Through pytest's hooks: the first test's start is past the limit, and named.
 
     The thread starts at configure and would sample during collection, before any test runs,
     and stop the run naming none (CircleCI job 4569, a slow Windows collection). Its interval
     is an hour here, so the start check is what stops the run; collection is made slow on
     purpose, which failed every run before the guard read its interval when built.
+
+    The thread's interval is read off the waits it asked for (every ``Event.wait`` timeout seen),
+    not off a sleep longer than the real interval: the thread's first wait is made before it can
+    end, so the record is complete once the inner run has finished the guard.
     """
     statm = tmp_path / 'statm'
     statm.write_text('5000 300 40 1 0 200 0\n', encoding='ascii')
     stops = RecordedStops()
+    real_interval_seconds = memory_guard_module.SAMPLE_INTERVAL_SECONDS
+    waits = mocker.spy(threading.Event, 'wait')
+    starts = mocker.spy(memory_guard_module.ResidentMemoryGuard, 'start')
     monkeypatch.setattr('tests.memory_guard.STATM_PATH', statm)
     # No container cgroup here, wherever this runs (the Linux CI job has one)
     monkeypatch.setattr('tests.memory_guard.CGROUP_DIRECTORY', tmp_path / 'no-cgroup')
@@ -346,7 +346,6 @@ def test_the_plugin_stops_a_run_past_the_limit_naming_its_test(pytester, monkeyp
     monkeypatch.delenv(CURRENT_TEST_VARIABLE, raising=False)
     monkeypatch.setenv(LIMIT_VARIABLE, '200')
     pytester.makepyfile(test_inner_run=PLUGIN_RUN_TESTS)
-    pytester.makeconftest(SLOW_COLLECTION_CONFTEST)
 
     # --assert=plain: this process imported the plugin already, so pytest could not rewrite it
     # (PytestAssertRewriteWarning); it asserts nothing
@@ -356,6 +355,16 @@ def test_the_plugin_stops_a_run_past_the_limit_naming_its_test(pytester, monkeyp
     (message,) = stops.messages
     assert f'{STATM_SOURCE} reached 300 MiB, past the limit of 200 MiB, in ' in message
     assert 'test_inner_run.py::test_first (+0 MiB since it started)' in message
+    # Only the inner guard's own event: this process may run the outer run's guard too (the
+    # serial Linux and Pi jobs), which waits the real interval on an event of its own
+    (inner_guard,) = [call.args[0] for call in starts.call_args_list]
+    timeouts = [
+        call.args[1]
+        for call in waits.call_args_list
+        if call.args[0] is inner_guard._finished and len(call.args) > 1
+    ]
+    assert SECONDS_PER_HOUR in timeouts
+    assert real_interval_seconds not in timeouts
 
 
 def test_the_plugin_does_nothing_unset(pytester, monkeypatch):
