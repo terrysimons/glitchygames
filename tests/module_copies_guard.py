@@ -66,12 +66,22 @@ NAMES_LISTED = 5
 
 
 def _is_under(*, module: object, roots: tuple[Path, ...]) -> bool:
-    """Tell whether a module's file is in one of the roots (a module without a file is not)."""
+    """Tell whether a module is in one of the roots.
+
+    A module's file decides. A namespace package (a directory with no ``__init__.py``, as
+    ``src``, ``src.apps`` and the members' ``tests`` are) has no file but a ``__path__`` that is no
+    list: its folders decide. A module with neither is not.
+    """
     file = getattr(module, '__file__', None)
-    if not isinstance(file, str):
-        return False
-    path = Path(file).resolve()
-    return any(path.is_relative_to(root) for root in roots)
+    if isinstance(file, str):
+        files = [file]
+    else:
+        folders = getattr(module, '__path__', None)
+        try:
+            files = [folder for folder in folders if isinstance(folder, str)] if folders else []
+        except TypeError:
+            files = []
+    return any(Path(file).resolve().is_relative_to(root) for file in files for root in roots)
 
 
 def modules_loaded_twice(*, roots: Iterable[Path]) -> list[str]:
@@ -105,11 +115,40 @@ def modules_loaded_twice(*, roots: Iterable[Path]) -> list[str]:
     return sorted(twice)
 
 
+def _second_copies(
+    *, roots: Iterable[Path]
+) -> list[tuple[dict[str, object], str, str, types.ModuleType]]:
+    """Find what each project package holds as an attribute that ``sys.modules`` does not.
+
+    Returns:
+        One entry per copy: the package's attributes, the attribute's name, the module's name
+        and the module.
+
+    """
+    resolved_roots = tuple(root.resolve() for root in roots)
+    found: list[tuple[dict[str, object], str, str, types.ModuleType]] = []
+    for package in list(sys.modules.values()):
+        attributes = getattr(package, '__dict__', None)
+        # Whether it is a package: a regular package's __path__ is a list, a namespace
+        # package's is not (and it has no __file__), and a module has none
+        if not isinstance(attributes, dict) or '__path__' not in attributes:
+            continue
+        for attribute, value in list(attributes.items()):
+            if (
+                isinstance(value, types.ModuleType)
+                and sys.modules.get(value.__name__) is not value
+                and not value.__name__.endswith(SCRIPT_MODULE_SUFFIX)
+                and _is_under(module=value, roots=resolved_roots)
+            ):
+                found.append((attributes, attribute, value.__name__, value))
+    return found
+
+
 def packages_holding_other_copies(*, roots: Iterable[Path]) -> list[str]:
     """Return the modules a project package holds in a copy ``sys.modules`` does not.
 
     The cheap form of ``modules_loaded_twice`` that the harness runs after every test (about
-    0.3 ms against 70 ms, measured): a normal import binds the module as its package's
+    0.7 ms against 70 ms, measured): a normal import binds the module as its package's
     attribute, so a module held but dropped from ``sys.modules`` is seen from its package alone.
     A holder that is no package, whose package attribute is gone as well, is not seen here (the
     full check, at a run's start and at each inner run's start, still sees it).
@@ -121,21 +160,55 @@ def packages_holding_other_copies(*, roots: Iterable[Path]) -> list[str]:
         The copied modules' names, sorted, each once.
 
     """
-    resolved_roots = tuple(root.resolve() for root in roots)
-    twice: set[str] = set()
-    for package in list(sys.modules.values()):
-        # A package has a __path__; this tells it from a module without touching its file
-        if not isinstance(getattr(package, '__path__', None), (list, tuple)):
-            continue
-        for value in list(getattr(package, '__dict__', {}).values()):
-            if (
-                isinstance(value, types.ModuleType)
-                and sys.modules.get(value.__name__) is not value
-                and not value.__name__.endswith(SCRIPT_MODULE_SUFFIX)
-                and _is_under(module=value, roots=resolved_roots)
-            ):
-                twice.add(value.__name__)
-    return sorted(twice)
+    return sorted({name for _, _, name, _ in _second_copies(roots=roots)})
+
+
+def put_back_second_copies(*, roots: Iterable[Path]) -> list[str]:
+    """Return the second copies packages hold, and take each out of its package.
+
+    The harness runs this after every test, so one leak fails the test that made it and the next
+    tests start clean (the rule of tests/leaked_state_guard.py: state is put back where it can be).
+    The package's attribute becomes the module ``sys.modules`` holds under the name, or goes when
+    it holds none (the next import binds it again). This repairs the leak after it was reported;
+    the test that made it still fails.
+
+    Args:
+        roots: The directories whose modules are the project's.
+
+    Returns:
+        The copied modules' names, sorted, each once.
+
+    """
+    copies = _second_copies(roots=roots)
+    for attributes, attribute, name, _ in copies:
+        current = sys.modules.get(name)
+        if isinstance(current, types.ModuleType):
+            attributes[attribute] = current
+        else:
+            del attributes[attribute]
+    return sorted({name for _, _, name, _ in copies})
+
+
+def second_copy_message(*, test: str, names: list[str]) -> str:
+    """Say which test left modules held twice, and what usually does that inside a test.
+
+    Args:
+        test: The test's node id.
+        names: The modules (``put_back_second_copies``), at least one.
+
+    Returns:
+        The message.
+
+    """
+    listed = ', '.join(names[:NAMES_LISTED])
+    more = f' and {len(names) - NAMES_LISTED} more' if len(names) > NAMES_LISTED else ''
+    return (
+        f'{test} left a module held twice: {listed}{more} is the attribute of its package but '
+        'not the module sys.modules holds (the package attribute is put back for the next test). '
+        'A restore of sys.modules (mock.patch.dict, pytester), or a pop or a delitem, took the '
+        'module out after it was first imported inside the test: see tests/held_modules.py and '
+        'bugs/2026-12-12-a-restore-of-sys-modules-dropped-a-module-its-package-kept.md.'
+    )
 
 
 def modules_loaded_twice_message(*, names: list[str]) -> str:

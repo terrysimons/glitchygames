@@ -58,20 +58,26 @@
 - **Defect class**: a snapshot restore of `sys.modules` takes out a module new since the
   snapshot while a package still holds it (any lazy import inside a restored block).
 - **Invariant**: after EVERY test, no project package holds a module in a copy `sys.modules`
-  does not have (`packages_holding_other_copies` in tests/module_copies_guard.py, run by
-  `end_of_item_problems` in tests/harness.py after every fixture's teardown; the message starts
-  with the test's node id). It looks at the packages' attributes only (a normal import binds the
-  module there), 0.74 ms per test measured over 3,476 tests (tests/engine, fonts, events and the
-  inner-run files, 3,479 calls, 2.6 s of a 47 s run), against 72 ms for the full scan, which
-  stays at a run's start and each inner run's start. With the fix turned off (a probe plugin
-  making the rule keep nothing), the two-file reproducer names the leaking tests in
-  tests/replay/tools/test_compare_trace.py (the first is
-  `test_watched_recordings_have_steady_frame_times`), not an innocent later pytester test; the
-  stale copy persists, so the tests after the first are named too. Not seen by it: a holder that
-  is no package whose package attribute is gone as well.
+  does not have (`put_back_second_copies` in tests/module_copies_guard.py, run by
+  `end_of_item_problems` in tests/harness.py after every fixture's teardown). It looks at the
+  packages' attributes only (a normal import binds the module there), 0.74 ms per test measured
+  over 3,476 tests (tests/engine, fonts, events and the inner-run files, 3,479 calls, 2.6 s of a
+  47 s run), against 72 ms for the full scan, which stays at a run's start and each inner run's
+  start. A package is told by its `__path__` (a namespace package such as `src.apps.bitmappy.tests`,
+  which member tests import helpers through, has one that is no list, and no `__file__`; the
+  held module's file decides whether it is the project's). The message starts with the test's
+  node id and points at tests/held_modules.py and this record. After reporting, the package's
+  attribute is set to the module `sys.modules` holds, or removed when it holds none, so one leak
+  fails the one test that made it (follow-ups branch): with the rule turned off by a probe
+  plugin, the two-file reproducer errors 75 tests, every one of them in
+  tests/replay/tools/test_compare_trace.py and each its own leak (its `color_game` fixture
+  imports the modules inside a `patch.dict` block again), and none in test_leaked_state_guard.py.
+  Not seen by it: a holder that is no package whose package attribute is gone as well.
   Tests: tests/test_held_modules.py (the `patch.dict` end, nested packages, a package the block
   brought in, a dotted stub, a package's `__getattr__`, the reverse case, the mark, the invariant
-  naming a planted copy), tests/test_inner_runs.py
+  naming a planted copy with the right advice, an inner run where one leaking test is the only
+  one that fails), tests/test_module_copies_guard.py (namespace packages, putting back),
+  tests/test_inner_runs.py
   (`test_an_inner_run_that_imports_a_project_module_first_leaves_no_second_copy`).
 - **Coverage**: the project's coverage omits `*/tests/*`, so nothing enforces tests/. Measured
   with a separate rcfile (`source = tests`, branch on) over tests/test_held_modules.py,
@@ -89,7 +95,29 @@
   `test_a_module_popped_and_imported_again_in_a_block_is_the_reverse_case`) by the per-test
   invariant, which names the test. Not covered: coverage's `sys_modules_saved` (guarded at the
   run's start by a different check), `run_package_as_main`'s `__main__` pop (on purpose).
+- **Known limits** (latent: nothing in the suite triggers either today; to-dos in
+  plans/future-work.md, "The put-back of second copies: two latent limits"):
+  1. A fixture wider than one test that holds a patch of `sys.modules` between its tests gets a
+     false report. Trigger: a class-, module- or session-scoped fixture holding
+     `patch.dict(sys.modules, {'glitchygames.x': stub})` (the run-wide wrapper covers such
+     lifetimes on purpose). After each test the check sees the package's attribute differ from
+     `sys.modules`, reports it, and the put-back sets the attribute to the stub, or deletes the
+     real one when the stub is no `ModuleType` (a MagicMock); when the scope ends the real module
+     returns to `sys.modules` and the package still holds the stub, so the next innocent test is
+     named. Fix suggested by the review: state the limit in `put_back_second_copies`' docstring
+     and here, as tests/leaked_state_guard.py does ("a fixture wider than one test must not hold
+     a change of these states between its tests"). None of the 27 scoped fixtures patches
+     `sys.modules`.
+  2. Deleting an alias removes a name the next import does not bring back. Trigger: a package
+     exposes a submodule under another name (`pkg.short = pkg.long_name`) and that copy is dropped
+     from `sys.modules`: the put-back deletes `pkg.short`, and an import rebinds only the
+     attribute named by the module's last component, so every later `from pkg import short`
+     fails in innocent tests. Fix suggested by the review: delete only when
+     `attribute == name.rpartition('.')[2]`; for an alias, rebind when `sys.modules` has the
+     name, and otherwise leave it and report. No such alias exists today (probed over the
+     harness-loaded packages; the `__init__.py` files hold only router objects in `api/routes`).
 - **Unverified**: that this is what failed on the Windows job (no log of the first importing
-  test; only the identical symptom, reproduced on macOS by both restorers). The member suites
-  under the per-test invariant (not run); `tests/` under it with `-n auto --dummy-only --no-cov`:
-  31,822 passed, no stale copy found.
+  test; only the identical symptom, reproduced on macOS by both restorers). `tests` and `src`
+  (every member suite) under the per-test invariant, namespace packages included, with
+  `-n auto --dummy-only --no-cov`: 42,265 passed, no stale copy found. Not run: the native driver,
+  Windows.

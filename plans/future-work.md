@@ -3538,3 +3538,22 @@ which proxies to the game; the dunder makes bypassing it hard. Open, for its pla
 forwards (explicit members or a general forwarder) and how a test proves no reader bypasses it (a
 guard like tests/test_engine_doors.py); every reader moves to the proxy together (the engine's, the
 sound cache's and fonts', which stay in agreement).
+
+## The put-back of second copies: two latent limits (found 2026-12-12, review of fix/pytester-follow-ups)
+
+`put_back_second_copies` (`tests/module_copies_guard.py`, run after every test by the harness;
+bugs/2026-12-12-a-restore-of-sys-modules-dropped-a-module-its-package-kept.md) has two limits that
+nothing in the suite triggers today:
+
+- [ ] A fixture wider than one test that holds a `sys.modules` patch gets a false report. Trigger:
+  a class-, module- or session-scoped fixture holding `patch.dict(sys.modules, {'glitchygames.x':
+  stub})`; the check names its tests, and the put-back sets the package's attribute to the stub
+  (or deletes the real one for a non-module stub), so the next innocent test is named when the
+  scope ends. Fix (the review's): state the limit in the function's docstring and the bug record,
+  as `tests/leaked_state_guard.py` does for its states; or skip names a live wider-scoped patch
+  holds.
+- [ ] Deleting an alias removes a name the next import does not bring back. Trigger: a package
+  exposes a submodule under another name (`pkg.short = pkg.long_name`) and that copy leaves
+  `sys.modules`; the put-back deletes `pkg.short` and later `from pkg import short` fails. Fix
+  (the review's): delete only when `attribute == name.rpartition('.')[2]`; for an alias, rebind
+  when `sys.modules` has the name, otherwise leave it and report.

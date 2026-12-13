@@ -63,8 +63,8 @@ from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
 # loads the project twice); it must come before the engine is imported, whose second import of an
 # extension module (numpy) would fail this module's import before pytest_sessionstart's check
 from tests.module_copies_guard import (  # isort: skip
-    modules_loaded_twice_message,
-    packages_holding_other_copies,
+    put_back_second_copies,
+    second_copy_message,
     stop_if_modules_are_loaded_twice,
 )
 
@@ -1224,12 +1224,11 @@ def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     leaks = end_of_item_leaks(item=item)
     if leaks:
         problems.append(leak_message(test=item.nodeid, leaks=leaks))
-    # The cheap check, after every test: the test that leaves a second copy is the one named
-    twice = packages_holding_other_copies(roots=PROJECT_MODULE_ROOTS)
+    # The cheap check, after every test: the test that leaves a second copy is the one named, and
+    # the copy is put back, so the tests after it start clean
+    twice = put_back_second_copies(roots=PROJECT_MODULE_ROOTS)
     if twice:
-        problems.append(
-            f'{item.nodeid} left a module held twice: {modules_loaded_twice_message(names=twice)}'
-        )
+        problems.append(second_copy_message(test=item.nodeid, names=twice))
     warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
     if warmed is not None:
         probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)
