@@ -847,6 +847,13 @@ jobs:
       - nox-format
       - nox-lint
       - nox-static-analysis
+      # basedpyright's --verbose output (noxfile.BASEDPYRIGHT_OUTPUT_RECORD), kept even when the
+      # check fails: its last "Heap stats:" line shows how close the run came to the heap cap
+      # (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md)
+      - store_artifacts:
+          path: test-results/basedpyright-output.txt
+          destination: basedpyright-output.txt
+          when: always
       - install-supply-chain-tools-linux
       - nox-security-scan
       - save-uv-cache-posix

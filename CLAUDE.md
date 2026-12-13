@@ -54,7 +54,7 @@ pytest --dummy-only         # fast iteration: dummy driver only
                             # nox -s test-random shuffles; GLITCHYGAMES_TEST_ORDER: noxfile.py)
 ruff format src tests scripts noxfile.py
 ruff check src tests scripts noxfile.py     # --select I --fix for import order
-basedpyright                # pyrightconfig.json
+basedpyright                # pyrightconfig.json; the gate (enough heap): nox -s static-analysis
 ```
 
 Nox (`nox -l` lists all; each session's docstring explains it):
