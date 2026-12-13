@@ -6,6 +6,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
+from glitchygames_ai_service.schemas import ModelState
 from glitchygames_ai_service.settings import UNCLAIMED_MODELS_SECONDS
 
 if TYPE_CHECKING:
@@ -67,8 +68,8 @@ class SessionTracker:
 
     def opened(self) -> None:
         """Record a new session, cancelling any pending shutdown."""
+        self._begin_claim()
         self.count += 1
-        self._cancel_pending()
 
     def closed(self) -> None:
         """Record a closed session, and schedule the shutdown if nothing else holds the models."""
@@ -78,22 +79,44 @@ class SessionTracker:
 
     def request_started(self) -> None:
         """Record a request in flight, cancelling any pending shutdown."""
+        self._begin_claim()
         self.requests += 1
-        self._cancel_pending()
 
     def request_ended(self) -> None:
         """Record a finished request, and schedule the shutdown if it was the last claim."""
         self.requests -= 1
         self._schedule_if_unclaimed()
 
+    def apply_models_state(self, *, state: ModelState) -> None:
+        """Take what the readiness check found, as a whole.
+
+        Readiness only ever arms a wait, and only "nothing left to stop" disarms one; a claim
+        cancels one too, but that is not a reading of the models. Without this the wait would
+        follow every blip of a health check: a model that answers late once turns a pending grace
+        into the longer window, and a model that never loads keeps a wait from ever being set.
+
+        Args:
+            state: ``READY`` when any model answers (something is up and past loading), ``STOPPED``
+                when every model is stopped, ``LOADING`` for anything between, which changes
+                nothing.
+
+        """
+        if state is ModelState.READY:
+            self.models_ready()
+        elif state is ModelState.STOPPED:
+            self.models_gone()
+
     def models_ready(self) -> None:
-        """Note that the models are ready: with no claim and no wait pending, the window starts."""
+        """Note that models are up: with no claim and no wait pending, a new period's window starts.
+
+        Models a failed stop left running are found here again, once their wait is over.
+        """
         if self._is_unclaimed() and not self._is_pending():
             self._a_session_has_closed = False
             self._schedule_if_unclaimed()
 
     def models_gone(self) -> None:
-        """Note that the models stopped by themselves: a pending wait has nothing left to stop."""
+        """Note that every model has stopped: a pending wait has nothing left to stop."""
         self._cancel_pending()
 
     def close(self) -> None:
@@ -101,30 +124,37 @@ class SessionTracker:
         self._cancel_pending()
 
     async def watch_readiness(
-        self, *, models_are_ready: Callable[[], Awaitable[bool]], poll_seconds: float
+        self, *, models_state: Callable[[], Awaitable[ModelState]], poll_seconds: float
     ) -> None:
-        """Tell the tracker whether the models are ready, for as long as it runs.
+        """Tell the tracker how the models are, for as long as it runs.
 
         Checked at every poll, not only on a change: models a failed stop left running start a new
         window once the wait is over, and a start after an unload starts one too.
 
         Args:
-            models_are_ready: Asks whether the models answer now.
+            models_state: Asks how the models are now (see ``apply_models_state``).
             poll_seconds: How long to wait between two asks.
 
         """
         while True:
             try:
-                ready = await models_are_ready()
+                state = await models_state()
             except Exception:
                 # One failed check must not end the watch: the window would never start again
                 LOG.exception("The AI service's readiness check failed")
             else:
-                if ready:
-                    self.models_ready()
-                else:
-                    self.models_gone()
+                self.apply_models_state(state=state)
             await self.sleep(poll_seconds)
+
+    def _begin_claim(self) -> None:
+        """Cancel any pending wait, as a claim starts.
+
+        A claim that starts when nothing was claimed begins a new period: a session that closed
+        before it no longer decides the next wait.
+        """
+        if self._is_unclaimed():
+            self._a_session_has_closed = False
+        self._cancel_pending()
 
     def _is_unclaimed(self) -> bool:
         """Say whether nothing uses the models."""

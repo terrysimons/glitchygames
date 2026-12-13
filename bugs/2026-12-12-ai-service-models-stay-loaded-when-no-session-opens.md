@@ -40,20 +40,33 @@
   covered open-then-close only, and the link's tests used a fake service that never counted
   sessions.
 - **Invariant**: Every start of the models is followed by a claim (a session or a request) or by a
-  stop, and no claim is ever stopped under: while one is held, nothing is pending. Tests in
-  `services/ai-service/tests/test_session.py` (time driven by a manual sleep, no real waiting for
-  the window): no claim in the window unloads; a session in time cancels it; a request in flight at
-  the window's end blocks the stop and the window restarts when the last request ends; a request
-  overlapping a game's exit holds the models and the grace runs after it; open then close takes
-  the 30 s path; models ready while the grace is pending arm nothing and the grace fires once;
-  every sequence of three events leaves at most one wait pending; a stop running is left to finish
-  once; a restart arms again, and fires again; a failed check does not end the watch; the app
-  leaves no wait and no watcher behind; a failed stop script is logged. Planting defects (a no-op
-  `models_ready`, `_is_pending` guard dropped, the `_shutting_down` guard dropped, `close()` a
-  no-op, the request claim dropped, the watcher not cancelled) each fails a test; dropping the
-  `_cancel_pending` call in `_schedule` fails none, as no reachable event order reaches it (the
-  claims cancel first), so it stays as the by-construction guard. `tests/test_ai_link.py` holds
-  the link's side (it never stops the service after a late launch).
+  stop, no claim is ever stopped under, and every claim taken is given back (`take` has a
+  `release`, whatever becomes of the request or its response). Tests in
+  `services/ai-service/tests/test_session.py` (time driven by a manual sleep):
+  - A model-based test (`ModelOfTheRules`, every sequence of four events over opened, closed,
+    request started, request ended, ready, stopped, loading and time, plus 300 fixed-seed sequences
+    of nine) checks after every event which wait is pending (none, grace or window) and how many
+    stops have fired. It replaced a first test that checked only "at most one wait", which caught
+    none of ten planted defects.
+  - Named cases: no claim in the window unloads; a session in time cancels it; a request in flight
+    at the window's end blocks the stop and the window restarts when the last request ends; a
+    request overlapping a game's exit holds the models and the grace runs after it; a REST client
+    arriving after a game left gets the window, not the grace (review R1); a late health read keeps
+    the pending grace, and models that never all load keep their wait (R2); all stopped disarms;
+    ready while the grace is pending arms nothing; a stop running is left to finish once; a restart
+    arms again and fires again; a failed check does not end the watch; the app leaves no wait and
+    no watcher behind; a failed stop script is logged; a real chat request through the app holds
+    the models (R6).
+  - R3, reproduced against the real Starlette 1.10 (a client gone before the response's first
+    byte, ASGI 2.3 and 2.4: `in_use` stayed 1): the claim is the response's
+    (`ClaimedStreamingResponse` releases when its ASGI call ends), release is idempotent, and
+    `test_claims_balance_on_every_way_a_request_can_end` checks `in_use` and `requests` end at 0.
+  - Planting the review's ten defects and mine (a dropped reset, the flag kept, loading disarming,
+    guards dropped, an opening that doesn't cancel, the request claim or the response's release
+    dropped, grace and window swapped) each fail a test. The one that doesn't is `_schedule` not
+    cancelling the wait before it, which no reachable order needs: it is called directly in
+    `test_scheduling_a_wait_cancels_the_one_pending`.
+  - `tests/test_ai_link.py` holds the link's side (it never stops the service after a late launch).
 - **Defect class and sweep**: Property: a resource a start acquires is released on every path
   after it, including the path where the event that normally triggers its release never occurs,
   and never while something still uses it. Siblings: REST-only clients, such as

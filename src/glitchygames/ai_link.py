@@ -24,11 +24,13 @@ The rules:
 5. The inbox is bounded, and drops its oldest message when full: AI that falls behind must not build
    an unbounded backlog, and the newest proposal is the one worth having.
 6. The service stops the models when nothing uses them: a session or a REST request in flight
-   counts as use. The last claim ending starts one wait: 30 s after a session closed (a crashed
-   game's included), or ``unclaimed_models_seconds`` (the service's ``UNCLAIMED_MODELS_SECONDS``,
-   120 s, in ``services/ai-service/.../settings.py`` and ``service.json``) after the models were
-   ready with no claim at all, which covers a start no session ever followed (a game that quit
-   during its launch: rule 7). Nothing here has to, and ``stop`` only closes this game's session.
+   counts as use. The last claim ending starts one wait: ``shutdown_grace_seconds`` (30 by default)
+   when the claim before the idle was a session's close (a crashed game's included), else
+   ``unclaimed_models_seconds`` (the service's ``UNCLAIMED_MODELS_SECONDS``, 120 by default, in
+   ``services/ai-service/.../settings.py`` and ``service.json``). The window also starts when the
+   models are up with no claim at all, which covers a start no session ever followed (a game that
+   quit during its launch: rule 7), and again after each REST request of a client with no session.
+   Nothing here has to, and ``stop`` only closes this game's session.
 7. ``STOPPED`` is a fact, never a request: the link reports it only once its thread has ended, and
    only ``stop`` produces it or ``STOPPING``. ``stop`` waits ``STOP_JOIN_SECONDS`` at most (a
    teardown must not hang on a control script that takes its time); a thread still running then is
