@@ -23,10 +23,12 @@
   `Settings.unclaimed_models_seconds`, `ai_service_unclaimed_models_seconds` in the Ansible role,
   `service.json`). A request in flight when the last session closes holds the models, and the
   grace starts when that request ends: the game has gone, so the models are owed the grace, not the
-  longer window. The service polls its models' readiness (`readiness_poll_seconds`, 5 s, internal;
-  `watch_readiness`, the same test as `/health/ready`, now `models_are_ready`) at every poll, so the
-  window starts at readiness (a slow first load doesn't count), a start after an unload arms it
-  again, and models a failed stop left running are stopped at the next window (the stop script's
+  longer window. The service polls its models (`readiness_poll_seconds`, 5 s, internal;
+  `watch_readiness`) and reads them as a set (`models_overall_state`): settled when some model
+  answers and none is loading, stopped when all are, loading otherwise. Only a settled set arms
+  the window (a slow first load doesn't count), only all-stopped cancels a wait, and a set that
+  stays unsettled for `LOADING_CAP_SECONDS` (600 s, internal) is taken as settled, so a model that
+  never finishes can't keep the others from being stopped. A start after an unload arms it again, and models a failed stop left running are stopped at the next window (the stop script's
   exit status is logged). One wait at most is pending, by construction (`_schedule` cancels the
   one before); a stop script already running is left to finish once. The watcher survives a failed
   check and is awaited at the end. Review round 1 (owner decisions) added the request claims after
@@ -78,7 +80,9 @@
   again at its next request), which is the intended cost of nothing being claimed. The grace path
   had the same hole before this branch (a request overlapping a game's exit) and is closed too. The
   engine's other child launches (git, tts, metrics, replay audits) are one-shot commands that exit
-  by themselves. Not covered, to-dos in `plans/future-work.md`: sessions refused while a stop
+  by themselves. Not covered, to-dos in `plans/future-work.md` (R9, predating this branch: a
+  streamed request whose client is gone before the stream starts leaves its upstream connection
+  open, so the model keeps generating the abandoned answer): sessions refused while a stop
   script runs (a game connecting during the stop ends with no AI and no restart, before and after
   this fix), and whether polling `/health` every 5 s affects `--sleep-idle-seconds`.
 - **Files**: `services/ai-service/src/glitchygames_ai_service/{sessions,settings,app}.py`,

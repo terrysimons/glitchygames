@@ -28,8 +28,9 @@ The rules:
    when the claim before the idle was a session's close (a crashed game's included), else
    ``unclaimed_models_seconds`` (the service's ``UNCLAIMED_MODELS_SECONDS``, 120 by default, in
    ``services/ai-service/.../settings.py`` and ``service.json``). The window also starts when the
-   models are up with no claim at all, which covers a start no session ever followed (a game that
-   quit during its launch: rule 7), and again after each REST request of a client with no session.
+   models have settled (one answers, none is loading) with no claim at all, which covers a start
+   no session ever followed (a game that quit during its launch: rule 7), and again after each REST
+   request of a client with no session.
    Nothing here has to, and ``stop`` only closes this game's session.
 7. ``STOPPED`` is a fact, never a request: the link reports it only once its thread has ended, and
    only ``stop`` produces it or ``STOPPING``. ``stop`` waits ``STOP_JOIN_SECONDS`` at most (a

@@ -17,6 +17,10 @@ SELECTION_FILE_NAME = 'selected-models.json'
 # session ever followed, such as a game that quit while its launch was under way (ai_link.py,
 # rule 6; bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md)
 UNCLAIMED_MODELS_SECONDS = 120.0
+# How long the models may go on loading (some model loading, none yet settled) before the window
+# starts anyway: a model that never finishes must not keep the others from ever being stopped. Ten
+# minutes is several times the slowest load measured on the machines this runs on
+LOADING_CAP_SECONDS = 600.0
 # How often the service checks whether its models have become ready or have stopped
 READINESS_POLL_SECONDS = 5.0
 

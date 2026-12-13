@@ -74,7 +74,8 @@ ai_service_shutdown_grace_seconds: 30
 # How long the models may be ready with no session and no request in flight before they stop: a
 # game that quit during its launch of the service never connects (the service's
 # UNCLAIMED_MODELS_SECONDS, settings.py, is the same figure). The service also checks its models'
-# readiness every 5 s (readiness_poll_seconds, not set here: internal)
+# state every 5 s (readiness_poll_seconds, and the 10 minute cap on a load that never finishes,
+# LOADING_CAP_SECONDS: not set here, internal)
 ai_service_unclaimed_models_seconds: 120
 
 # Private ports, behind the API: the owner's 2323[1..n] (the API is 23231)

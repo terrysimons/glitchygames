@@ -19,8 +19,9 @@ from glitchygames_ai_service.app import (
     RequestSlots,
     ServiceError,
     create_app,
+    models_overall_state,
 )
-from glitchygames_ai_service.schemas import ModelState
+from glitchygames_ai_service.schemas import ModelDescription, ModelState
 from glitchygames_ai_service.sessions import SessionTracker
 from glitchygames_ai_service.settings import UNCLAIMED_MODELS_SECONDS
 from tests.conftest import AUTHORIZED
@@ -640,7 +641,11 @@ def test_models_that_have_all_stopped_disarm_the_wait():
 
 
 class ModelOfTheRules:
-    """The rules, written out plainly, to compare the tracker with.
+    """The rules, written out plainly: a transcription of the tracker's rules, to compare it with.
+
+    It checks the plumbing (pending tasks, cancelling, one wait at a time, stops after time passes)
+    against the rules, and cannot tell a wrong rule from a right one: the named scenario tests
+    above are the rules' specification.
 
     Claims are sessions and requests. While any is held nothing is pending. The last claim ending
     starts the grace if a session closed since the models were last idle, else the window. A claim
@@ -1036,5 +1041,127 @@ def test_a_request_in_flight_holds_the_models_through_the_app(settings, worker, 
 
         assert outcome['response'].status_code == 200
         # The window starts again when the request ends
+        assert client.app.state.sessions.shutdown_task is not None
+        assert not control_log.exists()
+
+
+def described(*states):
+    return [
+        ModelDescription(id=f'model-{index}', role='reasoning', state=state)
+        for index, state in enumerate(states)
+    ]
+
+
+@pytest.mark.parametrize(
+    ('states', 'expected'),
+    [
+        # Settled: something answers and nothing is loading
+        ((READY,), READY),
+        ((READY, STOPPED), READY),
+        ((READY, READY, STOPPED), READY),
+        # Nothing left to stop
+        ((STOPPED,), STOPPED),
+        ((STOPPED, STOPPED), STOPPED),
+        # Not settled: a model still loading counts against none of the waits (R8)
+        ((READY, LOADING), LOADING),
+        ((READY, LOADING, STOPPED), LOADING),
+        ((LOADING,), LOADING),
+        # A loading model may still need stopping, so a part stopped is not all stopped (R10)
+        ((STOPPED, LOADING), LOADING),
+    ],
+)
+def test_the_models_overall_state(states, expected):
+    assert models_overall_state(models=described(*states)) is expected
+
+
+def test_models_still_loading_beyond_the_cap_start_the_window_anyway():
+    """A model that loads indefinitely is bounded: the cap, counted in polls, then the window."""
+    timers = ManualTimers()
+    calls = []
+
+    async def models_state():
+        return LOADING
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        watcher = asyncio.create_task(
+            tracker.watch_readiness(
+                models_state=models_state, poll_seconds=5.0, settle_cap_seconds=20.0
+            )
+        )
+        await timers.settle()
+        # The first poll counted 5 s; the second and third bring it to 15
+        for _ in range(2):
+            await timers.pass_time(seconds=5.0)
+            assert timers.pending_seconds() == []
+        # The fourth poll reaches 20 s of not settling
+        await timers.pass_time(seconds=5.0)
+        assert timers.pending_seconds() == [UNCLAIMED_MODELS_SECONDS]
+        watcher.cancel()
+        tracker.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_settled_reading_restarts_the_count_toward_the_cap():
+    timers = ManualTimers()
+    calls = []
+    answers = [LOADING, LOADING, STOPPED, LOADING, LOADING]
+
+    async def models_state():
+        return answers.pop(0)
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        watcher = asyncio.create_task(
+            tracker.watch_readiness(
+                models_state=models_state, poll_seconds=5.0, settle_cap_seconds=15.0
+            )
+        )
+        await timers.settle()
+        for _ in range(4):
+            await timers.pass_time(seconds=5.0)
+        # 5 + 5, a stop, then 5 + 5 again: never 15 in a row
+        assert timers.pending_seconds() == []
+        watcher.cancel()
+        tracker.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_streamed_request_holds_the_models_until_its_body_ends(settings, worker, control_log):
+    """R7: the claim goes with the response, not with the route's return."""
+    patient = settings.model_copy(
+        update={'unclaimed_models_seconds': 600.0, 'readiness_poll_seconds': 0.05}
+    )
+    worker.stream_released.clear()
+    outcome = {}
+
+    def ask(client):
+        outcome['response'] = client.post(
+            '/v1/chat/completions',
+            headers=AUTHORIZED,
+            json={'stream': True, 'messages': [{'role': 'user', 'content': 'hi'}]},
+        )
+
+    with TestClient(create_app(settings=patient)) as client:
+        asking = threading.Thread(target=ask, args=(client,))
+        asking.start()
+        try:
+            assert worker.stream_started.wait(timeout=10)
+            # Mid-stream, the route long since returned, and the polls have had their chances
+            time.sleep(0.3)
+            assert client.app.state.sessions.requests == 1
+            assert client.app.state.sessions.shutdown_task is None
+        finally:
+            worker.stream_released.set()
+            asking.join(timeout=10)
+        deadline = time.monotonic() + 5.0
+        while client.app.state.sessions.shutdown_task is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        assert '[DONE]' in outcome['response'].text
+        assert client.app.state.sessions.requests == 0
+        # Released after the last chunk: the window starts then
         assert client.app.state.sessions.shutdown_task is not None
         assert not control_log.exists()

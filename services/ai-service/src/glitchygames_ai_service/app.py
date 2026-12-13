@@ -402,22 +402,23 @@ def models_are_ready(
 
 
 def models_overall_state(*, models: list[ModelDescription]) -> ModelState:
-    """Sum up the models for the shutdown timers: is anything up, and past loading?
+    """Sum up the models for the shutdown timers: is anything up, and has the set settled?
 
     Args:
         models: Every installed model as it is now.
 
     Returns:
-        ``READY`` when any model answers (something is up and may be stopped), ``STOPPED`` when
-        every one is stopped (nothing is left to stop), else ``LOADING``. One model that crashes or
-        answers late changes nothing about the others, which a wait must not follow.
+        ``READY`` when the set has settled: some model answers and none is loading (the rest are
+        stopped, so a model that crashed leaves the others to be stopped). ``STOPPED`` when every
+        one is stopped (nothing is left to stop). ``LOADING`` for anything else: one that is still
+        loading may yet need stopping, and a slow load must not start the unclaimed window.
 
     """
     states = {model.state for model in models}
-    if ModelState.READY in states:
-        return ModelState.READY
     if states <= {ModelState.STOPPED}:
         return ModelState.STOPPED
+    if ModelState.LOADING not in states:
+        return ModelState.READY
     return ModelState.LOADING
 
 

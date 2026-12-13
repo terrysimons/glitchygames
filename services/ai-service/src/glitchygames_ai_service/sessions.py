@@ -7,7 +7,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from glitchygames_ai_service.schemas import ModelState
-from glitchygames_ai_service.settings import UNCLAIMED_MODELS_SECONDS
+from glitchygames_ai_service.settings import LOADING_CAP_SECONDS, UNCLAIMED_MODELS_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -27,10 +27,13 @@ class SessionTracker:
       when that request ends: the game has gone, so the models are owed only the grace, not the
       longer window. A crashed game's socket closes like any other, so a crash can't leave the
       models holding memory.
-    - After the models were ready with no claim at all: ``unclaimed_seconds``. A game that quit
+    - After the models settled with no claim at all: ``unclaimed_seconds``. A game that quit
       while its launch of the service was under way never connects, and without this the models
-      would stay loaded. The window starts at readiness, so a slow first load doesn't count, and
-      again when the last request ends, so it means no session and no request for that long.
+      would stay loaded. The window starts once the set has settled (some model answers, none is
+      loading), so a slow first load doesn't count; a set that stays unsettled for
+      ``LOADING_CAP_SECONDS`` is taken as settled, so a model that never finishes cannot keep the
+      rest from being stopped. It starts again when the last request ends, so it means no session
+      and no request for that long.
 
     Invariant: at most one wait is pending, by construction (``_schedule`` cancels the one before).
     Once the wait is over and the stop script runs, nothing cancels or doubles it.
@@ -96,9 +99,9 @@ class SessionTracker:
         into the longer window, and a model that never loads keeps a wait from ever being set.
 
         Args:
-            state: ``READY`` when any model answers (something is up and past loading), ``STOPPED``
-                when every model is stopped, ``LOADING`` for anything between, which changes
-                nothing.
+            state: ``READY`` when the set has settled (some model answers and none is loading),
+                ``STOPPED`` when every model is stopped, ``LOADING`` for anything between, which
+                changes nothing.
 
         """
         if state is ModelState.READY:
@@ -124,7 +127,11 @@ class SessionTracker:
         self._cancel_pending()
 
     async def watch_readiness(
-        self, *, models_state: Callable[[], Awaitable[ModelState]], poll_seconds: float
+        self,
+        *,
+        models_state: Callable[[], Awaitable[ModelState]],
+        poll_seconds: float,
+        settle_cap_seconds: float = LOADING_CAP_SECONDS,
     ) -> None:
         """Tell the tracker how the models are, for as long as it runs.
 
@@ -134,8 +141,11 @@ class SessionTracker:
         Args:
             models_state: Asks how the models are now (see ``apply_models_state``).
             poll_seconds: How long to wait between two asks.
+            settle_cap_seconds: How long the models may stay unsettled (``LOADING`` at every ask)
+                before they are taken as settled.
 
         """
+        unsettled_seconds = 0.0
         while True:
             try:
                 state = await models_state()
@@ -143,6 +153,12 @@ class SessionTracker:
                 # One failed check must not end the watch: the window would never start again
                 LOG.exception("The AI service's readiness check failed")
             else:
+                unsettled_seconds = (
+                    unsettled_seconds + poll_seconds if state is ModelState.LOADING else 0.0
+                )
+                if unsettled_seconds >= settle_cap_seconds:
+                    LOG.warning('The AI models are still loading after %s s', unsettled_seconds)
+                    state = ModelState.READY
                 self.apply_models_state(state=state)
             await self.sleep(poll_seconds)
 
