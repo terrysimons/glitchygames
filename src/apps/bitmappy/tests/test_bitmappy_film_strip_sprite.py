@@ -392,7 +392,7 @@ def real_film_strip_sprite() -> FilmStripSprite:
 
     """
     animated_sprite = AnimatedSprite()
-    animated_sprite._animations = {  # pyright: ignore[reportPrivateUsage]
+    animated_sprite.animation_data = {
         'idle': [make_two_by_two_frame(), make_two_by_two_frame()],
     }
     animated_sprite.frame_manager.current_animation = 'idle'

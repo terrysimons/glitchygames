@@ -34,6 +34,10 @@ if TYPE_CHECKING:
 FILM_STRIP_COORDINATOR_LOG = logging.getLogger('game.tools.bitmappy.film_strip_coordinator')
 FILM_STRIP_COORDINATOR_LOG.addHandler(logging.NullHandler())
 
+# The film strip slots: the first is level with the canvas, each next one this far below the last
+# (a slot's height less the strips' overlap)
+FILM_STRIP_SLOT_PITCH = 145 - 19
+
 
 class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
     """Coordinates film strip operations for the Bitmappy editor.
@@ -106,7 +110,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Create a separate film strip for each animation
         LOG.debug('DEBUG: Starting film strip creation loop')
-        for strip_index, (anim_name, frames) in enumerate(animated_sprite._animations.items()):  # type: ignore[reportPrivateUsage]
+        for strip_index, (anim_name, frames) in enumerate(animated_sprite.animation_data.items()):
             self._create_single_film_strip(  # type: ignore[arg-type]
                 strip_index=strip_index,
                 anim_name=anim_name,
@@ -183,7 +187,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Create a single animated sprite with just this animation
         # Use the proper constructor to ensure all attributes are initialized
         single_anim_sprite = AnimatedSprite()
-        single_anim_sprite._animations = {anim_name: frames}  # type: ignore[reportPrivateUsage]
+        single_anim_sprite.animation_data = {anim_name: frames}
         single_anim_sprite._animation_order = [anim_name]  # type: ignore[reportPrivateUsage]  # Set animation order
 
         # Properly initialize the frame manager state
@@ -197,7 +201,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # DEBUG: Log the sprite state
         LOG.debug(f'Created single_anim_sprite for {anim_name}:')
-        LOG.debug(f'  _animations: {list(single_anim_sprite._animations.keys())}')  # type: ignore[reportPrivateUsage]
+        LOG.debug(f'  _animations: {list(single_anim_sprite.animation_data.keys())}')
         LOG.debug(f'  _animation_order: {single_anim_sprite._animation_order}')  # type: ignore[reportPrivateUsage]
         LOG.debug(f'  current_animation: {single_anim_sprite.current_animation}')
         LOG.debug(f'  is_playing: {single_anim_sprite.is_playing}')
@@ -280,7 +284,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         animated_sprite = self.editor.canvas.animated_sprite
         LOG.debug(f'DEBUG: self.editor.canvas.animated_sprite: {animated_sprite}')
         LOG.debug(
-            f'DEBUG: self.editor.canvas.animated_sprite._animations: {animated_sprite._animations}',  # type: ignore[reportPrivateUsage]
+            'DEBUG: self.editor.canvas.animated_sprite._animations:'
+            f' {animated_sprite.animation_data}',
         )
 
     def _ensure_default_animation_exists(self, animated_sprite: AnimatedSprite) -> None:
@@ -336,8 +341,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not self.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        animation_names = self.animation_names_in_order()
 
         if animation_names:
             first_animation = animation_names[0]
@@ -358,17 +362,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not self.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        animation_names = self.animation_names_in_order()
 
         # Show only the visible range of strips
         start_index = self.editor.film_strip_scroll_offset
         end_index = min(start_index + self.editor.max_visible_strips, len(animation_names))
-
-        # Get canvas position for reference
-        film_strip_y_start = self.editor.canvas.rect.y
-        strip_height = 145
-        strip_spacing = -19
 
         # Hide all strips first
         for anim_name in self.editor.film_strips:
@@ -382,9 +380,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 film_strip = self.editor.film_strips[anim_name]
                 film_strip_sprite = self.editor.film_strip_sprites[anim_name]
 
-                # Position in fixed slot (0 or 1)
-                slot_index = i - start_index
-                fixed_y = film_strip_y_start + (slot_index * (strip_height + strip_spacing))
+                # Position in its fixed slot
+                fixed_y = self._film_strip_slot_top(i - start_index)
 
                 # Update positions
                 film_strip.rect.y = fixed_y
@@ -396,6 +393,39 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Update scroll arrows
         self.update_scroll_arrows()
+
+    def _film_strip_slot_top(self, slot_index: int) -> int:
+        """The screen y of a film strip slot's top: the slots stay put as the view scrolls.
+
+        Returns:
+            int: The slot's top.
+
+        """
+        return int(self.editor.canvas.rect.y) + slot_index * FILM_STRIP_SLOT_PITCH
+
+    def film_strip_slot_rects(self) -> list[pygame.Rect]:
+        """The rects of the film strip slots in use, top slot first.
+
+        As many slots as strips can be shown at once (up to ``max_visible_strips``). A slot's
+        place depends on neither the scroll nor which animation is in it, so layout read from
+        here stays put while the strips scroll
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md).
+
+        Returns:
+            list[pygame.Rect]: The slots' rects (none without film strips).
+
+        """
+        if not self.editor.film_strips:
+            return []
+        film_strip_x, film_strip_width = self._calculate_film_strip_dimensions()
+        strip_height = max(int(strip.rect.height) for strip in self.editor.film_strips.values())
+        slots_in_use = min(self.editor.max_visible_strips, len(self.editor.film_strips))
+        return [
+            pygame.Rect(
+                film_strip_x, self._film_strip_slot_top(slot_index), film_strip_width, strip_height
+            )
+            for slot_index in range(slots_in_use)
+        ]
 
     def _create_scroll_arrows(self) -> None:
         """Create scroll arrow sprites."""
@@ -480,7 +510,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Insert the new animation at the specified position
         if insert_after_index is not None:
             # Get current animations as a list to maintain order
-            current_animations = list(self.editor.canvas.animated_sprite._animations.items())  # type: ignore[reportPrivateUsage]
+            current_animations = list(self.editor.canvas.animated_sprite.animation_data.items())
 
             # Create new ordered dict with the new animation inserted
             new_animations = {}
@@ -495,10 +525,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 new_animations[new_animation_name] = [animated_frame]
 
             # Replace the animations dict
-            self.editor.canvas.animated_sprite._animations = new_animations  # type: ignore[reportPrivateUsage]
+            self.editor.canvas.animated_sprite.animation_data = new_animations
         else:
             # Add at the end (original behavior)
-            self.editor.canvas.animated_sprite._animations[new_animation_name] = [  # type: ignore[reportPrivateUsage]
+            self.editor.canvas.animated_sprite.animation_data[new_animation_name] = [
                 animated_frame,
             ]
 
@@ -513,6 +543,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 },
             ],
             'frame_count': 1,
+            # Where it went, so a redo puts it back there, as a delete's undo does
+            # (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md)
+            'position': list(self.editor.canvas.animated_sprite.animation_data).index(
+                new_animation_name
+            ),
         }
         self.editor.film_strip_operation_tracker.add_animation_added(
             new_animation_name,
@@ -524,6 +559,23 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Select, scroll to, and activate the new animation
         self._activate_new_animation(new_animation_name)
+
+    def animation_names_in_order(self) -> list[str]:
+        """The animations in the canvas sprite's order: the one order source for the film strips.
+
+        The strip dicts (`film_strips`, `film_strip_sprites`) are looked up by name only; their
+        insertion order means nothing. Every reader of the animations' order reads the sprite's:
+        the strips shown, controller navigation and scrolling and the panels' strip rects through
+        this helper; the insert and delete (their positions, recorded for undo) and the strip
+        tabs' index by reading `animation_data` directly, the same dict. So an action that adds
+        or renames a strip key cannot move a strip
+        (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md).
+
+        Returns:
+            list[str]: The animation names, in the sprite's (and the saved file's) order.
+
+        """
+        return list(self.editor.canvas.animated_sprite.animation_data)
 
     def _add_single_film_strip(
         self,
@@ -556,6 +608,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         )
 
         self.update_film_strip_visibility()
+        # A second strip puts a second slot in use: the AI panel moves up below that slot
+        self.editor.update_ai_sprite_position()
 
     def _activate_new_animation(self, new_animation_name: str) -> None:
         """Select, scroll to, and activate a newly created animation.
@@ -579,14 +633,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             f" '{new_animation_name}'",
         )
 
-        # Scroll to the new animation (last one)
-        total_animations = len(self.editor.canvas.animated_sprite._animations)  # type: ignore[reportPrivateUsage]
-        max_scroll = max(0, total_animations - self.editor.max_visible_strips)
-        self.editor.film_strip_scroll_offset = max_scroll
-
-        # Update visibility and scroll arrows with the new offset
-        self.update_film_strip_visibility()
-        self.update_scroll_arrows()
+        # Scroll the new animation (now the canvas's current one) into view, where it is in the
+        # order: an insert puts it between others, not last
+        # (bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md)
+        self.scroll_to_current_animation()
 
         # Select the new frame and notify the canvas
         self.editor.selected_animation = new_animation_name
@@ -646,7 +696,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         """
         # Check if we have more than one animation
-        animations = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        animations = list(self.editor.canvas.animated_sprite.animation_data.keys())
         if len(animations) <= 1:
             self.log.warning('Cannot delete the last remaining animation')
             return
@@ -657,17 +707,17 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             return
 
         # Remove the animation from the sprite
-        if animation_name not in self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if animation_name not in self.editor.canvas.animated_sprite.animation_data:
             return
 
         # Get the position of the deleted animation before deletion
-        all_animations = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        all_animations = list(self.editor.canvas.animated_sprite.animation_data.keys())
         deleted_index = all_animations.index(animation_name)
 
         # Capture animation data for undo/redo before deletion
         self._capture_animation_deletion_for_undo(animation_name)
 
-        del self.editor.canvas.animated_sprite._animations[animation_name]  # type: ignore[reportPrivateUsage]
+        del self.editor.canvas.animated_sprite.animation_data[animation_name]
         # Transitions from or to the deleted animation are dropped (each logged); the undo
         # command captured them and the animation's settings to restore them
         self.editor.canvas.animated_sprite.remove_transitions_for_animation(animation_name)
@@ -678,7 +728,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # remains: the last animation is never deleted, see the check above)
         # The selection is part of the delete (delete_animation): one undo step brings the
         # animation back
-        remaining_animations = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        remaining_animations = list(self.editor.canvas.animated_sprite.animation_data.keys())
         self._select_animation_after_deletion(remaining_animations, animation_name)
 
     def _capture_animation_deletion_for_undo(self, animation_name: str) -> None:
@@ -690,13 +740,13 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         """
         # Get the animation data before deletion
         animated_sprite = self.editor.canvas.animated_sprite
-        animation = animated_sprite._animations[animation_name]  # type: ignore[reportPrivateUsage]
+        animation = animated_sprite.animation_data[animation_name]
         animation_data: dict[str, Any] = {
             'frames': [],
             'frame_count': len(animation),
             # Restored by AnimationDeleteCommand.undo: the animation's place in the order, its
             # loop flag and frame interval, and the transitions the delete drops
-            'position': list(animated_sprite._animations).index(animation_name),  # type: ignore[reportPrivateUsage]
+            'position': list(animated_sprite.animation_data).index(animation_name),
             'loop_flag': animated_sprite._loop_flags.get(animation_name),  # type: ignore[reportPrivateUsage]
             'frame_interval': animated_sprite._animation_frame_intervals.get(animation_name),  # type: ignore[reportPrivateUsage]
             'transitions': animated_sprite.transitions_for_animation(animation_name),
@@ -744,11 +794,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             # If no previous frame, select the last frame of the remaining animation
             target_frame = max(
                 0,
-                len(self.editor.canvas.animated_sprite._animations[new_animation]) - 1,  # type: ignore[reportPrivateUsage]
+                len(self.editor.canvas.animated_sprite.animation_data[new_animation]) - 1,
             )
 
         # Ensure the target frame is within bounds
-        max_frame = len(self.editor.canvas.animated_sprite._animations[new_animation]) - 1  # type: ignore[reportPrivateUsage]
+        max_frame = len(self.editor.canvas.animated_sprite.animation_data[new_animation]) - 1
         target_frame = min(target_frame, max_frame)
 
         # Recreate film strips to reflect the deletion first: on_sprite_loaded resets the
@@ -766,13 +816,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.selected_animation = new_animation
         self.editor.selected_frame = target_frame
 
-        # The film strips were rebuilt with the scroll offset from before the delete, which can
-        # now pass the last strip: clamp it, then scroll the selected strip into view
-        # (BUGS.md #170)
-        max_scroll_offset = max(0, len(remaining_animations) - self.editor.max_visible_strips)
-        self.editor.film_strip_scroll_offset = min(
-            self.editor.film_strip_scroll_offset, max_scroll_offset
-        )
+        # on_sprite_loaded clamped the scroll offset to the remaining strips (BUGS.md #170):
+        # scroll the selected strip into view
         self.scroll_to_current_animation()
         self.update_film_strip_visibility()
         self.update_scroll_arrows()
@@ -899,9 +944,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self.log.debug('No film strip sprites available for mouse pos %s', mouse_pos)
             return False
 
-        # Check if mouse is within any film strip sprite bounds
+        # Check if mouse is within any shown film strip's bounds (a hidden strip keeps its last
+        # rect, which may be where no strip is shown, or where another is)
         for anim_name, film_strip_sprite in self.editor.film_strip_sprites.items():
-            if film_strip_sprite.rect.collidepoint(mouse_pos):
+            if film_strip_sprite.visible and film_strip_sprite.rect.collidepoint(mouse_pos):
                 self.log.debug(
                     "Mouse %s is in film strip '%s' at %s",
                     mouse_pos,
@@ -945,7 +991,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         new_offset = self.editor.film_strip_drag_start_offset + scroll_change
 
         # Clamp to valid range
-        total_animations = len(self.editor.canvas.animated_sprite._animations)  # type: ignore[reportPrivateUsage]
+        total_animations = len(self.editor.canvas.animated_sprite.animation_data)
         max_scroll = max(0, total_animations - self.editor.max_visible_strips)
         new_offset = max(0, min(new_offset, max_scroll))
         self.log.debug(
@@ -972,7 +1018,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.film_strip_sprites = {}
 
         # Create film strips for the canvas sprite's animations
-        if self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if self.editor.canvas.animated_sprite.animation_data:
             LOG.debug('DEBUG: About to call _create_film_strips (first call)')
             self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
             LOG.debug('DEBUG: Finished calling _create_film_strips (first call)')
@@ -980,11 +1026,26 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Set up parent scene reference for canvas
         self.editor.canvas.parent_scene = self.editor
 
+    def on_file_opened(self, opened_sprite: AnimatedSprite) -> None:
+        """Show an opened file's strips from the top, its first animation shown and selected.
+
+        The owner's rule (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md): a
+        file opened never keeps the previous file's scroll. The rebuilds that are not a file
+        opened (a delete, an undo or redo) go to on_sprite_loaded alone, which keeps the scroll
+        as far as the strips fill the slots.
+
+        Args:
+            opened_sprite: The sprite the file holds.
+
+        """
+        self.editor.film_strip_scroll_offset = 0
+        self.on_sprite_loaded(opened_sprite)
+
     def on_sprite_loaded(self, loaded_sprite: AnimatedSprite) -> None:
         """Handle when a new sprite is loaded - recreate film strips."""
         self.log.debug('=== _on_sprite_loaded called ===')
         LOG.debug(f'DEBUG: _on_sprite_loaded called with sprite: {loaded_sprite}')
-        LOG.debug(f'DEBUG: Sprite animations: {list(loaded_sprite._animations.keys())}')  # type: ignore[reportPrivateUsage]
+        LOG.debug(f'DEBUG: Sprite animations: {list(loaded_sprite.animation_data.keys())}')
 
         # Preserve controller selections before clearing film strips
         preserved_controller_selections = {}
@@ -1004,13 +1065,14 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.film_strip_sprites.clear()
 
         # Create new film strips for the loaded sprite
-        if loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if loaded_sprite.animation_data:
             self.log.debug(
                 'Creating new film strips for loaded sprite with %s animations',
                 len(loaded_sprite.animation_data),
             )
             LOG.debug(
-                f'DEBUG: _on_sprite_loaded recreating {len(loaded_sprite._animations)} film strips',  # type: ignore[reportPrivateUsage]
+                f'DEBUG: _on_sprite_loaded recreating {len(loaded_sprite.animation_data)}'
+                ' film strips',
             )
 
             # Update the canvas to use the loaded sprite's animations
@@ -1024,7 +1086,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self.editor.canvas._check_and_resize_canvas(loaded_sprite)  # type: ignore[reportPrivateUsage]
 
             # Set the canvas to show the first frame of the first animation
-            first_animation = next(iter(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
+            first_animation = next(iter(loaded_sprite.animation_data.keys()))
             self.editor.canvas.current_animation = first_animation
             self.editor.canvas.current_frame = 0
 
@@ -1037,16 +1099,30 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             # Note: The loaded sprite will be configured to play by the film strip widgets
             # The canvas should remain static for editing
 
+            # The view keeps its scroll only as far as the loaded sprite's strips fill the slots
+            # (a delete and an undo or redo rebuild through here, BUGS.md #170; a file opened
+            # starts at the top, on_file_opened)
+            last_full_offset = max(
+                0, len(loaded_sprite.animation_data) - self.editor.max_visible_strips
+            )
+            self.editor.film_strip_scroll_offset = min(
+                self.editor.film_strip_scroll_offset, last_full_offset
+            )
+
             LOG.debug('DEBUG: About to call _create_film_strips (second call)')
             self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
             LOG.debug('DEBUG: Finished calling _create_film_strips (second call)')
             self.log.debug('Film strips created for loaded sprite')
 
             # Initialize global selection to first frame of first animation
-            first_animation = next(iter(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
+            first_animation = next(iter(loaded_sprite.animation_data.keys()))
             self.editor.selected_animation = first_animation
             self.editor.selected_frame = 0
             self.selected_strip = None  # Will be set when first frame is selected
+
+            # The AI panel sits below the second slot in use: place it on the new strips' slots
+            # (a canvas resized during the load placed it before they were built)
+            self.editor.update_ai_sprite_position()
         else:
             self.log.debug('No animations found in loaded sprite')
 
@@ -1156,7 +1232,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # CRITICAL: Update the FilmStripWidget's own animated_sprite
         if not (
             strip_widget.animated_sprite is not None
-            and old_name in strip_widget.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+            and old_name in strip_widget.animated_sprite.animation_data
         ):
             return
 
@@ -1270,12 +1346,12 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         sprite_to_update = self.editor.canvas.animated_sprite
 
         # Update the animated sprite's animation names
-        if old_name not in sprite_to_update._animations:  # type: ignore[reportPrivateUsage]
+        if old_name not in sprite_to_update.animation_data:
             self.log.warning(
                 "BitmapEditorScene: Animation '%s' not found for renaming",
                 old_name,
             )
-        elif new_name in sprite_to_update._animations:  # type: ignore[reportPrivateUsage]
+        elif new_name in sprite_to_update.animation_data:
             # Renaming onto an existing animation would overwrite its frames
             self.log.warning(
                 "BitmapEditorScene: Cannot rename '%s' to '%s': that animation exists",
@@ -1364,8 +1440,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self.editor.selected_frame = 0
 
         # Ensure the selected frame is within bounds
-        if animation in self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
-            max_frame = len(self.editor.canvas.animated_sprite._animations[animation]) - 1  # type: ignore[reportPrivateUsage]
+        if animation in self.editor.canvas.animated_sprite.animation_data:
+            max_frame = len(self.editor.canvas.animated_sprite.animation_data[animation]) - 1
             if self.editor.selected_frame > max_frame:
                 self.editor.selected_frame = max(0, max_frame)
 
@@ -1381,8 +1457,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             # Fallback to frame 0 if there's an error
             self.editor.selected_frame = 0
             if (
-                animation in self.editor.canvas.animated_sprite._animations  # type: ignore[reportPrivateUsage]
-                and len(self.editor.canvas.animated_sprite._animations[animation]) > 0  # type: ignore[reportPrivateUsage]
+                animation in self.editor.canvas.animated_sprite.animation_data
+                and len(self.editor.canvas.animated_sprite.animation_data[animation]) > 0
             ):
                 self.editor.canvas.show_frame(animation, 0)
 
@@ -1518,8 +1594,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not current_animation:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        animation_names = self.animation_names_in_order()
         if current_animation not in animation_names:
             return
 
@@ -1573,8 +1648,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not self.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        animation_names = self.animation_names_in_order()
 
         # Find the first visible animation
         start_index = self.editor.film_strip_scroll_offset
@@ -1613,13 +1687,13 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         current_frame = self.editor.selected_frame
 
         # Get all frames for the current animation
-        if current_animation not in self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if current_animation not in self.editor.canvas.animated_sprite.animation_data:
             LOG.debug(
                 f"BitmapEditorScene: Animation '{current_animation}' not found in animated sprite",
             )
             return
 
-        frames = self.editor.canvas.animated_sprite._animations[current_animation]  # type: ignore[reportPrivateUsage]
+        frames = self.editor.canvas.animated_sprite.animation_data[current_animation]
         total_frames = len(frames)
 
         if total_frames == 0:
@@ -1653,7 +1727,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
     def scroll_film_strips_down(self) -> None:
         """Scroll film strips down (show later animations)."""
-        total_animations = len(self.editor.canvas.animated_sprite._animations)  # type: ignore[reportPrivateUsage]
+        total_animations = len(self.editor.canvas.animated_sprite.animation_data)
         max_scroll = max(0, total_animations - self.editor.max_visible_strips)
 
         # Check if there are more strips below that we can scroll to
@@ -1666,8 +1740,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not self.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        animation_names = self.animation_names_in_order()
 
         # Find the last visible animation
         start_index = self.editor.film_strip_scroll_offset
@@ -1780,6 +1853,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                     group.remove(film_strip_sprite)
             self.editor.film_strips.clear()
             self.editor.film_strip_sprites.clear()
+
+        # A new canvas starts at the top, as a file opened does (on_file_opened): kept, the
+        # previous sprite's scroll hid the new canvas's one strip
+        # (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md)
+        self.editor.film_strip_scroll_offset = 0
 
         self.log.info('Creating new film strip for new canvas')
         self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]

@@ -334,7 +334,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_frame = SpriteFrame(surface=pygame.Surface((width, height), pygame.SRCALPHA))
         fresh_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
 
-        fresh_sprite._animations['default'] = [fresh_frame]  # type: ignore[reportPrivateUsage]
+        fresh_sprite.animation_data['default'] = [fresh_frame]
         fresh_sprite.frame_manager.current_animation = 'default'
         fresh_sprite.frame_manager.current_frame = 0
 
@@ -1380,13 +1380,45 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self._finish_pan_gesture_in_progress()
 
+        frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.undo_latest_step():
             self.log.info('Undo successful')
-            # A film strip step may have removed the frame or animation the canvas showed
-            self._synchronize_canvas_state_after_undo()
-            self.canvas.request_redraw()
+            self._after_a_history_step(frames_before=frames_before)
         else:
             self.log.debug('Nothing to undo, or the undo failed')
+
+    def _frames_of_the_canvas_animation(self) -> list[SpriteFrame] | None:
+        """The frame list of the animation on the canvas: the animation itself, whatever its name.
+
+        A rename gives the same list a new name (``AnimatedSprite.rename_animation``), and the
+        frame editors the history replays (``add_frame``, ``remove_frame``, the frame delete's
+        and reorder's commands) edit it in place; an animation added or brought back by a step
+        has a list of its own. ``TestAPaintUndoKeepsTheView`` pins it.
+
+        Returns:
+            The list, or None when the canvas's animation is not one of the sprite's.
+
+        """
+        return self.canvas.animated_sprite.animation_data.get(self.canvas.current_animation)
+
+    def _after_a_history_step(self, *, frames_before: list[SpriteFrame] | None) -> None:
+        """Make the canvas and the film strips agree with the step an undo or redo just took.
+
+        A film strip step may have removed the frame or animation the canvas showed, and the
+        animation a step selects may be scrolled out of view: the view scrolls to it
+        (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md).
+        Only when the animation on the canvas changes (the owner, 2026-12-08): a paint stroke's
+        step, or a rename's, which changes only the name, leaves the view as the player, or a
+        controller, scrolled it.
+
+        Args:
+            frames_before: The frame list of the animation on the canvas before the step.
+
+        """
+        self._synchronize_canvas_state_after_undo()
+        if self._frames_of_the_canvas_animation() is not frames_before:
+            self.film_strip_coordinator.scroll_to_current_animation()
+        self.canvas.request_redraw()
 
     def _synchronize_canvas_state_after_undo(self) -> None:
         """Synchronize canvas state after undo operations to prevent invalid states.
@@ -1396,7 +1428,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         2. The canvas is pointing to a valid frame index
         3. The canvas state is consistent with the current animation structure
         """
-        animations = self.canvas.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        animations = self.canvas.animated_sprite.animation_data
         current_animation = self.canvas.current_animation
         current_frame = self.canvas.current_frame
 
@@ -1463,11 +1495,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self._finish_pan_gesture_in_progress()
 
+        frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.redo_latest_step():
             self.log.info('Redo successful')
-            # A film strip step may have removed the frame or animation the canvas showed
-            self._synchronize_canvas_state_after_undo()
-            self.canvas.request_redraw()
+            self._after_a_history_step(frames_before=frames_before)
         else:
             self.log.debug('Nothing to redo, or the redo failed')
 

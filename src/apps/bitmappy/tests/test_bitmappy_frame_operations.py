@@ -155,7 +155,7 @@ class TestCopyPasteFrame:
 
         manager.handle_paste_frame()
 
-        target_frame = editor.canvas.animated_sprite._animations['idle'][0]
+        target_frame = editor.canvas.animated_sprite.animation_data['idle'][0]
         assert target_frame.get_pixel_data() == [BLUE] * PIXEL_COUNT
         assert target_frame.duration == pytest.approx(1.5)
         assert editor.canvas.redraw_count == 1
@@ -174,7 +174,7 @@ class TestCopyPasteFrame:
         manager.handle_copy_frame()
         editor.selected_frame = 0
         manager.handle_paste_frame()
-        target_frame = editor.canvas.animated_sprite._animations['idle'][0]
+        target_frame = editor.canvas.animated_sprite.animation_data['idle'][0]
 
         assert editor.undo_redo_manager.undo_frame('idle', 0) is True
         assert target_frame.get_pixel_data() == [RED] * PIXEL_COUNT
@@ -243,7 +243,7 @@ class TestCopyPasteFrame:
 
         assert editor.undo_redo_manager.undo_stack == []
         assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
-        assert editor.canvas.animated_sprite._animations['idle'][0].pixels == [RED] * PIXEL_COUNT
+        assert editor.canvas.animated_sprite.animation_data['idle'][0].pixels == [RED] * PIXEL_COUNT
 
     @pytest.mark.expected_log(
         'WARNING',
@@ -253,7 +253,7 @@ class TestCopyPasteFrame:
     def test_paste_into_different_size_frame_is_refused(self, editor, manager):
         """A frame of a different size is not pasted into."""
         manager.handle_copy_frame()
-        editor.canvas.animated_sprite._animations['idle'].append(
+        editor.canvas.animated_sprite.animation_data['idle'].append(
             _make_frame(GREEN, width=3, height=3),
         )
         editor.selected_frame = 2

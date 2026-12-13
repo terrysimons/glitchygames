@@ -9,12 +9,22 @@ marked to redraw), the undo history, and, where the behavior is visual, the scre
 """
 
 import logging
+import tomllib
 from typing import TYPE_CHECKING
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.real_editor_support import open_sprite
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
+from src.apps.bitmappy.tests.real_editor_support import (
+    animations_shown_in_slots,
+    open_sprite,
+    strip_slot_points,
+    write_sprite_of_colored_animations,
+)
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    UndoingEditor,
+    running_editor_manager,
+)
 
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.history.commands import (
@@ -30,6 +40,8 @@ from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.dialogs import DeleteAnimationDialogScene, DeleteFrameDialogScene
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from bitmappy.editor import BitmapEditorScene
     from bitmappy.film_strip import FilmStripWidget
     from bitmappy.film_strip_sprite import FilmStripSprite
@@ -138,6 +150,18 @@ def _top_undo_command(editor: BitmapEditorScene, command_type):
     assert isinstance(top, SelectionRestoringCommand)
     assert isinstance(top.action, command_type)
     return top.action
+
+
+def _saved_animation_order(editor: BitmapEditorScene, path) -> list[str]:
+    """Save the editor's sprite as File > Save does and return the file's animation names, in order.
+
+    Returns:
+        list[str]: The animations as the saved file lists them.
+
+    """
+    editor.canvas.on_save_file_event(str(path))
+    document = tomllib.loads(path.read_text(encoding='utf-8'))
+    return [animation['namespace'] for animation in document['animation']]
 
 
 def _screen_digest(*, area: pygame.Rect | pygame.FRect) -> bytes:
@@ -452,6 +476,613 @@ class TestAddNewAnimation:
 
         assert _animation_names(bitmap_editor) == ['idle', 'strip_2']
         assert bitmap_editor.selected_animation == 'strip_2'
+
+
+class TestTheStripsFollowTheSpritesOrder:
+    """The sprite's animation order is the one order: the strips shown, the controllers, the file.
+
+    The conservation rules behind
+    bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md and
+    bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md. The strip dicts are looked up
+    by name; every reader of the animations' order takes it from the sprite
+    (FilmStripCoordinator.animation_names_in_order). So after each film strip action, and its
+    undo and redo, each animation has its one strip, the screen shows the strips slot by slot in
+    the sprite's order at every scroll position, a controller's "next animation" walks that order,
+    and the saved file lists it; an undo gives back the order before the action and a redo the
+    order after it. The tests run the real editor in the frame harness, over a sprite whose
+    animations each have their own color, so the display shows which animation each slot holds.
+    """
+
+    ANIMATIONS = ('walk', 'run', 'jump')
+
+    def _open_on_screen(self, manager, tmp_path) -> tuple[RunningEditor, list[tuple[int, int]]]:
+        """Open walk, run and jump, each its own color, in the running editor; find the slots.
+
+        Returns:
+            tuple[RunningEditor, list[tuple[int, int]]]: The running editor, and a screen point
+                in each strip slot, top first (read with the view at the top).
+
+        """
+        running_editor = RunningEditor(manager)
+        running_editor.scene.load_opened_file(
+            write_sprite_of_colored_animations(
+                directory=tmp_path, animation_names=list(self.ANIMATIONS)
+            )
+        )
+        running_editor.settle()
+        return running_editor, strip_slot_points(running_editor.scene)
+
+    @staticmethod
+    def _slots_shown_at_each_scroll(
+        running_editor: RunningEditor, *, slot_points: list[tuple[int, int]]
+    ) -> list[list[str | None]]:
+        """Scroll through every offset and read off the screen what each slot shows there.
+
+        The scroll offset is put back afterwards.
+
+        Returns:
+            list[list[str | None]]: For each scroll offset, per slot (top first), the animation
+                the screen shows there, or None.
+
+        """
+        editor = running_editor.scene
+        offset_before = editor.film_strip_scroll_offset
+        shown_at_each_scroll = []
+        for offset in range(len(editor.film_strip_sprites)):
+            editor.film_strip_scroll_offset = offset
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+            shown_at_each_scroll.append(animations_shown_in_slots(editor, slot_points=slot_points))
+        editor.film_strip_scroll_offset = offset_before
+        editor.update_film_strip_visibility()
+        running_editor.settle()
+        return shown_at_each_scroll
+
+    @staticmethod
+    def _controller_walk(editor: BitmapEditorScene) -> list[str]:
+        """Walk a controller from the first animation through "next animation", once around.
+
+        The controller is removed and the scroll offset put back afterwards.
+
+        Returns:
+            list[str]: The animations the controller visited, the first one first.
+
+        """
+        first_animation = _animation_names(editor)[0]
+        offset_before = editor.film_strip_scroll_offset
+        selection = ControllerSelection(controller_id=0, instance_id=10)
+        selection.set_selection(first_animation, 0)
+        selection.activate()
+        editor.controller_selections[0] = selection
+        visited = [first_animation]
+        for _step in range(len(editor.film_strips) - 1):
+            editor.controller_handler.film_strip.multi_controller_next_animation(controller_id=0)
+            visited.append(selection.get_animation())
+        del editor.controller_selections[0]
+        editor.film_strip_scroll_offset = offset_before
+        editor.update_film_strip_visibility()
+        return visited
+
+    @classmethod
+    def _assert_one_order(
+        cls, running_editor: RunningEditor, *, slot_points: list[tuple[int, int]], tmp_path
+    ) -> list[str]:
+        """Check the strips, the screen, a controller and the saved file follow the sprite's order.
+
+        Returns:
+            list[str]: That order.
+
+        """
+        editor = running_editor.scene
+        names = _animation_names(editor)
+        assert sorted(editor.film_strips) == sorted(names)
+        assert sorted(editor.film_strip_sprites) == sorted(names)
+        for name in names:
+            strip_sprite = editor.film_strip_sprites[name]
+            assert strip_sprite.film_strip_widget is editor.film_strips[name]
+            strip_animated_sprite = required(
+                editor.film_strips[name].animated_sprite, what=f"the {name!r} strip's sprite"
+            )
+            assert list(strip_animated_sprite.animation_data) == [name]
+        slots = len(slot_points)
+        padded = [*names, *([None] * slots)]
+        assert cls._slots_shown_at_each_scroll(running_editor, slot_points=slot_points) == [
+            padded[offset : offset + slots] for offset in range(len(names))
+        ]
+        undo_steps_before = len(editor.undo_redo_manager.undo_stack)
+        assert cls._controller_walk(editor) == names
+        assert len(editor.undo_redo_manager.undo_stack) == undo_steps_before
+        assert _saved_animation_order(editor, tmp_path / 'saved.toml') == names
+        return names
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('position', ['first', 'middle', 'last'])
+    def test_each_action_and_its_undo_and_redo_keep_one_order(self, tmp_path, position):
+        """Insert after, rename and delete the first, middle or last animation, undone and redone.
+
+        The strip tab's insert goes after the strip's own animation (after the last appends).
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            editor = running_editor.scene
+            coordinator = editor.film_strip_coordinator
+            index = {'first': 0, 'middle': 1, 'last': 2}[position]
+            renamed = self.ANIMATIONS[index]
+            actions = [
+                lambda: coordinator.add_new_animation(insert_after_index=index),
+                lambda: coordinator.on_animation_rename(renamed, 'sprint'),
+                lambda: coordinator.delete_animation('sprint', confirmed=True),
+            ]
+            for action in actions:
+                before = self._assert_one_order(
+                    running_editor, slot_points=slot_points, tmp_path=tmp_path
+                )
+                action()
+                after = self._assert_one_order(
+                    running_editor, slot_points=slot_points, tmp_path=tmp_path
+                )
+                editor.handle_undo()
+                assert (
+                    self._assert_one_order(
+                        running_editor, slot_points=slot_points, tmp_path=tmp_path
+                    )
+                    == before
+                )
+                editor.handle_redo()
+                assert (
+                    self._assert_one_order(
+                        running_editor, slot_points=slot_points, tmp_path=tmp_path
+                    )
+                    == after
+                )
+
+    @pytest.mark.draws_frames
+    def test_a_chain_of_actions_undone_and_redone_keeps_one_order(self, tmp_path):
+        """Insert, rename the first, delete the last; undo all three, then redo all three."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            editor = running_editor.scene
+            coordinator = editor.film_strip_coordinator
+            orders = [
+                self._assert_one_order(running_editor, slot_points=slot_points, tmp_path=tmp_path)
+            ]
+            for action in (
+                lambda: coordinator.add_new_animation(insert_after_index=0),
+                lambda: coordinator.on_animation_rename('walk', 'stroll'),
+                lambda: coordinator.delete_animation('jump', confirmed=True),
+            ):
+                action()
+                orders.append(
+                    self._assert_one_order(
+                        running_editor, slot_points=slot_points, tmp_path=tmp_path
+                    )
+                )
+
+            for expected in reversed(orders[:-1]):
+                editor.handle_undo()
+                shown = self._assert_one_order(
+                    running_editor, slot_points=slot_points, tmp_path=tmp_path
+                )
+                assert shown == expected
+            for expected in orders[1:]:
+                editor.handle_redo()
+                shown = self._assert_one_order(
+                    running_editor, slot_points=slot_points, tmp_path=tmp_path
+                )
+                assert shown == expected
+
+    def test_redo_of_an_insert_puts_the_animation_back_in_its_place(self, bitmap_editor, tmp_path):
+        """Insert after the first, undo, redo: the animation is second again, saved second too.
+
+        bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md: the redo appended it.
+        """
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'run': 1, 'jump': 1})
+        coordinator.add_new_animation(insert_after_index=0)
+        inserted = _animation_names(bitmap_editor)[1]
+
+        bitmap_editor.handle_undo()
+        bitmap_editor.handle_redo()
+
+        expected = ['walk', inserted, 'run', 'jump']
+        assert _animation_names(bitmap_editor) == expected
+        assert _saved_animation_order(bitmap_editor, tmp_path / 'saved.toml') == expected
+
+
+class TestANewAnimationIsShown:
+    """A new animation is selected and scrolled into view, wherever it goes in the order.
+
+    bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md: the add
+    always scrolled to the last strip, so an animation inserted between others was selected but
+    not shown. The tests run the real editor over a, b, c and d, each its own color, and read
+    which animation each slot shows off the screen.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('scroll_offset', 'insert_after_index', 'shown_after'),
+        [
+            pytest.param(0, 0, ['a', 'new'], id='after-a-at-the-top'),
+            pytest.param(2, 0, ['new', 'b'], id='after-a-scrolled-to-the-bottom'),
+            pytest.param(0, 2, ['c', 'new'], id='after-c-at-the-top'),
+            pytest.param(0, None, ['d', 'new'], id='at-the-end'),
+        ],
+    )
+    def test_the_new_animation_is_drawn_in_a_slot(
+        self, tmp_path, scroll_offset, insert_after_index, shown_after
+    ):
+        """Insert (or append) a strip: the screen shows it, and it is the selected animation."""
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            editor.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+                )
+            )
+            running_editor.settle()
+            slot_points = strip_slot_points(editor)
+            editor.film_strip_scroll_offset = scroll_offset
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+
+            editor.film_strip_coordinator.add_new_animation(insert_after_index=insert_after_index)
+            running_editor.settle()
+
+            new_animation = editor.selected_animation
+            assert new_animation not in {'a', 'b', 'c', 'd'}
+            assert editor.canvas.current_animation == new_animation
+            shown = animations_shown_in_slots(editor, slot_points=slot_points)
+            assert shown == [new_animation if name == 'new' else name for name in shown_after]
+
+
+def _append_an_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    running_editor.scene.film_strip_coordinator.add_new_animation(insert_after_index=None)
+
+
+def _insert_after_the_selected_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    editor = running_editor.scene
+    selected_index = editor.film_strip_coordinator.animation_names_in_order().index(
+        editor.selected_animation
+    )
+    editor.film_strip_coordinator.add_new_animation(insert_after_index=selected_index)
+
+
+def _delete_the_selected_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    editor = running_editor.scene
+    editor.film_strip_coordinator.delete_animation(editor.selected_animation, confirmed=True)
+
+
+def _delete_the_last_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    editor = running_editor.scene
+    last_animation = editor.film_strip_coordinator.animation_names_in_order()[-1]
+    editor.film_strip_coordinator.delete_animation(last_animation, confirmed=True)
+
+
+def _rename_the_selected_animation(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    editor = running_editor.scene
+    editor.on_animation_rename(editor.selected_animation, 'renamed')
+
+
+def _undo_an_insert(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _insert_after_the_selected_animation(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_undo()
+
+
+def _redo_an_insert(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _undo_an_insert(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_redo()
+
+
+def _undo_a_delete(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _delete_the_selected_animation(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_undo()
+
+
+def _redo_a_delete(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _undo_a_delete(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_redo()
+
+
+def _scroll_to_the_other_end(running_editor: RunningEditor) -> None:
+    editor = running_editor.scene
+    last_full_offset = max(
+        0, len(editor.film_strip_coordinator.animation_names_in_order()) - editor.max_visible_strips
+    )
+    editor.film_strip_scroll_offset = 0 if editor.film_strip_scroll_offset else last_full_offset
+    editor.update_film_strip_visibility()
+    running_editor.settle()
+
+
+def _scroll_then_redo_an_insert(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _undo_an_insert(running_editor, tmp_path)
+    running_editor.settle()
+    _scroll_to_the_other_end(running_editor)
+    running_editor.scene.handle_redo()
+
+
+def _scroll_then_undo_an_insert(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _insert_after_the_selected_animation(running_editor, tmp_path)
+    running_editor.settle()
+    _scroll_to_the_other_end(running_editor)
+    running_editor.scene.handle_undo()
+
+
+def _scroll_then_undo_a_delete(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _delete_the_selected_animation(running_editor, tmp_path)
+    running_editor.settle()
+    _scroll_to_the_other_end(running_editor)
+    running_editor.scene.handle_undo()
+
+
+def _scroll_then_redo_a_delete(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _undo_a_delete(running_editor, tmp_path)
+    running_editor.settle()
+    _scroll_to_the_other_end(running_editor)
+    running_editor.scene.handle_redo()
+
+
+def _undo_an_append(running_editor: RunningEditor, tmp_path: Path) -> None:
+    _append_an_animation(running_editor, tmp_path)
+    running_editor.settle()
+    running_editor.scene.handle_undo()
+
+
+def _make_a_new_canvas(running_editor: RunningEditor, tmp_path: Path) -> None:
+    del tmp_path
+    running_editor.scene.on_new_file_event('8x8')
+
+
+def _open_another_file(running_editor: RunningEditor, tmp_path: Path) -> None:
+    (tmp_path / 'opened').mkdir()
+    running_editor.scene.load_opened_file(
+        write_sprite_of_colored_animations(
+            directory=tmp_path / 'opened', animation_names=['p', 'q', 'r', 's']
+        )
+    )
+
+
+class TestTheSelectedAnimationIsAlwaysShown:
+    """After every film strip step the selected animation's strip is drawn in a slot.
+
+    The invariant behind three bugs of one family, the view not following the selection:
+    bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md (an insert),
+    bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md (a history
+    step) and bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md (a load). The real
+    editor opens a, b, c and d, each its own color; the player scrolls (or not) and clicks a
+    shown strip, then takes one step. Which animation each slot shows is read off the screen.
+    A new canvas starts at the top too
+    (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('scroll_offset', 'clicked_animation'),
+        [
+            pytest.param(0, 'b', id='at-the-top'),
+            pytest.param(2, 'c', id='scrolled-to-the-bottom'),
+            pytest.param(2, 'd', id='scrolled-to-the-bottom-on-the-last'),
+        ],
+    )
+    @pytest.mark.parametrize(
+        'step',
+        [
+            pytest.param(_append_an_animation, id='add'),
+            pytest.param(_insert_after_the_selected_animation, id='insert'),
+            pytest.param(_delete_the_selected_animation, id='delete-the-selected'),
+            pytest.param(_delete_the_last_animation, id='delete-the-last'),
+            pytest.param(_rename_the_selected_animation, id='rename'),
+            pytest.param(_undo_an_insert, id='undo-an-insert'),
+            pytest.param(_redo_an_insert, id='redo-an-insert'),
+            pytest.param(_undo_a_delete, id='undo-a-delete'),
+            pytest.param(_redo_a_delete, id='redo-a-delete'),
+            pytest.param(_scroll_then_undo_an_insert, id='scroll-then-undo-an-insert'),
+            pytest.param(_scroll_then_redo_an_insert, id='scroll-then-redo-an-insert'),
+            pytest.param(_scroll_then_undo_a_delete, id='scroll-then-undo-a-delete'),
+            pytest.param(_scroll_then_redo_a_delete, id='scroll-then-redo-a-delete'),
+            pytest.param(_undo_an_append, id='undo-an-append'),
+            pytest.param(_open_another_file, id='open-a-file'),
+            pytest.param(_make_a_new_canvas, id='new-canvas'),
+        ],
+    )
+    def test_the_selected_animation_is_in_a_shown_slot(
+        self, tmp_path, scroll_offset, clicked_animation, step
+    ):
+        """The canvas's animation and the selection agree, its strip is on screen, no slot empty.
+
+        A slot may be empty only when there are fewer strips than slots: on_sprite_loaded clamps
+        the scroll a rebuild keeps (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-
+        strips.md), so undoing an append of the last strip, scrolled to the bottom, still shows
+        two strips, not one.
+        """
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            editor.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+                )
+            )
+            running_editor.settle()
+            slot_points = strip_slot_points(editor)
+            editor.film_strip_scroll_offset = scroll_offset
+            editor.update_film_strip_visibility()
+            editor.on_film_strip_frame_selected(
+                editor.film_strips[clicked_animation], clicked_animation, 0
+            )
+            running_editor.settle()
+
+            step(running_editor, tmp_path)
+            running_editor.settle()
+
+            selected_animation = editor.selected_animation
+            assert editor.canvas.current_animation == selected_animation
+            shown = animations_shown_in_slots(editor, slot_points=slot_points)
+            assert selected_animation in shown, (
+                f'{selected_animation!r} is selected, the slots show {shown}'
+            )
+            strips_to_show = min(
+                editor.max_visible_strips,
+                len(editor.film_strip_coordinator.animation_names_in_order()),
+            )
+            assert None not in shown[:strips_to_show], f'a slot is empty: {shown}'
+
+
+class TestAPaintUndoKeepsTheView:
+    """An undo or redo that leaves the canvas on the same animation leaves the view where it is.
+
+    The owner's rule (2026-12-08): undo and redo scroll only when the step changes which
+    animation is on the canvas
+    (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md). A paint
+    stroke's undo or redo keeps the player's scroll, and a controller's walked-to strip stays
+    shown. The real editor opens a, b, c and d; the slots are read off the screen.
+    """
+
+    PAINT_COLOR = (10, 20, 30)
+
+    @staticmethod
+    def _open(manager, tmp_path):
+        running_editor = UndoingEditor(manager)
+        editor = running_editor.scene
+        editor.load_opened_file(
+            write_sprite_of_colored_animations(
+                directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+            )
+        )
+        running_editor.settle()
+        return running_editor, strip_slot_points(editor)
+
+    @staticmethod
+    def _first_pixel_on_screen(running_editor: UndoingEditor) -> tuple[int, int, int]:
+        """The color the screen shows at the center of the canvas's pixel (0, 0).
+
+        Returns:
+            tuple[int, int, int]: The color.
+
+        """
+        canvas = running_editor.scene.canvas
+        return running_editor.canvas_screen_rgb(
+            x=canvas.pixel_width // 2, y=canvas.pixel_height // 2
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('history_step', ['undo', 'redo'])
+    def test_a_rename_step_from_a_scrolled_view_keeps_the_view(self, tmp_path, history_step):
+        """Rename a to z, scroll to the bottom, undo (or undo, scroll, redo): c and d stay shown.
+
+        A rename's undo changes the canvas animation's name, not the animation: the view stays
+        (the Ledger's ruling on the owner's "only when the animation on the canvas changes").
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open(manager, tmp_path)
+            editor = running_editor.scene
+            editor.on_animation_rename('a', 'z')
+            running_editor.settle()
+            if history_step == 'redo':
+                running_editor.press_with_control(pygame.K_z)
+            editor.film_strip_scroll_offset = 2
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+
+            running_editor.press_with_control(pygame.K_z if history_step == 'undo' else pygame.K_y)
+
+            assert editor.canvas.current_animation == ('a' if history_step == 'undo' else 'z')
+            assert editor.film_strip_scroll_offset == 2
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('history_step', ['undo', 'redo'])
+    @pytest.mark.parametrize('frame_step', ['add', 'delete'])
+    def test_a_frame_step_from_a_scrolled_view_keeps_the_view(
+        self, tmp_path, frame_step, history_step
+    ):
+        """Add (or delete) a frame of a, scroll to the bottom, undo or redo: c and d stay shown.
+
+        The canvas stays on a, whose frame list the step edits in place: the rule compares the
+        list itself (`_frames_of_the_canvas_animation`), so a frame editor that rebuilt the list
+        would scroll the view as if the animation had changed.
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open(manager, tmp_path)
+            editor = running_editor.scene
+            running_editor.click_tab(animation='a', tab_class_name='FilmTabWidget')
+            if frame_step == 'delete':
+                running_editor.strip_sprite('a').film_strip_widget._remove_frame('a', 1)
+                running_editor.settle()
+            frame_count_after_the_step = len(editor.canvas.animated_sprite.animation_data['a'])
+            if history_step == 'redo':
+                running_editor.press_with_control(pygame.K_z)
+            editor.film_strip_scroll_offset = 2
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+
+            running_editor.press_with_control(pygame.K_z if history_step == 'undo' else pygame.K_y)
+
+            frame_count = len(editor.canvas.animated_sprite.animation_data['a'])
+            if history_step == 'undo':
+                assert frame_count != frame_count_after_the_step
+            else:
+                assert frame_count == frame_count_after_the_step
+            assert editor.canvas.current_animation == 'a'
+            assert editor.film_strip_scroll_offset == 2
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('history_step', ['undo', 'redo'])
+    def test_a_paint_step_from_a_scrolled_view_keeps_the_view(self, tmp_path, history_step):
+        """Paint on a, scroll to the bottom, undo (or undo, scroll, redo): c and d stay shown."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open(manager, tmp_path)
+            editor = running_editor.scene
+            painted_before = self._first_pixel_on_screen(running_editor)
+            running_editor.paint(x=0, y=0, color=self.PAINT_COLOR)
+            assert self._first_pixel_on_screen(running_editor) == self.PAINT_COLOR
+            if history_step == 'redo':
+                running_editor.press_with_control(pygame.K_z)
+            editor.film_strip_scroll_offset = 2
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+
+            running_editor.press_with_control(pygame.K_z if history_step == 'undo' else pygame.K_y)
+
+            expected_pixel = painted_before if history_step == 'undo' else self.PAINT_COLOR
+            assert self._first_pixel_on_screen(running_editor) == expected_pixel
+            assert editor.canvas.current_animation == 'a'
+            assert editor.film_strip_scroll_offset == 2
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
+
+    @pytest.mark.draws_frames
+    def test_a_paint_undo_keeps_a_controllers_strip_shown(self, tmp_path):
+        """Paint on a, a controller walks to d (the view follows it), undo: d stays shown."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open(manager, tmp_path)
+            editor = running_editor.scene
+            running_editor.paint(x=0, y=0, color=self.PAINT_COLOR)
+            selection = ControllerSelection(controller_id=0, instance_id=10)
+            selection.set_selection('a', 0)
+            selection.activate()
+            editor.controller_selections[0] = selection
+            for _ in range(3):
+                editor.controller_handler.film_strip.multi_controller_next_animation(
+                    controller_id=0
+                )
+            running_editor.settle()
+            assert selection.get_animation() == 'd'
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
+
+            running_editor.press_with_control(pygame.K_z)
+
+            assert editor.canvas.current_animation == 'a'
+            assert selection.get_animation() == 'd'
+            assert animations_shown_in_slots(editor, slot_points=slot_points) == ['c', 'd']
 
 
 # ---------------------------------------------------------------------------
@@ -904,6 +1535,40 @@ class TestOnAnimationRename:
 
         assert _animation_names(bitmap_editor) == ['idle', 'walk']
         assert len(bitmap_editor.canvas.animated_sprite.animation_data['walk']) == 2
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('renamed', ['walk', 'run', 'jump'])
+    def test_the_strips_keep_the_sprites_order_after_a_rename(self, tmp_path, renamed):
+        """Renaming an animation anywhere keeps its strip's slot on the screen, at every scroll.
+
+        The readers (the strips shown, controller navigation and scrolling) take the order from
+        the sprite: renaming one must not move it
+        (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md).
+        """
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            editor.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['walk', 'run', 'jump']
+                )
+            )
+            running_editor.settle()
+            slot_points = strip_slot_points(editor)
+
+            editor.film_strip_coordinator.on_animation_rename(renamed, 'renamed')
+            running_editor.settle()
+
+            expected = ['renamed' if name == renamed else name for name in ('walk', 'run', 'jump')]
+            assert _animation_names(editor) == expected
+            assert sorted(editor.film_strips) == sorted(expected)
+            assert sorted(editor.film_strip_sprites) == sorted(expected)
+            for offset in (0, 1):
+                editor.film_strip_scroll_offset = offset
+                editor.update_film_strip_visibility()
+                running_editor.settle()
+                shown = animations_shown_in_slots(editor, slot_points=slot_points)
+                assert shown == expected[offset : offset + 2]
 
     @pytest.mark.expected_log(
         'WARNING',
