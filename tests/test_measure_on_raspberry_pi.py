@@ -35,6 +35,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.replay.tools.settings import load_project_settings
 from tests.ansible_inventory import raspberry_pi_hosts
 from tests.test_code_tree import git, write
+from tests.wait_for_work import WAIT_SECONDS, wait_at_barrier, wait_until
 
 # The hook and its Pis are POSIX (flock): a platform without fcntl (Windows) skips this module
 # at collection, where an import of fcntl would be a collection error before pytestmark applies
@@ -61,8 +62,9 @@ SHELL_CODE_TREE = 'printf \'040000 tree %s\\tsrc\\n\' "$(git rev-parse HEAD:src)
 # A code tree no stand-in repository has
 FOREIGN_TREE = 'a' * 40
 FAILED_MEASUREMENT_STATUS = 70
-# How long a stand-in waits for the other Pi (or run) to reach the same point
-BOTH_AT_ONCE_SECONDS = 20
+# How long a stand-in waits for the other Pi (or run) to reach the same point: a hang backstop,
+# as the other one is waited for by its marker file, not by time
+BOTH_AT_ONCE_SECONDS = int(WAIT_SECONDS)
 # More than a pipe's buffer holds (64 KiB on macOS and Linux), so writing it to a runner that
 # never reads always fails on the closed pipe
 LARGER_THAN_A_PIPE_BYTES = 1024 * 1024
@@ -409,7 +411,8 @@ def test_the_pis_measure_at_the_same_time(
                 f'touch {mine}; '
                 f'for _ in $(seq {BOTH_AT_ONCE_SECONDS * 10}); do '
                 f'[ -e {theirs} ] && break; sleep 0.1; done; '
-                f'[ -e {theirs} ] || exit {FAILED_MEASUREMENT_STATUS}; '
+                f'[ -e {theirs} ] || {{ echo "hung: the other Pi never started" >&2; '
+                f'exit {FAILED_MEASUREMENT_STATUS}; }}; '
                 f'{raspberry_pi.measure_command}'
             ),
         )
@@ -430,11 +433,12 @@ def test_the_pis_rows_are_fetched_at_the_same_time_and_staged_once(
     repository, raspberry_pi, other_raspberry_pi, both_rows, mocker
 ):
     """Both fetches are under way together; staging, git's index, happens once for both."""
-    both_fetching = threading.Barrier(parties=2, timeout=BOTH_AT_ONCE_SECONDS)
+    both_fetching = threading.Barrier(parties=2)
+    hung: list[str] = []
     real_fetch = measure_on_raspberry_pi._fetch_rows
 
     def fetch_once_both_are_fetching(**arguments):
-        both_fetching.wait()
+        wait_at_barrier(barrier=both_fetching, what="the other Pi's fetch starting", failures=hung)
         return real_fetch(**arguments)
 
     mocker.patch.object(measure_on_raspberry_pi, '_fetch_rows', fetch_once_both_are_fetching)
@@ -442,6 +446,7 @@ def test_the_pis_rows_are_fetched_at_the_same_time_and_staged_once(
 
     exit_code = measure(repository=repository, raspberry_pis=(raspberry_pi, other_raspberry_pi))
 
+    assert hung == []
     assert exit_code == ExitCode.OPTIONS_REFUSED
     assert stage.call_count == 1
     assert sorted(stage.call_args.kwargs['names']) == both_rows
@@ -966,7 +971,8 @@ def test_two_pushes_at_once_take_turns_on_a_pi_and_each_gets_only_its_own_rows(
             f'head=$(git rev-parse HEAD); echo "begin $head" >> {log}; '
             f'for _ in $(seq {BOTH_AT_ONCE_SECONDS * 10}); do '
             f'[ -e {marker} ] && break; sleep 0.1; done; '
-            f'[ -e {marker} ] || exit {FAILED_MEASUREMENT_STATUS}; '
+            f'[ -e {marker} ] || {{ echo "hung: the second run never found the lock" >&2; '
+            f'exit {FAILED_MEASUREMENT_STATUS}; }}; '
             f'[ "$(git rev-parse HEAD)" = "$head" ] || exit {FAILED_MEASUREMENT_STATUS}; '
             f'{raspberry_pi.measure_command}; echo "end $head" >> {log}'
         ),
@@ -979,10 +985,10 @@ def test_two_pushes_at_once_take_turns_on_a_pi_and_each_gets_only_its_own_rows(
     )
     first.start()
     log_path = tmp_path / 'measurements.log'
-    for _ in range(BOTH_AT_ONCE_SECONDS * 10):
-        if log_path.exists() and log_path.read_text(encoding='utf-8'):
-            break
-        threading.Event().wait(0.1)
+    wait_until(
+        lambda: log_path.exists() and log_path.read_text(encoding='utf-8'),
+        what="the first push's measurement to begin",
+    )
 
     second_exit_code = measure(repository=second_repository, raspberry_pis=(taking_turns,))
     first.join()

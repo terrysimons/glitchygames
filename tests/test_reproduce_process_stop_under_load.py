@@ -20,6 +20,7 @@ from scripts import reproduce_process_stop_under_load as reproducer
 from glitchygames.process import OutputCapture, run_command, start_command, stop_command
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOPPED
+from tests.wait_for_work import wait_until
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -28,10 +29,7 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 needs_posix = pytest.mark.skipif(sys.platform == 'win32', reason='the probe logs POSIX signals')
 
-# How long a test waits for a child to be ready or gone, how often it looks, and how long a
-# ready child is given to reach its sleep
-CHILD_WAIT_SECONDS = 10.0
-STEP_SECONDS = 0.05
+# How long a ready child is given to reach its sleep
 ASLEEP_SECONDS = 0.3
 # A child that ends when terminated, once it has written the file it is given
 CHILD_THAT_ENDS_WHEN_TERMINATED = (
@@ -138,14 +136,15 @@ def test_the_probed_child_acts_on_a_signal_that_interrupts_no_sleep(tmp_path: Pa
             output=output,
         )
         try:
-            deadline = time.monotonic() + CHILD_WAIT_SECONDS
-            while not ready.exists() and time.monotonic() < deadline:
-                time.sleep(STEP_SECONDS)
+            wait_until(ready.exists, what='the child to be ready')
             # Sent at once, the signal can land before the child reaches its wait, which proves
-            # nothing: the child is given time to be asleep
+            # nothing: the child is given time to be asleep. Nothing outside the child can see
+            # it inside its sleep, so this is a pause that makes the proving case likely, never
+            # a wait the result depends on (the test passes either way)
             time.sleep(ASLEEP_SECONDS)
             child.terminate()
-            returncode = child.wait(timeout=CHILD_WAIT_SECONDS)
+            wait_until(lambda: child.poll() is not None, what='the terminated child to end')
+            returncode = child.returncode
         finally:
             stop_command(process=child, first_signal=signal.SIGKILL)
 

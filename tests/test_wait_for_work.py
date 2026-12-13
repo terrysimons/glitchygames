@@ -1,22 +1,90 @@
 """The shared wait for another thread's work: it ends on the result, and a deadline says hung."""
 
+import contextlib
 import threading
 
 import pytest
 
-from tests.wait_for_work import WAIT_SECONDS, wait_until
+from tests.wait_for_work import WAIT_SECONDS, wait_at_barrier, wait_until
 
 
-def test_a_wait_ends_when_the_work_makes_the_condition_true():
-    """The wait returns on the work's own result, however late it comes."""
+def test_a_wait_keeps_polling_until_the_work_makes_the_condition_true():
+    """A condition false on its first polls and true on a later one ends the wait, however late."""
+    polls = []
+
+    def true_on_the_third_poll() -> bool:
+        polls.append('polled')
+        return len(polls) >= 3
+
+    wait_until(true_on_the_third_poll, what='the worker finishing')
+
+    assert len(polls) == 3
+
+
+def test_a_wait_ends_on_a_worker_the_second_poll_releases():
+    """A worker gated on an Event the condition releases ends the wait only after a failed poll."""
+    release = threading.Event()
     done = threading.Event()
-    worker = threading.Thread(target=done.set)
+    # A timeout, and released below whatever happens, so a broken helper cannot hang shutdown
+    worker = threading.Thread(target=lambda: (release.wait(timeout=WAIT_SECONDS), done.set()))
     worker.start()
+    polls = []
 
-    wait_until(done.is_set, what='the worker finishing')
+    def release_on_the_second_poll_then_check() -> bool:
+        polls.append('polled')
+        if len(polls) == 2:
+            release.set()
+        return done.is_set()
 
+    try:
+        wait_until(release_on_the_second_poll_then_check, what='the worker finishing')
+    finally:
+        release.set()
+        worker.join()
+    assert len(polls) >= 2
+
+
+def test_a_barrier_the_other_party_reaches_lets_both_through():
+    """Two parties meeting at a barrier both leave it."""
+    barrier = threading.Barrier(2)
+    arrived = threading.Event()
+
+    def other_party() -> None:
+        wait_at_barrier(barrier=barrier, what='the main thread')
+        arrived.set()
+
+    worker = threading.Thread(target=other_party)
+    worker.start()
+    wait_at_barrier(barrier=barrier, what='the worker')
     worker.join()
-    assert done.is_set()
+
+    assert arrived.is_set()
+
+
+def test_a_barrier_nobody_else_reaches_says_hung_and_what_it_waited_for():
+    """The backstop is a hung failure naming the party, not a broken barrier."""
+    with pytest.raises(pytest.fail.Exception, match=r'hung: the other fetch did not happen'):
+        wait_at_barrier(barrier=threading.Barrier(2), what='the other fetch', seconds=0.05)
+
+
+def test_a_barrier_failure_in_a_worker_is_recorded_for_the_main_thread():
+    """In a worker, ``pytest.fail`` ends only that thread: the message is in ``failures``."""
+    failures: list[str] = []
+
+    def lone_party() -> None:
+        with contextlib.suppress(pytest.fail.Exception):
+            wait_at_barrier(
+                barrier=threading.Barrier(2),
+                what='the other fetch',
+                seconds=0.05,
+                failures=failures,
+            )
+
+    worker = threading.Thread(target=lone_party)
+    worker.start()
+    worker.join()
+
+    assert failures == ['hung: the other fetch did not happen within 0.05 s']
 
 
 def test_a_condition_already_true_returns_at_once():

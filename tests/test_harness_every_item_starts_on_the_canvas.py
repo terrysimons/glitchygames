@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.inner_pytest_run import run_inner_pytest
+
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -66,28 +68,10 @@ def test_an_item_a_collector_makes_starts_on_the_canvas(
     second = pytester.path / 'b_custom.item'
     second.write_text('', encoding='utf-8')
 
-    # As tests/world/test_mock_isolation.py runs its sequence: the project's settings without its
-    # addopts, the harness as a plugin, the rootdir and confcutdir the test's own
-    result = pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'tests.harness',
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        str(first),
-        str(second),
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=[str(first), str(second)],
+        timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
     result.assert_outcomes(passed=2)

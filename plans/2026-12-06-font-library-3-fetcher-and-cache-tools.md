@@ -494,8 +494,9 @@ The engine of the loader, with no screen: one session drives the fetches on a pr
   which imports no httpx2) gives a reason: nothing missing, downloads off, or a cache that cannot
   store; the loader asks it, reports each missing font with that reason, and otherwise makes the
   session with `font_download_session(*, requests, root)`.
-- After `done`, every failure is logged once at WARNING (font id, each source's reason), the loop
-  is closed and the session dropped; the resolver then sees the stored files.
+- After `done`, the failures are logged once as one report naming every missing font (font id,
+  each source's reason), not one entry per font; the loop is closed and the session dropped; the
+  resolver then sees the stored files.
 
 - [ ] **Step 1: Write the failing tests** (doubles; an injected counter, never sleeps or threads):
   steps advance a slow double one chunk per step and the progress fields follow (the total is the
