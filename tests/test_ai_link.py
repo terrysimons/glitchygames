@@ -518,6 +518,40 @@ def test_a_stop_before_the_control_script_runs_means_it_never_runs(tmp_path):
     assert link.state is LinkState.STOPPED
 
 
+@pytest.mark.expected_log('WARNING', 'game.ai_link', 'The AI link did not end within')
+def test_a_launch_under_way_at_the_stop_completes_and_nothing_stops_the_service(tmp_path, mocker):
+    """SHOWS TODAY'S DEFECT, not a fix: a stop during the launch still starts the service.
+
+    The control script is held mid-launch, the game stops, and the script then succeeds. The
+    service is started for a game that has gone, no session ever opens, and the link never runs
+    ``stop`` (rule 7 of ai_link.py; item 4.2 of
+    bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md). When a remedy lands,
+    this test changes with it.
+    """
+    release = tmp_path / 'release'
+    calls = install(root=tmp_path, exit_code=0, waits_for=release)
+    mocker.patch.object(ai_link, 'STOP_JOIN_SECONDS', 0.0)
+    link = AiLink(
+        locations=ServiceLocations.in_one_folder(root=tmp_path),
+        session_url='ws://127.0.0.1:9/v1/session',
+    )
+    link.start()
+    thread = link._thread
+    assert thread is not None
+    wait_until(calls.exists)
+
+    try:
+        link.stop()
+    finally:
+        release.touch()
+    thread.join(timeout=WAIT_SECONDS)
+
+    assert not thread.is_alive(), 'hung: the control script was released and never returned'
+    assert link.state is LinkState.STOPPED
+    # The service was started, and nothing ever asked it to stop
+    assert calls.read_text(encoding='utf-8').split() == ['start']
+
+
 def test_nothing_replaces_stopping_once_a_stop_is_asked(tmp_path):
     """A state the thread reports after the stop is dropped: stopping is the last word.
 
