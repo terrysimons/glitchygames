@@ -4,52 +4,80 @@ fresh_random_streams leaves every test unseeded, so a test that never sets a see
 game each run; the Zombies yard test failed once in about 9000 seeds on CI, and nothing said which
 seed (bugs/2026-12-12-zombies-yard-test-played-the-zombies.md). The harness's
 pytest_runtest_makereport adds the seed to a failed test's report and its junit properties.
+
+The inner runs use pytest's default junit family, xunit2, whose schema has no testcase
+``<properties>``: pytest writes them anyway (``record_property`` warns about it), and CI's split
+machines write xunit1 (noxfile.py), where they are valid. The inner runs are serial
+(tests/inner_pytest_run.py turns xdist off); a worker's report carries ``user_properties`` to the
+controller as any report does.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from pathlib import Path
 
 import pytest
 
-from tests.harness import DRAWN_SEED_PROPERTY, DRAWN_SEED_SECTION
+from tests.harness import DRAWN_SEED_PROPERTY, DRAWN_SEED_SECTION, drawn_seed_note
 from tests.inner_pytest_run import run_inner_pytest
+from tests.stand_in_games import write_stand_in_game
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0
-# The seed the inner tests' secrets draw returns, and the seed one of them gives itself
+# The seeds the inner tests' secrets draws return, and the seed one of them gives itself
 DRAWN_SEED = 4242424242
+TEARDOWN_DRAWN_SEED = 5151515151
+BOTH_DRAWN_SEED = 6161616161
 GIVEN_SEED = 7
 
 INNER_TESTS = f"""
+import pytest
+
 from glitchygames import randomness
 
 
-def draw_unseeded(mocker):
-    mocker.patch.object(randomness.secrets, 'randbits', return_value={DRAWN_SEED})
+def draw_unseeded(mocker, seed):
+    mocker.patch.object(randomness.secrets, 'randbits', return_value=seed)
     return randomness.random_stream('inner').random()
 
 
+@pytest.fixture
+def fails_in_teardown():
+    yield
+    raise RuntimeError('planted teardown failure')
+
+
 def test_draws_and_fails(mocker):
-    draw_unseeded(mocker)
+    draw_unseeded(mocker, {DRAWN_SEED})
     assert False, 'planted failure'
 
 
 def test_draws_and_passes(mocker):
-    draw_unseeded(mocker)
+    draw_unseeded(mocker, {DRAWN_SEED})
 
 
 def test_seeds_itself_and_fails(mocker):
-    draw_unseeded(mocker)
+    draw_unseeded(mocker, {DRAWN_SEED})
     randomness.reset_streams(seed={GIVEN_SEED})
     randomness.random_stream('inner').random()
     assert False, 'planted failure'
 
 
 def test_draws_nothing_and_fails():
+    assert False, 'planted failure'
+
+
+def test_draws_and_fails_in_teardown(mocker, fails_in_teardown):
+    draw_unseeded(mocker, {TEARDOWN_DRAWN_SEED})
+
+
+def test_draws_and_fails_in_call_and_teardown(mocker, fails_in_teardown):
+    draw_unseeded(mocker, {BOTH_DRAWN_SEED})
     assert False, 'planted failure'
 """
 
@@ -77,11 +105,16 @@ def junit_properties(path: Path) -> dict[str, list[tuple[str, str]]]:
     return properties
 
 
-def test_only_a_failed_test_that_drew_its_seed_reports_it(pytester, monkeypatch):
-    """The seed is named in the failure and in junit; a pass, a given seed or no draw add none."""
+def use_dummy_drivers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the inner run the project on its path and SDL's dummy drivers."""
     monkeypatch.setenv('PYTHONPATH', str(PROJECT_ROOT))
     monkeypatch.setenv('SDL_VIDEODRIVER', 'dummy')
     monkeypatch.setenv('SDL_AUDIODRIVER', 'dummy')
+
+
+def test_only_a_failed_test_that_drew_its_seed_reports_it(pytester, monkeypatch):
+    """A failure in call or teardown names the seed once; a pass, a given seed or no draw don't."""
+    use_dummy_drivers(monkeypatch)
     tests = pytester.makepyfile(test_drawn_seed=INNER_TESTS)
     junit = pytester.path / 'junit.xml'
 
@@ -92,19 +125,89 @@ def test_only_a_failed_test_that_drew_its_seed_reports_it(pytester, monkeypatch)
         timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
-    result.assert_outcomes(passed=1, failed=3)
+    result.assert_outcomes(passed=2, failed=4, errors=2)
     output = result.stdout.str()
-    assert output.count(DRAWN_SEED_SECTION) == 1
-    result.stdout.fnmatch_lines([
-        f'*{DRAWN_SEED_SECTION}*',
-        (
-            f'master seed {DRAWN_SEED}, drawn at random: replay with '
-            f'glitchygames.randomness.reset_streams(seed={DRAWN_SEED})*'
-        ),
-    ])
+    for seed in (DRAWN_SEED, TEARDOWN_DRAWN_SEED, BOTH_DRAWN_SEED):
+        assert output.count(drawn_seed_note(seed=seed)) == 1, seed
+    assert output.count(DRAWN_SEED_SECTION) == 3
     assert junit_properties(junit) == {
         'test_draws_and_fails': [(DRAWN_SEED_PROPERTY, str(DRAWN_SEED))],
         'test_draws_and_passes': [],
         'test_seeds_itself_and_fails': [],
         'test_draws_nothing_and_fails': [],
+        'test_draws_and_fails_in_teardown': [(DRAWN_SEED_PROPERTY, str(TEARDOWN_DRAWN_SEED))],
+        'test_draws_and_fails_in_call_and_teardown': [(DRAWN_SEED_PROPERTY, str(BOTH_DRAWN_SEED))],
     }
+
+
+# An inner test that runs the stand-in game through a GameEngine given no seed (unless
+# REPLAY_SEED names one), writes what the run played to RUN_RESULT, and fails
+ENGINE_TEST = """
+import json
+import os
+from pathlib import Path
+
+from glitchygames.engine import GameEngine
+from glitchygames.replay.tools.golden_traces import command_line
+from {package} import {scene_name}
+
+# Headless: a plain window, as SDL's dummy driver has no renderer for a SCALED one
+ARGUMENTS = ['--headless', '--log-level', 'warning']
+
+
+def test_an_engine_run_fails():
+    replay_seed = os.environ.get('REPLAY_SEED')
+    seed_arguments = [] if replay_seed is None else ['--random-seed', replay_seed]
+    with command_line([*ARGUMENTS, *seed_arguments]):
+        engine = GameEngine(game={scene_name})
+    engine.start()
+    scene = engine.running_game.instance
+    Path(os.environ['RUN_RESULT']).write_text(
+        json.dumps({{'seed': engine.random_seed, 'mover_x': scene.mover.rect.x}}),
+        encoding='utf-8',
+    )
+    assert False, 'planted failure'
+"""
+# The reported seed in the note (drawn_seed_note's first words)
+REPORTED_SEED = re.compile(r'master seed (\d+), drawn at random')
+
+
+def test_a_failed_engine_run_names_the_engines_seed_and_it_replays_the_run(
+    pytester, monkeypatch, tmp_path
+):
+    """A GameEngine given no seed draws one; the failure names it, and --random-seed replays it.
+
+    The replay is a second inner run of the same test given that seed: it plays the same game
+    (the stand-in's mover steps by draws from the seeded stream) and, its seed given, is not named.
+    """
+    game = write_stand_in_game(directory=tmp_path / 'install', package='stand_in_seeded')
+    use_dummy_drivers(monkeypatch)
+    monkeypatch.setenv(
+        'PYTHONPATH', os.pathsep.join((str(game.install_directory), str(PROJECT_ROOT)))
+    )
+    tests = pytester.makepyfile(
+        test_engine_seed=ENGINE_TEST.format(package=game.package, scene_name=game.scene_name)
+    )
+    first_result = tmp_path / 'first.json'
+    monkeypatch.setenv('RUN_RESULT', str(first_result))
+
+    first = run_inner_pytest(
+        pytester=pytester, arguments=[str(tests)], timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS
+    )
+
+    first.assert_outcomes(failed=1)
+    played = json.loads(first_result.read_text(encoding='utf-8'))
+    reported = REPORTED_SEED.findall(first.stdout.str())
+    assert reported == [str(played['seed'])]
+    assert drawn_seed_note(seed=played['seed']) in first.stdout.str()
+
+    replay_result = tmp_path / 'replay.json'
+    monkeypatch.setenv('RUN_RESULT', str(replay_result))
+    monkeypatch.setenv('REPLAY_SEED', reported[0])
+    replay = run_inner_pytest(
+        pytester=pytester, arguments=[str(tests)], timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS
+    )
+
+    replay.assert_outcomes(failed=1)
+    assert json.loads(replay_result.read_text(encoding='utf-8')) == played
+    assert DRAWN_SEED_SECTION not in replay.stdout.str()

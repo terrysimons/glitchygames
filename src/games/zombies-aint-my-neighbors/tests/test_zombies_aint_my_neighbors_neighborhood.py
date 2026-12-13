@@ -275,11 +275,13 @@ def test_kids_never_leave_the_yard(seed_case, request):
         dex.world_y = corner_y + inward_y * inset
         hold(scancodes=set(keys))
         run(scene, seconds=push_seconds)
+        # The test's premise, checked first: a zombie in the yard is a broken premise (zombies
+        # come sooner than SPAWN_MINIMUM_SECONDS), not a seed to save
+        premise = f'a zombie came by {scene.game_time:.2f} s: the push must end before any can'
+        assert scene.zombies == [], premise
         assert (dex.world_x, dex.world_y) == (corner_x, corner_y), note
 
-    # The test's premise: no zombie has come yet
-    assert scene.game_time < SPAWN_MINIMUM_SECONDS, note
-    assert scene.zombies == [], note
+    assert scene.game_time < SPAWN_MINIMUM_SECONDS
 
 
 @pytest.mark.parametrize(

@@ -38,9 +38,13 @@
   2. `glitchygames.randomness.drawn_master_seed()`: the master seed when it was drawn from
      `secrets`, None when given (a per-context `drawn_seed` field beside `seed`).
   3. `tests/harness.py` `pytest_runtest_makereport`: a failed test whose seed was drawn gets a
-     `drawn random seed` report section (how to replay it) and a `drawn_random_seed` junit
-     property. Tested by an inner pytester run (`tests/test_harness_reports_a_drawn_seed.py`):
-     only the failed test that drew is named; a pass, a given seed and no draw add nothing.
+     `drawn random seed` report section and a `drawn_random_seed` junit property. The note gives
+     both replay routes: `reset_streams(seed=N)` for a test that draws directly, and
+     `random_seed=N` (`--random-seed N`) for one that builds a GameEngine, which draws its own
+     seed over any `reset_streams`. A teardown failure names the seed kept at the end of the
+     call. Tested by inner pytester runs (`tests/test_harness_reports_a_drawn_seed.py`): only
+     failed tests that drew are named, once each; a stand-in GameEngine's failure names the
+     engine's seed, and a rerun under `--random-seed` with it plays the same run.
 - **Siblings**: Zombies' five unseeded long-gameplay tests passed 300 seeds each in triage (not a
   proof). Other members' unseeded gameplay tests are listed in the fix report
   (`.ledger/briefs/item-zombies-yard-test-fix-report.md`); the harness report now covers them all
