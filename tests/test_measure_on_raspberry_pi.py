@@ -438,11 +438,7 @@ def test_the_pis_rows_are_fetched_at_the_same_time_and_staged_once(
     real_fetch = measure_on_raspberry_pi._fetch_rows
 
     def fetch_once_both_are_fetching(**arguments):
-        try:
-            wait_at_barrier(barrier=both_fetching, what="the other Pi's fetch starting")
-        except pytest.fail.Exception as failure:
-            hung.append(str(failure))
-            raise
+        wait_at_barrier(barrier=both_fetching, what="the other Pi's fetch starting", failures=hung)
         return real_fetch(**arguments)
 
     mocker.patch.object(measure_on_raspberry_pi, '_fetch_rows', fetch_once_both_are_fetching)

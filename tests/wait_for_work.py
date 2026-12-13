@@ -47,7 +47,11 @@ def wait_until(
 
 
 def wait_at_barrier(
-    *, barrier: threading.Barrier, what: str, seconds: float = WAIT_SECONDS
+    *,
+    barrier: threading.Barrier,
+    what: str,
+    seconds: float = WAIT_SECONDS,
+    failures: list[str] | None = None,
 ) -> None:
     """Wait at a barrier for the other parties; fail as hung, not as a broken barrier.
 
@@ -55,9 +59,15 @@ def wait_at_barrier(
         barrier: The barrier the parties meet at.
         what: What the other parties were expected to do, for the failure message.
         seconds: The hang backstop.
+        failures: Where to record the failure message. Pass it from a worker thread: there
+            ``pytest.fail`` ends only that thread, so the caller must carry the failure to the
+            main thread (assert the list is empty before the result's own assertions).
 
     """
     try:
         barrier.wait(timeout=seconds)
     except threading.BrokenBarrierError:
-        pytest.fail(f'hung: {what} did not happen within {seconds} s')
+        message = f'hung: {what} did not happen within {seconds} s'
+        if failures is not None:
+            failures.append(message)
+        pytest.fail(message)

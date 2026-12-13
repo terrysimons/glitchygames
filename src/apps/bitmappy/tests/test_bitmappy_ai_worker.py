@@ -4,6 +4,7 @@ The AI client that answers requests is always a local fake standing in for the l
 service's client (the network boundary). No test sends a real AI request or opens a connection.
 """
 
+import itertools
 import logging
 import os
 import queue
@@ -39,13 +40,15 @@ def isolate_the_ai_worker_logger(mocker):
 
 
 @pytest.fixture(autouse=True)
-def an_api_call_that_takes_no_time(mocker):
+def an_api_call_that_takes_a_quarter_second(mocker):
     """The call's duration is read from a clock the test controls, so the logged text is exact.
 
-    The worker logs "after %.2f seconds" from two ``clock.measured_seconds()`` reads: a real
+    The worker logs "after %.2f seconds" from exactly two ``clock.measured_seconds()`` reads per
+    call (its start, then its end, on the failing and the succeeding path alike), so the clock
+    answers 1.0 then 1.25 for every call: 0.25 seconds, which also checks the subtraction. A real
     clock gave 0.00 on one machine and 0.01 on a Windows runner (#348's machine 2).
     """
-    mocker.patch('glitchygames.clock.measured_seconds', return_value=0.0)
+    mocker.patch('glitchygames.clock.measured_seconds', side_effect=itertools.cycle([1.0, 1.25]))
 
 
 def _response_with_content(content: str | None) -> SimpleNamespace:
@@ -208,7 +211,7 @@ class TestMakeAiApiCall:
         ]
         assert [record.levelno for record in argument_records] == [logging.DEBUG]
 
-    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.00 seconds')
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
     def test_failed_call_is_reraised(self):
         """An error from the API propagates to the retry logic."""
         completions = FakeCompletions(error=ConnectionError('down'))
@@ -216,7 +219,7 @@ class TestMakeAiApiCall:
         with pytest.raises(ConnectionError, match='down'):
             ai_worker._make_ai_api_call(_request(), _client_with(completions), LOG)
 
-    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.00 seconds')
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
     def test_failed_call_is_logged_once(self, caplog):
         """A failed call logs one error record with its traceback (BUGS.md #178 item 8)."""
         completions = FakeCompletions(error=ConnectionError('down'))
@@ -228,7 +231,7 @@ class TestMakeAiApiCall:
         assert len(error_records) == 1
         assert error_records[0].exc_info is not None
 
-    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.00 seconds')
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
     def test_completions_without_create_fails(self):
         """A client with no create() cannot make the call."""
         with pytest.raises(AttributeError):
@@ -327,7 +330,7 @@ class TestProcessAiRequest:
     @pytest.mark.expected_log(
         'ERROR', 'test.ai_worker', 'AI request failed permanently (not retryable): bad request'
     )
-    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.00 seconds')
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
     def test_api_error_becomes_an_error_response(self):
         """An error from the API is reported back as an error response, not raised."""
         completions = FakeCompletions(error=ValueError('bad request'))

@@ -301,11 +301,7 @@ def test_removals_on_several_threads_are_all_recorded(recorder):
     before = newest_order(recorder)
 
     def record() -> None:
-        try:
-            wait_at_barrier(barrier=barrier, what='every recording thread starting')
-        except pytest.fail.Exception as failure:
-            hung.append(str(failure))
-            raise
+        wait_at_barrier(barrier=barrier, what='every recording thread starting', failures=hung)
         for _ in range(each):
             recorder.complete(recorder.begin(made_by='t', whole_dictionary=False, caller=None))
 

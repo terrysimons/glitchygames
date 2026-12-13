@@ -628,7 +628,7 @@ class TestProcessAiRequest:
         'AI request failed permanently (not retryable): Your credit balance is',
     )
     @pytest.mark.expected_log(
-        'ERROR', 'test.bitmappy_additional', 'API call failed after 0.00 seconds'
+        'ERROR', 'test.bitmappy_additional', 'API call failed after 0.25 seconds'
     )
     def test_api_exception_returns_error_response(self, logger, mocker):
         """Test that a provider exception becomes an error response instead of propagating.
@@ -637,8 +637,9 @@ class TestProcessAiRequest:
         loop's caught exception types, so propagating them kills the worker process and
         the UI never receives a response.
         """
-        # The duration the worker logs is read from this clock: fixed, so "0.00 seconds" is exact
-        mocker.patch('glitchygames.clock.measured_seconds', return_value=0.0)
+        # The duration the worker logs is read from this clock (its start, then its end): stepped,
+        # so "0.25 seconds" is exact
+        mocker.patch('glitchygames.clock.measured_seconds', side_effect=[1.0, 1.25])
         client = mocker.Mock()
         client.chat.completions.create.side_effect = ProviderStatusError(
             'Your credit balance is too low to access the Anthropic API.',

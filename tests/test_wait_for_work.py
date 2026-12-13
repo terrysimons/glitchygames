@@ -1,5 +1,6 @@
 """The shared wait for another thread's work: it ends on the result, and a deadline says hung."""
 
+import contextlib
 import threading
 
 import pytest
@@ -64,6 +65,26 @@ def test_a_barrier_nobody_else_reaches_says_hung_and_what_it_waited_for():
     """The backstop is a hung failure naming the party, not a broken barrier."""
     with pytest.raises(pytest.fail.Exception, match=r'hung: the other fetch did not happen'):
         wait_at_barrier(barrier=threading.Barrier(2), what='the other fetch', seconds=0.05)
+
+
+def test_a_barrier_failure_in_a_worker_is_recorded_for_the_main_thread():
+    """In a worker, ``pytest.fail`` ends only that thread: the message is in ``failures``."""
+    failures: list[str] = []
+
+    def lone_party() -> None:
+        with contextlib.suppress(pytest.fail.Exception):
+            wait_at_barrier(
+                barrier=threading.Barrier(2),
+                what='the other fetch',
+                seconds=0.05,
+                failures=failures,
+            )
+
+    worker = threading.Thread(target=lone_party)
+    worker.start()
+    worker.join()
+
+    assert failures == ['hung: the other fetch did not happen within 0.05 s']
 
 
 def test_a_condition_already_true_returns_at_once():
