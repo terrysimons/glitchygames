@@ -277,7 +277,7 @@ games ship member packages. Demos have no browser build.
 uv lock                                     # then read its diff: only the new member
 uv sync --all-extras --all-groups --all-packages
 uv run --extra dev nox -s format-code lint-code lint-dependencies
-uv run basedpyright && uv run nox -s static-analysis-ty
+uv run nox -s static-analysis    # basedpyright (the gate's fixed heap) and ty
 uv run pytest --dummy-only --no-cov -q src/<layer>/<member>/tests
 # The configuration guards and the hand-written tables
 uv run pytest --dummy-only --no-cov -q tests/test_suite_collection.py \

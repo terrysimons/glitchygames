@@ -105,6 +105,39 @@ def modules_loaded_twice(*, roots: Iterable[Path]) -> list[str]:
     return sorted(twice)
 
 
+def packages_holding_other_copies(*, roots: Iterable[Path]) -> list[str]:
+    """Return the modules a project package holds in a copy ``sys.modules`` does not.
+
+    The cheap form of ``modules_loaded_twice`` that the harness runs after every test (about
+    0.3 ms against 70 ms, measured): a normal import binds the module as its package's
+    attribute, so a module held but dropped from ``sys.modules`` is seen from its package alone.
+    A holder that is no package, whose package attribute is gone as well, is not seen here (the
+    full check, at a run's start and at each inner run's start, still sees it).
+
+    Args:
+        roots: The directories whose modules are the project's.
+
+    Returns:
+        The copied modules' names, sorted, each once.
+
+    """
+    resolved_roots = tuple(root.resolve() for root in roots)
+    twice: set[str] = set()
+    for package in list(sys.modules.values()):
+        # A package has a __path__; this tells it from a module without touching its file
+        if not isinstance(getattr(package, '__path__', None), (list, tuple)):
+            continue
+        for value in list(getattr(package, '__dict__', {}).values()):
+            if (
+                isinstance(value, types.ModuleType)
+                and sys.modules.get(value.__name__) is not value
+                and not value.__name__.endswith(SCRIPT_MODULE_SUFFIX)
+                and _is_under(module=value, roots=resolved_roots)
+            ):
+                twice.add(value.__name__)
+    return sorted(twice)
+
+
 def modules_loaded_twice_message(*, names: list[str]) -> str:
     """Say which modules are loaded twice, why that breaks tests, and what to run instead.
 
