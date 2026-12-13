@@ -157,6 +157,8 @@ from tests.leaked_state_guard import (
     leak_message,
     watch_process_state,
 )
+from tests.platform_patched_imports_guard import PROCESS_RECORD as PLATFORM_PATCHED_IMPORTS
+from tests.platform_patched_imports_guard import STAND_IN_MODULES_MARKER_HELP
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import (
     SdlDriverState,
@@ -423,6 +425,7 @@ def pytest_configure(config):
         'spare core), so nox -s test and test-random run these alone, in one process, after '
         'the rest',
     )
+    config.addinivalue_line('markers', STAND_IN_MODULES_MARKER_HELP)
     if CANVAS_PATTERN is not DEFAULT_BACKGROUND_PATTERN:
         config.option.frame_markers_report_only = True
 
@@ -1131,6 +1134,9 @@ def _start_pygame_and_the_test_display() -> None:
 
 # The check of the process state watched since an item's setup began (tests/leaked_state_guard.py)
 PROCESS_STATE_CHECK_KEY: pytest.StashKey[LeakCheck] = pytest.StashKey()
+# Where the process's record of first imports under a patched sys.platform stood at an item's
+# setup, as tests/platform_patched_imports_guard.py describes
+PLATFORM_PATCHED_IMPORTS_WATCH_KEY: pytest.StashKey[int] = pytest.StashKey()
 
 
 def random_is_reseeded_for_each_test(*, config: pytest.Config) -> bool:
@@ -1150,8 +1156,9 @@ def random_is_reseeded_for_each_test(*, config: pytest.Config) -> bool:
 def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
     """Watch the process's state, and start every item on the canvas.
 
-    The watch is checked in pytest_runtest_teardown, for every item. The state an engine run
-    changes is first read here, before the first item's setup.
+    The watch, and the watch for first imports under a patched ``sys.platform``, are checked in
+    pytest_runtest_teardown, for every item. The state an engine run changes is first read here,
+    before the first item's setup.
 
     An item that is not a test function starts on the canvas, as every test function does. The
     canvas comes from ``ensure_pygame_graceful_quit``, an autouse fixture, and autouse fixtures
@@ -1174,6 +1181,7 @@ def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
     if not isinstance(item, pytest.Function):
         _start_pygame_and_the_test_display()
         show_canvas()
+    item.stash[PLATFORM_PATCHED_IMPORTS_WATCH_KEY] = PLATFORM_PATCHED_IMPORTS.watch()
     item.stash[PROCESS_STATE_CHECK_KEY] = watch_process_state(
         random_reseeded_for_each_test=random_is_reseeded_for_each_test(config=item.config),
         reset=functools.partial(
@@ -1213,6 +1221,11 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
 def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     """Check what a torn-down test left changed: engine and process state, the font probe.
 
+    Also what it imported: a module first imported while ``sys.platform`` was patched, from its
+    setup's start to its teardown's end (tests/platform_patched_imports_guard.py). Checked here,
+    with the item, rather than by an autouse fixture, which would see only its own span of the
+    item (autouse fixtures of one scope are ordered by name) and miss other fixtures' imports.
+
     Args:
         item: The test that has been torn down.
 
@@ -1229,6 +1242,11 @@ def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     twice = put_back_second_copies(roots=PROJECT_MODULE_ROOTS)
     if twice:
         problems.append(second_copy_message(test=item.nodeid, names=twice))
+    # No module first imported while sys.platform was patched, in setup, call or teardown: one
+    # would stay built for the faked platform (tests/platform_patched_imports_guard.py)
+    since = item.stash.get(PLATFORM_PATCHED_IMPORTS_WATCH_KEY, None)
+    if since is not None:
+        problems.extend(PLATFORM_PATCHED_IMPORTS.problems(test=item, since=since))
     warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
     if warmed is not None:
         probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)
