@@ -1145,6 +1145,37 @@ def test_the_cap_is_elapsed_time_not_a_count_of_polls():
     asyncio.run(scenario())
 
 
+def test_the_cap_warns_once_per_stretch_of_loading(caplog):
+    """R14: once when the cap is reached, again only after a settled or stopped reading."""
+    timers = ManualTimers()
+    calls = []
+    # Loading at 0 s, 5, 10 (the cap, 10 s), 15 and 20 (still capped), stopped, then a new stretch
+    answers = [LOADING, LOADING, LOADING, LOADING, LOADING, STOPPED, LOADING, LOADING, LOADING]
+
+    async def models_state():
+        return answers.pop(0)
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        watcher = asyncio.create_task(
+            tracker.watch_readiness(
+                models_state=models_state, poll_seconds=5.0, settle_cap_seconds=10.0
+            )
+        )
+        await timers.settle()
+        for _ in range(8):
+            await timers.pass_time(seconds=5.0)
+        watcher.cancel()
+        tracker.close()
+
+    with caplog.at_level(logging.WARNING, logger='glitchygames_ai_service.sessions'):
+        asyncio.run(scenario())
+
+    still_loading = [message for message in caplog.messages if 'still loading' in message]
+    # One for the first stretch (reached at its third reading), one for the second
+    assert len(still_loading) == 2
+
+
 def test_a_settled_reading_restarts_the_count_toward_the_cap():
     timers = ManualTimers()
     calls = []

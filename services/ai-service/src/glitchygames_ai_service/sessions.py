@@ -150,6 +150,7 @@ class SessionTracker:
 
         """
         unsettled_since: float | None = None
+        capped = False
         while True:
             try:
                 state = await models_state()
@@ -159,13 +160,18 @@ class SessionTracker:
             else:
                 if state is not ModelState.LOADING:
                     unsettled_since = None
+                    capped = False
                 else:
                     now = self.monotonic()
                     unsettled_since = now if unsettled_since is None else unsettled_since
                     if now - unsettled_since >= settle_cap_seconds:
-                        LOG.warning(
-                            'The AI models are still loading after %.0f s', now - unsettled_since
-                        )
+                        if not capped:
+                            # Once per stretch of loading, not at every poll that follows
+                            LOG.warning(
+                                'The AI models are still loading after %.0f s',
+                                now - unsettled_since,
+                            )
+                            capped = True
                         state = ModelState.READY
                 self.apply_models_state(state=state)
             await self.sleep(poll_seconds)
