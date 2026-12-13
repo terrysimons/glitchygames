@@ -12,7 +12,22 @@ Built from the page's and Pyodide's contracts, not from what the modules expect:
 - ``window.setInterval(callback, milliseconds)`` returns an id; ``clearInterval(id)`` stops it.
   The stand-in runs nothing on its own: ``run_interval_callbacks`` calls each live one once, as
   one period passing does, so no wall-clock time decides an outcome.
+- ``window.requestAnimationFrame(callback)`` calls the callback once, with the frame's timestamp
+  in milliseconds, at the next display frame; the stand-in runs nothing on its own:
+  ``run_animation_frame`` calls each pending callback once.
 - ``Date.now()`` is milliseconds; the stand-in's is set by the test (``StandInDate.milliseconds``).
+- ``navigator.clipboard`` exists only in a secure context: on a page served over plain HTTP the
+  property is absent and reading it raises ``AttributeError`` (``getattr(..., None)`` then gives
+  None). ``clipboard.writeText(text)`` returns a Promise: ``.catch(handler)`` calls the handler
+  with the rejection (Safari refuses a write outside the key's own handler).
+- A paste event's ``clipboardData.getData('text/plain')`` is a string, empty when the clipboard
+  held no text.
+- ``URL.createObjectURL(blob)`` returns a URL that works until ``URL.revokeObjectURL(url)``;
+  ``anchor.click()`` on an anchor with ``download`` starts a download of what its ``href`` names
+  at that moment (a revoked URL downloads nothing). ``setTimeout(callback, milliseconds)`` runs
+  nothing on its own: ``run_timeouts`` runs each pending one.
+- ``<input type=file>`` has a ``files`` FileList (empty until the player chooses); a chosen
+  ``File`` has a ``name`` (never a directory) and an async ``arrayBuffer()``.
 - ``pyodide.ffi.create_proxy`` wraps a callable for JavaScript; ``destroy()`` releases it, after
   which calling it fails (Pyodide raises "This borrowed proxy was automatically destroyed").
 """
@@ -89,9 +104,19 @@ class StandInElement:
         self.tag = tag
         self.id = element_id
         self.textContent = ''
+        # An <input>'s type and accept, an <a>'s href and download (empty until set)
+        self.type = ''
+        self.accept = ''
+        self.href = ''
+        self.download = ''
         self.style = StandInStyle()
         self.attributes: dict[str, str] = {}
         self.listeners: list[tuple[str, Callable[[object], None], object]] = []
+        # An <input type=file>'s FileList: empty until the player chooses
+        self.files = StandInFileList(files=[])
+        self.clicks = 0
+        # What a click does (an anchor with ``download`` starts one); set by the document
+        self.on_click: Callable[[StandInElement], None] | None = None
         # The DOM's names, bound to this element's methods
         self.setAttribute = self.set_attribute
         self.addEventListener = self.add_event_listener
@@ -106,11 +131,69 @@ class StandInElement:
         """Keep the listener."""
         self.listeners.append((event_type, listener, options))
 
+    def click(self) -> None:
+        """Click the element, as a script does."""
+        self.clicks += 1
+        if self.on_click is not None:
+            self.on_click(self)
+
     def dispatch(self, *, event_type: str) -> None:
         """Call each listener for ``event_type`` once, as the page does for one event."""
         for listened_type, listener, _options in list(self.listeners):
             if listened_type == event_type:
                 listener(types.SimpleNamespace(type=event_type))
+
+
+class StandInArrayBuffer:
+    """What ``file.arrayBuffer()`` resolves to: bytes with ``to_bytes()`` and ``byteLength``."""
+
+    def __init__(self, data: bytes) -> None:
+        """Hold the bytes."""
+        self.data = data
+        self.byteLength = len(data)  # the DOM's name
+
+    def to_bytes(self) -> bytes:
+        """Copy the contents into Python.
+
+        Returns:
+            The bytes.
+        """
+        return self.data
+
+
+class StandInFile:
+    """A ``File`` the player chose: a name (the browser gives no directory) and its bytes."""
+
+    def __init__(self, *, name: str, data: bytes) -> None:
+        """Make a file."""
+        self.name = name
+        self._data = data
+        self.arrayBuffer = self.array_buffer  # the DOM's name
+
+    async def array_buffer(self) -> StandInArrayBuffer:
+        """Read the contents (a Promise on the page).
+
+        Returns:
+            The contents.
+        """
+        return StandInArrayBuffer(self._data)
+
+
+class StandInFileList:
+    """A ``FileList``: ``length`` and ``item(index)``."""
+
+    def __init__(self, *, files: list[StandInFile]) -> None:
+        """Hold the chosen files (none: the player chose nothing)."""
+        self._files = files
+        self.length = len(files)
+
+    def item(self, index: int) -> StandInFile | None:
+        """Return the file at ``index``.
+
+        Returns:
+            The file, or None past the end (as the DOM's ``item``).
+        """
+        return self._files[index] if 0 <= index < len(self._files) else None
 
 
 class StandInBody:
@@ -144,6 +227,12 @@ class StandInDocument:
             self.get_element_by_id
         )
         self.createElement = self.create_element
+        self.addEventListener = self.add_event_listener
+        self.listeners: list[tuple[str, Callable[[object], None]]] = []
+        # Every element createElement made, in order (appended to the page or not)
+        self.created_elements: list[StandInElement] = []
+        # What a click on an anchor with ``download`` does (set by the page, which owns the URLs)
+        self.on_anchor_click: Callable[[StandInElement], None] | None = None
         for element in elements:
             self.body.appendChild(element)
         self.lookups: list[str] = []
@@ -166,7 +255,25 @@ class StandInDocument:
         Returns:
             The element, not yet in the page.
         """
-        return StandInElement(tag=tag)
+        element = StandInElement(tag=tag)
+        self.created_elements.append(element)
+        if tag == 'a':
+            element.on_click = self._click_anchor
+        return element
+
+    def _click_anchor(self, anchor: StandInElement) -> None:
+        if self.on_anchor_click is not None:
+            self.on_anchor_click(anchor)
+
+    def add_event_listener(self, event_type: str, listener: Callable[[object], None]) -> None:
+        """Keep the listener (``document.addEventListener``)."""
+        self.listeners.append((event_type, listener))
+
+    def dispatch(self, *, event_type: str, event: object) -> None:
+        """Call each listener for ``event_type`` once, with ``event``."""
+        for listened_type, listener in list(self.listeners):
+            if listened_type == event_type:
+                listener(event)
 
 
 class StandInProxy:
@@ -280,6 +387,7 @@ class StandInWindow:
         self.parent: StandInParentWindow | StandInWindow = StandInParentWindow() if framed else self
         self.intervals: dict[int, tuple[Callable[[], None], int]] = {}
         self.cleared_intervals: list[int] = []
+        self.animation_frame_callbacks: list[Callable[[float], None]] = []
         self.listeners: list[tuple[str, Callable[[object], None]]] = []
         self._next_interval_id = 1
         # The DOM's names, bound to this window's methods
@@ -287,6 +395,22 @@ class StandInWindow:
         self.clearInterval = self.clear_interval
         self.addEventListener = self.add_event_listener
         self.removeEventListener = self.remove_event_listener
+        self.requestAnimationFrame = self.request_animation_frame
+
+    def request_animation_frame(self, callback: Callable[[float], None]) -> int:
+        """Ask for ``callback`` at the next display frame (once).
+
+        Returns:
+            A request id.
+        """
+        self.animation_frame_callbacks.append(callback)
+        return len(self.animation_frame_callbacks)
+
+    def run_animation_frame(self, *, timestamp_milliseconds: float) -> None:
+        """One display frame arrives: each pending callback runs once, with its timestamp."""
+        pending, self.animation_frame_callbacks = self.animation_frame_callbacks, []
+        for callback in pending:
+            callback(timestamp_milliseconds)
 
     def post_message(self, message: object, target_origin: str) -> None:
         """Keep the message (a top page posting to itself)."""
@@ -386,13 +510,156 @@ class StandInUint8Array:
         self.data = bytes(data)
 
 
+class StandInPasteEvent:
+    """A paste event: ``clipboardData.getData('text/plain')`` is the text, '' when there is none."""
+
+    def __init__(self, *, text: str) -> None:
+        """Carry ``text``."""
+        self.clipboardData = types.SimpleNamespace(getData=lambda _format: text)  # the DOM's names
+
+
+class StandInRejectablePromise:
+    """A Promise from ``writeText``: ``.catch(handler)`` runs the handler if it is rejected."""
+
+    def __init__(self) -> None:
+        """Start with no handler and no rejection."""
+        self.handlers: list[Callable[[object], None]] = []
+        # ``catch`` is the DOM's name (a keyword-like word in Python, still a valid attribute)
+        self.catch = self.add_catch_handler
+
+    def add_catch_handler(self, handler: Callable[[object], None]) -> StandInRejectablePromise:
+        """Keep the handler.
+
+        Returns:
+            This promise (``catch`` returns a new promise on the page; nothing here reads it).
+        """
+        self.handlers.append(handler)
+        return self
+
+    def reject(self, *, error: object) -> None:
+        """Reject the promise: each handler gets the error."""
+        for handler in self.handlers:
+            handler(error)
+
+
+class StandInSystemClipboard:
+    """``navigator.clipboard``: ``writeText`` keeps the text and returns a Promise."""
+
+    def __init__(self) -> None:
+        """Start with nothing written."""
+        self.written: list[str] = []
+        self.promises: list[StandInRejectablePromise] = []
+        self.writeText = self.write_text  # the DOM's name
+
+    def write_text(self, text: str) -> StandInRejectablePromise:
+        """Write to the system clipboard.
+
+        Returns:
+            The write's Promise.
+        """
+        self.written.append(text)
+        promise = StandInRejectablePromise()
+        self.promises.append(promise)
+        return promise
+
+
+class StandInNavigator:
+    """``navigator``: ``clipboard`` is there only in a secure context, absent otherwise."""
+
+    def __init__(self, *, clipboard: StandInSystemClipboard | None) -> None:
+        """Hold the clipboard, or have none (reading it then raises AttributeError)."""
+        if clipboard is not None:
+            self.clipboard = clipboard
+
+    def __getattr__(self, name: str) -> Any:
+        """Reading a property the page lacks fails, as a JsProxy's does.
+
+        Raises:
+            AttributeError: Always (only called for names this object does not have).
+        """
+        message = f"'navigator' object has no attribute '{name}'"
+        raise AttributeError(message)
+
+
+class StandInBlob:
+    """A ``Blob``: the parts it was made from and its options."""
+
+    def __init__(self, parts: list[StandInUint8Array], options: dict[str, str]) -> None:
+        """Keep the parts and options."""
+        self.parts = parts
+        self.options = options
+
+    @classmethod
+    def new(cls, parts: list[StandInUint8Array], options: dict[str, str]) -> StandInBlob:
+        """Make a blob (Pyodide's ``js.Blob.new(parts, options)``).
+
+        Returns:
+            The blob.
+        """
+        return cls(parts, options)
+
+    @property
+    def contents(self) -> bytes:
+        """The blob's bytes: its parts joined.
+
+        Returns:
+            The bytes.
+        """
+        return b''.join(part.data for part in self.parts)
+
+
+class StandInUrl:
+    """``URL``: object URLs that work until revoked."""
+
+    def __init__(self) -> None:
+        """Start with no live URL."""
+        self.live: dict[str, StandInBlob] = {}
+        self.revoked: list[str] = []
+        self._next_number = 1
+        self.createObjectURL = self.create_object_url  # the DOM's names
+        self.revokeObjectURL = self.revoke_object_url
+
+    def create_object_url(self, blob: StandInBlob) -> str:
+        """Make a URL for the blob.
+
+        Returns:
+            The URL (``blob:`` and a unique tail).
+        """
+        url = f'blob:https://stand-in.example/{self._next_number}'
+        self._next_number += 1
+        self.live[url] = blob
+        return url
+
+    def revoke_object_url(self, url: str) -> None:
+        """Release the URL (an unknown one is ignored, as on the page)."""
+        self.live.pop(url, None)
+        self.revoked.append(url)
+
+
+class StandInDownload:
+    """One download the page started: the file name and what the URL held when it was clicked."""
+
+    def __init__(self, *, name: str, contents: bytes | None) -> None:
+        """Record it (``contents`` None: the URL was no longer live, so nothing downloaded)."""
+        self.name = name
+        self.contents = contents
+
+
 class StandInPage:
     """One page: its ``js`` module, ``pyodide.ffi`` and the objects behind them."""
 
-    def __init__(self, *, element_ids: tuple[str, ...] = (), framed: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        element_ids: tuple[str, ...] = (),
+        framed: bool = True,
+        secure_context: bool = True,
+    ) -> None:
         """Make a page holding elements with these ids (none: an empty page).
 
-        ``framed`` is whether another page embeds this one (``window.parent !== window``).
+        ``framed`` is whether another page embeds this one (``window.parent !== window``);
+        ``secure_context`` False is a page served over plain HTTP, which has no
+        ``navigator.clipboard``.
         """
         self.jsnull = StandInJsNull()
         self.document = StandInDocument(
@@ -404,6 +671,14 @@ class StandInPage:
         self.window = StandInWindow(framed=framed)
         self.date = StandInDate()
         self.proxies: list[StandInProxy] = []
+        self.system_clipboard = StandInSystemClipboard()
+        self.navigator = StandInNavigator(
+            clipboard=self.system_clipboard if secure_context else None
+        )
+        self.url = StandInUrl()
+        self.downloads: list[StandInDownload] = []
+        self.timeouts: list[tuple[Callable[[], None], int]] = []
+        self.document.on_anchor_click = self.start_download
         self.js = stand_in_module(
             'js',
             # Each read of js.window is a new proxy, so it is not an attribute (one object)
@@ -412,6 +687,10 @@ class StandInPage:
             Date=self.date,
             Array=StandInArray,
             Uint8Array=StandInUint8Array,
+            navigator=self.navigator,
+            Blob=StandInBlob,
+            URL=self.url,
+            setTimeout=self.set_timeout,
             Object=types.SimpleNamespace(new=types.SimpleNamespace, fromEntries=dict),
         )
         self.pyodide_ffi = stand_in_module(
@@ -420,6 +699,7 @@ class StandInPage:
             create_proxy=self.create_proxy,
             create_once_callable=self.create_proxy,
             JsException=StandInJsError,
+            to_js=stand_in_to_js,
         )
         self.pyodide = stand_in_module('pyodide', ffi=self.pyodide_ffi)
 
@@ -437,6 +717,30 @@ class StandInPage:
         message = f"module 'js' has no attribute '{name}'"
         raise AttributeError(message)
 
+    def start_download(self, anchor: StandInElement) -> None:
+        """Click on an anchor: a download starts when it has a ``download`` name."""
+        if not anchor.download:
+            return
+        blob = self.url.live.get(anchor.href)
+        self.downloads.append(
+            StandInDownload(name=anchor.download, contents=None if blob is None else blob.contents)
+        )
+
+    def set_timeout(self, callback: Callable[[], None], milliseconds: int) -> int:
+        """``setTimeout``: keeps the callback until ``run_timeouts``.
+
+        Returns:
+            A timer id.
+        """
+        self.timeouts.append((callback, milliseconds))
+        return len(self.timeouts)
+
+    def run_timeouts(self) -> None:
+        """Run each pending timeout once: their time has passed."""
+        pending, self.timeouts = self.timeouts, []
+        for callback, _milliseconds in pending:
+            callback()
+
     def create_proxy(self, function: Callable[..., Any]) -> StandInProxy:
         """``create_proxy``: a proxy the page keeps until destroyed.
 
@@ -446,6 +750,17 @@ class StandInPage:
         proxy = StandInProxy(function)
         self.proxies.append(proxy)
         return proxy
+
+
+def stand_in_to_js(value: object, *, dict_converter: Callable[..., Any] | None = None) -> object:
+    """``pyodide.ffi.to_js``: a dict goes through ``dict_converter`` (entries in), a list stays.
+
+    Returns:
+        The converted value.
+    """
+    if isinstance(value, dict) and dict_converter is not None:
+        return dict_converter(list(value.items()))
+    return value
 
 
 def stand_in_module(name: str, **attributes: object) -> types.ModuleType:

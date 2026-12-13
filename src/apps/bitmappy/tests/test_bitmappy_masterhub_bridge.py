@@ -273,3 +273,65 @@ def test_the_hub_can_go_quiet_and_come_back_twice(
         displays.append([banner.style.display for banner in banners(page=page, bridge=bridge)])
 
     assert displays == [['block'], ['none'], ['block'], ['none']]
+
+
+def hub_event(*, bridge: types.ModuleType, **fields: object) -> types.SimpleNamespace:
+    """Return a message event from the hub carrying ``fields`` (type, knob, delta, ...).
+
+    Returns:
+        The event.
+    """
+    return types.SimpleNamespace(data=types.SimpleNamespace(source=bridge.HUB_SOURCE, **fields))
+
+
+def test_a_hub_knob_turn_nudges_the_color_channel_it_drives(
+    mocker: MockerFixture, bitmap_editor: BitmapEditorScene
+):
+    """A knob_delta from the hub changes the editor's color: knob 2 is red, clamped to 0-255."""
+    page = StandInPage(framed=True)
+    bridge = load_bridge(mocker=mocker, page=page)
+    bridge.MasterHubBridge().install(bitmap_editor)
+    (_type, listener) = page.window.listeners[0]
+    red, green, blue, alpha = bitmap_editor.get_current_color()
+    start = (max(red, 20), green, blue, alpha)
+    bitmap_editor.apply_color(red=start[0], green=green, blue=blue, alpha=alpha)
+
+    listener(hub_event(bridge=bridge, type=bridge.KNOB_DELTA_TYPE, knob=2, delta=-10))
+    after_turn = bitmap_editor.get_current_color()
+    listener(hub_event(bridge=bridge, type=bridge.KNOB_DELTA_TYPE, knob=2, delta=-1000))
+
+    assert after_turn == (start[0] - 10, green, blue, alpha)
+    assert bitmap_editor.get_current_color() == (0, green, blue, alpha)
+
+
+def test_a_hub_fader_move_sets_the_color_it_drives(
+    mocker: MockerFixture, bitmap_editor: BitmapEditorScene
+):
+    """A fader message from the hub sets the color's alpha (fader 3), absolute 0-100."""
+    page = StandInPage(framed=True)
+    bridge = load_bridge(mocker=mocker, page=page)
+    bridge.MasterHubBridge().install(bitmap_editor)
+    (_type, listener) = page.window.listeners[0]
+    red, green, blue, _alpha = bitmap_editor.get_current_color()
+
+    listener(hub_event(bridge=bridge, type=bridge.FADER_TYPE, fader=3, position=0))
+
+    assert bitmap_editor.get_current_color() == (red, green, blue, 0)
+
+
+def test_a_second_word_from_a_connected_hub_keeps_it_connected_and_shows_no_banner(
+    mocker: MockerFixture, bitmap_editor: BitmapEditorScene
+):
+    """Once connected, further hub messages change nothing on the page (no banner is made)."""
+    page = StandInPage(framed=True)
+    bridge = load_bridge(mocker=mocker, page=page)
+    bridge.MasterHubBridge().install(bitmap_editor)
+    (_type, listener) = page.window.listeners[0]
+
+    listener(hub_message(bridge=bridge, message_type='pong'))
+    page.date.milliseconds += bridge.HEARTBEAT_INTERVAL_MS
+    listener(hub_message(bridge=bridge, message_type='pong'))
+    page.date.milliseconds += bridge.DISCONNECT_AFTER_MS - 1
+    page.window.run_interval_callbacks()
+
+    assert banners(page=page, bridge=bridge) == []

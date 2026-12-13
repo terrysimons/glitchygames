@@ -123,10 +123,31 @@ class StandInPyodideJs(types.ModuleType):
     FS: StandInFileSystem
 
 
+class StandInEventTarget:
+    """``window`` or ``document``: keeps the listeners added, and fires an event on demand."""
+
+    def __init__(self) -> None:
+        """Start with no listener."""
+        self.listeners: list[tuple[str, Callable[[object], None]]] = []
+        self.addEventListener = self.add_event_listener  # the DOM's name
+
+    def add_event_listener(self, event_type: str, listener: Callable[[object], None]) -> None:
+        """Keep the listener."""
+        self.listeners.append((event_type, listener))
+
+    def fire(self, *, event_type: str) -> None:
+        """Call each listener of ``event_type`` once, as the page does for one event."""
+        for listened_type, listener in list(self.listeners):
+            if listened_type == event_type:
+                listener(types.SimpleNamespace(type=event_type))
+
+
 class StandInJs(types.ModuleType):
-    """``js`` as far as browser_storage uses it: ``js.Object.new()`` for a mount's options."""
+    """``js`` as far as browser_storage uses it: a mount's options, ``window`` and ``document``."""
 
     Object: types.SimpleNamespace
+    window: StandInEventTarget
+    document: StandInEventTarget
 
 
 def stand_in_js() -> StandInJs:
@@ -137,6 +158,8 @@ def stand_in_js() -> StandInJs:
     """
     module = StandInJs('js')
     module.Object = types.SimpleNamespace(new=object)
+    module.window = StandInEventTarget()
+    module.document = StandInEventTarget()
     return module
 
 
@@ -158,10 +181,11 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
     pyodide.ffi = pyodide_ffi
     pyodide_js = StandInPyodideJs('pyodide_js')
     pyodide_js.FS = file_system
+    js_module = stand_in_js()
     mocker.patch.dict(
         'sys.modules',
         {
-            'js': stand_in_js(),
+            'js': js_module,
             'pyodide': pyodide,
             'pyodide.ffi': pyodide_ffi,
             'pyodide_js': pyodide_js,
@@ -615,3 +639,61 @@ def test_an_error_syncfs_never_throws_is_not_hidden(mocker: MockerFixture) -> No
 
     with pytest.raises(KeyError, match='a defect'):
         asyncio.run(storage.flush())
+
+
+def test_a_sync_callback_called_twice_settles_the_flush_once(mocker: MockerFixture) -> None:
+    """Emscripten calls the callback once; a repeat (even an error) cannot change the result."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+
+    def syncfs_calling_back_twice(populate: object, callback: Callable[[object], None]) -> None:
+        del populate
+        callback(file_system._jsnull)
+        callback(StandInErrnoError(errno.EIO))
+
+    mocker.patch.object(file_system, 'syncfs', syncfs_calling_back_twice)
+
+    assert asyncio.run(storage.flush()) is None
+
+
+def test_a_background_flush_writes_back_and_is_not_kept_after_it_ends(
+    mocker: MockerFixture,
+) -> None:
+    """flush_in_background starts a write-back at once, and holds nothing once it is done."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+
+    async def flush_without_waiting() -> tuple[int, int]:
+        storage.flush_in_background()
+        await run_until(lambda: len(file_system.pending_callbacks) == 1)
+        held_while_running = len(storage._pending_flushes)
+        await settle(storage=storage, file_system=file_system)
+        return held_while_running, len(storage._pending_flushes)
+
+    held_while_running, held_after = asyncio.run(flush_without_waiting())
+
+    assert file_system.write_backs == 1
+    assert held_while_running == 1
+    assert held_after == 0
+
+
+@pytest.mark.parametrize(
+    ('target_name', 'event_type'), [('window', 'pagehide'), ('document', 'visibilitychange')]
+)
+def test_hiding_the_page_starts_a_flush(
+    mocker: MockerFixture, *, target_name: str, event_type: str
+) -> None:
+    """The page's pagehide and visibilitychange events each start a write-back to IndexedDB."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    target: StandInEventTarget = getattr(storage.js, target_name)
+    storage.flush_on_page_hide()
+
+    async def hide_the_page() -> None:
+        target.fire(event_type=event_type)
+        await settle(storage=storage, file_system=file_system)
+
+    asyncio.run(hide_the_page())
+
+    assert file_system.write_backs == 1
+    assert sorted(
+        listened_type
+        for listened_type, _ in (*storage.js.window.listeners, *storage.js.document.listeners)
+    ) == ['pagehide', 'visibilitychange']
