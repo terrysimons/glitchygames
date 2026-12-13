@@ -601,6 +601,52 @@ def test_a_stop_signal_ignored_here_is_caught_while_the_child_is_created(mocker,
     assert handlers_afterwards == [signal.SIG_IGN, signal.SIG_IGN]
 
 
+def test_a_start_that_succeeds_ignores_the_stop_signals_here_again(
+    mocker, handlers_put_back, tmp_path
+):
+    """A real child starts, and this process ignores its ignored stop signals again afterwards.
+
+    On every platform: what is checked happens in this process, not in the child, so it needs no
+    inheritance (which Windows lacks). The test above checks the same restore when ``Popen``
+    raises; this one is the start that succeeds, the only one that runs on Windows (CI #356's
+    Windows coverage of the restore loop's normal exit).
+    """
+    del handlers_put_back
+    for name in IGNORABLE_STOP_SIGNAL_NAMES:
+        signal.signal(getattr(signal, name), signal.SIG_IGN)
+    real_popen = subprocess.Popen
+    handlers_during_popen: list[list[object]] = []
+
+    def popen_noting_the_handlers(*arguments: Any, **keywords: Any) -> subprocess.Popen[str]:
+        """The real ``Popen``, after noting the stop signals' handlers as it is called.
+
+        Returns:
+            The started child.
+
+        """
+        handlers_during_popen.append([
+            signal.getsignal(getattr(signal, name)) for name in IGNORABLE_STOP_SIGNAL_NAMES
+        ])
+        return real_popen(*arguments, **keywords)
+
+    mocker.patch.object(subprocess, 'Popen', popen_noting_the_handlers)
+    with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
+        child = start_command(
+            command=[sys.executable, '-c', 'pass'], environment=os.environ, output=output
+        )
+        try:
+            returncode = child.wait(timeout=LAUNCH_TIMEOUT_SECONDS)
+        finally:
+            stop_command(process=child)
+    handlers_afterwards = [
+        signal.getsignal(getattr(signal, name)) for name in IGNORABLE_STOP_SIGNAL_NAMES
+    ]
+
+    assert returncode == 0
+    assert handlers_during_popen == [[process._ignore_while_starting] * 2]
+    assert handlers_afterwards == [signal.SIG_IGN, signal.SIG_IGN]
+
+
 # The name of the thread start_from_another_thread starts from, which the refusal names
 STARTING_THREAD_NAME = 'start-command-starter'
 
