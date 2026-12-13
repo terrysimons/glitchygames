@@ -27,7 +27,7 @@ import pytest
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames import ai_link, clock
+from glitchygames import ai_link
 from glitchygames.machine_state import in_continuous_integration
 from glitchygames.process import OutputCapture, run_command, stop_command
 from tests.ansible_inventory import every_host
@@ -40,6 +40,7 @@ from tests.ansible_rendering import (
     render_template,
     render_value,
 )
+from tests.wait_for_work import wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -5439,17 +5440,11 @@ def start_setup(*, setup: LinuxSetup, extra: dict[str, str]) -> subprocess.Popen
 
 
 def wait_until_downloading(*, setup: LinuxSetup) -> None:
-    """Wait until a running setup has called curl, so it holds the lock.
-
-    Raises:
-        TimeoutError: It never called curl.
-    """
-    for _ in range(600):
-        if any(call.startswith('curl') for call in setup.service.tool_calls()):
-            return
-        clock.raw_sleep(0.05)
-    message = 'setup never started downloading'
-    raise TimeoutError(message)
+    """Wait until a running setup has called curl, so it holds the lock."""
+    wait_until(
+        lambda: any(call.startswith('curl') for call in setup.service.tool_calls()),
+        what='the setup calling curl',
+    )
 
 
 def assert_no_lock_outside_the_user_root(*, setup: LinuxSetup) -> None:

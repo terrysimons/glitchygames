@@ -62,7 +62,11 @@ from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
 # Importing tests.module_copies_guard stops a run whose coverage names a dotted project source (it
 # loads the project twice); it must come before the engine is imported, whose second import of an
 # extension module (numpy) would fail this module's import before pytest_sessionstart's check
-from tests.module_copies_guard import stop_if_modules_are_loaded_twice  # isort: skip
+from tests.module_copies_guard import (  # isort: skip
+    modules_loaded_twice_message,
+    packages_holding_other_copies,
+    stop_if_modules_are_loaded_twice,
+)
 
 import pygame
 
@@ -146,6 +150,7 @@ from tests.garbage_collection import (
     release_test_instance,
 )
 from tests.git_environment import clear_git_repository_variables
+from tests.held_modules import keep_held_modules_in_patch_dict, keep_held_modules_in_pytester
 from tests.hidden_test_windows import hide_test_windows
 from tests.leaked_state_guard import (
     leak_message,
@@ -173,6 +178,13 @@ report_fatal_signals_with_faulthandler()
 # The repository and its own engine source (src/glitchygames): what a test means by "the
 # checkout", whichever copy of the engine is imported
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# The directories whose modules are the project's: the checkout's ``src`` and ``tests``, and the
+# engine's own directory (``nox -s test`` runs an installed copy)
+PROJECT_MODULE_ROOTS = (
+    PROJECT_ROOT / 'src',
+    PROJECT_ROOT / 'tests',
+    Path(glitchygames.__file__).resolve().parent,
+)
 CHECKOUT_ENGINE_DIRECTORY = PROJECT_ROOT / ENGINE_DIRECTORY
 # Windows can't run the stand-in AI control script (a POSIX shell script): there,
 # stand_in_ai_control_scripts runs its Python twin
@@ -395,6 +407,9 @@ def pytest_configure(config):
     """
     # This ensures that unhandled events cause tests to fail, catching bugs
     # The no_unhandled_events flag is enabled globally in mock_game fixture
+    # Every restore of sys.modules by patch.dict keeps the modules a surviving package holds
+    # (tests/held_modules.py); an inner run loading this harness again installs nothing more
+    config.add_cleanup(keep_held_modules_in_patch_dict())
     config.addinivalue_line(
         'markers',
         f"{BLACK_FRAME_EXPECTED_MARKER}(reason): the test's last frame looks entirely black by "
@@ -424,13 +439,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
     """
     del session
-    stop_if_modules_are_loaded_twice(
-        roots=(
-            PROJECT_ROOT / 'src',
-            PROJECT_ROOT / 'tests',
-            Path(glitchygames.__file__).resolve().parent,
-        )
-    )
+    stop_if_modules_are_loaded_twice(roots=PROJECT_MODULE_ROOTS)
 
 
 # Optional: a run may load the harness without the frame fingerprints plugin that specifies the
@@ -580,10 +589,16 @@ def inner_runs_keep_their_order(request: pytest.FixtureRequest, monkeypatch: pyt
     is untouched. Set after ``pytester`` is made: making it deletes ``PYTEST_ADDOPTS``, to
     keep the outer run's options out of inner runs.
 
+    Every snapshot of ``sys.modules`` pytester takes keeps the modules a surviving package holds
+    (tests/held_modules.py), so an inner run's first import of a project module leaves no
+    stale copy for the next inner run's start to stop on.
+
     The project also gets a configuration of its own (``give_project_its_own_config``), so an
     inner run never reads the repository's when the temporary folder lies inside it.
     """
     if 'pytester' in request.fixturenames:
+        # Before pytester is made: its first snapshot of sys.modules is taken then
+        keep_held_modules_in_pytester(monkeypatch=monkeypatch)
         pytester: pytest.Pytester = request.getfixturevalue('pytester')
         give_project_its_own_config(project=pytester.path)
         outer = os.environ.get('PYTEST_ADDOPTS', '')
@@ -1146,6 +1161,12 @@ def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     leaks = end_of_item_leaks(item=item)
     if leaks:
         problems.append(leak_message(test=item.nodeid, leaks=leaks))
+    # The cheap check, after every test: the test that leaves a second copy is the one named
+    twice = packages_holding_other_copies(roots=PROJECT_MODULE_ROOTS)
+    if twice:
+        problems.append(
+            f'{item.nodeid} left a module held twice: {modules_loaded_twice_message(names=twice)}'
+        )
     warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
     if warmed is not None:
         probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)

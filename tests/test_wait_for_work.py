@@ -1,0 +1,51 @@
+"""The shared wait for another thread's work: it ends on the result, and a deadline says hung."""
+
+import threading
+
+import pytest
+
+from tests.wait_for_work import WAIT_SECONDS, wait_until
+
+
+def test_a_wait_ends_when_the_work_makes_the_condition_true():
+    """The wait returns on the work's own result, however late it comes."""
+    done = threading.Event()
+    worker = threading.Thread(target=done.set)
+    worker.start()
+
+    wait_until(done.is_set, what='the worker finishing')
+
+    worker.join()
+    assert done.is_set()
+
+
+def test_a_condition_already_true_returns_at_once():
+    """No poll sleeps are needed for work that has finished."""
+    wait_until(lambda: True)
+
+
+def test_a_wait_that_runs_out_says_hung_and_what_it_waited_for():
+    """The deadline is only a backstop: running out fails as hung, naming the work."""
+    with pytest.raises(pytest.fail.Exception, match=r'hung: the worker finishing did not happen'):
+        wait_until(lambda: False, what='the worker finishing', seconds=0.05)
+
+
+def test_a_description_given_as_a_function_is_read_only_when_the_wait_ran_out():
+    """The failure's detail (a transcript, say) is built after the wait, not before it."""
+    reads = []
+
+    def describe() -> str:
+        reads.append('read')
+        return 'the late detail'
+
+    wait_until(lambda: True, what=describe)
+    assert reads == []
+
+    with pytest.raises(pytest.fail.Exception, match='the late detail'):
+        wait_until(lambda: False, what=describe, seconds=0.05)
+    assert reads == ['read']
+
+
+def test_the_backstop_is_long_enough_for_a_loaded_machine():
+    """A short backstop failed as a wrong result under load (bugs/2026-12-11-ai-link-stop...)."""
+    assert WAIT_SECONDS >= 60.0
