@@ -66,6 +66,7 @@ from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.children import game_entry_point
+from tests import ast_scanning
 from tests.ast_scanning import (
     MODULE_LEVEL,
     OS_STARTER_PREFIXES,
@@ -1782,21 +1783,46 @@ class TestBrowserCodePaths:
         assert desktop_only_reasons(closure=closure) == ['deep_m.n.o.title -> deep_m.n.o -> httpx2']
 
     def test_a_lookup_error_names_the_entry_point_and_the_module(self, tmp_path, mocker):
-        """An import-system error while looking a module up says which entry point and module."""
+        """An error looking up a parent says which entry point was read and which module failed."""
         (tmp_path / 'named_game').mkdir()
         (tmp_path / 'named_game' / '__init__.py').write_text('')
         (tmp_path / 'named_game' / 'title.py').write_text('')
-        mocker.patch(
-            'tests.ast_scanning.module_source',
-            side_effect=ModuleNotFoundError("'x' must be imported before finding 'x.y'"),
-        )
+        real_module_source = ast_scanning.module_source
 
-        with pytest.raises(ModuleNotFoundError, match=r"'named_game\.title'.*'named_game\.title'"):
+        def refuse_the_parent(*, module_name, search_locations=None):
+            if module_name == 'named_game':
+                message = "'x' must be imported before finding 'x.y'"
+                raise ModuleNotFoundError(message)
+            return real_module_source(module_name=module_name, search_locations=search_locations)
+
+        mocker.patch('tests.ast_scanning.module_source', side_effect=refuse_the_parent)
+
+        with pytest.raises(ModuleNotFoundError) as raised:
             import_closure(
                 entry_points=['named_game.title'],
                 followed_packages=frozenset({'named_game'}),
                 search_locations=[str(tmp_path)],
             )
+
+        message = str(raised.value)
+        assert "entry point 'named_game.title': cannot find module 'named_game' " in message
+        assert raised.value.name == 'named_game'
+
+    def test_a_lookup_error_on_the_entry_point_itself_names_it_once(self, tmp_path, mocker):
+        """When the entry point is the module that fails, its name is not repeated."""
+        mocker.patch(
+            'tests.ast_scanning.module_source',
+            side_effect=ModuleNotFoundError("'x' must be imported before finding 'x.y'"),
+        )
+
+        with pytest.raises(ModuleNotFoundError) as raised:
+            import_closure(
+                entry_points=['solo_game.title'],
+                followed_packages=frozenset({'solo_game'}),
+                search_locations=[str(tmp_path)],
+            )
+
+        assert str(raised.value).count("'solo_game.title'") == 1
 
     def test_a_missing_entry_point_is_named_even_when_its_parent_package_exists(self, tmp_path):
         """A mistyped entry point is an error naming it, not a bare KeyError from its parent."""

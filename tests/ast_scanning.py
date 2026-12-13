@@ -697,10 +697,12 @@ def _source_of(
     try:
         return module_source(module_name=module_name, search_locations=search_locations)
     except ModuleNotFoundError as error:
-        message = (
-            f'reading the closure of entry point {entry_point!r}: cannot find module '
-            f'{module_name!r} ({error})'
+        what = (
+            'cannot find it'
+            if module_name == entry_point
+            else f'cannot find module {module_name!r}'
         )
+        message = f'reading the closure of entry point {entry_point!r}: {what} ({error})'
         raise ModuleNotFoundError(message, name=module_name) from error
 
 
