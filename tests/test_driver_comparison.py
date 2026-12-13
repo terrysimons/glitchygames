@@ -45,6 +45,7 @@ from tests.driver_comparison import (
     split_workers,
 )
 from tests.sdl_defaults import SDL_DRIVER_VARIABLES
+from tests.signal_handlers import LAUNCHER_SIGINT, sigint_as_launched
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -475,12 +476,20 @@ def written_pid(*, path: Path, log_path: Path) -> int:
 class TestStoppingTheNativeRun:
     """Stopping the native run lets its tests clean up: nothing they started is left running."""
 
-    def test_a_stopped_native_run_leaves_no_process_its_tests_started(self, request, tmp_path):
+    @LAUNCHER_SIGINT
+    def test_a_stopped_native_run_leaves_no_process_its_tests_started(
+        self, request, tmp_path, launcher_ignores_sigint
+    ):
         """``stop_native_run`` stops the run as Ctrl-C does, so every test's cleanup runs.
 
         It stopped the run's group with SIGTERM, which pytest does not handle: each xdist worker
         died at once, no ``finally`` ran, and a child a test had started in a session of its own
         (outside the group) was left running (BUGS.md #275; the triage reproduced it 4 of 4).
+
+        Also with SIGINT ignored where the run is started, as under a gate launched with
+        ``cmd &``: ``start_command`` starts the run with SIGINT at its default, so the SIGINT
+        still reaches every worker (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-
+        load.md).
         """
         (tmp_path / 'pytest.ini').write_text('[pytest]\n', encoding='utf-8')
         (tmp_path / 'test_stand_in.py').write_text(TEST_STARTING_A_SESSION_CHILD, encoding='utf-8')
@@ -492,24 +501,25 @@ class TestStoppingTheNativeRun:
             output=tmp_path / 'comparison',
         )
         comparison.native_log = (tmp_path / 'native.log').open('w', encoding='utf-8')
-        comparison.native_process = start_command(
-            command=[
-                sys.executable,
-                '-m',
-                'pytest',
-                '-c',
-                str(tmp_path / 'pytest.ini'),
-                '--rootdir',
-                str(tmp_path),
-                '-p',
-                'no:cacheprovider',
-                '-n',
-                '2',
-                str(tmp_path / 'test_stand_in.py'),
-            ],
-            environment={**os.environ, 'STAND_IN_CHILD_PID': str(child_pid_path)},
-            output=comparison.native_log,
-        )
+        with sigint_as_launched(ignored=launcher_ignores_sigint):
+            comparison.native_process = start_command(
+                command=[
+                    sys.executable,
+                    '-m',
+                    'pytest',
+                    '-c',
+                    str(tmp_path / 'pytest.ini'),
+                    '--rootdir',
+                    str(tmp_path),
+                    '-p',
+                    'no:cacheprovider',
+                    '-n',
+                    '2',
+                    str(tmp_path / 'test_stand_in.py'),
+                ],
+                environment={**os.environ, 'STAND_IN_CHILD_PID': str(child_pid_path)},
+                output=comparison.native_log,
+            )
         child_pid = None
         try:
             child_pid = written_pid(path=child_pid_path, log_path=tmp_path / 'native.log')

@@ -1715,6 +1715,52 @@ class TestBrowserCodePaths:
             'parent_game.title -> parent_game -> httpx2'
         ]
 
+    def test_nested_parent_packages_are_chained_in_the_order_they_load(self, tmp_path):
+        """``outer.inner.title`` runs ``outer`` then ``outer.inner``: the chain says so."""
+        package = tmp_path / 'nested_game'
+        (package / 'inner').mkdir(parents=True)
+        (package / '__init__.py').write_text('')
+        (package / 'inner' / '__init__.py').write_text('import httpx2\n')
+        (package / 'inner' / 'title.py').write_text('class Title: ...\n')
+
+        closure = import_closure(
+            entry_points=['nested_game.inner.title'],
+            followed_packages=frozenset({'nested_game'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == [
+            'nested_game.inner.title -> nested_game -> nested_game.inner -> httpx2'
+        ]
+
+    def test_a_parent_without_an_init_file_is_skipped_in_the_chain(self, tmp_path):
+        """A namespace parent runs no ``__init__``: the chain links to the nearest real one."""
+        inner = tmp_path / 'ns' / 'inner'
+        inner.mkdir(parents=True)
+        (inner / '__init__.py').write_text('import httpx2\n')
+        (inner / 'title.py').write_text('class Title: ...\n')
+
+        closure = import_closure(
+            entry_points=['ns.inner.title'],
+            followed_packages=frozenset({'ns'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == ['ns.inner.title -> ns.inner -> httpx2']
+
+    def test_a_missing_entry_point_is_named_even_when_its_parent_package_exists(self, tmp_path):
+        """A mistyped entry point is an error naming it, not a bare KeyError from its parent."""
+        package = tmp_path / 'typo_game'
+        package.mkdir()
+        (package / '__init__.py').write_text('')
+
+        with pytest.raises(ModuleNotFoundError, match=r"entry point 'typo_game\.titel'"):
+            import_closure(
+                entry_points=['typo_game.titel'],
+                followed_packages=frozenset({'typo_game'}),
+                search_locations=[str(tmp_path)],
+            )
+
     def test_an_import_that_does_not_run_as_the_module_loads_is_not_followed(self, tmp_path):
         """A function body's import and a TYPE_CHECKING block's never run on loading."""
         package = tmp_path / 'lazy_game'

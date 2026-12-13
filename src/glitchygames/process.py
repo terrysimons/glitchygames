@@ -7,7 +7,14 @@ the replay pytest plugin (glitchygames/testing/replays.py) and the driver compar
 suite's driver comparison (tests/driver_comparison.py) runs the suite on the native driver
 alongside the dummy run, and ``stop_command`` ends that child with every process it started.
 Children get an argument list, never a shell, with the environment in place before the child's
-interpreter starts.
+interpreter starts. ``run_command``'s child keeps every signal this process ignores (``nohup``);
+``start_command``'s, in a session of its own, starts with the stop signals at their default
+(``STOP_SIGNALS``), so ``stop_command``'s first signal reaches it however this process was
+launched (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md). Each of a
+``start_command`` child's streams names its own destination: standard output a file or a pipe
+(``output``), standard error merged into it, a pipe or a file of its own (``errors``, with
+``StartOptions.error_file``), standard input this process's or a pipe (``StartOptions``), as
+scripts/ai_behaviour/paired.py's workers talk over pipes and log to a file.
 
 The engine's child commands are its own command line with options changed, and the helpers here
 are the one way they are changed (``without_option``, ``with_options_appended``): options are
@@ -27,13 +34,13 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] — runs the eng
 import sys
 import threading
 from enum import StrEnum
-from typing import TYPE_CHECKING, NamedTuple, TextIO
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, NamedTuple, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PlainValidator
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
-    from pathlib import Path
+    from collections.abc import Callable, Generator, Mapping, Sequence
     from types import FrameType
 
     # A signal's handling, as signal.getsignal reports it (None: set outside Python)
@@ -50,6 +57,9 @@ RunningProcess = subprocess.Popen
 # terminating signals the engine turns into SystemExit (game_engine.TERMINATING_SIGNAL_NAMES),
 # as this platform has them
 DEFERRED_SIGNAL_NAMES = ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK')
+# The signals stop_command sends first that a process can ignore (SIGKILL cannot be ignored):
+# start_command's child starts with each at its default (_stop_signals_at_their_default)
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 # How long stop_command lets a child end on its own before killing it
 STOP_GRACE_SECONDS = 10.0
 # How often stop_command looks again whether a stopped child's process group is gone
@@ -91,6 +101,16 @@ class ProcessGroupSurvivedError(RuntimeError):
     """A stopped child's process group still has processes a grace after it was killed."""
 
 
+class StartOffTheMainThreadError(RuntimeError):
+    """``start_command`` was called from a thread other than the main one (it started nothing).
+
+    A child gets the stop signals at their default only through handlers set for its start, and
+    only the main thread can set one (``_stop_signals_at_their_default``). The refusal does not
+    depend on the dispositions, so the suite sees a caller off the main thread on its first run,
+    however the run was launched.
+    """
+
+
 class OutputCapture(StrEnum):
     """What ``run_command`` does with a child's standard output and error.
 
@@ -111,17 +131,22 @@ class ErrorOutput(StrEnum):
     """Where a child ``start_command`` starts writes its standard error.
 
     Attributes:
-        WITH_OUTPUT: To the same file as its standard output.
+        WITH_OUTPUT: Merged into its standard output, wherever that goes: the ``output`` file,
+            or the output pipe when ``output`` is None.
         PIPED: To a pipe of its own, read from the process's ``stderr`` (a child whose
             standard error is a channel: Chrome prints its DevTools address there).
+        TO_FILE: To a file of its own, ``StartOptions.error_file`` (a child whose standard
+            output is a pipe of answers, its standard error a log: paired.py's workers).
 
     """
 
     WITH_OUTPUT = 'with-output'
     PIPED = 'piped'
+    TO_FILE = 'to-file'
 
 
-# The subprocess setting (stderr) that makes each ErrorOutput
+# The subprocess setting (stderr) that makes each ErrorOutput but TO_FILE (whose setting is the
+# file itself: _error_stream)
 ERROR_STREAMS: dict[ErrorOutput, int] = {
     ErrorOutput.WITH_OUTPUT: subprocess.STDOUT,
     ErrorOutput.PIPED: subprocess.PIPE,
@@ -149,6 +174,83 @@ class ChildStreams(BaseModel):
     standard_input: int | None = None
     standard_output: int | None = None
     standard_error: int | None = None
+
+
+class FileWithDescriptor(Protocol):
+    """A file the child can write to: what ``subprocess`` needs of one, a real descriptor.
+
+    An open file (``open()``, ``Path.open()``), a ``tempfile.TemporaryFile`` or
+    ``NamedTemporaryFile``, a binary file: anything whose ``fileno()`` names an open descriptor.
+    ``start_command``'s ``output`` and ``StartOptions.error_file`` both take one, and both are
+    checked by ``require_a_descriptor`` before anything starts (an ``io.StringIO`` has
+    ``fileno`` but no descriptor, so it is refused).
+    """
+
+    def fileno(self) -> int:
+        """Return the file's descriptor (``OSError`` or ``ValueError`` when it has none)."""
+        ...
+
+
+def require_a_descriptor[File: FileWithDescriptor](value: File) -> File:
+    """Check that a file for a child has a real descriptor; return it unchanged.
+
+    Asks the file for its descriptor, as ``subprocess`` will: an object without ``fileno``, an
+    in-memory file (``io.StringIO``) or a closed one is refused here, before anything starts. A
+    ``tempfile.SpooledTemporaryFile`` is moved to disk by the call (its ``rollover``), which is
+    what the child needs anyway: it can only write to a descriptor.
+
+    Args:
+        value: The file.
+
+    Returns:
+        The same file.
+
+    Raises:
+        ValueError: If it has no descriptor.
+
+    """
+    try:
+        value.fileno()
+    except (AttributeError, OSError, ValueError) as refusal:
+        # AttributeError: no fileno at all (the types rule that out; an untyped caller may not);
+        # io.UnsupportedOperation (an in-memory file) is both OSError and ValueError; a closed
+        # file raises ValueError
+        message = f'a file for a child needs a real descriptor; {type(value).__name__}: {refusal}'
+        raise ValueError(message) from refusal
+    return value
+
+
+# StartOptions' error_file: a file checked by require_a_descriptor, not by isinstance (a
+# runtime-checkable Protocol misses NamedTemporaryFile's delegated fileno and admits StringIO)
+type ErrorFile = Annotated[FileWithDescriptor, PlainValidator(require_a_descriptor)]
+
+
+class StartOptions(BaseModel):
+    """What else ``start_command`` sets up for a child (the defaults: nothing).
+
+    For a long-lived child this process talks to (scripts/ai_behaviour/paired.py's workers).
+    Where its standard output and error go is ``start_command``'s ``output`` and ``errors``.
+
+    Attributes:
+        input_piped: The child's standard input is a pipe this process writes (the returned
+            process's ``stdin``); False leaves it this process's.
+        error_file: The file the child's standard error goes to with
+            ``errors=ErrorOutput.TO_FILE``, and only then (``FileWithDescriptor``, checked when
+            the options are made). Here rather than a parameter, to keep ``start_command``
+            within ruff's argument limit.
+        working_directory: The child's working directory (None: this process's).
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    input_piped: bool = False
+    error_file: ErrorFile | None = None
+    working_directory: Path | None = None
+
+
+# start_command's default: no pipes, this process's working directory (frozen, so shared safely)
+DEFAULT_START_OPTIONS = StartOptions()
 
 
 def child_streams(*, capture_output: OutputCapture, writes_input: bool) -> ChildStreams:
@@ -485,8 +587,9 @@ def start_command(
     *,
     command: Sequence[str],
     environment: Mapping[str, str],
-    output: TextIO,
+    output: FileWithDescriptor | None,
     errors: ErrorOutput = ErrorOutput.WITH_OUTPUT,
+    options: StartOptions = DEFAULT_START_OPTIONS,
 ) -> subprocess.Popen[str]:
     """Start a command (an argument list, never a shell) as a child process; do not wait.
 
@@ -497,24 +600,139 @@ def start_command(
     Args:
         command: The program and its arguments.
         environment: The child's whole environment, in place before its interpreter starts.
-        output: Where the child's standard output goes (an open file), and its standard error
-            unless ``errors`` pipes it.
-        errors: Where the child's standard error goes: with its output, or to a pipe of its
-            own (``ErrorOutput.PIPED``: read it from the returned process's ``stderr``).
+        output: Where the child's standard output goes: an open file (``FileWithDescriptor``),
+            or None for a pipe this process reads (the returned process's ``stdout``).
+        errors: Where the child's standard error goes (``ErrorOutput``): merged into its
+            standard output wherever that goes, to a pipe of its own (the returned process's
+            ``stderr``), or to ``options.error_file``. With ``output=None`` and
+            ``ErrorOutput.PIPED`` the child has two output pipes: drain both (``communicate()``,
+            or a reader for each), or a child that fills the unread one blocks.
+        options: A pipe to the child's standard input, its error file and its working
+            directory (``StartOptions``; by default none, and this process's directory).
 
     Returns:
         The running process (``wait()`` for its ``returncode``).
 
+    Raises:
+        StartOffTheMainThreadError: If called from a thread other than the main one (nothing is
+            started).
+
+    The child starts with the stop signals (``STOP_SIGNALS``: SIGINT, SIGTERM) at their default,
+    whatever this process had, so ``stop_command``'s first signal is acted on. A run launched
+    with ``cmd &`` by a shell without job control starts with SIGINT ignored (POSIX), and the
+    child would inherit that: a SIGINT-first stop then did nothing, and only the SIGTERM a grace
+    later ended a pytest run, its workers without their cleanup
+    (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md). In its own session the
+    child never gets a terminal's Ctrl-C, so an ignored SIGINT protected it from nothing. This
+    process keeps ignoring them (``_stop_signals_at_their_default``).
+
+    Main thread only: called from any other thread it starts nothing and raises
+    ``StartOffTheMainThreadError``, whatever this process ignores. Only the main thread can set
+    the handlers the reset needs, and a refusal only while a stop signal is ignored would show
+    only in runs launched with ``cmd &``, which the test harness refuses.
+
+    ``errors=ErrorOutput.TO_FILE`` without ``options.error_file``, or an error file with another
+    ``errors``, raises ValueError before anything starts (``_error_stream``), as does an
+    ``output`` without a real descriptor (``require_a_descriptor``).
+
     """
-    return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
-        list(command),
-        env=dict(environment),
-        stdout=output,
-        stderr=ERROR_STREAMS[errors],
-        text=True,
-        # POSIX only (Windows ignores it): stop_command terminates a Windows child alone
-        start_new_session=True,
-    )
+    if threading.current_thread() is not threading.main_thread():
+        message = (
+            f'start_command runs on the main thread only, and was called from thread '
+            f'{threading.current_thread().name!r}: it starts its child with the stop signals at '
+            'their default through handlers, which only the main thread can set'
+        )
+        raise StartOffTheMainThreadError(message)
+    error_stream = _error_stream(errors=errors, error_file=options.error_file)
+    output_stream = subprocess.PIPE if output is None else require_a_descriptor(output).fileno()
+    with _stop_signals_at_their_default():
+        return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
+            list(command),
+            env=dict(environment),
+            stdin=subprocess.PIPE if options.input_piped else None,
+            stdout=output_stream,
+            stderr=error_stream,
+            text=True,
+            cwd=options.working_directory,
+            # POSIX only (Windows ignores it): stop_command terminates a Windows child alone
+            start_new_session=True,
+        )
+
+
+def _error_stream(*, errors: ErrorOutput, error_file: FileWithDescriptor | None) -> int:
+    """Return ``subprocess``'s stderr setting for ``errors``, the file's descriptor for ``TO_FILE``.
+
+    Returns:
+        ``subprocess.STDOUT``, ``subprocess.PIPE``, or the error file's descriptor.
+
+    Raises:
+        ValueError: If ``TO_FILE`` has no error file, or an error file comes with another
+            ``errors``: the one combination of the two the types cannot rule out.
+
+    """
+    if errors is ErrorOutput.TO_FILE:
+        if error_file is None:
+            message = 'start_command: errors=ErrorOutput.TO_FILE needs options.error_file'
+            raise ValueError(message)
+        return error_file.fileno()
+    if error_file is not None:
+        message = (
+            f'start_command: options.error_file is used only with errors=ErrorOutput.TO_FILE, '
+            f'not {errors.name}'
+        )
+        raise ValueError(message)
+    return ERROR_STREAMS[errors]
+
+
+def _ignore_while_starting(_signal_number: int, _frame: FrameType | None) -> None:
+    """Catch a stop signal while a child is created, doing nothing, as ignoring it would."""
+
+
+@contextlib.contextmanager
+def _stop_signals_at_their_default() -> Generator[None]:
+    """Catch each stop signal this process ignores for the block, then ignore it again.
+
+    exec keeps an ignored signal ignored in the new program but resets a caught one to its
+    default (POSIX), so a child created in the block starts with every ``STOP_SIGNALS`` entry at
+    its default, and a Python child installs its own handling (KeyboardInterrupt for SIGINT).
+    The handler does nothing, so a stop signal arriving here meanwhile is still ignored in
+    effect. Not ``preexec_fn``, which runs Python in the forked child and is unsafe while other
+    threads run (an xdist worker's, the engine's); and ``subprocess``'s ``restore_signals``
+    resets only SIGPIPE, SIGXFZ and SIGXFSZ. Main thread only (``start_command`` checks).
+
+    The window, one ``Popen`` long, is process-wide, and two things differ in it:
+    - Another thread sees the do-nothing handler, not SIG_IGN: ``signal.getsignal`` reports it,
+      and a child that thread starts meanwhile (``run_command``, a raw ``Popen``) gets the
+      signal at its default too, not ignored, breaking ``run_command``'s ``nohup`` promise for
+      that one start. No code starts children on two threads at once today.
+    - The restore: ``signal.signal`` runs pending handlers before it changes a disposition, so a
+      signal that arrived in the window is handled (by the do-nothing handler) first. One landing
+      in the few instructions between that check and the change makes CPython report an
+      unraisable "Signal N ignored due to race condition" (under the suite's warnings-as-errors,
+      a PytestUnraisableExceptionWarning). It needs a SIGINT or SIGTERM sent to a process that
+      ignores it within those instructions: left as is.
+
+    Windows: a child gets no C-runtime signal disposition from its parent (the C runtime starts
+    each process at the defaults), and ``stop_command`` sends it no signal (it terminates it), so
+    the block does the same there and changes nothing that matters in the child. Windows' own
+    console Ctrl-C flag (``SetConsoleCtrlHandler(NULL, TRUE)``, which ``CREATE_NEW_PROCESS_GROUP``
+    sets) is inherited, but nothing here sends a console control event, so it does not apply.
+
+    Yields:
+        Nothing.
+
+    """
+    ignored = [number for number in STOP_SIGNALS if signal.getsignal(number) == signal.SIG_IGN]
+    if not ignored:
+        yield
+        return
+    for number in ignored:
+        signal.signal(number, _ignore_while_starting)
+    try:
+        yield
+    finally:
+        for number in ignored:
+            signal.signal(number, signal.SIG_IGN)
 
 
 def stop_command(*, process: subprocess.Popen[str], first_signal: int = signal.SIGTERM) -> None:
@@ -537,9 +755,11 @@ def stop_command(*, process: subprocess.Popen[str], first_signal: int = signal.S
     (a pytest run's xdist workers); a grandchild that started a session of its own is not in it.
     A pytest run should be stopped with ``first_signal=signal.SIGINT``: pytest turns it into an
     orderly KeyboardInterrupt in every worker, so each test's ``finally`` and fixture teardown
-    stop what the test started. SIGTERM, which pytest does not handle, kills a worker at once,
-    and a test's child in a session of its own is then left running (BUGS.md #275). A game
-    keeps the default: its engine turns SIGTERM into its own teardown.
+    stop what the test started. That holds however this process was launched: ``start_command``
+    starts the child with SIGINT and SIGTERM at their default (``STOP_SIGNALS``). SIGTERM, which
+    pytest does not handle, kills a worker at once, and a test's child in a session of its own
+    is then left running (BUGS.md #275). A game keeps the default: its engine turns SIGTERM into
+    its own teardown.
 
     Once the child is reaped, its pipes (``stdin``, ``stdout``, ``stderr``, whichever it has)
     are closed, however this returns or raises: so no caller leaks one (Chrome's standard error

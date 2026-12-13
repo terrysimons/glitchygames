@@ -3,7 +3,9 @@
 pygame's callback waits for the GIL (bugs/2026-11-25-live-sounds-restart-mid-chunk.md), so holding
 the GIL until the channel reads idle keeps the callback from running, however fast or slow the
 mixer or the machine is. Nothing here asks for a chunk to end at a time: the wait is on the channel,
-bounded by ``WAIT_LIMIT_SECONDS`` only so that a broken mixer fails instead of hanging.
+bounded by ``WAIT_SECONDS`` (the shared hang backstop) only so that a broken mixer fails, saying
+it hung, instead of hanging. It spins, not ``wait_until``: that one's sleeps
+give up the GIL.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from glitchygames import clock
+from tests.wait_for_work import WAIT_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -23,7 +26,6 @@ if TYPE_CHECKING:
 HELD_SWITCH_INTERVAL_SECONDS = 100.0
 # Longer than a thread already waiting for the GIL at the old interval (5 ms) waits to ask for it
 OLD_REQUEST_SECONDS = 0.02
-WAIT_LIMIT_SECONDS = 20.0
 
 
 @contextlib.contextmanager
@@ -44,12 +46,12 @@ def spin_until(condition: Callable[[], bool]) -> None:
     """Wait for a condition without giving up the GIL.
 
     Raises:
-        TimeoutError: After ``WAIT_LIMIT_SECONDS``.
+        TimeoutError: After ``WAIT_SECONDS``, saying the mixer hung.
     """
     started = clock.raw_counter_seconds()
     while not condition():
-        if clock.raw_counter_seconds() - started > WAIT_LIMIT_SECONDS:
-            message = 'the mixer never got there'
+        if clock.raw_counter_seconds() - started > WAIT_SECONDS:
+            message = f'hung: the mixer never got there within {WAIT_SECONDS} s'
             raise TimeoutError(message)
 
 

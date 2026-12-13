@@ -404,6 +404,13 @@ Stage D moved every recording, replay and measurement tool into the engine
 - **`--compare-trace` in the browser.** It is not refused up front under Pyodide, where there are
   no child processes; today a browser path has no options to give it. If one ever does, add
   `sys.platform == 'emscripten'` to `compare.compare_trace_refusal`.
+- **The browser guard's import closure and namespace packages below the top level.**
+  `tests/ast_scanning.py`'s `import_closure` skips a top-level namespace parent (no
+  `__init__.py`), but one deeper down (real `a`, namespace `a.b`, real `a.b.c`; or `m`, `m.n` both
+  namespaces) makes `module_source` raise `ModuleNotFoundError: 'a' must be imported before
+  finding 'a.b'`, naming the wrong module. Loud, not a wrong pass, and no followed package has
+  that layout today (unchecked). Fix: let `module_source` find a nested module without importing
+  its parents, and name the entry point in the error (review of the follow-up tidies, 2026-12-12).
 
 From the final Stage D review (`.superpowers/sdd/2026-10-26-workspace-packages-3-demos/
 final-review-stage-d.md`, Minors the controller deferred, 2026-10-27; I1-I4, M1, M3, M4, M6 and
@@ -900,14 +907,34 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   so its timings and its 1750 MiB test memory guard have the models' memory and cores.
 
 - **AI tests that wait on a deadline instead of the work's event**
-  (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md, its sweep): order each
-  by an event the work signals, with any deadline only a hang backstop that says "hung".
-  `tests/test_ai_link.py::test_a_round_trip_completes` polls `round_trips` (the link would need an
-  event per pong); `test_a_refusal_stops_the_link_for_good` asserts no second session after a
-  0.1 s sleep; `tests/test_ai_console.py`'s `wait_for`, `wait_until_the_request_reached`,
-  `wait_for_input` and four inline 10 s deadlines fail as a wrong result;
-  `tests/events/test_voice.py` and `src/apps/bitmappy/tests/test_bitmappy_voice.py` assert a real
-  thread started or stopped within 2 s.
+  (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md, its sweep). Done
+  2026-12-12 (`fix/ai-tests-wait-on-the-works-event`): `test_a_refusal_stops_the_link_for_good`
+  waits for the link's thread to end (no sleep); `tests/test_ai_console.py`'s waits share one
+  `wait_until` with a 60 s hang backstop failing as "hung"; the voice tests' thread waits
+  (`tests/events/test_voice.py`, `tests/events/test_voice_miniaudio.py`,
+  `src/apps/bitmappy/tests/test_bitmappy_voice.py`) are 60 s hang backstops. Still open, each a
+  product change: `AiLink` signals no event per pong, so `test_a_round_trip_completes` still polls
+  `round_trips` under the 60 s "hung" backstop (the owner, 2026-12-12: stays as it is, no product
+  change). `VoiceEventManager.stop_listening`'s join is now `voice.STOP_JOIN_SECONDS` (2.0 s, named
+  as `ai_link.STOP_JOIN_SECONDS`); the voice tests patch it to a 60 s backstop. Other real-thread
+  waits against a deadline outside AI and voice: done 2026-12-12 on
+  `fix/tests-wait-on-the-works-event` (stacked on the AI branch): the audio tests (`test_live.py`,
+  `pending_callback.py`, `test_sound_cache.py`), the fatal-signal test, `test_compare_trace.py`,
+  and the child, thread and hook tests of `tests/test_child_process_guard.py`,
+  `test_per_test_limit.py`, `test_reproduce_process_stop_under_load.py`,
+  `test_patch_pre_push_hook.py`, `test_mirror_measurements.py`, `test_memory_guard.py`,
+  `test_measure_on_raspberry_pi.py`, `test_generate_complexity_graphs.py`,
+  `test_import_failure_threads.py`, `test_import_load_probe.py`, `test_module_removals.py` now
+  wait on the work's event (shared `tests/wait_for_work.py`), the deadline only a "hung" backstop.
+  Waits for the SIGINT branch (`fix/children-start-with-sigint-default`) to merge: `tests/test_process.py`,
+  `tests/replay/tools/test_command_crash_boundary.py`,
+  `tests/test_reproduce_orphaned_test_processes.py`, `tests/test_driver_comparison.py`. Left as
+  they are (not waits on work): the audio probes (`channel_fade_probe.py`, `live_pan_probe.py`,
+  `channel_fade_analysis.py`), the timer benchmarks, the stall-latency bounds in
+  `test_compare_trace.py` (they bound how fast the product stops a child; replacing them needs an
+  injectable clock in the product), the one-second hold in `test_per_test_limit.py`'s stand-in test
+  and the 0.3 s "asleep" pause in `test_reproduce_process_stop_under_load.py` (no event shows a
+  child inside its sleep).
 
 - **A game that quits during its link's launch still starts the AI service** (triage item 4.2 of
   bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md): the link checks the
@@ -1972,6 +1999,12 @@ drafted issue text. Not posted yet:
   `chan_queue`'s leaked reference, each with its own test. Evidence, reproduction and the drafted
   issue text are in `docs/quality/upstream_issues.md`. Posting anything upstream waits for the
   owner's yes.
+- basedpyright reports a false `reportUnusedImport` on a dotted submodule import
+  (`import importlib.util`) after emptying its caches in the middle of a check under heap
+  pressure (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md; worked around
+  by the gate's fixed heap, `noxfile.BASEDPYRIGHT_HEAP_MEGABYTES`). Reproduction: this project at `--max-old-space-size=2048`,
+  2 runs in 6; a minimal reproduction is not built, and neither is the entry in
+  `docs/quality/upstream_issues.md`. Posting waits for the owner's yes.
 
 ## Documentation scrub (user request, 2026-11-02)
 

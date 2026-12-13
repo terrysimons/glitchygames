@@ -18,6 +18,12 @@ from glitchygames.checks import required
 from glitchygames.events import ResourceManager
 from glitchygames.events.voice_backends import get_microphone_backend
 
+# How long ``stop_listening`` waits for the listening thread to end before it logs "did not stop
+# cleanly" and goes on (a game's quit must not hang on a microphone read). Named and sized as
+# ai_link.STOP_JOIN_SECONDS is: the product keeps it short; tests patch it to a hang backstop, as
+# a thread slow under load would otherwise fail a test through that warning, a wall-clock deadline
+STOP_JOIN_SECONDS = 2.0
+
 # Centralized logger for voice recognition
 LOG: logging.Logger = logging.getLogger('glitchygames.events.voice')
 LOG.addHandler(logging.NullHandler())
@@ -210,7 +216,7 @@ class VoiceEventManager(ResourceManager):
         self.stop_listening_event.set()
 
         if self.listen_thread and self.listen_thread.is_alive():
-            self.listen_thread.join(timeout=2.0)  # Increased timeout
+            self.listen_thread.join(timeout=STOP_JOIN_SECONDS)
             # Force cleanup if thread is still alive
             if self.listen_thread.is_alive():
                 self.log.warning('Voice recognition thread did not stop cleanly')

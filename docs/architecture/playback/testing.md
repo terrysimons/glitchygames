@@ -174,6 +174,42 @@ test, instead of the kernel killing the job silently (`tests/memory_guard.py`;
 - It matters for playback because the golden replays and the tools' tests start child processes,
   and the container's figure counts them.
 
+## A run started with a stop signal ignored
+
+**Intent:** a test that stops a child with a signal gets the child's default handling of it,
+however the run was launched (`tests/inherited_signals_guard.py`;
+`tests/test_inherited_signals_guard.py`;
+bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
+
+- A command run with `cmd &` by a shell without job control (a script, an agent's tool call)
+  starts with SIGINT ignored (POSIX), and every process under it inherits that. A Python process
+  keeps an inherited SIG_IGN for SIGINT instead of installing KeyboardInterrupt, so a stop that
+  starts with SIGINT, as Ctrl-C stops a pytest run, does nothing, and the SIGTERM a grace later
+  kills the child's workers without their cleanup. From 2026-11-20 to 2026-12-11 three such tests
+  failed together in every run launched that way, which was read as "under load".
+- `process.start_command` starts its child with SIGINT and SIGTERM at their default
+  (`process.STOP_SIGNALS`) whatever its caller had, so the product and every test that starts a
+  child through it are immune. It runs on the main thread only (the one thread that can set the
+  handlers this needs): from any other thread it raises `StartOffTheMainThreadError`, whatever is
+  ignored, so a new caller off the main thread fails on its first run. Each of its child's
+  streams names its own destination (`output`: a file or None for a pipe; `errors`: merged into
+  standard output, a pipe, or `ErrorOutput.TO_FILE` with `StartOptions.error_file`;
+  `StartOptions`: a piped input and a working directory), so a child it talks to over pipes
+  (scripts/ai_behaviour/paired.py's workers) starts the same way. `run_command`'s child keeps
+  what its caller ignores (`nohup`): it shares the caller's group and terminal.
+- The harness's session start stops the run, once and before any test (under xdist, before any
+  worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the
+  usual launch and the one to use: run the suite, a gate or a nox session in the foreground or with
+  the tool's own background mode (Claude Code's `run_in_background`), never with `&` or `& disown`.
+- The three tests that stop a child with SIGINT (`test_command_crash_boundary.py`,
+  `test_driver_comparison.py`'s `TestStoppingTheNativeRun`, and
+  `test_reproduce_orphaned_test_processes.py`'s `TestTrials`) also run with SIGINT ignored where
+  they start their child (`tests/signal_handlers.py`, `LAUNCHER_SIGINT`).
+- All of this is POSIX. On Windows a signal disposition belongs to the C runtime, which starts
+  every process at the defaults, so no run or child starts with a stop signal ignored. The guard
+  finds nothing there, and the tests that start a child with SIGINT ignored skip
+  (`IGNORED_SIGNALS_REACH_A_CHILD_ON_POSIX_ONLY`).
+
 ## A host sleep
 
 **Intent:** a gate run that spans a system sleep says so, instead of reporting the deadlines

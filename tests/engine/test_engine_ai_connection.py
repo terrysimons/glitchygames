@@ -35,11 +35,11 @@ from tests.ai_service_stand_in import install
 from tests.replay.replay_helpers import rewrite_recording
 from tests.test_ai_link import (
     KEY_PRESS,
-    WAIT_SECONDS,
     FakeService,
     make_stop_wait_a_hang_backstop,
     refuse_every_connection_at_once,
 )
+from tests.wait_for_work import WAIT_SECONDS
 
 # These runs can't be --headless, which turns AI off, so on the dummy driver SCALED asks for a
 # renderer it doesn't have (BUGS.md #178 item 32). Expected here, and harmless to what's tested
