@@ -335,8 +335,8 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
 - `GLITCHYGAMES_TEST_SPLIT=circleci` (split CI jobs only: it needs `circleci tests split` and
   `CIRCLE_NODE_*`) runs one machine's share: whole files by timings, the `heavy_replay` files'
   tests dealt out, coverage off (`tests/circleci_test_split.py`; a new marked file joins its list).
-- Coverage is 100% with no configured exclusions; a deliberate defensive line carries
-  `# pragma: no cover` with its reason.
+- Coverage is 100% (browser/ too) with one configured exclusion, browser/boot.py (pyproject.toml
+  says why); a deliberate defensive line carries `# pragma: no cover` with its reason.
 - Run the linters after modifying files.
 - A new autouse fixture that resets engine state must join a group in `tests/harness.py` (see
   `tests/test_engine_context.py`).
