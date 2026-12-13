@@ -210,6 +210,57 @@ class StandInParentWindow:
         self.posted.append(message)
 
 
+class StandInWindowProxy:
+    """What a read of ``js.window`` or ``window.parent`` gives Python: a fresh JsProxy each time.
+
+    In Pyodide every attribute read makes a new proxy object, so ``is`` between two reads is always
+    False; only ``==`` and ``!=`` (JavaScript's ``===`` and ``!==``) compare what they wrap.
+    """
+
+    def __init__(self, target: Any) -> None:
+        """Wrap ``target`` (the page object behind the proxy)."""
+        self.wrapped = target
+
+    def __eq__(self, other: object) -> bool:
+        """``===`` on the wrapped objects.
+
+        Returns:
+            Whether both wrap the same object.
+        """
+        return isinstance(other, StandInWindowProxy) and self.wrapped is other.wrapped
+
+    def __ne__(self, other: object) -> bool:
+        """``!==`` on the wrapped objects.
+
+        Returns:
+            Whether they wrap different objects.
+        """
+        return not self == other
+
+    def __hash__(self) -> int:
+        """Hash what is wrapped, as ``==`` compares it.
+
+        Returns:
+            The wrapped object's identity hash.
+        """
+        return id(self.wrapped)
+
+    def __getattr__(self, name: str) -> Any:
+        """Read from the wrapped object; ``parent`` is a fresh proxy again.
+
+        Returns:
+            The attribute, a method bound to the wrapped object, or a proxy for ``parent``. Reading
+            ``parent`` raises the window's ``parent_read_error`` when a test set one (a
+            cross-origin parent can refuse the read).
+        """
+        if name == 'parent':
+            error = getattr(self.wrapped, 'parent_read_error', None)
+            if error is not None:
+                raise error
+            return StandInWindowProxy(self.wrapped.parent)
+        return getattr(self.wrapped, name)
+
+
 class StandInWindow:
     """``window``: intervals, listeners and the parent frame.
 
@@ -221,6 +272,8 @@ class StandInWindow:
         """Start with no interval and no listener."""
         self.posted: list[object] = []
         self.postMessage = self.post_message  # the DOM's name
+        # Set by a test: reading ``window.parent`` raises it (a cross-origin parent can refuse)
+        self.parent_read_error: Exception | None = None
         self.parent: StandInParentWindow | StandInWindow = StandInParentWindow() if framed else self
         self.intervals: dict[int, tuple[Callable[[], None], int]] = {}
         self.cleared_intervals: list[int] = []
@@ -282,6 +335,10 @@ class StandInDate:
             Milliseconds.
         """
         return self.milliseconds
+
+
+class StandInJsError(Exception):
+    """``pyodide.ffi.JsException``: a JavaScript error seen from Python."""
 
 
 class StandInArray:
@@ -346,8 +403,9 @@ class StandInPage:
         self.proxies: list[StandInProxy] = []
         self.js = stand_in_module(
             'js',
+            # Each read of js.window is a new proxy, so it is not an attribute (one object)
+            __getattr__=self.read_window,
             document=self.document,
-            window=self.window,
             Date=self.date,
             Array=StandInArray,
             Uint8Array=StandInUint8Array,
@@ -358,9 +416,23 @@ class StandInPage:
             jsnull=self.jsnull,
             create_proxy=self.create_proxy,
             create_once_callable=self.create_proxy,
-            JsException=RuntimeError,
+            JsException=StandInJsError,
         )
         self.pyodide = stand_in_module('pyodide', ffi=self.pyodide_ffi)
+
+    def read_window(self, name: str) -> StandInWindowProxy:
+        """Module ``__getattr__`` of ``js``: ``js.window``, a fresh proxy per read.
+
+        Returns:
+            The proxy.
+
+        Raises:
+            AttributeError: For any other missing name.
+        """
+        if name == 'window':
+            return StandInWindowProxy(self.window)
+        message = f"module 'js' has no attribute '{name}'"
+        raise AttributeError(message)
 
     def create_proxy(self, function: Callable[..., Any]) -> StandInProxy:
         """``create_proxy``: a proxy the page keeps until destroyed.

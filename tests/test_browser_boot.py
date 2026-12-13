@@ -19,6 +19,7 @@ from tests.browser_page_stand_ins import StandInPage, load_browser_module, stand
 
 if TYPE_CHECKING:
     import types
+    from collections.abc import Callable
 
     from pytest_mock import MockerFixture
 
@@ -153,3 +154,73 @@ def test_a_game_that_fails_still_runs_the_end_steps(mocker: MockerFixture) -> No
         )
 
     assert steps_run == ['stop']
+
+
+def failing_step(*, steps_run: list[str]) -> Callable[[], None]:
+    """Make an end step that records itself, then fails.
+
+    Returns:
+        The step.
+    """
+
+    def step() -> None:
+        steps_run.append('failing')
+        message = 'the step broke'
+        raise RuntimeError(message)
+
+    return step
+
+
+@pytest.mark.expected_log('ERROR', 'game.browser', 'An end step failed', count=1)
+def test_a_failing_end_step_does_not_skip_the_ones_after_it(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A step that raises is logged; the next steps still run and the game's end is unchanged."""
+    page = StandInPage(element_ids=('status',))
+    boot = load_browser_boot(mocker=mocker, page=page)
+    steps_run: list[str] = []
+
+    async def run_game() -> None:
+        await asyncio.sleep(0)
+
+    with caplog.at_level(logging.ERROR, logger='game.browser'):
+        asyncio.run(
+            boot.run_until_the_game_ends(
+                title=TITLE,
+                run_game=run_game,
+                end_steps=(failing_step(steps_run=steps_run), lambda: steps_run.append('stop')),
+            )
+        )
+
+    assert steps_run == ['failing', 'stop']
+    assert 'the step broke' in caplog.text
+
+
+@pytest.mark.expected_log('ERROR', 'game.browser', 'An end step failed', count=1)
+def test_a_failing_end_step_does_not_replace_the_games_own_error(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The game raised and a step failed too: the game's error propagates, the step's is logged."""
+    page = StandInPage(element_ids=('status',))
+    boot = load_browser_boot(mocker=mocker, page=page)
+    steps_run: list[str] = []
+
+    async def run_game() -> None:
+        await asyncio.sleep(0)
+        message = 'the game broke'
+        raise ValueError(message)
+
+    with (
+        caplog.at_level(logging.ERROR, logger='game.browser'),
+        pytest.raises(ValueError, match='the game broke'),
+    ):
+        asyncio.run(
+            boot.run_until_the_game_ends(
+                title=TITLE,
+                run_game=run_game,
+                end_steps=(failing_step(steps_run=steps_run), lambda: steps_run.append('stop')),
+            )
+        )
+
+    assert steps_run == ['failing', 'stop']
+    assert 'the step broke' in caplog.text

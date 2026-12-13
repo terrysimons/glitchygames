@@ -38,13 +38,25 @@
 - **Defect class**: a page lookup result is compared to None (`is None` / `is not None`, or an
   attribute read with no check) where the page answers `jsnull`.
 - **Sibling sweep** (`git grep` over browser/*.py): covered: masterhub_bridge.py:131 (banner),
-  browser_boot.py:117 (`set_status`), :133 (`wait_for_click`): all through `element_by_id`.
-  Not lookups, so not affected: browser_clipboard.py:55 (`getattr(js.navigator, 'clipboard', None)`:
-  an absent property is JavaScript's undefined, which Pyodide gives as None); browser_storage.py:91
-  already checks `jsnull`; `createElement` results are never null. Uncovered: JavaScript results
-  other than lookups (event fields, `FileSystemHandle` values) are not swept for null beyond
-  browser_storage.py's; touch_controls.js and index.html are JavaScript.
+  browser_boot.py:117 (`set_status`) and :133 (`required_element`, used by `wait_for_click` for the
+  start overlay and by `main` for the canvas): all through `element_by_id`. Not lookups, so not
+  affected: browser_clipboard.py:55 (`getattr(js.navigator, 'clipboard', None)`: Pyodide raises
+  AttributeError for an undefined JsProxy attribute and `getattr` with a default catches it);
+  browser_storage.py:91 already checks `jsnull`; `createElement` results are never null.
+  Uncovered: other DOM APIs that answer null (`closest`, `getAttribute`, `localStorage.getItem`,
+  `parentElement`, `document.activeElement`) are unused in browser/ today, so nothing guards them;
+  JavaScript results other than lookups (event fields, `FileSystemHandle` values) are not swept for
+  null beyond browser_storage.py's; touch_controls.js and index.html are JavaScript.
+- **Found and fixed on review (same defect family)**: `HubConnection.on_message` read
+  `data.source` on whatever a page posted: a string or an object with no `source` raised
+  AttributeError inside the listener. An absent `source` now reads as not-the-hub. Also from
+  review: `is_framed` compares with `!=` (a JsProxy's `==`/`!=` are JavaScript's `===`/`!==`;
+  every read of `js.window` is a new proxy, so `is` would always be False) and treats a failed
+  read of a cross-origin parent as framed; the end steps of a game each run on their own, so one
+  failing step cannot skip `MasterHubBridge.stop` or replace the game's error.
 - **Invariant / guard**: tests/test_browser_page_lookup_guard.py fails on any
-  `getElementById` / `querySelector` call in browser/*.py outside browser_page.py (proved by
-  planting the old line in masterhub_bridge.py: it named `masterhub_bridge.py:131`). Stand-in page:
+  any `getElementById` / `querySelector` in browser/*.py outside browser_page.py, called or not (an
+  alias such as `lookup = document.getElementById`) and through `getattr(x, 'getElementById')`
+  (proved by planting the old line in masterhub_bridge.py: it named `masterhub_bridge.py:131`; and
+  an alias in browser_boot.py). Stand-in page:
   tests/browser_page_stand_ins.py (`jsnull`, intervals, `window.parent`, `Date.now`).

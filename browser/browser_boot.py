@@ -228,7 +228,8 @@ async def run_until_the_game_ends(
     """Run the game, say on the page that it ended, then run each end step once, in order.
 
     The end steps run however the game ends (it returns, exits, or raises: the error then
-    propagates), so nothing the page started for the game outlives it.
+    propagates), so nothing the page started for the game outlives it. Each runs on its own: one
+    that fails is logged and the rest still run.
     """
     try:
         await run_game()
@@ -237,7 +238,11 @@ async def run_until_the_game_ends(
         set_status(f'{title} ended (exit {exit_request.code}). Reload to play again.')
     finally:
         for end_step in end_steps:
-            end_step()
+            try:
+                end_step()
+            except Exception:
+                # One failing step must not skip the rest or replace the game's own error
+                LOG.exception('An end step failed: %r', end_step)
 
 
 async def main() -> None:

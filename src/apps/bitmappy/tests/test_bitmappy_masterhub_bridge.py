@@ -194,3 +194,80 @@ def test_the_bridge_wires_only_the_bitmappy_editor(mocker: MockerFixture):
         bridge.MasterHubBridge().install(object())
 
     assert page.window.intervals == {}
+
+
+@pytest.mark.parametrize(('framed', 'expected'), [(False, False), (True, True)])
+def test_is_framed_compares_the_windows_as_javascript_does(
+    mocker: MockerFixture, *, framed: bool, expected: bool
+):
+    """``window.parent`` is ``window`` at the top: only ``==``/``!=`` see it (``is`` never does)."""
+    page = StandInPage(framed=framed)
+    bridge = load_bridge(mocker=mocker, page=page)
+
+    assert page.js.window is not page.js.window  # every read is a new proxy, as in Pyodide
+    assert bridge.is_framed() is expected
+
+
+def test_a_parent_that_cannot_be_read_counts_as_framed(mocker: MockerFixture):
+    """A cross-origin parent can refuse the read (a JavaScript error): that means it is framed."""
+    page = StandInPage(framed=False)
+    page.window.parent_read_error = page.pyodide_ffi.JsException('SecurityError')
+    bridge = load_bridge(mocker=mocker, page=page)
+
+    assert bridge.is_framed() is True
+
+
+@pytest.mark.parametrize('payload', ['a string', types.SimpleNamespace(type='ready')])
+def test_a_message_that_is_not_the_hubs_is_ignored(
+    mocker: MockerFixture, bitmap_editor: BitmapEditorScene, payload: object
+):
+    """A string, or an object with no ``source``, is not the hub: no error, nothing connects."""
+    page = StandInPage(framed=True)
+    bridge = load_bridge(mocker=mocker, page=page)
+    bridge.MasterHubBridge().install(bitmap_editor)
+    push_now = mocker.spy(bridge.MasterHubPush, 'push_now')
+    (_type, listener) = page.window.listeners[0]
+
+    listener(types.SimpleNamespace(data=payload))
+
+    assert push_now.call_count == 0
+    assert banners(page=page, bridge=bridge) == []
+
+
+def test_stopping_twice_after_an_install_clears_each_thing_once(
+    mocker: MockerFixture, bitmap_editor: BitmapEditorScene
+):
+    """A second stop finds nothing left: no second clear, no second destroy."""
+    page = StandInPage(framed=True)
+    bridge = load_bridge(mocker=mocker, page=page)
+    bridge_handle = bridge.MasterHubBridge()
+    bridge_handle.install(bitmap_editor)
+
+    bridge_handle.stop()
+    cleared_after_first = list(page.window.cleared_intervals)
+    bridge_handle.stop()
+
+    assert len(cleared_after_first) == 1
+    assert page.window.cleared_intervals == cleared_after_first
+    assert page.window.listeners == []
+
+
+def test_the_hub_can_go_quiet_and_come_back_twice(
+    mocker: MockerFixture, bitmap_editor: BitmapEditorScene
+):
+    """Each quiet spell shows the banner again; it is the one banner, reused."""
+    page = StandInPage(framed=True)
+    bridge = load_bridge(mocker=mocker, page=page)
+    bridge.MasterHubBridge().install(bitmap_editor)
+    (_type, listener) = page.window.listeners[0]
+    displays: list[list[str]] = []
+
+    listener(hub_message(bridge=bridge, message_type='pong'))
+    for _cycle in range(2):
+        page.date.milliseconds += bridge.DISCONNECT_AFTER_MS + 1
+        page.window.run_interval_callbacks()
+        displays.append([banner.style.display for banner in banners(page=page, bridge=bridge)])
+        listener(hub_message(bridge=bridge, message_type='pong'))
+        displays.append([banner.style.display for banner in banners(page=page, bridge=bridge)])
+
+    assert displays == [['block'], ['none'], ['block'], ['none']]

@@ -53,14 +53,45 @@ def direct_lookup_findings(*, paths: Iterable[Path], helper_path: Path) -> list[
         if path == helper_path:
             continue
         tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-        findings.extend(
-            f'{path.name}:{node.lineno}: {node.func.attr} (use browser_page.element_by_id)'
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in NULLABLE_LOOKUP_METHODS
-        )
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Attribute | ast.Call):
+                continue
+            name = lookup_name(node=node)
+            if name is not None:
+                findings.append(
+                    f'{path.name}:{node.lineno}: {name} (use browser_page.element_by_id)'
+                )
     return sorted(findings)
+
+
+def lookup_name(*, node: ast.AST) -> str | None:
+    """Name the nullable lookup a node reaches for, however it is spelled.
+
+    An attribute named like a lookup counts called or not (``lookup = document.getElementById``
+    is an alias), and so does ``getattr(document, 'getElementById')``.
+
+    Returns:
+        The method's name, or None when the node is not one.
+    """
+    if isinstance(node, ast.Attribute) and node.attr in NULLABLE_LOOKUP_METHODS:
+        return node.attr
+    if isinstance(node, ast.Call):
+        return getattr_lookup_name(call=node)
+    return None
+
+
+def getattr_lookup_name(*, call: ast.Call) -> str | None:
+    """Name the lookup in ``getattr(x, 'getElementById')``.
+
+    Returns:
+        The method's name, or None when the call is something else.
+    """
+    is_getattr = isinstance(call.func, ast.Name) and call.func.id == 'getattr'
+    if is_getattr and len(call.args) > 1:
+        name = call.args[1]
+        if isinstance(name, ast.Constant) and name.value in NULLABLE_LOOKUP_METHODS:
+            return str(name.value)
+    return None
 
 
 def test_no_page_module_looks_an_element_up_directly() -> None:
@@ -110,3 +141,23 @@ def test_the_helper_tests_for_js_null() -> None:
     }
 
     assert 'jsnull' in compared
+
+
+def test_the_scan_finds_an_alias_of_a_lookup(tmp_path: Path) -> None:
+    """Binding the method to a name, or reading it with getattr, is a lookup too."""
+    planted = tmp_path / 'aliased.py'
+    planted.write_text(
+        'import js\n'
+        '\n'
+        'lookup = js.document.getElementById\n'
+        "finder = getattr(js.document, 'querySelector')\n"
+        "other = getattr(js.document, 'createElement')\n",
+        encoding='utf-8',
+    )
+
+    findings = direct_lookup_findings(paths=[planted], helper_path=LOOKUP_HELPER_PATH)
+
+    assert findings == [
+        'aliased.py:3: getElementById (use browser_page.element_by_id)',
+        'aliased.py:4: querySelector (use browser_page.element_by_id)',
+    ]

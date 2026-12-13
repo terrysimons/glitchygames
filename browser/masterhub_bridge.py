@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import js
 from browser_page import element_by_id
-from pyodide.ffi import create_proxy
+from pyodide.ffi import JsException, create_proxy
 
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.masterhub_push import (
@@ -141,12 +141,18 @@ def show_disconnected(*, disconnected: bool) -> None:
 def is_framed() -> bool:
     """Whether another page embeds this one (``window.parent`` is not ``window``).
 
-    A JsProxy's ``==`` is JavaScript's ``===``, so this compares the two windows' identity.
+    Every read of ``js.window`` or ``window.parent`` makes a new JsProxy, so ``is`` is always False
+    between two reads; a JsProxy's ``!=`` is JavaScript's ``!==``, which compares the windows
+    themselves. A cross-origin parent can refuse to be read (a JavaScript error): only a framed
+    page has a parent of another origin, so a failed read counts as framed.
 
     Returns:
         True when framed; False for a page opened directly (its parent is itself).
     """
-    return bool(js.window.parent != js.window)
+    try:
+        return bool(js.window.parent != js.window)
+    except JsException:
+        return True
 
 
 class HubConnection:
@@ -162,7 +168,7 @@ class HubConnection:
     def on_message(self, event: JsProxy) -> None:
         """Handle one message from the page: only the hub's count."""
         data = event.data
-        if not data or data.source != HUB_SOURCE:
+        if not data or getattr(data, 'source', None) != HUB_SOURCE:  # a string has none
             return
         self.last_seen = js.Date.now()  # any word from the hub is proof it is still there
         if not self.connected:
