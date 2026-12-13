@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import signal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -68,6 +69,7 @@ from scripts.ai_model_comparison import AskedOf
 from glitchygames.exit_codes import ExitCode
 from glitchygames.replay.tools import children
 from glitchygames.replay.tools.children import replay_recording_headless
+from tests.signal_handlers import LAUNCHER_SIGINT, sigint_as_launched
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -963,6 +965,55 @@ def test_a_worker_that_outlives_its_close_is_stopped_and_its_pipes_closed(tmp_pa
     assert worker.process.returncode is not None
     assert worker.process.stdout is not None
     assert worker.process.stdout.closed
+
+
+# A worker that takes the server line, then answers each question with whether it started with
+# SIGINT and SIGTERM ignored
+WORKER_REPORTING_IGNORED_STOP_SIGNALS = (
+    'import json, signal, sys\n'
+    'sys.stdin.readline()\n'
+    'for _line in sys.stdin:\n'
+    '    ignored = {\n'
+    '        name: signal.getsignal(getattr(signal, name)) == signal.SIG_IGN\n'
+    "        for name in ('SIGINT', 'SIGTERM')\n"
+    '    }\n'
+    '    print(json.dumps(ignored), flush=True)\n'
+)
+
+
+@LAUNCHER_SIGINT
+def test_a_worker_starts_with_the_stop_signals_at_their_default(
+    tmp_path, mocker, launcher_ignores_sigint
+):
+    """However the run was launched, ``stop_command``'s signals reach the worker.
+
+    Started under a launcher that ignores SIGINT and SIGTERM (a run launched with ``cmd &``
+    ignores SIGINT), the worker still starts with both at their default (``start_command``), so
+    its stop ends it by that signal rather than by the SIGKILL a grace later
+    (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
+    """
+    from scripts.ai_behaviour import paired
+
+    mocker.patch.object(paired, 'WORKER_PROGRAM', WORKER_REPORTING_IGNORED_STOP_SIGNALS)
+    target = AskedOf(base_url='http://127.0.0.1:9', api_key='key', alias='bonsai-2-2b')
+    terminate_handler = signal.getsignal(signal.SIGTERM)
+    if terminate_handler is None:
+        # A handler set outside Python (getsignal's None) cannot be put back from Python, so
+        # the test refuses to replace it rather than leave SIGTERM ignored for later tests
+        pytest.fail('SIGTERM has a handler set outside Python, which this test cannot restore')
+
+    with (tmp_path / 'worker.log').open('w', encoding='utf-8') as log_file:
+        with sigint_as_launched(ignored=launcher_ignores_sigint):
+            if launcher_ignores_sigint:
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            try:
+                worker = Worker(tree=tmp_path, target=target, log=log_file)
+            finally:
+                signal.signal(signal.SIGTERM, terminate_handler)
+        with worker:
+            ignored = worker.ask(question_name='signals')
+
+    assert ignored == {'SIGINT': False, 'SIGTERM': False}
 
 
 def test_a_version_is_the_working_tree_or_a_refs_scripts(tmp_path):
