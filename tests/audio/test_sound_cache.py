@@ -1,5 +1,6 @@
 """Tests for the sound cache: modes, compile counts, memory limit, eviction and recompiles."""
 
+import importlib
 import sys
 
 import numpy as np
@@ -1032,8 +1033,21 @@ def test_without_a_cache_root_engine_sounds_compile_in_memory_only(monkeypatch):
     assert audio.sounds.statistics().disk_writes == 0
 
 
+# What an engine sound's first request imports lazily: the engine's sound list (and the CRT
+# sequence's, which it reads) and numpy's FFT (the wave tables). The browser test imports them
+# before it fakes the platform, so none is first imported, and kept, as built for the browser
+# (tests/platform_patched_imports_guard.py, which fails the test when this falls behind)
+MODULES_AN_ENGINE_SOUND_FIRST_IMPORTS = (
+    'glitchygames.audio.engine_sounds',
+    'glitchygames.crt_power_on_sound',
+    'numpy.fft',
+)
+
+
 def test_the_browser_builds_and_uses_the_engine_cache(mocker, tmp_path):
     """In the browser the engine folder is built and used by the same code (disk_cache rule 7)."""
+    for module_name in MODULES_AN_ENGINE_SOUND_FIRST_IMPORTS:
+        importlib.import_module(module_name)
     mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
     _new_process()
 
