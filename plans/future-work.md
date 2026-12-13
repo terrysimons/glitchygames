@@ -1992,6 +1992,12 @@ drafted issue text. Not posted yet:
   `chan_queue`'s leaked reference, each with its own test. Evidence, reproduction and the drafted
   issue text are in `docs/quality/upstream_issues.md`. Posting anything upstream waits for the
   owner's yes.
+- basedpyright reports a false `reportUnusedImport` on a dotted submodule import
+  (`import importlib.util`) after emptying its caches in the middle of a check under heap
+  pressure (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md; worked around
+  by the gate's fixed heap, `noxfile.BASEDPYRIGHT_HEAP_MEGABYTES`). Reproduction: this project at `--max-old-space-size=2048`,
+  2 runs in 6; a minimal reproduction is not built, and neither is the entry in
+  `docs/quality/upstream_issues.md`. Posting waits for the owner's yes.
 
 ## Documentation scrub (user request, 2026-11-02)
 
