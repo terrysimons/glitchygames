@@ -1,0 +1,45 @@
+"""One wait for work a real thread does: ordered by the work's result, a deadline only a backstop.
+
+A test that waits for another thread's work waits for the work's own result (a state, a file, a
+request seen). The deadline is only a hang backstop, so running out says "hung" and is never a
+wrong result: it is long, as a loaded machine starts a real child or thread slowly
+(bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md: 10 s ran out at load 140).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from glitchygames import clock
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+WAIT_SECONDS = 60.0
+POLL_SECONDS = 0.01
+
+
+def wait_until(
+    condition: Callable[[], object],
+    *,
+    what: str | Callable[[], str] = 'the condition',
+    seconds: float = WAIT_SECONDS,
+) -> None:
+    """Wait for a condition another thread's work will make true; fail as hung after ``seconds``.
+
+    Args:
+        condition: Called until it returns something true.
+        what: What the work was expected to do, for the failure message (or a function giving it,
+            called only when the wait ran out).
+        seconds: The hang backstop.
+
+    """
+    deadline = clock.raw_counter_seconds() + seconds
+    while clock.raw_counter_seconds() < deadline:
+        if condition():
+            return
+        clock.raw_sleep(POLL_SECONDS)
+    described = what if isinstance(what, str) else what()
+    pytest.fail(f'hung: {described} did not happen within {seconds} s')

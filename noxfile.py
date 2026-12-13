@@ -1120,9 +1120,83 @@ def lint_large_files(session: nox.Session) -> None:
 # ---------------------------------------------------------------------------
 
 
+# basedpyright's Node heap in megabytes. Node sizes its heap from the machine's memory (about
+# 2240 MB in CircleCI's 8 GiB checks-linux container, 4288 MB on a 2025 Mac), and the project
+# needs about 3.4 GB: under that basedpyright empties its caches, and a run may then report a
+# false "is not accessed" error (2 runs in 6 at 2240 MB). This covers the peak with room and is
+# expected to fit CI's 8 GiB (checked on the first CI run), so every machine checks with the same
+# heap (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md)
+BASEDPYRIGHT_HEAP_MEGABYTES = 6144
+# The line basedpyright --verbose prints each time it empties its caches (pyright's
+# CacheManager.emptyCache, called by Program._handleMemoryHighUsage): when the used heap passes
+# 90% of its limit, or the type cache passes 90% of a Map's 2^24 entries (about 15.1 million),
+# whatever the heap. Matched only at the start of a line, so a diagnostic quoting it does not count
+BASEDPYRIGHT_CACHE_EMPTIED_MARKER = 'Emptying type cache to avoid heap overflow.'
+_BASEDPYRIGHT_CACHE_EMPTIED_LINE = re.compile(
+    rf'^{re.escape(BASEDPYRIGHT_CACHE_EMPTIED_MARKER)}', flags=re.MULTILINE
+)
+# basedpyright's output, kept as it runs, so a hang or a killed run leaves evidence
+BASEDPYRIGHT_OUTPUT_RECORD = Path('test-results') / 'basedpyright-output.txt'
+
+
+def _basedpyright_node_options() -> str:
+    """Return NODE_OPTIONS for basedpyright: the caller's own, then the fixed heap size.
+
+    Returns:
+        The options, the heap size last, so it wins over one the caller set.
+
+    """
+    heap = f'--max-old-space-size={BASEDPYRIGHT_HEAP_MEGABYTES}'
+    callers_options = os.environ.get('NODE_OPTIONS', '').strip()
+    return f'{callers_options} {heap}' if callers_options else heap
+
+
 def _static_analysis_basedpyright(session: nox.Session) -> None:
-    """Run static type analysis with basedpyright."""
-    session.run('basedpyright')
+    """Run static type analysis with basedpyright, refusing a verdict reached under heap pressure.
+
+    basedpyright runs with a fixed Node heap (``BASEDPYRIGHT_HEAP_MEGABYTES``, added to any
+    NODE_OPTIONS already set) and ``--verbose``. Its output goes to ``BASEDPYRIGHT_OUTPUT_RECORD``
+    as it runs (bytes that are not UTF-8 read as replacement characters) and is printed once it
+    finishes. If a line starts with ``BASEDPYRIGHT_CACHE_EMPTIED_MARKER`` (an emptying), the
+    session fails whatever basedpyright's verdict, naming both reasons basedpyright empties it:
+    after an emptying a run may report false errors, and may miss real ones. Otherwise the session
+    fails exactly when basedpyright does (its ``CommandFailed`` raised again).
+    """
+    BASEDPYRIGHT_OUTPUT_RECORD.parent.mkdir(parents=True, exist_ok=True)
+    with BASEDPYRIGHT_OUTPUT_RECORD.open(
+        mode='w+', encoding='utf-8', errors='replace'
+    ) as output_file:
+        failure: CommandFailed | None = None
+        try:
+            session.run(
+                'basedpyright',
+                '--verbose',
+                env={'NODE_OPTIONS': _basedpyright_node_options()},
+                stdout=output_file,
+            )
+        except CommandFailed as failed:
+            failure = failed
+        output_file.seek(0)
+        output = output_file.read()
+    sys.stdout.write(output)
+    sys.stdout.flush()
+    emptyings = len(_BASEDPYRIGHT_CACHE_EMPTIED_LINE.findall(output))
+    if emptyings:
+        times = 'time' if emptyings == 1 else 'times'
+        session.error(
+            f'basedpyright emptied its type cache {emptyings} {times} (the lines starting'
+            f' "{BASEDPYRIGHT_CACHE_EMPTIED_MARKER}" above, also in {BASEDPYRIGHT_OUTPUT_RECORD}),'
+            ' so its verdict cannot be trusted (false "is not accessed" errors, perhaps missed'
+            ' real ones). It empties it for one of two reasons. If a line\'s "Used N MB out of'
+            ' M MB" is near M, the Node heap is too small for the project: raise'
+            ' BASEDPYRIGHT_HEAP_MEGABYTES in noxfile.py, or run on a machine with more memory. If'
+            ' it is far from M, the type cache passed its limit of about 15.1 million entries,'
+            ' which more heap does not help: find what grew the types (a recent change), and'
+            ' report it upstream'
+            ' (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md)'
+        )
+    if failure is not None:
+        raise failure
 
 
 def _static_analysis_ty(session: nox.Session) -> None:
@@ -1134,7 +1208,7 @@ def _static_analysis_ty(session: nox.Session) -> None:
     python=PINNED_PYTHONS, reuse_venv=False, name='static-analysis-basedpyright', default=False
 )
 def static_analysis_basedpyright(session: nox.Session) -> None:
-    """Run static type analysis with basedpyright."""
+    """Run static type analysis with basedpyright (fixed heap; fails if it empties its caches)."""
     _install_from_lockfile(session)
     _static_analysis_basedpyright(session)
 
@@ -1148,7 +1222,11 @@ def static_analysis_ty(session: nox.Session) -> None:
 
 @nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='static-analysis')
 def static_analysis(session: nox.Session) -> None:
-    """Run all static type analysis (basedpyright + ty)."""
+    """Run all static type analysis (basedpyright + ty).
+
+    basedpyright runs with a fixed Node heap (``BASEDPYRIGHT_HEAP_MEGABYTES``) and fails the
+    session if it empties its type cache (``_static_analysis_basedpyright``).
+    """
     _install_from_lockfile(session)
     _static_analysis_basedpyright(session)
     _static_analysis_ty(session)

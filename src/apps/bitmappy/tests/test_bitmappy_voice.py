@@ -8,9 +8,22 @@ import pytest
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.editor_setup import EditorSetup
+from glitchygames.events import voice
 from glitchygames.events.voice import VoiceEventManager
 
-TIMEOUT_2_SECONDS = 2
+# Only a hang backstop: the fake listen loop ends on the stop signal, never on this deadline
+HANG_BACKSTOP_SECONDS = 60
+
+
+@pytest.fixture(autouse=True)
+def stop_waits_as_a_hang_backstop(monkeypatch):
+    """Make every stop_listening here wait for its thread, bounded only as a hang.
+
+    The product's STOP_JOIN_SECONDS (2 s) would, under load, log "did not stop cleanly" and fail a
+    test as an undeclared warning: a wall-clock deadline failing as a wrong result.
+    """
+    monkeypatch.setattr(voice, 'STOP_JOIN_SECONDS', HANG_BACKSTOP_SECONDS)
+
 
 # A description the AI panel shows (typed str, so a checker keeps no literal through a call)
 SPRITE_DESCRIPTION: str = 'A sprite description'
@@ -59,7 +72,7 @@ def fake_speech_recognition(mocker, *, microphone_available: bool) -> None:
     mocker.patch('glitchygames.events.voice.get_microphone_backend', return_value=None)
 
     def wait_for_stop(manager: VoiceEventManager) -> None:
-        manager.stop_listening_event.wait(timeout=TIMEOUT_2_SECONDS)
+        manager.stop_listening_event.wait(timeout=HANG_BACKSTOP_SECONDS)
 
     mocker.patch.object(VoiceEventManager, '_listen_loop', autospec=True, side_effect=wait_for_stop)
 
@@ -207,7 +220,10 @@ class TestBitmapEditorSceneVoiceIntegrationPositive:
         # The voice manager was stopped (its thread ended) before being set to None
         assert voice_manager.is_listening is False
         assert voice_manager.stop_listening_event.is_set()
-        assert not listen_thread.is_alive()
+        # stop_listening's own join is a hang backstop here (the autouse fixture); the thread's end
+        # is what is asserted
+        listen_thread.join(timeout=HANG_BACKSTOP_SECONDS)
+        assert not listen_thread.is_alive(), 'hung: the listening thread never ended'
         assert editor_scene.voice_manager is None
 
     def test_voice_recognition_cleanup_no_manager(self, editor_scene):
