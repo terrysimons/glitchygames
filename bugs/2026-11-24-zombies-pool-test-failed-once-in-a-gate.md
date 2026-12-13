@@ -37,6 +37,9 @@
   (`randomness.engine_random_seed()`) and the pools' `taken`/`given_back` in the assert message, so
   the next failure can be replayed exactly; (2) then either pin the test's seed or assert the
   property over many seeds.
+  2026-12-12: step (1)'s seed half is now harness-wide: a failed test whose master seed was
+  drawn at random reports it (`tests/harness.py` `pytest_runtest_makereport`,
+  bugs/2026-12-12-zombies-yard-test-played-the-zombies.md); the pools' counters are not added.
 - **Known limits**: Only the owner's Mac was used for the reproduction attempts.
 - **Sweep**: Not done yet: other tests that play an unseeded game and assert that an event
   happened.

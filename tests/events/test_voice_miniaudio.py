@@ -5,6 +5,9 @@ import threading
 
 import pytest
 
+# Only a hang backstop for a thread's own end: running out says "hung", never a wrong result
+HANG_BACKSTOP_SECONDS = 60
+
 miniaudio_available = importlib.util.find_spec('miniaudio') is not None
 sr_available = importlib.util.find_spec('speech_recognition') is not None
 
@@ -72,9 +75,10 @@ class TestBlockingByteStream:
 
         # Close the stream which should unblock the reader
         byte_stream.close()
-        thread.join(timeout=2.0)
+        # Ordered by the reader's end; only a hang runs this out
+        thread.join(timeout=HANG_BACKSTOP_SECONDS)
 
-        assert not thread.is_alive()
+        assert not thread.is_alive(), 'hung: the reader was never released'
         assert len(results) == 1
         assert results[0] == b''
 

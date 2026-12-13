@@ -7,11 +7,11 @@ it needs no game: stopped with SIGTERM to its group, the run leaves the child ru
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import sys
 import textwrap
-import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -25,6 +25,8 @@ from scripts.reproduce_orphaned_test_processes import (
 
 from glitchygames.exit_codes import ExitCode
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
+from tests.signal_handlers import LAUNCHER_SIGINT, sigint_as_launched
+from tests.wait_for_work import wait_until
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -33,10 +35,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
-# How long a killed process may take to be reaped by launchd (or init)
-GONE_WITHIN_SECONDS = 10.0
-# How long the stand-in test may take to start its child, however loaded the machine
-CHILD_STARTED_WITHIN_SECONDS = 60.0
 # A stand-in test: a child in a session of its own (naming the test's tmp_path, as a test's
 # children do), its pid written to child.pid, then a wait; its cleanup ends the child
 STAND_IN_TEST = PUBLISH_FILE_SOURCE + textwrap.dedent(
@@ -86,9 +84,15 @@ class TestTrials:
         assert len(result.left_running) == 1
         assert 'time.sleep(120)' in result.left_running[0]
 
-    def test_sigint_to_the_runs_group_leaves_nothing(self, stand_in_test):
-        """The fix: every worker unwinds as on Ctrl-C, and the test's cleanup ends its child."""
-        result = run_trial(mode='sigint-group', when='game', test=stand_in_test)
+    @LAUNCHER_SIGINT
+    def test_sigint_to_the_runs_group_leaves_nothing(self, stand_in_test, launcher_ignores_sigint):
+        """The fix: every worker unwinds as on Ctrl-C, and the test's cleanup ends its child.
+
+        Also with SIGINT ignored where the trial starts the run, as under a run launched with
+        ``cmd &``: the run still starts with SIGINT at its default (``start_command``).
+        """
+        with sigint_as_launched(ignored=launcher_ignores_sigint):
+            result = run_trial(mode='sigint-group', when='game', test=stand_in_test)
 
         assert result is not None
         assert result.left_running == []
@@ -177,11 +181,12 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
 
         """
         del when, temporary
-        deadline = time.monotonic() + CHILD_STARTED_WITHIN_SECONDS
-        while not child_pid_path.exists():
-            if run.poll() is not None or time.monotonic() > deadline:
-                break
-            time.sleep(0.05)
+        # Ends on the child's pid file, or on the run ending without one (the test then fails
+        # below); the hang backstop is the shared one
+        wait_until(
+            lambda: child_pid_path.exists() or run.poll() is not None,
+            what="the stand-in test's child starting",
+        )
         return False
 
     mocker.patch.object(reproducer, 'reach_the_moment', give_up_once_the_child_has_started)
@@ -209,17 +214,22 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
     status = main(['stop-command', 'game', '--test', str(test_path)])
 
     assert status == ExitCode.INTERNAL_ERROR
-    assert child_pid_path.exists(), (
-        f'the stand-in never started its child within {CHILD_STARTED_WITHIN_SECONDS} s'
-    )
+    assert child_pid_path.exists(), 'the stand-in run ended before it started its child'
     child_pid = int(child_pid_path.read_text(encoding='utf-8'))
     # A killed process lingers as a zombie until launchd (or init) reaps it: wait for it to go
-    deadline = time.monotonic() + GONE_WITHIN_SECONDS
-    while time.monotonic() < deadline:
+
+    def child_is_gone() -> bool:
         try:
             os.kill(child_pid, 0)
         except ProcessLookupError:
-            return
-        time.sleep(0.05)
-    os.kill(child_pid, signal.SIGKILL)
-    pytest.fail("the script left the stand-in test's child running")
+            return True
+        return False
+
+    try:
+        wait_until(
+            child_is_gone, what="the script ending the stand-in test's child (it left it running)"
+        )
+    finally:
+        if not child_is_gone():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(child_pid, signal.SIGKILL)

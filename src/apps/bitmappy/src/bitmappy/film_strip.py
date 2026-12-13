@@ -202,7 +202,7 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
                     self.current_animation,
                 )
             else:
-                # Fall back to the first key in _animations
+                # Fall back to the first of the sprite's animations
                 self.current_animation = next(iter(animated_sprite.animations.keys()))
                 LOG.debug(
                     'FilmStripWidget: Using first animation from _animations: %s',

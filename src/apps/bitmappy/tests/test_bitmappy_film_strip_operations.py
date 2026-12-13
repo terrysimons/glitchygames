@@ -10,8 +10,18 @@ import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
+from src.apps.bitmappy.tests.real_editor_support import (
+    animations_shown_in_slots,
+    strip_slot_points,
+    write_sprite_of_colored_animations,
+)
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    editor_sees_stand_in_pads,
+    running_editor_manager,
+)
 
 from bitmappy import onion_skinning
 from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -416,6 +426,35 @@ class TestMultiControllerAnimationNavigation:
 
         assert selection.get_selection() == ('jump', 4)
 
+    def test_next_animation_after_a_rename_goes_to_the_strip_shown_below(self, handler, editor):
+        """After the middle animation is renamed, next from the first goes to it, on screen.
+
+        bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md:
+        the renamed strip went to the end of the editor's strips, so the controller skipped it.
+        """
+        editor.film_strip_coordinator.on_animation_rename('run', 'sprint')
+        selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=0)
+
+        handler.film_strip.multi_controller_next_animation(controller_id=0)
+
+        assert selection.get_selection() == ('sprint', 0)
+        assert editor.film_strip_sprites['sprint'].visible
+
+    def test_next_animation_after_an_insert_goes_to_the_inserted_strip(self, handler, editor):
+        """An animation inserted after the first is where next from the first goes.
+
+        bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md:
+        the inserted strip went to the end of the editor's strips, so the controller skipped it.
+        """
+        editor.film_strip_coordinator.add_new_animation(insert_after_index=0)
+        inserted = list(editor.canvas.animated_sprite.animation_data)[1]
+        selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=0)
+
+        handler.film_strip.multi_controller_next_animation(controller_id=0)
+
+        assert selection.get_selection() == (inserted, 0)
+        assert editor.film_strip_sprites[inserted].visible
+
 
 class TestUpdateControllerVisualIndicator:
     """Test _update_controller_visual_indicator."""
@@ -598,7 +637,204 @@ class TestMultiControllerCancel:
 
 
 class TestScrollToControllerAnimation:
-    """Test _scroll_to_controller_animation."""
+    """Test _scroll_to_controller_animation.
+
+    The screen tests run the real editor in the frame harness over a sprite whose animations
+    each have their own color (idle, walk, run, jump; two strip slots), and read which animation
+    each slot shows off the display after idle frames.
+    """
+
+    SCREEN_ANIMATIONS = ('idle', 'walk', 'run', 'jump')
+
+    def _open_on_screen(self, manager, tmp_path) -> tuple[RunningEditor, list[tuple[int, int]]]:
+        """Open the colored sprite in the running editor and find the strip slots.
+
+        Returns:
+            tuple[RunningEditor, list[tuple[int, int]]]: The running editor, and a screen point
+                in each slot, top first (read with the view at the top).
+
+        """
+        running_editor = RunningEditor(manager)
+        running_editor.scene.load_opened_file(
+            write_sprite_of_colored_animations(
+                directory=tmp_path, animation_names=list(self.SCREEN_ANIMATIONS)
+            )
+        )
+        running_editor.settle()
+        slot_points = strip_slot_points(running_editor.scene)
+        assert animations_shown_in_slots(running_editor.scene, slot_points=slot_points) == [
+            'idle',
+            'walk',
+        ]
+        return running_editor, slot_points
+
+    @staticmethod
+    def _scroll_to(running_editor: RunningEditor, animation_name: str) -> None:
+        """Ask the controller code to scroll to an animation, then let the editor draw."""
+        handler = running_editor.scene.controller_handler
+        handler.film_strip._scroll_to_controller_animation(animation_name=animation_name)
+        running_editor.settle()
+
+    @staticmethod
+    def _show_from(running_editor: RunningEditor, offset: int) -> None:
+        """Scroll the view to an offset, as the scroll arrows do, then let the editor draw."""
+        running_editor.scene.film_strip_scroll_offset = offset
+        running_editor.scene.update_film_strip_visibility()
+        running_editor.settle()
+
+    @pytest.mark.draws_frames
+    def test_an_animation_below_is_drawn_in_the_bottom_slot(self, tmp_path):
+        """jump, fourth of four, scrolls the view down to show run, then jump at the bottom."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+
+            self._scroll_to(running_editor, 'jump')
+
+            assert running_editor.scene.film_strip_scroll_offset == 2
+            shown = animations_shown_in_slots(running_editor.scene, slot_points=slot_points)
+            assert shown == ['run', 'jump']
+
+    @pytest.mark.draws_frames
+    def test_an_animation_above_is_drawn_in_the_top_slot(self, tmp_path):
+        """Scrolled down to run and jump, idle scrolls the view up to show idle, then walk."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            self._show_from(running_editor, 2)
+
+            self._scroll_to(running_editor, 'idle')
+
+            assert running_editor.scene.film_strip_scroll_offset == 0
+            shown = animations_shown_in_slots(running_editor.scene, slot_points=slot_points)
+            assert shown == ['idle', 'walk']
+
+    @pytest.mark.draws_frames
+    def test_a_shown_animation_keeps_the_slots(self, tmp_path):
+        """Scrolled to walk and run, run is already shown: the slots stay as they were."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            self._show_from(running_editor, 1)
+
+            self._scroll_to(running_editor, 'run')
+
+            shown = animations_shown_in_slots(running_editor.scene, slot_points=slot_points)
+            assert shown == ['walk', 'run']
+
+    @pytest.mark.draws_frames
+    def test_an_unknown_animation_keeps_the_slots(self, tmp_path):
+        """An animation the sprite does not have scrolls nothing on the screen."""
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            self._show_from(running_editor, 1)
+
+            self._scroll_to(running_editor, 'swim')
+
+            shown = animations_shown_in_slots(running_editor.scene, slot_points=slot_points)
+            assert shown == ['walk', 'run']
+
+    @pytest.mark.draws_frames
+    def test_scrolling_down_draws_the_up_arrow(self, tmp_path):
+        """The up arrow is drawn once the view scrolls down, where nothing was drawn before."""
+        with running_editor_manager() as manager:
+            running_editor, _slot_points = self._open_on_screen(manager, tmp_path)
+            up_arrow = running_editor.scene.scroll_up_arrow
+            assert up_arrow is not None
+            screen = pygame.display.get_surface()
+            assert screen is not None
+            arrow_area = up_arrow.rect.clip(screen.get_rect())
+            assert arrow_area.width > 0
+            assert arrow_area.height > 0
+            arrow_before = pygame.image.tobytes(screen.subsurface(arrow_area), 'RGB')
+
+            self._scroll_to(running_editor, 'jump')
+
+            assert pygame.image.tobytes(screen.subsurface(arrow_area), 'RGB') != arrow_before
+
+    @pytest.mark.draws_frames
+    def test_opening_a_file_while_scrolled_shows_it_from_the_top(self, tmp_path):
+        """Scrolled to run and jump, opening a file of three animations shows its first two.
+
+        The load kept the offset (2), so it showed one strip; then (2026-12-08) clamped it, so it
+        showed q and r with p selected. The owner's rule: opening a file always starts at the top,
+        its first animation shown and selected
+        (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md).
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            self._show_from(running_editor, 2)
+            (tmp_path / 'second').mkdir()
+
+            running_editor.scene.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path / 'second', animation_names=['p', 'q', 'r']
+                )
+            )
+            running_editor.settle()
+
+            assert running_editor.scene.film_strip_scroll_offset == 0
+            assert running_editor.scene.selected_animation == 'p'
+            shown = animations_shown_in_slots(running_editor.scene, slot_points=slot_points)
+            assert shown == ['p', 'q']
+
+    @pytest.mark.draws_frames
+    def test_undoing_an_append_at_the_deepest_scroll_keeps_both_slots_filled(self, tmp_path):
+        """Scrolled to the bottom on jump, append a strip and undo: run and jump are shown.
+
+        The undo rebuilds the strips through on_sprite_loaded, which clamps the scroll offset to
+        the last one that fills the slots
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md). Jump stays
+        selected and shown, so the scroll to the selection
+        (bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md) does
+        not move the view: without the clamp the offset stays 3 and the second slot is empty.
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            editor = running_editor.scene
+            self._show_from(running_editor, 2)
+            editor.on_film_strip_frame_selected(editor.film_strips['jump'], 'jump', 0)
+            running_editor.settle()
+            editor.film_strip_coordinator.add_new_animation()
+            running_editor.settle()
+
+            editor.handle_undo()
+            running_editor.settle()
+
+            assert editor.selected_animation == 'jump'
+            assert editor.film_strip_scroll_offset == len(self.SCREEN_ANIMATIONS) - 2
+            shown = animations_shown_in_slots(editor, slot_points=slot_points)
+            assert shown == ['run', 'jump']
+
+    @pytest.mark.draws_frames
+    def test_redoing_a_delete_while_scrolled_keeps_both_slots_filled(self, tmp_path):
+        """Delete idle, undo, scroll to the bottom, redo: two strips are shown, one selected.
+
+        The redo rebuilds three strips at offset 2 and selects the first animation; the clamp
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md) and the scroll to
+        the selection together leave both slots filled with the selection in one of them.
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            editor = running_editor.scene
+            editor.film_strip_coordinator.delete_animation('idle', confirmed=True)
+            editor.handle_undo()
+            self._show_from(running_editor, 2)
+            editor.handle_redo()
+            running_editor.settle()
+
+            names = list(editor.canvas.animated_sprite.animation_data)
+            offset = editor.film_strip_scroll_offset
+            shown = animations_shown_in_slots(editor, slot_points=slot_points)
+            assert shown == names[offset : offset + 2]
+            assert None not in shown
+            assert editor.selected_animation in shown
+
+    def test_no_film_strips_does_nothing(self, handler, editor):
+        """With no film strips (none built yet), nothing scrolls."""
+        editor.film_strip_scroll_offset = 1
+        editor.film_strips.clear()
+
+        handler.film_strip._scroll_to_controller_animation(animation_name='run')
+
+        assert editor.film_strip_scroll_offset == 1
 
     def test_unknown_animation_does_nothing(self, spies, handler, editor):
         """An animation with no strip scrolls nothing."""

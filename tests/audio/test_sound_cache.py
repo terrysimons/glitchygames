@@ -1,5 +1,6 @@
 """Tests for the sound cache: modes, compile counts, memory limit, eviction and recompiles."""
 
+import importlib
 import sys
 
 import numpy as np
@@ -777,29 +778,58 @@ def test_the_process_store_keeps_game_sounds_within_its_limit_least_recently_use
 
 
 def test_threads_asking_for_one_sound_compile_it_once(mocker):
-    """The per-key lock: whoever is first compiles, the others wait and read what it published."""
+    """The per-key lock: whoever is first compiles, the others wait and read what it published.
+
+    The first compile is held until every thread has asked for the sound's lock (each notes its
+    arrival), ordered by those arrivals, not by a sleep; the wait is only a hang backstop.
+    """
     import threading
-    import time
 
     from glitchygames.audio import library as library_module
     from glitchygames.engine_context import EngineContext
+    from tests.wait_for_work import WAIT_SECONDS, wait_until
 
+    thread_count = 4
+    arrivals: list[str] = []
+    everyone_arrived = threading.Event()
     real_compile = library_module.compile_sound
+    real_lock_for = library_module.SharedSoundCache.lock_for
 
-    def slow_compile(sound):
-        time.sleep(0.05)  # long enough for every thread to arrive
+    # Bound before the patch below, so a foreign thread that asks for a lock meanwhile gets it
+    threads: list[threading.Thread] = []
+
+    def note_arrival(cache, identity_key):
+        # Only this test's own threads: the patch is on the class, so any thread of the process
+        # asking for a lock would otherwise count
+        if threading.current_thread() in threads:
+            arrivals.append(identity_key)
+        return real_lock_for(cache, identity_key)
+
+    def compile_after_everyone_arrived(sound):
+        everyone_arrived.wait(timeout=WAIT_SECONDS)
         real_compile(sound)
 
-    compiles = mocker.patch.object(library_module, 'compile_sound', side_effect=slow_compile)
+    mocker.patch.object(
+        library_module.SharedSoundCache, 'lock_for', autospec=True, side_effect=note_arrival
+    )
+    compiles = mocker.patch.object(
+        library_module, 'compile_sound', side_effect=compile_after_everyone_arrived
+    )
 
     def request_in_a_context_of_its_own():
         with EngineContext(name='thread').active():
             library, _ = make_library()
             _request(library)
 
-    threads = [threading.Thread(target=request_in_a_context_of_its_own) for _ in range(4)]
+    threads.extend(
+        threading.Thread(target=request_in_a_context_of_its_own) for _ in range(thread_count)
+    )
     for thread in threads:
         thread.start()
+    try:
+        wait_until(lambda: len(arrivals) >= thread_count, what='every thread asking for the sound')
+    finally:
+        everyone_arrived.set()
     for thread in threads:
         thread.join()
 
@@ -1032,8 +1062,22 @@ def test_without_a_cache_root_engine_sounds_compile_in_memory_only(monkeypatch):
     assert audio.sounds.statistics().disk_writes == 0
 
 
+# What an engine sound's first request imports lazily: the engine's sound list (and the CRT
+# sequence's, which it reads) and numpy's FFT (the wave tables). The browser test imports them
+# before it fakes the platform, so none is first imported, and kept, as built for the browser.
+# tests/platform_patched_imports_guard.py fails the test when this falls behind, but only when it
+# runs where those modules are not yet loaded (alone, or first on a worker)
+MODULES_AN_ENGINE_SOUND_FIRST_IMPORTS = (
+    'glitchygames.audio.engine_sounds',
+    'glitchygames.crt_power_on_sound',
+    'numpy.fft',
+)
+
+
 def test_the_browser_builds_and_uses_the_engine_cache(mocker, tmp_path):
     """In the browser the engine folder is built and used by the same code (disk_cache rule 7)."""
+    for module_name in MODULES_AN_ENGINE_SOUND_FIRST_IMPORTS:
+        importlib.import_module(module_name)
     mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
     _new_process()
 

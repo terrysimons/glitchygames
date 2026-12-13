@@ -14,7 +14,7 @@ import pytest
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
-from glitchygames import ai_link, clock
+from glitchygames import ai_link
 from glitchygames.ai_host import AiHostSources, input_event_from
 from glitchygames.ai_link import (
     EXIT_NOT_ENOUGH_MEMORY,
@@ -31,6 +31,7 @@ from glitchygames.feature_flags import flag_state, take_flag_options
 from glitchygames.host import HostSources
 from glitchygames.live_sources import LiveSources
 from tests.ai_service_stand_in import SERVICE_KEY, install
+from tests.wait_for_work import WAIT_SECONDS, wait_until
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -40,11 +41,6 @@ if TYPE_CHECKING:
 # Every install here runs its control script, on Windows too (tests/ai_service_stand_in.py)
 pytestmark = pytest.mark.usefixtures('declared_warnings_only', 'stand_in_ai_control_scripts')
 
-# Only a hang backstop: every wait here ends on the link's own work (its state, its thread, the
-# service's session), and running out says "hung", never a wrong result. Long, as each wait runs a
-# real control script, which a loaded machine starts slowly (bugs/2026-12-11-ai-link-stop-reported-
-# stopped-with-its-thread-alive.md: 10 s ran out at load 140)
-WAIT_SECONDS = 60.0
 REFUSED_PROPOSAL = pytest.mark.expected_log(
     'WARNING', 'game.ai_host', 'Refusing an invalid input proposal from the AI service'
 )
@@ -70,16 +66,6 @@ def make_stop_wait_a_hang_backstop(*, monkeypatch: pytest.MonkeyPatch) -> None:
 def stop_waits_as_a_hang_backstop(monkeypatch):
     """Make every link's stop here wait for its thread, bounded only as a hang."""
     make_stop_wait_a_hang_backstop(monkeypatch=monkeypatch)
-
-
-def wait_until(condition: Any) -> None:
-    """Wait for a condition the link's thread will make true; fail as hung after WAIT_SECONDS."""
-    deadline = clock.raw_counter_seconds() + WAIT_SECONDS
-    while clock.raw_counter_seconds() < deadline:
-        if condition():
-            return
-        clock.raw_sleep(0.01)
-    pytest.fail(f'hung: the condition was not met within {WAIT_SECONDS} s')
 
 
 class FakeService:
@@ -321,8 +307,14 @@ def test_a_refusal_stops_the_link_for_good(service, started_link):
 
     link = started_link(session_url=url)
 
-    wait_until(lambda: link.state is LinkState.REFUSED)
-    clock.raw_sleep(0.1)
+    # The thread's end alone proves the refusal and that no second session opened: only the link's
+    # thread connects (_hold_session), it returns on a refusal and keeps looping on anything else,
+    # and the fake counts a session before it replies, so no session can open after the thread
+    # ended. A sleep proved nothing; a hung join says the link kept going
+    assert link._thread is not None
+    link._thread.join(timeout=WAIT_SECONDS)
+    assert not link._thread.is_alive(), 'hung: the thread never ended after the refusal'
+    assert link.state is LinkState.REFUSED
     assert fake.sessions_opened == 1
 
 

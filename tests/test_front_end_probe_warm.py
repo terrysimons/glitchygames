@@ -8,6 +8,7 @@ import pytest
 
 from glitchygames.fonts.capabilities import front_end_capabilities
 from tests.front_end_probe_warm import settle_front_end_probe
+from tests.inner_pytest_run import run_inner_pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120
@@ -58,26 +59,11 @@ def test_a_cold_process_runs_the_probe_before_the_first_test_body(pytester, monk
     monkeypatch.setenv('SDL_VIDEODRIVER', 'dummy')
     monkeypatch.setenv('SDL_AUDIODRIVER', 'dummy')
 
-    # Same inner-run shape as tests/world/test_mock_isolation.py (see its comments)
-    result = pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'tests.harness',
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        f'{pytester.path / "test_cold_probe.py"}::{test_name}',
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    # The shared inner-run flags: tests/inner_pytest_run.py
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=[f'{pytester.path / "test_cold_probe.py"}::{test_name}'],
+        timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
     result.assert_outcomes(passed=1)

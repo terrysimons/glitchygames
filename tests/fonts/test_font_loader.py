@@ -322,6 +322,11 @@ class FontLoadingGame(Scene):
 
 # --- the stand-in game, its catalog and the hosts
 
+# The stand-in game's package, built in tmp_path and removed by loading_game_package. The browser
+# tests first import it while sys.platform is faked, so they name it as their own stand-in, as
+# tests/platform_patched_imports_guard.py asks
+STAND_IN_GAME_PACKAGE = 'standin_font_loading_game'
+
 
 @pytest.fixture
 def loading_game_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
@@ -330,7 +335,7 @@ def loading_game_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
     Yields:
         str: The package name.
     """
-    name = 'standin_font_loading_game'
+    name = STAND_IN_GAME_PACKAGE
     package = tmp_path / 'packages' / name
     (package / 'fonts').mkdir(parents=True)
     (package / '__init__.py').write_text('', encoding='utf-8')
@@ -1812,6 +1817,7 @@ class TestTheDownloadClientLoadsOnlyForASession:
         assert 'glitchygames.engine.game_engine' in closure
         assert importers_of_the_client == []
 
+    @pytest.mark.stand_in_modules(STAND_IN_GAME_PACKAGE)
     @pytest.mark.expected_log('WARNING', 'game.fonts', 'unavailable', count=1)
     def test_a_browser_start_with_no_session_never_imports_the_download_client(
         self, loading_game_package, mocker, monkeypatch
@@ -1853,6 +1859,7 @@ class TestTheDownloadClientLoadsOnlyForASession:
         assert screens.progress == screens.reports == screens.download_prompts == []
         assert 'glitchygames.fonts.session' not in sys.modules
 
+    @pytest.mark.stand_in_modules(STAND_IN_GAME_PACKAGE)
     @pytest.mark.expected_log('WARNING', 'game.fonts', SUBSTITUTED_FETCHED_WORDS, count=1)
     def test_play_without_in_the_browser_never_imports_the_download_client(
         self, loading_game_package, mocker, monkeypatch

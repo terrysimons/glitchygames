@@ -1561,6 +1561,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def rename_animation(self: Self, *, old_name: str, new_name: str) -> None:
         """Rename an animation and move everything stored under its name.
 
+        The animation keeps its frame list object, under the new name: Bitmappy's undo and redo
+        tell an animation by that list, so a rename's undo does not count as another animation.
         The frames keep their place in the animation order; the animation's loop flag and
         frame interval, the transitions from or to it and, when it is the current animation,
         the frame manager's current animation (keeping the current frame) follow the new
@@ -1774,7 +1776,12 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return frames[frame_index]
 
     def add_frame(self: Self, animation_name: str, frame: SpriteFrame, index: int = -1) -> None:
-        """Add a frame to an animation."""
+        """Add a frame to an animation.
+
+        The animation's frame list is edited in place, never rebuilt: Bitmappy's undo and redo
+        tell an animation by that list, so a frame added by a step does not count as another
+        animation.
+        """
         if animation_name not in self._animations:
             self._animations[animation_name] = []
 
@@ -1803,6 +1810,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
     def remove_frame(self: Self, animation_name: str, frame_index: int) -> None:
         """Remove a frame from an animation.
+
+        The animation's frame list is edited in place, never rebuilt (see ``add_frame``).
 
         Raises:
             ValueError: If the animation name is not found.

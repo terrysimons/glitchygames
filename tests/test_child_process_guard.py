@@ -13,7 +13,6 @@ import re
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - the guard records real children; these start them
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,21 +30,24 @@ from tests.child_process_guard import (
     processes_to_sweep,
     sweep_processes_naming,
 )
+from tests.wait_for_work import WAIT_SECONDS, wait_until
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
-# How long a test waits for a child to write its line, or for a stopped process to be gone
-WAIT_SECONDS = 10.0
-POLL_SECONDS = 0.05
+# Children that must be killed sleep past the hang backstop, so a kill that did not happen shows
+# as the wait running out (hung), never as a child that ended on its own
+SLEEP_SECONDS = int(WAIT_SECONDS) * 2
 OWN_PID = 1000
 OWN_GROUP = 900
 # A child in a session of its own that starts a grandchild (in its group), prints the
 # grandchild's pid, then waits
 SESSION_CHILD_WITH_GRANDCHILD = (
     'import subprocess, sys, time\n'
-    "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    'grandchild = subprocess.Popen(\n'
+    f"    [sys.executable, '-c', 'import time; time.sleep({SLEEP_SECONDS})']\n"
+    ')\n'
     'print(grandchild.pid, flush=True)\n'
-    'time.sleep(60)\n'
+    f'time.sleep({SLEEP_SECONDS})\n'
 )
 
 
@@ -184,18 +186,11 @@ def first_line(*, path: Path) -> str:
     Returns:
         The line, without its newline.
 
-    Raises:
-        AssertionError: If no whole line arrives within WAIT_SECONDS.
-
     """
-    deadline = time.monotonic() + WAIT_SECONDS
-    while time.monotonic() < deadline:
-        text = path.read_text(encoding='utf-8')
-        if '\n' in text:
-            return text.split('\n', 1)[0]
-        time.sleep(POLL_SECONDS)
-    message = f'{path}: no line within {WAIT_SECONDS} s'
-    raise AssertionError(message)
+    wait_until(
+        lambda: '\n' in path.read_text(encoding='utf-8'), what=f'{path} to hold a whole line'
+    )
+    return path.read_text(encoding='utf-8').split('\n', 1)[0]
 
 
 def process_exists(*, pid: int) -> bool:
@@ -274,6 +269,11 @@ class TestChildProcessGuard:
             grandchild_pid = int(first_line(path=output_path))
             try:
                 leftovers = guard.stop_leftovers()
+                # Before the cleanup below, which would kill it too: only the guard can end it
+                wait_until(
+                    lambda: not process_exists(pid=grandchild_pid),
+                    what='the grandchild to be stopped by the guard',
+                )
             finally:
                 # Our own child through its Popen (its pid stays ours until reaped); the
                 # grandchild is not ours, so by pid
@@ -283,10 +283,6 @@ class TestChildProcessGuard:
 
         assert sorted(process.pid for process in leftovers) == sorted([child.pid, grandchild_pid])
         assert child.returncode == -signal.SIGKILL
-        deadline = time.monotonic() + WAIT_SECONDS
-        while process_exists(pid=grandchild_pid) and time.monotonic() < deadline:
-            time.sleep(POLL_SECONDS)
-        assert not process_exists(pid=grandchild_pid)
 
     def test_children_that_all_ended_leave_nothing_and_list_no_processes(self, mocker):
         """A test whose children ran in this group and ended pays for no ``ps``."""
@@ -422,7 +418,7 @@ class TestSweepingARunsTemporaryDirectory:
         run_temporary.mkdir()
         elsewhere = tmp_path / 'elsewhere'
         elsewhere.mkdir()
-        sleeper = 'import sys, time; time.sleep(60)'
+        sleeper = f'import sys, time; time.sleep({SLEEP_SECONDS})'
         with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
             left_behind = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - sys.executable, fixed source
                 [sys.executable, '-c', sleeper, str(run_temporary / 'game.py')],
@@ -437,7 +433,7 @@ class TestSweepingARunsTemporaryDirectory:
             try:
                 swept = sweep_processes_naming(directory=run_temporary)
 
-                left_behind.wait(timeout=WAIT_SECONDS)
+                wait_until(lambda: left_behind.poll() is not None, what='the swept process to end')
                 assert [process.pid for process in swept] == [left_behind.pid]
                 assert str(run_temporary) in swept[0].command
                 assert left_behind.returncode == -signal.SIGKILL
@@ -474,14 +470,14 @@ class TestTheControllersSweep:
         game.parent.mkdir(parents=True)
         with (tmp_path / 'output.txt').open('w', encoding='utf-8') as output:
             left_behind = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - sys.executable, fixed source
-                [sys.executable, '-c', 'import time; time.sleep(60)', str(game)],
+                [sys.executable, '-c', f'import time; time.sleep({SLEEP_SECONDS})', str(game)],
                 stdout=output,
                 start_new_session=True,
             )
             try:
                 lines = controller_sweep_lines(config=self.run_configuration(basetemp=tmp_path))
 
-                left_behind.wait(timeout=WAIT_SECONDS)
+                wait_until(lambda: left_behind.poll() is not None, what='the swept process to end')
             finally:
                 if left_behind.poll() is None:
                     left_behind.kill()
@@ -491,7 +487,8 @@ class TestTheControllersSweep:
         # interpreter inside Python.app, not sys.executable, so any Python is accepted there
         assert len(lines) == 1
         named = re.fullmatch(
-            rf'pid {left_behind.pid}: (?P<interpreter>.+) -c import time; time\.sleep\(60\) '
+            rf'pid {left_behind.pid}: (?P<interpreter>.+) -c '
+            rf'import time; time\.sleep\({SLEEP_SECONDS}\) '
             rf'{re.escape(str(game))}',
             lines[0],
         )

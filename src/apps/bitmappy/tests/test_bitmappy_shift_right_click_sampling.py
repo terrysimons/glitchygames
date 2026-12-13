@@ -90,7 +90,7 @@ def _film_strip_and_first_frame_center(editor):
 
 def _paint_first_frame(editor, animation, color):
     """Paint every pixel of the animation's first frame in one colour."""
-    frame = editor.canvas.animated_sprite._animations[animation][0]
+    frame = editor.canvas.animated_sprite.animation_data[animation][0]
     width, height = frame.get_size()
     frame.set_pixel_data([color] * (width * height))
 

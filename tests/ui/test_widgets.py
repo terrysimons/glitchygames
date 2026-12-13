@@ -4300,44 +4300,33 @@ class TestMultiLineTextBoxMouseWheel:
         assert textbox.scroll_offset == 5
 
 
-class TestConfirmDialogWithAPygameFont:
-    """ConfirmDialog drawn with a pygame.font font (the font under --font-system pygame)."""
+class TestConfirmationDialogPanelWithAPygameFont:
+    """The confirmation dialog's panel drawn with a pygame.font font (--font-system pygame)."""
 
-    def test_update_draws_the_message_and_labels_with_a_pygame_font(self, mocker):
-        """ConfirmDialog draws its message and both buttons' labels with a pygame.font font.
+    def test_the_panel_draws_its_text_and_labels_with_a_pygame_font(self, mocker):
+        """The title, message and every button label are drawn with a pygame.font font.
 
-        Its render returns a surface (freetype's returns a surface and a rect); the dialog
-        still draws the message and both labels, and Yes still confirms.
+        Its render returns a surface (freetype's returns a surface and a rect); the panel
+        still sizes itself to the text and draws all of it.
         """
-        from glitchygames.ui.inputs import ConfirmDialog
+        from glitchygames.ui.dialogs import ConfirmationDialogPanel
 
         # A pygame.font font: its render returns only the surface
         surface_only_font = pygame.font.Font(None, 24)
         mocker.patch('glitchygames.fonts.FontManager.get_font', return_value=surface_only_font)
-        confirm_calls = []
-        dialog = ConfirmDialog(
-            text='Delete?',
-            confirm_callback=lambda: confirm_calls.append('confirm'),
-            cancel_callback=None,
-            x=0,
-            y=0,
-            width=300,
-            height=100,
+
+        panel = ConfirmationDialogPanel(
+            title='Delete?',
+            message='It cannot be undone.',
+            labels=['Delete', 'Cancel'],
+            center=(200, 150),
             groups=pygame.sprite.LayeredDirty(),
         )
-        dialog.dirty = 1
 
-        dialog.update()
-
-        # White text on the dark grey background and on the green and red buttons
-        message_area = (0, 15, 300, 25)
-        assert _lit_pixel_count(dialog.image, message_area) > 0
-        assert _lit_pixel_count(dialog.image, dialog.yes_button_rect) > 0
-        assert _lit_pixel_count(dialog.image, dialog.no_button_rect) > 0
-        assert dialog.dirty == 0
-        # The Yes button still confirms
-        assert dialog.handle_mouse_down(dialog.yes_button_rect.center) is True
-        assert confirm_calls == ['confirm']
+        text_area = (0, 0, panel.rect.width, panel.button_rects[0].top)
+        assert _lit_pixel_count(panel.image, text_area) > 0
+        for button_rect in panel.button_rects:
+            assert _lit_pixel_count(panel.image, button_rect) > 0
 
 
 class TestTextWidgetsWithRealSurfaces:

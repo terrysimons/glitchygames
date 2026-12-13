@@ -404,6 +404,13 @@ Stage D moved every recording, replay and measurement tool into the engine
 - **`--compare-trace` in the browser.** It is not refused up front under Pyodide, where there are
   no child processes; today a browser path has no options to give it. If one ever does, add
   `sys.platform == 'emscripten'` to `compare.compare_trace_refusal`.
+- ~~**The browser guard's import closure and namespace packages below the top level.**~~ **Done**
+  2026-12-12 (branch fix/browser-guard-nested-namespace, after the follow-up tidies, #360).
+  `tests/ast_scanning.py`'s `module_source` looks each level up by its bare name, so a namespace
+  level (no `__init__.py`) needs no imported parent; `import_closure` chains an entry point only
+  through parents with source (real `a`, namespace `a.b`, real `a.b.c`; or namespaces `m` and
+  `m.n` over real `m.n.o`), and any lookup error names the entry point and the module. Checked: the
+  430 modules the guard reaches today have no namespace parent, so nothing changed for them.
 
 From the final Stage D review (`.superpowers/sdd/2026-10-26-workspace-packages-3-demos/
 final-review-stage-d.md`, Minors the controller deferred, 2026-10-27; I1-I4, M1, M3, M4, M6 and
@@ -900,14 +907,35 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   so its timings and its 1750 MiB test memory guard have the models' memory and cores.
 
 - **AI tests that wait on a deadline instead of the work's event**
-  (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md, its sweep): order each
-  by an event the work signals, with any deadline only a hang backstop that says "hung".
-  `tests/test_ai_link.py::test_a_round_trip_completes` polls `round_trips` (the link would need an
-  event per pong); `test_a_refusal_stops_the_link_for_good` asserts no second session after a
-  0.1 s sleep; `tests/test_ai_console.py`'s `wait_for`, `wait_until_the_request_reached`,
-  `wait_for_input` and four inline 10 s deadlines fail as a wrong result;
-  `tests/events/test_voice.py` and `src/apps/bitmappy/tests/test_bitmappy_voice.py` assert a real
-  thread started or stopped within 2 s.
+  (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md, its sweep). Done
+  2026-12-12 (`fix/ai-tests-wait-on-the-works-event`): `test_a_refusal_stops_the_link_for_good`
+  waits for the link's thread to end (no sleep); `tests/test_ai_console.py`'s waits share one
+  `wait_until` with a 60 s hang backstop failing as "hung"; the voice tests' thread waits
+  (`tests/events/test_voice.py`, `tests/events/test_voice_miniaudio.py`,
+  `src/apps/bitmappy/tests/test_bitmappy_voice.py`) are 60 s hang backstops. Still open, each a
+  product change: `AiLink` signals no event per pong, so `test_a_round_trip_completes` still polls
+  `round_trips` under the 60 s "hung" backstop (the owner, 2026-12-12: stays as it is, no product
+  change). `VoiceEventManager.stop_listening`'s join is now `voice.STOP_JOIN_SECONDS` (2.0 s, named
+  as `ai_link.STOP_JOIN_SECONDS`); the voice tests patch it to a 60 s backstop. Other real-thread
+  waits against a deadline outside AI and voice: done 2026-12-12 on
+  `fix/tests-wait-on-the-works-event` (stacked on the AI branch): the audio tests (`test_live.py`,
+  `pending_callback.py`, `test_sound_cache.py`), the fatal-signal test, `test_compare_trace.py`,
+  and the child, thread and hook tests of `tests/test_child_process_guard.py`,
+  `test_per_test_limit.py`, `test_reproduce_process_stop_under_load.py`,
+  `test_patch_pre_push_hook.py`, `test_mirror_measurements.py`, `test_memory_guard.py`,
+  `test_measure_on_raspberry_pi.py`, `test_generate_complexity_graphs.py`,
+  `test_import_failure_threads.py`, `test_import_load_probe.py`, `test_module_removals.py` now
+  wait on the work's event (shared `tests/wait_for_work.py`), the deadline only a "hung" backstop.
+  Done 2026-12-13 (`fix/process-tests-wait-on-the-works-event`, after the SIGINT branch merged):
+  `tests/test_process.py`, `tests/replay/tools/test_command_crash_boundary.py`,
+  `tests/test_reproduce_orphaned_test_processes.py` and `tests/test_driver_comparison.py` wait on
+  the child's line, pid file or exit (`wait_until`, `wait_for_exit`), the 60 s deadline only a "hung" backstop. Left as
+  they are (not waits on work): the audio probes (`channel_fade_probe.py`, `live_pan_probe.py`,
+  `channel_fade_analysis.py`), the timer benchmarks, the stall-latency bounds in
+  `test_compare_trace.py` (they bound how fast the product stops a child; replacing them needs an
+  injectable clock in the product), the one-second hold in `test_per_test_limit.py`'s stand-in test
+  and the 0.3 s "asleep" pause in `test_reproduce_process_stop_under_load.py` (no event shows a
+  child inside its sleep).
 
 - ~~**A game that quits during its link's launch still starts the AI service**~~ **Done**
   2026-12-12 (`fix/ai-link-launch-after-quit`; bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md):
@@ -1988,6 +2016,12 @@ drafted issue text. Not posted yet:
   `chan_queue`'s leaked reference, each with its own test. Evidence, reproduction and the drafted
   issue text are in `docs/quality/upstream_issues.md`. Posting anything upstream waits for the
   owner's yes.
+- basedpyright reports a false `reportUnusedImport` on a dotted submodule import
+  (`import importlib.util`) after emptying its caches in the middle of a check under heap
+  pressure (bugs/2026-12-11-basedpyright-false-unused-import-under-heap-pressure.md; worked around
+  by the gate's fixed heap, `noxfile.BASEDPYRIGHT_HEAP_MEGABYTES`). Reproduction: this project at `--max-old-space-size=2048`,
+  2 runs in 6; a minimal reproduction is not built, and neither is the entry in
+  `docs/quality/upstream_issues.md`. Posting waits for the owner's yes.
 
 ## Documentation scrub (user request, 2026-11-02)
 
@@ -3107,8 +3141,75 @@ sure to test it"); the scan reads the device list once per drawn frame and once 
 button press, so a pad plugged in or unplugged is followed from that frame or press, and the tests
 that leaned on the throttle see real stand-in pads. Still open: one posted event moving both layers of a stand-in waits for the hardware check of real
 rests (#184.5); `MultiControllerManager` is still a process-wide singleton. The 78 private `_animations` reads
-in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
-owner, unchanged. The record below is the to-do as it stood.
+in Bitmappy's source now read the engine's public `animation_data` (the same live dict, so writes
+through it still land), and their 78 `reportPrivateUsage` suppressions are gone (the owner,
+2026-12-07). None is a fast path: counted in the running editor, no read runs in an idle, hovering,
+playing or drawing frame; the drag's frame cache reads once per stroke. The tests' stand-in sprites
+set `animation_data` instead of `_animations`. The record below is the to-do as it stood.
+
+Rebuilding Bitmappy's Mock-built tests on the real editor and real sprites (the owner said yes,
+2026-12-07): about 65 tests that build Mock sprites, frames or editors around `animation_data`
+(recounted from the `_animations` pass's changes). Batch 1 rebuilt test_bitmappy_editor_scene.py's 28
+on `bitmap_editor`, with sprites opened through the engine. Batch 2 rebuilt 24 more:
+test_bitmappy_event_handlers.py 9, test_bitmappy.py 9 (the film strip's color sampling),
+test_bitmappy_frame_copy_paste.py 3, test_bitmappy_canvas_interfaces.py 2 and
+test_bitmappy_ai_strip_integration.py 1. Two bugs were found and fixed: a renamed, inserted or
+restored animation's film strip went to the end of the editor's strips, so controller navigation
+skipped it (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md);
+and the redo of an inserted animation put it last in the sprite and the saved file
+(bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). The first bug's fix now has one
+order source (the owner, 2026-12-08, review item I2): every reader takes the animations' order from
+the sprite (`FilmStripCoordinator.animation_names_in_order`), and `order_strips_as_the_sprite`, which
+kept the strip dicts in step, is gone. Found on the way and fixed (review fix round 1, 2026-12-08):
+a hidden strip took a PNG dropped on the slot of the strip shown there, and counted as the strip
+area for dragging (bugs/2026-12-08-a-png-dropped-on-a-film-strip-slot-went-to-the-hidden-strip.md);
+the AI panel was not placed again after a load that kept the canvas size (it stayed at y 414, its
+rule says 304): the coordinator now places it once the strips are built, and when a strip is added,
+from the strip slots rather than the second animation's strip, which with the view scrolled put it
+over the strips shown (fix round 2,
+bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md; a load while scrolled now
+clamps the offset, as the delete did). Listed there for the owner: new strips are first placed by
+their animation's index at another pitch (161, the slots' is 126) until the visibility pass moves
+the shown ones, and a 100-pixel drag scrolls one strip.
+The film strip order tests read the screen: a sprite whose animations each have their own color,
+and `real_editor_support.animations_shown_in_slots`, which reads each slot off the display.
+An inserted animation was selected but scrolled out of view (`_activate_new_animation` scrolled to
+the last strip); fixed with the owner's yes, 2026-12-08: it scrolls the new animation into view by
+its index (bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md). The
+owner's follow-ups, done the same day: opening a file always starts at the top, its first animation
+shown and selected (bugs/2026-12-08-opening-a-file-kept-the-previous-files-scroll.md), and undo and
+redo scroll to the animation they select
+(bugs/2026-12-08-undo-and-redo-left-the-selected-animation-scrolled-out-of-view.md); the invariant
+`TestTheSelectedAnimationIsAlwaysShown` holds the selected animation in a shown slot after every
+film strip step, and no slot empty while there are strips to fill it. A new canvas starts at the
+top too (the Ledger's ruling, same day), and an undo or redo scrolls only when it changes the
+canvas's animation (compared by its frames, so a rename's undo keeps the view too), and a paint's
+undo keeps the view (the owner, same day). Batch 3 rebuilt the last 12 that
+can run on real objects: test_bitmappy_pure_functions.py 8 (the ASCII renderers, with the real
+`ASCIIRenderer`; a renderer failure is still injected) and test_bitmappy_film_strip_scrolling.py 4.
+The one kept on a stand-in frame, test_bitmappy_film_strip.py's
+`test_render_preview_with_no_frame_image`, covered only the gray placeholder branch in
+`FilmStripRenderer.render_preview` (`if frame_img: ... else`), which no real frame reaches:
+`get_frame_image` always returns the frame's Surface, and every pygame Surface is truthy, a 0x0 one
+too. The branch and the test were removed (the owner, 2026-12-08). Outside this count: the
+other Mock-built tests in these files, the `mock_editor` fixtures' other users, and
+test_bitmappy_history_commands.py's coordinator stand-in.
+
+**Done** 2026-12-07 (branch feature/bitmappy-esc-confirms-quit; the owner's design): Bitmappy asks
+before quitting with unsaved changes. Every QUIT now asks the active scene first
+(`Scene.agrees_to_quit`, yes by default, so every other game quits as before); the editor says yes
+with nothing unsaved and otherwise shows the engine's new `ConfirmationDialogScene` (Save...,
+focused, quits once the save worked; Quit without saving; Cancel: Esc or a controller's B; D-pad
+and A, Left/Right/Tab and Enter/Space, or the mouse). Esc, Q, the window's close button, Cmd+Q
+and a controller's Back all go through it. "Unsaved" compares the canvas's `content_fingerprint`
+(what Save would write) with the one at the last save, load or new canvas, so undoing back to the
+saved picture counts as saved. The editor's dead `handle_event`, `confirmation_dialog`,
+`EditorContext.confirmation_dialog`, the canvas's empty `on_mouse_leave_window_event` and the
+unused `ui.inputs.ConfirmDialog` sprite are gone; the dialog scenes in `ui/dialogs.py` pass a quit
+request to the scene below. Bitmappy has no golden replay (the to-do's premise), and its bundled
+demo ends by frame count with no QUIT, so no recording changed. Triage and design:
+`.ledger/briefs/item-bitmappy-esc-confirms-quit-report.md` (local). The record below is the to-do
+as it stood.
 
 To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
 dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls
@@ -3122,6 +3223,33 @@ on Esc. Check first:
 - Bitmappy's golden replay, which ends with the controls tail including Bitmappy's own quit. A
   gate on quitting changes that recording, so it needs a deliberate re-record.
 Not implemented. `EditorContext.confirmation_dialog` goes or stays with the outcome.
+
+The engine's `GameEngine.handle_event` and `SceneManager.handle_event` are dead too (found
+2026-12-07 with the above; the owner: a to-do): nothing in `src` calls either (events reach scenes
+through `process_events` and the `on_*_event` managers). `GameEngine.handle_event` also hard-codes
+Q as a quit key and treats QUIT itself, past the scene's `agrees_to_quit`; the tests that drive
+them (`tests/scenes/test_scene_manager.py::test_quit_is_handled_while_a_sprite_has_focus` and the
+engine's) exercise only the dead path. To do: confirm no caller (src, scripts, members), remove
+both with their tests, and check the docs that name them.
+
+**Done** 2026-12-07 (same branch; the review's Critical 1): leaving Bitmappy's New, Load, Save or
+Delete dialog no longer runs the editor's `setup()` again, which reopened `--file` over the
+drawing. Every dialog scene in `ui/dialogs.py` now pauses the scene below; the record, test gap
+and sweep are in `bugs/2026-12-07-dialogs-rerun-editor-setup.md`.
+
+The shared pause screen keeps saying yes to a quit, rather than asking the scene it paused (the
+review's Minor 3). A game with unsaved state that can be paused would lose its quit prompt while
+paused; Bitmappy cannot be paused, so nothing is affected today. To do: make `PauseScene`
+delegate `agrees_to_quit` to its paused scene. Then decide what Esc on the pause screen does
+when that scene says no; the editor's prompt guard only opens a prompt from the active scene.
+
+Two more to-dos from the review:
+- **Minor 4.** `content_fingerprint` digests a hand-picked set (animation names; each frame's
+  size, duration and pixels), not what Save writes. A metadata field that becomes editable later
+  would escape the prompt. Weigh hashing the serializer's text, or a conservation test: sprites
+  whose saved text differs have different fingerprints.
+- **Minor 10.** Load, New, a canvas drop and an AI result replace an unsaved drawing without
+  asking. `has_unsaved_changes` could guard them too.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:
@@ -3478,3 +3606,22 @@ which proxies to the game; the dunder makes bypassing it hard. Open, for its pla
 forwards (explicit members or a general forwarder) and how a test proves no reader bypasses it (a
 guard like tests/test_engine_doors.py); every reader moves to the proxy together (the engine's, the
 sound cache's and fonts', which stay in agreement).
+
+## The put-back of second copies: two latent limits (found 2026-12-12, review of fix/pytester-follow-ups)
+
+`put_back_second_copies` (`tests/module_copies_guard.py`, run after every test by the harness;
+bugs/2026-12-12-a-restore-of-sys-modules-dropped-a-module-its-package-kept.md) has two limits that
+nothing in the suite triggers today:
+
+- [ ] A fixture wider than one test that holds a `sys.modules` patch gets a false report. Trigger:
+  a class-, module- or session-scoped fixture holding `patch.dict(sys.modules, {'glitchygames.x':
+  stub})`; the check names its tests, and the put-back sets the package's attribute to the stub
+  (or deletes the real one for a non-module stub), so the next innocent test is named when the
+  scope ends. Fix (the review's): state the limit in the function's docstring and the bug record,
+  as `tests/leaked_state_guard.py` does for its states; or skip names a live wider-scoped patch
+  holds.
+- [ ] Deleting an alias removes a name the next import does not bring back. Trigger: a package
+  exposes a submodule under another name (`pkg.short = pkg.long_name`) and that copy leaves
+  `sys.modules`; the put-back deletes `pkg.short` and later `from pkg import short` fails. Fix
+  (the review's): delete only when `attribute == name.rpartition('.')[2]`; for an alias, rebind
+  when `sys.modules` has the name, otherwise leave it and report.

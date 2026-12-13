@@ -27,7 +27,7 @@ import pytest
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames import ai_link, clock
+from glitchygames import ai_link
 from glitchygames.machine_state import in_continuous_integration
 from glitchygames.process import OutputCapture, run_command, stop_command
 from tests.ansible_inventory import every_host
@@ -40,6 +40,7 @@ from tests.ansible_rendering import (
     render_template,
     render_value,
 )
+from tests.wait_for_work import wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -5466,18 +5467,48 @@ def start_setup(*, setup: LinuxSetup, extra: dict[str, str]) -> subprocess.Popen
     )
 
 
-def wait_until_downloading(*, setup: LinuxSetup) -> None:
+def wait_until_downloading(*, setup: LinuxSetup, process: subprocess.Popen[str]) -> None:
     """Wait until a running setup has called curl, so it holds the lock.
 
-    Raises:
-        TimeoutError: It never called curl.
+    A setup that already ended (it has a return code) fails at once with its exit status, not
+    after the hang backstop.
     """
-    for _ in range(600):
+
+    def has_called_curl_or_ended() -> bool:
         if any(call.startswith('curl') for call in setup.service.tool_calls()):
-            return
-        clock.raw_sleep(0.05)
-    message = 'setup never started downloading'
-    raise TimeoutError(message)
+            return True
+        if process.poll() is None:
+            return False
+        # Ended: curl may have been called between the two reads
+        if any(call.startswith('curl') for call in setup.service.tool_calls()):
+            return True
+        pytest.fail(f'the setup ended with exit status {process.returncode} before calling curl')
+
+    wait_until(has_called_curl_or_ended, what='the setup calling curl')
+
+
+@needs_a_posix_shell
+def test_a_setup_that_ended_before_calling_curl_fails_the_wait_with_its_exit_status(
+    tmp_path: Path,
+):
+    """A crashed setup is reported at once with its status, not after the hang backstop."""
+    setup = LinuxSetup(tmp_path=tmp_path)
+    with subprocess.Popen(['/bin/sh', '-c', 'exit 3'], text=True) as crashed:
+        crashed.wait()
+        with pytest.raises(pytest.fail.Exception, match='exit status 3 before calling curl'):
+            wait_until_downloading(setup=setup, process=crashed)
+
+
+@needs_a_posix_shell
+def test_a_setup_that_called_curl_then_ended_between_the_two_reads_is_not_a_crash(
+    tmp_path: Path, mocker
+):
+    """The curl call is re-read once the process has ended, so a quick setup is not "crashed"."""
+    setup = LinuxSetup(tmp_path=tmp_path)
+    mocker.patch.object(setup.service, 'tool_calls', side_effect=[[], ['curl --version']])
+    with subprocess.Popen(['/bin/sh', '-c', 'exit 0'], text=True) as ended:
+        ended.wait()
+        wait_until_downloading(setup=setup, process=ended)
 
 
 def assert_no_lock_outside_the_user_root(*, setup: LinuxSetup) -> None:
@@ -5498,7 +5529,7 @@ def test_two_setup_runs_at_once_never_both_download(tmp_path: Path):
     setup.set_cores(count=4, capacities={})
     with start_setup(setup=setup, extra={'CURL_DELAY_SECONDS': '1'}) as first:
         try:
-            wait_until_downloading(setup=setup)
+            wait_until_downloading(setup=setup, process=first)
             with start_setup(setup=setup, extra={}) as second:
                 second_output, second_errors = second.communicate(timeout=120)
             second_finished_first = first.poll() is None
@@ -5530,7 +5561,7 @@ def test_a_run_after_one_that_was_killed_proceeds_at_once(tmp_path: Path):
     setup.set_cores(count=4, capacities={})
     with start_setup(setup=setup, extra={'CURL_DELAY_SECONDS': '30'}) as killed:
         try:
-            wait_until_downloading(setup=setup)
+            wait_until_downloading(setup=setup, process=killed)
         finally:
             # The whole group goes, as a power cut takes it, and nothing of it is left holding
             # the pipes (stop_command kills any member the group signal missed)
@@ -5935,7 +5966,7 @@ def test_ansible_waits_out_a_setup_run_already_going_and_needs_its_own_to_finish
     setup.set_cores(count=4, capacities={})
     with start_setup(setup=setup, extra={'CURL_DELAY_SECONDS': '1'}) as first:
         try:
-            wait_until_downloading(setup=setup)
+            wait_until_downloading(setup=setup, process=first)
             with start_setup(setup=setup, extra={}) as second:
                 second_output, second_errors = second.communicate(timeout=120)
             first_output, first_errors = first.communicate(timeout=120)
