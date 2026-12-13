@@ -63,8 +63,8 @@ from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
 # loads the project twice); it must come before the engine is imported, whose second import of an
 # extension module (numpy) would fail this module's import before pytest_sessionstart's check
 from tests.module_copies_guard import (  # isort: skip
-    modules_loaded_twice,
     modules_loaded_twice_message,
+    packages_holding_other_copies,
     stop_if_modules_are_loaded_twice,
 )
 
@@ -407,6 +407,9 @@ def pytest_configure(config):
     """
     # This ensures that unhandled events cause tests to fail, catching bugs
     # The no_unhandled_events flag is enabled globally in mock_game fixture
+    # Every restore of sys.modules by patch.dict keeps the modules a surviving package holds
+    # (tests/held_modules.py); an inner run loading this harness again installs nothing more
+    config.add_cleanup(keep_held_modules_in_patch_dict())
     config.addinivalue_line(
         'markers',
         f"{BLACK_FRAME_EXPECTED_MARKER}(reason): the test's last frame looks entirely black by "
@@ -600,18 +603,6 @@ def inner_runs_keep_their_order(request: pytest.FixtureRequest, monkeypatch: pyt
         give_project_its_own_config(project=pytester.path)
         outer = os.environ.get('PYTEST_ADDOPTS', '')
         monkeypatch.setenv('PYTEST_ADDOPTS', f'{outer} {INNER_RUN_ADDOPTS}'.strip())
-
-
-@pytest.fixture(autouse=True)
-def restores_of_sys_modules_keep_held_modules(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep a module a surviving package holds when ``patch.dict(sys.modules)`` ends.
-
-    A test's ``mocker.patch.dict(sys.modules)`` otherwise drops a project module first imported
-    inside it (a lazy import) while its package keeps the attribute, and the next inner run's
-    start stops on the second copy (tests/held_modules.py). Autouse fixtures are made before the
-    test's own, so this is in place when the test's patch ends.
-    """
-    keep_held_modules_in_patch_dict(monkeypatch=monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -1170,10 +1161,12 @@ def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     leaks = end_of_item_leaks(item=item)
     if leaks:
         problems.append(leak_message(test=item.nodeid, leaks=leaks))
-    if isinstance(item, pytest.Function) and 'pytester' in item.fixturenames:
-        twice = modules_loaded_twice(roots=PROJECT_MODULE_ROOTS)
-        if twice:
-            problems.append(modules_loaded_twice_message(names=twice))
+    # The cheap check, after every test: the test that leaves a second copy is the one named
+    twice = packages_holding_other_copies(roots=PROJECT_MODULE_ROOTS)
+    if twice:
+        problems.append(
+            f'{item.nodeid} left a module held twice: {modules_loaded_twice_message(names=twice)}'
+        )
     warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
     if warmed is not None:
         probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)

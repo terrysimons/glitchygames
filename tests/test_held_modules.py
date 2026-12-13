@@ -16,7 +16,13 @@ from unittest import mock
 import pytest
 
 from tests.harness import PROJECT_ROOT, end_of_item_problems
-from tests.held_modules import modules_a_surviving_package_holds
+from tests.held_modules import (
+    HELD_MODULES_MARK,
+    UNPATCH_METHOD_NAME,
+    keep_held_modules_in_patch_dict,
+    modules_a_surviving_package_holds,
+)
+from tests.module_copies_guard import packages_holding_other_copies
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -70,16 +76,91 @@ def test_a_nested_package_under_a_surviving_one_is_kept_whole(
     write_package(directory=tmp_path, name='held_modules_old_package')
     monkeypatch.syspath_prepend(str(tmp_path))
     old_package = importlib.import_module('held_modules_old_package')
-    monkeypatch.setitem(sys.modules, 'held_modules_old_package', old_package)
+    try:
+        with mock.patch.dict(sys.modules):
+            leaf = importlib.import_module('held_modules_old_package.inner.leaf')
 
-    with mock.patch.dict(sys.modules):
-        leaf = importlib.import_module('held_modules_old_package.inner.leaf')
+        assert sys.modules['held_modules_old_package.inner.leaf'] is leaf
+        assert sys.modules['held_modules_old_package.inner'].leaf is leaf
+        assert old_package.inner.leaf is leaf
+    finally:
+        for name in [name for name in sys.modules if name.startswith('held_modules_old_package')]:
+            del sys.modules[name]
 
-    assert sys.modules['held_modules_old_package.inner.leaf'] is leaf
-    assert sys.modules['held_modules_old_package.inner'].leaf is leaf
-    for name in ('held_modules_old_package.inner.leaf', 'held_modules_old_package.inner'):
-        sys.modules.pop(name, None)
-    sys.modules.pop('held_modules_old_package', None)
+
+def test_a_stub_put_under_a_surviving_package_as_a_dotted_key_is_dropped() -> None:
+    """Nothing binds the stub as the package's attribute, so it goes as it always did."""
+    stub = types.ModuleType('glitchygames.events.held_modules_stub')
+
+    with mock.patch.dict(sys.modules, {'glitchygames.events.held_modules_stub': stub}):
+        assert sys.modules['glitchygames.events.held_modules_stub'] is stub
+
+    assert 'glitchygames.events.held_modules_stub' not in sys.modules
+
+
+def test_a_package_with_a_getattr_hook_is_not_asked_for_the_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rule reads the package's own attributes: a PEP 562 hook may import or warn."""
+    package = types.ModuleType('held_modules_hooked')
+    asked: list[str] = []
+
+    def hook(name: str) -> object:
+        asked.append(name)
+        raise AttributeError(name)
+
+    vars(package)['__getattr__'] = hook
+    monkeypatch.setitem(sys.modules, 'held_modules_hooked', package)
+    monkeypatch.setitem(
+        sys.modules, 'held_modules_hooked.child', types.ModuleType('held_modules_hooked.child')
+    )
+
+    assert not modules_a_surviving_package_holds(taken={}, name='held_modules_hooked.child')
+    assert asked == []
+
+
+def test_a_module_popped_and_imported_again_in_a_block_is_the_reverse_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The restore puts the old object back while the package keeps the new: the check sees it."""
+    write_package(directory=tmp_path, name='held_modules_reverse_package')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.import_module('held_modules_reverse_package.inner.leaf')
+    try:
+        with mock.patch.dict(sys.modules):
+            del sys.modules['held_modules_reverse_package.inner.leaf']
+            importlib.import_module('held_modules_reverse_package.inner.leaf')
+
+        assert packages_holding_other_copies(roots=(tmp_path,)) == [
+            'held_modules_reverse_package.inner.leaf'
+        ]
+    finally:
+        for name in [name for name in sys.modules if name.startswith('held_modules_reverse')]:
+            del sys.modules[name]
+
+
+def test_a_second_install_does_nothing_and_an_install_is_undone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run's install is marked, so an inner run loading the harness adds no wrapper."""
+    patch_dict_class = type(mock.patch.dict({}))
+    installed = vars(patch_dict_class)[UNPATCH_METHOD_NAME]
+    assert getattr(installed, HELD_MODULES_MARK)
+
+    keep_held_modules_in_patch_dict()()
+
+    assert vars(patch_dict_class)[UNPATCH_METHOD_NAME] is installed
+    # What stands under every wrapper, #351's recorder's too
+    unmarked = installed
+    while getattr(unmarked, HELD_MODULES_MARK, False):
+        unmarked = unmarked.__wrapped__
+    monkeypatch.setattr(patch_dict_class, UNPATCH_METHOD_NAME, unmarked)
+    uninstall = keep_held_modules_in_patch_dict()
+    assert vars(patch_dict_class)[UNPATCH_METHOD_NAME] is not unmarked
+    uninstall()
+    assert vars(patch_dict_class)[UNPATCH_METHOD_NAME] is unmarked
+    uninstall()
+    assert vars(patch_dict_class)[UNPATCH_METHOD_NAME] is unmarked
 
 
 def test_a_module_the_block_added_with_no_package_is_dropped() -> None:
@@ -115,13 +196,14 @@ def test_a_module_the_snapshots_own_preserve_names_is_kept() -> None:
     )
 
 
-def test_a_pytester_test_that_leaves_a_second_copy_fails_by_name(
+def test_a_test_that_leaves_a_second_copy_is_named(
     mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The conservation invariant: after a pytester test, no project module is held twice."""
+    """The conservation invariant, after every test: the test that leaves a second copy is named."""
     file = PROJECT_ROOT / 'src' / 'held_modules_planted' / '__init__.py'
     package = types.ModuleType('held_modules_planted')
     package.__file__ = str(file)
+    package.__path__ = []
     stale = types.ModuleType('held_modules_planted.state')
     stale.__file__ = str(file.with_name('state.py'))
     current = types.ModuleType('held_modules_planted.state')
@@ -130,13 +212,12 @@ def test_a_pytester_test_that_leaves_a_second_copy_fails_by_name(
     monkeypatch.setitem(sys.modules, 'held_modules_planted', package)
     monkeypatch.setitem(sys.modules, 'held_modules_planted.state', current)
     item = mocker.Mock(spec=pytest.Function)
-    item.fixturenames = ['pytester']
     item.stash = pytest.Stash()
     item.nodeid = 'tests/planted.py::test_it'
 
     problems = end_of_item_problems(item=item)
 
-    assert len(problems) == 1
-    assert 'held_modules_planted.state loaded twice' in problems[0]
-    item.fixturenames = []
-    assert end_of_item_problems(item=item) == []
+    assert any(
+        'tests/planted.py::test_it' in problem and 'held_modules_planted.state' in problem
+        for problem in problems
+    )

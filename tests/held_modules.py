@@ -16,13 +16,21 @@ snapshot is kept when a package that survives the restore holds it as an attribu
 ``sys.modules`` and the packages never disagree. It is worded as that property, not as a list of
 the project's packages, so it needs no upkeep when a package is added, and it covers a library's
 lazily imported module too. A module whose package does not survive (an inner run's own test
-modules, a package it brought in whole) is dropped as before: the isolation those restores exist
-for.
+modules, a package it brought in whole), and a stub put under a surviving package as a dotted
+``values`` key (nothing binds it as the package's attribute), are dropped as before.
 
-The harness installs both (``keep_held_modules_in_patch_dict`` for every test,
-``keep_held_modules_in_pytester`` for a test that uses ``pytester``; tests/harness.py), and checks
-after each test that no project module is held in a copy ``sys.modules`` does not have
-(``end_of_item_problems``). tests/module_removals.py wraps the same methods to record removals;
+The trade-off: a module first imported inside a block used to be dropped, so the next import made
+a fresh copy; now the next import gets the copy the block made, with whatever the block had
+patched. That copy was already what ``from package import module`` returned, so the two routes
+now agree. A name popped and imported again inside a block (the snapshot's own name) is the
+reverse case this does not cover: the restore puts the old object back while the package keeps
+the new one; ``packages_holding_other_copies`` (tests/module_copies_guard.py) finds it.
+
+The harness installs both (``keep_held_modules_in_patch_dict`` once, in ``pytest_configure``;
+``keep_held_modules_in_pytester`` for each test that uses ``pytester``; tests/harness.py), and
+checks after every test that no project package holds a module in a copy ``sys.modules`` does not
+have (``packages_holding_other_copies`` in ``end_of_item_problems``), so the test that leaks is the
+one named. tests/module_removals.py wraps the same methods to record removals;
 each wrapper calls what it replaced, and this one carries the recorder's mark over
 (``functools.wraps``), so the two stack in either order.
 Tests: tests/test_held_modules.py, tests/test_inner_runs.py.
@@ -72,18 +80,31 @@ def modules_a_surviving_package_holds(
         taken=taken, name=package_name, kept_otherwise=kept_otherwise
     ):
         package = sys.modules.get(package_name)
-    return package is not None and getattr(package, attribute, None) is module
+    # Not getattr: a package's __getattr__ (PEP 562) may import or warn on an unknown name
+    return package is not None and vars(package).get(attribute) is module
 
 
-def keep_held_modules_in_patch_dict(*, monkeypatch: pytest.MonkeyPatch) -> None:
+HELD_MODULES_MARK = '_glitchygames_keeps_held_modules'
+# The method of ``mock.patch.dict``'s class that ends a patch
+UNPATCH_METHOD_NAME = '_unpatch_dict'
+
+
+def keep_held_modules_in_patch_dict() -> Callable[[], None]:
     """Make the end of ``patch.dict(sys.modules)`` keep the modules a surviving package holds.
 
-    Args:
-        monkeypatch: Undoes the change at the test's end; a patch ending meanwhile is kept.
+    Installed once for the run (the harness's ``pytest_configure``), so it covers a patch of any
+    lifetime: a scoped fixture's, one started and stopped by hand, one ending after a test's
+    ``monkeypatch.undo()``. A second install (an inner run loading the harness again) finds the
+    mark and does nothing.
+
+    Returns:
+        A function that puts the method back (a no-op for the install that did nothing).
 
     """
     patch_dict_class = type(mock.patch.dict({}))
-    original_unpatch = vars(patch_dict_class)['_unpatch_dict']
+    original_unpatch = vars(patch_dict_class)[UNPATCH_METHOD_NAME]
+    if getattr(original_unpatch, HELD_MODULES_MARK, False):
+        return lambda: None
 
     @functools.wraps(original_unpatch)
     def unpatch_keeping_held_modules(patch: Any) -> None:
@@ -97,7 +118,14 @@ def keep_held_modules_in_patch_dict(*, monkeypatch: pytest.MonkeyPatch) -> None:
             taken.update(held)
         original_unpatch(patch)
 
-    monkeypatch.setattr(patch_dict_class, '_unpatch_dict', unpatch_keeping_held_modules)
+    setattr(unpatch_keeping_held_modules, HELD_MODULES_MARK, True)
+    setattr(patch_dict_class, UNPATCH_METHOD_NAME, unpatch_keeping_held_modules)
+
+    def uninstall() -> None:
+        if vars(patch_dict_class).get(UNPATCH_METHOD_NAME) is unpatch_keeping_held_modules:
+            setattr(patch_dict_class, UNPATCH_METHOD_NAME, original_unpatch)
+
+    return uninstall
 
 
 def keep_held_modules_in_pytester(*, monkeypatch: pytest.MonkeyPatch) -> None:
