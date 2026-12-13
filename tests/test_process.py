@@ -626,7 +626,7 @@ def test_a_start_that_succeeds_ignores_the_stop_signals_here_again(
             command=[sys.executable, '-c', 'pass'], environment=os.environ, output=output
         )
         try:
-            returncode = child.wait(timeout=LAUNCH_TIMEOUT_SECONDS)
+            returncode = wait_for_exit(child=child, what='the launched child ending')
         finally:
             stop_command(process=child)
     handlers_afterwards = [
@@ -1293,7 +1293,7 @@ class TestStopCommand:
             )
             member_pid = int(first_line(path=output_path))
             os.kill(child.pid, signal.SIGTERM)
-            child.wait()
+            wait_for_exit(child=child, what='the child ending after its SIGTERM')
 
             stop_command(process=child)
 
@@ -1356,8 +1356,8 @@ class TestStopCommand:
         finally:
             with contextlib.suppress(ProcessLookupError):
                 leader.kill()
-            leader.wait()
-            member.wait()
+            wait_for_exit(child=leader, what='the leader ending')
+            wait_for_exit(child=member, what='the member ending')
 
     def test_a_finished_child_is_only_reaped(self, tmp_path):
         """Nothing is signalled once the child has ended."""
