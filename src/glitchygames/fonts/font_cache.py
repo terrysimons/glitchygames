@@ -397,13 +397,13 @@ def write_text_atomically(*, destination: Path, text: str) -> None:
     """Write a text file under the cache root with rule 4's atomic write, in plain text mode.
 
     The font cache's other records (the loader's consent file) share the font files' write, so a
-    reader never sees half of one either.
+    reader never sees half of one either. Missing parent folders are created here; the caller
+    makes none.
 
     Args:
         destination: Where the file goes.
         text: Its content (written with the platform's own line ends).
 
-    Missing parent folders are created here; the caller makes none.
     A folder or file that cannot be written raises ``OSError`` from the write, and nothing is
     left half-written: the caller decides what that means.
     """

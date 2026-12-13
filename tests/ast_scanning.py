@@ -690,7 +690,8 @@ def import_closure(
 
     Each entry point's parent packages are read too, as Python runs every parent's
     ``__init__`` before the module itself: the outermost first, each deeper one chained after the
-    one above it, the outermost after the entry point. A module outside
+    one above it, the outermost after the entry point. A parent with no ``__init__.py`` (a
+    namespace package) is left out of the chain. A module outside
     ``followed_packages`` is listed among its importer's ``imports`` but not followed (the
     standard library, third-party packages).
 
@@ -719,6 +720,10 @@ def import_closure(
         # Loading order: the outermost package first, each deeper one after it
         previous = entry_point
         for parent in sorted(parent_modules(module=entry_point), key=lambda name: name.count('.')):
+            # A parent with no source (a namespace package) runs no __init__: it is not in the
+            # closure, so the next one links to the nearest ancestor that is
+            if module_source(module_name=parent, search_locations=search_locations) is None:
+                continue
             pending.append((parent, previous))
             previous = parent
     looked_up: set[str] = set()
