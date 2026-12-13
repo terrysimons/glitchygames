@@ -34,10 +34,10 @@ The domains stay registered at Namecheap; only their name servers point at Route
 
 ```bash
 nox -s infra-test                                   # pytest infra/tests + node --test 'infra/tests/functions/**/*.test.mjs' (no AWS)
-GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-diff -- --profile <profile>                 # What a deploy would change
-GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-diff -- GlitchyGamesSite --profile <profile>
-GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-deploy -- GlitchyGamesDnsZones --profile <profile>
-GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-deploy -- --profile <profile>                # Every stack
+GLITCHYGAMES_AWS_ACCOUNT_ID=... GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-diff -- --profile <profile>   # What a deploy would change
+GLITCHYGAMES_AWS_ACCOUNT_ID=... GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-diff -- GlitchyGamesSite --profile <profile>
+GLITCHYGAMES_AWS_ACCOUNT_ID=... GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-deploy -- GlitchyGamesDnsZones --profile <profile>
+GLITCHYGAMES_AWS_ACCOUNT_ID=... GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-deploy -- --profile <profile>  # Every stack
 nox -s site-publish                                 # Upload src/website, delete stale files, invalidate /*
 nox -s site-publish -- --dry-run                    # Print the plan, change nothing
 nox -s site-publish -- --source build/browser/site  # Publish another directory
@@ -45,7 +45,12 @@ nox -s site-publish -- --source build/browser/site  # Publish another directory
 
 - `infra-diff` and `infra-deploy` run the CDK CLI at the version the noxfile pins
   (`_AWS_CDK_CLI_VERSION`, through `npx`), and pass anything after `--` to it: stack names,
-  `--profile`. `infra-deploy` stops for approval when a change widens IAM permissions.
+  `--profile`. `infra-deploy` stops for approval when a change widens IAM permissions. Naming
+  a stack also deploys the stacks it depends on, unless `--exclusively` follows it.
+- `GLITCHYGAMES_AWS_ACCOUNT_ID` is the AWS account the stacks belong to, and every CDK command
+  that synthesizes the app (`infra-diff`, `infra-deploy`) needs it: the app refuses to
+  synthesize without it, or when the CLI's account differs. Export it in `.envrc.local` (step 1
+  of the performance data stack below), or set it in the command.
 - `GLITCHY_SITE_BUDGET_EMAIL` is the budget alert's address. It is never written in the
   repository: set it in the command each time. Only the budget stack uses it, but the app needs
   it set to synthesize at all.
@@ -55,7 +60,9 @@ nox -s site-publish -- --source build/browser/site  # Publish another directory
 
 ## Credentials
 
-Sign in with the AWS CLI (2.32 or later), in the browser, to a named profile:
+Sign in with the AWS CLI (2.32 or later), in the browser, to a named profile. `<profile>` below
+is the glitchygames account's profile, named `glitchygames` on the owner's Mac (the app's
+wrong-account refusal names it so):
 
 ```bash
 aws login --region us-east-1 --profile <profile>
@@ -94,7 +101,7 @@ settings.
    isn't synthesized), with the CLI version the noxfile pins:
    `npx --yes aws-cdk@<version> bootstrap aws://<account>/us-east-1 --profile <profile>`.
 4. **The zones.** `nox -s infra-deploy -- GlitchyGamesDnsZones --profile <profile>` (with
-   `GLITCHY_SITE_BUDGET_EMAIL` set). Its outputs are each zone's four name servers; check a zone
+   `GLITCHYGAMES_AWS_ACCOUNT_ID` and `GLITCHY_SITE_BUDGET_EMAIL` set). Its outputs are each zone's four name servers; check a zone
    answers with `dig +short NS glitchy.games @<one of its servers>`.
 5. **Namecheap.** Before switching, read each domain's records under Advanced DNS: the zones
    hold only the website's records, so anything still needed (mail, verifications) must be added
@@ -102,7 +109,8 @@ settings.
    each domain. Check: `dig +short NS glitchy.games` and `dig +short NS glitchygames.ai` show the
    `awsdns` servers (up to 48 hours for `.games` and `.ai`).
 6. **Everything else.** `nox -s infra-diff -- --profile <profile>`, then
-   `nox -s infra-deploy -- --profile <profile>` with the real budget address. The certificates
+   `nox -s infra-deploy -- --profile <profile>`, with `GLITCHYGAMES_AWS_ACCOUNT_ID` and the real
+   budget address set. The certificates
    validate through the zones, so this waits on step 5. Check: every stack `CREATE_COMPLETE`.
 7. **Free plans.** CloudFront console → each distribution → Pricing plan → Free; Manage Plan →
    attach the `glitchy.games` zone to distribution 1 and the `glitchygames.ai` zone to
@@ -143,10 +151,19 @@ in your own terminal, not through an agent.
    ```
 
    Run `direnv allow` if direnv asks.
-2. **Review.** `GLITCHY_SITE_BUDGET_EMAIL=<address> direnv exec . uv run nox -s infra-diff --
-   GlitchyGamesPerformanceData --profile <profile>` (read-only).
-3. **Deploy**, from the repository root (the `env -u` part drops stale keys that would beat the
-   profile):
+2. **Review** (read-only), from the repository root (the `env -u` part drops stale keys that
+   would beat the profile):
+
+   ```bash
+   env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION \
+     GLITCHY_SITE_BUDGET_EMAIL=<address> direnv exec . \
+     uv run nox -s infra-diff -- GlitchyGamesSiteDeployRole GlitchyGamesPerformanceData --profile <profile>
+   ```
+
+   Expect the deploy-role stack to change too: it gains the output that hands the performance
+   stack the CircleCI provider, and its trust rule gains the refusal of a crafted branch
+   (bugs/2026-12-13-circleci-trust-sub-wildcard-matches-crafted-branch.md).
+3. **Deploy**, from the repository root:
 
    ```bash
    env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION \
@@ -154,10 +171,15 @@ in your own terminal, not through an agent.
      uv run nox -s infra-deploy -- GlitchyGamesPerformanceData --profile <profile>
    ```
 
+   This also deploys the stacks it depends on (`GlitchyGamesDnsZones`, `GlitchyGamesSite`,
+   `GlitchyGamesSiteDeployRole`): expect no change to the first two, and the deploy-role stack's
+   new output and tightened trust from step 2. Don't add `--exclusively` the first time: the
+   performance stack reads that new output, so the deploy-role stack must be updated with it.
    Approve the IAM changes when the CDK asks.
 4. **The bucket name.** Take the `PerformanceBucketName` output and add it to `.envrc.local`
    (`export GLITCHYGAMES_PERFORMANCE_BUCKET=<bucket name>`) and to the CircleCI context
-   `glitchygames-performance` as `GLITCHYGAMES_PERFORMANCE_BUCKET`.
+   `glitchygames-performance` as `GLITCHYGAMES_PERFORMANCE_BUCKET`. Create the context first if it
+   doesn't exist: CircleCI Organization Settings > Contexts > Create Context.
 5. **The role ARNs.** In CircleCI, Project Settings, Environment Variables: `PERFORMANCE_READ_ROLE_ARN`
    = the `PerformanceReadRoleArn` output, and `PERFORMANCE_WRITE_ROLE_ARN` = the
    `PerformanceWriteRoleArn` output. They name the account, so they are project variables and
@@ -192,6 +214,8 @@ curl -sI http://play.glitchy.games/           # 301 to https://
 | `KeyError: 'CDK_DEFAULT_ACCOUNT'` from `glitchy_site.app` | The CDK found no working credentials, usually stale keys exported in the shell beating `AWS_PROFILE`. Pass `--profile`, or unset the key variables; check with `aws sts get-caller-identity --profile <profile>`. |
 | `current credentials could not be used to assume 'arn:aws:iam::...:role/cdk-...'` | The identity can't assume the bootstrap's roles (always the case for root). The CDK carries on with the identity's own credentials. |
 | `Set GLITCHY_SITE_BUDGET_EMAIL ...` | Set it in the command; the app needs it to synthesize. |
+| `GLITCHYGAMES_AWS_ACCOUNT_ID is not set ...` | Export it in `.envrc.local` and run through `direnv exec .`, or set it in the command; every CDK command needs it. |
+| `The AWS CLI's account is not the one GLITCHYGAMES_AWS_ACCOUNT_ID names ...` | The profile signs in to another account: pass the glitchygames account's profile (`--profile glitchygames` on the owner's Mac). |
 | A certificate stays "pending validation" | The name servers haven't switched yet (step 5). |
 | `deploy-site` fails: `SITE_DEPLOY_ROLE_ARN is not set` | Step 9 isn't done. |
 | `This software has not been tested with node v...` | jsii (under the CDK's Python library) warns about Node versions newer than it tests. It works; Node 22 or 24 silences it. |
