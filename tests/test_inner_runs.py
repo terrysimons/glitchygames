@@ -28,7 +28,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from glitchygames.process import OutputCapture, run_command
-from tests.harness import OWN_CONFIG_FILE_NAME, give_project_its_own_config
+from tests.harness import (
+    OWN_CONFIG_FILE_NAME,
+    PROJECT_MODULE_ROOTS,
+    give_project_its_own_config,
+)
+from tests.module_copies_guard import modules_loaded_twice
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -218,3 +223,37 @@ def test_an_inner_run_writes_no_junit_report(pytester):
 
     result.assert_outcomes(passed=1)
     assert 'generated xml file' not in result.stdout.str()
+
+
+# A project module only a lazy import brings in (glitchygames/host.py imports it inside a method,
+# when a game prepares its fonts), so the first inner run to need it is the one that imports it
+LAZILY_IMPORTED_MODULE = 'glitchygames.fonts.loading_screen'
+IMPORTS_THE_LAZY_MODULE = f"""
+def test_imports_it():
+    import {LAZILY_IMPORTED_MODULE}
+"""
+
+
+def test_an_inner_run_that_imports_a_project_module_first_leaves_no_second_copy(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The module an inner run imported first is still the one its package holds, for the next run.
+
+    Windows job of #348: pytester's restore of ``sys.modules`` after an in-process inner run
+    dropped the module the run had imported, while its package kept it as an attribute; the next
+    inner run's start found two copies and stopped
+    (bugs/2026-12-12-pytester-dropped-a-project-module-its-package-kept.md). The module is taken
+    out of this process first, so the first inner run is the one that imports it, whatever ran
+    before.
+    """
+    package_name, _, module_name = LAZILY_IMPORTED_MODULE.rpartition('.')
+    monkeypatch.delitem(sys.modules, LAZILY_IMPORTED_MODULE, raising=False)
+    monkeypatch.delattr(sys.modules[package_name], module_name, raising=False)
+    pytester.makepyfile(test_inner=IMPORTS_THE_LAZY_MODULE)
+
+    first = pytester.runpytest_inprocess('-p', 'tests.harness', '-p', 'no:cacheprovider')
+
+    first.assert_outcomes(passed=1)
+    assert modules_loaded_twice(roots=PROJECT_MODULE_ROOTS) == []
+    second = pytester.runpytest_inprocess('-p', 'tests.harness', '-p', 'no:cacheprovider')
+    second.assert_outcomes(passed=1)
