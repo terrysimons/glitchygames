@@ -1748,6 +1748,56 @@ class TestBrowserCodePaths:
 
         assert desktop_only_reasons(closure=closure) == ['ns.inner.title -> ns.inner -> httpx2']
 
+    def test_a_namespace_level_between_real_packages_is_skipped_in_the_chain(self, tmp_path):
+        """Real ``a``, namespace ``a.b``, real ``a.b.c``: the chain links ``a.b.c`` after ``a``."""
+        deep = tmp_path / 'deep_a' / 'b' / 'c'
+        deep.mkdir(parents=True)
+        (tmp_path / 'deep_a' / '__init__.py').write_text('')
+        (deep / '__init__.py').write_text('import httpx2\n')
+        (deep / 'title.py').write_text('class Title: ...\n')
+
+        closure = import_closure(
+            entry_points=['deep_a.b.c.title'],
+            followed_packages=frozenset({'deep_a'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == [
+            'deep_a.b.c.title -> deep_a -> deep_a.b.c -> httpx2'
+        ]
+
+    def test_two_namespace_levels_above_a_real_package_are_skipped(self, tmp_path):
+        """Namespaces ``m`` and ``m.n`` over real ``m.n.o``: nothing above it is in the chain."""
+        deep = tmp_path / 'deep_m' / 'n' / 'o'
+        deep.mkdir(parents=True)
+        (deep / '__init__.py').write_text('import httpx2\n')
+        (deep / 'title.py').write_text('class Title: ...\n')
+
+        closure = import_closure(
+            entry_points=['deep_m.n.o.title'],
+            followed_packages=frozenset({'deep_m'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == ['deep_m.n.o.title -> deep_m.n.o -> httpx2']
+
+    def test_a_lookup_error_names_the_entry_point_and_the_module(self, tmp_path, mocker):
+        """An import-system error while looking a module up says which entry point and module."""
+        (tmp_path / 'named_game').mkdir()
+        (tmp_path / 'named_game' / '__init__.py').write_text('')
+        (tmp_path / 'named_game' / 'title.py').write_text('')
+        mocker.patch(
+            'tests.ast_scanning.module_source',
+            side_effect=ModuleNotFoundError("'x' must be imported before finding 'x.y'"),
+        )
+
+        with pytest.raises(ModuleNotFoundError, match=r"'named_game\.title'.*'named_game\.title'"):
+            import_closure(
+                entry_points=['named_game.title'],
+                followed_packages=frozenset({'named_game'}),
+                search_locations=[str(tmp_path)],
+            )
+
     def test_a_missing_entry_point_is_named_even_when_its_parent_package_exists(self, tmp_path):
         """A mistyped entry point is an error naming it, not a bare KeyError from its parent."""
         package = tmp_path / 'typo_game'

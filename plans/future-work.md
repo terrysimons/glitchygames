@@ -404,13 +404,13 @@ Stage D moved every recording, replay and measurement tool into the engine
 - **`--compare-trace` in the browser.** It is not refused up front under Pyodide, where there are
   no child processes; today a browser path has no options to give it. If one ever does, add
   `sys.platform == 'emscripten'` to `compare.compare_trace_refusal`.
-- **The browser guard's import closure and namespace packages below the top level.**
-  `tests/ast_scanning.py`'s `import_closure` skips a top-level namespace parent (no
-  `__init__.py`), but one deeper down (real `a`, namespace `a.b`, real `a.b.c`; or `m`, `m.n` both
-  namespaces) makes `module_source` raise `ModuleNotFoundError: 'a' must be imported before
-  finding 'a.b'`, naming the wrong module. Loud, not a wrong pass, and no followed package has
-  that layout today (unchecked). Fix: let `module_source` find a nested module without importing
-  its parents, and name the entry point in the error (review of the follow-up tidies, 2026-12-12).
+- ~~**The browser guard's import closure and namespace packages below the top level.**~~ **Done**
+  2026-12-12 (branch fix/browser-guard-nested-namespace, stacked on the follow-up tidies, #360).
+  `tests/ast_scanning.py`'s `module_source` looks each level up by its bare name, so a namespace
+  level (no `__init__.py`) needs no imported parent; `import_closure` chains an entry point only
+  through parents with source (real `a`, namespace `a.b`, real `a.b.c`; or namespaces `m` and
+  `m.n` over real `m.n.o`), and any lookup error names the entry point and the module. Checked: the
+  430 modules the guard reaches today have no namespace parent, so nothing changed for them.
 
 From the final Stage D review (`.superpowers/sdd/2026-10-26-workspace-packages-3-demos/
 final-review-stage-d.md`, Minors the controller deferred, 2026-10-27; I1-I4, M1, M3, M4, M6 and
