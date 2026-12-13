@@ -11,7 +11,8 @@ It writes, into the output directory:
   boot.py             browser/boot.py, which awaits browser_boot.py's main: that starts the
                       game with GameEngine.start_async
   browser_*.py        the page's services for the engine (browser/): the bootstrap
-                      (browser_boot.py), IndexedDB-backed saves,
+                      (browser_boot.py), the page's element lookups (browser_page.py),
+                      IndexedDB-backed saves,
                       the clipboard, the player's own files (a file picker, downloads), and
                       the font download client's installer
   touch_controls.js   on-screen buttons on touch devices (the layout in boot_config.json)
@@ -115,6 +116,9 @@ ALL_GAMES = 'all'
 BROWSER_MODULES = (
     # What boot.py runs: the whole bootstrap (boot.py itself only awaits its main)
     'browser_boot.py',
+    # The page's element lookups (JS null as None), which browser_boot.py and a game's own page
+    # modules (masterhub_bridge.py) import
+    'browser_page.py',
     'browser_storage.py',
     'browser_clipboard.py',
     'browser_user_files.py',
