@@ -29,7 +29,9 @@ wrapped methods themselves, so a second copy of this module (pytester runs the p
 same process, and restoring ``sys.modules`` can drop this module) shares it. The last ``release``
 puts the original methods back. The recorder owns the load probe (tests/import_load_probe.py: the
 points of each import, which place a loss but name no culprit), installed and taken away with it;
-each removal says which of its events it fell between. Tests: tests/test_module_removals.py.
+each removal says which of its events it fell between.
+tests/held_modules.py wraps ``_unpatch_dict`` too; each wrapper calls what it replaced, so the two
+stack in either order. Tests: tests/test_module_removals.py.
 """
 
 from __future__ import annotations
