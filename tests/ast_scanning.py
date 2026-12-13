@@ -669,8 +669,10 @@ def module_source(
     for length in range(2, len(parts) + 1):
         if specification is None or specification.submodule_search_locations is None:
             return None
+        # The bare name, not the dotted one: a namespace package's search path is worked out from
+        # its parent in ``sys.modules`` (the parent must be imported), and nothing is imported here
         specification = importlib.machinery.PathFinder.find_spec(
-            '.'.join(parts[:length]), list(specification.submodule_search_locations)
+            parts[length - 1], list(specification.submodule_search_locations)
         )
     if specification is None or specification.origin is None:
         return None
@@ -678,6 +680,30 @@ def module_source(
     if origin.suffix != '.py':
         return None
     return origin, specification.submodule_search_locations is not None
+
+
+def _source_of(
+    *, module_name: str, entry_point: str, search_locations: Sequence[str] | None
+) -> tuple[Path, bool] | None:
+    """Look a module up for ``import_closure``, naming the entry point and module on a failure.
+
+    Returns:
+        What ``module_source`` returns.
+
+    Raises:
+        ModuleNotFoundError: The import system refused the lookup; the message names the entry
+            point whose closure was being read and the module it could not find.
+    """
+    try:
+        return module_source(module_name=module_name, search_locations=search_locations)
+    except ModuleNotFoundError as error:
+        what = (
+            'cannot find it'
+            if module_name == entry_point
+            else f'cannot find module {module_name!r}'
+        )
+        message = f'reading the closure of entry point {entry_point!r}: {what} ({error})'
+        raise ModuleNotFoundError(message, name=module_name) from error
 
 
 def import_closure(
@@ -708,31 +734,44 @@ def import_closure(
             message.
     """
     reached: dict[str, ReachedModule] = {}
-    pending: list[tuple[str, str | None]] = []
+    # (module, its importer, the entry point whose closure this is, for error messages)
+    pending: list[tuple[str, str | None, str]] = []
     for entry_point in entry_points:
-        if module_source(module_name=entry_point, search_locations=search_locations) is None:
+        if (
+            _source_of(
+                module_name=entry_point, entry_point=entry_point, search_locations=search_locations
+            )
+            is None
+        ):
             message = (
                 f'entry point {entry_point!r} has no Python source '
                 f'(searched {"sys.path" if search_locations is None else list(search_locations)})'
             )
             raise ModuleNotFoundError(message, name=entry_point)
-        pending.append((entry_point, None))
+        pending.append((entry_point, None, entry_point))
         # Loading order: the outermost package first, each deeper one after it
         previous = entry_point
         for parent in sorted(parent_modules(module=entry_point), key=lambda name: name.count('.')):
             # A parent with no source (a namespace package) runs no __init__: it is not in the
             # closure, so the next one links to the nearest ancestor that is
-            if module_source(module_name=parent, search_locations=search_locations) is None:
+            if (
+                _source_of(
+                    module_name=parent, entry_point=entry_point, search_locations=search_locations
+                )
+                is None
+            ):
                 continue
-            pending.append((parent, previous))
+            pending.append((parent, previous, entry_point))
             previous = parent
     looked_up: set[str] = set()
     while pending:
-        module_name, importer = pending.pop(0)
+        module_name, importer, entry_point = pending.pop(0)
         if module_name in looked_up:
             continue
         looked_up.add(module_name)
-        found = module_source(module_name=module_name, search_locations=search_locations)
+        found = _source_of(
+            module_name=module_name, entry_point=entry_point, search_locations=search_locations
+        )
         if found is None:
             continue
         file, is_package = found
@@ -746,7 +785,7 @@ def import_closure(
         for imported in imports:
             if imported.partition('.')[0] in followed_packages:
                 pending.extend(
-                    (name, module_name)
+                    (name, module_name, entry_point)
                     for name in sorted(parent_modules(module=imported) | {imported})
                 )
     return reached
