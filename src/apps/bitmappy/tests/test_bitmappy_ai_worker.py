@@ -38,6 +38,16 @@ def isolate_the_ai_worker_logger(mocker):
     mocker.patch.object(worker_logger, 'handlers', new=[])
 
 
+@pytest.fixture(autouse=True)
+def an_api_call_that_takes_no_time(mocker):
+    """The call's duration is read from a clock the test controls, so the logged text is exact.
+
+    The worker logs "after %.2f seconds" from two ``clock.measured_seconds()`` reads: a real
+    clock gave 0.00 on one machine and 0.01 on a Windows runner (#348's machine 2).
+    """
+    mocker.patch('glitchygames.clock.measured_seconds', return_value=0.0)
+
+
 def _response_with_content(content: str | None) -> SimpleNamespace:
     """Build a chat completion response with one choice holding ``content``.
 
