@@ -54,7 +54,7 @@
   every read of `js.window` is a new proxy, so `is` would always be False) and treats a failed
   read of a cross-origin parent as framed; the end steps of a game each run on their own, so one
   failing step cannot skip `MasterHubBridge.stop` or replace the game's error.
-- **Invariant / guard**: tests/test_browser_page_lookup_guard.py fails on any
+- **Invariant / guard**: tests/test_browser_page_lookup_guard.py fails on
   any `getElementById` / `querySelector` in browser/*.py outside browser_page.py, called or not (an
   alias such as `lookup = document.getElementById`) and through `getattr(x, 'getElementById')`
   (proved by planting the old line in masterhub_bridge.py: it named `masterhub_bridge.py:131`; and

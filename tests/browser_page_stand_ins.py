@@ -176,6 +176,8 @@ class StandInProxy:
         """Wrap ``function``."""
         self.function = function
         self.destroyed = False
+        # How often destroy() was called, so a test can tell one release from a repeated one
+        self.destroy_count = 0
 
     def __call__(self, *arguments: object) -> Any:
         """Call the wrapped function.
@@ -194,6 +196,7 @@ class StandInProxy:
     def destroy(self) -> None:
         """Release the proxy."""
         self.destroyed = True
+        self.destroy_count += 1
 
 
 class StandInParentWindow:

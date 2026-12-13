@@ -250,6 +250,8 @@ def test_stopping_twice_after_an_install_clears_each_thing_once(
     assert len(cleared_after_first) == 1
     assert page.window.cleared_intervals == cleared_after_first
     assert page.window.listeners == []
+    assert page.proxies
+    assert [proxy.destroy_count for proxy in page.proxies] == [1] * len(page.proxies)
 
 
 def test_the_hub_can_go_quiet_and_come_back_twice(
