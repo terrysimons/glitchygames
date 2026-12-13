@@ -36,6 +36,28 @@ if TYPE_CHECKING:
     from glitchy_site.settings import SiteSettings
 
 
+def circleci_provider_arn(*, scope: constructs.Construct, settings: SiteSettings) -> str:
+    """Return CircleCI's OIDC provider ARN: the existing one, or a new provider in ``scope``.
+
+    Args:
+        scope: Where to create the provider when the settings name none.
+        settings: The CircleCI organization and the optional existing provider.
+
+    Returns:
+        The provider's ARN.
+
+    """
+    if settings.circleci_oidc_provider_arn:
+        return settings.circleci_oidc_provider_arn
+    organization_id = settings.circleci_organization_id
+    return iam.OidcProviderNative(
+        scope,
+        'CircleCiOidcProvider',
+        url=f'https://oidc.circleci.com/org/{organization_id}',
+        client_ids=[organization_id],
+    ).oidc_provider_arn
+
+
 class CircleCiDeployRoleStack(aws_cdk.Stack):
     """CircleCI as an identity provider, and the site's deploy role."""
 
@@ -63,12 +85,7 @@ class CircleCiDeployRoleStack(aws_cdk.Stack):
         super().__init__(scope, construct_id, **kwargs)
         organization_id = settings.circleci_organization_id
         issuer = f'oidc.circleci.com/org/{organization_id}'
-        if settings.circleci_oidc_provider_arn:
-            provider_arn = settings.circleci_oidc_provider_arn
-        else:
-            provider_arn = iam.OidcProviderNative(
-                self, 'CircleCiOidcProvider', url=f'https://{issuer}', client_ids=[organization_id]
-            ).oidc_provider_arn
+        self.provider_arn = circleci_provider_arn(scope=self, settings=settings)
         # Any user may have started the job; the project, repository and ref are fixed
         main_branch_jobs = (
             f'org/{organization_id}/project/{settings.circleci_project_id}/user/*'
@@ -80,7 +97,7 @@ class CircleCiDeployRoleStack(aws_cdk.Stack):
             role_name=DEPLOY_ROLE_NAME,
             description='CircleCI deploy-site on main: publish the glitchy.games site',
             assumed_by=iam.WebIdentityPrincipal(
-                provider_arn,
+                self.provider_arn,
                 conditions={
                     'StringEquals': {f'{issuer}:aud': organization_id},
                     'StringLike': {f'{issuer}:sub': main_branch_jobs},

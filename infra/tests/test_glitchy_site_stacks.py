@@ -9,14 +9,18 @@ import dataclasses
 
 import aws_cdk
 import pytest
-from aws_cdk.assertions import Template
+from aws_cdk.assertions import Match, Template
 from cdk_context import project_context
 
 from glitchy_site.app import build_app
 from glitchy_site.dns_zones_stack import DnsZonesStack
 from glitchy_site.redirect_function import REDIRECT_FUNCTION_PATH
 from glitchy_site.redirect_stack import GlitchygamesAiRedirectStack
-from glitchy_site.settings import MissingSettingError
+from glitchy_site.settings import (
+    MissingSettingError,
+    WrongAccountError,
+    expected_account_from_environment,
+)
 from glitchy_site.site_stack import SiteStack
 
 TEST_ENVIRONMENT = aws_cdk.Environment(account='123456789012', region='us-east-1')
@@ -236,7 +240,7 @@ CIRCLECI_ISSUER = 'oidc.circleci.com/org/organization-id'
 def built_app(*, context: dict[str, str]) -> aws_cdk.App:
     """Return an app with every stack built for the test account."""
     app = aws_cdk.App(context=project_context(**context))
-    build_app(app=app, account='123456789012')
+    build_app(app=app, account='123456789012', expected_account='123456789012')
     return app
 
 
@@ -247,8 +251,8 @@ def stack_template(*, app: aws_cdk.App, stack_name: str) -> Template:
     return Template.from_stack(stack)
 
 
-def test_the_app_builds_five_stacks_in_us_east_1():
-    """Zones, site, glitchygames.ai redirect, deploy role and budget, all in us-east-1."""
+def test_the_app_builds_six_stacks_in_us_east_1():
+    """Zones, site, redirect, deploy role, budget and performance data, all in us-east-1."""
     assembly = built_app(context=COMPLETE_CONTEXT).synth()
 
     stacks = {stack.stack_name: stack.environment.region for stack in assembly.stacks}
@@ -258,6 +262,7 @@ def test_the_app_builds_five_stacks_in_us_east_1():
         'GlitchyGamesAiRedirect': 'us-east-1',
         'GlitchyGamesSiteDeployRole': 'us-east-1',
         'GlitchyGamesBudget': 'us-east-1',
+        'GlitchyGamesPerformanceData': 'us-east-1',
     }
 
 
@@ -397,3 +402,66 @@ def test_the_budget_emails_the_owner_at_ten_dollars():
         ('ACTUAL', 'GREATER_THAN', 100, 'PERCENTAGE', (('EMAIL', 'owner@example.com'),)),
         ('FORECASTED', 'GREATER_THAN', 100, 'PERCENTAGE', (('EMAIL', 'owner@example.com'),)),
     ]
+
+
+def test_the_app_refuses_another_account():
+    """A CLI signed in to the wrong account stops the build, and the message prints no number."""
+    app = aws_cdk.App(context=project_context(**COMPLETE_CONTEXT))
+
+    with pytest.raises(WrongAccountError, match='GLITCHYGAMES_AWS_ACCOUNT_ID') as refusal:
+        build_app(app=app, account='123456789012', expected_account='210987654321')
+
+    assert '--profile glitchygames' in str(refusal.value)
+    assert '123456789012' not in str(refusal.value)
+    assert '210987654321' not in str(refusal.value)
+    assert app.node.children == []
+
+
+def test_the_expected_account_is_required():
+    """No expected account, no build: the refusal names the variable."""
+    with pytest.raises(MissingSettingError, match='GLITCHYGAMES_AWS_ACCOUNT_ID'):
+        expected_account_from_environment(environment={})
+
+
+def test_the_performance_bucket_is_private_versioned_and_kept():
+    """The performance bucket is generated-name, private, encrypted, versioned and retained."""
+    template = stack_template(
+        app=built_app(context=COMPLETE_CONTEXT), stack_name='GlitchyGamesPerformanceData'
+    )
+
+    buckets = template.find_resources('AWS::S3::Bucket')
+    bucket = only_resource(template=template, resource_type='AWS::S3::Bucket')
+    properties = bucket['Properties']
+    assert 'BucketName' not in properties
+    assert properties['PublicAccessBlockConfiguration'] == {
+        'BlockPublicAcls': True,
+        'BlockPublicPolicy': True,
+        'IgnorePublicAcls': True,
+        'RestrictPublicBuckets': True,
+    }
+    assert properties['OwnershipControls'] == {
+        'Rules': [{'ObjectOwnership': 'BucketOwnerEnforced'}]
+    }
+    encryption = properties['BucketEncryption']['ServerSideEncryptionConfiguration']
+    assert encryption == [{'ServerSideEncryptionByDefault': {'SSEAlgorithm': 'AES256'}}]
+    assert properties['VersioningConfiguration'] == {'Status': 'Enabled'}
+    assert {'NoncurrentVersionExpiration': {'NoncurrentDays': 90}, 'Status': 'Enabled'} in (
+        properties['LifecycleConfiguration']['Rules']
+    )
+    assert bucket['DeletionPolicy'] == 'Retain'
+    outputs = template.find_outputs('PerformanceBucketName')
+    assert outputs['PerformanceBucketName']['Value'] == {'Ref': next(iter(buckets))}
+    assert 'GLITCHYGAMES_PERFORMANCE_BUCKET' in outputs['PerformanceBucketName']['Description']
+    template.has_resource_properties(
+        'AWS::S3::BucketPolicy',
+        {
+            'PolicyDocument': {
+                'Statement': Match.array_with([
+                    Match.object_like({
+                        'Effect': 'Deny',
+                        'Condition': {'Bool': {'aws:SecureTransport': 'false'}},
+                    })
+                ])
+            }
+        },
+    )
