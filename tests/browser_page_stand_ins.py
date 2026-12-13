@@ -117,7 +117,9 @@ class StandInElement:
         self.attributes: dict[str, str] = {}
         self.listeners: list[tuple[str, Callable[[object], None], object]] = []
         # An <input type=file>'s FileList: empty until the player chooses
-        self.files = StandInFileList(files=[], jsnull=jsnull or StandInJsNull())
+        self.files = StandInFileList(
+            files=[], jsnull=jsnull if jsnull is not None else StandInJsNull()
+        )
         self.clicks = 0
         # What a click does (an anchor with ``download`` starts one); set by the document
         self.on_click: Callable[[StandInElement], None] | None = None

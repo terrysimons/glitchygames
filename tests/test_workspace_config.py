@@ -139,6 +139,7 @@ def test_coverage_measures_the_browser_pages_with_one_exclusion():
     assert '--cov=browser' in addopts
     assert 'browser' in coverage['run']['source']
     assert coverage['report']['omit'] == ['*/browser/boot.py']
+    assert not [pattern for pattern in coverage['run'].get('omit', []) if 'browser' in pattern]
     assert (PROJECT_ROOT / 'browser' / 'boot.py').is_file()
 
 
