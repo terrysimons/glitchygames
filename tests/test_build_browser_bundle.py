@@ -536,6 +536,7 @@ class TestGeneratedFiles:
         for module in (
             'browser_boot.py',
             'browser_page.py',
+            'browser_tasks.py',
             'browser_storage.py',
             'browser_clipboard.py',
             'browser_user_files.py',
@@ -872,6 +873,7 @@ class TestMain:
             'browser_font_client.py',
             'browser_page.py',
             'browser_storage.py',
+            'browser_tasks.py',
             'browser_user_files.py',
             'glitchygames.zip',
             'index.html',

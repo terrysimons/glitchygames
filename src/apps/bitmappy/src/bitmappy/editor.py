@@ -465,7 +465,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         user_files = installed_user_files()
         if user_files is not None:
             user_files.open_file(
-                accepted_extensions=SPRITE_FILE_EXTENSIONS, on_opened=self.load_opened_file
+                accepted_extensions=SPRITE_FILE_EXTENSIONS,
+                on_opened=self.load_opened_file,
+                on_failed=self.show_open_failure,
             )
             return
         # Create a fresh dialog scene each time
@@ -483,6 +485,20 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         """
         self.canvas.on_load_file_event(str(path))
+
+    def show_open_failure(self: Self, file_name: str, error: Exception) -> None:
+        """Tell the player the file they chose could not be opened; the drawing is kept.
+
+        Shown in the debug text box, where a load that cannot read its file reports
+        (``AnimatedCanvasSprite._show_load_message``), so the player reads it in one place on the
+        desktop and in a browser.
+
+        Args:
+            file_name: The chosen file's name.
+            error: Why it could not be copied in (the installed user files logged it).
+
+        """
+        self.debug_text.text = f'Error loading sprite: could not open {file_name} ({error})'
 
     def on_save_dialog_event(self: Self, event: events.HashableEvent) -> None:  # ruff: ignore[unused-method-argument]
         """Handle the save dialog event."""

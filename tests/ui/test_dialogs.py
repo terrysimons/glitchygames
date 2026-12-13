@@ -103,8 +103,8 @@ class _RecordingUserFiles:
     def __init__(self):
         self.saved_files = []
 
-    def open_file(self, *, accepted_extensions, on_opened):
-        raise AssertionError((accepted_extensions, on_opened))
+    def open_file(self, *, accepted_extensions, on_opened, on_failed):
+        raise AssertionError((accepted_extensions, on_opened, on_failed))
 
     def save_file(self, *, path):
         self.saved_files.append(path)

@@ -223,18 +223,28 @@ class StandInArrayBuffer:
 class StandInFile:
     """A ``File`` the player chose: a name (the browser gives no directory) and its bytes."""
 
-    def __init__(self, *, name: str, data: bytes) -> None:
-        """Make a file."""
+    def __init__(self, *, name: str, data: bytes, read_error: Exception | None = None) -> None:
+        """Make a file; with ``read_error``, reading it fails (the file changed or vanished).
+
+        Args:
+            name: The file's bare name.
+            data: Its bytes.
+            read_error: What awaiting ``arrayBuffer()`` raises instead: the Promise rejects (a
+                ``NotReadableError`` DOMException), which Pyodide raises as ``JsException``.
+        """
         self.name = name
         self._data = data
+        self._read_error = read_error
         self.arrayBuffer = self.array_buffer  # the DOM's name
 
     async def array_buffer(self) -> StandInArrayBuffer:
         """Read the contents (a Promise on the page).
 
         Returns:
-            The contents.
+            The contents (the file's ``read_error`` is raised instead, when it has one).
         """
+        if self._read_error is not None:
+            raise self._read_error
         return StandInArrayBuffer(self._data)
 
 
@@ -891,10 +901,11 @@ def load_browser_module(
     module_name: str,
     other_modules: dict[str, types.ModuleType] | None = None,
 ) -> types.ModuleType:
-    """Load browser/<module_name>.py on ``page``, with browser_page.py loaded beside it.
+    """Load browser/<module_name>.py on ``page``, with the shared modules loaded beside it.
 
     The bundle ships every browser/ module at the page's top level, imported by its own name, so
-    browser_page is put in ``sys.modules`` first (for the module's ``import browser_page``).
+    the shared ones (browser_page.py, browser_tasks.py) are put in ``sys.modules`` first (for the
+    module's ``import browser_page``).
 
     Args:
         mocker: The test's mocker (``sys.modules`` is restored after the test).
@@ -912,14 +923,15 @@ def load_browser_module(
         **(other_modules or {}),
     }
     mocker.patch.dict('sys.modules', modules)
-    loaded = types.ModuleType(module_name)
-    for name in ('browser_page', module_name):
+    loaded: dict[str, types.ModuleType] = {}
+    # Each once, the shared ones first (the asked-for module may be one of them)
+    for name in dict.fromkeys(('browser_page', 'browser_tasks', module_name)):
         specification = importlib.util.spec_from_file_location(
             name, BROWSER_DIRECTORY / f'{name}.py'
         )
         assert specification is not None
         assert specification.loader is not None
-        loaded = importlib.util.module_from_spec(specification)
-        mocker.patch.dict('sys.modules', {name: loaded})
-        specification.loader.exec_module(loaded)
-    return loaded
+        loaded[name] = importlib.util.module_from_spec(specification)
+        mocker.patch.dict('sys.modules', {name: loaded[name]})
+        specification.loader.exec_module(loaded[name])
+    return loaded[module_name]

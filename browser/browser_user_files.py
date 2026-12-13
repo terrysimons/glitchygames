@@ -4,7 +4,10 @@ The game's files live in Pyodide's in-memory file system, which the player canno
 (glitchygames/user_files.py). browser/boot.py installs ``BrowserUserFiles``:
 
 - ``open_file`` shows the browser's file picker; the chosen file is copied into
-  ``directory`` and handed to the game between frames.
+  ``directory`` and handed to the game between frames. A copy that fails (the browser cannot read
+  the file, or the copy cannot be written) is logged on ``game.browser`` and handed to the game's
+  ``on_failed`` instead, so the player is told
+  (bugs/2026-12-13-browser-failed-file-open-is-silent.md).
 - ``save_file`` hands a file the game saved to the player as a download.
 
 Both start from the game's frame, a frame after the player's click. Measured 2026-10-24 in
@@ -12,15 +15,16 @@ Chromium 141 and WebKit 26 (../pygame-ce-wasm, the clipboard probe): the picker 
 download starts there; the click still counts as the player's gesture.
 """
 
-import asyncio
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import js
-from pyodide.ffi import create_once_callable, create_proxy, to_js
+from browser_tasks import start_in_background
+from pyodide.ffi import JsException, create_once_callable, create_proxy, to_js
 
 if TYPE_CHECKING:
+    import asyncio
     from collections.abc import Callable, Sequence
 
     from pyodide.ffi import JsProxy
@@ -47,9 +51,20 @@ class BrowserUserFiles:
         self._pending_copies: set[asyncio.Task[None]] = set()
 
     def open_file(
-        self, *, accepted_extensions: Sequence[str], on_opened: Callable[[Path], None]
+        self,
+        *,
+        accepted_extensions: Sequence[str],
+        on_opened: Callable[[Path], None],
+        on_failed: Callable[[str, Exception], None],
     ) -> None:
-        """Show the file picker; ``on_opened`` gets the chosen file's copy (never if cancelled)."""
+        """Show the file picker; ``on_opened`` gets the chosen file's copy (never if cancelled).
+
+        Args:
+            accepted_extensions: The extensions the picker offers.
+            on_opened: Called with the copy's path.
+            on_failed: Called with the chosen file's name and the error when it cannot be copied.
+
+        """
         file_input = js.document.createElement('input')
         file_input.type = 'file'
         file_input.accept = ','.join(accepted_extensions)
@@ -61,11 +76,14 @@ class BrowserUserFiles:
         def chosen(_event: object) -> None:
             files = file_input.files
             if files.length:
-                task = asyncio.ensure_future(
-                    self._copy_in(chosen_file=files.item(0), on_opened=on_opened)
+                chosen_file = files.item(0)
+                start_in_background(
+                    work=self._copy_in(
+                        chosen_file=chosen_file, on_opened=on_opened, on_failed=on_failed
+                    ),
+                    description=f'Opening {Path(chosen_file.name).name}',
+                    keep_in=self._pending_copies,
                 )
-                self._pending_copies.add(task)
-                task.add_done_callback(self._pending_copies.discard)
             release()
 
         chosen_listener = create_proxy(chosen)
@@ -74,12 +92,25 @@ class BrowserUserFiles:
         file_input.addEventListener('cancel', cancel_listener)
         file_input.click()
 
-    async def _copy_in(self, *, chosen_file: JsProxy, on_opened: Callable[[Path], None]) -> None:
-        contents = await chosen_file.arrayBuffer()
+    async def _copy_in(
+        self,
+        *,
+        chosen_file: JsProxy,
+        on_opened: Callable[[Path], None],
+        on_failed: Callable[[str, Exception], None],
+    ) -> None:
         # Only the name: a browser gives no directories, but the name is the player's text
-        path = self.directory / Path(chosen_file.name).name
-        self.directory.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(contents.to_bytes())
+        name = Path(chosen_file.name).name
+        path = self.directory / name
+        try:
+            # Rejects (JsException) when the browser cannot read the file: it changed or vanished
+            contents = await chosen_file.arrayBuffer()
+            self.directory.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(contents.to_bytes())
+        except (JsException, OSError) as error:
+            LOG.warning('Could not open %s: %s', name, error)
+            on_failed(name, error)
+            return
         LOG.info('Opened %s (%d bytes)', path.name, contents.byteLength)
         on_opened(path)
 

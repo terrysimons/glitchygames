@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import gc
 import hashlib
 import importlib.util
+import logging
 import os
 import types
 from typing import TYPE_CHECKING, Any
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 BROWSER_STORAGE_PATH = PROJECT_ROOT / 'browser' / 'browser_storage.py'
+BROWSER_TASKS_PATH = PROJECT_ROOT / 'browser' / 'browser_tasks.py'
 # Event-loop turns a test may take to settle; past it the test fails loudly instead of hanging
 TURN_LIMIT = 1000
 
@@ -173,11 +176,18 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
             'pyodide_js': pyodide_js,
         },
     )
-    specification = importlib.util.spec_from_file_location('browser_storage', BROWSER_STORAGE_PATH)
-    assert specification is not None
-    assert specification.loader is not None
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
+    # The bundle ships browser_tasks.py beside it, imported by its own name
+    module = types.ModuleType('browser_storage')
+    for name, path in (
+        ('browser_tasks', BROWSER_TASKS_PATH),
+        ('browser_storage', BROWSER_STORAGE_PATH),
+    ):
+        specification = importlib.util.spec_from_file_location(name, path)
+        assert specification is not None
+        assert specification.loader is not None
+        module = importlib.util.module_from_spec(specification)
+        mocker.patch.dict('sys.modules', {name: module})
+        specification.loader.exec_module(module)
     return module, file_system
 
 
@@ -604,6 +614,9 @@ def test_a_load_whose_callback_gets_a_file_system_error_names_its_errno(
     )
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.browser', 'Writing the stored files back to IndexedDB failed', count=1
+)
 def test_a_syncfs_that_throws_at_once_returns_its_text_instead_of_raising(
     mocker: MockerFixture,
 ) -> None:
@@ -635,6 +648,82 @@ def test_a_sync_callback_called_twice_settles_the_flush_once(mocker: MockerFixtu
     mocker.patch.object(file_system, 'syncfs', syncfs_calling_back_twice)
 
     assert asyncio.run(storage.flush()) is None
+
+
+def storage_log_records(*, caplog: pytest.LogCaptureFixture) -> list[tuple[str, int, str]]:
+    """Return what was logged on ``game.browser`` and asyncio's logger, as (name, level, text).
+
+    Returns:
+        One tuple per record, in order.
+    """
+    return [
+        (record.name, record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.name in {'game.browser', 'asyncio'}
+    ]
+
+
+@pytest.mark.expected_log(
+    'WARNING', 'game.browser', 'Writing the stored files back to IndexedDB failed', count=1
+)
+def test_a_failed_flush_is_logged_and_still_returns_its_text(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A write-back IDBFS refuses is a warning on game.browser, whoever started it.
+
+    Background flushes (after a save, a cached sound or font, the page hidden) and the final flush
+    when the game ends dropped the returned text, so a save that never reached IndexedDB was silent
+    (bugs/2026-12-13-browser-failed-file-open-is-silent.md, sibling sweep).
+    """
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.syncfs_error = StandInJsExceptionError('ErrnoError: FS error')
+
+    with caplog.at_level(logging.INFO):
+        result = asyncio.run(storage.flush())
+
+    assert result == 'ErrnoError: FS error'
+    assert storage_log_records(caplog=caplog) == [
+        (
+            'game.browser',
+            logging.WARNING,
+            'Writing the stored files back to IndexedDB failed: ErrnoError: FS error',
+        )
+    ]
+
+
+@pytest.mark.expected_log('ERROR', 'game.browser', 'to IndexedDB', count=1)
+@pytest.mark.parametrize(
+    ('start_name', 'description'),
+    [
+        ('flush_in_background', 'A background write-back to IndexedDB'),
+        ('flush_soon', 'A write-back to IndexedDB after cache writes'),
+    ],
+)
+def test_a_flush_started_without_waiting_that_raises_is_logged_not_lost(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture, start_name: str, description: str
+) -> None:
+    """A defect inside a flush nobody awaits is an error on game.browser, with its traceback.
+
+    It used to reach only asyncio's "Task exception was never retrieved", at collection.
+    """
+    storage, file_system = load_browser_storage(mocker=mocker)
+    defect = KeyError('a defect, not a failed sync')
+    file_system.syncfs_error = defect
+
+    async def start_and_settle() -> None:
+        getattr(storage, start_name)()
+        await settle(storage=storage, file_system=file_system)
+
+    with caplog.at_level(logging.INFO):
+        asyncio.run(start_and_settle())
+        gc.collect()
+
+    assert storage_log_records(caplog=caplog) == [
+        ('game.browser', logging.ERROR, f'{description} failed')
+    ]
+    exception_info = caplog.records[-1].exc_info
+    assert isinstance(exception_info, tuple)
+    assert exception_info[1] is defect
 
 
 def test_a_background_flush_writes_back_and_is_not_kept_after_it_ends(

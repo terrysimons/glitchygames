@@ -19,8 +19,8 @@ class RecordingUserFiles:
         """Start with no requests."""
         self.open_requests = []
 
-    def open_file(self, *, accepted_extensions, on_opened):
-        self.open_requests.append((tuple(accepted_extensions), on_opened))
+    def open_file(self, *, accepted_extensions, on_opened, on_failed):
+        self.open_requests.append((tuple(accepted_extensions), on_opened, on_failed))
 
     def save_file(self, *, path):
         raise AssertionError(path)
@@ -36,9 +36,10 @@ class TestLoadThroughUserFiles:
 
         bitmap_editor.on_load_dialog_event(None)
 
-        ((accepted_extensions, on_opened),) = user_files.open_requests
+        ((accepted_extensions, on_opened, on_failed),) = user_files.open_requests
         assert accepted_extensions == ('.toml',)
         assert on_opened == bitmap_editor.load_opened_file
+        assert on_failed == bitmap_editor.show_open_failure
         assert bitmap_editor.next_scene is scene_before
 
     def test_without_user_files_load_asks_for_a_name(self, bitmap_editor):
@@ -57,3 +58,18 @@ class TestLoadThroughUserFiles:
 
         assert bitmap_editor.canvas.animated_sprite is not sprite_before
         assert bitmap_editor.canvas.animated_sprite.name == 'bttlaxe.get'
+
+    def test_a_file_that_could_not_be_opened_is_shown_where_a_load_error_shows(self, bitmap_editor):
+        """The picker's copy failed: the player reads why in the debug text; the drawing stays."""
+        sprite_before = bitmap_editor.canvas.animated_sprite
+
+        bitmap_editor.show_open_failure(
+            'from the player.toml', OSError('NotReadableError: the file could not be read')
+        )
+
+        # The text box wraps long lines: compare the words
+        assert ' '.join(bitmap_editor.debug_text.text.split()) == (
+            'Error loading sprite: could not open from the player.toml '
+            '(NotReadableError: the file could not be read)'
+        )
+        assert bitmap_editor.canvas.animated_sprite is sprite_before

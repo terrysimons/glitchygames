@@ -15,13 +15,17 @@ plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md).
 
 import asyncio
 import errno
+import logging
 import os
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 import js
 import pyodide_js
+from browser_tasks import start_in_background
 from pyodide.ffi import JsException, create_once_callable, create_proxy, jsnull
+
+LOG = logging.getLogger('game.browser')
 
 file_system = pyodide_js.FS
 
@@ -117,19 +121,28 @@ async def mount_persistent_directory(path: str) -> dict[str, object]:
 
 
 async def flush() -> str | None:
-    """Write every mounted IDBFS directory back to IndexedDB.
+    """Write every mounted IDBFS directory back to IndexedDB; a failure is logged as a warning.
+
+    Logged here, as the flushes nobody waits for (after a save or a cached file, the page hidden)
+    and the final one when the game ends have no one else to report it
+    (bugs/2026-12-13-browser-failed-file-open-is-silent.md, sibling sweep).
 
     Returns:
         None on success, else the error text.
     """
-    return await _sync(populate=False)
+    error = await _sync(populate=False)
+    if error is not None:
+        LOG.warning('Writing the stored files back to IndexedDB failed: %s', error)
+    return error
 
 
 def flush_in_background() -> None:
     """Start a flush without waiting for it (kept referenced until it finishes)."""
-    task = asyncio.ensure_future(flush())
-    _pending_flushes.add(task)
-    task.add_done_callback(_pending_flushes.discard)
+    start_in_background(
+        work=flush(),
+        description='A background write-back to IndexedDB',
+        keep_in=_pending_flushes,
+    )
 
 
 def flush_soon() -> None:
@@ -153,9 +166,11 @@ def flush_soon() -> None:
 def _start_sound_flush() -> None:
     _sound_flush_state.discard('scheduled')
     _sound_flush_state.add('running')
-    task = asyncio.ensure_future(_sound_flush_passes())
-    _pending_flushes.add(task)
-    task.add_done_callback(_pending_flushes.discard)
+    start_in_background(
+        work=_sound_flush_passes(),
+        description='A write-back to IndexedDB after cache writes',
+        keep_in=_pending_flushes,
+    )
 
 
 async def _sound_flush_passes() -> str | None:

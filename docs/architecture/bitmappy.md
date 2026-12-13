@@ -51,6 +51,10 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   | Browser (`emscripten`) | Allowed (Save is a download; the browser sanitizes the name) |
 
   Load is unchanged (a missing name is reported as "File not found").
+  In a browser, Load opens the player's file picker instead (`src/glitchygames/user_files.py`); a
+  chosen file the page cannot read or copy in is shown in the same debug text ("Error loading
+  sprite: could not open NAME (why)", `show_open_failure`) and logged on `game.browser`, and the
+  drawing is kept.
 
 ## Bootstrap & Main Loop
 
