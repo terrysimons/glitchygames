@@ -988,6 +988,8 @@ def _session_for(
     Returns:
         The session, which has opened nothing yet, or None for a reason (or a disabled cache).
     """
+    # A None root always comes with a reason (reason_the_cache_cannot_store), so the second test
+    # never decides alone: it narrows the type for the session below
     if no_session_reason is not None or root is None:
         return None
     from glitchygames.fonts.session import font_download_session
