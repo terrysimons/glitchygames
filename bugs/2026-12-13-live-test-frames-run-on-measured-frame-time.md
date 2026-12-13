@@ -58,8 +58,9 @@
 - **Sibling sweep**: every `step_finishing` caller is now covered by the default. Run across
   every `draws_frames` test (`--draws-frames-only`, dummy, `-n 8`), the guard flags 483 tests in
   25 files; every one's body passed, so each failure is the guard's alone. By the door's caller:
-  168 only through a playback scope (`PlaybackSources.frame_seconds` asks the live door, then
+  169 only through a playback scope (`PlaybackSources.frame_seconds` asks the live door, then
   serves the recording's dt: the measurement never reaches logic, so these are the guard's false
-  positives), and about 315 through real live loops (`SceneManager.start`, `begin_frames`,
-  `run_frame_step`, `GameHost.run_async`), mostly session recordings and engine lifecycle tests.
+  positives; `test_playback_scope.py`, `test_instant_replay.py`, PaddleSlap's instant replay), and
+  314 through real live loops (`SceneManager.start`, `begin_frames`, `run_frame_step`,
+  `GameHost.run_async`; 22 files, 175 of them in `tests/world/test_gameplay_replay.py`).
   Held for the owner's decision, as the brief asked when more than about 10 are flagged.
