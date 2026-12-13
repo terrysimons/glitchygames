@@ -417,10 +417,11 @@ def test_the_app_refuses_another_account():
     assert app.node.children == []
 
 
-def test_the_expected_account_is_required():
-    """No expected account, no build: the refusal names the variable."""
+@pytest.mark.parametrize('environment', [{}, {'GLITCHYGAMES_AWS_ACCOUNT_ID': ''}])
+def test_the_expected_account_is_required(environment: dict[str, str]):
+    """No expected account (absent or empty), no build: the refusal names the variable."""
     with pytest.raises(MissingSettingError, match='GLITCHYGAMES_AWS_ACCOUNT_ID'):
-        expected_account_from_environment(environment={})
+        expected_account_from_environment(environment=environment)
 
 
 def test_the_performance_bucket_is_private_versioned_and_kept():
@@ -465,3 +466,125 @@ def test_the_performance_bucket_is_private_versioned_and_kept():
             }
         },
     )
+
+
+PERFORMANCE_STACK = 'GlitchyGamesPerformanceData'
+PERFORMANCE_ROLE_NAMES = ['glitchygames-performance-read', 'glitchygames-performance-write']
+
+
+def performance_role_statements(*, template: Template, role_name: str) -> tuple[str, list[dict]]:
+    """Return the role's logical ID and the statements of the policy attached to it."""
+    (role_id,) = [
+        logical_id
+        for logical_id, role in template.find_resources('AWS::IAM::Role').items()
+        if role['Properties']['RoleName'] == role_name
+    ]
+    (policy,) = [
+        policy
+        for policy in template.find_resources('AWS::IAM::Policy').values()
+        if policy['Properties']['Roles'] == [{'Ref': role_id}]
+    ]
+    return role_id, policy['Properties']['PolicyDocument']['Statement']
+
+
+def test_both_performance_roles_trust_only_this_projects_main_branch():
+    """Both roles trust the same main-branch jobs of this project as the deploy role."""
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+
+    roles = template.find_resources('AWS::IAM::Role')
+    assert (
+        sorted(role['Properties']['RoleName'] for role in roles.values()) == PERFORMANCE_ROLE_NAMES
+    )
+    for role in roles.values():
+        (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
+        assert statement['Action'] == 'sts:AssumeRoleWithWebIdentity'
+        assert statement['Condition'] == {
+            'StringEquals': {f'{CIRCLECI_ISSUER}:aud': 'organization-id'},
+            'StringLike': {
+                f'{CIRCLECI_ISSUER}:sub': (
+                    'org/organization-id/project/project-id/user/*'
+                    '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main'
+                )
+            },
+        }
+
+
+def bucket_resources(*, template: Template) -> tuple[dict, list[dict]]:
+    """Return the bucket's ARN and its objects' ARN under each prefix, as CloudFormation says."""
+    (bucket_id,) = template.find_resources('AWS::S3::Bucket')
+    bucket_arn = {'Fn::GetAtt': [bucket_id, 'Arn']}
+    return bucket_arn, [
+        {'Fn::Join': ['', [bucket_arn, f'/{prefix}*']]} for prefix in ('replay-rows/', 'history/')
+    ]
+
+
+def test_the_read_role_reads_only_rows_and_history():
+    """The read role lists the bucket and gets rows and history objects: nothing else."""
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+    bucket_arn, (rows_arn, history_arn) = bucket_resources(template=template)
+
+    _, statements = performance_role_statements(
+        template=template, role_name='glitchygames-performance-read'
+    )
+
+    list_statement, get_statement = statements
+    assert list_statement == {
+        'Action': 's3:ListBucket',
+        'Effect': 'Allow',
+        'Resource': bucket_arn,
+    }
+    # CDK sorts a statement's resources, so their order is not the code's
+    assert {key: value for key, value in get_statement.items() if key != 'Resource'} == {
+        'Action': 's3:GetObject',
+        'Effect': 'Allow',
+    }
+    assert sorted(get_statement['Resource'], key=repr) == sorted([rows_arn, history_arn], key=repr)
+
+
+def test_the_write_role_writes_rows_once_and_never_deletes():
+    """The write role lists the bucket and puts rows only with If-None-Match: no delete."""
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+    bucket_arn, (rows_arn, _) = bucket_resources(template=template)
+
+    _, statements = performance_role_statements(
+        template=template, role_name='glitchygames-performance-write'
+    )
+
+    assert statements == [
+        {'Action': 's3:ListBucket', 'Effect': 'Allow', 'Resource': bucket_arn},
+        {
+            'Action': 's3:PutObject',
+            'Effect': 'Allow',
+            'Resource': rows_arn,
+            'Condition': {'Null': {'s3:if-none-match': 'false'}},
+        },
+    ]
+
+
+def test_the_performance_roles_reuse_an_existing_circleci_provider():
+    """An account that already trusts CircleCI keeps its provider for both roles."""
+    existing_arn = 'arn:aws:iam::123456789012:oidc-provider/oidc.circleci.com/org/organization-id'
+    template = stack_template(
+        app=built_app(context={**COMPLETE_CONTEXT, 'circleci_oidc_provider_arn': existing_arn}),
+        stack_name=PERFORMANCE_STACK,
+    )
+
+    template.resource_count_is('AWS::IAM::OIDCProvider', 0)
+    roles = template.find_resources('AWS::IAM::Role')
+    assert len(roles) == len(PERFORMANCE_ROLE_NAMES)
+    for role in roles.values():
+        (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
+        assert statement['Principal'] == {'Federated': existing_arn}
+
+
+def test_the_performance_stack_names_its_role_arns():
+    """Each role's ARN is an output naming the CircleCI variable it goes in."""
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+
+    for output_name, variable in (
+        ('PerformanceReadRoleArn', 'PERFORMANCE_READ_ROLE_ARN'),
+        ('PerformanceWriteRoleArn', 'PERFORMANCE_WRITE_ROLE_ARN'),
+    ):
+        outputs = template.find_outputs(output_name)
+        assert variable in outputs[output_name]['Description']
+        assert 'never in the public .circleci/config.yml' in outputs[output_name]['Description']
