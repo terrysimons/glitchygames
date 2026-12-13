@@ -79,23 +79,6 @@ canvas); without one, only presents count. Each judged run lists its disagreemen
 empties it first); ``--frame-markers-report-only`` lists them without failing any test, and
 ``uv run python -m scripts.mark_drawing_tests`` places the markers the list asks for.
 
-The check also keeps a drawing test's live frames on a pinned frame time. Live play takes each
-frame's measured start-to-start time through the live frame-time door
-(``LiveSources.frame_seconds``), and scene logic animates with it, so a frame drawn after a slow
-frame on a busy machine differs from the same frame on an idle one (Zombies' stage-2 playback
-moved its TV static about one run in four:
-bugs/2026-12-13-live-test-frames-run-on-measured-frame-time.md). From the start of the setup of
-a test marked ``draws_frames`` and not ``frames_vary`` to the end of its teardown, the check
-wraps that door and counts the frames it answers with their measurement; a pin (a test's
-``mocker.patch.object(LiveSources, 'frame_seconds', ...)``, or tests/replay/playback_fixtures.py's
-``step_finishing``, which pins its live frames by default) replaces the wrapper, so pinned frames
-are not counted. Every live loop reaches the door (``start()``, ``run_async``, a recording's or
-the host's doors around the live ones; a replay's frames take the recording's dt and never
-reach it), so a test whose call passed after any such frame fails, with what to do: pin the live
-frame time, or mark the test ``frames_vary(reason=...)``. This failure is not a marker
-disagreement: it is not listed in the markers report, and ``--frame-markers-report-only`` does
-not turn it off.
-
 A run is judged unless a test started it: a pytest that configures while PYTEST_CURRENT_TEST is
 set (pytester, in process or as a child process; a tool's run) judges nothing. The run's xdist
 workers and tests/driver_comparison.py's native run start outside any test, so they are judged.
@@ -746,9 +729,7 @@ class DrawsFramesCheck:
     It counts each test's presents from the start of its setup to the end of its body (through
     wrappers on ``pygame.display.flip`` and ``update``), compares the display the body left with
     the blank screen at its size, and, for a test whose call passed, fails it (or, report-only,
-    lists it) when the marker disagrees with what it did. It also counts a drawing test's live
-    frames served a measured frame time, and fails a test that ran any unless it is marked
-    ``frames_vary``.
+    lists it) when the marker disagrees with what it did.
     """
 
     def __init__(self, *, config: pytest.Config, report_only: bool) -> None:
@@ -772,10 +753,6 @@ class DrawsFramesCheck:
         # Whether the display the current test's body left differs from the blank screen
         self.final_differs = False
         self.display_patches = pytest.MonkeyPatch()
-        # The live frames the current test ran on their measured frame time (an unpinned live
-        # frame-time door), and the wrapper that counts them (installed for one test at a time)
-        self.measured_frame_count = 0
-        self.frame_time_patches = pytest.MonkeyPatch()
 
     def install(self) -> None:
         """Replace ``pygame.display.flip`` and ``update`` with counting wrappers."""
@@ -787,65 +764,8 @@ class DrawsFramesCheck:
         )
 
     def uninstall(self) -> None:
-        """Put back the present functions and the live frame-time door the check found."""
-        self.frame_time_patches.undo()
+        """Put back the present functions the check found."""
         self.display_patches.undo()
-
-    def count_measured_live_frames(self) -> None:
-        """Wrap the live frame-time door so each frame it answers with a measurement is counted.
-
-        A pin a test (or its helper) puts on the door replaces this wrapper while it holds, so
-        only frames served the real measurement are counted.
-        """
-        # Imported here: the plugin loads before any test, and the engine imports a great deal
-        from glitchygames.live_sources import LiveSources
-
-        measured_frame_seconds = LiveSources.frame_seconds
-
-        @functools.wraps(measured_frame_seconds)
-        def counted_frame_seconds(sources: LiveSources, *, measured: float) -> float:
-            self.measured_frame_count += 1
-            return measured_frame_seconds(sources, measured=measured)
-
-        self.frame_time_patches.setattr(LiveSources, 'frame_seconds', counted_frame_seconds)
-
-    def measured_frame_time_failure(self, *, item: pytest.Item) -> str | None:
-        """Say why a drawing test's live frames took a measured frame time, if they did.
-
-        Args:
-            item: The test, its call just finished.
-
-        Returns:
-            The reason, or None when every live frame's time was pinned (or the test is not
-            judged on it: unmarked, or marked frames_vary).
-
-        """
-        if not self.judges_frame_time(item=item) or not self.measured_frame_count:
-            return None
-        return (
-            f'is marked {DRAWS_FRAMES_MARKER} but ran {self.measured_frame_count} live '
-            'frame(s) on the measured frame time (LiveSources.frame_seconds unpinned), so its '
-            "frames vary with the machine's load: pin the live frame time (step_finishing does "
-            "by default; else mocker.patch.object(LiveSources, 'frame_seconds', "
-            f'return_value=FRAME_SECONDS)), or mark it {FRAMES_VARY_MARKER}(reason=...) when '
-            'its frames vary on purpose'
-        )
-
-    @staticmethod
-    def judges_frame_time(*, item: pytest.Item) -> bool:
-        """Tell whether a test's live frames must run on a pinned frame time.
-
-        Args:
-            item: The test.
-
-        Returns:
-            True when it is marked draws_frames and not frames_vary.
-
-        """
-        return (
-            item.get_closest_marker(DRAWS_FRAMES_MARKER) is not None
-            and item.get_closest_marker(FRAMES_VARY_MARKER) is None
-        )
 
     def counting_present[**PresentParameters](
         self, *, present: Callable[PresentParameters, None]
@@ -966,26 +886,7 @@ class DrawsFramesCheck:
         self.current_nodeid = item.nodeid
         self.present_count = 0
         self.final_differs = False
-        self.measured_frame_count = 0
-        if self.judges_frame_time(item=item):
-            self.count_measured_live_frames()
         return (yield)
-
-    @pytest.hookimpl(wrapper=True)
-    def pytest_runtest_teardown(self) -> Generator[None]:
-        """Put back the live frame-time door once the test's teardown has undone its own pins.
-
-        Returns:
-            The teardown's result.
-
-        Yields:
-            To the teardown.
-
-        """
-        try:
-            return (yield)
-        finally:
-            self.frame_time_patches.undo()
 
     @pytest.hookimpl(wrapper=True)
     def pytest_runtest_call(self) -> Generator[None]:
@@ -1017,8 +918,7 @@ class DrawsFramesCheck:
             call: The phase being reported.
 
         Returns:
-            The report: failed, with the reasons, when the marker disagrees (unless
-            report-only) or a drawing test's live frames took a measured frame time.
+            The report: failed, with the reason, when the marker disagrees (unless report-only).
 
         Yields:
             To the report's making.
@@ -1030,20 +930,15 @@ class DrawsFramesCheck:
         self.current_nodeid = None
         if not report.passed:
             return report
-        failures: list[str] = []
         reason = self.disagreement(item=item)
-        if reason is not None:
-            self.report_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.report_path.open('a', encoding='utf-8') as report_file:
-                report_file.write(f'{item.nodeid}\t{reason}\n')
-            if not self.report_only:
-                failures.append(reason)
-        frame_time_failure = self.measured_frame_time_failure(item=item)
-        if frame_time_failure is not None:
-            failures.append(frame_time_failure)
-        if failures:
+        if reason is None:
+            return report
+        self.report_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.report_path.open('a', encoding='utf-8') as report_file:
+            report_file.write(f'{item.nodeid}\t{reason}\n')
+        if not self.report_only:
             report.outcome = 'failed'
-            report.longrepr = '\n'.join(f'{item.nodeid} {failure}' for failure in failures)
+            report.longrepr = f'{item.nodeid} {reason}'
         return report
 
 

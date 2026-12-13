@@ -100,27 +100,6 @@ nothing (a read and a SHA-256 of the display; it keeps only the blank screen's d
 The contract is `src/glitchygames/testing/frame_fingerprints.py`'s docstring; the
 decisions are in `plans/2026-11-22-compare-drivers-only-drawing-tests.md`.
 
-### Live frames run on a pinned frame time
-
-Live play gives scene logic each frame's measured time (`LiveSources.frame_seconds`), so a frame
-drawn after a slow frame on a busy machine differs from the same frame on an idle one: Zombies'
-stage-2 playback test moved its TV static about one run in four under load
-(`bugs/2026-12-13-live-test-frames-run-on-measured-frame-time.md`). The same check therefore
-fails a test marked `draws_frames`, and not `frames_vary`, whose live frames took the measured
-time, from its setup to its teardown, in any live loop (`start()`, `run_async`, the playback
-tests' `step_finishing`):
-
-- `... is marked draws_frames but ran 5 live frame(s) on the measured frame time
-  (LiveSources.frame_seconds unpinned), ...: pin the live frame time ..., or mark it
-  frames_vary(reason=...)`.
-
-Pin it with `mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)`;
-`step_finishing` (`tests/replay/playback_fixtures.py`) pins its live frames to `FRAME_SECONDS` by
-default, takes another time as `live_frame_seconds=...`, and the measurement only when asked
-(`live_frame_seconds=LiveFrameTime.MEASURED`). A replay's frames take the recording's dt and are
-never counted. This failure is not a marker disagreement: `--frame-markers-report-only` does not
-turn it off, and `test-results/frame-markers.txt` does not list it.
-
 ## On demand: `nox -s compare-drivers`
 
 The session compares every driver configuration available on this machine with every other, an

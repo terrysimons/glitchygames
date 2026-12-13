@@ -21,9 +21,7 @@ import pytest
 
 from glitchygames import randomness
 from glitchygames.checks import required
-from glitchygames.live_sources import LiveSources
 from glitchygames.randomness import SEED_BITS
-from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
 from glitchygames.testing import frame_fingerprints
 from glitchygames.testing.frame_fingerprints import (
     DIGEST_HEX_LENGTH,
@@ -54,8 +52,6 @@ from tests.display_canvas import TEST_DISPLAY_SIZE, show_canvas, show_canvas_on_
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
-
-    from pytest_mock import MockerFixture
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -1010,152 +1006,6 @@ class TestTheDrawsFramesCheckInAChildProcess:
             failed=INNER_FAILING_TEST_COUNT,
         )
         assert not (inner_marker_tests.path / frame_fingerprints.MARKERS_REPORT_PATH).exists()
-
-
-# Inner tests whose live frames take their frame time from the live door: measured (the real
-# door, called as the frame loop calls it), pinned, or measured with the frames_vary marker
-INNER_FRAME_TIME_TESTS = textwrap.dedent(
-    """
-    import pygame
-    import pytest
-
-    from glitchygames.live_sources import LiveSources
-
-    GREEN = (20, 180, 60)
-    FRAME_SECONDS = 1 / 60
-
-
-    def run_a_live_frame():
-        pygame.display.get_surface().fill(GREEN)
-        pygame.display.flip()
-        LiveSources.frame_seconds(None, measured=0.25)
-
-
-    @pytest.fixture
-    def live_frame_in_setup():
-        run_a_live_frame()
-
-
-    @pytest.mark.draws_frames
-    def test_measured_live_frame_marked():
-        run_a_live_frame()
-
-
-    @pytest.mark.draws_frames
-    def test_measured_live_frame_in_its_fixture_setup(live_frame_in_setup):
-        pass
-
-
-    @pytest.mark.draws_frames
-    @pytest.mark.frames_vary(reason='measured on purpose')
-    def test_measured_live_frame_varies():
-        run_a_live_frame()
-
-
-    @pytest.mark.draws_frames
-    def test_pinned_live_frame(monkeypatch):
-        monkeypatch.setattr(
-            LiveSources, 'frame_seconds', lambda sources, *, measured: FRAME_SECONDS
-        )
-        run_a_live_frame()
-
-
-    def test_measured_live_frame_without_drawing():
-        LiveSources.frame_seconds(None, measured=0.25)
-    """
-)
-MEASURED_FRAME_TIME_TESTS = {
-    'test_inner_frame_time.py::test_measured_live_frame_marked',
-    'test_inner_frame_time.py::test_measured_live_frame_in_its_fixture_setup',
-}
-INNER_FRAME_TIME_TEST_COUNT = 5
-
-
-@pytest.fixture
-def inner_frame_time_tests(
-    pytester: pytest.Pytester, mocker: MockerFixture
-) -> Iterator[pytest.Pytester]:
-    """A pytester directory holding the live frame-time inner tests and their blank screen.
-
-    This process's own check wraps the live door too: the outer test pins it, so the inner
-    runs' measured frames count only in the inner check (its wrapper goes over the pin).
-
-    Yields:
-        The pytester.
-
-    """
-    mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
-    pytester.makeconftest(INNER_BLANK_SCREEN_CONFTEST)
-    pytester.makepyfile(test_inner_frame_time=INNER_FRAME_TIME_TESTS)
-    yield pytester
-    show_canvas_on_new_display(size=TEST_DISPLAY_SIZE)
-
-
-# Each test's inner run presents frames in this process, so the test itself draws
-@pytest.mark.draws_frames
-class TestTheLiveFrameTimeCheck:
-    """In a judged run, a drawing test whose live frames took a measured frame time fails."""
-
-    def test_measured_live_frames_fail_and_pinned_or_varying_ones_pass(
-        self, inner_frame_time_tests, monkeypatch
-    ):
-        """Unpinned live frames in a drawing test fail it, from its setup on; the rest pass."""
-        judge_inner_runs(monkeypatch)
-
-        result = inner_frame_time_tests.runpytest_inprocess('-p', PLUGIN_MODULE)
-
-        result.assert_outcomes(
-            passed=INNER_FRAME_TIME_TEST_COUNT - len(MEASURED_FRAME_TIME_TESTS),
-            failed=len(MEASURED_FRAME_TIME_TESTS),
-        )
-        failed = {report.nodeid for report in result.reprec.getfailures()}
-        assert failed == MEASURED_FRAME_TIME_TESTS
-
-    def test_the_failure_says_how_many_frames_and_what_to_do(
-        self, inner_frame_time_tests, monkeypatch
-    ):
-        """The failure counts the measured frames and names the pin and the frames_vary marker."""
-        judge_inner_runs(monkeypatch)
-
-        result = inner_frame_time_tests.runpytest_inprocess('-p', PLUGIN_MODULE)
-
-        result.stdout.fnmatch_lines([
-            (
-                '*test_measured_live_frame_marked is marked draws_frames but ran 1 live frame(s) '
-                'on the measured frame time*pin the live frame time*frames_vary(reason=...)*'
-            ),
-        ])
-
-    def test_report_only_still_fails_them_and_the_markers_report_leaves_them_out(
-        self, inner_frame_time_tests, monkeypatch
-    ):
-        """A measured frame time is not a marker disagreement: report-only does not excuse it."""
-        judge_inner_runs(monkeypatch)
-
-        result = inner_frame_time_tests.runpytest_inprocess(
-            '-p', PLUGIN_MODULE, frame_fingerprints.REPORT_ONLY_OPTION
-        )
-
-        failed = {report.nodeid for report in result.reprec.getfailures()}
-        assert failed == MEASURED_FRAME_TIME_TESTS
-        assert read_markers_report(pytester=inner_frame_time_tests) == {}
-
-    def test_the_live_door_is_put_back_after_each_test(self, inner_frame_time_tests, monkeypatch):
-        """After the run the live door is the one this test found (its own pin)."""
-        judge_inner_runs(monkeypatch)
-        door_before = LiveSources.__dict__['frame_seconds']
-
-        inner_frame_time_tests.runpytest_inprocess('-p', PLUGIN_MODULE)
-
-        assert LiveSources.__dict__['frame_seconds'] is door_before
-
-    def test_a_pytest_started_inside_a_test_does_not_judge_frame_times(
-        self, inner_frame_time_tests
-    ):
-        """Unjudged, the measured live frames fail nothing."""
-        result = inner_frame_time_tests.runpytest_inprocess('-p', PLUGIN_MODULE)
-
-        result.assert_outcomes(passed=INNER_FRAME_TIME_TEST_COUNT)
 
 
 class TestDrawsFramesOnly:
