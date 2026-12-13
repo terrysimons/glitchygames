@@ -852,7 +852,10 @@ class AIManager:
         """Load animated AI sprite into canvas."""
         self.log.info('Loading animated sprite into existing animated canvas...')
 
-        required(self.editor.canvas, what='the canvas').on_load_file_event(tmp_path)
+        # Not a file of the user's (its temp file is deleted): the sprite stays unsaved
+        required(self.editor.canvas, what='the canvas').on_load_file_event(
+            tmp_path, counts_as_saved=False
+        )
 
         # Animation will be started by on_load_file_event, no need to start here
         self.log.info('AI animated sprite loaded successfully')
@@ -863,7 +866,8 @@ class AIManager:
 
         # Load the static sprite into the current animated canvas
         canvas = required(self.editor.canvas, what='the canvas')
-        canvas.on_load_file_event(tmp_path)
+        # Not a file of the user's (its temp file is deleted): the sprite stays unsaved
+        canvas.on_load_file_event(tmp_path, counts_as_saved=False)
 
         # Animation will be started by on_load_file_event, no need to start here
         # Just verify the state after loading
@@ -1012,14 +1016,14 @@ class AIManager:
 
         # The canvas exists: _canvas_sprite found its sprite
         current_animation = required(self.editor.canvas, what='the canvas').current_animation
-        if not current_animation or current_animation not in animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if not current_animation or current_animation not in animated_sprite.animation_data:
             return None
 
         # Create a new AnimatedSprite with just the current animation
         from glitchygames.sprites.animated import AnimatedSprite
 
         # Get the current animation frames
-        current_frames = animated_sprite._animations[current_animation]  # type: ignore[reportPrivateUsage]
+        current_frames = animated_sprite.animation_data[current_animation]
 
         # Create new sprite with the current animation
         new_sprite = AnimatedSprite()
@@ -1027,7 +1031,7 @@ class AIManager:
         new_sprite.description = f'Current animation strip: {current_animation}'
 
         # Copy the animation data
-        new_sprite._animations = {current_animation: current_frames}  # type: ignore[reportPrivateUsage]
+        new_sprite.animation_data = {current_animation: current_frames}
         # Set the animation order to only include this animation
         new_sprite._animation_order = [current_animation]  # type: ignore[reportPrivateUsage]
         # The sprite will automatically play the first (and only) animation

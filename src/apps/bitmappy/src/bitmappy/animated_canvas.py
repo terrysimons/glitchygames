@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING, Self, override
 
 import pygame
@@ -454,10 +455,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             current_frame,
         )
 
-        if current_animation in self.animated_sprite._animations and current_frame < len(  # type: ignore[reportPrivateUsage]
-            self.animated_sprite._animations[current_animation],  # type: ignore[reportPrivateUsage]
+        if current_animation in self.animated_sprite.animation_data and current_frame < len(
+            self.animated_sprite.animation_data[current_animation],
         ):
-            frame = self.animated_sprite._animations[current_animation][current_frame]  # type: ignore[reportPrivateUsage]
+            frame = self.animated_sprite.animation_data[current_animation][current_frame]
             pixels = frame.get_pixel_data()
             self.log.debug(
                 'Got pixels from frame.get_pixel_data(): %s pixels, first few: %s',
@@ -501,10 +502,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             current_animation,
             current_frame,
         )
-        if current_animation in self.animated_sprite._animations and current_frame < len(  # type: ignore[reportPrivateUsage]
-            self.animated_sprite._animations[current_animation],  # type: ignore[reportPrivateUsage]
+        if current_animation in self.animated_sprite.animation_data and current_frame < len(
+            self.animated_sprite.animation_data[current_animation],
         ):
-            frame = self.animated_sprite._animations[current_animation][current_frame]  # type: ignore[reportPrivateUsage]
+            frame = self.animated_sprite.animation_data[current_animation][current_frame]
             frame_pixels = frame.get_pixel_data()
             self.log.info(
                 'DEBUG: Frame pixels: %s pixels, first few: %s',
@@ -532,7 +533,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def set_frame(self, frame_index: int) -> None:
         """Set the current frame index for the current animation."""
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames and 0 <= frame_index < len(
             frames[self.current_animation],
         ):
@@ -606,7 +607,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
     def show_frame(self, animation: str, frame: int) -> None:
         """Show a specific frame of the animated sprite."""
         self.log.debug('show_frame called: animation=%s, frame=%s', animation, frame)
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         if animation in frames and 0 <= frame < len(frames[animation]):
             self.current_animation = animation
             self.current_frame = frame
@@ -673,7 +674,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def next_frame(self) -> None:
         """Move to the next frame in the current animation."""
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames:
             frame_list = frames[self.current_animation]
             self.current_frame = (self.current_frame + 1) % len(frame_list)
@@ -693,7 +694,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def previous_frame(self) -> None:
         """Move to the previous frame in the current animation."""
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames:
             frame_list = frames[self.current_animation]
             self.current_frame = (self.current_frame - 1) % len(frame_list)
@@ -731,7 +732,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         self.log.debug('Animation step %s, current_animation=%s', step, self.current_animation)
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         animations = list(frames.keys())
         if not animations:
             return
@@ -930,7 +931,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self._drag_frame is not None:
             return
         if self.current_animation in self.animated_sprite.frames:
-            self._drag_frame = self.animated_sprite._animations[self.current_animation][  # type: ignore[reportPrivateUsage]
+            self._drag_frame = self.animated_sprite.animation_data[self.current_animation][
                 self.current_frame
             ]
 
@@ -1071,7 +1072,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if current_animation not in self.animated_sprite.frames:
             return
 
-        frame = self.animated_sprite._animations[current_animation][current_frame_index]  # type: ignore[reportPrivateUsage]
+        frame = self.animated_sprite.animation_data[current_animation][current_frame_index]
         frame_pixels = frame.get_pixel_data()
 
         for x, y, _old_color, new_color in self._drag_pixels.values():
@@ -1195,9 +1196,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Update the animated sprite's frame data
         self._update_animated_sprite_frame()
 
-    def on_mouse_leave_window_event(self, event: events.HashableEvent) -> None:
-        """Handle mouse leaving window event."""
-
     def on_mouse_enter_sprite_event(self, event: events.HashableEvent) -> None:
         """Handle mouse entering canvas."""
 
@@ -1220,7 +1218,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # Sync frames using ONLY the raw pixel data in memory
             # Don't extract from _image - just use frame.pixels if it exists
             # set_pixel_data() will update _image to match pixels
-            for frames in self.animated_sprite._animations.values():  # type: ignore[reportPrivateUsage]
+            for frames in self.animated_sprite.animation_data.values():
                 for frame in frames:
                     self._sync_frame_pixel_data(frame)
         except (AttributeError, KeyError, TypeError) as sync_error:
@@ -1268,6 +1266,30 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         except OSError, ValueError, KeyError:
             self.log.exception('Error saving file')
             raise
+        # Saved: quitting now loses nothing (the editor's quit prompt asks only when it would)
+        if self.parent_scene is not None:
+            self.parent_scene.remember_content_as_saved()
+
+    def content_fingerprint(self) -> str:
+        """Return a digest of what Save would write: every animation's frames, in order.
+
+        Each animation's name, and each frame's size, duration and pixels, go into it, so two
+        sprites that would save the same have the same fingerprint: undoing back to the saved
+        picture gives the saved fingerprint again. The editor compares it with the one taken at
+        the last save, load or new canvas to tell whether there are unsaved changes.
+
+        Returns:
+            str: The SHA-256 hex digest.
+
+        """
+        digest = hashlib.sha256()
+        for animation_name, frames in self.animated_sprite.animations.items():
+            digest.update(repr(animation_name).encode())
+            for frame in frames:
+                digest.update(
+                    repr((frame.get_size(), frame.duration, frame.get_pixel_data())).encode()
+                )
+        return digest.hexdigest()
 
     def _save_to_file(self, filename: str) -> None:
         """Save the animated sprite to a file, as a static sprite when it has one frame.
@@ -1325,14 +1347,27 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         return self.canvas_renderer
 
     def on_load_file_event(
-        self, event: events.HashableEvent | str, _trigger: object = None
+        self,
+        event: events.HashableEvent | str,
+        _trigger: object = None,
+        *,
+        counts_as_saved: bool = True,
     ) -> None:
-        """Handle load file event for animated sprites (its ``text`` is the file, or the file)."""
+        """Handle load file event for animated sprites (its ``text`` is the file, or the file).
+
+        Args:
+            event: The load event (its ``text`` is the filename), or the filename itself.
+            _trigger: The event's trigger (unused).
+            counts_as_saved: Whether the loaded sprite is what a file of the user's holds (a
+                file opened, dropped or named with --file), so quitting needs no prompt. An AI
+                answer passes False: its temp file is deleted, so the sprite is unsaved.
+
+        """
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
         LOG.debug(f'DEBUG: Canvas on_load_file_event called with event: {event}')
         # A load is a file boundary: any failure is shown to the user instead of crashing
         try:
-            self._load_file_into_canvas(event)
+            self._load_file_into_canvas(event, counts_as_saved=counts_as_saved)
         except FileNotFoundError as e:
             self.log.exception('File not found')
             # Show user-friendly error message instead of crashing
@@ -1343,11 +1378,14 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # Show user-friendly error message instead of crashing
             self._show_load_message(f'Error loading sprite: {e}')
 
-    def _load_file_into_canvas(self, event: events.HashableEvent | str) -> None:
+    def _load_file_into_canvas(
+        self, event: events.HashableEvent | str, *, counts_as_saved: bool
+    ) -> None:
         """Load a sprite file and make it the canvas's animated sprite.
 
         Args:
             event: The load event (its ``text`` is the filename), or the filename itself.
+            counts_as_saved: Whether the editor notes the loaded sprite as saved.
 
         """
         filename = event if isinstance(event, str) else event.text
@@ -1382,6 +1420,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # go too, and whenever the sprite was replaced, even if a later step failed.
             if self.parent_scene:
                 self.parent_scene.start_new_undo_history()
+                # A file of the user's: the loaded sprite is what it holds, nothing to save yet
+                if counts_as_saved:
+                    self.parent_scene.remember_content_as_saved()
 
     def _show_load_message(self, message: str) -> None:
         """Show a load message in the editor's debug text box, where a successful load reports.
@@ -1435,14 +1476,14 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Create a new animated sprite and load it
         loaded_sprite = AnimatedSprite()
         loaded_sprite.load(filename)
-        if not loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if not loaded_sprite.animation_data:
             # Nothing to draw (no pixels, or only blank ones): keep the canvas's sprite rather
             # than resize to 0x0, which divides by zero
             msg = f'{filename} has no pixels to draw'
             raise ValueError(msg)
 
         # Debug: Check what was loaded
-        self.log.debug('Loaded sprite _animations: %s', list(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
+        self.log.debug('Loaded sprite _animations: %s', list(loaded_sprite.animation_data.keys()))
         self.log.debug('Loaded sprite current_animation: %s', loaded_sprite.current_animation)
         self.log.debug('Loaded sprite is_playing: %s', loaded_sprite.is_playing)
 
@@ -1457,10 +1498,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         # Check if the loaded sprite has different dimensions than the canvas
         if (
-            loaded_sprite._animations  # type: ignore[reportPrivateUsage]
-            and loaded_sprite.current_animation in loaded_sprite._animations  # type: ignore[reportPrivateUsage]
+            loaded_sprite.animation_data
+            and loaded_sprite.current_animation in loaded_sprite.animation_data
         ):
-            first_frame = loaded_sprite._animations[loaded_sprite.current_animation][0]  # type: ignore[reportPrivateUsage]
+            first_frame = loaded_sprite.animation_data[loaded_sprite.current_animation][0]
             sprite_width, sprite_height = first_frame.get_size()
             self.log.debug('Loaded sprite dimensions: %sx%s', sprite_width, sprite_height)
             self.log.debug('Canvas dimensions: %sx%s', self.pixels_across, self.pixels_tall)
@@ -1488,7 +1529,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         # The film strips are rebuilt by the parent scene's film strip coordinator
-        # (on_sprite_loaded below)
+        # (on_file_opened below)
 
         # Notify parent scene about sprite load
         LOG.debug(
@@ -1497,9 +1538,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.on_sprite_loaded,
         )
         if self.parent_scene is not None:
-            self.log.debug('Calling parent scene _on_sprite_loaded')
-            LOG.debug('DEBUG: Calling parent scene _on_sprite_loaded')
-            self.parent_scene.film_strip_coordinator.on_sprite_loaded(loaded_sprite)
+            self.log.debug('Calling parent scene on_file_opened')
+            # A file opened: its strips are shown from the top, never at the previous file's scroll
+            self.parent_scene.film_strip_coordinator.on_file_opened(loaded_sprite)
         elif self.on_sprite_loaded is not None:
             self.log.debug('Calling on_sprite_loaded callback')
             LOG.debug('DEBUG: Calling on_sprite_loaded callback')
@@ -1705,13 +1746,13 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         # Get the single frame
-        animations = list(self.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        animations = list(self.animated_sprite.animation_data.keys())
         if not animations:
             msg = 'No animations found'
             raise ValueError(msg)
 
         animation_name = animations[0]
-        frames = self.animated_sprite._animations[animation_name]  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data[animation_name]
         if not frames:
             msg = 'No frames found in animation'
             raise ValueError(msg)
@@ -1725,7 +1766,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # One animation, named 'frame' (a static sprite file writes no animation name). It read
         # the frame's name, which a SpriteFrame does not have, so it was always 'frame'
         static_animation_name = 'frame'
-        animated_sprite._animations = {static_animation_name: [frame]}  # type: ignore[reportPrivateUsage]
+        animated_sprite.animation_data = {static_animation_name: [frame]}
         animated_sprite.frame_manager.current_animation = static_animation_name
         animated_sprite.frame_manager.current_frame = 0
 

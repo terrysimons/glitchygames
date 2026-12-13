@@ -81,10 +81,6 @@ ALLOWED_LAUNCHES: dict[str, tuple[frozenset[str], str]] = {
             "user's session), where the engine is not installed"
         ),
     ),
-    'scripts/ai_behaviour/paired.py': (
-        frozenset({'subprocess.Popen'}),
-        'a long-lived child it talks to over pipes and stops itself',
-    ),
     'scripts/audio_glitch_probe.py': (
         frozenset({'subprocess.run'}),
         'a hand-run probe; to move to run_command',

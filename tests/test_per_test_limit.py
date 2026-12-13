@@ -7,13 +7,13 @@ import os
 import signal
 import sys
 import textwrap
-import time
 from pathlib import Path
 
 import pytest
 
 from glitchygames.process import OutputCapture, run_command
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
+from tests.wait_for_work import wait_until
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -21,8 +21,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # The inner run's limit: long enough for its test to start its child and record it
 INNER_LIMIT_SECONDS = 3
 INNER_RUN_TIMEOUT_SECONDS = 120.0
-WAIT_SECONDS = 30.0
-POLL_SECONDS = 0.1
 GIT_TIMEOUT_SECONDS = 60.0
 # The test files whose waits are checked against the native run's per-test limit
 TEST_FILE_GLOBS = ('tests/*.py', 'src/*/*/tests/*.py')
@@ -172,9 +170,10 @@ def test_a_test_ended_at_its_limit_has_its_child_stopped_first(tmp_path):
     )
     child_pid = int(child_pid_path.read_text(encoding='utf-8'))
     try:
-        deadline = time.monotonic() + WAIT_SECONDS
-        while process_exists(pid=child_pid) and time.monotonic() < deadline:
-            time.sleep(POLL_SECONDS)
+        wait_until(
+            lambda: not process_exists(pid=child_pid),
+            what=lambda: f'the stopped child to be gone. The inner run:\n{finished.stdout}',
+        )
 
         assert "worker 'gw0' crashed" in finished.stdout, finished.stdout
         assert not process_exists(pid=child_pid), finished.stdout

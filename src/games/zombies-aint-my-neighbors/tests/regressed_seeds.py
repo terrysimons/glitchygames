@@ -24,6 +24,9 @@ from typing import Any, Final
 FIXTURE_DIRECTORY: Final = Path(__file__).resolve().parent / 'fixtures' / 'regressed_seeds'
 # The case drawn fresh at every run (a stable id, so parallel workers collect the same tests)
 RANDOM_CASE: Final = 'random'
+# Bounds only the fresh case's draw: a saved seed may be any engine master seed (64-bit,
+# glitchygames.randomness.SEED_BITS, as the harness's drawn-seed report names), so never
+# range-check saved seeds against it
 SEED_LIMIT: Final = 2**31
 # Where resolve_seed keeps a running test's seed (and its fixture) on its node
 SEED_ATTRIBUTE: Final = 'regressed_seed'

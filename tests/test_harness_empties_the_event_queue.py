@@ -17,6 +17,7 @@ import pytest
 
 from glitchygames.events.sprite_spawn import SPRITE_SPAWN_EVENT
 from tests.harness import end_of_test_event_queue_problems
+from tests.inner_pytest_run import run_inner_pytest
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -105,27 +106,10 @@ def test_an_event_left_queued_fails_only_the_test_that_left_it(
     monkeypatch.setenv('SDL_AUDIODRIVER', 'dummy')
     tests = pytester.makepyfile(test_leaves=LEAVES_THEN_CLEAN)
 
-    # As tests/test_harness_silences_the_mixer.py runs the harness
-    result = pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'tests.harness',
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        '-rE',
-        str(tests),
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=['-rE', str(tests)],
+        timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
     result.assert_outcomes(passed=2, errors=1)
@@ -176,26 +160,10 @@ def test_every_test_starts_with_an_empty_queue(
     monkeypatch.setenv('SDL_AUDIODRIVER', 'dummy')
     tests = pytester.makepyfile(test_starts_empty=STARTS_EMPTY_FIRST_AND_AFTER_A_RESIZE)
 
-    result = pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'tests.harness',
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        '-rf',
-        str(tests),
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=['-rf', str(tests)],
+        timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
     result.assert_outcomes(passed=3)

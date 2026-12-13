@@ -739,6 +739,7 @@ def test_two_generations_at_once_both_succeed_and_only_one_generates(fixture_rep
         build.start()
     for build in builds:
         build.join(timeout=600)
+        assert not build.is_alive(), 'hung: a generation never ended'
 
     assert errors == []
     assert sorted(outcomes) == [False, True]

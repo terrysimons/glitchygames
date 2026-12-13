@@ -62,7 +62,11 @@ from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
 # Importing tests.module_copies_guard stops a run whose coverage names a dotted project source (it
 # loads the project twice); it must come before the engine is imported, whose second import of an
 # extension module (numpy) would fail this module's import before pytest_sessionstart's check
-from tests.module_copies_guard import stop_if_modules_are_loaded_twice  # isort: skip
+from tests.module_copies_guard import (  # isort: skip
+    put_back_second_copies,
+    second_copy_message,
+    stop_if_modules_are_loaded_twice,
+)
 
 import pygame
 
@@ -146,7 +150,9 @@ from tests.garbage_collection import (
     release_test_instance,
 )
 from tests.git_environment import clear_git_repository_variables
+from tests.held_modules import keep_held_modules_in_patch_dict, keep_held_modules_in_pytester
 from tests.hidden_test_windows import hide_test_windows
+from tests.inherited_signals_guard import stop_if_stop_signals_are_ignored
 from tests.leaked_state_guard import (
     leak_message,
     watch_process_state,
@@ -173,6 +179,13 @@ report_fatal_signals_with_faulthandler()
 # The repository and its own engine source (src/glitchygames): what a test means by "the
 # checkout", whichever copy of the engine is imported
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# The directories whose modules are the project's: the checkout's ``src`` and ``tests``, and the
+# engine's own directory (``nox -s test`` runs an installed copy)
+PROJECT_MODULE_ROOTS = (
+    PROJECT_ROOT / 'src',
+    PROJECT_ROOT / 'tests',
+    Path(glitchygames.__file__).resolve().parent,
+)
 CHECKOUT_ENGINE_DIRECTORY = PROJECT_ROOT / ENGINE_DIRECTORY
 # Windows can't run the stand-in AI control script (a POSIX shell script): there,
 # stand_in_ai_control_scripts runs its Python twin
@@ -395,6 +408,9 @@ def pytest_configure(config):
     """
     # This ensures that unhandled events cause tests to fail, catching bugs
     # The no_unhandled_events flag is enabled globally in mock_game fixture
+    # Every restore of sys.modules by patch.dict keeps the modules a surviving package holds
+    # (tests/held_modules.py); an inner run loading this harness again installs nothing more
+    config.add_cleanup(keep_held_modules_in_patch_dict())
     config.addinivalue_line(
         'markers',
         f"{BLACK_FRAME_EXPECTED_MARKER}(reason): the test's last frame looks entirely black by "
@@ -411,30 +427,24 @@ def pytest_configure(config):
         config.option.frame_markers_report_only = True
 
 
-def pytest_sessionstart(session: pytest.Session) -> None:
-    """Stop the run before any test when a project module is loaded twice.
+def pytest_sessionstart() -> None:
+    """Stop the run before any test when it started with a stop signal ignored, or loaded twice.
+
+    A run launched with ``cmd &`` starts with SIGINT ignored, so every SIGINT stop its tests make
+    does nothing (tests/inherited_signals_guard.py; under xdist the controller stops the run
+    before any worker is spawned, so it is said once).
 
     Two copies of a module keep two copies of its state, so this harness's resets miss the
     state the code under test reads (a dotted --cov does it; tests/module_copies_guard.py).
     The engine's own directory is checked as well as the checkout's ``src`` and ``tests``:
     ``nox -s test`` runs an installed copy.
-
-    Args:
-        session: The run (unused).
-
     """
-    del session
-    stop_if_modules_are_loaded_twice(
-        roots=(
-            PROJECT_ROOT / 'src',
-            PROJECT_ROOT / 'tests',
-            Path(glitchygames.__file__).resolve().parent,
-        )
-    )
+    stop_if_stop_signals_are_ignored()
+    stop_if_modules_are_loaded_twice(roots=PROJECT_MODULE_ROOTS)
 
 
 # Optional: a run may load the harness without the frame fingerprints plugin that specifies the
-# hook (tests/world/test_mock_isolation.py's inner run), where pytest would refuse it as unknown
+# hook (the inner runs of tests/inner_pytest_run.py), where pytest would refuse it as unknown
 @pytest.hookimpl(optionalhook=True)
 def pytest_frame_fingerprints_blank_screen(size: tuple[int, int]) -> bytes | None:
     """Tell the draws_frames check what a test that draws nothing leaves: the canvas at its size.
@@ -580,10 +590,16 @@ def inner_runs_keep_their_order(request: pytest.FixtureRequest, monkeypatch: pyt
     is untouched. Set after ``pytester`` is made: making it deletes ``PYTEST_ADDOPTS``, to
     keep the outer run's options out of inner runs.
 
+    Every snapshot of ``sys.modules`` pytester takes keeps the modules a surviving package holds
+    (tests/held_modules.py), so an inner run's first import of a project module leaves no
+    stale copy for the next inner run's start to stop on.
+
     The project also gets a configuration of its own (``give_project_its_own_config``), so an
     inner run never reads the repository's when the temporary folder lies inside it.
     """
     if 'pytester' in request.fixturenames:
+        # Before pytester is made: its first snapshot of sys.modules is taken then
+        keep_held_modules_in_pytester(monkeypatch=monkeypatch)
         pytester: pytest.Pytester = request.getfixturevalue('pytester')
         give_project_its_own_config(project=pytester.path)
         outer = os.environ.get('PYTEST_ADDOPTS', '')
@@ -857,6 +873,68 @@ def fresh_random_streams():
     default_context().reset_value(slot=randomness.ENGINE_RANDOM_STATE_SLOT)
     yield
     default_context().reset_value(slot=randomness.ENGINE_RANDOM_STATE_SLOT)
+
+
+# The failed report's section and junit property that name a master seed the test drew
+DRAWN_SEED_SECTION = 'drawn random seed'
+DRAWN_SEED_PROPERTY = 'drawn_random_seed'
+# The seed drawn by the end of a test's call phase, kept for its teardown report (by then
+# fresh_random_streams has reset the streams); None once a report has named it
+DRAWN_SEED_KEY: pytest.StashKey[int | None] = pytest.StashKey()
+
+
+def drawn_seed_note(*, seed: int) -> str:
+    """Return how to replay a test under the master seed it drew.
+
+    Returns:
+        The note: both routes, as a test that builds a GameEngine without a seed has the engine
+        draw a new one over any ``reset_streams``.
+
+    """
+    return (
+        f'master seed {seed}, drawn at random. Replay: '
+        f'glitchygames.randomness.reset_streams(seed={seed}) before the test draws, or, for a '
+        f'test that builds a GameEngine, the option random_seed={seed} (--random-seed {seed})'
+    )
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Name the master seed a failed test drew from secrets, so the failure can be replayed.
+
+    fresh_random_streams leaves every test unseeded, so a test that never sets a seed plays a
+    new game each run (bugs/2026-12-12-zombies-yard-test-played-the-zombies.md). Setup and call
+    reports are made before fixture teardown, so the seed is still the test's
+    (``randomness.drawn_master_seed``: None for a seed the test gave). The seed at the end of the
+    call phase is kept on the item, so a failure in teardown (a guard after an unseeded game)
+    names it too; a test whose call already named it is not named twice.
+
+    A test that draws more than once (a stream, then a GameEngine's own draw) is named by the
+    last master seed it drew, the one its game played at the end of the call; the draws made
+    under an earlier seed are not replayed by it.
+
+    The seed goes in a report section, printed with the failure, and in the test's user
+    properties (as ``record_property`` adds them): the junit file CI keeps writes those from the
+    teardown report, so the seed survives a long log that was cut. The engine context read is
+    the current one when the report is made (the default one unless a fixture keeps another
+    active): a seed drawn inside a context the test made and left is not reported.
+    """
+    report = yield
+    live_seed = randomness.drawn_master_seed() if report.when != 'teardown' else None
+    if report.when == 'call':
+        item.stash[DRAWN_SEED_KEY] = live_seed
+    drawn_seed = item.stash.get(DRAWN_SEED_KEY, None) if report.when == 'teardown' else live_seed
+    if report.failed and drawn_seed is not None:
+        report.sections.append((DRAWN_SEED_SECTION, drawn_seed_note(seed=drawn_seed)))
+        item.user_properties.append((DRAWN_SEED_PROPERTY, drawn_seed))
+        if report.when == 'teardown':
+            # The teardown report, which junit reads, already copied the item's properties
+            report.user_properties.append((DRAWN_SEED_PROPERTY, drawn_seed))
+        item.stash[DRAWN_SEED_KEY] = None
+    del call
+    return report
 
 
 @pytest.fixture(autouse=True)
@@ -1146,6 +1224,11 @@ def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     leaks = end_of_item_leaks(item=item)
     if leaks:
         problems.append(leak_message(test=item.nodeid, leaks=leaks))
+    # The cheap check, after every test: the test that leaves a second copy is the one named, and
+    # the copy is put back, so the tests after it start clean
+    twice = put_back_second_copies(roots=PROJECT_MODULE_ROOTS)
+    if twice:
+        problems.append(second_copy_message(test=item.nodeid, names=twice))
     warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
     if warmed is not None:
         probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)

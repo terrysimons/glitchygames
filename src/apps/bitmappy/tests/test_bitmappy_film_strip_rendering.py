@@ -53,7 +53,7 @@ def film_strip_with_two_frames() -> FilmStripWidget:
 
     """
     animated_sprite = AnimatedSprite()
-    animated_sprite._animations = {  # pyright: ignore[reportPrivateUsage]
+    animated_sprite.animation_data = {
         'idle': [make_frame(color=(255, 0, 0)), make_frame(color=(0, 255, 0))],
     }
     animated_sprite.frame_manager.current_animation = 'idle'
@@ -487,7 +487,7 @@ class TestRenderPreviewEdges:
     def test_animation_without_frames_shows_only_the_background(self, film_strip_with_two_frames):
         """A preview whose animation has no frames is filled with the background colour only."""
         film_strip = film_strip_with_two_frames
-        film_strip.animated_sprite._animations['empty'] = []  # pyright: ignore[reportPrivateUsage]
+        film_strip.animated_sprite.animation_data['empty'] = []
         preview_rect = pygame.Rect(0, 0, 40, 40)
         film_strip.preview_rects = {'empty': preview_rect}
         surface = pygame.Surface(film_strip.rect.size, pygame.SRCALPHA)

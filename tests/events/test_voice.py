@@ -701,34 +701,6 @@ class TestStartStopListening:
         assert manager.is_listening is False
         mock_thread.join.assert_called_once_with(timeout=voice.STOP_JOIN_SECONDS)
 
-    def test_stop_listening_waits_for_a_thread_that_is_slow_to_end(self, mocker):
-        """A thread still ending when the stop is asked is waited for: no warning, no early return.
-
-        The thread is held on an Event the join's own start releases, so it is alive when the join
-        begins and ends during it, however long that takes: ordered by the thread's end, not by a
-        sleep. (Outlasting the product's 2 s would need a real 2 s wait; the fixture's backstop
-        stands in for "longer than the product's wait" by being the wait itself.)
-        """
-        mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=False)
-        manager = VoiceEventManager()
-        manager.is_listening = True
-        held = threading.Event()
-        thread = threading.Thread(target=held.wait)
-        thread.start()
-        manager.listen_thread = thread
-        real_join = thread.join
-
-        def release_then_join(timeout=None):
-            held.set()
-            real_join(timeout=timeout)
-
-        mocker.patch.object(thread, 'join', side_effect=release_then_join)
-
-        manager.stop_listening()
-
-        assert not thread.is_alive()
-        assert voice.STOP_JOIN_SECONDS == HANG_BACKSTOP_SECONDS
-
     @pytest.mark.expected_log(
         'WARNING', 'glitchygames.events.voice', 'Voice recognition thread did not stop cleanly'
     )

@@ -4,7 +4,6 @@ This module consolidates tests from:
 - test_ui_dialogs.py: Dialog scene functionality
 - test_dialogs_coverage.py: Coverage tests for dialogs module
 - test_dialogs_deeper_coverage.py: Deeper coverage tests for dialogs module
-- test_confirm_dialog_coverage.py: ConfirmDialog coverage tests
 - test_input_dialog_coverage.py: InputDialog coverage tests
 
 Every dialog here is real: real scenes on the real display, real sprite groups, real fonts
@@ -13,22 +12,38 @@ The previous scene is a real Scene; only its canvas (the Bitmappy editor's, whic
 dialogs hand file names to) is a small recording stand-in.
 """
 
+import itertools
 import logging
 import shutil
 import sys
 from pathlib import Path, PureWindowsPath
 
+import numpy as np
 import pygame
 import pytest
+from pydantic import ValidationError
 
 from glitchygames.checks import required
-from glitchygames.events import KeyEvent, MouseButtonEvent, TextInputEvent
-from glitchygames.fonts import FontManager
+from glitchygames.events import (
+    ControllerButtonEvent,
+    HashableEvent,
+    KeyEvent,
+    MouseButtonEvent,
+    TextInputEvent,
+)
+from glitchygames.fonts.font_manager import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.opacity import shown_rgb_bytes
 from glitchygames.scenes import Scene
-from glitchygames.ui import ConfirmDialog, InputDialog
+from glitchygames.ui import InputDialog
 from glitchygames.ui.dialogs import (
+    CONFIRMATION_BORDER_COLOR,
+    CONFIRMATION_BUTTON_COLOR,
+    CONFIRMATION_FOCUSED_BUTTON_COLOR,
+    CONFIRMATION_PANEL_COLOR,
     REFUSED_FILE_NAME_PROMPT,
+    ConfirmationChoice,
+    ConfirmationDialogScene,
     DeleteAnimationDialogScene,
     DeleteFrameDialogScene,
     InputConfirmationDialogScene,
@@ -40,25 +55,6 @@ from glitchygames.ui.dialogs import (
     _get_save_path,
 )
 from glitchygames.user_files import install_user_files, installed_user_files
-
-# Test constants from test_confirm_dialog_coverage.py
-TEST_CONFIRM_DIALOG_X = 50
-TEST_CONFIRM_DIALOG_Y = 50
-TEST_CONFIRM_DIALOG_WIDTH = 300
-TEST_CONFIRM_DIALOG_HEIGHT = 100
-CONFIRM_BUTTON_WIDTH = 80
-CONFIRM_BUTTON_HEIGHT = 30
-BUTTON_SPACING = 20
-
-# ConfirmDialog.render's colours
-CONFIRM_BACKGROUND_COLOR = (40, 40, 40)
-CONFIRM_BORDER_COLOR = (100, 100, 100)
-YES_BUTTON_COLOR = (40, 100, 40)
-YES_BUTTON_HOVER_COLOR = (60, 120, 60)
-YES_BUTTON_BORDER_COLOR = (80, 140, 80)
-NO_BUTTON_COLOR = (100, 40, 40)
-NO_BUTTON_HOVER_COLOR = (120, 60, 60)
-NO_BUTTON_BORDER_COLOR = (140, 80, 80)
 
 # Test constants from test_input_dialog_coverage.py
 TEST_INPUT_DIALOG_X = 100
@@ -207,13 +203,20 @@ def _rgb_at(surface, position):
 
 
 def _text_pixel_count(surface, area):
-    """Count the near-white (text) pixels inside an area of a surface.
+    """Count the near-white (text) pixels inside an area of a surface, as the window shows them.
+
+    A pixel with alpha 0 on a display with per-pixel alpha (macOS's) shows black whatever its
+    red, green and blue (``opacity.shown_rgb_bytes``), so text that is white but transparent is
+    not counted: on the dummy driver this reads the colors.
 
     Returns:
         int: The number of text pixels.
     """
-    rgb_pixels = pygame.surfarray.array3d(surface.subsurface(area))
-    return int((rgb_pixels > TEXT_CHANNEL_THRESHOLD).all(axis=2).sum())
+    region = surface.subsurface(area)
+    shown_pixels = np.frombuffer(shown_rgb_bytes(surface=region), dtype=np.uint8).reshape(
+        region.get_height(), region.get_width(), 3
+    )
+    return int((shown_pixels > TEXT_CHANNEL_THRESHOLD).all(axis=2).sum())
 
 
 # ============================================================================
@@ -1364,388 +1367,565 @@ class TestDialogSubclassGroupsNone:
 
 
 # ============================================================================
-# From test_confirm_dialog_coverage.py
+# ConfirmationDialogScene: a question with a row of choices (keyboard, controller, mouse)
 # ============================================================================
 
 
-def _create_confirm_dialog(confirm_callback=None, cancel_callback=None, groups=None):
-    """Create a ConfirmDialog with standard test configuration.
+class _RecordingChoices:
+    """The choices' actions: each notes its label when chosen, and returns its next scene."""
 
-    Returns:
-        A ConfirmDialog instance configured for testing.
-    """
-    return ConfirmDialog(
-        text='Are you sure?',
-        confirm_callback=confirm_callback,
-        cancel_callback=cancel_callback,
-        x=TEST_CONFIRM_DIALOG_X,
-        y=TEST_CONFIRM_DIALOG_Y,
-        width=TEST_CONFIRM_DIALOG_WIDTH,
-        height=TEST_CONFIRM_DIALOG_HEIGHT,
-        groups=groups if groups is not None else pygame.sprite.LayeredDirty(),
-    )
+    def __init__(self, next_scenes=None):
+        self.chosen = []
+        self.next_scenes = next_scenes or {}
 
+    def choice(self, label):
+        """Return a ConfirmationChoice that records its label.
 
-def _lit_in(surface, area):
-    """Count the white-ish pixels (the text color) in an area.
-
-    Returns:
-        int: The number of pixels whose three channels are all above 200.
-    """
-    return sum(
-        1
-        for x in range(area.left, area.right)
-        for y in range(area.top, area.bottom)
-        if min(surface.get_at((x, y))[:3]) > 200
-    )
-
-
-def _inside_corner(rect):
-    """Return a point just inside a button, past its 2-pixel border and clear of its label.
-
-    Returns:
-        tuple: The (x, y) point.
-    """
-    return (rect.x + 4, rect.y + 4)
-
-
-class TestConfirmDialogInitialization:
-    """Test ConfirmDialog initialization and button positioning."""
-
-    def test_dialog_stores_text(self):
-        """Test dialog stores the confirmation text."""
-        dialog = _create_confirm_dialog()
-        assert dialog.text == 'Are you sure?'
-
-    def test_dialog_stores_callbacks(self):
-        """Test dialog stores confirm and cancel callbacks."""
-
-        def confirm_callback():
-            pass
-
-        def cancel_callback():
-            pass
-
-        dialog = _create_confirm_dialog(
-            confirm_callback=confirm_callback,
-            cancel_callback=cancel_callback,
-        )
-
-        assert dialog.confirm_callback is confirm_callback
-        assert dialog.cancel_callback is cancel_callback
-
-    def test_yes_button_rect_is_positioned(self):
-        """Test yes button rect has correct dimensions."""
-        dialog = _create_confirm_dialog()
-
-        assert dialog.yes_button_rect.width == CONFIRM_BUTTON_WIDTH
-        assert dialog.yes_button_rect.height == CONFIRM_BUTTON_HEIGHT
-
-    def test_no_button_rect_is_positioned(self):
-        """Test no button rect has correct dimensions."""
-        dialog = _create_confirm_dialog()
-
-        assert dialog.no_button_rect.width == CONFIRM_BUTTON_WIDTH
-        assert dialog.no_button_rect.height == CONFIRM_BUTTON_HEIGHT
-
-    def test_buttons_are_centered(self):
-        """Test buttons are horizontally centered within dialog."""
-        dialog = _create_confirm_dialog()
-
-        total_button_width = (CONFIRM_BUTTON_WIDTH * 2) + BUTTON_SPACING
-        expected_start_x = (TEST_CONFIRM_DIALOG_WIDTH - total_button_width) // 2
-
-        assert dialog.yes_button_rect.x == expected_start_x
-        assert dialog.no_button_rect.x == expected_start_x + CONFIRM_BUTTON_WIDTH + BUTTON_SPACING
-
-    def test_buttons_vertical_position(self):
-        """Test buttons are positioned near the bottom of the dialog."""
-        dialog = _create_confirm_dialog()
-
-        expected_button_y = TEST_CONFIRM_DIALOG_HEIGHT - CONFIRM_BUTTON_HEIGHT - 10
-
-        assert dialog.yes_button_rect.y == expected_button_y
-        assert dialog.no_button_rect.y == expected_button_y
-
-    def test_initial_hover_is_none(self):
-        """Test hover_button is initially None."""
-        dialog = _create_confirm_dialog()
-        assert dialog.hover_button is None
-
-    def test_initial_dirty_is_2(self):
-        """Test dirty flag is initially 2 (continuous updates)."""
-        dialog = _create_confirm_dialog()
-        assert dialog.dirty == 2
-
-
-class TestConfirmDialogRender:
-    """Test ConfirmDialog.render() drawing, on its real image."""
-
-    def test_render_fills_background(self):
-        """Test render fills the image with dark gray."""
-        dialog = _create_confirm_dialog()
-        dialog.image.fill(MARKER_COLOR)
-
-        dialog.render()
-
-        # Between the border and the text, and between the buttons
-        assert _rgb_at(dialog.image, (5, 5)) == CONFIRM_BACKGROUND_COLOR
-        between_buttons = (dialog.yes_button_rect.right + 5, dialog.yes_button_rect.centery)
-        assert _rgb_at(dialog.image, between_buttons) == CONFIRM_BACKGROUND_COLOR
-
-    def test_render_draws_border(self):
-        """Test render draws a 2-pixel border around the dialog, and around each button."""
-        dialog = _create_confirm_dialog()
-        dialog.image.fill(MARKER_COLOR)
-
-        dialog.render()
-
-        last_x = TEST_CONFIRM_DIALOG_WIDTH - 1
-        last_y = TEST_CONFIRM_DIALOG_HEIGHT - 1
-        for corner in [(0, 0), (1, 1), (last_x, 0), (0, last_y), (last_x, last_y)]:
-            assert _rgb_at(dialog.image, corner) == CONFIRM_BORDER_COLOR
-        assert _rgb_at(dialog.image, (2, 2)) == CONFIRM_BACKGROUND_COLOR
-        assert _rgb_at(dialog.image, dialog.yes_button_rect.topleft) == YES_BUTTON_BORDER_COLOR
-        assert _rgb_at(dialog.image, dialog.no_button_rect.topleft) == NO_BUTTON_BORDER_COLOR
-
-    def test_render_draws_buttons_and_text(self):
-        """Render draws both buttons in their normal colours, with the message and labels."""
-        dialog = _create_confirm_dialog()
-
-        dialog.render()
-
-        yes_rect = dialog.yes_button_rect
-        no_rect = dialog.no_button_rect
-        assert _rgb_at(dialog.image, _inside_corner(yes_rect)) == YES_BUTTON_COLOR
-        assert _rgb_at(dialog.image, _inside_corner(no_rect)) == NO_BUTTON_COLOR
-        # The message (centred, from y=20 down) and each button's label are white text
-        message_area = pygame.Rect(0, 20, TEST_CONFIRM_DIALOG_WIDTH, yes_rect.top - 20)
-        assert _text_pixel_count(dialog.image, message_area) > 0
-        assert _text_pixel_count(dialog.image, yes_rect.inflate(-4, -4)) > 0
-        assert _text_pixel_count(dialog.image, no_rect.inflate(-4, -4)) > 0
-        # The message is centred: its text pixels sit on both sides of the middle
-        middle = TEST_CONFIRM_DIALOG_WIDTH // 2
-        left_half = pygame.Rect(0, 20, middle, yes_rect.top - 20)
-        right_half = pygame.Rect(middle, 20, middle, yes_rect.top - 20)
-        assert _text_pixel_count(dialog.image, left_half) > 0
-        assert _text_pixel_count(dialog.image, right_half) > 0
-
-    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
-    def test_render_draws_its_texts_under_either_font_system(self, font_system):
-        """Gap: the texts asked a freetype font for a per-call size.
-
-        That raised TypeError under --font-system pygame (a pygame.font font has no such argument).
+        Returns:
+            ConfirmationChoice: The choice.
         """
-        FontManager.set_font_system(font_system=font_system)
-        dialog = _create_confirm_dialog()
 
-        dialog.render()
+        def on_choose():
+            self.chosen.append(label)
+            return self.next_scenes.get(label)
 
-        for button_rect in (dialog.yes_button_rect, dialog.no_button_rect):
-            inside = button_rect.inflate(-6, -6)
-            assert _lit_in(dialog.image, inside) > 0
+        return ConfirmationChoice(label=label, on_choose=on_choose)
 
-    def test_the_texts_follow_font_size(self, mocker):
-        """The message and labels are sized from --font-size, as every engine font is."""
-        small = _create_confirm_dialog()
-        small.render()
+
+def _confirmation_dialog(previous_scene, choices=None, *, default_choice=0, cancel_choice=2):
+    """A quit-style confirmation dialog over the previous scene: Save..., Quit, Cancel.
+
+    Returns:
+        tuple: The dialog and the recording choices.
+    """
+    recording = choices or _RecordingChoices()
+    dialog = ConfirmationDialogScene(
+        previous_scene=previous_scene,
+        title='Quit?',
+        message='There are changes that are not saved.',
+        choices=[
+            recording.choice('Save...'),
+            recording.choice('Quit without saving'),
+            recording.choice('Cancel'),
+        ],
+        default_choice=default_choice,
+        cancel_choice=cancel_choice,
+        groups=pygame.sprite.LayeredDirty(),
+    )
+    return dialog, recording
+
+
+def _controller_down(button):
+    """Build a real controller button press.
+
+    Returns:
+        ControllerButtonEvent: The event.
+    """
+    return ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=button)
+
+
+def _draw_dialog(dialog):
+    """Draw the dialog's sprites on the display over the marker color.
+
+    Returns:
+        pygame.Surface: The display.
+    """
+    screen = required(pygame.display.get_surface(), what='the display')
+    background = pygame.Surface(screen.get_size())
+    background.fill(MARKER_COLOR)
+    dialog.all_sprites.update()
+    dialog.all_sprites.draw(screen, bgd=background)
+    return screen
+
+
+def _button_fill_at(screen, rect):
+    """The color just inside a button's border, clear of its label.
+
+    Returns:
+        tuple: The (red, green, blue) color.
+    """
+    return _rgb_at(screen, (rect.x + 3, rect.y + 3))
+
+
+class TestConfirmationDialogScene:
+    """The confirmation dialog: drawn over the previous scene, answered by key, pad or mouse."""
+
+    @pytest.mark.draws_frames
+    def test_the_dialog_draws_its_panel_its_text_and_its_buttons_with_the_default_focused(
+        self, previous_scene
+    ):
+        """The panel, a lit title and message, and the default button filled as focused."""
+        dialog, _ = _confirmation_dialog(previous_scene)
+        dialog.setup()
+
+        screen = _draw_dialog(dialog)
+
+        panel_rect = dialog.panel.rect
+        assert _rgb_at(screen, panel_rect.topleft) == CONFIRMATION_BORDER_COLOR
+        assert _rgb_at(screen, (panel_rect.left + 3, panel_rect.top + 3)) == (
+            CONFIRMATION_PANEL_COLOR
+        )
+        assert _rgb_at(screen, (panel_rect.left - 1, panel_rect.top)) == MARKER_COLOR
+        assert panel_rect.center == screen.get_rect().center
+        button_rects = dialog.panel.button_rects_on_screen()
+        assert len(button_rects) == 3
+        assert _button_fill_at(screen, button_rects[0]) == CONFIRMATION_FOCUSED_BUTTON_COLOR
+        assert _button_fill_at(screen, button_rects[1]) == CONFIRMATION_BUTTON_COLOR
+        assert _button_fill_at(screen, button_rects[2]) == CONFIRMATION_BUTTON_COLOR
+        for button_rect in button_rects:
+            assert panel_rect.contains(button_rect)
+            assert _text_pixel_count(screen, button_rect) > 0
+        text_area = pygame.Rect(
+            panel_rect.left, panel_rect.top, panel_rect.width, button_rects[0].top - panel_rect.top
+        )
+        assert _text_pixel_count(screen, text_area) > 0
+
+    def test_the_texts_follow_font_size(self, previous_scene, mocker):
+        """The title, message and labels are sized from --font-size, as every engine font is."""
+        small = _confirmation_dialog(previous_scene)[0].panel
         mocker.patch.dict(FontManager.OPTIONS, {'font_size': 28})
-        large = _create_confirm_dialog()
 
-        large.render()
+        large = _confirmation_dialog(previous_scene)[0].panel
 
-        assert _lit_in(large.image, large.image.get_rect()) > _lit_in(
+        assert large.rect.width > small.rect.width
+        assert large.rect.height > small.rect.height
+        assert _text_pixel_count(large.image, large.image.get_rect()) > _text_pixel_count(
             small.image, small.image.get_rect()
         )
 
-    def test_render_sets_dirty_to_zero(self):
-        """Test render sets dirty to 0 after rendering."""
-        dialog = _create_confirm_dialog()
+    def test_the_buttons_sit_in_one_row_without_overlapping(self, previous_scene):
+        """Each button is wide enough for its label and they do not overlap."""
+        dialog, _ = _confirmation_dialog(previous_scene)
 
-        dialog.render()
+        button_rects = dialog.panel.button_rects_on_screen()
 
-        assert dialog.dirty == 0
+        assert len({button_rect.top for button_rect in button_rects}) == 1
+        for left, right in itertools.pairwise(button_rects):
+            assert left.right < right.left
 
-    def test_render_hover_yes_changes_color(self):
-        """Test render uses highlight color when yes button is hovered."""
-        dialog = _create_confirm_dialog()
-        dialog.hover_button = 'yes'
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('keys', 'focused'),
+        [
+            ([pygame.K_RIGHT], 1),
+            ([pygame.K_TAB], 1),
+            ([pygame.K_RIGHT, pygame.K_RIGHT, pygame.K_RIGHT], 0),
+            ([pygame.K_LEFT], 2),
+            ([pygame.K_RIGHT, pygame.K_LEFT], 0),
+        ],
+    )
+    def test_arrows_and_tab_move_the_focus_round_the_row(self, previous_scene, keys, focused):
+        """Right and Tab move to the next button, Left to the one before, wrapping round."""
+        dialog, recording = _confirmation_dialog(previous_scene)
+        dialog.setup()
 
-        dialog.render()
+        for key in keys:
+            dialog.on_key_down_event(_key_down(key))
+        screen = _draw_dialog(dialog)
 
-        assert _rgb_at(dialog.image, _inside_corner(dialog.yes_button_rect)) == (
-            YES_BUTTON_HOVER_COLOR
-        )
-        assert _rgb_at(dialog.image, _inside_corner(dialog.no_button_rect)) == NO_BUTTON_COLOR
+        assert dialog.focused_choice == focused
+        button_rects = dialog.panel.button_rects_on_screen()
+        for index, button_rect in enumerate(button_rects):
+            expected = (
+                CONFIRMATION_FOCUSED_BUTTON_COLOR if index == focused else CONFIRMATION_BUTTON_COLOR
+            )
+            assert _button_fill_at(screen, button_rect) == expected
+        assert recording.chosen == []
+        assert dialog.next_scene is None
 
-    def test_render_hover_no_changes_color(self):
-        """Render uses the highlight colour for the No button when it is hovered."""
-        dialog = _create_confirm_dialog()
-        dialog.hover_button = 'no'
+    @pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE])
+    def test_enter_or_space_chooses_the_focused_button_and_returns(self, previous_scene, key):
+        """The focused choice's action runs once, and the dialog goes back to the scene below."""
+        dialog, recording = _confirmation_dialog(previous_scene)
+        previous_scene.next_scene = dialog
+        dialog.on_key_down_event(_key_down(pygame.K_RIGHT))
 
-        dialog.render()
+        dialog.on_key_down_event(_key_down(key))
 
-        assert _rgb_at(dialog.image, _inside_corner(dialog.yes_button_rect)) == YES_BUTTON_COLOR
-        assert _rgb_at(dialog.image, _inside_corner(dialog.no_button_rect)) == (
-            NO_BUTTON_HOVER_COLOR
-        )
+        assert recording.chosen == ['Quit without saving']
+        assert dialog.next_scene is previous_scene
+        assert previous_scene.next_scene is None
 
+    def test_escape_chooses_the_cancel_button_wherever_the_focus_is(self, previous_scene):
+        """Esc is the cancel choice, not the focused one."""
+        dialog, recording = _confirmation_dialog(previous_scene)
 
-class TestConfirmDialogHandleMouseDown:
-    """Test ConfirmDialog.handle_mouse_down()."""
+        dialog.on_key_down_event(_key_down(pygame.K_ESCAPE))
 
-    def test_click_yes_invokes_confirm_callback(self):
-        """Test clicking Yes button invokes confirm_callback."""
-        calls = []
-        group = pygame.sprite.LayeredDirty()
-        dialog = _create_confirm_dialog(confirm_callback=lambda: calls.append('yes'), groups=group)
+        assert recording.chosen == ['Cancel']
+        assert dialog.next_scene is previous_scene
 
-        click_pos = (dialog.yes_button_rect.centerx, dialog.yes_button_rect.centery)
-        result = dialog.handle_mouse_down(click_pos)
-
-        assert result is True
-        assert calls == ['yes']
-        assert not dialog.alive()
-
-    def test_click_no_invokes_cancel_callback(self):
-        """Test clicking No button invokes cancel_callback."""
-        calls = []
-        group = pygame.sprite.LayeredDirty()
-        dialog = _create_confirm_dialog(cancel_callback=lambda: calls.append('no'), groups=group)
-
-        click_pos = (dialog.no_button_rect.centerx, dialog.no_button_rect.centery)
-        result = dialog.handle_mouse_down(click_pos)
-
-        assert result is True
-        assert calls == ['no']
-        assert not dialog.alive()
-
-    def test_click_yes_without_callback(self):
-        """Test clicking Yes without callback still kills dialog."""
-        dialog = _create_confirm_dialog(confirm_callback=None)
-
-        click_pos = (dialog.yes_button_rect.centerx, dialog.yes_button_rect.centery)
-        result = dialog.handle_mouse_down(click_pos)
-
-        assert result is True
-        assert not dialog.alive()
-
-    def test_click_no_without_callback(self):
-        """Test clicking No without callback still kills dialog."""
-        dialog = _create_confirm_dialog(cancel_callback=None)
-
-        click_pos = (dialog.no_button_rect.centerx, dialog.no_button_rect.centery)
-        result = dialog.handle_mouse_down(click_pos)
-
-        assert result is True
-        assert not dialog.alive()
-
-    def test_click_outside_buttons_returns_false(self):
-        """Test clicking outside both buttons returns False."""
-        calls = []
-        dialog = _create_confirm_dialog(
-            confirm_callback=lambda: calls.append('yes'),
-            cancel_callback=lambda: calls.append('no'),
+    def test_a_choice_that_names_a_next_scene_goes_there(self, previous_scene):
+        """A choice's action may return the scene to show next (Save... opens a Save dialog)."""
+        save_dialog = SaveDialogScene(previous_scene=previous_scene)
+        dialog, recording = _confirmation_dialog(
+            previous_scene, _RecordingChoices(next_scenes={'Save...': save_dialog})
         )
 
-        # Click in the middle of the dialog, above the buttons
-        click_pos = (TEST_CONFIRM_DIALOG_WIDTH // 2, 10)
-        result = dialog.handle_mouse_down(click_pos)
+        dialog.on_key_down_event(_key_down(pygame.K_RETURN))
 
-        assert result is False
+        assert recording.chosen == ['Save...']
+        assert dialog.next_scene is save_dialog
+
+    def test_another_key_does_nothing(self, previous_scene):
+        """A key the dialog does not use neither moves the focus nor chooses."""
+        dialog, recording = _confirmation_dialog(previous_scene)
+
+        dialog.on_key_down_event(_key_down(pygame.K_a, unicode='a'))
+
+        assert dialog.focused_choice == 0
+        assert recording.chosen == []
+        assert dialog.next_scene is None
+
+    @pytest.mark.parametrize('key', [pygame.K_ESCAPE, pygame.K_q])
+    def test_no_key_release_quits_from_the_dialog(self, previous_scene, key):
+        """Only a choice ends the dialog: releasing Esc or Q there posts no QUIT."""
+        dialog, _ = _confirmation_dialog(previous_scene)
+        pygame.event.get(eventtype=pygame.QUIT)
+        dialog.record_key_press(key=key)
+
+        dialog.on_key_up_event(_key_up(key))
+
+        assert pygame.event.get(eventtype=pygame.QUIT) == []
+
+    @pytest.mark.parametrize(
+        ('buttons', 'chosen', 'focused'),
+        [
+            ([pygame.CONTROLLER_BUTTON_A], ['Save...'], 0),
+            (
+                [pygame.CONTROLLER_BUTTON_DPAD_RIGHT, pygame.CONTROLLER_BUTTON_A],
+                ['Quit without saving'],
+                1,
+            ),
+            ([pygame.CONTROLLER_BUTTON_DPAD_LEFT], [], 2),
+            ([pygame.CONTROLLER_BUTTON_DPAD_RIGHT, pygame.CONTROLLER_BUTTON_B], ['Cancel'], 1),
+            ([pygame.CONTROLLER_BUTTON_Y], [], 0),
+        ],
+    )
+    def test_a_controller_moves_with_the_d_pad_chooses_with_a_and_cancels_with_b(
+        self, previous_scene, buttons, chosen, focused
+    ):
+        """D-pad Left and Right move the focus, A chooses, B cancels; other buttons do nothing."""
+        dialog, recording = _confirmation_dialog(previous_scene)
+
+        for button in buttons:
+            dialog.on_controller_button_down_event(_controller_down(button))
+
+        assert recording.chosen == chosen
+        assert dialog.focused_choice == focused
+
+    @pytest.mark.parametrize('index', [0, 1, 2])
+    def test_clicking_a_button_chooses_it(self, previous_scene, index):
+        """A left click released on a button chooses that button."""
+        dialog, recording = _confirmation_dialog(previous_scene)
+        button_rect = dialog.panel.button_rects_on_screen()[index]
+
+        dialog.on_left_mouse_button_up_event(_mouse_up(button_rect.center))
+
+        assert recording.chosen == [['Save...', 'Quit without saving', 'Cancel'][index]]
+
+    def test_clicking_off_the_buttons_chooses_nothing(self, previous_scene):
+        """A click on the panel between buttons, or off the panel, does nothing."""
+        dialog, recording = _confirmation_dialog(previous_scene)
+
+        dialog.on_left_mouse_button_up_event(_mouse_up(dialog.panel.rect.topleft))
+        dialog.on_left_mouse_button_up_event(_mouse_up((0, 0)))
+
+        assert recording.chosen == []
+        assert dialog.next_scene is None
+
+    def test_the_dialog_passes_a_quit_request_to_the_scene_below(self, previous_scene, mocker):
+        """agrees_to_quit is the previous scene's answer, whatever it is."""
+        dialog, _ = _confirmation_dialog(previous_scene)
+        quit_event = HashableEvent(pygame.QUIT)
+
+        assert dialog.agrees_to_quit(quit_event) is True
+        mocker.patch.object(previous_scene, 'agrees_to_quit', return_value=False)
+        assert dialog.agrees_to_quit(quit_event) is False
+
+    def test_the_dialog_pauses_the_scene_below(self):
+        """The scene below is paused, not cleaned up, and comes back without a new setup()."""
+        assert ConfirmationDialogScene.PAUSES_PREVIOUS_SCENE is True
+
+    @pytest.mark.parametrize(
+        ('choice_count', 'default_choice', 'cancel_choice'),
+        [(0, 0, 0), (2, 2, 0), (2, 0, 2), (2, -1, 0), (2, 0, -1)],
+    )
+    def test_a_dialog_without_choices_or_with_a_choice_out_of_range_is_refused(
+        self, previous_scene, choice_count, default_choice, cancel_choice
+    ):
+        """No choices, or a default or cancel index outside them, raises ValueError."""
+        recording = _RecordingChoices()
+        with pytest.raises(ValueError, match='choice'):
+            ConfirmationDialogScene(
+                previous_scene=previous_scene,
+                title='Quit?',
+                message='',
+                choices=[recording.choice(f'Choice {index}') for index in range(choice_count)],
+                default_choice=default_choice,
+                cancel_choice=cancel_choice,
+            )
+
+    def test_a_choice_is_frozen_and_takes_no_unknown_fields(self):
+        """ConfirmationChoice is a frozen model that refuses unknown fields."""
+        assert ConfirmationChoice.model_config.get('frozen') is True
+        with pytest.raises(ValidationError):
+            ConfirmationChoice.model_validate({
+                'label': 'Cancel',
+                'on_choose': lambda: None,
+                'shortcut': 'c',
+            })
+
+
+# The stand-in game's background, which no dialog draws
+GAME_BACKGROUND_COLOR = (0, 64, 0)
+
+
+class _CountingScene(Scene):
+    """A stand-in game that counts its setups and cleanups."""
+
+    NAME = 'Counting'
+    VERSION = '1.0'
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.background_color = GAME_BACKGROUND_COLOR
+        self.setups = 0
+        self.cleanups = 0
+
+    def setup(self):
+        super().setup()
+        self.setups += 1
+
+    def cleanup(self):
+        self.cleanups += 1
+        super().cleanup()
+
+
+class TestConfirmationDialogInTheFrameLoop:
+    """The dialog in a running game: shown over the game, then back to it as it was."""
+
+    @pytest.mark.draws_frames
+    def test_cancel_returns_to_the_paused_game_without_setting_it_up_again(self):
+        """The game is paused behind the dialog, not cleaned up, and resumes with no new setup."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+
+        with golden_game(scene_class=_CountingScene, random_seed=1) as manager:
+            game = manager.active_scene
+            assert isinstance(game, _CountingScene)
+            recording = _RecordingChoices()
+            dialog = ConfirmationDialogScene(
+                previous_scene=game,
+                title='Quit?',
+                message='Sure?',
+                choices=[recording.choice('Quit'), recording.choice('Cancel')],
+                cancel_choice=1,
+            )
+            game.next_scene = dialog
+            panel_center = dialog.panel.rect.center
+            for frame_keys in ([], [], [pygame.K_ESCAPE], [], []):
+                for key in frame_keys:
+                    pygame.event.post(
+                        pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
+                    )
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+
+            assert manager.active_scene is game
+            assert recording.chosen == ['Cancel']
+            # The game's picture is back where the panel was drawn
+            screen = required(pygame.display.get_surface(), what='the display')
+            assert _rgb_at(screen, panel_center) == GAME_BACKGROUND_COLOR
+            assert game.setups == 1
+            assert game.cleanups == 0
+            assert manager.quit_requested is False
+
+
+# Every dialog scene shown over another, built over a scene, with how it is cancelled
+DIALOG_KINDS_AND_THEIR_CANCEL = {
+    'input': (
+        lambda previous: InputConfirmationDialogScene(previous_scene=previous),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0)), None),
+    ),
+    'save': (
+        lambda previous: SaveDialogScene(previous_scene=previous),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0)), None),
+    ),
+    'load': (
+        lambda previous: LoadDialogScene(previous_scene=previous),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0)), None),
+    ),
+    'new canvas': (
+        lambda previous: NewCanvasDialogScene(previous_scene=previous),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0)), None),
+    ),
+    'delete animation': (
+        lambda previous: DeleteAnimationDialogScene(
+            previous_scene=previous, animation_name='idle', on_confirm_callback=lambda: None
+        ),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0))),
+    ),
+    'delete frame': (
+        lambda previous: DeleteFrameDialogScene(
+            previous_scene=previous,
+            animation_name='idle',
+            frame_index=0,
+            on_confirm_callback=lambda: None,
+        ),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0))),
+    ),
+    'confirmation': (
+        lambda previous: ConfirmationDialogScene(
+            previous_scene=previous,
+            title='Sure?',
+            message='',
+            choices=[
+                ConfirmationChoice(label='Yes', on_choose=lambda: None),
+                ConfirmationChoice(label='No', on_choose=lambda: None),
+            ],
+            cancel_choice=1,
+        ),
+        lambda dialog: dialog.choose(index=dialog.cancel_choice),
+    ),
+}
+
+
+class TestADialogLeavesTheSceneBelowAsItWas:
+    """Opening and cancelling any dialog leaves the scene below as it was (bugs/2026-12-07).
+
+    A dialog that did not pause the scene below cleaned it up and ran its setup() again on the
+    way back: Bitmappy's setup() reopens its --file, so the drawing was replaced.
+    """
+
+    @pytest.mark.parametrize('kind', DIALOG_KINDS_AND_THEIR_CANCEL)
+    def test_every_dialog_scene_pauses_the_scene_below(self, kind, previous_scene):
+        """Every dialog scene class in ui/dialogs.py pauses the scene it is shown over."""
+        make_dialog, _ = DIALOG_KINDS_AND_THEIR_CANCEL[kind]
+
+        assert make_dialog(previous_scene).PAUSES_PREVIOUS_SCENE is True
+
+    def test_every_dialog_scene_class_is_in_the_table(self):
+        """A new dialog scene class joins the table above, so the checks reach it."""
+        import inspect
+
+        import glitchygames.ui.dialogs as dialogs_module
+
+        dialog_scene_classes = {
+            name
+            for name, value in inspect.getmembers(dialogs_module, inspect.isclass)
+            if issubclass(value, Scene) and value.__module__ == dialogs_module.__name__
+        }
+
+        assert dialog_scene_classes == {
+            'InputConfirmationDialogScene',
+            'SaveDialogScene',
+            'LoadDialogScene',
+            'NewCanvasDialogScene',
+            'DeleteAnimationDialogScene',
+            'DeleteFrameDialogScene',
+            'ConfirmationDialogScene',
+        }
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', DIALOG_KINDS_AND_THEIR_CANCEL)
+    def test_cancelling_returns_without_cleaning_up_or_setting_up_again(self, kind):
+        """In a running game: open the dialog, cancel it; one setup, no cleanup, game shown."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+
+        make_dialog, cancel = DIALOG_KINDS_AND_THEIR_CANCEL[kind]
+        with golden_game(scene_class=_CountingScene, random_seed=1) as manager:
+            game = manager.active_scene
+            assert isinstance(game, _CountingScene)
+            dialog = make_dialog(game)
+            game.next_scene = dialog
+            for _ in range(2):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            assert manager.active_scene is dialog
+
+            cancel(dialog)
+            for _ in range(2):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+
+            assert manager.active_scene is game
+            assert game.setups == 1
+            assert game.cleanups == 0
+            screen = required(pygame.display.get_surface(), what='the display')
+            assert _rgb_at(screen, screen.get_rect().center) == GAME_BACKGROUND_COLOR
+
+
+class TestDialogScenesPassQuitRequestsOn:
+    """Every dialog scene shown over another passes a quit request to the scene below."""
+
+    @pytest.mark.parametrize(
+        'make_dialog',
+        [
+            lambda previous: InputConfirmationDialogScene(previous_scene=previous),
+            lambda previous: SaveDialogScene(previous_scene=previous),
+            lambda previous: LoadDialogScene(previous_scene=previous),
+            lambda previous: NewCanvasDialogScene(previous_scene=previous),
+            lambda previous: DeleteAnimationDialogScene(
+                previous_scene=previous, animation_name='idle', on_confirm_callback=lambda: None
+            ),
+            lambda previous: DeleteFrameDialogScene(
+                previous_scene=previous,
+                animation_name='idle',
+                frame_index=0,
+                on_confirm_callback=lambda: None,
+            ),
+        ],
+    )
+    def test_the_answer_is_the_previous_scenes(self, previous_scene, mocker, make_dialog):
+        """Yes while the scene below says yes; no once it says no."""
+        dialog = make_dialog(previous_scene)
+        quit_event = HashableEvent(pygame.QUIT)
+
+        assert dialog.agrees_to_quit(quit_event) is True
+        mocker.patch.object(previous_scene, 'agrees_to_quit', return_value=False)
+        assert dialog.agrees_to_quit(quit_event) is False
+
+
+class TestSaveDialogOnSaved:
+    """SaveDialogScene's on_saved runs after a save that worked, and only then."""
+
+    def test_on_saved_runs_once_after_a_save_that_worked(self, previous_scene):
+        """The canvas saved: on_saved runs, after the save."""
+        saved_when_called = []
+        dialog = SaveDialogScene(
+            previous_scene=previous_scene,
+            on_saved=lambda: saved_when_called.append(list(previous_scene.canvas.saved_paths)),
+        )
+        dialog.dialog.input_box.text = 'output.toml'
+
+        dialog.on_confirm_event(_mouse_up((0, 0)), dialog.dialog.confirm_button)
+
+        assert saved_when_called == [['output.toml']]
+
+    def test_on_saved_does_not_run_when_the_save_failed(self, previous_scene):
+        """The canvas raised: the error is shown and on_saved never runs."""
+        calls = []
+        previous_scene.debug_text = _RecordingDebugText()
+        previous_scene.canvas.save_error = OSError('disk full')
+        dialog = SaveDialogScene(previous_scene=previous_scene, on_saved=lambda: calls.append(1))
+        dialog.dialog.input_box.text = 'output.toml'
+
+        dialog.on_confirm_event(_mouse_up((0, 0)), dialog.dialog.confirm_button)
+
         assert calls == []
-        assert dialog.alive()
+        assert 'disk full' in previous_scene.debug_text.text
 
-    def test_click_yes_removes_dialog(self):
-        """Test clicking Yes removes the dialog from its groups."""
-        group = pygame.sprite.LayeredDirty()
-        dialog = _create_confirm_dialog(confirm_callback=lambda: None, groups=group)
-        assert dialog in group
+    def test_on_saved_does_not_run_for_a_refused_name(self, previous_scene, mocker):
+        """A name the platform refuses saves nothing, so on_saved never runs."""
+        calls = []
+        previous_scene.debug_text = _RecordingDebugText()
+        mocker.patch('glitchygames.ui.dialogs._file_name_problem', return_value='refused')
+        dialog = SaveDialogScene(previous_scene=previous_scene, on_saved=lambda: calls.append(1))
+        dialog.dialog.input_box.text = 'a:b.toml'
 
-        click_pos = (dialog.yes_button_rect.centerx, dialog.yes_button_rect.centery)
-        dialog.handle_mouse_down(click_pos)
+        dialog.on_confirm_event(_mouse_up((0, 0)), dialog.dialog.confirm_button)
 
-        assert dialog not in group
-
-
-class TestConfirmDialogUpdate:
-    """Test ConfirmDialog.update() hover tracking."""
-
-    def test_update_detects_yes_hover(self):
-        """Test update detects mouse hovering over Yes button, and redraws it highlighted."""
-        dialog = _create_confirm_dialog()
-
-        # The frame's mouse position is over the yes button (relative to dialog)
-        assert dialog.rect is not None
-        yes_center_x = dialog.yes_button_rect.centerx + dialog.rect.x
-        yes_center_y = dialog.yes_button_rect.centery + dialog.rect.y
-        _install_mouse_position((yes_center_x, yes_center_y))
-
-        dialog.update()
-
-        assert dialog.hover_button == 'yes'
-        assert _rgb_at(dialog.image, _inside_corner(dialog.yes_button_rect)) == (
-            YES_BUTTON_HOVER_COLOR
-        )
-
-    def test_update_detects_no_hover(self):
-        """Test update detects mouse hovering over No button, and redraws it highlighted."""
-        dialog = _create_confirm_dialog()
-
-        assert dialog.rect is not None
-        no_center_x = dialog.no_button_rect.centerx + dialog.rect.x
-        no_center_y = dialog.no_button_rect.centery + dialog.rect.y
-        _install_mouse_position((no_center_x, no_center_y))
-
-        dialog.update()
-
-        assert dialog.hover_button == 'no'
-        assert _rgb_at(dialog.image, _inside_corner(dialog.no_button_rect)) == (
-            NO_BUTTON_HOVER_COLOR
-        )
-
-    def test_update_clears_hover_when_outside(self):
-        """Test update clears hover when mouse is outside buttons, and redraws unhighlighted."""
-        dialog = _create_confirm_dialog()
-        dialog.render()
-        dialog.hover_button = 'yes'
-
-        # Mouse far from both buttons
-        _install_mouse_position((0, 0))
-
-        dialog.update()
-
-        assert dialog.hover_button is None
-        assert _rgb_at(dialog.image, _inside_corner(dialog.yes_button_rect)) == YES_BUTTON_COLOR
-        assert dialog.dirty == 0
-
-    def test_update_skips_render_when_clean_and_hover_unchanged(self):
-        """With no hover change and nothing dirty, update draws nothing."""
-        dialog = _create_confirm_dialog()
-        dialog.hover_button = None
-        dialog.dirty = 0
-        dialog.image.fill(MARKER_COLOR)
-        _install_mouse_position((0, 0))
-
-        dialog.update()
-
-        assert _rgb_at(dialog.image, (5, 5)) == MARKER_COLOR
-        assert _rgb_at(dialog.image, _inside_corner(dialog.yes_button_rect)) == MARKER_COLOR
-        assert dialog.dirty == 0
-
-    def test_update_calls_render_when_dirty(self):
-        """Test update renders the dialog when it is dirty."""
-        dialog = _create_confirm_dialog()
-        dialog.dirty = 2
-        dialog.image.fill(MARKER_COLOR)
-
-        _install_mouse_position((0, 0))
-
-        dialog.update()
-
-        assert _rgb_at(dialog.image, (5, 5)) == CONFIRM_BACKGROUND_COLOR
-        assert _rgb_at(dialog.image, _inside_corner(dialog.yes_button_rect)) == YES_BUTTON_COLOR
-        assert dialog.dirty == 0
+        assert calls == []
 
 
 # ============================================================================

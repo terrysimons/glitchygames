@@ -16,6 +16,8 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+from tests.inner_pytest_run import run_inner_pytest
+
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -57,32 +59,17 @@ def test_then_a_wide_fixture_reads_the_display(display_size_when_made):
 def _run_inner_tests(*, pytester: pytest.Pytester, arguments: Sequence[str]) -> pytest.RunResult:
     """Run the inner tests in a fresh interpreter under the harness, in their written order.
 
-    The flags are tests/world/test_mock_isolation.py's (the rootdir and confcutdir are the
+    The flags are tests/inner_pytest_run.py's (the rootdir and confcutdir are the
     test's own directory: BUGS.md #259).
 
     Returns:
         The inner run's result.
 
     """
-    return pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'tests.harness',
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        *arguments,
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    return run_inner_pytest(
+        pytester=pytester,
+        arguments=[*arguments],
+        timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
 

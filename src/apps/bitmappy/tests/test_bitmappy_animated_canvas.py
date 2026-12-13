@@ -87,7 +87,7 @@ class TestAnimatedCanvasSprite:
         # Create animated sprite
         animated_sprite = AnimatedSprite()
         # Set frames using the internal structure
-        animated_sprite._animations = {
+        animated_sprite.animation_data = {
             'idle': [idle_frame1, idle_frame2],
             'walk': [walk_frame1, walk_frame2],
         }
@@ -281,7 +281,7 @@ class TestAnimatedCanvasSpriteEdgeCases:
     def test_empty_animated_sprite():
         """Test creating canvas with empty animated sprite."""
         empty_sprite = AnimatedSprite()
-        empty_sprite._animations = {}
+        empty_sprite.animation_data = {}
 
         canvas = AnimatedCanvasSprite(
             animated_sprite=empty_sprite,
@@ -309,7 +309,7 @@ class TestAnimatedCanvasSpriteEdgeCases:
         frame.pixels = single_pixel_data
 
         single_sprite = AnimatedSprite()
-        single_sprite._animations = {'idle': [frame]}
+        single_sprite.animation_data = {'idle': [frame]}
         # Set the current animation to idle
         single_sprite.frame_manager.current_animation = 'idle'
 

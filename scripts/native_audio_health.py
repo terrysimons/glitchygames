@@ -22,6 +22,38 @@ change being pushed. Two commands here keep them from looking like a frame diffe
     the tests whose failure carries a mixer-unavailable message (``audio``) and the others
     (``frames``). The session reports the first as audio failures, never as frame differences.
 
+When the probe finds native audio not working on macOS it first saves an evidence folder, then
+prints the folder's path in its failure message. The 2026-12-12 failure (-66681, repeating until
+``sudo killall coreaudiod``) left nothing to analyse, because the restart destroyed the live state
+(bugs/2026-12-12-native-audio-probe-failed-and-evidence-was-lost.md). The folder is
+``audio-failure-evidence/<UTC timestamp>/`` beside plan.json (so beside the comparison's other
+outputs, kept with the failed run), and holds one file per collector:
+
+- ``coreaudiod-log-15m.txt``: coreaudiod's whole log, every level, for the last 15 minutes
+  (``log show --info --debug``; the probe child has exited by then and its pid is not kept, so
+  its own lines are not collected separately; they carry its process name in the same log, and
+  the folder's other files name what was running).
+- ``audio-devices.json``: ``system_profiler SPAudioDataType -json`` (devices, the default output
+  and input, transport). ``ioreg`` lists no audio devices on this macOS (they are driver-kit
+  objects, checked 2026-12-12), so it is not collected. A CoreAudio-level list of device IDs needs
+  a call into CoreAudio; none is available without a new dependency, and making one in this
+  process could hang as the mixer can.
+- ``hal-plug-ins.json``: the HAL plug-ins installed (``/Library/Audio/Plug-Ins/HAL`` and the
+  user's), each with its bundle id and version, from the bundle's Info.plist.
+- ``processes.txt``: every running process (``ps``), for matching third-party audio software
+  (virtual-device drivers, recorders) against the log.
+- ``summary.json``: the probe's error, the time, the macOS version (also ``macos-version.txt``,
+  from ``sw_vers``) and each
+  collector's outcome (ok, exited N, timed out, or the error that stopped it).
+
+Not collectable without sudo: coreaudiod's client list (``lsof`` or ``sample`` on a root-owned
+process), so which process holds the device is read from the log and ``processes.txt`` instead.
+Every collector has its own time limit and its failure is recorded in ``summary.json``, never
+raised: collecting evidence never changes the probe's result or exit code. Linux and Windows
+collect nothing: the Linux configurations use the dummy audio driver (no probe), and Windows' wasapi
+has no log or state of a service to keep that this probe could read; add a collector (PulseAudio
+or PipeWire state) here if a native Linux audio configuration is ever probed.
+
 ``child`` is the probe's child: it opens and closes the mixer and exits ``SUCCESS``, or exits
 ``SERVICE_UNAVAILABLE`` with pygame's error on stderr.
 
@@ -33,14 +65,20 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import json
 import os
+import platform
+import plistlib
 import sys
 import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] — our own pytest's junit.xml, not untrusted input
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
+from xml.parsers.expat import ExpatError
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames import clock
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 from scripts.driver_configurations import DriverPlan
@@ -64,6 +102,35 @@ RETRY_ADVICE: Final = (
     "This is this machine's audio, not the change being pushed. Run it again; if it keeps "
     'failing, restart the audio daemon (sudo killall coreaudiod).'
 )
+EVIDENCE_DIRECTORY_NAME: Final = 'audio-failure-evidence'
+# Each collector's own limit: the log of a busy machine is the slow one
+COLLECTOR_TIMEOUT_SECONDS: Final = 120.0
+EVIDENCE_LOG_WINDOW: Final = '15m'
+HAL_PLUG_IN_DIRECTORIES: Final = (
+    Path('/Library/Audio/Plug-Ins/HAL'),
+    Path.home() / 'Library' / 'Audio' / 'Plug-Ins' / 'HAL',
+)
+# (file name, command): the documented commands, run as given (never through a shell)
+EVIDENCE_COMMANDS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    (
+        f'coreaudiod-log-{EVIDENCE_LOG_WINDOW}.txt',
+        (
+            '/usr/bin/log',
+            'show',
+            '--last',
+            EVIDENCE_LOG_WINDOW,
+            '--style',
+            'compact',
+            '--info',
+            '--debug',
+            '--predicate',
+            'process == "coreaudiod"',
+        ),
+    ),
+    ('audio-devices.json', ('/usr/sbin/system_profiler', 'SPAudioDataType', '-json')),
+    ('processes.txt', ('/bin/ps', '-axo', 'pid,ppid,user,etime,command')),
+    ('macos-version.txt', ('/usr/bin/sw_vers',)),
+)
 
 
 class AudioProbeResult(BaseModel):
@@ -75,6 +142,16 @@ class AudioProbeResult(BaseModel):
     working: bool
     # Why it is not working (empty when it is)
     detail: str = ''
+
+
+class CollectorOutcome(BaseModel):
+    """How one evidence collector ended (its failure is recorded, never raised)."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    name: str
+    # ``ok``, ``exited N``, ``timed out after N s`` or the error that stopped it
+    status: str
 
 
 class AudioClassification(BaseModel):
@@ -248,6 +325,125 @@ def open_and_close_mixer(*, error_output: TextIO) -> ExitCode:
     return ExitCode.SUCCESS
 
 
+def is_macos() -> bool:
+    """Return whether this machine is macOS (the only platform whose evidence is collected).
+
+    Returns:
+        True on macOS.
+
+    """
+    return sys.platform == 'darwin'
+
+
+def collect_command_output(*, name: str, command: Sequence[str], folder: Path) -> CollectorOutcome:
+    """Run one evidence command with a time limit and save its output (never raises).
+
+    Args:
+        name: The file in ``folder`` that gets its output.
+        command: The program and its arguments.
+        folder: The evidence folder.
+
+    Returns:
+        How it ended; a command that exited non-zero still has its output saved.
+
+    """
+    try:
+        finished = run_command(
+            command=command,
+            environment=os.environ,
+            timeout_seconds=COLLECTOR_TIMEOUT_SECONDS,
+            capture_output=OutputCapture.TOGETHER,
+        )
+        (folder / name).write_text(finished.stdout or '', encoding='utf-8')
+    except TimeoutExpired:
+        return CollectorOutcome(
+            name=name, status=f'timed out after {COLLECTOR_TIMEOUT_SECONDS:g} s'
+        )
+    except OSError as error:
+        return CollectorOutcome(name=name, status=f'{type(error).__name__}: {error}')
+    status = 'ok' if finished.returncode == ExitCode.SUCCESS else f'exited {finished.returncode}'
+    return CollectorOutcome(name=name, status=status)
+
+
+def installed_hal_plug_ins(
+    *, directories: Sequence[Path] = HAL_PLUG_IN_DIRECTORIES
+) -> list[dict[str, str]]:
+    """List the HAL plug-ins installed, with bundle id and version (an unreadable one is named).
+
+    Args:
+        directories: Where HAL plug-in bundles (``*.driver``) live.
+
+    Returns:
+        One entry per bundle: path, bundle id, version and build, or the path and its error.
+
+    """
+    plug_ins: list[dict[str, str]] = []
+    for directory in directories:
+        # glob skips a folder it cannot read or that is absent (no HAL plug-ins there)
+        for bundle in sorted(directory.glob('*.driver')):
+            try:
+                with (bundle / 'Contents' / 'Info.plist').open('rb') as plist_file:
+                    info = plistlib.load(plist_file)
+            except (OSError, plistlib.InvalidFileException, ExpatError, ValueError) as error:
+                plug_ins.append({'path': str(bundle), 'error': f'{type(error).__name__}: {error}'})
+                continue
+            plug_ins.append({
+                'path': str(bundle),
+                'bundle_id': str(info.get('CFBundleIdentifier', '')),
+                'version': str(info.get('CFBundleShortVersionString', '')),
+                'build': str(info.get('CFBundleVersion', '')),
+            })
+    return plug_ins
+
+
+def collect_evidence(
+    *, output_directory: Path, result: AudioProbeResult, macos: bool | None = None
+) -> Path | None:
+    """Save the perishable evidence of a failed native audio probe (see the module docstring).
+
+    Args:
+        output_directory: The comparison's output folder (beside plan.json).
+        result: The failed probe's result: its configuration and error.
+        macos: Whether this is macOS (None: ask ``is_macos()``). Nothing is collected elsewhere.
+
+    Returns:
+        The evidence folder, or None when nothing was collected (not macOS, or the folder could
+        not be made). Never raises: collecting must not change the probe's result.
+
+    """
+    if not (is_macos() if macos is None else macos):
+        return None
+    taken_at = clock.raw_wall_clock_time()
+    folder = output_directory / EVIDENCE_DIRECTORY_NAME / taken_at.strftime('%Y%m%dT%H%M%SZ')
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    outcomes = [
+        collect_command_output(name=name, command=command, folder=folder)
+        for name, command in EVIDENCE_COMMANDS
+    ]
+    try:
+        (folder / 'hal-plug-ins.json').write_text(
+            json.dumps(installed_hal_plug_ins(), indent=2) + '\n', encoding='utf-8'
+        )
+        outcomes.append(CollectorOutcome(name='hal-plug-ins.json', status='ok'))
+    except OSError as error:
+        outcomes.append(
+            CollectorOutcome(name='hal-plug-ins.json', status=f'{type(error).__name__}: {error}')
+        )
+    summary = {
+        'configuration': result.configuration,
+        'probe_error': result.detail,
+        'taken_at_utc': taken_at.isoformat(),
+        'macos_version': platform.mac_ver()[0],
+        'collectors': [outcome.model_dump() for outcome in outcomes],
+    }
+    with contextlib.suppress(OSError):
+        (folder / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+    return folder
+
+
 def run_probe(*, plan_path: Path, log: TextIO) -> ExitCode:
     """Probe every configuration that uses native audio; stop at the first that fails.
 
@@ -264,8 +460,12 @@ def run_probe(*, plan_path: Path, log: TextIO) -> ExitCode:
     for configuration, environment in native_audio_configurations(plan=plan):
         result = probe_native_audio(configuration=configuration, environment=environment)
         if not result.working:
+            # Before anything is retried or restarted: the live state is perishable
+            evidence = collect_evidence(output_directory=plan_path.parent, result=result)
+            evidence_line = f'Evidence saved in {evidence}\n' if evidence else ''
             log.write(
-                f'{configuration}: native audio is not working: {result.detail}\n{RETRY_ADVICE}\n'
+                f'{configuration}: native audio is not working: {result.detail}\n'
+                f'{evidence_line}{RETRY_ADVICE}\n'
             )
             return ExitCode.SERVICE_UNAVAILABLE
         log.write(f'{configuration}: native audio opens and closes\n')

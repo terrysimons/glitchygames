@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.inner_pytest_run import run_inner_pytest
+
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -42,32 +44,18 @@ def test_the_root_is_the_fixtures_folder(disk_sound_cache):
 def _run_inner_tests(pytester: pytest.Pytester) -> pytest.RunResult:
     """Run INNER_TESTS in a fresh interpreter with only the fixture's plugin.
 
-    The flags are tests/world/test_mock_isolation.py's (the rootdir and confcutdir are the
+    The flags are tests/inner_pytest_run.py's (the rootdir and confcutdir are the
     test's own directory: BUGS.md #259), with tests.disk_sound_cache in place of the harness.
 
     Returns:
         The inner run's result.
     """
     pytester.makepyfile(test_inner=INNER_TESTS)
-    return pytester.runpytest_subprocess(
-        '-c',
-        str(PROJECT_ROOT / 'pyproject.toml'),
-        '--rootdir',
-        str(pytester.path),
-        '--confcutdir',
-        str(pytester.path),
-        '-p',
-        'tests.disk_sound_cache',
-        '-p',
-        'no:cacheprovider',
-        '-p',
-        'no:xdist',
-        '-p',
-        'no:randomly',
-        '-o',
-        'addopts=',
-        str(pytester.path / 'test_inner.py'),
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    return run_inner_pytest(
+        pytester=pytester,
+        plugins=('tests.disk_sound_cache',),
+        arguments=[str(pytester.path / 'test_inner.py')],
+        timeout_seconds=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
 

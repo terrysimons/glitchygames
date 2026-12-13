@@ -510,6 +510,45 @@ def test_a_stop_before_the_control_script_runs_means_it_never_runs(tmp_path):
     assert link.state is LinkState.STOPPED
 
 
+@pytest.mark.expected_log('WARNING', 'game.ai_link', 'The AI link did not end within')
+def test_a_launch_under_way_at_the_stop_completes_and_the_link_leaves_the_models_to_the_service(
+    tmp_path, mocker
+):
+    """A launch under way at the stop still completes; the link never stops the service itself.
+
+    The control script is held mid-launch, the game stops, and the script then succeeds: the
+    service is started for a game that has gone, no session opens, and the link sends no ``stop``
+    (rule 7 of ai_link.py). That is by design now: the service stops models no session claimed
+    within ``UNCLAIMED_MODELS_SECONDS`` of their being ready (rule 6), which a link-side stop could
+    not do safely, as another game may have claimed them meanwhile. The service's side is proven in
+    ``services/ai-service/tests/test_session.py`` (the window, its cancelling, the 30 s grace path
+    and a restart); this test holds the link's side, so neither half can move without the other
+    (bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md).
+    """
+    release = tmp_path / 'release'
+    calls = install(root=tmp_path, exit_code=0, waits_for=release)
+    mocker.patch.object(ai_link, 'STOP_JOIN_SECONDS', 0.0)
+    link = AiLink(
+        locations=ServiceLocations.in_one_folder(root=tmp_path),
+        session_url='ws://127.0.0.1:9/v1/session',
+    )
+    link.start()
+    thread = link._thread
+    assert thread is not None
+    wait_until(calls.exists)
+
+    try:
+        link.stop()
+    finally:
+        release.touch()
+    thread.join(timeout=WAIT_SECONDS)
+
+    assert not thread.is_alive(), 'hung: the control script was released and never returned'
+    assert link.state is LinkState.STOPPED
+    # The service was started, and nothing ever asked it to stop
+    assert calls.read_text(encoding='utf-8').split() == ['start']
+
+
 def test_nothing_replaces_stopping_once_a_stop_is_asked(tmp_path):
     """A state the thread reports after the stop is dropped: stopping is the last word.
 

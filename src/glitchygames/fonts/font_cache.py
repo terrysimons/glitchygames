@@ -397,7 +397,8 @@ def write_text_atomically(*, destination: Path, text: str) -> None:
     """Write a text file under the cache root with rule 4's atomic write, in plain text mode.
 
     The font cache's other records (the loader's consent file) share the font files' write, so a
-    reader never sees half of one either.
+    reader never sees half of one either. Missing parent folders are created here; the caller
+    makes none.
 
     Args:
         destination: Where the file goes.
@@ -457,6 +458,7 @@ def require_cache_root(*, root: Path | None, purpose: str) -> Path:
         FontCacheReadOnlyError: The root is read-only.
     """
     reason = reason_the_cache_cannot_store(root=root)
+    # A None root always has a reason; testing it too narrows the type and picks the error class
     if root is None or reason is not None:
         message = f'cannot store {purpose}: {reason}'
         if root is None:

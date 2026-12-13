@@ -1,6 +1,7 @@
 """Tests for film strip scrolling functionality."""
 
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 
 from bitmappy.editor import BitmapEditorScene
 from glitchygames.display_mode import set_display_mode
@@ -32,6 +33,27 @@ class TestFilmStripScrolling:
         self.scene.max_visible_strips = MAX_VISIBLE_STRIPS
         self.scene.film_strip_scroll_offset = SCROLL_OFFSET_0
 
+    def _open_four_animations(self, tmp_path):
+        """Open a real sprite of four one-frame animations in the editor, as File > Load does."""
+        open_sprite(
+            editor=self.scene,
+            directory=tmp_path,
+            frame_counts={f'anim{number}': 1 for number in range(1, ANIMATION_COUNT + 1)},
+        )
+
+    def _shown_strips(self):
+        """Return the animations whose film strips are shown, in the sprite's order.
+
+        Returns:
+            list[str]: The shown animations.
+
+        """
+        return [
+            name
+            for name in self.scene.canvas.animated_sprite.animation_data
+            if self.scene.film_strip_sprites[name].visible
+        ]
+
     def test_scroll_film_strips_up(self):
         """Test scrolling film strips up functionality."""
         # Set up with scroll offset at 2
@@ -43,26 +65,18 @@ class TestFilmStripScrolling:
         # Should decrement the offset
         assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_1
 
-    def test_scroll_film_strips_down(self):
+    def test_scroll_film_strips_down(self, tmp_path):
         """Test scrolling film strips down functionality."""
-        # Set up with scroll offset at 0
-        self.scene.film_strip_scroll_offset = SCROLL_OFFSET_0
-
-        # Mock the canvas and animated sprite
-        self.scene.canvas = self._mocker.Mock()
-        self.scene.canvas.animated_sprite = self._mocker.Mock()
-        self.scene.canvas.animated_sprite._animations = {
-            'anim1': [self._mocker.Mock()],
-            'anim2': [self._mocker.Mock()],
-            'anim3': [self._mocker.Mock()],
-            'anim4': [self._mocker.Mock()],
-        }
+        # Set up with scroll offset at 0, four real animations
+        self._open_four_animations(tmp_path)
+        assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_0
 
         # Scroll down
         self.scene.scroll_film_strips_down()
 
-        # Should increment the offset
+        # Should increment the offset, showing the next strip
         assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_1
+        assert self._shown_strips() == ['anim2', 'anim3']
 
     def test_scroll_boundaries_up(self):
         """Test scrolling up respects boundaries."""
@@ -75,106 +89,50 @@ class TestFilmStripScrolling:
         # Should not go below 0
         assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_0
 
-    def test_scroll_boundaries_down(self):
+    def test_scroll_boundaries_down(self, tmp_path):
         """Test scrolling down respects boundaries."""
         # Set up with 4 animations, 2 visible, max scroll = 2
-        self.scene.canvas = self._mocker.Mock()
-        self.scene.canvas.animated_sprite = self._mocker.Mock()
-        self.scene.canvas.animated_sprite._animations = {
-            'anim1': [self._mocker.Mock()],
-            'anim2': [self._mocker.Mock()],
-            'anim3': [self._mocker.Mock()],
-            'anim4': [self._mocker.Mock()],
-        }
+        self._open_four_animations(tmp_path)
 
         # Set scroll offset to maximum
-        self.scene.film_strip_scroll_offset = SCROLL_OFFSET_2
+        self.scene.scroll_film_strips_down()
+        self.scene.scroll_film_strips_down()
+        assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_2
 
         # Try to scroll down
         self.scene.scroll_film_strips_down()
 
         # Should not exceed maximum
         assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_2
+        assert self._shown_strips() == ['anim3', 'anim4']
 
-    def test_auto_scroll_to_current_animation(self):
+    def test_auto_scroll_to_current_animation(self, tmp_path):
         """Test automatic scrolling to show current animation."""
         # Set up with 4 animations, 2 visible
-        self.scene.canvas = self._mocker.Mock()
-        self.scene.canvas.animated_sprite = self._mocker.Mock()
-        self.scene.canvas.animated_sprite._animations = {
-            'anim1': [self._mocker.Mock()],
-            'anim2': [self._mocker.Mock()],
-            'anim3': [self._mocker.Mock()],
-            'anim4': [self._mocker.Mock()],
-        }
-        self.scene.canvas.current_animation = 'anim4'  # Last animation (index 3)
-
-        # Set up film strips dictionary
-        self.scene.film_strips = {
-            'anim1': self._mocker.Mock(),
-            'anim2': self._mocker.Mock(),
-            'anim3': self._mocker.Mock(),
-            'anim4': self._mocker.Mock(),
-        }
-        self.scene.film_strip_sprites = {
-            'anim1': self._mocker.Mock(),
-            'anim2': self._mocker.Mock(),
-            'anim3': self._mocker.Mock(),
-            'anim4': self._mocker.Mock(),
-        }
-
-        # Mock the update methods on the coordinator (which calls them internally)
-        self.scene.film_strip_coordinator.update_film_strip_visibility = self._mocker.Mock()
-        self.scene.film_strip_coordinator.update_scroll_arrows = self._mocker.Mock()
-        self.scene.film_strip_coordinator._update_film_strip_selection = self._mocker.Mock()
+        self._open_four_animations(tmp_path)
+        self.scene.canvas.show_frame('anim4', 0)  # Last animation (index 3)
 
         # Call auto-scroll
         self.scene.film_strip_coordinator.scroll_to_current_animation()
 
         # Should scroll to show the last animation (offset should be 2)
         assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_2
+        assert self._shown_strips() == ['anim3', 'anim4']
 
-    def test_auto_scroll_when_animation_already_visible(self):
+    def test_auto_scroll_when_animation_already_visible(self, tmp_path):
         """Test auto-scroll doesn't change offset when animation is already visible."""
         # Set up with 4 animations, 2 visible, showing first 2
-        self.scene.canvas = self._mocker.Mock()
-        self.scene.canvas.animated_sprite = self._mocker.Mock()
-        self.scene.canvas.animated_sprite._animations = {
-            'anim1': [self._mocker.Mock()],
-            'anim2': [self._mocker.Mock()],
-            'anim3': [self._mocker.Mock()],
-            'anim4': [self._mocker.Mock()],
-        }
+        self._open_four_animations(tmp_path)
         # Second animation (index 1, should be visible)
-        self.scene.canvas.current_animation = 'anim2'
-
-        # Set up film strips dictionary
-        self.scene.film_strips = {
-            'anim1': self._mocker.Mock(),
-            'anim2': self._mocker.Mock(),
-            'anim3': self._mocker.Mock(),
-            'anim4': self._mocker.Mock(),
-        }
-        self.scene.film_strip_sprites = {
-            'anim1': self._mocker.Mock(),
-            'anim2': self._mocker.Mock(),
-            'anim3': self._mocker.Mock(),
-            'anim4': self._mocker.Mock(),
-        }
-
-        # Set scroll offset to show first 2 animations
-        self.scene.film_strip_scroll_offset = SCROLL_OFFSET_0
-
-        # Mock the update methods on the coordinator (which calls them internally)
-        self.scene.film_strip_coordinator.update_film_strip_visibility = self._mocker.Mock()
-        self.scene.film_strip_coordinator.update_scroll_arrows = self._mocker.Mock()
-        self.scene.film_strip_coordinator._update_film_strip_selection = self._mocker.Mock()
+        self.scene.canvas.show_frame('anim2', 0)
+        assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_0
 
         # Call auto-scroll
         self.scene.film_strip_coordinator.scroll_to_current_animation()
 
         # Should not change offset since "anim2" is already visible
         assert self.scene.film_strip_scroll_offset == SCROLL_OFFSET_0
+        assert self._shown_strips() == ['anim1', 'anim2']
 
     def test_switch_to_film_strip(self):
         """Test switching to a specific film strip."""

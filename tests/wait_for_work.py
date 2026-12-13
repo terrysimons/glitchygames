@@ -8,6 +8,7 @@ wrong result: it is long, as a loaded machine starts a real child or thread slow
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,6 +16,7 @@ import pytest
 from glitchygames import clock
 
 if TYPE_CHECKING:
+    import subprocess
     from collections.abc import Callable
 
 WAIT_SECONDS = 60.0
@@ -43,3 +45,51 @@ def wait_until(
         clock.raw_sleep(POLL_SECONDS)
     described = what if isinstance(what, str) else what()
     pytest.fail(f'hung: {described} did not happen within {seconds} s')
+
+
+def wait_for_exit(
+    *,
+    child: subprocess.Popen[str] | subprocess.Popen[bytes],
+    what: str = 'the child ending',
+    seconds: float = WAIT_SECONDS,
+) -> int:
+    """Wait for a child to end (and be reaped); fail as hung after ``seconds``.
+
+    Args:
+        child: The running child.
+        what: What the child was expected to do, for the failure message.
+        seconds: The hang backstop.
+
+    Returns:
+        The child's exit status.
+
+    """
+    wait_until(lambda: child.poll() is not None, what=what, seconds=seconds)
+    return child.returncode
+
+
+def wait_at_barrier(
+    *,
+    barrier: threading.Barrier,
+    what: str,
+    seconds: float = WAIT_SECONDS,
+    failures: list[str] | None = None,
+) -> None:
+    """Wait at a barrier for the other parties; fail as hung, not as a broken barrier.
+
+    Args:
+        barrier: The barrier the parties meet at.
+        what: What the other parties were expected to do, for the failure message.
+        seconds: The hang backstop.
+        failures: Where to record the failure message. Pass it from a worker thread: there
+            ``pytest.fail`` ends only that thread, so the caller must carry the failure to the
+            main thread (assert the list is empty before the result's own assertions).
+
+    """
+    try:
+        barrier.wait(timeout=seconds)
+    except threading.BrokenBarrierError:
+        message = f'hung: {what} did not happen within {seconds} s'
+        if failures is not None:
+            failures.append(message)
+        pytest.fail(message)

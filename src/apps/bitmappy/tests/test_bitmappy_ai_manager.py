@@ -216,13 +216,18 @@ class FakeCanvas:
         # Each loaded file's text, read at load time: the manager deletes an AI response's
         # temp file once it is loaded (BUGS.md #178 item 9)
         self.loaded_contents: list[str] = []
+        # Each load's counts_as_saved: an AI answer is no file of the user's, so never saved
+        self.loads_counted_as_saved: list[bool] = []
         self.dirty = 0
         self.redraw_count = 0
 
-    def on_load_file_event(self, event: HashableEvent | str) -> None:
+    def on_load_file_event(
+        self, event: HashableEvent | str, *, counts_as_saved: bool = True
+    ) -> None:
         """Load the file (or the event's ``text``, the file) as the canvas sprite."""
         path = event if isinstance(event, str) else str(event.text)
         self.loaded_paths.append(path)
+        self.loads_counted_as_saved.append(counts_as_saved)
         self.loaded_contents.append(Path(path).read_text(encoding='utf-8'))
         self.animated_sprite = SpriteFactory.load_sprite(filename=path)
 
@@ -1020,6 +1025,8 @@ class TestProcessAiResponse:
         manager._process_ai_response('request-1', AIResponse(content=STATIC_SPRITE_TOML))
 
         assert len(canvas.loaded_paths) == 1
+        # An AI answer is no file of the user's: the editor must not count it as saved
+        assert canvas.loads_counted_as_saved == [False]
         assert _sprite(canvas).description == 'a red ball'
         loaded_data = tomllib.loads(canvas.loaded_contents[0])
         assert loaded_data['sprite']['description'] == 'a red ball'
@@ -1072,6 +1079,8 @@ class TestProcessAiResponse:
         manager._process_ai_response('gone', AIResponse(content=ANIMATED_SPRITE_TOML))
 
         assert list(_sprite(canvas).animations) == ['blink']
+        # An animated answer is no file of the user's either
+        assert canvas.loads_counted_as_saved == [False]
         assert _text_box(editor).text == DEFAULT_PROMPT_TEXT
         assert manager.last_conversation_history is None
 
@@ -1387,7 +1396,9 @@ class TestLoadAiSprite:
         """A sprite the canvas cannot load shows the error, the prompt and the AI answer."""
 
         class FailingCanvas(FakeCanvas):
-            def on_load_file_event(self, event: HashableEvent | str) -> None:
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> None:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1412,7 +1423,9 @@ class TestLoadAiSprite:
         """The refused response's file stays, and its path is logged, for inspection (#178.9)."""
 
         class FailingCanvas(FakeCanvas):
-            def on_load_file_event(self, event: HashableEvent | str) -> None:
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> None:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1446,7 +1459,9 @@ class TestLoadAiSprite:
         """Without a pending prompt the error omits it; without a text box nothing is shown."""
 
         class FailingCanvas(FakeCanvas):
-            def on_load_file_event(self, event: HashableEvent | str) -> None:
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> None:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1766,7 +1781,9 @@ class TestTemporaryFilesAndStaticLoad:
         """A canvas whose load leaves no sprite is still redrawn."""
 
         class NoSpriteCanvas(FakeCanvas):
-            def on_load_file_event(self, event: HashableEvent | str) -> None:
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> None:
                 self.loaded_paths.append(event if isinstance(event, str) else str(event.text))
 
         canvas = NoSpriteCanvas()
@@ -2284,7 +2301,9 @@ class TestRemainingBranches:
         """A valid answer the canvas rejects is still removed from the pending requests."""
 
         class FailingCanvas(FakeCanvas):
-            def on_load_file_event(self, event: HashableEvent | str) -> None:
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> None:
                 msg = 'cannot read'
                 raise OSError(msg)
 
