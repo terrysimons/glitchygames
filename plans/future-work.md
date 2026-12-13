@@ -1564,6 +1564,19 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Developer environment
 
+- **Measure `browser/` in the 100% coverage gate** (the owner, 2026-12-13; its own branch).
+  `pyproject.toml`'s pytest `addopts` `--cov` list has no `browser/` entry, so the bridge, boot and
+  page modules ran with no coverage requirement, and the JS-null bug
+  (bugs/2026-12-13-browser-page-lookup-misses-js-null.md) shipped through that gap. Needs:
+  tests for every uncovered line (the stand-in page, `tests/browser_page_stand_ins.py`, loads
+  `browser/<module>.py` on the desktop); `browser/boot.py` is PyScript's top-level await, which
+  cannot be parsed outside the page, so it will need an exclusion the owner approves; and the
+  coverage settings change itself is the owner's call.
+- **`on_message` in `browser/masterhub_bridge.py` has no origin check** (security, pre-existing;
+  found in review 2026-12-13, the owner to decide). It accepts a message from any window whose data
+  says `source: 'masterhub-hub'`, so any page that frames Bitmappy can turn the knobs and move the
+  faders (`apply_knob_delta`, `apply_fader`). Options: check `event.source` is `window.parent` and
+  `event.origin` is an allowed origin (a setting for the portal's origin).
 - **The local x11 Docker image on Ubuntu 26.04** (the owner, 2026-11-20: "use the latest 26.04
   images, since that's our target OS for Raspberry Pi"). `scripts/linux_x11/Dockerfile`
   (`nox -s test-linux-x11`, compare-drivers' x11-linux) is `python:3.15-slim`, Debian 13
