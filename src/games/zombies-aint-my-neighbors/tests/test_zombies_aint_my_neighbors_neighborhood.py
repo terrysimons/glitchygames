@@ -234,18 +234,52 @@ def test_a_pad_player_walks_with_their_own_pad_only():
     assert marisol.world_y > marisol_start_y
 
 
-def test_kids_never_leave_the_yard():
-    """Walking into an edge for a long time stops at the edge."""
+# Each corner of the yard: the keys that walk into it, where a kid held there stands, and the
+# way back into the yard (+1 or -1 per axis)
+YARD_CORNERS = (
+    ((pygame.KSCAN_A, pygame.KSCAN_W), (0.0, 0.0), (1, 1)),
+    ((pygame.KSCAN_D, pygame.KSCAN_W), (float(YARD_WIDTH - KID_WIDTH), 0.0), (-1, 1)),
+    ((pygame.KSCAN_A, pygame.KSCAN_S), (0.0, float(YARD_HEIGHT - KID_HEIGHT)), (1, -1)),
+    (
+        (pygame.KSCAN_D, pygame.KSCAN_S),
+        (float(YARD_WIDTH - KID_WIDTH), float(YARD_HEIGHT - KID_HEIGHT)),
+        (-1, -1),
+    ),
+)
+YARD_TEST = 'test_kids_never_leave_the_yard'
+
+
+@pytest.mark.parametrize('seed_case', seed_cases(test=YARD_TEST))
+def test_kids_never_leave_the_yard(seed_case, request):
+    """Walking into an edge stops at the edge: each corner holds the kid on both of its edges.
+
+    The edges have nothing to do with zombies, so every push ends before the earliest a TV can
+    send one (``SPAWN_MINIMUM_SECONDS``, its shortest first wait): no knockout can stop the kid
+    short. The test once walked 50 s through the zombies, and seed 12967779733067520701 knocked
+    Dex out of his last life mid-yard (bugs/2026-12-12-zombies-yard-test-played-the-zombies.md);
+    it is kept as a regressed seed.
+    """
+    seed = resolve_seed(seed_case, node=request.node, test=YARD_TEST)
+    reset_streams(seed=seed)
+    note = failure_note(test=YARD_TEST, vector='default', seed=seed)
+    # Four pushes, all over before the first spawn could come
+    push_seconds = SPAWN_MINIMUM_SECONDS / (len(YARD_CORNERS) + 1)
+    # A quarter of a push's straight walk: short of a diagonal's walk on either axis, so the kid
+    # reaches both edges and then keeps pushing into them
+    inset = WALK_SPEED * push_seconds / 4
     scene = neighborhood()
     dex = scene.kids[0]
 
-    hold(scancodes={pygame.KSCAN_A, pygame.KSCAN_W})
-    run(scene, seconds=20.0)
+    for keys, (corner_x, corner_y), (inward_x, inward_y) in YARD_CORNERS:
+        dex.world_x = corner_x + inward_x * inset
+        dex.world_y = corner_y + inward_y * inset
+        hold(scancodes=set(keys))
+        run(scene, seconds=push_seconds)
+        assert (dex.world_x, dex.world_y) == (corner_x, corner_y), note
 
-    assert (dex.world_x, dex.world_y) == (0.0, 0.0)
-    hold(scancodes={pygame.KSCAN_D, pygame.KSCAN_S})
-    run(scene, seconds=30.0)
-    assert (dex.world_x, dex.world_y) == (YARD_WIDTH - KID_WIDTH, YARD_HEIGHT - KID_HEIGHT)
+    # The test's premise: no zombie has come yet
+    assert scene.game_time < SPAWN_MINIMUM_SECONDS, note
+    assert scene.zombies == [], note
 
 
 @pytest.mark.parametrize(
