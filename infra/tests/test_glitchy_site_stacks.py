@@ -8,13 +8,14 @@ from __future__ import annotations
 import dataclasses
 import operator
 import re
+from typing import TYPE_CHECKING
 
 import aws_cdk
 import pytest
 from aws_cdk.assertions import Match, Template
 from cdk_context import project_context
 
-from glitchy_site.app import build_app
+from glitchy_site.app import build_app, main
 from glitchy_site.dns_zones_stack import DnsZonesStack
 from glitchy_site.redirect_function import REDIRECT_FUNCTION_PATH
 from glitchy_site.redirect_stack import GlitchygamesAiRedirectStack
@@ -24,6 +25,9 @@ from glitchy_site.settings import (
     expected_account_from_environment,
 )
 from glitchy_site.site_stack import SiteStack
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 TEST_ENVIRONMENT = aws_cdk.Environment(account='123456789012', region='us-east-1')
 
@@ -544,6 +548,52 @@ def test_the_expected_account_is_required(environment: dict[str, str]):
     """No expected account (absent or empty), no build: the refusal names the variable."""
     with pytest.raises(MissingSettingError, match='GLITCHYGAMES_AWS_ACCOUNT_ID'):
         expected_account_from_environment(environment=environment)
+
+
+def test_main_builds_every_stack_in_the_clis_account(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """main() builds for CDK_DEFAULT_ACCOUNT when GLITCHYGAMES_AWS_ACCOUNT_ID names it.
+
+    The CDK CLI hands the app its context and output folder through the environment of the
+    jsii kernel, which started before this test could set them; the App the test gives main()
+    carries both instead.
+    """
+    expected_stack_names = {
+        stack.stack_name for stack in built_app(context=COMPLETE_CONTEXT).synth().stacks
+    }
+    cdk_app = aws_cdk.App
+    monkeypatch.setattr(
+        aws_cdk,
+        'App',
+        lambda: cdk_app(context=project_context(**COMPLETE_CONTEXT), outdir=str(tmp_path)),
+    )
+    monkeypatch.setenv('CDK_DEFAULT_ACCOUNT', '123456789012')
+    monkeypatch.setenv('GLITCHYGAMES_AWS_ACCOUNT_ID', '123456789012')
+
+    main()
+
+    assembly = aws_cdk.cx_api.CloudAssembly(str(tmp_path))
+    assert {stack.environment.account for stack in assembly.stacks} == {'123456789012'}
+    assert {stack.stack_name for stack in assembly.stacks} == expected_stack_names
+
+
+def test_main_refuses_a_cli_signed_in_to_another_account(*, monkeypatch: pytest.MonkeyPatch):
+    """main() stops when CDK_DEFAULT_ACCOUNT is not GLITCHYGAMES_AWS_ACCOUNT_ID's account."""
+    monkeypatch.setenv('CDK_DEFAULT_ACCOUNT', '123456789012')
+    monkeypatch.setenv('GLITCHYGAMES_AWS_ACCOUNT_ID', '210987654321')
+
+    with pytest.raises(WrongAccountError, match='GLITCHYGAMES_AWS_ACCOUNT_ID'):
+        main()
+
+
+def test_main_refuses_without_the_expected_account(*, monkeypatch: pytest.MonkeyPatch):
+    """main() stops naming GLITCHYGAMES_AWS_ACCOUNT_ID when the variable is not set."""
+    monkeypatch.setenv('CDK_DEFAULT_ACCOUNT', '123456789012')
+    monkeypatch.delenv('GLITCHYGAMES_AWS_ACCOUNT_ID', raising=False)
+
+    with pytest.raises(MissingSettingError, match='GLITCHYGAMES_AWS_ACCOUNT_ID'):
+        main()
 
 
 def test_the_performance_bucket_is_private_versioned_and_kept():
