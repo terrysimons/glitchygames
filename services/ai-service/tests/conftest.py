@@ -1,5 +1,6 @@
 """A real local fake model server, and the service configured to use it."""
 
+import asyncio
 import json
 import socket
 import stat
@@ -33,6 +34,13 @@ class FakeWorker:
         self.authorization: list[str | None] = []
         self.health_status = 200
         self.stream_closed = threading.Event()
+        # A chat waits until this is set (it is, unless a test clears it): in flight on demand
+        self.chat_released = threading.Event()
+        self.chat_released.set()
+        # A stream sends its first chunk, sets stream_started, then waits for stream_released
+        self.stream_started = threading.Event()
+        self.stream_released = threading.Event()
+        self.stream_released.set()
 
 
 def fake_worker_app(*, worker: FakeWorker) -> FastAPI:
@@ -47,12 +55,15 @@ def fake_worker_app(*, worker: FakeWorker) -> FastAPI:
         body = await request.json()
         worker.requests.append(body)
         worker.authorization.append(request.headers.get('authorization'))
+        await asyncio.to_thread(worker.chat_released.wait, 30)
         if not body.get('stream'):
             return {'choices': [{'message': {'content': '42'}}], 'model': body['model']}
 
         async def events():
             try:
                 yield b'data: {"delta": "4"}\n\n'
+                worker.stream_started.set()
+                await asyncio.to_thread(worker.stream_released.wait, 30)
                 yield b'data: {"delta": "2"}\n\n'
                 yield b'data: [DONE]\n\n'
             finally:
@@ -100,6 +111,9 @@ def worker(running_worker):
     fake.authorization.clear()
     fake.health_status = 200
     fake.stream_closed.clear()
+    fake.chat_released.set()
+    fake.stream_started.clear()
+    fake.stream_released.set()
     return fake
 
 

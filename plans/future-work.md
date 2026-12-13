@@ -936,14 +936,29 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   and the 0.3 s "asleep" pause in `test_reproduce_process_stop_under_load.py` (no event shows a
   child inside its sleep).
 
-- **A game that quits during its link's launch still starts the AI service** (triage item 4.2 of
-  bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md): the link checks the
-  stop before it launches `ai-service.sh start`, but a launch already under way at the stop (a
-  fork slowed by load) completes after the game has gone, and no session ever opens. Check
-  against the real service whether it then keeps its models loaded: rule 6 of `ai_link.py` says
-  the service stops them when the last session closes, and here none ever opened. If it does,
-  decide the remedy (the service stopping models that no session has claimed within a time, or the
-  link asking the service to stop when it was the one that started it and no session opened).
+- ~~**A game that quits during its link's launch still starts the AI service**~~ **Done**
+  2026-12-12 (`fix/ai-link-launch-after-quit`; bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md):
+  measured on the real service (models stayed loaded, 5.9 GB resident, 175 s with no session), and
+  the service now stops models no session claims within `UNCLAIMED_MODELS_SECONDS` (120 s) of
+  their being ready.
+
+- **A streamed AI request whose client leaves before the stream starts keeps its upstream open**
+  (review R9; predates fix/ai-link-launch-after-quit): `stream_chat` closes the upstream only in
+  `forward()`'s `finally`, which never runs for a generator that never started, so the model keeps
+  generating the abandoned answer in one of llama-server's `--parallel` slots, up to `max_tokens`.
+  Close the upstream in `ClaimedStreamingResponse.__call__`'s `finally`, with the claim, idempotent.
+
+- **The AI service refuses a session while its stop script runs** (review of
+  fix/ai-link-launch-after-quit, M1): a game connecting while `ai-service.sh stop` runs ends with
+  the models and then the API stopped under it, and its link never runs `start` again (rule 3 of
+  `ai_link.py`). Predates the 120 s window, which adds a second trigger. Close the session with a
+  "stopping" code and let the link run `start` once more after it; this changes rule 3 (the owner).
+
+- **Does the AI service's 5 s `/health` poll interact with `--sleep-idle-seconds`?** (review, I3):
+  llama-server's `--help` says nothing. When the service can be measured again, record one sleep
+  cycle: whether `/health` counts as activity (a connected but idle game would then never let a
+  model sleep), and what it returns while a model sleeps (a 503 would read as "gone" to the
+  watcher, which cancels a pending wait; the next poll arms it again).
 
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the
