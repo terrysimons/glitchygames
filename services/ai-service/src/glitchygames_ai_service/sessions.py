@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING
 
 from glitchygames_ai_service.schemas import ModelState
@@ -46,6 +47,7 @@ class SessionTracker:
         on_last_session_gone: Callable[[], Awaitable[None]],
         unclaimed_seconds: float = UNCLAIMED_MODELS_SECONDS,
         sleep: Callable[[float], Awaitable[None]] | None = None,
+        monotonic: Callable[[], float] | None = None,
     ) -> None:
         """Start with no claims.
 
@@ -55,12 +57,14 @@ class SessionTracker:
             unclaimed_seconds: How long after the models are ready, or after the last request of a
                 client with no session ends, to shut down.
             sleep: How the waits wait, for tests to drive time by hand; None is ``asyncio.sleep``.
+            monotonic: The clock the loading cap is measured on; None is ``time.monotonic``.
 
         """
         self.grace_seconds = grace_seconds
         self.unclaimed_seconds = unclaimed_seconds
         self.on_last_session_gone = on_last_session_gone
         self.sleep = asyncio.sleep if sleep is None else sleep
+        self.monotonic = time.monotonic if monotonic is None else monotonic
         self.count = 0
         self.requests = 0
         self.shutdown_task: asyncio.Task[None] | None = None
@@ -141,11 +145,11 @@ class SessionTracker:
         Args:
             models_state: Asks how the models are now (see ``apply_models_state``).
             poll_seconds: How long to wait between two asks.
-            settle_cap_seconds: How long the models may stay unsettled (``LOADING`` at every ask)
-                before they are taken as settled.
+            settle_cap_seconds: How long the models may stay unsettled (``LOADING`` at every ask,
+                measured from the first, on the tracker's clock) before they are taken as settled.
 
         """
-        unsettled_seconds = 0.0
+        unsettled_since: float | None = None
         while True:
             try:
                 state = await models_state()
@@ -153,12 +157,16 @@ class SessionTracker:
                 # One failed check must not end the watch: the window would never start again
                 LOG.exception("The AI service's readiness check failed")
             else:
-                unsettled_seconds = (
-                    unsettled_seconds + poll_seconds if state is ModelState.LOADING else 0.0
-                )
-                if unsettled_seconds >= settle_cap_seconds:
-                    LOG.warning('The AI models are still loading after %s s', unsettled_seconds)
-                    state = ModelState.READY
+                if state is not ModelState.LOADING:
+                    unsettled_since = None
+                else:
+                    now = self.monotonic()
+                    unsettled_since = now if unsettled_since is None else unsettled_since
+                    if now - unsettled_since >= settle_cap_seconds:
+                        LOG.warning(
+                            'The AI models are still loading after %.0f s', now - unsettled_since
+                        )
+                        state = ModelState.READY
                 self.apply_models_state(state=state)
             await self.sleep(poll_seconds)
 

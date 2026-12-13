@@ -409,7 +409,11 @@ def models_overall_state(*, models: list[ModelDescription]) -> ModelState:
 
     Returns:
         ``READY`` when the set has settled: some model answers and none is loading (the rest are
-        stopped, so a model that crashed leaves the others to be stopped). ``STOPPED`` when every
+        stopped, so a model that crashed leaves the others to be stopped). That holds on Linux,
+        where a crashed model waits 10 s (``RestartSec``) before it restarts and so reads stopped
+        between restarts; on macOS a model that crashed after more than 10 s of loading is
+        respawned at once (``ThrottleInterval`` only spaces spawns), reads loading throughout, and
+        only the loading cap ends the others' wait. ``STOPPED`` when every
         one is stopped (nothing is left to stop). ``LOADING`` for anything else: one that is still
         loading may yet need stopping, and a slow load must not start the unclaimed window.
 

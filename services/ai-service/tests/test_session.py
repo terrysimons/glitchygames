@@ -228,6 +228,11 @@ class ManualTimers:
 
     def __init__(self):
         self.waits: list[tuple[float, asyncio.Event]] = []
+        # The time the test has let pass, for the tracker's clock
+        self.now = 0.0
+
+    def clock(self):
+        return self.now
 
     async def sleep(self, seconds):
         event = asyncio.Event()
@@ -253,6 +258,7 @@ class ManualTimers:
 
     async def pass_time(self, *, seconds):
         await self.settle()
+        self.now += seconds
         for waited, event in self.waits:
             if waited == seconds:
                 event.set()
@@ -268,6 +274,7 @@ def make_tracker(*, timers, calls):
         unclaimed_seconds=UNCLAIMED_MODELS_SECONDS,
         on_last_session_gone=shut_down,
         sleep=timers.sleep,
+        monotonic=timers.clock,
     )
 
 
@@ -577,7 +584,13 @@ def test_one_failed_health_read_keeps_the_pending_grace():
 
 
 def test_a_model_that_never_loads_does_not_disarm_the_wait_of_the_one_that_did():
-    """R2 case C: one model crash-loops, the other stays ready: the wait is kept and fires."""
+    """R2 case C: one model keeps loading, the other stays ready: the wait is kept and fires.
+
+    On Linux a crash-looping model reads STOPPED for 10 s between restarts (``RestartSec``), so
+    the set settles and the other's wait is armed at once. On macOS a model that crashed after
+    more than 10 s of loading is respawned at once (``ThrottleInterval`` only spaces spawns), so
+    it reads LOADING throughout and only the loading cap arms the other's wait.
+    """
     timers = ManualTimers()
     calls = []
 
@@ -1075,7 +1088,7 @@ def test_the_models_overall_state(states, expected):
 
 
 def test_models_still_loading_beyond_the_cap_start_the_window_anyway():
-    """A model that loads indefinitely is bounded: the cap, counted in polls, then the window."""
+    """A model that loads indefinitely is bounded: the cap, in elapsed time, then the window."""
     timers = ManualTimers()
     calls = []
 
@@ -1090,11 +1103,40 @@ def test_models_still_loading_beyond_the_cap_start_the_window_anyway():
             )
         )
         await timers.settle()
-        # The first poll counted 5 s; the second and third bring it to 15
-        for _ in range(2):
+        # The first reading is at 0 s: 5, 10 and 15 s later is not yet the cap
+        for _ in range(3):
             await timers.pass_time(seconds=5.0)
             assert timers.pending_seconds() == []
-        # The fourth poll reaches 20 s of not settling
+        # The fifth reading is 20 s after the first
+        await timers.pass_time(seconds=5.0)
+        assert timers.pending_seconds() == [UNCLAIMED_MODELS_SECONDS]
+        watcher.cancel()
+        tracker.close()
+
+    asyncio.run(scenario())
+
+
+def test_the_cap_is_elapsed_time_not_a_count_of_polls():
+    """R12: slow health reads (each a timeout of a model) stretch a poll; the cap still holds."""
+    timers = ManualTimers()
+    calls = []
+
+    async def models_state():
+        # The check itself takes 6 s: a model that times out
+        timers.now += 6.0
+        return LOADING
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        watcher = asyncio.create_task(
+            tracker.watch_readiness(
+                models_state=models_state, poll_seconds=5.0, settle_cap_seconds=20.0
+            )
+        )
+        await timers.settle()
+        # Readings at 6, 17 and 28 s: 22 s since the first, though only three polls were made
+        await timers.pass_time(seconds=5.0)
+        assert timers.pending_seconds() == []
         await timers.pass_time(seconds=5.0)
         assert timers.pending_seconds() == [UNCLAIMED_MODELS_SECONDS]
         watcher.cancel()
@@ -1121,7 +1163,7 @@ def test_a_settled_reading_restarts_the_count_toward_the_cap():
         await timers.settle()
         for _ in range(4):
             await timers.pass_time(seconds=5.0)
-        # 5 + 5, a stop, then 5 + 5 again: never 15 in a row
+        # Loading from 0 to 5 s, stopped at 10 s, loading from 15 to 20 s: never 15 s in a row
         assert timers.pending_seconds() == []
         watcher.cancel()
         tracker.close()

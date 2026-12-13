@@ -27,8 +27,12 @@
   `watch_readiness`) and reads them as a set (`models_overall_state`): settled when some model
   answers and none is loading, stopped when all are, loading otherwise. Only a settled set arms
   the window (a slow first load doesn't count), only all-stopped cancels a wait, and a set that
-  stays unsettled for `LOADING_CAP_SECONDS` (600 s, internal) is taken as settled, so a model that
-  never finishes can't keep the others from being stopped. A start after an unload arms it again, and models a failed stop left running are stopped at the next window (the stop script's
+  stays unsettled for `LOADING_CAP_SECONDS` (600 s of elapsed time from the first loading reading,
+  internal; an estimate with a wide margin, not a measured load) is taken as settled, so a model
+  that never finishes can't keep the others from being stopped. A crash-looping model reads
+  stopped between restarts on Linux (`RestartSec` 10 s), so the others settle at once; on macOS a
+  model that crashed after more than 10 s of loading is respawned at once (`ThrottleInterval` only
+  spaces spawns), reads loading throughout, and only the cap ends the others' wait. A start after an unload arms it again, and models a failed stop left running are stopped at the next window (the stop script's
   exit status is logged). One wait at most is pending, by construction (`_schedule` cancels the
   one before); a stop script already running is left to finish once. The watcher survives a failed
   check and is awaited at the end. Review round 1 (owner decisions) added the request claims after
