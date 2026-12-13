@@ -455,7 +455,7 @@ class TestFilmStripAnimationTransitions:
 
         coordinator.delete_animation('run', confirmed=True)
 
-        assert 'run' not in scene.canvas.animated_sprite._animations
+        assert 'run' not in scene.canvas.animated_sprite.animation_data
         assert scene.canvas.animated_sprite.transition_data == []
 
     def test_undoing_an_animation_delete_restores_its_transitions_and_settings(
@@ -474,16 +474,16 @@ class TestFilmStripAnimationTransitions:
         ]
 
         coordinator.delete_animation('run', confirmed=True)
-        assert list(sprite._animations) == ['idle', 'jump']
+        assert list(sprite.animation_data) == ['idle', 'jump']
         assert sprite.animation_order == ['idle', 'jump']
         assert sprite.transition_data == transitions_without_run
         assert 'run' not in sprite._loop_flags
         assert 'run' not in sprite._animation_frame_intervals
 
         assert scene.undo_redo_manager.undo() is True
-        assert list(sprite._animations) == ['idle', 'run', 'jump']
-        assert tuple(sprite._animations['run'][0].image.get_at((0, 0)))[:3] == (200, 0, 0)
-        assert sprite._animations['run'][0].duration == pytest.approx(0.25)
+        assert list(sprite.animation_data) == ['idle', 'run', 'jump']
+        assert tuple(sprite.animation_data['run'][0].image.get_at((0, 0)))[:3] == (200, 0, 0)
+        assert sprite.animation_data['run'][0].duration == pytest.approx(0.25)
         assert sprite.animation_order == ['idle', 'run', 'jump']
         assert sprite.transition_data == original_transitions
         assert sprite._loop_flags['run'] is False
@@ -500,7 +500,7 @@ class TestFilmStripAnimationTransitions:
         assert saved['transition'] == original_transitions
 
         assert scene.undo_redo_manager.redo() is True
-        assert list(sprite._animations) == ['idle', 'jump']
+        assert list(sprite.animation_data) == ['idle', 'jump']
         assert sprite.animation_order == ['idle', 'jump']
         assert sprite.transition_data == transitions_without_run
         assert 'run' not in sprite._loop_flags
@@ -522,7 +522,7 @@ class TestFilmStripAnimationTransitions:
         assert sprite._loop_flags == {'idle': True, 'sprint': False}
         assert sprite._animation_frame_intervals == {'idle': 0.5, 'sprint': 0.25}
         # The renamed animation keeps its place in the animation order
-        assert list(sprite._animations) == ['idle', 'sprint']
+        assert list(sprite.animation_data) == ['idle', 'sprint']
         assert sprite.animation_order == ['idle', 'sprint']
 
         # The runtime honours the moved loop flag: a one-shot animation stops on its last frame
@@ -564,12 +564,12 @@ class TestFilmStripAnimationTransitions:
         """Renaming to a name already in use keeps both animations (and records no undo)."""
         scene = self._scene_with_real_sprite(bitmap_editor, tmp_path)
         sprite = scene.canvas.animated_sprite
-        idle_frames = sprite._animations['idle']
+        idle_frames = sprite.animation_data['idle']
 
         scene.on_animation_rename('run', 'idle')
 
-        assert list(sprite._animations) == ['idle', 'run']
-        assert sprite._animations['idle'] is idle_frames
+        assert list(sprite.animation_data) == ['idle', 'run']
+        assert sprite.animation_data['idle'] is idle_frames
         assert scene.undo_redo_manager.can_undo() is False
 
     def test_undoing_an_animation_rename_restores_the_old_name_and_its_data(
@@ -580,10 +580,10 @@ class TestFilmStripAnimationTransitions:
         sprite = scene.canvas.animated_sprite
 
         scene.on_animation_rename('run', 'sprint')
-        assert list(sprite._animations) == ['idle', 'sprint']
+        assert list(sprite.animation_data) == ['idle', 'sprint']
 
         assert scene.undo_redo_manager.undo() is True
-        assert list(sprite._animations) == ['idle', 'run']
+        assert list(sprite.animation_data) == ['idle', 'run']
         assert sprite._loop_flags == {'idle': True, 'run': False}
         assert sprite._animation_frame_intervals == {'idle': 0.5, 'run': 0.25}
         assert sprite.transition_data == [
@@ -592,7 +592,7 @@ class TestFilmStripAnimationTransitions:
         ]
 
         assert scene.undo_redo_manager.redo() is True
-        assert list(sprite._animations) == ['idle', 'sprint']
+        assert list(sprite.animation_data) == ['idle', 'sprint']
         assert sprite._loop_flags == {'idle': True, 'sprint': False}
         assert sprite._animation_frame_intervals == {'idle': 0.5, 'sprint': 0.25}
         assert sprite.transition_data[0] == {
@@ -653,7 +653,7 @@ class TestFilmStripFrameDeleteUndo:
 
         scene, widget = self._scene_with_film_strip(bitmap_editor, tmp_path)
         sprite = scene.canvas.animated_sprite
-        frames = sprite._animations['run']
+        frames = sprite.animation_data['run']
         third_frame = frames[2]
 
         widget.event_handler.remove_frame(animation_name='run', frame_index=1)
@@ -699,7 +699,7 @@ class TestFilmStripFrameDeleteUndo:
         from glitchygames.sprites.animated import SpriteFrame
 
         scene, widget = self._scene_with_film_strip(bitmap_editor, tmp_path)
-        frames = scene.canvas.animated_sprite._animations['run']
+        frames = scene.canvas.animated_sprite.animation_data['run']
         surface = pygame.Surface((2, 1), pygame.SRCALPHA)
         surface.fill((90, 80, 70, 255))
         frames.insert(1, SpriteFrame(surface, duration=0.7))
@@ -716,7 +716,7 @@ class TestFilmStripFrameDeleteUndo:
     def test_editor_undo_and_redo_restore_and_delete_the_frame(self, bitmap_editor, tmp_path):
         """The editor's undo and redo actions (Ctrl+Z / Ctrl+Y) undo and redo a frame delete."""
         scene, widget = self._scene_with_film_strip(bitmap_editor, tmp_path)
-        frames = scene.canvas.animated_sprite._animations['run']
+        frames = scene.canvas.animated_sprite.animation_data['run']
         third_frame = frames[2]
 
         widget.event_handler.remove_frame(animation_name='run', frame_index=1)

@@ -9,6 +9,7 @@ game's were two modules with two snap modes, and the harness's reset missed the 
 
 from __future__ import annotations
 
+import importlib
 import sys
 import types
 from pathlib import Path
@@ -17,7 +18,12 @@ import pytest
 
 import glitchygames
 from tests.inner_pytest_run import run_inner_pytest
-from tests.module_copies_guard import dotted_project_coverage_sources, modules_loaded_twice
+from tests.module_copies_guard import (
+    dotted_project_coverage_sources,
+    modules_loaded_twice,
+    packages_holding_other_copies,
+    put_back_second_copies,
+)
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -153,3 +159,72 @@ def test_a_dotted_coverage_source_stops_the_run_with_the_cause(
         '--cov=glitchygames*coverage report --include*'
     )
     result.stdout.fnmatch_lines([expected])
+
+
+def plant_a_namespace_package_with_a_dropped_module(
+    *, directory: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> str:
+    """Import ``name.leaf`` from a package with no ``__init__.py``, then drop it from sys.modules.
+
+    Member tests import their helpers this way (``src.apps.bitmappy.tests...``): the packages
+    on the way are namespace packages, with a ``__path__`` that is no list, and no ``__file__``.
+
+    Returns:
+        The dropped module's name.
+    """
+    (directory / name).mkdir()
+    (directory / name / 'leaf.py').write_text('VALUE = 1\n', encoding='utf-8')
+    monkeypatch.syspath_prepend(str(directory))
+    importlib.import_module(f'{name}.leaf')
+    del sys.modules[f'{name}.leaf']
+    return f'{name}.leaf'
+
+
+def forget_the_namespace_package(*, name: str) -> None:
+    """Take the planted package out of sys.modules."""
+    for planted in [planted for planted in sys.modules if planted.split('.')[0] == name]:
+        del sys.modules[planted]
+
+
+def test_a_namespace_package_holding_another_copy_is_found_by_both_checks(tmp_path, monkeypatch):
+    """The per-test check and the full check both see a dropped module under a namespace package."""
+    try:
+        dropped = plant_a_namespace_package_with_a_dropped_module(
+            directory=tmp_path, monkeypatch=monkeypatch, name='copies_guard_namespace'
+        )
+
+        assert packages_holding_other_copies(roots=(tmp_path,)) == [dropped]
+        assert modules_loaded_twice(roots=(tmp_path,)) == [dropped]
+    finally:
+        forget_the_namespace_package(name='copies_guard_namespace')
+
+
+def test_putting_back_a_second_copy_names_it_once(tmp_path, monkeypatch):
+    """The package's stale attribute is removed (or set to sys.modules' module): found once."""
+    try:
+        dropped = plant_a_namespace_package_with_a_dropped_module(
+            directory=tmp_path, monkeypatch=monkeypatch, name='copies_guard_put_back'
+        )
+
+        assert put_back_second_copies(roots=(tmp_path,)) == [dropped]
+        assert put_back_second_copies(roots=(tmp_path,)) == []
+        assert packages_holding_other_copies(roots=(tmp_path,)) == []
+    finally:
+        forget_the_namespace_package(name='copies_guard_put_back')
+
+
+def test_putting_back_a_copy_sys_modules_replaced_sets_the_attribute_to_sys_modules(
+    tmp_path, monkeypatch
+):
+    """When sys.modules holds another module of the name, the package's attribute becomes it."""
+    try:
+        dropped = plant_a_namespace_package_with_a_dropped_module(
+            directory=tmp_path, monkeypatch=monkeypatch, name='copies_guard_replaced'
+        )
+        replacement = module(name=dropped, file=tmp_path / 'copies_guard_replaced' / 'leaf.py')
+        sys.modules[dropped] = replacement
+
+        assert put_back_second_copies(roots=(tmp_path,)) == [dropped]
+        assert vars(sys.modules['copies_guard_replaced'])['leaf'] is replacement
+    finally:
+        forget_the_namespace_package(name='copies_guard_replaced')

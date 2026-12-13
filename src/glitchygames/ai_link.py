@@ -23,8 +23,15 @@ The rules:
    the service can be different versions, as they share no code.
 5. The inbox is bounded, and drops its oldest message when full: AI that falls behind must not build
    an unbounded backlog, and the newest proposal is the one worth having.
-6. The service stops the models when the last session closes, a crashed game's included. Nothing
-   here has to, and ``stop`` only closes this game's session.
+6. The service stops the models when nothing uses them: a session or a REST request in flight
+   counts as use. The last claim ending starts one wait: ``shutdown_grace_seconds`` (30 by default)
+   when the claim before the idle was a session's close (a crashed game's included), else
+   ``unclaimed_models_seconds`` (the service's ``UNCLAIMED_MODELS_SECONDS``, 120 by default, in
+   ``services/ai-service/.../settings.py`` and ``service.json``). The window also starts when the
+   models have settled (one answers, none is loading) with no claim at all, which covers a start
+   no session ever followed (a game that quit during its launch: rule 7), and again after each REST
+   request of a client with no session.
+   Nothing here has to, and ``stop`` only closes this game's session.
 7. ``STOPPED`` is a fact, never a request: the link reports it only once its thread has ended, and
    only ``stop`` produces it or ``STOPPING``. ``stop`` waits ``STOP_JOIN_SECONDS`` at most (a
    teardown must not hang on a control script that takes its time); a thread still running then is
@@ -33,7 +40,8 @@ The rules:
    Once stopping, the thread reports no new state and starts nothing new, but a step already under
    way finishes: a stop that comes before the thread reaches its launch means the control script
    never runs, while a launch already under way (a fork slowed by load) still completes after the
-   stop, and so still starts the service for a game that has gone. A stopped link never starts
+   stop, and so still starts the service for a game that has gone; the service then stops the
+   unclaimed models itself (rule 6). A stopped link never starts
    again (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md).
 
 Where the service is: ``service_locations()``, which every module and script follows

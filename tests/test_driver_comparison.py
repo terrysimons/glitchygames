@@ -14,7 +14,6 @@ import re
 import signal
 import sys
 import textwrap
-import time
 from pathlib import Path
 
 import pytest
@@ -45,6 +44,8 @@ from tests.driver_comparison import (
     split_workers,
 )
 from tests.sdl_defaults import SDL_DRIVER_VARIABLES
+from tests.signal_handlers import LAUNCHER_SIGINT, sigint_as_launched
+from tests.wait_for_work import wait_for_exit, wait_until
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -407,9 +408,6 @@ class TestEndToEnd:
         ])
 
 
-# How long the stopping test waits for its stand-in run to start, or for a process to be gone
-STAND_IN_WAIT_SECONDS = 60.0
-STAND_IN_POLL_SECONDS = 0.05
 # A stand-in test that starts a child in a session of its own (as a test of the engine's tools
 # starts the tool it checks), writes the child's pid where it is told, then waits to be stopped;
 # its cleanup ends the child
@@ -458,29 +456,34 @@ def written_pid(*, path: Path, log_path: Path) -> int:
     Returns:
         The pid.
 
-    Raises:
-        AssertionError: If none is written within STAND_IN_WAIT_SECONDS (with the run's log).
-
     """
-    deadline = time.monotonic() + STAND_IN_WAIT_SECONDS
-    while time.monotonic() < deadline:
-        text = path.read_text(encoding='utf-8') if path.exists() else ''
-        if text:
-            return int(text)
-        time.sleep(STAND_IN_POLL_SECONDS)
-    raise AssertionError(log_path.read_text(encoding='utf-8'))
+    wait_until(
+        lambda: path.exists() and path.read_text(encoding='utf-8'),
+        what=lambda: (
+            f"the stand-in test's child pid; the run's log:\n{log_path.read_text(encoding='utf-8')}"
+        ),
+    )
+    return int(path.read_text(encoding='utf-8'))
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='process groups and SIGINT are POSIX')
 class TestStoppingTheNativeRun:
     """Stopping the native run lets its tests clean up: nothing they started is left running."""
 
-    def test_a_stopped_native_run_leaves_no_process_its_tests_started(self, request, tmp_path):
+    @LAUNCHER_SIGINT
+    def test_a_stopped_native_run_leaves_no_process_its_tests_started(
+        self, request, tmp_path, launcher_ignores_sigint
+    ):
         """``stop_native_run`` stops the run as Ctrl-C does, so every test's cleanup runs.
 
         It stopped the run's group with SIGTERM, which pytest does not handle: each xdist worker
         died at once, no ``finally`` ran, and a child a test had started in a session of its own
         (outside the group) was left running (BUGS.md #275; the triage reproduced it 4 of 4).
+
+        Also with SIGINT ignored where the run is started, as under a gate launched with
+        ``cmd &``: ``start_command`` starts the run with SIGINT at its default, so the SIGINT
+        still reaches every worker (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-
+        load.md).
         """
         (tmp_path / 'pytest.ini').write_text('[pytest]\n', encoding='utf-8')
         (tmp_path / 'test_stand_in.py').write_text(TEST_STARTING_A_SESSION_CHILD, encoding='utf-8')
@@ -492,34 +495,35 @@ class TestStoppingTheNativeRun:
             output=tmp_path / 'comparison',
         )
         comparison.native_log = (tmp_path / 'native.log').open('w', encoding='utf-8')
-        comparison.native_process = start_command(
-            command=[
-                sys.executable,
-                '-m',
-                'pytest',
-                '-c',
-                str(tmp_path / 'pytest.ini'),
-                '--rootdir',
-                str(tmp_path),
-                '-p',
-                'no:cacheprovider',
-                '-n',
-                '2',
-                str(tmp_path / 'test_stand_in.py'),
-            ],
-            environment={**os.environ, 'STAND_IN_CHILD_PID': str(child_pid_path)},
-            output=comparison.native_log,
-        )
+        with sigint_as_launched(ignored=launcher_ignores_sigint):
+            comparison.native_process = start_command(
+                command=[
+                    sys.executable,
+                    '-m',
+                    'pytest',
+                    '-c',
+                    str(tmp_path / 'pytest.ini'),
+                    '--rootdir',
+                    str(tmp_path),
+                    '-p',
+                    'no:cacheprovider',
+                    '-n',
+                    '2',
+                    str(tmp_path / 'test_stand_in.py'),
+                ],
+                environment={**os.environ, 'STAND_IN_CHILD_PID': str(child_pid_path)},
+                output=comparison.native_log,
+            )
         child_pid = None
         try:
             child_pid = written_pid(path=child_pid_path, log_path=tmp_path / 'native.log')
 
             comparison.stop_native_run()
 
-            deadline = time.monotonic() + STAND_IN_WAIT_SECONDS
-            while process_exists(pid=child_pid) and time.monotonic() < deadline:
-                time.sleep(STAND_IN_POLL_SECONDS)
-            assert not process_exists(pid=child_pid), 'the stand-in test left its child running'
+            wait_until(
+                lambda: not process_exists(pid=child_pid),
+                what='the stand-in test cleaning up its child (it left it running)',
+            )
             assert comparison.native_process.returncode is not None
         finally:
             comparison.stop_native_run()
@@ -553,7 +557,7 @@ class TestStoppingTheNativeRun:
             try:
                 lines = comparison.sweep_native_run()
 
-                left_behind.wait(timeout=STAND_IN_WAIT_SECONDS)
+                wait_for_exit(child=left_behind, what='the sweep killing the process it names')
             finally:
                 if left_behind.poll() is None:
                     left_behind.kill()

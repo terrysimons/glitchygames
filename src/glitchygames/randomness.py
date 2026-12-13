@@ -16,6 +16,11 @@ seed, adding a draw in one subsystem never shifts another subsystem's numbers.
 replay); code must therefore look a stream up when it draws (or when the thing that draws is
 created), not keep one from import time. ``engine_random()`` is ``random_stream('engine')``.
 
+``drawn_master_seed()`` returns the master seed when it was drawn from ``secrets`` rather than
+given, so a run that never chose its seed can still say which one it played (the test harness
+adds it to a failed test's report: tests/harness.py,
+bugs/2026-12-12-zombies-yard-test-played-the-zombies.md).
+
 The master seed and the streams belong to the current engine context
 (glitchygames.engine_context): each context has its own, made unseeded the first time it draws.
 
@@ -74,9 +79,14 @@ RESTORED_STREAM_PLACEHOLDER_SEED = 0
 
 @dataclasses.dataclass
 class EngineRandomState:
-    """The master seed (None until first seeded) and the streams created from it."""
+    """The master seed (None until first seeded) and the streams created from it.
+
+    ``drawn_seed`` is the last master seed drawn from ``secrets`` in this context (None if every
+    seed was given); it is the run's seed only while it equals ``seed``.
+    """
 
     seed: int | None = None
+    drawn_seed: int | None = None
     random_streams: dict[str, random.Random] = dataclasses.field(default_factory=dict)
     numpy_streams: dict[str, np.random.Generator] = dataclasses.field(default_factory=dict)
 
@@ -145,6 +155,8 @@ def seed_engine_random(*, seed: int | None = None) -> int:
     """
     chosen_seed = secrets.randbits(SEED_BITS) if seed is None else seed
     reset_streams(seed=chosen_seed)
+    if seed is None:
+        _engine_random_state().drawn_seed = chosen_seed
     return chosen_seed
 
 
@@ -159,6 +171,22 @@ def engine_random_seed() -> int:
     if seed is None:
         seed = seed_engine_random()
     return seed
+
+
+def drawn_master_seed() -> int | None:
+    """Return the master seed if it was drawn from secrets, None if it was given or not yet set.
+
+    A seed given after a draw (``reset_streams``, ``seed_engine_random(seed=...)``) replaces the
+    drawn one, so a test that seeds itself reports nothing here.
+
+    Returns:
+        The drawn master seed, or None.
+
+    """
+    engine_state = _engine_random_state()
+    if engine_state.seed is None or engine_state.seed != engine_state.drawn_seed:
+        return None
+    return engine_state.seed
 
 
 def random_stream(name: str) -> random.Random:

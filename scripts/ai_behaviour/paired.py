@@ -27,16 +27,21 @@ import argparse
 import json
 import os
 import random
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs this interpreter, never a shell
 import sys
 import tarfile
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Self
+from typing import IO, TYPE_CHECKING, Any, Self, TextIO
 
 from glitchygames.ai_link import service_locations
-from glitchygames.process import stop_command
+from glitchygames.process import (
+    ErrorOutput,
+    StartOptions,
+    TimeoutExpired,
+    start_command,
+    stop_command,
+)
 from scripts.ai_behaviour.capture import FIXTURES_DIRECTORY
 from scripts.ai_behaviour.questions import QUESTIONS, BehaviourQuestion
 from scripts.ai_behaviour.run import DEFAULT_CONFIGURATION, DEFAULT_REPEATS, summary
@@ -140,28 +145,30 @@ def first_answers(*, seed: int, count: int) -> Iterator[tuple[str, str]]:
 class Worker:
     """One version's answering process, asked one question at a time."""
 
-    def __init__(self, *, tree: Path, target: AskedOf, log: IO[str]) -> None:
+    def __init__(self, *, tree: Path, target: AskedOf, log: TextIO) -> None:
         """Start the worker in its tree, and tell it the server.
+
+        On the main thread only: from another thread ``start_command`` raises
+        ``StartOffTheMainThreadError`` and nothing is started.
 
         Args:
             tree: The version's tree.
             target: The server both versions ask.
-            log: Where the worker's own output goes.
+            log: Where the worker's own output goes (an open file with a descriptor: its
+                standard error, where ``WORKER_PROGRAM`` sends what the version prints).
 
         """
         self.tree = tree
         self.log_name = log.name
-        self.process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - this interpreter and our own program
-            [sys.executable, '-c', WORKER_PROGRAM],
-            cwd=tree,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=log,
-            text=True,
-            env=dict(os.environ),
-            # POSIX only (Windows ignores it): a group of its own, so stop_command can end it
-            # with anything it started
-            start_new_session=True,
+        # The engine's launcher: a session of its own (stop_command ends it with anything it
+        # started), the stop signals at their default however this run was launched, the
+        # questions and answers over pipes, and what the version prints to the log
+        self.process = start_command(
+            command=[sys.executable, '-c', WORKER_PROGRAM],
+            environment=os.environ,
+            output=None,
+            errors=ErrorOutput.TO_FILE,
+            options=StartOptions(input_piped=True, error_file=log, working_directory=tree),
         )
         self._send(target.model_dump_json())
 
@@ -211,7 +218,7 @@ class Worker:
                 self.process.stdin.close()
             try:
                 self.process.wait(timeout=WORKER_CLOSE_SECONDS)
-            except subprocess.TimeoutExpired:
+            except TimeoutExpired:
                 stop_command(process=self.process)
         finally:
             if self.process.stdout is not None:

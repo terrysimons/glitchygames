@@ -33,7 +33,7 @@ from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.sprites.spawned import SpawnedSprite
 from glitchygames.testing import ai_reads
 from glitchygames.tracing import StableSpriteIds
-from glitchygames.ui.inputs import ConfirmDialog
+from glitchygames.ui.dialogs import ConfirmationDialogPanel
 from glitchygames.ui.sliders import ColorWellSprite
 from glitchygames.ui.text_widgets import TextLine
 
@@ -592,8 +592,12 @@ SPRITE_FACTORIES: dict[str, Callable[[], object]] = {
         position=(0, 0),
         style=HudLabelStyle(font=bundled_font(bold=True, size=16), color=(255, 255, 255)),
     ),
-    'glitchygames.ui.inputs.ConfirmDialog': lambda: ConfirmDialog(
-        text='Sure?', confirm_callback=None, cancel_callback=None
+    'glitchygames.ui.dialogs.ConfirmationDialogPanel': lambda: ConfirmationDialogPanel(
+        title='Sure?',
+        message='',
+        labels=['Yes', 'No'],
+        center=(160, 80),
+        groups=pygame.sprite.LayeredDirty(),
     ),
     'glitchygames.ui.sliders.ColorWellSprite': lambda: ColorWellSprite(
         x=0, y=0, width=16, height=16, name='well'

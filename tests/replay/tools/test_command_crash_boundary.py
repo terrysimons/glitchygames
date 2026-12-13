@@ -16,7 +16,6 @@ import logging
 import os
 import signal
 import sys
-import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -27,15 +26,13 @@ from glitchygames.replay.tools import command
 from glitchygames.replay.tools.registry import Tool, ToolOption, run_game_flag_tool
 from glitchygames.scenes import Scene
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
+from tests.signal_handlers import LAUNCHER_SIGINT, sigint_as_launched
+from tests.wait_for_work import wait_for_exit, wait_until
 
 if TYPE_CHECKING:
     import argparse
     from pathlib import Path
 
-# How long the command may take to start its child, and to end once signalled
-COMMAND_DEADLINE_SECONDS = 60.0
-# How often a deadline loop looks again
-POLL_SECONDS = 0.05
 # A game that writes its process id next to itself, then never ends on its own
 SLEEPING_GAME_SOURCE = (
     PUBLISH_FILE_SOURCE
@@ -148,29 +145,24 @@ def child_is_running(*, process_id: int) -> bool:
     return True
 
 
-def wait_for_file(*, path: Path, deadline_seconds: float) -> str:
-    """Wait for a file to have text in it.
+def wait_for_file(*, path: Path) -> str:
+    """Wait for a file to have text in it (the hang backstop is ``WAIT_SECONDS``).
 
     Returns:
         Its text.
 
-    Raises:
-        AssertionError: If it has none by the deadline.
-
     """
-    deadline = time.monotonic() + deadline_seconds
-    while time.monotonic() < deadline:
-        if path.is_file() and (text := path.read_text(encoding='utf-8')):
-            return text
-        time.sleep(POLL_SECONDS)
-    message = f'{path} was never written'
-    raise AssertionError(message)
+    wait_until(
+        lambda: path.is_file() and path.read_text(encoding='utf-8'), what=f'{path} being written'
+    )
+    return path.read_text(encoding='utf-8')
 
 
 @POSIX_SIGNALS_ONLY
 @pytest.mark.parametrize('signal_number', [signal.SIGTERM, signal.SIGINT])
+@LAUNCHER_SIGINT
 def test_a_signal_stops_and_reaps_the_commands_child_and_exits_with_its_code(
-    tmp_path, signal_number
+    tmp_path, signal_number, launcher_ignores_sigint
 ):
     """SIGTERM or SIGINT to ``glitchygames record-trace``: the game it started is ended first.
 
@@ -181,6 +173,11 @@ def test_a_signal_stops_and_reaps_the_commands_child_and_exits_with_its_code(
     reap its game, then the group, the game in it, is killed), however the test stops, an
     interrupt before the game wrote its pid included. Killing the command alone left its game
     running (BUGS.md #275).
+
+    Also with SIGINT ignored where the command is started, as under a run launched with
+    ``cmd &``: ``start_command`` starts it with SIGINT at its default, so SIGINT still ends it
+    with 130 (it ended with SIGTERM's 143 from the cleanup's stop:
+    bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
     """
     game = tmp_path / 'sleeping_game.py'
     game.write_text(SLEEPING_GAME_SOURCE, encoding='utf-8')
@@ -189,23 +186,22 @@ def test_a_signal_stops_and_reaps_the_commands_child_and_exits_with_its_code(
     child_pid = 0
     with (tmp_path / 'command-output.txt').open('w', encoding='utf-8') as output:
         try:
-            running = start_command(
-                command=[
-                    sys.executable,
-                    '-m',
-                    'glitchygames',
-                    'record-trace',
-                    str(game),
-                    str(tmp_path / 'run.jsonl.gz'),
-                ],
-                environment=os.environ,
-                output=output,
-            )
-            child_pid = int(
-                wait_for_file(path=child_pid_file, deadline_seconds=COMMAND_DEADLINE_SECONDS)
-            )
+            with sigint_as_launched(ignored=launcher_ignores_sigint):
+                running = start_command(
+                    command=[
+                        sys.executable,
+                        '-m',
+                        'glitchygames',
+                        'record-trace',
+                        str(game),
+                        str(tmp_path / 'run.jsonl.gz'),
+                    ],
+                    environment=os.environ,
+                    output=output,
+                )
+            child_pid = int(wait_for_file(path=child_pid_file))
             os.kill(running.pid, signal_number)
-            status = running.wait(timeout=COMMAND_DEADLINE_SECONDS)
+            status = wait_for_exit(child=running, what='the command ending after its signal')
             child_left_running = child_is_running(process_id=child_pid)
         finally:
             if running is not None:

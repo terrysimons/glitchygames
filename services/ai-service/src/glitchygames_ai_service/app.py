@@ -1,6 +1,7 @@
 """The service: REST for models, status and docs, and a WebSocket for each game's live link."""
 
 import asyncio
+import contextlib
 import hmac
 import json
 import logging
@@ -17,17 +18,20 @@ from glitchygames_ai_service.schemas import (
     ErrorBody,
     ErrorResponse,
     LiveResponse,
+    ModelDescription,
     ModelList,
     ModelState,
     ReadyResponse,
     StatusResponse,
 )
 from glitchygames_ai_service.sessions import SessionTracker
-from glitchygames_ai_service.settings import ModelRole, Settings
+from glitchygames_ai_service.settings import ModelEntry, ModelRole, Settings
 from glitchygames_ai_service.workers import ModelUnavailableError, Workers
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+
+    from starlette.types import Receive, Scope, Send
 
 LOG = logging.getLogger(__name__)
 
@@ -78,21 +82,46 @@ class ServiceError(Exception):
         self.message = message
 
 
+class RequestClaim:
+    """One request's hold on a slot and on the models, given back once, however it ends."""
+
+    def __init__(self, *, slots: RequestSlots) -> None:
+        """Hold a slot.
+
+        Args:
+            slots: Where the slot goes back.
+
+        """
+        self.slots = slots
+        self.released = False
+
+    def release(self) -> None:
+        """Give the slot back. A second call does nothing, so every path may call it."""
+        if not self.released:
+            self.released = True
+            self.slots.give_back()
+
+
 class RequestSlots:
     """A limit on requests in progress: over it, refuse rather than build an unbounded queue."""
 
-    def __init__(self, *, limit: int) -> None:
+    def __init__(self, *, limit: int, tracker: SessionTracker) -> None:
         """Start with every slot free.
 
         Args:
             limit: How many requests may run at once.
+            tracker: Told of each request in flight: it uses the models, as a session does.
 
         """
         self.limit = limit
+        self.tracker = tracker
         self.in_use = 0
 
-    def take(self) -> None:
+    def take(self) -> RequestClaim:
         """Claim a slot.
+
+        Returns:
+            The claim, to release on every path (the response's own, for a stream).
 
         Raises:
             ServiceError: If every slot is in use.
@@ -105,10 +134,13 @@ class RequestSlots:
                 message='Every request slot is in use; try again shortly',
             )
         self.in_use += 1
+        self.tracker.request_started()
+        return RequestClaim(slots=self)
 
-    def release(self) -> None:
-        """Give a slot back."""
+    def give_back(self) -> None:
+        """Free a slot: only a claim calls this, once."""
         self.in_use -= 1
+        self.tracker.request_ended()
 
 
 def error_json(*, code: str, message: str) -> dict[str, Any]:
@@ -220,16 +252,52 @@ def workers_of(request: Request) -> Workers:
 WorkersDependency = Annotated[Workers, Depends(workers_of)]
 
 
+class ClaimedStreamingResponse(StreamingResponse):
+    """A streamed response that gives its request's claim back however the response ends.
+
+    Starlette sends the response's start before it first pulls from the body, so a client that is
+    gone by then leaves the body's generator never started, and a ``finally`` inside it never runs.
+    The claim is the response's, released when its ASGI call ends, whatever became of the body.
+    """
+
+    def __init__(
+        self,
+        content: AsyncIterator[bytes],
+        *,
+        claim: RequestClaim,
+        status_code: int,
+        media_type: str,
+    ) -> None:
+        """Hold the claim for the response's life.
+
+        Args:
+            content: The body.
+            claim: The request's claim.
+            status_code: The response's status.
+            media_type: The response's media type.
+
+        """
+        super().__init__(content, status_code=status_code, media_type=media_type)
+        self.claim = claim
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Send the response, then give the claim back."""
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.claim.release()
+
+
 async def stream_chat(
-    *, workers: Workers, url: str, body: dict[str, Any], slots: RequestSlots
+    *, workers: Workers, url: str, body: dict[str, Any], claim: RequestClaim
 ) -> StreamingResponse:
-    """Start a streamed chat request, holding its slot until the stream ends.
+    """Start a streamed chat request, holding its claim until the response ends.
 
     Args:
         workers: The model servers.
         url: The model server's chat URL.
         body: What to send it.
-        slots: Where the request's slot goes back.
+        claim: The request's claim, which the response gives back.
 
     Returns:
         The streaming response.
@@ -243,7 +311,6 @@ async def stream_chat(
             workers.client.build_request('POST', url, json=body), stream=True
         )
     except httpx2.HTTPError as error:
-        slots.release()
         raise worker_failed(error=error) from error
 
     async def forward() -> AsyncIterator[bytes]:
@@ -254,10 +321,13 @@ async def stream_chat(
                 yield chunk
         finally:
             await upstream.aclose()
-            slots.release()
+            claim.release()
 
-    return StreamingResponse(
-        forward(), status_code=upstream.status_code, media_type='text/event-stream'
+    return ClaimedStreamingResponse(
+        forward(),
+        status_code=upstream.status_code,
+        media_type='text/event-stream',
+        claim=claim,
     )
 
 
@@ -308,6 +378,54 @@ async def read_hello(*, websocket: WebSocket) -> dict[str, Any] | None:
     return None
 
 
+def models_are_ready(
+    *, models: list[ModelDescription], selected: tuple[ModelEntry, ...] | None
+) -> bool:
+    """Say whether every model a run started answers, a reasoning model among them.
+
+    Args:
+        models: Every installed model as it is now.
+        selected: The models the last start chose, or None when no start has named any.
+
+    Returns:
+        Whether they are ready. Before any run has named its models, a reasoning and an embedding
+        model must both answer.
+
+    """
+    if selected is None:
+        ready_roles = {model.role for model in models if model.state is ModelState.READY}
+        return {ModelRole.REASONING.value, ModelRole.EMBEDDING.value} <= ready_roles
+    selected_aliases = {model.alias for model in selected}
+    return any(model.role is ModelRole.REASONING for model in selected) and all(
+        model.state is ModelState.READY for model in models if model.id in selected_aliases
+    )
+
+
+def models_overall_state(*, models: list[ModelDescription]) -> ModelState:
+    """Sum up the models for the shutdown timers: is anything up, and has the set settled?
+
+    Args:
+        models: Every installed model as it is now.
+
+    Returns:
+        ``READY`` when the set has settled: some model answers and none is loading (the rest are
+        stopped, so a model that crashed leaves the others to be stopped). That holds on Linux,
+        where a crashed model waits 10 s (``RestartSec``) before it restarts and so reads stopped
+        between restarts; on macOS a model that crashed after more than 10 s of loading is
+        respawned at once (``ThrottleInterval`` only spaces spawns), reads loading throughout, and
+        only the loading cap ends the others' wait. ``STOPPED`` when every
+        one is stopped (nothing is left to stop). ``LOADING`` for anything else: one that is still
+        loading may yet need stopping, and a slow load must not start the unclaimed window.
+
+    """
+    states = {model.state for model in models}
+    if states <= {ModelState.STOPPED}:
+        return ModelState.STOPPED
+    if ModelState.LOADING not in states:
+        return ModelState.READY
+    return ModelState.LOADING
+
+
 def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every route, in one place
     """Build the service.
 
@@ -323,7 +441,10 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
     async def stop_models() -> None:
         """Run ``ai-service.sh stop``, which stops this service last."""
         process = await asyncio.create_subprocess_exec(str(settings.control_script), 'stop')
-        await process.wait()
+        returncode = await process.wait()
+        if returncode != 0:
+            # The models may be running still: the watcher sees them, and a later window stops them
+            LOG.warning('ai-service.sh stop exited with %s', returncode)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -331,10 +452,29 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
         application.state.sessions = SessionTracker(
             grace_seconds=settings.shutdown_grace_seconds,
             on_last_session_gone=stop_models,
+            unclaimed_seconds=settings.unclaimed_models_seconds,
         )
-        application.state.slots = RequestSlots(limit=settings.maximum_concurrent_requests)
-        yield
-        await application.state.workers.close()
+        application.state.slots = RequestSlots(
+            limit=settings.maximum_concurrent_requests, tracker=application.state.sessions
+        )
+
+        async def models_state() -> ModelState:
+            workers: Workers = application.state.workers
+            return models_overall_state(models=await workers.describe_all())
+
+        application.state.watcher = asyncio.create_task(
+            application.state.sessions.watch_readiness(
+                models_state=models_state, poll_seconds=settings.readiness_poll_seconds
+            )
+        )
+        try:
+            yield
+        finally:
+            application.state.watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await application.state.watcher
+            application.state.sessions.close()
+            await application.state.workers.close()
 
     application = FastAPI(
         title='GlitchyGames Local AI',
@@ -389,15 +529,7 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
         Before any run has named its models, a reasoning and an embedding model must both answer.
         """
         models = await workers.describe_all()
-        selected = workers.selected_models()
-        if selected is None:
-            ready_roles = {model.role for model in models if model.state is ModelState.READY}
-            ready = {ModelRole.REASONING.value, ModelRole.EMBEDDING.value} <= ready_roles
-        else:
-            selected_aliases = {model.alias for model in selected}
-            ready = any(model.role is ModelRole.REASONING for model in selected) and all(
-                model.state is ModelState.READY for model in models if model.id in selected_aliases
-            )
+        ready = models_are_ready(models=models, selected=workers.selected_models())
         return JSONResponse(
             status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
             content=ReadyResponse(ready=ready, models=models).model_dump(mode='json'),
@@ -447,7 +579,7 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
                 message='this machine has no embedding model',
             )
         slots: RequestSlots = request.app.state.slots
-        slots.take()
+        claim = slots.take()
         try:
             model = await workers.resolve(name=body.model, role=ModelRole.EMBEDDING)
             if body.dimensions is not None and body.dimensions != model.dimensions:
@@ -463,7 +595,7 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
         except httpx2.HTTPError as error:
             raise worker_failed(error=error) from error
         finally:
-            slots.release()
+            claim.release()
         return Response(
             content=response.content,
             status_code=response.status_code,
@@ -485,22 +617,26 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
         With ``stream``, the answer arrives as server-sent events, and disconnecting cancels it.
         """
         slots: RequestSlots = request.app.state.slots
-        slots.take()
+        claim = slots.take()
+        # Every path gives the claim back: a stream's response does it for itself, as it may end
+        # before its body starts (ClaimedStreamingResponse)
+        handed_to_the_response = False
         try:
             model = await workers.resolve(name=body.model, role=ModelRole.REASONING)
-        except ModelUnavailableError:
-            slots.release()
-            raise
-        url = f'{workers.base_url(model=model)}/v1/chat/completions'
-        worker_body = worker_chat_body(request=body, alias=model.alias)
-        if body.stream:
-            return await stream_chat(workers=workers, url=url, body=worker_body, slots=slots)
-        try:
+            url = f'{workers.base_url(model=model)}/v1/chat/completions'
+            worker_body = worker_chat_body(request=body, alias=model.alias)
+            if body.stream:
+                streaming = await stream_chat(
+                    workers=workers, url=url, body=worker_body, claim=claim
+                )
+                handed_to_the_response = True
+                return streaming
             response = await workers.client.post(url, json=worker_body)
         except httpx2.HTTPError as error:
             raise worker_failed(error=error) from error
         finally:
-            slots.release()
+            if not handed_to_the_response:
+                claim.release()
         return Response(
             content=response.content,
             status_code=response.status_code,

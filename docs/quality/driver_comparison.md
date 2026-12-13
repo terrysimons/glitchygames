@@ -156,6 +156,15 @@ every mixer start failed with `CoreAudio error (AudioQueueStart): -66681` (a 720
   the machine's own (not `dummy`: Wayland, X11 and x11-macos need no probe; not the Linux
   container). An error or a hang stops the session at once and says it is this machine's audio:
   run it again, or `sudo killall coreaudiod`.
+  On macOS the probe first saves the machine's audio state, because a coreaudiod restart destroys
+  it (2026-12-12: -66681 until a restart, cause unknown;
+  `bugs/2026-12-12-native-audio-probe-failed-and-evidence-was-lost.md`). The folder
+  `audio-failure-evidence/<UTC timestamp>/`, beside `plan.json` in the comparison's output, is named in the
+  message and holds coreaudiod's whole log for the last 15 minutes, the audio devices
+  (`system_profiler`), the installed HAL plug-ins with bundle id and version, the process
+  list, the macOS version and the probe's error. Read it before restarting anything. A collector
+  that fails or times out is recorded in `summary.json` and never changes the probe's result.
+  Not collectable without sudo: coreaudiod's client list. Linux and Windows collect nothing.
 - Tests found differing whose native-run failure says `CoreAudio error` or `mixer not
   initialized` are reported as "audio failed in N test(s)", never as frame differences. A test
   that fails for no-audio in another way (an assertion about a missing sound, with no message)
