@@ -8,9 +8,11 @@ format: a failure's text is its ``message`` attribute and its body.
 
 from __future__ import annotations
 
+import datetime as dt
 import io
 import json
 import os
+import plistlib
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +22,10 @@ from scripts import native_audio_health
 from scripts.driver_configurations import DriverPlan, PlannedConfiguration
 from scripts.native_audio_health import (
     AUDIO_UNAVAILABLE_MARKERS,
+    EVIDENCE_COMMANDS,
     classify_differing_tests,
+    collect_evidence,
+    installed_hal_plug_ins,
     junit_key,
     native_audio_configurations,
     probe_native_audio,
@@ -29,6 +34,7 @@ from scripts.native_audio_health import (
 )
 
 from glitchygames.exit_codes import ExitCode
+from glitchygames.process import CompletedProcess, TimeoutExpired
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,6 +42,13 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 COREAUDIO_FAILURE = 'pygame.error: CoreAudio error (AudioQueueStart): -66681'
+REAL_RUN_COMMAND = native_audio_health.run_command
+
+
+@pytest.fixture(autouse=True)
+def evidence_is_not_collected_unless_a_test_asks(mocker: Any) -> None:
+    """Keep a failing probe from running the machine's real log and profiler commands."""
+    mocker.patch.object(native_audio_health, 'is_macos', return_value=False)
 
 
 def write_junit(*, path: Path, cases: list[tuple[str, str, str | None]]) -> Path:
@@ -180,6 +193,222 @@ class TestRunProbe:
 
         assert code == ExitCode.SUCCESS
         assert not log.getvalue()
+
+
+FAILED_PROBE = native_audio_health.AudioProbeResult(
+    configuration='cocoa', working=False, detail=COREAUDIO_FAILURE
+)
+
+
+class FakeEvidenceCommands:
+    """The subprocess layer: evidence commands are faked, the probe's child is real."""
+
+    def __init__(self, *, failures: dict[str, BaseException] | None = None) -> None:
+        """Fake every evidence command; ``failures`` raises per program."""
+        self.failures = failures or {}
+        self.evidence_commands: list[tuple[str, ...]] = []
+
+    def __call__(self, **keywords: Any) -> CompletedProcess[str]:
+        command = tuple(keywords['command'])
+        if not command[0].startswith('/'):
+            return REAL_RUN_COMMAND(**keywords)
+        self.evidence_commands.append(command)
+        if command[0] in self.failures:
+            raise self.failures[command[0]]
+        assert keywords['timeout_seconds'] is not None
+        return CompletedProcess(args=command, returncode=0, stdout=f'output of {command[0]}')
+
+
+class TestEvidenceOfAFailedProbe:
+    """A native audio failure on macOS keeps the perishable state before anything restarts."""
+
+    def write_plan(self, *, tmp_path: Path) -> Path:
+        plan_path = tmp_path / 'plan.json'
+        plan_path.write_text(
+            plan_with(('cocoa', {'SDL_AUDIODRIVER': 'coreaudio'}, False)).model_dump_json(),
+            encoding='utf-8',
+        )
+        return plan_path
+
+    def failing_probe(self, mocker: Any, fake: FakeEvidenceCommands) -> None:
+        mocker.patch.object(native_audio_health, 'is_macos', return_value=True)
+        mocker.patch.object(native_audio_health, 'probe_native_audio', return_value=FAILED_PROBE)
+        mocker.patch.object(native_audio_health, 'run_command', side_effect=fake)
+
+    def test_a_failing_probe_writes_the_folder_and_names_it_in_its_message(
+        self, tmp_path: Path, mocker: Any
+    ) -> None:
+        fake = FakeEvidenceCommands()
+        self.failing_probe(mocker, fake)
+        log = io.StringIO()
+
+        code = run_probe(plan_path=self.write_plan(tmp_path=tmp_path), log=log)
+
+        assert code == ExitCode.SERVICE_UNAVAILABLE
+        (folder,) = (tmp_path / 'audio-failure-evidence').iterdir()
+        assert f'Evidence saved in {folder}' in log.getvalue()
+        assert log.getvalue().index('Evidence saved') < log.getvalue().index('killall coreaudiod')
+        for name, _ in EVIDENCE_COMMANDS:
+            assert (folder / name).read_text(encoding='utf-8').startswith('output of ')
+        summary = json.loads((folder / 'summary.json').read_text(encoding='utf-8'))
+        assert summary['probe_error'] == COREAUDIO_FAILURE
+        assert summary['configuration'] == 'cocoa'
+        assert summary['taken_at_utc']
+        assert summary['macos_version'] is not None
+        assert {outcome['status'] for outcome in summary['collectors']} == {'ok'}
+        assert (folder / 'hal-plug-ins.json').exists()
+
+    def test_the_commands_run_are_the_documented_ones(self, tmp_path: Path, mocker: Any) -> None:
+        fake = FakeEvidenceCommands()
+        self.failing_probe(mocker, fake)
+
+        run_probe(plan_path=self.write_plan(tmp_path=tmp_path), log=io.StringIO())
+
+        assert fake.evidence_commands[0] == (
+            '/usr/bin/log',
+            'show',
+            '--last',
+            '15m',
+            '--style',
+            'compact',
+            '--info',
+            '--debug',
+            '--predicate',
+            'process == "coreaudiod"',
+        )
+        assert ('/usr/sbin/system_profiler', 'SPAudioDataType', '-json') in fake.evidence_commands
+        assert len(fake.evidence_commands) == len(EVIDENCE_COMMANDS)
+
+    def test_a_collector_that_fails_or_times_out_is_recorded_and_the_exit_code_is_unchanged(
+        self, tmp_path: Path, mocker: Any
+    ) -> None:
+        fake = FakeEvidenceCommands(
+            failures={
+                '/usr/bin/log': TimeoutExpired(cmd='log', timeout=1.0),
+                '/bin/ps': FileNotFoundError('no ps'),
+            }
+        )
+        self.failing_probe(mocker, fake)
+        log = io.StringIO()
+
+        code = run_probe(plan_path=self.write_plan(tmp_path=tmp_path), log=log)
+
+        assert code == ExitCode.SERVICE_UNAVAILABLE
+        (folder,) = (tmp_path / 'audio-failure-evidence').iterdir()
+        statuses = {
+            outcome['name']: outcome['status']
+            for outcome in json.loads((folder / 'summary.json').read_text(encoding='utf-8'))[
+                'collectors'
+            ]
+        }
+        assert statuses['coreaudiod-log-15m.txt'].startswith('timed out')
+        assert 'no ps' in statuses['processes.txt']
+        assert statuses['audio-devices.json'] == 'ok'
+        assert 'Evidence saved in' in log.getvalue()
+
+    def test_a_collector_that_exits_non_zero_keeps_its_output(
+        self, tmp_path: Path, mocker: Any
+    ) -> None:
+        mocker.patch.object(
+            native_audio_health,
+            'run_command',
+            return_value=CompletedProcess(args=[], returncode=3, stdout='partial'),
+        )
+
+        folder = collect_evidence(output_directory=tmp_path, result=FAILED_PROBE, macos=True)
+
+        assert folder is not None
+        assert (folder / 'processes.txt').read_text(encoding='utf-8') == 'partial'
+        summary = json.loads((folder / 'summary.json').read_text(encoding='utf-8'))
+        assert {outcome['status'] for outcome in summary['collectors'][:-1]} == {'exited 3'}
+
+    def test_files_that_cannot_be_written_are_recorded_and_never_raised(
+        self, tmp_path: Path, mocker: Any
+    ) -> None:
+        mocker.patch.object(
+            native_audio_health,
+            'run_command',
+            return_value=CompletedProcess(args=[], returncode=0, stdout='text'),
+        )
+        folder = collect_evidence(output_directory=tmp_path, result=FAILED_PROBE, macos=True)
+        assert folder is not None
+        # Directories where the files go: each write fails, as a full or read-only disk would
+        for name in ('processes.txt', 'hal-plug-ins.json', 'summary.json'):
+            (folder / name).unlink()
+            (folder / name).mkdir()
+        mocker.patch.object(
+            native_audio_health.clock,
+            'raw_wall_clock_time',
+            return_value=dt.datetime.strptime(folder.name, '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.UTC),
+        )
+
+        assert (
+            collect_evidence(output_directory=tmp_path, result=FAILED_PROBE, macos=True) == folder
+        )
+
+    def test_a_passing_probe_writes_nothing(self, tmp_path: Path, mocker: Any) -> None:
+        fake = FakeEvidenceCommands()
+        self.failing_probe(mocker, fake)
+        mocker.patch.object(
+            native_audio_health,
+            'probe_native_audio',
+            return_value=native_audio_health.AudioProbeResult(configuration='cocoa', working=True),
+        )
+
+        code = run_probe(plan_path=self.write_plan(tmp_path=tmp_path), log=io.StringIO())
+
+        assert code == ExitCode.SUCCESS
+        assert not (tmp_path / 'audio-failure-evidence').exists()
+        assert not fake.evidence_commands
+
+    def test_other_platforms_collect_nothing(self, tmp_path: Path, mocker: Any) -> None:
+        fake = FakeEvidenceCommands()
+        self.failing_probe(mocker, fake)
+        mocker.patch.object(native_audio_health, 'is_macos', return_value=False)
+        log = io.StringIO()
+
+        code = run_probe(plan_path=self.write_plan(tmp_path=tmp_path), log=log)
+
+        assert code == ExitCode.SERVICE_UNAVAILABLE
+        assert not fake.evidence_commands
+        assert 'Evidence saved' not in log.getvalue()
+
+    def test_a_folder_that_cannot_be_made_is_not_an_error(self, tmp_path: Path) -> None:
+        blocker = tmp_path / 'audio-failure-evidence'
+        blocker.write_text('a file where the folder should go', encoding='utf-8')
+
+        assert collect_evidence(output_directory=tmp_path, result=FAILED_PROBE, macos=True) is None
+
+    def test_is_macos_reads_the_platform(self, mocker: Any) -> None:
+        mocker.stopall()
+        mocker.patch.object(sys, 'platform', 'darwin')
+        assert native_audio_health.is_macos()
+        mocker.patch.object(sys, 'platform', 'linux')
+        assert not native_audio_health.is_macos()
+
+    def test_hal_plug_ins_are_listed_with_bundle_id_and_version(self, tmp_path: Path) -> None:
+        good = tmp_path / 'Good.driver' / 'Contents'
+        good.mkdir(parents=True)
+        (good / 'Info.plist').write_bytes(
+            plistlib.dumps({
+                'CFBundleIdentifier': 'com.example.good',
+                'CFBundleShortVersionString': '1.2',
+                'CFBundleVersion': '34',
+            })
+        )
+        (tmp_path / 'Bad.driver').mkdir()
+
+        plug_ins = installed_hal_plug_ins(directories=[tmp_path, tmp_path / 'absent'])
+
+        by_path = {entry['path']: entry for entry in plug_ins}
+        good_entry = by_path[str(tmp_path / 'Good.driver')]
+        assert (good_entry['bundle_id'], good_entry['version'], good_entry['build']) == (
+            'com.example.good',
+            '1.2',
+            '34',
+        )
+        assert 'error' in by_path[str(tmp_path / 'Bad.driver')]
+        assert len(plug_ins) == 2
 
 
 class TestJunitKey:
