@@ -917,8 +917,24 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   `round_trips` under the 60 s "hung" backstop (the owner, 2026-12-12: stays as it is, no product
   change). `VoiceEventManager.stop_listening`'s join is now `voice.STOP_JOIN_SECONDS` (2.0 s, named
   as `ai_link.STOP_JOIN_SECONDS`); the voice tests patch it to a 60 s backstop. Other real-thread
-  waits against a deadline outside AI and voice: listed in
-  .ledger/briefs/item-ai-tests-wait-on-events-report.md (the sweep), not yet fixed.
+  waits against a deadline outside AI and voice: done 2026-12-12 on
+  `fix/tests-wait-on-the-works-event` (stacked on the AI branch): the audio tests (`test_live.py`,
+  `pending_callback.py`, `test_sound_cache.py`), the fatal-signal test, `test_compare_trace.py`,
+  and the child, thread and hook tests of `tests/test_child_process_guard.py`,
+  `test_per_test_limit.py`, `test_reproduce_process_stop_under_load.py`,
+  `test_patch_pre_push_hook.py`, `test_mirror_measurements.py`, `test_memory_guard.py`,
+  `test_measure_on_raspberry_pi.py`, `test_generate_complexity_graphs.py`,
+  `test_import_failure_threads.py`, `test_import_load_probe.py`, `test_module_removals.py` now
+  wait on the work's event (shared `tests/wait_for_work.py`), the deadline only a "hung" backstop.
+  Waits for the SIGINT branch (`fix/children-start-with-sigint-default`) to merge: `tests/test_process.py`,
+  `tests/replay/tools/test_command_crash_boundary.py`,
+  `tests/test_reproduce_orphaned_test_processes.py`, `tests/test_driver_comparison.py`. Left as
+  they are (not waits on work): the audio probes (`channel_fade_probe.py`, `live_pan_probe.py`,
+  `channel_fade_analysis.py`), the timer benchmarks, the stall-latency bounds in
+  `test_compare_trace.py` (they bound how fast the product stops a child; replacing them needs an
+  injectable clock in the product), the one-second hold in `test_per_test_limit.py`'s stand-in test
+  and the 0.3 s "asleep" pause in `test_reproduce_process_stop_under_load.py` (no event shows a
+  child inside its sleep).
 
 - **A game that quits during its link's launch still starts the AI service** (triage item 4.2 of
   bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md): the link checks the

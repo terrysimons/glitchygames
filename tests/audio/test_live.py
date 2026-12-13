@@ -17,7 +17,6 @@ import numpy as np
 import pygame
 import pytest
 
-from glitchygames import clock
 from glitchygames.audio import live
 from glitchygames.audio.effects import Tremolo
 from glitchygames.audio.instrument import Filter, Instrument
@@ -52,6 +51,7 @@ from tests.audio.pending_callback import (
     until_idle_with_a_chunk_queued,
 )
 from tests.audio.voice_support import LIBRARY_CHANNELS, LIVE_POOL, start_reserved_mixer
+from tests.wait_for_work import wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -1571,10 +1571,7 @@ class TestPendingEndCallback:
 
 
 def _wait_until_idle(channel):
-    deadline = clock.raw_counter_seconds() + RECORDING_TIMEOUT_SECONDS
-    while channel.get_busy():
-        assert clock.raw_counter_seconds() < deadline, 'the mixer is not playing'
-        clock.raw_sleep(0.01)
+    wait_until(lambda: not channel.get_busy(), what='the mixer to stop playing')
 
 
 class TestChunksHeardWhole:

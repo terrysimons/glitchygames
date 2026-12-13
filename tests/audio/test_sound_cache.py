@@ -778,29 +778,58 @@ def test_the_process_store_keeps_game_sounds_within_its_limit_least_recently_use
 
 
 def test_threads_asking_for_one_sound_compile_it_once(mocker):
-    """The per-key lock: whoever is first compiles, the others wait and read what it published."""
+    """The per-key lock: whoever is first compiles, the others wait and read what it published.
+
+    The first compile is held until every thread has asked for the sound's lock (each notes its
+    arrival), ordered by those arrivals, not by a sleep; the wait is only a hang backstop.
+    """
     import threading
-    import time
 
     from glitchygames.audio import library as library_module
     from glitchygames.engine_context import EngineContext
+    from tests.wait_for_work import WAIT_SECONDS, wait_until
 
+    thread_count = 4
+    arrivals: list[str] = []
+    everyone_arrived = threading.Event()
     real_compile = library_module.compile_sound
+    real_lock_for = library_module.SharedSoundCache.lock_for
 
-    def slow_compile(sound):
-        time.sleep(0.05)  # long enough for every thread to arrive
+    # Bound before the patch below, so a foreign thread that asks for a lock meanwhile gets it
+    threads: list[threading.Thread] = []
+
+    def note_arrival(cache, identity_key):
+        # Only this test's own threads: the patch is on the class, so any thread of the process
+        # asking for a lock would otherwise count
+        if threading.current_thread() in threads:
+            arrivals.append(identity_key)
+        return real_lock_for(cache, identity_key)
+
+    def compile_after_everyone_arrived(sound):
+        everyone_arrived.wait(timeout=WAIT_SECONDS)
         real_compile(sound)
 
-    compiles = mocker.patch.object(library_module, 'compile_sound', side_effect=slow_compile)
+    mocker.patch.object(
+        library_module.SharedSoundCache, 'lock_for', autospec=True, side_effect=note_arrival
+    )
+    compiles = mocker.patch.object(
+        library_module, 'compile_sound', side_effect=compile_after_everyone_arrived
+    )
 
     def request_in_a_context_of_its_own():
         with EngineContext(name='thread').active():
             library, _ = make_library()
             _request(library)
 
-    threads = [threading.Thread(target=request_in_a_context_of_its_own) for _ in range(4)]
+    threads.extend(
+        threading.Thread(target=request_in_a_context_of_its_own) for _ in range(thread_count)
+    )
     for thread in threads:
         thread.start()
+    try:
+        wait_until(lambda: len(arrivals) >= thread_count, what='every thread asking for the sound')
+    finally:
+        everyone_arrived.set()
     for thread in threads:
         thread.join()
 
