@@ -20,7 +20,7 @@ Credentials: `aws login --profile <profile>`; pass `--profile <profile>` after `
 the app with `KeyError: 'CDK_DEFAULT_ACCOUNT'`). `infra/` is its own uv project with
 its own `uv.lock` (its own workspace root, not a member: the engine's lock never holds the CDK):
 the CDK app (`glitchy_site.app`: stacks `GlitchyGamesDnsZones`, `GlitchyGamesSite`,
-`GlitchyGamesAiRedirect`, `GlitchyGamesSiteDeployRole`, `GlitchyGamesBudget`, all us-east-1), the
+`GlitchyGamesAiRedirect`, `GlitchyGamesSiteDeployRole`, `GlitchyGamesBudget`, `GlitchyGamesPerformanceData` (the performance bucket and its read and write roles, `performance_data_stack`; deploy steps in the README), all us-east-1), the
 viewer-request CloudFront Function both distributions run
 (`glitchy_site/functions/redirect_to_play.js`: every host but play.glitchy.games gets a 301
 there, path and query kept; directory URLs fetch their `index.html`) and the publisher
