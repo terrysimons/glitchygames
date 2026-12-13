@@ -6,6 +6,8 @@ Spec: docs/specs/2026-10-27-glitchy-games-website-design.md.
 from __future__ import annotations
 
 import dataclasses
+import operator
+import re
 
 import aws_cdk
 import pytest
@@ -235,6 +237,18 @@ COMPLETE_CONTEXT = {
     'circleci_project_id': 'project-id',
 }
 CIRCLECI_ISSUER = 'oidc.circleci.com/org/organization-id'
+# Every role CircleCI assumes trusts exactly this: the organization's audience, this project's
+# jobs building main of this repository, and a sub naming one ref (no crafted branch)
+MAIN_BRANCH_TRUST_CONDITION = {
+    'StringEquals': {f'{CIRCLECI_ISSUER}:aud': 'organization-id'},
+    'StringLike': {
+        f'{CIRCLECI_ISSUER}:sub': (
+            'org/organization-id/project/project-id/user/*'
+            '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main'
+        )
+    },
+    'StringNotLike': {f'{CIRCLECI_ISSUER}:sub': '*/vcs-ref/*/vcs-ref/*'},
+}
 
 
 def built_app(*, context: dict[str, str]) -> aws_cdk.App:
@@ -300,15 +314,123 @@ def test_the_deploy_role_trusts_only_this_projects_main_branch():
     assert role['Properties']['RoleName'] == 'glitchy-games-site-deploy'
     (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
     assert statement['Action'] == 'sts:AssumeRoleWithWebIdentity'
-    assert statement['Condition'] == {
-        'StringEquals': {f'{CIRCLECI_ISSUER}:aud': 'organization-id'},
-        'StringLike': {
-            f'{CIRCLECI_ISSUER}:sub': (
-                'org/organization-id/project/project-id/user/*'
-                '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main'
-            )
-        },
+    assert statement['Condition'] == MAIN_BRANCH_TRUST_CONDITION
+
+
+def iam_wildcard_matches(*, pattern: str, value: str) -> bool:
+    """Return whether IAM's ``StringLike`` would match ``value`` against ``pattern``.
+
+    IAM's ``*`` matches any run of characters, ``/`` included, and ``?`` exactly one; every
+    other character is literal. The pattern is translated to a regular expression rather than
+    given to ``fnmatch``, whose ``[...]`` sets IAM does not have.
+    """
+    expression = ''.join(
+        '.*' if character == '*' else '.' if character == '?' else re.escape(character)
+        for character in pattern
+    )
+    return re.fullmatch(expression, value, flags=re.DOTALL) is not None
+
+
+def trust_conditions_allow(
+    *, conditions: dict[str, dict[str, str]], claims: dict[str, str]
+) -> bool:
+    """Return whether a trust statement's conditions allow a token with these claims.
+
+    Every operator must hold (IAM ands them); an operator this evaluator does not know fails
+    the test rather than being skipped.
+
+    Raises:
+        AssertionError: The conditions use an operator this evaluator does not know.
+    """
+    evaluators = {
+        'StringEquals': operator.eq,
+        'StringLike': lambda pattern, value: iam_wildcard_matches(pattern=pattern, value=value),
+        'StringNotLike': lambda pattern, value: (
+            not iam_wildcard_matches(pattern=pattern, value=value)
+        ),
     }
+    for condition_operator, keys in conditions.items():
+        if condition_operator not in evaluators:
+            message = f'The evaluator does not know the condition operator {condition_operator}'
+            raise AssertionError(message)
+        for key, pattern in keys.items():
+            if not evaluators[condition_operator](pattern, claims[key]):
+                return False
+    return True
+
+
+def circleci_trust_statements() -> dict[str, dict]:
+    """Return the trust statement of every role CircleCI assumes, by role name."""
+    app = built_app(context=COMPLETE_CONTEXT)
+    statements = {}
+    for stack_name in ('GlitchyGamesSiteDeployRole', 'GlitchyGamesPerformanceData'):
+        template = stack_template(app=app, stack_name=stack_name)
+        for role in template.find_resources('AWS::IAM::Role').values():
+            (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
+            statements[role['Properties']['RoleName']] = statement
+    return statements
+
+
+MAIN_BRANCH_SUBJECT = (
+    'org/organization-id/project/project-id/user/user-id'
+    '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main'
+)
+
+
+@pytest.mark.parametrize(
+    ('subject', 'allowed'),
+    [
+        pytest.param(MAIN_BRANCH_SUBJECT, True, id='main'),
+        pytest.param(
+            'org/organization-id/project/project-id/user/user-id'
+            '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/x'
+            '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main',
+            False,
+            id='crafted-branch-ending-in-main',
+        ),
+        pytest.param(
+            MAIN_BRANCH_SUBJECT.replace('refs/heads/main', 'refs/heads/feature'),
+            False,
+            id='another-branch',
+        ),
+        pytest.param(
+            MAIN_BRANCH_SUBJECT.replace('refs/heads/main', 'refs/pull/1/head'),
+            False,
+            id='pull-request',
+        ),
+        pytest.param(
+            MAIN_BRANCH_SUBJECT.replace('project/project-id', 'project/another-project-id'),
+            False,
+            id='another-project',
+        ),
+        pytest.param(
+            MAIN_BRANCH_SUBJECT.replace(
+                'github.com/terrysimons/glitchygames', 'github.com/someone-else/glitchygames'
+            ),
+            False,
+            id='another-vcs-origin',
+        ),
+    ],
+)
+def test_every_circleci_role_trusts_only_main_branch_subjects(*, subject: str, allowed: bool):
+    """Evaluated as IAM evaluates them, the trust conditions admit only this project's main.
+
+    IAM's ``*`` spans ``/``, so the pattern alone would let a branch named
+    ``x/vcs-origin/<this repository>/vcs-ref/refs/heads/main`` through
+    (bugs/2026-12-13-circleci-trust-sub-wildcard-matches-crafted-branch.md).
+    """
+    statements = circleci_trust_statements()
+    assert sorted(statements) == [
+        'glitchy-games-site-deploy',
+        'glitchygames-performance-read',
+        'glitchygames-performance-write',
+    ]
+    claims = {f'{CIRCLECI_ISSUER}:aud': 'organization-id', f'{CIRCLECI_ISSUER}:sub': subject}
+
+    for role_name, statement in statements.items():
+        assert (
+            trust_conditions_allow(conditions=statement['Condition'], claims=claims) is allowed
+        ), role_name
 
 
 def test_an_existing_circleci_provider_is_reused():
@@ -488,8 +610,15 @@ def performance_role_statements(*, template: Template, role_name: str) -> tuple[
 
 
 def test_both_performance_roles_trust_only_this_projects_main_branch():
-    """Both roles trust the same main-branch jobs of this project as the deploy role."""
-    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+    """Both roles trust the same main-branch jobs of this project as the deploy role.
+
+    With no existing provider, the principal is the deploy-role stack's provider, read across
+    stacks from the output CDK publishes for it.
+    """
+    app = built_app(context=COMPLETE_CONTEXT)
+    template = stack_template(app=app, stack_name=PERFORMANCE_STACK)
+    deploy_role_template = stack_template(app=app, stack_name='GlitchyGamesSiteDeployRole')
+    (provider_id,) = deploy_role_template.find_resources('AWS::IAM::OIDCProvider')
 
     roles = template.find_resources('AWS::IAM::Role')
     assert (
@@ -497,16 +626,14 @@ def test_both_performance_roles_trust_only_this_projects_main_branch():
     )
     for role in roles.values():
         (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
+        assert statement['Effect'] == 'Allow'
         assert statement['Action'] == 'sts:AssumeRoleWithWebIdentity'
-        assert statement['Condition'] == {
-            'StringEquals': {f'{CIRCLECI_ISSUER}:aud': 'organization-id'},
-            'StringLike': {
-                f'{CIRCLECI_ISSUER}:sub': (
-                    'org/organization-id/project/project-id/user/*'
-                    '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main'
-                )
-            },
-        }
+        assert statement['Condition'] == MAIN_BRANCH_TRUST_CONDITION
+        stack_output = statement['Principal']['Federated']['Fn::GetStackOutput']
+        assert stack_output['StackName'] == 'GlitchyGamesSiteDeployRole'
+        assert stack_output['Region'] == 'us-east-1'
+        provider_output = deploy_role_template.find_outputs(stack_output['OutputName'])
+        assert provider_output[stack_output['OutputName']]['Value'] == {'Ref': provider_id}
 
 
 def bucket_resources(*, template: Template) -> tuple[dict, list[dict]]:

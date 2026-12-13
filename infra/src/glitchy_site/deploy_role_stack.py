@@ -85,6 +85,10 @@ def main_branch_jobs_principal(
         conditions={
             'StringEquals': {f'{issuer}:aud': organization_id},
             'StringLike': {f'{issuer}:sub': main_branch_jobs},
+            # IAM's * spans /, so the user's * could absorb a branch named
+            # x/vcs-origin/<this repository>/vcs-ref/refs/heads/main; a genuine sub holds
+            # /vcs-ref/ once (bugs/2026-12-13-circleci-trust-sub-wildcard-matches-crafted-branch.md)
+            'StringNotLike': {f'{issuer}:sub': '*/vcs-ref/*/vcs-ref/*'},
         },
     )
 
