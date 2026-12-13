@@ -874,6 +874,39 @@ def fresh_random_streams():
     default_context().reset_value(slot=randomness.ENGINE_RANDOM_STATE_SLOT)
 
 
+# The failed report's section and junit property that name a master seed the test drew
+DRAWN_SEED_SECTION = 'drawn random seed'
+DRAWN_SEED_PROPERTY = 'drawn_random_seed'
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Name the master seed a failed test drew from secrets, so the failure can be replayed.
+
+    fresh_random_streams leaves every test unseeded, so a test that never sets a seed plays a
+    new game each run (bugs/2026-12-12-zombies-yard-test-played-the-zombies.md). The report runs
+    before fixture teardown, so the seed is still the test's (``randomness.drawn_master_seed``:
+    None for a seed the test gave). It goes in a report section, printed with the failure, and
+    in the test's user properties (as ``record_property`` adds them): the junit file CI keeps
+    writes those from the teardown report, so the seed survives a long log that was cut. Only
+    the default engine context is read: a seed drawn inside a context the test made itself is
+    not reported.
+    """
+    report = yield
+    drawn_seed = randomness.drawn_master_seed() if report.failed else None
+    if drawn_seed is not None:
+        note = (
+            f'master seed {drawn_seed}, drawn at random: replay with '
+            f'glitchygames.randomness.reset_streams(seed={drawn_seed}) before the test draws'
+        )
+        report.sections.append((DRAWN_SEED_SECTION, note))
+        item.user_properties.append((DRAWN_SEED_PROPERTY, drawn_seed))
+    del call
+    return report
+
+
 @pytest.fixture(autouse=True)
 def reset_engine_sources():
     """Give every test fresh live doors and reset them afterwards (glitchygames/sources.py).

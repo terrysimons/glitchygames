@@ -21,6 +21,7 @@ from glitchygames.randomness import (
     RANDOM_STREAM_KIND,
     SEED_BITS,
     capture_stream_states,
+    drawn_master_seed,
     engine_random,
     engine_random_seed,
     numpy_stream,
@@ -176,6 +177,65 @@ class TestMasterSeed:
 
         assert generator is random_stream('shake')
         assert engine_random_seed() == 42
+
+
+class TestDrawnMasterSeed:
+    """drawn_master_seed() names the master seed only when it came from secrets."""
+
+    def test_nothing_is_drawn_before_anything_seeds(self):
+        """An unseeded context has drawn no seed."""
+        assert drawn_master_seed() is None
+
+    def test_a_stream_used_unseeded_reports_the_seed_it_drew(self, mocker):
+        """A stream's first use draws the master seed from secrets: that seed is reported."""
+        mocker.patch.object(randomness.secrets, 'randbits', return_value=42)
+
+        random_stream('shake')
+
+        assert drawn_master_seed() == engine_random_seed() == 42
+
+    def test_seed_engine_random_without_a_seed_reports_the_seed_it_drew(self):
+        """The engine's own draw at startup counts the same as a stream's."""
+        drawn = seed_engine_random()
+
+        assert drawn_master_seed() == drawn
+
+    @pytest.mark.parametrize(
+        'give_a_seed',
+        [
+            lambda: reset_streams(seed=TEST_SEED),
+            lambda: seed_engine_random(seed=TEST_SEED),
+        ],
+        ids=['reset_streams', 'seed_engine_random'],
+    )
+    def test_a_given_seed_reports_nothing(self, give_a_seed):
+        """A seed given, before or after a draw, is known to whoever gave it: nothing to report."""
+        give_a_seed()
+        assert drawn_master_seed() is None
+
+        seed_engine_random()
+        give_a_seed()
+
+        assert drawn_master_seed() is None
+
+    def test_a_restore_of_the_drawn_seed_still_reports_it(self):
+        """In-game playback restores the start's states: the run still plays the drawn seed."""
+        drawn = seed_engine_random()
+        states = capture_stream_states()
+        reset_streams(seed=TEST_SEED)
+
+        restore_stream_states(states=states)
+
+        assert drawn_master_seed() == drawn
+
+    def test_a_draw_in_another_context_is_not_this_contexts(self):
+        """Each engine context keeps its own drawn seed, as it keeps its own master seed."""
+        reset_streams(seed=TEST_SEED)
+        with EngineContext(name='drawn-seed').active():
+            drawn = seed_engine_random()
+            assert drawn_master_seed() == drawn
+
+        assert drawn_master_seed() is None
 
 
 class TestStreamStates:
