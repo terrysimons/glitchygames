@@ -19,6 +19,13 @@ launched that way stops once, before any test, with the cause and the fix. Once:
 ``pytest_sessionstart`` runs before xdist's (``trylast``), which spawns the workers, so under
 ``-n`` the controller stops the run before any worker exists (and a worker inherits the
 controller's dispositions). Tests: tests/test_inherited_signals_guard.py (under ``-n 2`` too).
+
+On Windows the check runs and finds nothing, because nothing there can make it true: a signal
+disposition is the C runtime's, which starts every process at the defaults, so a run never
+starts with SIGINT or SIGTERM ignored however it was launched. Windows' inherited console
+Ctrl-C flag (``SetConsoleCtrlHandler(NULL, TRUE)``) is a different thing, which ``signal``
+cannot see; it does not matter here, because ``stop_command`` terminates a Windows child and
+sends it no signal.
 """
 
 from __future__ import annotations

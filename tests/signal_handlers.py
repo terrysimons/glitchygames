@@ -7,13 +7,15 @@ somewhere unrelated.
 
 ``sigint_as_launched`` (with ``LAUNCHER_SIGINT``) starts a child as a run launched with
 ``cmd &`` would: with SIGINT ignored, which the child inherits
-(bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
+(bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md). POSIX only: a Windows child
+inherits no ignored signal (``IGNORED_SIGNALS_REACH_A_CHILD_ON_POSIX_ONLY``).
 """
 
 from __future__ import annotations
 
 import contextlib
 import signal
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -27,11 +29,27 @@ ISOLATED_SIGNAL_NAMES = ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK')
 
 type SignalHandler = Callable[[int, FrameType | None], object] | int | signal.Handlers | None
 
+# A child started with a signal ignored here starts with it ignored on POSIX only: on Windows a
+# signal disposition is the C runtime's, which starts every process at the defaults (Microsoft's
+# CRT signal() reference: "Signal settings are not preserved in child processes"), so the child's
+# Python installs its KeyboardInterrupt handler whatever this process ignores. CI #356's Windows
+# job showed it: a run started inside sigint_as_launched(ignored=True) ran its test.
+IGNORED_SIGNALS_REACH_A_CHILD_ON_POSIX_ONLY = pytest.mark.skipif(
+    sys.platform == 'win32',
+    reason='a Windows child inherits no ignored signal (the C runtime starts it at the defaults)',
+)
+
 # Each test it marks runs twice: once with SIGINT at its default where the test starts its child,
 # and once with SIGINT ignored there, as under a shell's ``cmd &`` without job control (POSIX
-# ignores SIGINT and SIGQUIT for such a command, and every process it starts inherits that)
+# ignores SIGINT and SIGQUIT for such a command, and every process it starts inherits that). The
+# ignored case is POSIX only: on Windows its child would start at the default anyway, so the case
+# would pass without testing anything.
 LAUNCHER_SIGINT = pytest.mark.parametrize(
-    'launcher_ignores_sigint', [False, True], ids=['sigint-default', 'sigint-ignored']
+    'launcher_ignores_sigint',
+    [
+        pytest.param(False, id='sigint-default'),
+        pytest.param(True, id='sigint-ignored', marks=IGNORED_SIGNALS_REACH_A_CHILD_ON_POSIX_ONLY),
+    ],
 )
 
 

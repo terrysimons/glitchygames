@@ -205,6 +205,10 @@ bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
   `test_driver_comparison.py`'s `TestStoppingTheNativeRun`, and
   `test_reproduce_orphaned_test_processes.py`'s `TestTrials`) also run with SIGINT ignored where
   they start their child (`tests/signal_handlers.py`, `LAUNCHER_SIGINT`).
+- All of this is POSIX. On Windows a signal disposition belongs to the C runtime, which starts
+  every process at the defaults, so no run or child starts with a stop signal ignored. The guard
+  finds nothing there, and the tests that start a child with SIGINT ignored skip
+  (`IGNORED_SIGNALS_REACH_A_CHILD_ON_POSIX_ONLY`).
 
 ## A host sleep
 

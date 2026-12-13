@@ -14,7 +14,10 @@ from pathlib import Path
 import pytest
 
 from tests.inherited_signals_guard import ignored_stop_signals, ignored_stop_signals_message
-from tests.signal_handlers import sigint_as_launched
+from tests.signal_handlers import (
+    IGNORED_SIGNALS_REACH_A_CHILD_ON_POSIX_ONLY,
+    sigint_as_launched,
+)
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -112,13 +115,15 @@ def run_one_test_through_the_harness(
         )
 
 
+@IGNORED_SIGNALS_REACH_A_CHILD_ON_POSIX_ONLY
 @XDIST_MODES
 def test_a_run_started_with_sigint_ignored_stops_once_with_the_cause(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, xdist_arguments
 ) -> None:
     """Started as ``cmd &`` starts it: no test runs, and the cause and fix are said once.
 
-    Under xdist, before any worker is spawned: none is named in the output.
+    Under xdist, before any worker is spawned: none is named in the output. POSIX only: on Windows
+    the run would start with SIGINT at its default whatever this process ignores.
     """
     result = run_one_test_through_the_harness(
         pytester=pytester,
