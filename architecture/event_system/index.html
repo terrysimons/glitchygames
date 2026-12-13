@@ -6772,7 +6772,17 @@ suppresses it (<code>src/glitchygames/scenes/scene.py</code>). Four it defines i
 <li><code>on_fps_event</code> forwards to the active scene.</li>
 <li><code>on_game_event</code> is not forwarded: it calls the callback registered for the event's subtype
   (see <a href="#extending-gameevent-in-your-game">Extending GAMEEVENT</a>).</li>
-<li><code>on_quit_event</code> sets <code>quit_requested</code> and does not forward.</li>
+<li><code>on_quit_event</code> asks the active scene first (<code>Scene.agrees_to_quit(event)</code>), then sets
+  <code>quit_requested</code> unless the scene said no; it does not forward. Every QUIT comes here: the
+  window's close button and Cmd+Q on macOS (<abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> sends both as QUIT), the QUIT a scene posts when
+  Q or Esc is released with nothing focused, and <code>scene_manager.quit()</code>. The default
+  <code>agrees_to_quit</code> says yes, so a game quits as it always has; a scene with something to lose (an
+  editor's unsaved work) says no, asks the player (for example with
+  <code>glitchygames.ui.dialogs.ConfirmationDialogScene</code>), and quits later by calling
+  <code>scene_manager.quit()</code> once the answer is yes. The dialog scenes in <code>ui/dialogs.py</code> pass the
+  question on to the scene they were shown over. Signals (the engine's own handlers) and a
+  supervisor or harness that sets <code>quit_requested</code> itself never come here, so nothing automated
+  can be held up.</li>
 </ul>
 <pre class="mermaid"><code>flowchart LR
     subgraph ENGINE_FORWARDING["Engine"]
@@ -6815,6 +6825,13 @@ calls <code>switch_to_scene(next_scene)</code>, which:</p>
 <p>A <code>next_scene</code> of <code>None</code> means no switch is pending; it never ends the game. A scene that
 names itself is treated the same way and reset to <code>None</code> (a scene referring to itself is a
 reference cycle, which only the cycle collector frees). A scene ends the run with <code>self.scene_manager.quit()</code>, which posts a QUIT event.</p>
+<p>A scene whose class sets <code>PAUSES_PREVIOUS_SCENE = True</code> (the shared pause screen, and every dialog
+scene in <code>ui/dialogs.py</code>) is shown over the scene before it instead: that scene is paused, not
+cleaned up, and coming back to it does not run its <code>setup()</code> again. A scene shown over another
+that it returns to must pause it: a <code>setup()</code> run again on the way back loses the scene's state
+(Bitmappy's reopened its <code>--file</code> over the drawing:
+<code>bugs/2026-12-07-dialogs-rerun-editor-setup.md</code>; <code>tests/ui/test_dialogs.py</code> checks every dialog
+kind).</p>
 <p>The following diagram shows what user actions trigger each scene transition
 in the Bitmappy pixel art editor. The editor is Bitmappy's; the dialogs are the engine's:</p>
 <pre class="mermaid"><code>stateDiagram-v2
@@ -6827,6 +6844,7 @@ in the Bitmappy pixel art editor. The editor is Bitmappy's; the dialogs are the 
         state "NewCanvasDialogScene" as NewCanvasDialogScene
         state "DeleteFrameDialogScene" as DeleteFrameDialogScene
         state "DeleteAnimationDialogScene" as DeleteAnimationDialogScene
+        state "ConfirmationDialogScene (the quit prompt)" as ConfirmationDialogScene
     }
 
     [*] --&gt; BitmapEditorScene : GameEngine.start()
@@ -6843,7 +6861,12 @@ in the Bitmappy pixel art editor. The editor is Bitmappy's; the dialogs are the 
     DeleteFrameDialogScene --&gt; BitmapEditorScene : User confirms or cancels
     DeleteAnimationDialogScene --&gt; BitmapEditorScene : User confirms or cancels
 
-    BitmapEditorScene --&gt; [*] : User closes window (QUIT), or releases Q/Escape with nothing focused</code></pre>
+    BitmapEditorScene --&gt; [*] : Any quit (window close, Cmd+Q, Q/Escape released, controller Back) with nothing unsaved
+    BitmapEditorScene --&gt; ConfirmationDialogScene : Any quit with unsaved changes (the editor is paused)
+    ConfirmationDialogScene --&gt; BitmapEditorScene : Cancel (Esc, controller B)
+    ConfirmationDialogScene --&gt; SaveDialogScene : Save...
+    ConfirmationDialogScene --&gt; [*] : Quit without saving
+    SaveDialogScene --&gt; [*] : Saved, from the quit prompt</code></pre>
 <p>Every transition goes through <code>SceneManager.switch_to_scene()</code>. Dialog scenes
 (<code>src/glitchygames/ui/dialogs.py</code>) store a reference to <code>previous_scene</code> so they can
 return to the editor when the user confirms or cancels. The SceneManager itself is one per engine context — there is only
@@ -6973,7 +6996,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 11, 2026 06:29:29 UTC">December 11, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 13, 2026 06:35:19 UTC">December 13, 2026</span>
   </span>
 
     
