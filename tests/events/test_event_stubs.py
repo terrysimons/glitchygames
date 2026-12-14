@@ -37,6 +37,7 @@ from glitchygames.events import (
     TouchFingerEvent,
     UnhandledEventError,
     VideoResizeEvent,
+    WindowDisplayChangedEvent,
     WindowEvent,
     WindowGeometryEvent,
 )
@@ -206,6 +207,14 @@ class TestWindowEventStubs:
         event = WindowEvent(pygame.WINDOWTAKEFOCUS)
         with pytest.raises(UnhandledEventError):
             stub.on_window_take_focus_event(event)
+
+    def test_on_window_display_changed_event_raises(self, mocker):
+        """on_window_display_changed_event should raise UnhandledEventError."""
+        mocker.patch('glitchygames.events.base.LOG.error')
+        stub = _create_stub_with_options(WindowEventStubs)
+        event = WindowDisplayChangedEvent(pygame.WINDOWDISPLAYCHANGED, display_index=1)
+        with pytest.raises(UnhandledEventError):
+            stub.on_window_display_changed_event(event)
 
 
 class TestJoystickEventStubs:
@@ -872,6 +881,14 @@ class TestKeyboardEventStubs:
         event = KeyEvent(pygame.KEYUP, key=pygame.K_a, mod=0)
         with pytest.raises(UnhandledEventError):
             stub.on_key_up_event(event)
+
+    def test_on_keymap_changed_event_raises(self, mocker):
+        """on_keymap_changed_event should raise UnhandledEventError."""
+        mocker.patch('glitchygames.events.base.LOG.error')
+        stub = _create_stub_with_options(KeyboardEventStubs)
+        event = HashableEvent(pygame.KEYMAPCHANGED)
+        with pytest.raises(UnhandledEventError):
+            stub.on_keymap_changed_event(event)
 
     def test_on_key_chord_up_event_raises(self, mocker):
         """on_key_chord_up_event should raise UnhandledEventError."""

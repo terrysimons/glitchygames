@@ -252,13 +252,9 @@ SDL_JOYBATTERYUPDATED_VALUE = 0x607
 # fails test_every_event_type_pygame_names_is_handled_or_deliberately_ignored
 DELIBERATELY_IGNORED_EVENT_TYPES = {
     pygame.NOEVENT: 'SDL never delivers it: there is nothing to handle',
-    pygame.LOCALECHANGED: 'no game defines on_locale_changed_event; nothing could receive it',
-    pygame.CLIPBOARDUPDATE: 'no game defines on_clipboard_update_event; clipboard reads are pulled',
     pygame.RENDER_TARGETS_RESET: 'the engine draws on surfaces, not SDL render targets',
     pygame.RENDER_DEVICE_RESET: 'the engine draws on surfaces, not an SDL render device',
-    pygame.KEYMAPCHANGED: 'no handler exists for it; key bindings use scancodes, which it keeps',
     pygame.MULTIGESTURE: 'no handler exists for it; touch games read FINGER* events',
-    pygame.WINDOWDISPLAYCHANGED: 'no handler exists for it; the engine reads the display on use',
     pygame.WINDOWICCPROFCHANGED: 'no handler exists for it; the engine does no color management',
 }
 # Fields the handlers read, for the types whose handlers fail without them (a real SDL event
@@ -273,6 +269,7 @@ DISPATCH_FIELDS = {
     pygame.CONTROLLERDEVICEADDED: {'device_index': 77},
     pygame.CONTROLLERDEVICEREMOVED: {'instance_id': 77},
     pygame.CONTROLLERDEVICEREMAPPED: {'instance_id': 77},
+    pygame.WINDOWDISPLAYCHANGED: {'display_index': 0, 'window': None},
 }
 # SDL types pygame-ce 2.5.8 names nothing for, found arriving unnamed by pushing each with
 # SDL_PushEvent (bugs/2026-12-07-joystick-battery-event-counted-as-unhandled.md): the sweep's
@@ -528,6 +525,25 @@ def _on_a_driver_with_a_desktop(mocker, *, desktop_size: tuple[int, int]) -> Non
     mocker.patch('pygame.display.get_desktop_sizes', return_value=[desktop_size])
 
 
+def _on_a_driver_with_desktops(mocker, *, desktop_sizes: list[tuple[int, int]]) -> None:
+    """Make the window check see a real driver with several displays (the window stays dummy's)."""
+    mocker.patch('glitchygames.screen_fit.video_driver_name', return_value='cocoa')
+    mocker.patch('pygame.display.get_desktop_sizes', return_value=desktop_sizes)
+
+
+def _move_the_window_to_display(engine, *, display_index: int) -> None:
+    """Hand the engine the WINDOWDISPLAYCHANGED SDL sends when the window reaches a display."""
+    from glitchygames.events.window import WindowEventManager
+
+    engine.scene_manager.active_scene = EngineTestGame(options={})
+    engine.window_manager = WindowEventManager(game=engine.scene_manager)
+    engine.process_window_event(
+        events.WindowDisplayChangedEvent(
+            pygame.WINDOWDISPLAYCHANGED, display_index=display_index, window=None
+        )
+    )
+
+
 def _resize_the_window(engine, *, size: tuple[int, int]) -> None:
     """Resize the open window, then hand the engine the WINDOWSIZECHANGED event SDL sends."""
     from glitchygames.backgrounds import paint_default_background
@@ -658,6 +674,86 @@ class TestTheWindowLargerThanTheDesktopWarning:
             set_render_target(surface=None)
 
         assert pygame.display.get_window_size()[0] > 640
+        assert _window_larger_than_desktop_warnings(caplog) == []
+
+
+class TestTheWindowMovedToAnotherDisplay:
+    """A window moved to another display is checked against that display's desktop.
+
+    pygame opens the window on display 0, and the check read display 0 for the whole run: a
+    window dragged to a smaller monitor ran off its edge unnoticed, and one dragged from a small
+    monitor to a large one was still judged by the small one (the 2026-12-13 event audit, gap 1).
+    """
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (800x600) is larger than the desktop (640x480)',
+    )
+    def test_moving_to_a_smaller_display_warns(self, mocker, caplog):
+        """An 800x600 window fits display 0 (1920x1080) and warns once moved to a 640x480 one."""
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(1920, 1080), (640, 480)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            assert _window_larger_than_desktop_warnings(caplog) == []
+            _move_the_window_to_display(engine, display_index=1)
+
+        warnings = _window_larger_than_desktop_warnings(caplog)
+        assert len(warnings) == 1
+        assert '640x480' in warnings[0].getMessage()
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (800x600) is larger than the desktop (640x480)',
+    )
+    def test_a_resize_after_the_move_is_checked_against_the_new_display(self, mocker, caplog):
+        """Opened on a 640x480 display 0 (warned), moved to a large display 1, a resize fits it."""
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(640, 480), (1920, 1080)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _move_the_window_to_display(engine, display_index=1)
+            _resize_the_window(engine, size=(1000, 700))
+
+        # Only the opening's warning: neither the move nor the resize is past display 1's edge
+        assert len(_window_larger_than_desktop_warnings(caplog)) == 1
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', 'The window (800x600) is larger than the desktop (640x480)'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', 'The window (800x600) is larger than the desktop (700x500)'
+    )
+    def test_each_too_small_display_is_named_once(self, mocker, caplog):
+        """The same window on two displays too small for it warns once for each desktop.
+
+        The warnings were kept by window size alone, so the second display, as small, went
+        unreported and the only warning named the first display's desktop.
+        """
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(1920, 1080), (640, 480), (700, 500)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _move_the_window_to_display(engine, display_index=1)
+            _move_the_window_to_display(engine, display_index=2)
+            _move_the_window_to_display(engine, display_index=1)
+
+        warnings = [record.getMessage() for record in _window_larger_than_desktop_warnings(caplog)]
+        assert [message.split('desktop ')[1][:9] for message in warnings] == [
+            '(640x480)',
+            '(700x500)',
+        ]
+
+    def test_a_display_this_machine_does_not_have_is_not_checked(self, mocker, caplog):
+        """A display index past this machine's displays (a recording's) neither warns nor fails."""
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(1920, 1080)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _move_the_window_to_display(engine, display_index=3)
+
         assert _window_larger_than_desktop_warnings(caplog) == []
 
 

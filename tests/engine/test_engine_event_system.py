@@ -155,6 +155,35 @@ class NativeWindowMessagesScene(RecordingScene):
     NATIVE_WINDOW_MESSAGES = True
 
 
+class EnvironmentRecordingScene(RecordingScene):
+    """A game that also records the display, clipboard, locale and keymap events."""
+
+    NAME = 'EnvironmentRecordingScene'
+
+    def on_window_display_changed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_window_display_changed_event', event))
+
+    def on_clipboard_update_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_clipboard_update_event', event))
+
+    def on_locale_changed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_locale_changed_event', event))
+
+    def on_keymap_changed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_keymap_changed_event', event))
+
+
+class QuietScene(Scene):
+    """A game that defines no event handler of its own: Scene's defaults answer."""
+
+    NAME = 'QuietScene'
+    VERSION = '1.0'
+
+
 class MidiRecordingScene(RecordingScene):
     """A game that also records the MIDI events the engine routes to it."""
 
@@ -236,6 +265,30 @@ def midi_engine(mocker):
 
     """
     yield from constructed_engine(mocker=mocker, game=MidiRecordingScene)
+
+
+@pytest.fixture
+def environment_engine(mocker):
+    """Construct a real engine for a game with the display, clipboard, locale and keymap hooks.
+
+    Yields:
+        GoldenTraceEngine: The engine, constructed (not started).
+
+    """
+    yield from constructed_engine(mocker=mocker, game=EnvironmentRecordingScene)
+
+
+@pytest.fixture
+def quiet_engine(mocker):
+    """Construct a real engine, failing on unhandled events, for a game with no handlers.
+
+    Yields:
+        GoldenTraceEngine: The engine, constructed (not started).
+
+    """
+    yield from constructed_engine(
+        mocker=mocker, game=QuietScene, arguments=('--no-unhandled-events',)
+    )
 
 
 @pytest.fixture
@@ -463,6 +516,69 @@ class TestEngineEventSystem:
 
         assert handled is True
         assert scene.received_handler_names() == ['on_window_take_focus_event']
+
+    def test_the_display_clipboard_locale_and_keymap_events_reach_the_scenes_handlers(
+        self, environment_engine
+    ):
+        """WINDOWDISPLAYCHANGED, CLIPBOARDUPDATE, LOCALECHANGED and KEYMAPCHANGED reach the scene.
+
+        Each was declined by the engine (counted as unhandled, never delivered), so a game could
+        not learn that its window moved to another display, the clipboard or the locale changed,
+        or the keyboard layout changed (the 2026-12-13 pygame event audit, gaps 1, 3 and 5).
+        """
+        environment_engine.install_game(scene_class=EnvironmentRecordingScene)
+        pygame.event.clear()
+        scene = environment_engine.scene_manager.active_scene
+
+        handled = process_posted(
+            environment_engine,
+            [
+                pygame.event.Event(pygame.WINDOWDISPLAYCHANGED, display_index=1, window=None),
+                pygame.event.Event(pygame.CLIPBOARDUPDATE),
+                pygame.event.Event(pygame.LOCALECHANGED),
+                pygame.event.Event(pygame.KEYMAPCHANGED),
+            ],
+        )
+
+        assert handled is True
+        assert scene.received_handler_names() == [
+            'on_window_display_changed_event',
+            'on_clipboard_update_event',
+            'on_locale_changed_event',
+            'on_keymap_changed_event',
+        ]
+        display_changed = scene.received[0][1]
+        assert isinstance(display_changed, events.WindowDisplayChangedEvent)
+        assert display_changed.display_index == 1
+        assert not set(environment_engine.unhandled_events) & {
+            pygame.WINDOWDISPLAYCHANGED,
+            pygame.CLIPBOARDUPDATE,
+            pygame.LOCALECHANGED,
+            pygame.KEYMAPCHANGED,
+        }
+
+    def test_a_game_without_those_handlers_takes_them_silently(self, quiet_engine):
+        """A game that defines none of the four hooks gets Scene's own, which never raise.
+
+        As for the window events and USEREVENT: these arrive whatever the game does (the player
+        copies text in another program, drags the window to another monitor), so under
+        ``--no-unhandled-events`` a game that ignores them must not fail.
+        """
+        assert quiet_engine.options['no_unhandled_events'] is True
+        quiet_engine.install_game(scene_class=QuietScene)
+        pygame.event.clear()
+
+        handled = process_posted(
+            quiet_engine,
+            [
+                pygame.event.Event(pygame.WINDOWDISPLAYCHANGED, display_index=0, window=None),
+                pygame.event.Event(pygame.CLIPBOARDUPDATE),
+                pygame.event.Event(pygame.LOCALECHANGED),
+                pygame.event.Event(pygame.KEYMAPCHANGED),
+            ],
+        )
+
+        assert handled is True
 
     def test_midi_events_reach_the_scenes_midi_handlers(self, midi_engine):
         """MIDIIN and MIDIOUT reach on_midi_in/out_event through the MIDI manager.

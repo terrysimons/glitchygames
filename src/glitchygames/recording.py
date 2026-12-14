@@ -188,7 +188,8 @@ plays a recording to a rebuilt scene, each recorded frame holds what the live se
   scene, or a scene it switched to) is not one the live session began, so its start is never
   written (``RecordingSources._unrecorded_scene_start``).
 - After the scope: the events it held for the live game (the live game's own posts and the
-  player's releases, device and window events, in the order they were pumped) are delivered
+  player's releases, device events and window, app, clipboard, locale and keyboard layout
+  changes, in the order they were pumped) are delivered
   before the next pump (``sources.redeliver_events``). That frame records them in its
   ``redelivered_events`` field (event records with their origins); its ``event_batches`` do
   not hold them. A replay of the session does not serve the field: it holds and redelivers

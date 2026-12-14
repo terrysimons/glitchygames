@@ -98,7 +98,9 @@ Demos and instant replays run inside a playback scope, not a new engine run
      them with the recorded ones. Internal events posted before the scope began (the live
      game's last FPS event, say: they are the live game's, and would be divergences of the
      recording's first frame) are held, as are the external events the live game must not
-     lose (releases, device and window events, ``PLAYBACK_HELD_EVENT_TYPES``): one list
+     lose (releases, device, window, app, clipboard, locale and keyboard layout events,
+     ``PLAYBACK_HELD_EVENT_TYPES``, and the latest value of each stick axis and hat,
+     ``PLAYBACK_LATEST_HELD_EVENT_TYPES``): one list
      (``held_live_events``), in the order they were pumped, each with its origin, delivered in
      that order before the first pump after the scope (``sources.redeliver_events``; a
      recording writes them into that frame's ``redelivered_events``). Events still waiting to
@@ -125,27 +127,26 @@ Demos and instant replays run inside a playback scope, not a new engine run
      (``post_input_event``); input of an SDL type during a scope counts as the player's;
      everything else reaches the game (after the scope if one is playing), live and replayed
      alike.
-     The scope's code's own input posts (a supervisor the played scene added again) are
-     dropped: the recording holds them as external and the replay serves them, so each
-     arrives once. External events reach only the exit check, never the
-     scene; presses and motion are dropped. Live MIDI input is in the installed doors' batch (its
-     ports are read in every pump, the scope's included, so none waits for the scope's end) and is
-     the player's as a joystick's is, told by its message. A note played is a press: it ends a
-     scope that exits on input (a pedal's press never does). A note-off (a note-on at velocity 0
-     too) and a
-     channel's letting go (all sound off, reset all controllers, all notes off) are releases:
-     held. A control moved (pitch bend, channel or polyphonic pressure, a controller below 120,
-     pedals included) is held too, as MIDI has no polled state to read again: only the latest
-     message of each port, channel and control, at its own place among the held events, so they
-     all arrive in the order they were pumped, external. Pedals differ in two ways: a press keeps
-     the release held before it, which lets go the notes it sustained, and a pedal pressed further
-     keeps its press's place, so the notes let go since stay sustained. The rest is motion and is
-     dropped: program changes, local control, the parameter numbers and their data (controllers
-     6, 38 and 96-101: they mean something only in sequence, and a lone data entry can change
-     the wrong parameter, so a parameter set during a scope is lost), and the system and
-     real-time messages (the clock, system-exclusive, a reset). The batch is the
-     replay's (recorded external events, matched internal ones) without any QUIT (a QUIT in
-     it ends the scope: ``recording_quit``), then the kept QUIT.
+     The scope's code's own input posts (a supervisor the played scene added again) are dropped: the
+     recording holds them as external and the replay serves them, so each arrives once. External
+     events reach only the exit check, never the scene; presses and motion are dropped, except a
+     stick axis's and a hat's latest value, which is held as a MIDI control's is (below). Live MIDI
+     input is in the installed doors' batch (its ports are read in every pump, the scope's included,
+     so none waits for the scope's end) and is the player's as a joystick's is, told by its message.
+     A note played is a press: it ends a scope that exits on input (a pedal's press never does). A
+     note-off (a note-on at velocity 0 too) and a channel's letting go (all sound off, reset all
+     controllers, all notes off) are releases: held. A control moved (pitch bend, channel or
+     polyphonic pressure, a controller below 120, pedals included) is held too, as MIDI has no
+     polled state to read again: only the latest message of each port, channel and control, at its
+     own place among the held events, so they all arrive in the order they were pumped, external.
+     Pedals differ in two ways: a press keeps the release held before it, which lets go the notes it
+     sustained, and a pedal pressed further keeps its press's place, so the notes let go since stay
+     sustained. The rest is motion and is dropped: program changes, local control, the parameter
+     numbers and their data (controllers 6, 38 and 96-101: they mean something only in sequence, and
+     a lone data entry can change the wrong parameter, so a parameter set during a scope is lost),
+     and the system and real-time messages (the clock, system-exclusive, a reset). The batch is the
+     replay's (recorded external events, matched internal ones) without any QUIT (a QUIT in it ends
+     the scope: ``recording_quit``), then the kept QUIT.
    - ``input_snapshot``: the installed doors' snapshot is read (a recording of the session
      records the player's polled input; it is kept as ``last_base_snapshot``), the replay's is
      returned.
@@ -249,7 +250,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Self
 import pygame
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from glitchygames.events import AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
+from glitchygames.events import APP_EVENTS, AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
 from glitchygames.input.state import current_input
 from glitchygames.logical_names import logical_module_name, logical_name
 from glitchygames.randomness import capture_stream_states
@@ -321,8 +322,12 @@ PLAYBACK_EXIT_EVENT_TYPES: Final = frozenset({
     pygame.CONTROLLERBUTTONDOWN,
 })
 # The player's events the live game must not lose while a scope plays: releases (a key or
-# button let go during a demo would otherwise stay held), device arrivals and removals, and
-# window and app events. Held, then delivered after the scope (rule 5)
+# button let go during a demo would otherwise stay held), device arrivals and removals, and the
+# notifications of a change the live game would otherwise never learn of: window, app, clipboard,
+# locale and keyboard layout events. Held, then delivered after the scope (rule 5). Every type the
+# engine routes has one rule during a scope (held, an exit press, the kept QUIT, or dropped:
+# tests/replay/test_playback_scope.py, TestEveryLiveEventHasARuleDuringAScope). Stick and hat
+# motion is held as its latest value instead (PLAYBACK_LATEST_HELD_EVENT_TYPES)
 PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     pygame.KEYUP,
     pygame.MOUSEBUTTONUP,
@@ -339,8 +344,22 @@ PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     pygame.ACTIVEEVENT,
     pygame.VIDEORESIZE,
     pygame.VIDEOEXPOSE,
+    pygame.CLIPBOARDUPDATE,
+    pygame.LOCALECHANGED,
+    pygame.KEYMAPCHANGED,
+    *APP_EVENTS,
     *AUDIO_EVENTS,
     *WINDOW_EVENTS,
+})
+# The player's stick and hat motion while a scope plays: only the latest value of each axis of
+# each joystick or controller, and of each hat, is held (``_hold_latest_control``, the way a MIDI
+# control is), at rest or not, so the live game ends in the device's real state after the scope.
+# The owner, 2026-12-13: the latest value per axis and hat replaces holding only motion back to
+# rest; the bug record is bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md
+PLAYBACK_LATEST_HELD_EVENT_TYPES: Final = frozenset({
+    pygame.JOYAXISMOTION,
+    pygame.CONTROLLERAXISMOTION,
+    pygame.JOYHATMOTION,
 })
 
 
@@ -489,15 +508,56 @@ def _is_midi_pedal_press(*, event: pygame.event.Event) -> bool:
     )
 
 
-def _hold_latest_midi_control(
-    *, event: pygame.event.Event, held_events: list[RedeliveredEvent]
-) -> bool:
-    """Hold a continuous control's message for the live game, if ``event`` is one (rule 5).
+def _device_control(*, event: pygame.event.Event) -> tuple[int, int | None, int] | None:
+    """Return which stick axis or hat a motion moves: its type, its device and its axis or hat.
 
-    It replaces the control's earlier held message and goes last, so each control is held once, in
-    the order of its latest message among the held events. A pedal press keeps the release held
-    before it (which lets go the notes it sustained); a release replaces both. A pedal pressed
-    further takes its press's place instead, so a note let go since stays sustained.
+    Each part keeps two controls apart: the type (a pad's raw axis 1, its controller-layer axis
+    1 and its hat 1), the device (two players' joysticks moving the same axis) and the number.
+
+    Returns:
+        The event type, the device's instance id (None when the event names none) and the axis
+        or hat number, or None for any event outside ``PLAYBACK_LATEST_HELD_EVENT_TYPES``.
+
+    """
+    if event.type not in PLAYBACK_LATEST_HELD_EVENT_TYPES:
+        return None
+    # Joystick events name the device as instance_id (pygame-ce) or joy (pygame's older name).
+    # SDL's always name one; an event that names none (a game's or supervisor's own post) is
+    # kept as a device of its own (None), never taken for instance id 0, a real device whose held
+    # value it would otherwise replace (ActionMap, too, lets it match any binding)
+    instance_id = event.dict.get('instance_id', event.dict.get('joy'))
+    number = event.dict.get('hat' if event.type == pygame.JOYHATMOTION else 'axis', 0)
+    return event.type, instance_id, number
+
+
+def _continuous_control(*, event: pygame.event.Event) -> tuple[int | None, ...] | None:
+    """Return the continuous control an event moves, whose latest value a scope holds (rule 5).
+
+    A MIDI control (``_midi_control``) or a stick axis or hat (``_device_control``), each told
+    apart by its event type.
+
+    Returns:
+        The control, or None for any other event.
+
+    """
+    midi_control = _midi_control(event=event)
+    if midi_control is not None:
+        return pygame.MIDIIN, *midi_control
+    return _device_control(event=event)
+
+
+def _hold_latest_control(*, event: pygame.event.Event, held_events: list[RedeliveredEvent]) -> bool:
+    """Hold a continuous control's latest value for the live game, if ``event`` moves one (rule 5).
+
+    A MIDI control, a stick axis or a hat (``_continuous_control``). It replaces the control's
+    earlier held event and goes last, so each control is held once, in the order of its latest
+    event among the held events, and the live game ends where the player left it. Going last can
+    move a motion past a later release of the same device (stick, button up, stick: the button up
+    is delivered first); harmless for held state, which ends the same, though a game that reads
+    the stick at the moment a button is let go reads the value from before the scope. A pedal press
+    keeps the release held before it (which lets go the notes it sustained); a release replaces
+    both. A pedal pressed further takes its press's place instead, so a note let go since stays
+    sustained.
 
     Args:
         event: The player's event.
@@ -507,15 +567,15 @@ def _hold_latest_midi_control(
         True when it was one (held).
 
     """
-    control = _midi_control(event=event)
+    control = _continuous_control(event=event)
     if control is None:
         return False
-    is_pedal_press = _is_midi_pedal_press(event=event)
+    is_pedal_press = event.type == pygame.MIDIIN and _is_midi_pedal_press(event=event)
     if is_pedal_press:
         for index, (held_event, origin) in enumerate(held_events):
             if (
                 origin == EXTERNAL_ORIGIN
-                and _midi_control(event=held_event) == control
+                and _continuous_control(event=held_event) == control
                 and _is_midi_pedal_press(event=held_event)
             ):
                 held_events[index] = (event, EXTERNAL_ORIGIN)
@@ -525,7 +585,7 @@ def _hold_latest_midi_control(
         for held_event, origin in held_events
         # The live game's own posts (internal) are not the player's
         if origin != EXTERNAL_ORIGIN
-        or _midi_control(event=held_event) != control
+        or _continuous_control(event=held_event) != control
         # No press of it is held here: what is held is its release
         or is_pedal_press
     ]
@@ -835,17 +895,19 @@ class PlaybackSources:
         """Sort the player's input (``_sort_base_events``): held, an exit press, or dropped.
 
         Releases, device and window events are held for the live game
-        (``PLAYBACK_HELD_EVENT_TYPES``); a press ends a scope that exits on input
-        (``PLAYBACK_EXIT_EVENT_TYPES``); anything else (a press without exit on input, motion)
-        reaches nothing. MIDI input is sorted by its message: a note played is a press, a note or
-        channel let go a release, where a control was left is held (its latest message), the rest
-        is motion. A live input post of an SDL type is sorted here too (rule 5).
+        (``PLAYBACK_HELD_EVENT_TYPES``), and so is the latest value of each stick axis and hat
+        (``PLAYBACK_LATEST_HELD_EVENT_TYPES``, ``_hold_latest_control``); a press ends a scope that
+        exits on input (``PLAYBACK_EXIT_EVENT_TYPES``); anything else (a press without exit on
+        input, other motion) reaches nothing. MIDI input is sorted by its message: a note played is
+        a press, a note or channel let go a release, where a control was left is held (its latest
+        message, as a stick's), the rest is motion. A live input post of an SDL type is sorted here
+        too (rule 5).
 
         Args:
             event: The external event.
 
         """
-        if _hold_latest_midi_control(event=event, held_events=self.held_live_events):
+        if _hold_latest_control(event=event, held_events=self.held_live_events):
             return
         if event.type in PLAYBACK_HELD_EVENT_TYPES or _is_midi_release(event=event):
             self.held_live_events.append((event, EXTERNAL_ORIGIN))
