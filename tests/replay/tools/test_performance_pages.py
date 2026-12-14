@@ -34,9 +34,11 @@ from glitchygames.recording_metrics import (
     FrameProfile,
     LedgerOrigin,
     LedgerRow,
+    PlacedRow,
     ledger_text,
     parse_ledger,
     performance_series,
+    relabelled_row,
     write_row_files,
 )
 from glitchygames.replay.tools import command, performance_pages
@@ -350,6 +352,147 @@ def test_a_moved_recording_is_one_page_under_its_new_path(tmp_path):
     assert written.pages == {GOLDEN: 'stand-in-rally-golden.html'}
     charts = page_charts(path=tmp_path / 'stand-in-rally-golden.html')
     assert charts['commits'] == ['abc1234', 'def5678']
+
+
+def placed_older_row() -> PlacedRow:
+    """Return the older stand-in measurement placed at the newer commit.
+
+    Returns:
+        The placed row.
+
+    """
+    return PlacedRow(
+        row=stand_in_row(
+            commit=OLDER_COMMIT,
+            committed_at=OLDER_COMMITTED_AT,
+            measured_at='2026-10-22T21:00:00+00:00',
+            p50=0.001,
+        ),
+        commit=NEWER_COMMIT,
+        committed_at='2026-10-23T09:00:00+00:00',
+    )
+
+
+def test_placed_rows_are_the_published_builds_only_rows(tmp_path):
+    """Given placed rows, neither the row files nor the published ledger is read."""
+    clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
+    placed = placed_older_row()
+
+    sources = merged_ledger(
+        project_root=clone,
+        settings=STAND_IN_SETTINGS,
+        pending_path=pending,
+        include_uncommitted_changes=False,
+        placed_rows=[placed],
+    )
+
+    assert sources.rows == (relabelled_row(placed=placed),)
+    assert sources.rows[0].commit == NEWER_COMMIT
+    assert (sources.repository_rows, sources.published_rows, sources.placed_rows) == (0, 0, 1)
+    assert sources.unreadable_lines == 0
+
+
+def test_a_local_build_from_placed_rows_adds_the_pending_rows(tmp_path):
+    """Pending rows (trials too) join the placed ones, labelled as in any local build."""
+    clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
+    placed = placed_older_row()
+
+    sources = merged_ledger(
+        project_root=clone,
+        settings=STAND_IN_SETTINGS,
+        pending_path=pending,
+        include_uncommitted_changes=True,
+        placed_rows=[placed],
+    )
+
+    assert (sources.published_rows, sources.pending_rows, sources.placed_rows) == (0, 3, 1)
+    assert relabelled_row(placed=placed) in sources.rows
+    assert any(row.from_uncommitted_changes for row in sources.rows)
+    assert len(sources.rows) == 3
+
+
+def test_a_published_build_from_placed_rows_ignores_the_pending_file(tmp_path):
+    """A published build's rows are the placed ones alone: pending rows never reach a deploy."""
+    clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
+
+    sources = merged_ledger(
+        project_root=clone,
+        settings=STAND_IN_SETTINGS,
+        pending_path=pending,
+        include_uncommitted_changes=False,
+        placed_rows=[placed_older_row()],
+    )
+
+    assert (sources.pending_rows, len(sources.rows)) == (0, 1)
+
+
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
+)
+def test_without_placed_rows_the_build_is_unchanged(tmp_path):
+    """The default (none) and an explicit None read the ledgers as before."""
+    clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
+
+    sources = merged_ledger(
+        project_root=clone,
+        settings=STAND_IN_SETTINGS,
+        pending_path=pending,
+        include_uncommitted_changes=False,
+        placed_rows=None,
+    )
+
+    assert (sources.published_rows, sources.pending_rows, sources.placed_rows) == (2, 3, 0)
+
+
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
+)
+def test_unreadable_pending_lines_of_a_local_placed_build_are_counted(tmp_path):
+    """A local build from placed rows skips and counts pending lines that are not rows."""
+    pending = tmp_path / 'pending.jsonl'
+    pending.write_text('not a row\n', encoding='utf-8')
+
+    sources = merged_ledger(
+        project_root=tmp_path,
+        settings=STAND_IN_SETTINGS,
+        pending_path=pending,
+        include_uncommitted_changes=True,
+        placed_rows=[placed_older_row()],
+    )
+
+    assert (sources.unreadable_lines, sources.pending_rows, len(sources.rows)) == (1, 0, 1)
+
+
+def test_an_unreadable_pending_ledger_stops_a_local_placed_build(tmp_path):
+    """A pending file that can't be read raises, as on the git path."""
+    pending = tmp_path / 'pending.jsonl'
+    pending.write_bytes(b'\xff\xfe not a ledger\n')
+    with pytest.raises(performance_pages.UnreadableLedgerError):
+        merged_ledger(
+            project_root=tmp_path,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+            include_uncommitted_changes=True,
+            placed_rows=[],
+        )
+
+
+def test_a_build_from_placed_rows_writes_pages(tmp_path):
+    """build_performance_pages passes placed rows through to the merge."""
+    clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
+
+    build = performance_pages.build_performance_pages(
+        project_root=clone,
+        settings=STAND_IN_SETTINGS,
+        directory=tmp_path / 'pages',
+        pending_path=pending,
+        published=True,
+        placed_rows=[placed_older_row()],
+    )
+
+    assert build.sources.placed_rows == 1
+    charts = page_charts(path=tmp_path / 'pages' / 'stand-in-rally-golden.html')
+    assert charts['commits'] == [NEWER_COMMIT[:7]]
 
 
 def clone_with_measured_rows(*, tmp_path: Path) -> tuple[Path, LedgerRow, LedgerRow, str]:

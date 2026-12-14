@@ -1051,6 +1051,13 @@ own git repository.
   a recording rolls a seed (kept in it) and a replay uses the recording's. `verify` and
   `measure` refuse one (exit 64): they always compare, and measure each recording under its own
   seed.
+- **`performance-pages` from placed rows** (a Python option, no flag): a project that keeps its
+  measured rows outside git (a bucket) maps them to `PlacedRow`s (a row and the main commit it is
+  shown at; `recording_metrics.place_rows`) and passes `placed_rows=` to
+  `performance_pages.build_performance_pages` (or `merged_ledger`). The build then uses those rows,
+  relabelled as committed code at their commits (`relabelled_row`), and reads neither the row files
+  nor the published ledger; the pending rows join only a local build (not `--published`). The engine
+  never reads a bucket or a manifest. Without `placed_rows`, nothing changes.
 - **Rebaseline and audit are options of `replay-trace`** (`--rebaseline NEW`, `--audit`), since
   they take the same recording and find the game the same way; so is the onion skin
   (`--compare-trace OLD`, above). `--replay-frame-stream PORT:TOKEN` is a hidden option the

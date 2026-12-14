@@ -6,13 +6,19 @@ site's paths and the snippet its page includes, and calls this module:
 
 1. ``merged_ledger``: the project's ledger rows from every source, each row once
    (``glitchygames.recording_metrics.merge_ledgers``), driven by its ``[tool.glitchygames]``
-   settings (passed in, never read here from any one project): the row files in its
+   settings (passed in, never read here from any one project). There are two paths. By default
+   (the git path): the row files in its
    ``ledger-directory`` (labelled with the commit their code landed in: ``landed_rows``, by the
    git history of the ``measured-paths``), the ledger it publishes (``published-ledger``,
    ``git show REF:PATH`` of the local ref; nothing is fetched) and its ``pending-ledger``. Rows
    measured on uncommitted changes (``LedgerRow.from_uncommitted_changes``), and row files whose
    code never landed, are left out of a build that is published (``include_uncommitted_changes``
-   False) and shown, labelled, in a local one;
+   False) and shown, labelled, in a local one. Given ``placed_rows`` (the placed path: a caller
+   that keeps its rows elsewhere, such as a bucket, maps them to ``PlacedRow``s, each a row and
+   the main commit it is shown at; the engine never reads a bucket or a manifest), the rows are
+   those, relabelled as committed code at their placed commits (``relabelled_row``); neither the
+   row files nor the published ledger is read, and the pending rows join only a local build
+   (``include_uncommitted_changes``);
 2. ``write_performance_pages``: the merged ledger as one file (``ledger_file_name``: the
    published ledger's name, so a deploy publishes it where it is read back), then one graph page
    per recording (``<console-script>-<name>.html``): processing time per frame (p50, p99 and
@@ -74,6 +80,7 @@ from glitchygames.recording_metrics import (
     FrameProfile,
     LedgerRow,
     PerformanceSeries,
+    PlacedRow,
     fps_from_seconds,
     landed_rows,
     ledger_text,
@@ -84,6 +91,7 @@ from glitchygames.recording_metrics import (
     published_ledger_text,
     read_ledger_file,
     read_row_files_by_name,
+    relabelled_row,
     row_label,
     short_commit,
 )
@@ -154,6 +162,7 @@ class LedgerSources(BaseModel):
         rows: Ledger rows after merging (and, for a published build, leaving out trials).
         repository_rows: Row files read from the project's ledger directory, landed or not.
         published_rows: Rows read from the published ledger.
+        placed_rows: Rows given placed (``placed_rows``), 0 on the git path.
         pending_rows: Rows read from the pending file.
         unreadable_lines: Lines of either that were not a readable row (skipped).
 
@@ -164,6 +173,7 @@ class LedgerSources(BaseModel):
     rows: tuple[LedgerRow, ...]
     repository_rows: int
     published_rows: int
+    placed_rows: int
     pending_rows: int
     unreadable_lines: int
 
@@ -810,12 +820,55 @@ def ledger_file_name(*, settings: ProjectSettings) -> str:
     return DEFAULT_LEDGER_NAME if path is None else Path(path).name
 
 
+def merged_placed_ledger(
+    *, pending_path: Path, include_uncommitted_changes: bool, placed_rows: Sequence[PlacedRow]
+) -> LedgerSources:
+    """Merge rows the caller placed, plus the pending rows of a local build (``merged_ledger``).
+
+    Args:
+        pending_path: The pending rows (read only for a local build).
+        include_uncommitted_changes: A local build: add the pending rows, trials included.
+        placed_rows: The rows and the commits they are shown at.
+
+    Returns:
+        The rows and how many each source gave.
+
+    Raises:
+        UnreadableLedgerError: If a local build's pending ledger exists but can't be read.
+
+    """
+    placed = [relabelled_row(placed=placed_row) for placed_row in placed_rows]
+    pending_rows: list[LedgerRow] = []
+    unreadable_lines = 0
+    if include_uncommitted_changes:
+        try:
+            pending = read_ledger_file(path=pending_path)
+        except (OSError, UnicodeDecodeError) as error:
+            raise UnreadableLedgerError(path=pending_path, cause=error) from error
+        pending_rows = list(pending.rows)
+        unreadable_lines = pending.unreadable_lines
+    rows = merge_ledgers(ledgers=[placed, pending_rows])
+    if not include_uncommitted_changes:
+        rows = publishable_rows(rows=rows)
+    if unreadable_lines:
+        LOG.warning('Skipped %d unreadable ledger lines', unreadable_lines)
+    return LedgerSources(
+        rows=tuple(rows),
+        repository_rows=0,
+        published_rows=0,
+        placed_rows=len(placed),
+        pending_rows=len(pending_rows),
+        unreadable_lines=unreadable_lines,
+    )
+
+
 def merged_ledger(
     *,
     project_root: Path,
     settings: ProjectSettings,
     pending_path: Path,
     include_uncommitted_changes: bool,
+    placed_rows: Sequence[PlacedRow] | None = None,
 ) -> LedgerSources:
     """Merge the project's row files, published ledger and pending rows, each row once.
 
@@ -829,6 +882,10 @@ def merged_ledger(
             (``LedgerRow.from_uncommitted_changes``) and row files whose code has not landed,
             labelled: a local build. False for a build that is published: they leave the ledger
             file and every graph.
+        placed_rows: Rows already placed at main commits by the caller (``PlacedRow``). Given
+            (even empty), they are the build's rows, relabelled, and neither the row files nor
+            the published ledger is read; the pending rows are added only when
+            ``include_uncommitted_changes``. None: the git path.
 
     Returns:
         The rows and how many each source gave.
@@ -837,6 +894,12 @@ def merged_ledger(
         UnreadableLedgerError: If the pending ledger exists but can't be read.
 
     """
+    if placed_rows is not None:
+        return merged_placed_ledger(
+            pending_path=pending_path,
+            include_uncommitted_changes=include_uncommitted_changes,
+            placed_rows=placed_rows,
+        )
     repository = read_row_files_by_name(directory=project_root / settings.ledger_directory)
     landed = (
         # Only when there are rows: a project without any needs no git
@@ -871,6 +934,7 @@ def merged_ledger(
         rows=tuple(rows),
         repository_rows=len(repository),
         published_rows=len(published.rows),
+        placed_rows=0,
         pending_rows=len(pending.rows),
         unreadable_lines=unreadable_lines,
     )
@@ -940,6 +1004,7 @@ def build_performance_pages(
     directory: Path,
     pending_path: Path,
     published: bool,
+    placed_rows: Sequence[PlacedRow] | None = None,
 ) -> PerformancePagesBuild:
     """Merge the project's ledger and write its pages: one build, local or published.
 
@@ -957,6 +1022,8 @@ def build_performance_pages(
         published: Build what a deploy publishes: leave out rows measured on uncommitted
             changes and row files whose code has not landed (``merged_ledger``'s
             ``include_uncommitted_changes`` False). Otherwise a local build shows them, labelled.
+        placed_rows: Rows the caller placed at main commits (``merged_ledger``'s): the build's
+            rows instead of the row files and the published ledger. None: the git path.
 
     Returns:
         The merged rows and the pages written.
@@ -967,6 +1034,7 @@ def build_performance_pages(
         settings=settings,
         pending_path=pending_path,
         include_uncommitted_changes=not published,
+        placed_rows=placed_rows,
     )
     # Made once the rows are read, so a build that can't read them writes nothing; one in the
     # project's local directory (.glitchygames/) gets its .gitignore
