@@ -1036,27 +1036,69 @@ def append_ledger_rows(*, path: Path, rows: Iterable[LedgerRow]) -> None:
         os.fsync(stream.fileno())
 
 
+class UnreadableRowFileError(ValueError):
+    """A row file that exists but can't be read (no permission, not UTF-8), with its path."""
+
+    def __init__(self, *, path: Path, cause: OSError | UnicodeDecodeError) -> None:
+        """Name the file and why it can't be read.
+
+        Args:
+            path: The row file.
+            cause: What reading it raised.
+
+        """
+        super().__init__(f'{path}: the row file cannot be read ({cause})')
+        self.path = path
+        self.cause = cause
+
+
+def _rows_of_row_files(*, paths: Iterable[Path]) -> dict[Path, tuple[LedgerRow, ...]]:
+    """Read each row file, in the order given (the one reader every row-file read goes through).
+
+    Returns:
+        Path -> its rows (a line ``parse_ledger`` can't parse is skipped).
+
+    Failing, not skipping, on a file that can't be read: a skipped file would read as "not
+    measured" and be measured again.
+
+
+    Raises:
+        UnreadableRowFileError: If a file can't be read (no permission, not UTF-8, a directory
+            named like a row file).
+
+    """
+    rows_by_path: dict[Path, tuple[LedgerRow, ...]] = {}
+    for path in paths:
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError) as error:
+            raise UnreadableRowFileError(path=path, cause=error) from error
+        rows_by_path[path] = parse_ledger(text=text).rows
+    return rows_by_path
+
+
 def read_row_files_by_name(*, directory: Path) -> dict[str, tuple[LedgerRow, ...]]:
     """Read every row file in ``directory``, by file name, in file-name order.
 
     Returns:
-        File name -> its rows (none when the directory is missing); an unreadable file is
-        skipped as ``parse_ledger`` skips a line.
+        File name -> its rows (none when the directory is missing).
+
+    A row file that can't be read raises ``UnreadableRowFileError`` (see ``_rows_of_row_files``).
 
     """
     if not directory.is_dir():
         return {}
-    return {
-        path.name: parse_ledger(text=path.read_text(encoding='utf-8')).rows
-        for path in sorted(directory.glob(f'*{ROW_FILE_SUFFIX}'))
-    }
+    rows_by_path = _rows_of_row_files(paths=sorted(directory.glob(f'*{ROW_FILE_SUFFIX}')))
+    return {path.name: rows for path, rows in rows_by_path.items()}
 
 
 def read_row_files(*, directory: Path) -> list[LedgerRow]:
     """Read every row file in ``directory``, in file-name order (none when it is missing).
 
     Returns:
-        The rows; an unreadable file is skipped as ``parse_ledger`` skips a line.
+        The rows.
+
+    A row file that can't be read raises ``UnreadableRowFileError`` (see ``_rows_of_row_files``).
 
     """
     return [row for rows in read_row_files_by_name(directory=directory).values() for row in rows]
@@ -1066,22 +1108,20 @@ def read_row_files_recursively(*, directory: Path) -> list[LedgerRow]:
     """Read every row file under ``directory`` at any depth, in path order.
 
     For rows held elsewhere in a nested layout (a synced bucket copy: ``replay-rows/v1/...``).
+    Symlinked directories are followed (a synced copy may link its prefixes; a link back up the
+    tree is not read twice or forever, as ``Path.glob`` with ``recurse_symlinks`` lists each
+    path once). Nothing is written.
 
     Returns:
-        The rows (none when the directory is missing); a file that can't be read (no permission,
-        not UTF-8) is skipped as ``parse_ledger`` skips a line.
+        The rows (none when the directory is missing).
+
+    A row file that can't be read raises ``UnreadableRowFileError`` (see ``_rows_of_row_files``).
 
     """
     if not directory.is_dir():
         return []
-    rows: list[LedgerRow] = []
-    for path in sorted(directory.glob(f'**/*{ROW_FILE_SUFFIX}')):
-        try:
-            text = path.read_text(encoding='utf-8')
-        except OSError, UnicodeDecodeError:
-            continue
-        rows.extend(parse_ledger(text=text).rows)
-    return rows
+    paths = sorted(directory.glob(f'**/*{ROW_FILE_SUFFIX}', recurse_symlinks=True))
+    return [row for rows in _rows_of_row_files(paths=paths).values() for row in rows]
 
 
 def landed_rows(

@@ -557,6 +557,24 @@ def test_an_unreadable_pending_ledger_stops_a_local_placed_build(tmp_path):
         )
 
 
+def test_an_unreadable_row_file_stops_a_repository_build_naming_it(tmp_path):
+    """A row file that can't be read raises UnreadableLedgerError (not a bare reader error)."""
+    ledger_directory = tmp_path / STAND_IN_SETTINGS.ledger_directory
+    ledger_directory.mkdir(parents=True)
+    corrupt = ledger_directory / 'corrupt.json'
+    corrupt.write_bytes(b'\xff\xfe not a row\n')
+
+    with pytest.raises(performance_pages.UnreadableLedgerError, match=r'corrupt\.json'):
+        merged_ledger(
+            ledger=LedgerInputs(
+                project_root=tmp_path,
+                settings=STAND_IN_SETTINGS,
+                pending_path=tmp_path / 'pending.jsonl',
+            ),
+            include_uncommitted_changes=True,
+        )
+
+
 def test_a_build_from_placed_rows_writes_pages(tmp_path):
     """build_performance_pages passes placed rows through to the merge."""
     clone, pending, _rows = published_and_pending(tmp_path=tmp_path)

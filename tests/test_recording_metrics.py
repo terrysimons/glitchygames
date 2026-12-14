@@ -39,6 +39,7 @@ from glitchygames.recording_metrics import (
     PlacedRow,
     PlacementCounts,
     SpeedChange,
+    UnreadableRowFileError,
     append_ledger_rows,
     behaviour_changes,
     describe_fps,
@@ -60,6 +61,7 @@ from glitchygames.recording_metrics import (
     publishable_rows,
     read_ledger_file,
     read_row_files,
+    read_row_files_by_name,
     read_row_files_recursively,
     relabelled_row,
     row_file_name,
@@ -734,13 +736,11 @@ class TestRowFiles:
     def test_a_missing_directory_has_no_rows(self, tmp_path):
         assert read_row_files(directory=tmp_path / 'none') == []
 
-    def test_recursive_reading_finds_rows_at_any_depth_and_skips_unreadable_files(self, tmp_path):
+    def test_recursive_reading_finds_rows_at_any_depth(self, tmp_path):
         top = ledger_row(measured_at='2026-10-23T21:00:00+00:00')
         deep = ledger_row(measured_at='2026-10-23T22:00:00+00:00')
         write_row_files(rows=[top], directory=tmp_path)
         write_row_files(rows=[deep], directory=tmp_path / 'replay-rows' / 'v1' / 'machine')
-        (tmp_path / 'replay-rows' / 'not-utf8.json').write_bytes(b'\xff\xfe\x00')
-        (tmp_path / 'replay-rows' / 'unreadable.json').mkdir()
 
         rows = read_row_files_recursively(directory=tmp_path)
 
@@ -748,6 +748,39 @@ class TestRowFiles:
             top.run.measured_at,
             deep.run.measured_at,
         ]
+
+    def test_recursive_reading_follows_symlinked_directories_and_survives_a_loop(self, tmp_path):
+        """A synced copy may link its prefixes; a link back up the tree is not read forever."""
+        real = tmp_path / 'real'
+        row = ledger_row(measured_at='2026-10-23T22:00:00+00:00')
+        write_row_files(rows=[row], directory=real / 'v1')
+        known = tmp_path / 'known'
+        known.mkdir()
+        (known / 'linked').symlink_to(real, target_is_directory=True)
+        (real / 'v1' / 'loop').symlink_to(known, target_is_directory=True)
+
+        rows = read_row_files_recursively(directory=known)
+
+        assert rows
+        assert {found.run.measured_at for found in rows} == {row.run.measured_at}
+
+    @pytest.mark.parametrize('reader', [read_row_files, read_row_files_recursively])
+    def test_an_unreadable_row_file_raises_naming_it(self, tmp_path, reader):
+        """Skipping it would read as not measured, so it would be measured again."""
+        write_row_files(rows=[ledger_row()], directory=tmp_path)
+        bad = tmp_path / 'not-utf8.json'
+        bad.write_bytes(b'\xff\xfe\x00')
+
+        with pytest.raises(UnreadableRowFileError, match=r'not-utf8\.json') as raised:
+            reader(directory=tmp_path)
+
+        assert raised.value.path == bad
+
+    def test_a_directory_named_like_a_row_file_raises_naming_it(self, tmp_path):
+        (tmp_path / 'unreadable.json').mkdir()
+
+        with pytest.raises(UnreadableRowFileError, match=r'unreadable\.json'):
+            read_row_files_by_name(directory=tmp_path)
 
     def test_recursive_reading_of_a_missing_directory_has_no_rows(self, tmp_path):
         assert read_row_files_recursively(directory=tmp_path / 'none') == []

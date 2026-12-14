@@ -85,6 +85,7 @@ from glitchygames.recording_metrics import (
     LedgerRow,
     PerformanceSeries,
     PlacedRow,
+    UnreadableRowFileError,
     fps_from_seconds,
     landed_rows,
     ledger_text,
@@ -915,7 +916,10 @@ def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) ->
             include_uncommitted_changes=include_uncommitted_changes,
             placed_rows=placed_rows,
         )
-    repository = read_row_files_by_name(directory=project_root / settings.ledger_directory)
+    try:
+        repository = read_row_files_by_name(directory=project_root / settings.ledger_directory)
+    except UnreadableRowFileError as error:
+        raise UnreadableLedgerError(path=error.path, cause=error.cause) from error
     landed = (
         # Only when there are rows: a project without any needs no git
         landed_rows(

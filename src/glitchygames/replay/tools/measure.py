@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import operator
 import os
 import re
@@ -93,6 +94,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.machine_state import current_machine_state
 from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 from glitchygames.recording_metrics import (
+    UnreadableRowFileError,
     append_ledger_rows,
     describe_processing_fps,
     is_measured,
@@ -757,22 +759,50 @@ def known_rows(
             recursively and never written to, or None.
 
     Returns:
-        The rows, merged (``merge_ledgers``). A pending ledger that exists but can't be read
-        raises ``read_pending_ledger``'s ``UnreadableLedgerError``.
+        The rows, merged (``merge_ledgers``).
+
+    A pending ledger or row file that can't be read, or a known rows directory that is not a
+    directory, raises ``UnreadableLedgerError`` naming the path.
 
     """
     return merge_ledgers(
         ledgers=[
             parse_ledger(text=published_text).rows,
             read_pending_ledger(path=pending_path),
-            [] if rows_directory is None else read_row_files(directory=rows_directory),
-            (
-                []
-                if known_rows_directory is None
-                else read_row_files_recursively(directory=known_rows_directory)
-            ),
+            _read_rows_directory(directory=rows_directory, recursive=False),
+            _read_rows_directory(directory=known_rows_directory, recursive=True),
         ]
     )
+
+
+def _read_rows_directory(*, directory: Path | None, recursive: bool) -> list[LedgerRow]:
+    """Read a rows directory's row files (the known one: at any depth, and it must exist).
+
+    The known directory is never created by the tool, so one that is missing or not a directory
+    is a mistyped path or a failed sync: refused, not read as empty (everything would be
+    measured again).
+
+    Returns:
+        The rows; none for a directory of None, and for a rows directory that is missing.
+
+    Raises:
+        UnreadableLedgerError: If the known directory is not a directory, or a row file can't be
+            read.
+
+    """
+    if directory is None:
+        return []
+    if recursive and not directory.is_dir():
+        raise UnreadableLedgerError(
+            path=directory,
+            cause=NotADirectoryError(errno.ENOTDIR, '--known-rows-directory is not a directory'),
+        )
+    try:
+        if recursive:
+            return read_row_files_recursively(directory=directory)
+        return read_row_files(directory=directory)
+    except UnreadableRowFileError as error:
+        raise UnreadableLedgerError(path=error.path, cause=error.cause) from error
 
 
 def measure(

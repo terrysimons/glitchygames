@@ -13,6 +13,7 @@ Design: plans/2026-10-23-recording-metrics-1-frame-performance-history.md.
 from __future__ import annotations
 
 import errno
+import itertools
 import os
 import shutil
 import signal
@@ -1429,8 +1430,10 @@ def test_measure_skips_a_recording_held_in_the_known_rows(
     assert read_row_files(directory=rows_directory) == []
 
 
+@pytest.mark.parametrize('front_end', ['command', 'game-flag'])
+@pytest.mark.parametrize('destination', ['rows-directory', 'pending'])
 def test_measure_writes_nothing_into_the_known_rows_directory(
-    tmp_path, stand_in_game, stand_in_golden
+    tmp_path, stand_in_game, stand_in_golden, front_end, destination
 ):
     """The known directory's files and mtimes are the same after a --force measure."""
     project = write_stand_in_project(
@@ -1446,24 +1449,94 @@ def test_measure_writes_nothing_into_the_known_rows_directory(
             for path in known_directory.rglob('*')
         )
 
-    before = snapshot()
-    status = command.main([
-        'measure',
+    destination_arguments = (
+        ['--rows-directory', str(tmp_path / 'fresh-rows')]
+        if destination == 'rows-directory'
+        else ['--pending', str(tmp_path / 'pending.jsonl')]
+    )
+    arguments = [
         '--allow-dirty',
         '--force',
         '--code-tree',
         TREE,
-        '--rows-directory',
-        str(tmp_path / 'fresh-rows'),
+        *destination_arguments,
         '--known-rows-directory',
         str(known_directory),
-        '--project-root',
-        str(project),
-    ])
+    ]
+    before = snapshot()
+    if front_end == 'command':
+        status = command.main(['measure', *arguments, '--project-root', str(project)])
+        output = ''
+    else:
+        status, output = run_game_flag(
+            game=stand_in_game, arguments=['--measure', *arguments], working_directory=project
+        )
 
-    assert status == ExitCode.SUCCESS
-    assert read_row_files(directory=tmp_path / 'fresh-rows')
+    assert status == ExitCode.SUCCESS, output
     assert snapshot() == before
+
+
+@pytest.mark.parametrize(
+    'scenario',
+    list(
+        itertools.product(
+            ['measure', 'unmeasured'], ['command', 'game-flag'], ['missing', 'a-file']
+        )
+    ),
+)
+def test_a_known_rows_directory_that_is_not_a_directory_is_refused(
+    tmp_path, capfd, stand_in_game, stand_in_golden, scenario
+):
+    """A mistyped path or a failed sync is UNUSABLE_INPUT naming it, not "nothing is measured"."""
+    tool, front_end, mistake = scenario
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known = tmp_path / 'no-such-directory'
+    if mistake == 'a-file':
+        known = tmp_path / 'a-file'
+        known.write_text('not a directory', encoding='utf-8')
+    arguments = ['--code-tree', TREE, '--known-rows-directory', str(known)]
+    if tool == 'measure':
+        arguments = ['--allow-dirty', *arguments, '--rows-directory', str(tmp_path / 'fresh-rows')]
+    capfd.readouterr()
+    if front_end == 'command':
+        status = command.main([tool, *arguments, '--project-root', str(project)])
+        output = capfd.readouterr().err
+    else:
+        status, output = run_game_flag(
+            game=stand_in_game, arguments=[f'--{tool}', *arguments], working_directory=project
+        )
+
+    assert status == ExitCode.UNUSABLE_INPUT, output
+    assert str(known) in output
+    assert not (tmp_path / 'fresh-rows').exists()
+
+
+@pytest.mark.parametrize('front_end', ['command', 'game-flag'])
+def test_an_unreadable_row_file_in_the_known_rows_is_refused(
+    tmp_path, capfd, stand_in_game, stand_in_golden, front_end
+):
+    """A corrupt synced file is named, not silently re-measured."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known = tmp_path / 'known'
+    (known / 'v1').mkdir(parents=True)
+    corrupt = known / 'v1' / 'corrupt.json'
+    corrupt.write_bytes(b'\xff\xfe\x00')
+    arguments = ['--code-tree', TREE, '--known-rows-directory', str(known)]
+    capfd.readouterr()
+    if front_end == 'command':
+        status = command.main(['unmeasured', *arguments, '--project-root', str(project)])
+        output = capfd.readouterr().err
+    else:
+        status, output = run_game_flag(
+            game=stand_in_game, arguments=['--unmeasured', *arguments], working_directory=project
+        )
+
+    assert status == ExitCode.UNUSABLE_INPUT, output
+    assert str(corrupt) in output
 
 
 def test_measure_in_a_project_without_settings_creates_the_ledger_directory(
