@@ -741,6 +741,6 @@ class TestAFailedDropIsShownInTheRealEditor:
 
             # The text box wraps long lines: compare the words
             assert ' '.join(editor.scene.debug_text.text.split()) == (
-                'Error loading sprite: Failed to convert PNG to bitmappy format (broken.png)'
+                f'Error loading sprite: Failed to convert PNG to bitmappy format ({broken_png})'
             )
             assert editor.scene.canvas.animated_sprite is sprite_before

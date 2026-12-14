@@ -232,6 +232,17 @@ class TestOnLoadFileEvent:
         assert self.canvas.animated_sprite is sprite_before
         assert self.canvas.pixels == pixels_before
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
+    def test_a_missing_file_is_named_as_the_player_typed_it(self, tmp_path, monkeypatch, caplog):
+        """The message shows the whole name typed, folders too: the folder may be the typo."""
+        monkeypatch.chdir(tmp_path)
+        typed_name = 'sprites/old/hero.toml'
+
+        with caplog.at_level(logging.ERROR):
+            self.canvas.on_load_file_event(load_file_event(filename=typed_name))
+
+        assert self.scene.debug_text.text == f'Error: File not found - {typed_name}'
+
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
     )
@@ -272,7 +283,7 @@ class TestOnLoadFileEvent:
         error = reporter.call_args.kwargs['error']
         # The text box wraps long lines: compare the words
         assert ' '.join(self.scene.debug_text.text.split()) == ' '.join(
-            f'Error loading sprite: {error} (invalid.txt)'.split()
+            f'Error loading sprite: {error} ({invalid_file})'.split()
         )
 
     @pytest.mark.expected_log(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 from typing import TYPE_CHECKING, Self, override
 
 import pygame
@@ -1401,18 +1400,19 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         a browser page on ``game.browser``).
 
         Args:
-            file_name: The file, as named (only its last part is shown); empty when the load
-                named none (a malformed event): then the error alone is shown.
+            file_name: The file as the player named it, shown whole: on the desktop the path
+                typed, folders included (the folder may be the typo); in a browser the chosen
+                file's bare name. Empty when the load named none (a malformed event): then the
+                error alone is shown.
             error: Why it could not be loaded.
 
         """
-        name = Path(file_name).name
         if isinstance(error, FileNotFoundError):
             # The player's name for it: the error's own text is a path, in a browser one inside
             # the page's file system that the player never chose
-            self._show_load_message(f'Error: File not found - {name or error}')
+            self._show_load_message(f'Error: File not found - {file_name or error}')
             return
-        named = f' ({name})' if name else ''
+        named = f' ({file_name})' if file_name else ''
         self._show_load_message(f'Error loading sprite: {error}{named}')
 
     def _load_file_into_canvas(
