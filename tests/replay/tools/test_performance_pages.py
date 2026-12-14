@@ -439,6 +439,67 @@ def test_a_published_build_from_placed_rows_ignores_the_pending_file(tmp_path):
     assert (sources.pending_rows, len(sources.rows)) == (0, 1)
 
 
+def test_a_published_build_from_placed_rows_drops_trial_rows_as_the_git_path_does(tmp_path):
+    """A placed trial row (measured other code than its commit) stays out of a deploy.
+
+    The git path leaves trials out of a published build (``publishable_rows``); the placed path
+    holds the same line, and a local build still shows the trial.
+    """
+    clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
+    trial = PlacedRow(
+        row=stand_in_row(
+            commit=OLDER_COMMIT,
+            committed_at=OLDER_COMMITTED_AT,
+            measured_at='2026-10-22T22:00:00+00:00',
+        ).model_copy(update={'allowed_uncommitted_changes': True}),
+        commit=NEWER_COMMIT,
+        committed_at='2026-10-23T09:00:00+00:00',
+    )
+    ledger = LedgerInputs(
+        project_root=clone,
+        settings=STAND_IN_SETTINGS,
+        pending_path=pending,
+        placed_rows=(placed_older_row(), trial),
+    )
+
+    published = merged_ledger(ledger=ledger, include_uncommitted_changes=False)
+    local = merged_ledger(ledger=ledger, include_uncommitted_changes=True)
+
+    assert trial.row.from_uncommitted_changes
+    assert [row.key for row in published.rows] == [placed_older_row().row.key]
+    assert published.placed_rows == 2
+    assert trial.row.key in {row.key for row in local.rows}
+
+
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
+)
+def test_empty_placed_rows_build_from_no_rows_unlike_none(tmp_path):
+    """An empty tuple is the placed path with nothing placed: no row file, no published ledger.
+
+    None (the default) is the git path and would read both, so the two must differ.
+    """
+    clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
+    write_row_files(rows=[stand_in_row()], directory=clone / STAND_IN_LEDGER_DIRECTORY)
+    settings = STAND_IN_SETTINGS
+
+    empty = merged_ledger(
+        ledger=LedgerInputs(
+            project_root=clone, settings=settings, pending_path=pending, placed_rows=()
+        ),
+        include_uncommitted_changes=False,
+    )
+    git_path = merged_ledger(
+        ledger=LedgerInputs(project_root=clone, settings=settings, pending_path=pending),
+        include_uncommitted_changes=False,
+    )
+
+    assert empty.rows == ()
+    assert (empty.repository_rows, empty.published_rows, empty.placed_rows) == (0, 0, 0)
+    assert (empty.pending_rows, empty.unreadable_lines) == (0, 0)
+    assert (git_path.repository_rows, git_path.published_rows) == (1, 2)
+
+
 @pytest.mark.expected_log(
     'WARNING', 'glitchygames.replay.tools.performance_pages', 'unreadable ledger lines'
 )

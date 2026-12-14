@@ -40,6 +40,10 @@ site's paths and the snippet its page includes, and calls this module:
 A file is rewritten only when its text changed (``write_if_changed``), and graph pages of
 recordings no longer in the ledger are removed.
 
+Call shape (sub-plan 2 of the performance-data-in-S3 work): ``merged_ledger`` and
+``build_performance_pages`` take one ``LedgerInputs`` (``ledger=``) in place of the separate
+``project_root``, ``settings``, ``pending_path`` keywords; an external caller must bundle them.
+
 ``build_performance_pages`` is one build, local or published: the tool and our docs site's
 mkdocs hook (scripts/generate_performance_graphs.py: published for ``gh-deploy``) both build
 through it, so a deploy's pages are the tool's ``--published`` ones.
