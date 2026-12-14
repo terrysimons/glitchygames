@@ -1151,7 +1151,7 @@ def test_the_command_names_a_missing_setting(
     assert ACCOUNT_VARIABLE in capsys.readouterr().err
 
 
-def test_the_command_exits_non_zero_on_an_unreadable_row_file(
+def test_the_command_exits_non_zero_on_an_undecodable_row_file(
     tmp_path: Path, mocker: MockerFixture, command_environment: None
 ) -> None:
     """The command exits non zero on an unreadable row file."""
@@ -1277,3 +1277,44 @@ def test_a_file_system_failure_exits_with_one_line(
     shown = capsys.readouterr().err
     assert shown.strip()
     assert 'Traceback' not in shown
+
+
+def test_a_file_swapped_during_the_upload_is_kept_and_reported(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """A file whose bytes changed after they were read holds rows never uploaded: keep it."""
+    del account_checked
+    original = timed_row(minute=0)
+    newcomer = timed_row(minute=7)
+    path = write_row_files(rows=[original], directory=tmp_path)[0]
+
+    class SwappingBucket(RowBucketFake):
+        def put_if_absent(self, *, key: str, body: bytes) -> bool:
+            path.write_text(ledger_text(rows=[newcomer]), encoding='utf-8')
+            return super().put_if_absent(key=key, body=body)
+
+    bucket = SwappingBucket()
+    result = upload(outbox=tmp_path, bucket=bucket)
+    assert path.read_text(encoding='utf-8') == ledger_text(rows=[newcomer])
+    assert result.uploaded == (row_key(row=original),)
+    assert len(result.refused) == 1
+    assert 'changed during upload' in result.refused[0]
+    # The rerun uploads the newcomer and then the file may go
+    assert upload(outbox=tmp_path, bucket=RowBucketFake()).uploaded == (row_key(row=newcomer),)
+    assert not path.exists()
+
+
+def test_a_file_that_will_not_decode_is_refused_and_kept(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """A decode failure is a refusal with a reason, not a traceback."""
+    del account_checked
+    good = write_row_files(rows=[timed_row(minute=0)], directory=tmp_path)[0]
+    bad = tmp_path / 'bad.json'
+    bad.write_bytes(b'\xff\xfe')
+    result = upload(outbox=tmp_path, bucket=RowBucketFake())
+    assert bad.exists()
+    assert not good.exists()
+    assert len(result.refused) == 1
+    assert result.refused[0].startswith('bad.json: ')
+    assert 'cannot be read' in result.refused[0]

@@ -69,18 +69,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
+    ROW_FILE_SUFFIX,
     LedgerRow,
     UnreadableRowFileError,
     file_name_part,
     ledger_text,
     parse_ledger,
-    read_row_files_by_name,
 )
 from glitchygames.replay import processing
 from glitchygames.replay.tools import measure
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Generator, Iterable, Mapping
 
 REGION: Final = 'us-east-1'
 PROFILE_NAME: Final = 'glitchygames'
@@ -829,6 +829,43 @@ def put_row(*, bucket: RowBucket, key: str, body: bytes) -> bool:
     return False
 
 
+def confirm_rows(
+    *,
+    bucket: RowBucket,
+    rows: Iterable[LedgerRow],
+    uploaded: list[str],
+    already_there: list[str],
+) -> list[str]:
+    """Put each row, or confirm it is already stored; collect the keys and the refusals.
+
+    Args:
+        bucket: The bucket.
+        rows: The rows of one file.
+        uploaded: Appended with the keys stored now.
+        already_there: Appended with the keys already stored with the same bytes.
+
+    Returns:
+        The reason for each row refused (unkeyable, or its stored row unreadable for comparison).
+
+    Raises:
+        StoreRequestError: A request failed with anything but HTTP 403 on the comparison.
+
+    """
+    reasons: list[str] = []
+    for row in rows:
+        try:
+            key = row_key(row=row)
+            body = ledger_text(rows=[row]).encode('utf-8')
+            (uploaded if put_row(bucket=bucket, key=key, body=body) else already_there).append(key)
+        except UnkeyableRowError as error:
+            reasons.append(str(error))
+        except StoreRequestError as error:
+            if error.http_status != ACCESS_DENIED_STATUS:
+                raise
+            reasons.append(f'the stored row could not be read to compare ({error})')
+    return reasons
+
+
 def upload_rows(
     *,
     outbox: Path,
@@ -848,40 +885,39 @@ def upload_rows(
     A different body stored under a row's key raises ``ConflictingRowError`` (from ``put_row``;
     the file stays).
 
-    Raises:
-        StoreRequestError: A request failed (anything but a refused HEAD, which is a refusal).
+    A request failing for any reason but a refused HEAD (``confirm_rows``) propagates.
 
     """
     check_account(store_target=store_target, credentials=credentials)
     uploaded: list[str] = []
     already_there: list[str] = []
     refused: list[str] = []
-    for file_name, rows in read_row_files_by_name(directory=outbox).items():
-        # The reader skips (and only counts) a line that is not a readable row: such a line is
-        # never uploaded, so its file must not be deleted
-        skipped = parse_ledger(text=(outbox / file_name).read_text(encoding='utf-8'))
+    paths = sorted(outbox.glob(f'*{ROW_FILE_SUFFIX}')) if outbox.is_dir() else []
+    for path in paths:
+        file_name = path.name
+        # One read per file: its rows and its unreadable-line count come from this one parse,
+        # and the bytes are checked again before the file is deleted
+        try:
+            original_bytes = path.read_bytes()
+            parsed = parse_ledger(text=original_bytes.decode('utf-8'))
+        except (OSError, UnicodeDecodeError) as error:
+            refused.append(f'{file_name}: the row file cannot be read ({error})')
+            continue
+        rows = parsed.rows
         reasons: list[str] = []
-        if skipped.unreadable_lines:
-            reasons.append(f'{skipped.unreadable_lines} lines could not be read')
-        if not rows and not skipped.unreadable_lines:
+        if parsed.unreadable_lines:
+            reasons.append(f'{parsed.unreadable_lines} lines could not be read')
+        if not rows and not parsed.unreadable_lines:
             reasons.append('it holds no rows')
-        for row in rows:
-            try:
-                key = row_key(row=row)
-                body = ledger_text(rows=[row]).encode('utf-8')
-                (uploaded if put_row(bucket=bucket, key=key, body=body) else already_there).append(
-                    key
-                )
-            except UnkeyableRowError as error:
-                reasons.append(str(error))
-            except StoreRequestError as error:
-                if error.http_status != ACCESS_DENIED_STATUS:
-                    raise
-                reasons.append(f'the stored row could not be read to compare ({error})')
+        reasons.extend(
+            confirm_rows(bucket=bucket, rows=rows, uploaded=uploaded, already_there=already_there)
+        )
+        if not reasons and path.read_bytes() != original_bytes:
+            reasons.append('the file changed during upload, so it was kept')
         if reasons:
             refused.append(f'{file_name}: {"; ".join(reasons)}')
         else:
-            (outbox / file_name).unlink()
+            path.unlink()
     return UploadResult(
         uploaded=tuple(uploaded), already_there=tuple(already_there), refused=tuple(refused)
     )
