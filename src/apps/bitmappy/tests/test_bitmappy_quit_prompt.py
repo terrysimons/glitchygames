@@ -39,6 +39,7 @@ from glitchygames.ui.dialogs import (
     LoadDialogScene,
     SaveDialogScene,
 )
+from glitchygames.ui.input_settings import holds_input_focus
 from tests.input.stand_in_devices import STAND_IN_PAD
 
 if TYPE_CHECKING:
@@ -871,3 +872,17 @@ class TestTheMouseCursorIsTheGamesAfterTheCanvasHidesIt:
             editor.run_frame(motion)
 
             assert pygame.mouse.get_visible() is False
+
+    @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+    def test_the_editors_cleanup_lets_go_of_the_debug_boxs_focus(self, tmp_path):
+        """A focused debug text box holds SDL's key repeat; the editor's cleanup releases it."""
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            debug_text = editor.scene.debug_text
+            debug_text.activate()
+            assert holds_input_focus(holder=debug_text) is True
+
+            editor.scene.cleanup()
+
+            assert debug_text.is_active is False
+            assert holds_input_focus(holder=debug_text) is False

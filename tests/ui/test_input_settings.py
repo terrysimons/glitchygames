@@ -14,7 +14,8 @@ import pytest
 from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
-from glitchygames.testing.input_focus import widgets_let_go_of_the_focus
+from glitchygames.scenes import Scene
+from glitchygames.testing.input_focus import InputFocusLeftHeldError, widgets_let_go_of_the_focus
 from glitchygames.ui import InputBox
 from glitchygames.ui.input_settings import (
     gain_input_focus,
@@ -26,7 +27,15 @@ from glitchygames.ui.input_settings import (
     set_text_input,
     text_input_is_on,
 )
-from tests.sdl_text_input_probe import NO_LIBRARY_REASON, sdl_text_input_is_active
+from tests import sdl_text_input_probe
+from tests.sdl_text_input_probe import (
+    SKIP_ENVIRONMENT_VARIABLE,
+    SdlProbeError,
+    loaded_sdl_library,
+    probe_skip_reason,
+    sdl_library_in_wheel_folders,
+    sdl_text_input_is_active,
+)
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
 
 # A color for the frame these tests present (the native driver compares drawing tests)
@@ -34,7 +43,58 @@ PRESENTED_COLOR = (10, 20, 30)
 
 
 class Widget:
-    """A stand-in for a widget that takes the focus."""
+    """A stand-in for a widget that takes the focus (or a parent of one: it has a rect)."""
+
+    parent: object | None = None
+    rect: pygame.Rect
+    x: int = 0
+    y: int = 0
+
+    def __init__(self):
+        """Give it the rect a box's parent exposes."""
+        self.rect = pygame.Rect(0, 0, 1, 1)
+
+
+class SceneWithABoxParentsRect(Scene):
+    """A scene as the parent of a box, which wants a rect and a position of it."""
+
+    x: int = 0
+    y: int = 0
+    boxes: list[InputBox]
+
+
+class LeftScene(Scene):
+    """One side of a diamond of scene classes."""
+
+
+class RightScene(Scene):
+    """The other side of a diamond of scene classes."""
+
+
+class DiamondScene(LeftScene, RightScene):
+    """A scene class both sides list as a subclass (reached twice when classes are listed)."""
+
+    cleanups_run = 0
+
+    def cleanup(self):
+        """Count the run."""
+        type(self).cleanups_run += 1
+
+
+class CarefulScene(SceneWithABoxParentsRect):
+    """A scene whose cleanup deactivates the box it opened."""
+
+    def cleanup(self):
+        """Let go of the box's focus, as a real scene's cleanup does."""
+        for box in self.boxes:
+            box.deactivate()
+
+
+class ForgetfulScene(SceneWithABoxParentsRect):
+    """A scene whose cleanup forgets the box it opened (the editor's debug box, once)."""
+
+    def cleanup(self):
+        """Do nothing about the box."""
 
 
 @pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
@@ -220,10 +280,10 @@ class TestTheGameChangesItsOwnSettingsWhileAWidgetHoldsTheFocus:
 class TestTheCleanUpHelper:
     """glitchygames.testing.input_focus: what a test class that ends focused asks for."""
 
-    def test_each_holder_is_deactivated_by_its_own_method(self, game_input):
+    def test_each_holder_is_deactivated_by_its_own_method(self, game_input, monkeypatch):
         box = InputBox(x=1, y=1, width=50, height=20, name='cleaned-up')
         box.activate()
-        cleanup = widgets_let_go_of_the_focus()
+        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
         next(cleanup)
 
         assert list(cleanup) == []
@@ -231,16 +291,90 @@ class TestTheCleanUpHelper:
         assert box.is_active is False
         assert game_input.current_scenario() == game_input.scenario
 
-    def test_a_holder_without_a_deactivate_method_is_released(self, game_input):
+    def test_a_holder_without_a_deactivate_method_is_released(self, game_input, monkeypatch):
         widget = Widget()
         gain_input_focus(holder=widget, delay=200, text_input=True)
-        cleanup = widgets_let_go_of_the_focus()
+        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
         next(cleanup)
 
         assert list(cleanup) == []
 
         assert holds_input_focus(holder=widget) is False
         assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_widget_whose_scene_cleaned_up_properly_is_not_a_failure(
+        self, game_input, monkeypatch
+    ):
+        scene = CarefulScene()
+        scene.boxes = [InputBox(x=1, y=1, width=50, height=20, name='kept-in-order', parent=scene)]
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        next(cleanup)
+        scene.cleanup()
+
+        assert list(cleanup) == []
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_widget_still_held_after_its_scenes_cleanup_fails_naming_it(
+        self, game_input, monkeypatch
+    ):
+        scene = ForgetfulScene()
+        box = InputBox(x=1, y=1, width=50, height=20, name='forgotten-box', parent=scene)
+        box.activate()
+        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        next(cleanup)
+        scene.cleanup()
+
+        with pytest.raises(InputFocusLeftHeldError, match="InputBox 'forgotten-box'"):
+            list(cleanup)
+
+        # Put back anyway, so the next test starts clean
+        assert holds_input_focus(holder=box) is False
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_widget_whose_scene_never_cleaned_up_is_let_go_of(self, game_input, monkeypatch):
+        scene = ForgetfulScene()
+        box = InputBox(x=1, y=1, width=50, height=20, name='scene-still-running', parent=scene)
+        box.activate()
+        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        next(cleanup)
+
+        assert list(cleanup) == []
+
+        assert box.is_active is False
+
+    def test_a_widget_reached_through_another_widget_finds_its_scene(self, game_input, monkeypatch):
+        scene = ForgetfulScene()
+        outer = Widget()
+        outer.parent = scene
+        box = InputBox(x=1, y=1, width=50, height=20, name='nested', parent=outer)
+        box.activate()
+        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        next(cleanup)
+        scene.cleanup()
+
+        with pytest.raises(InputFocusLeftHeldError, match="InputBox 'nested'"):
+            list(cleanup)
+
+    def test_a_scene_class_reached_twice_is_wrapped_once(self, monkeypatch):
+        DiamondScene.cleanups_run = 0
+        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        next(cleanup)
+
+        DiamondScene().cleanup()
+
+        assert DiamondScene.cleanups_run == 1
+        assert list(cleanup) == []
+
+    def test_the_patched_cleanups_are_put_back(self, game_input, monkeypatch):
+        before = ForgetfulScene.cleanup
+        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        next(cleanup)
+        assert ForgetfulScene.cleanup is not before
+
+        list(cleanup)
+
+        assert ForgetfulScene.cleanup is before
 
     def test_held_widgets_are_named_for_a_failure_message(self, game_input):
         box = InputBox(x=1, y=1, width=50, height=20, name='the-box')
@@ -281,18 +415,73 @@ class TestTextInputState:
         assert pygame.key.get_repeat() == (350, 20)
 
 
+class TestTheProbeFindsSdl:
+    """The probe finds the SDL pygame-ce loaded, on every platform's wheel layout."""
+
+    def test_the_loaded_library_is_found_and_answers_a_known_start_and_stop(self):
+        library = loaded_sdl_library()
+
+        assert library is not None
+        assert library.is_file()
+        assert sdl_text_input_probe.SDL_LIBRARY_NAME.match(library.name)
+        if probe_skip_reason() is None:
+            pygame.key.stop_text_input()
+            try:
+                assert sdl_text_input_is_active() is False
+            finally:
+                pygame.key.start_text_input()
+            assert sdl_text_input_is_active() is True
+
+    @pytest.mark.parametrize(
+        ('folder', 'name'),
+        [
+            ('pygame/.dylibs', 'libSDL2-2.0.0.dylib'),
+            ('pygame.libs', 'libSDL2-2-1a2b3c4d.so.0.3200.10'),
+            ('pygame_ce.libs', 'libSDL2-2-1a2b3c4d.so.0.3200.10'),
+            ('pygame', 'SDL2.dll'),
+        ],
+        ids=['macos', 'linux-pygame-libs', 'linux-pygame-ce-libs', 'windows'],
+    )
+    def test_each_wheel_layout_is_searched(self, tmp_path, folder, name):
+        package = tmp_path / 'pygame'
+        package.mkdir(exist_ok=True)
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+        for decoy in ('libSDL2_mixer-2.0.0.dylib', 'libSDL2_ttf-2-aa.so.0', 'SDL2_image.dll'):
+            (tmp_path / folder / decoy).write_bytes(b'')
+        (tmp_path / folder / name).write_bytes(b'')
+
+        assert sdl_library_in_wheel_folders(package=package) == tmp_path / folder / name
+
+    def test_not_found_fails_and_never_skips(self, mocker, monkeypatch):
+        mocker.patch.object(sdl_text_input_probe, 'loaded_sdl_library', return_value=None)
+        mocker.patch.object(sdl_text_input_probe, 'sdl_library_in_wheel_folders', return_value=None)
+        monkeypatch.delenv(SKIP_ENVIRONMENT_VARIABLE, raising=False)
+
+        with pytest.raises(SdlProbeError, match='SDL library'):
+            sdl_text_input_is_active()
+
+    def test_the_explicit_flag_is_the_only_skip(self, mocker, monkeypatch):
+        mocker.patch.object(sdl_text_input_probe, 'loaded_sdl_library', return_value=None)
+        mocker.patch.object(sdl_text_input_probe, 'sdl_library_in_wheel_folders', return_value=None)
+        monkeypatch.setenv(SKIP_ENVIRONMENT_VARIABLE, 'a platform with no wheel SDL')
+
+        assert probe_skip_reason() == 'a platform with no wheel SDL'
+        assert sdl_text_input_is_active() is None
+
+
 class TestTheTrackingIsSdlsRealState:
     """The engine's tracked text input state equals ``SDL_IsTextInputActive`` (a ctypes probe).
 
-    The probe reads the SDL library pygame-ce ships (tests/sdl_text_input_probe.py): with no
-    such library on a platform these skip, and the leaked-state guard falls back to the tracking.
+    The probe reads the SDL library the process loaded (tests/sdl_text_input_probe.py). Not
+    finding it fails; the only skip is the explicit environment flag, with its reason.
     """
 
     @pytest.fixture(autouse=True)
     def sdl_can_be_asked(self):
-        """Skip where SDL cannot be asked; else present a frame, so the native driver runs these."""
-        if sdl_text_input_is_active() is None:
-            pytest.skip(NO_LIBRARY_REASON)
+        """Skip only on the explicit flag; else present a frame, so the native driver runs these."""
+        reason = probe_skip_reason()
+        if reason is not None:
+            pytest.skip(reason)
         screen = required(pygame.display.get_surface(), what='the display')
         screen.fill(PRESENTED_COLOR)
         pygame.display.flip()

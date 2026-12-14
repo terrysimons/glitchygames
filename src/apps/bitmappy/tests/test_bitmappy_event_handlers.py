@@ -2184,9 +2184,11 @@ class TestCleanup:
         mocker.patch.object(mock_editor._ai_integration, 'cleanup')
         mocker.patch.object(mock_editor, '_cleanup_voice_recognition')
         mocker.patch.object(BitmapEditorScene.__bases__[0], 'cleanup', create=True)
+        mock_editor.debug_text = mocker.Mock()
         mock_editor.cleanup()
         mock_editor._ai_integration.cleanup.assert_called_once()
         mock_editor._cleanup_voice_recognition.assert_called_once()
+        mock_editor.debug_text.deactivate.assert_called_once()
 
 
 # ===========================================================================

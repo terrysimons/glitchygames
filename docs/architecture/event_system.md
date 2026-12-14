@@ -990,7 +990,8 @@ or hand-back, a quit).
 - pygame-ce 2.5.8 has no text input getter, so the state is tracked: every start and stop goes
   through `set_text_input`, and the engine calls `set_text_input(active=True)` as it sets up the
   display, because SDL2 starts with text input **on** (measured with `SDL_IsTextInputActive` on
-  SDL 2.32.10, the dummy and cocoa drivers). A game that calls `pygame.key.start_text_input`
+  SDL 2.32.10, the dummy and cocoa drivers). That call follows SDL's own default; a platform with an on-screen keyboard (a phone or tablet
+  build) needs a look before it is targeted, because text input on is what raises the keyboard. A game that calls `pygame.key.start_text_input`
   itself is invisible to the tracking; it calls `set_text_input` instead
   (`tests/test_key_repeat_source_guard.py` fails a direct call in `src/`).
 - While several widgets hold the focus, SDL has the settings of the one that gained last (the
@@ -1007,7 +1008,10 @@ The harness's leaked-state guard (`tests/leaked_state_guard.py`) fails a test th
 repeat or text input changed (text input read from SDL itself where the library can be asked) or
 a widget still holding the focus, naming it. A test class that opens such widgets and ends with
 them focused asks for the `widgets_let_go_of_the_focus` fixture (`src/glitchygames/testing/input_focus.py`),
-which has each deactivate as a scene's cleanup would. Record: `bugs/2026-12-13-input-box-leaves-key-repeat-on.md`.
+which has each deactivate as a scene's cleanup would, and fails a widget still held after its own
+scene's `cleanup()` ran. The text input probe (`tests/sdl_text_input_probe.py`) finds the SDL library
+the process loaded (`/proc/self/maps` on Linux, dyld's images on macOS, the wheel's folders
+otherwise) and fails when it cannot; only `GLITCHYGAMES_SDL_PROBE_UNAVAILABLE`, set to a reason, skips. Record: `bugs/2026-12-13-input-box-leaves-key-repeat-on.md`.
 
 ## Controller State Machine
 

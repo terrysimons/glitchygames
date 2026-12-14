@@ -951,6 +951,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Clean up resources."""
         self.log.info('Starting cleanup...')
         self.canvas.end_hover()
+        # A focused debug text box holds SDL's key repeat and text input
+        self.debug_text.deactivate()
 
         self._ai_integration.cleanup()
 
