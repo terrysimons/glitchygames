@@ -1173,3 +1173,107 @@ def test_the_sync_command_mirrors_the_bucket(
     mocker.patch('scripts.performance_store.open_bucket', return_value=bucket)
     assert main(['sync', '--destination', str(tmp_path), '--credentials', 'web-identity']) == 0
     assert (tmp_path / key).read_bytes() == b'x\n'
+
+
+def test_a_file_with_an_unreadable_line_stays_and_is_refused(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """A line the reader skips is never uploaded, so its file must never be deleted."""
+    del account_checked
+    good = timed_row(minute=0)
+    path = tmp_path / 'mixed.json'
+    text = ledger_text(rows=[good]) + '{"not": "a row"}\nnot json at all\n'
+    path.write_text(text, encoding='utf-8')
+    bucket = RowBucketFake()
+    result = upload(outbox=tmp_path, bucket=bucket)
+    assert path.read_text(encoding='utf-8') == text
+    assert len(result.refused) == 1
+    assert 'mixed.json' in result.refused[0]
+    assert '2 lines could not be read' in result.refused[0]
+    # The good row went up (confirmed), the file is still not done
+    assert result.uploaded == (row_key(row=good),)
+    again = upload(outbox=tmp_path, bucket=bucket)
+    assert again.already_there == (row_key(row=good),)
+    assert path.exists()
+
+
+def test_every_refused_rows_reason_is_reported(tmp_path: Path, account_checked: Mock) -> None:
+    """A file with several refused rows reports each reason."""
+    del account_checked
+    rows = []
+    for minute, machine in ((0, 'nonsense-one'), (1, 'nonsense-two')):
+        row = timed_row(minute=minute)
+        rows.append(row.model_copy(update={'run': row.run.model_copy(update={'machine': machine})}))
+    (tmp_path / 'two.json').write_text(ledger_text(rows=rows), encoding='utf-8')
+    result = upload(outbox=tmp_path, bucket=RowBucketFake())
+    assert len(result.refused) == 1
+    assert 'nonsense-one' in result.refused[0]
+    assert 'nonsense-two' in result.refused[0]
+
+
+def test_sync_downloads_a_changed_object_once_when_it_has_no_checksum(tmp_path: Path) -> None:
+    """With no stored checksum a changed object is fetched once, not twice."""
+
+    class NoChecksumBucket(RowBucketFake):
+        def sha256_of(self, *, key: str) -> str | None:
+            return None
+
+    bucket = NoChecksumBucket()
+    key = row_key(row=timed_row(minute=0))
+    bucket.objects[key] = b'right\n'
+    (tmp_path / key).parent.mkdir(parents=True)
+    (tmp_path / key).write_bytes(b'wrong\n')
+    result = sync_down(bucket=bucket, destination=tmp_path)
+    assert result.downloaded == 1
+    assert [call for call in bucket.calls if call[0] == 'get'] == [('get', {'key': key})]
+    assert (tmp_path / key).read_bytes() == b'right\n'
+    assert sync_down(bucket=bucket, destination=tmp_path).kept == 1
+
+
+@pytest.mark.parametrize('subcommand', ['upload', 'sync'])
+def test_every_subcommand_names_a_missing_setting(
+    subcommand: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Both subcommands exit with the refusal status naming the unset variable."""
+    monkeypatch.delenv(BUCKET_VARIABLE, raising=False)
+    option = '--outbox' if subcommand == 'upload' else '--destination'
+    assert main([subcommand, option, str(tmp_path)]) == ExitCode.OPTIONS_REFUSED
+    assert BUCKET_VARIABLE in capsys.readouterr().err
+
+
+def test_a_row_gone_from_the_bucket_mid_sync_exits_with_one_line(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    command_environment: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """MissingRowError is a named failure, not a traceback."""
+    del command_environment
+    mocker.patch('scripts.performance_store.open_bucket', return_value=RowBucketFake())
+    mocker.patch('scripts.performance_store.sync_down', side_effect=MissingRowError('some/key'))
+    assert main(['sync', '--destination', str(tmp_path)]) == ExitCode.SERVICE_UNAVAILABLE
+    shown = capsys.readouterr().err
+    assert 'some/key' in shown
+    assert 'Traceback' not in shown
+
+
+def test_a_file_system_failure_exits_with_one_line(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    command_environment: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An OSError (the mirror cannot be written) is a named failure, not a traceback."""
+    del command_environment
+    bucket = RowBucketFake()
+    bucket.objects[row_key(row=timed_row(minute=0))] = b'x\n'
+    mocker.patch('scripts.performance_store.open_bucket', return_value=bucket)
+    blocker = tmp_path / 'file'
+    blocker.write_text('not a directory', encoding='utf-8')
+    assert main(['sync', '--destination', str(blocker)]) == ExitCode.CANNOT_WRITE_OUTPUT
+    shown = capsys.readouterr().err
+    assert shown.strip()
+    assert 'Traceback' not in shown

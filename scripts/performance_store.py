@@ -73,6 +73,7 @@ from glitchygames.recording_metrics import (
     UnreadableRowFileError,
     file_name_part,
     ledger_text,
+    parse_ledger,
     read_row_files_by_name,
 )
 from glitchygames.replay import processing
@@ -856,7 +857,14 @@ def upload_rows(
     already_there: list[str] = []
     refused: list[str] = []
     for file_name, rows in read_row_files_by_name(directory=outbox).items():
-        reason = None if rows else 'it holds no rows'
+        # The reader skips (and only counts) a line that is not a readable row: such a line is
+        # never uploaded, so its file must not be deleted
+        skipped = parse_ledger(text=(outbox / file_name).read_text(encoding='utf-8'))
+        reasons: list[str] = []
+        if skipped.unreadable_lines:
+            reasons.append(f'{skipped.unreadable_lines} lines could not be read')
+        if not rows and not skipped.unreadable_lines:
+            reasons.append('it holds no rows')
         for row in rows:
             try:
                 key = row_key(row=row)
@@ -865,15 +873,15 @@ def upload_rows(
                     key
                 )
             except UnkeyableRowError as error:
-                reason = str(error)
+                reasons.append(str(error))
             except StoreRequestError as error:
                 if error.http_status != ACCESS_DENIED_STATUS:
                     raise
-                reason = f'the stored row could not be read to compare ({error})'
-        if reason is None:
-            (outbox / file_name).unlink()
+                reasons.append(f'the stored row could not be read to compare ({error})')
+        if reasons:
+            refused.append(f'{file_name}: {"; ".join(reasons)}')
         else:
-            refused.append(f'{file_name}: {reason}')
+            (outbox / file_name).unlink()
     return UploadResult(
         uploaded=tuple(uploaded), already_there=tuple(already_there), refused=tuple(refused)
     )
@@ -900,13 +908,19 @@ def sync_down(*, bucket: RowBucket, destination: Path, prefix: str = SYNC_PREFIX
         if '..' in key.split('/') or not local.is_relative_to(root) or local == root:
             message = f'{key}: this key would leave the destination'
             raise UnkeyableRowError(message)
-        if local.is_file() and hashlib.sha256(local.read_bytes()).hexdigest() == stored_sha256(
-            bucket=bucket, key=key
-        ):
-            kept += 1
-            continue
+        body: bytes | None = None
+        if local.is_file():
+            checksum = bucket.sha256_of(key=key)
+            if checksum is None:
+                body = bucket.get(key=key)
+                checksum = hashlib.sha256(body).hexdigest()
+            if hashlib.sha256(local.read_bytes()).hexdigest() == checksum:
+                kept += 1
+                continue
+        if body is None:
+            body = bucket.get(key=key)
         local.parent.mkdir(parents=True, exist_ok=True)
-        local.write_bytes(bucket.get(key=key))
+        local.write_bytes(body)
         downloaded += 1
     return SyncResult(downloaded=downloaded, kept=kept, total=len(keys))
 
@@ -985,9 +999,12 @@ def main(arguments: list[str] | None = None) -> int:
     ) as error:
         sys.stderr.write(f'{error}\n')
         return ExitCode.UNUSABLE_INPUT
-    except StoreRequestError as error:
+    except (StoreRequestError, MissingRowError) as error:
         sys.stderr.write(f'{error}\n')
         return ExitCode.SERVICE_UNAVAILABLE
+    except OSError as error:
+        sys.stderr.write(f'{error}\n')
+        return ExitCode.CANNOT_WRITE_OUTPUT
 
 
 if __name__ == '__main__':
