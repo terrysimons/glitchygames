@@ -4638,6 +4638,60 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('%s: Window Take Focus Event: %s', type(self), event)
 
     @override
+    def on_window_display_changed_event(
+        self: Self, event: events.WindowDisplayChangedEvent
+    ) -> None:
+        """Handle the window moving to another display (monitor).
+
+        The engine has already checked the window against the new display's desktop. A game
+        that draws for the display (a refresh-rate readout, a size chosen for the monitor)
+        overrides this.
+
+        Args:
+            event (WindowDisplayChangedEvent): The event to handle.
+
+        """
+        # WINDOWDISPLAYCHANGED display_index
+        self.log.debug('%s: Window Display Changed Event: %s', type(self), event)
+
+    @override
+    def on_clipboard_update_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the clipboard changing: the default does nothing.
+
+        It arrives whenever any program copies, so a game that ignores it must not fail.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # CLIPBOARDUPDATE  none
+        self.log.debug('%s: Clipboard Update Event: %s', type(self), event)
+
+    @override
+    def on_locale_changed_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the system's preferred locales changing: the default does nothing.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # LOCALECHANGED    none
+        self.log.debug('%s: Locale Changed Event: %s', type(self), event)
+
+    @override
+    def on_keymap_changed_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the keyboard layout changing: the default does nothing.
+
+        A scene showing key names (``pygame.key.name`` follows the layout) draws them again here.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # KEYMAPCHANGED    none
+        self.log.debug('%s: Keymap Changed Event: %s', type(self), event)
+
+    @override
     def on_quit_event(self: Self, event: events.HashableEvent) -> None:
         """Handle quit events.
 

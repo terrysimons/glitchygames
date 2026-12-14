@@ -156,6 +156,19 @@ local branches are deleted. The decisions made on the way, for the record:
   `SDL_DOLLARGESTURE` 0x800, `SDL_DOLLARRECORD` 0x801; each is counted as unhandled if it ever
   arrives. Name and route them (one line each in `SDL_ONLY_EVENT_TYPE_NAMES`) when a hand test
   shows one.
+- ~~**Route the monitor-change, clipboard, locale and keyboard-layout events**~~ **Done**
+  2026-12-13 (`feature/route-display-clipboard-keymap-events`; the 2026-12-13 pygame event
+  audit's gaps 1, 3 and 5). WINDOWDISPLAYCHANGED reaches `on_window_display_changed_event`,
+  CLIPBOARDUPDATE `on_clipboard_update_event`, LOCALECHANGED `on_locale_changed_event` and
+  KEYMAPCHANGED the scene's `on_keymap_changed_event`; `Scene` handles each silently. On a
+  display change the engine re-reads only the desktop the window is checked against
+  (docs/architecture/event_system.md, WindowEvents). Open, each the owner's call if wanted:
+  re-fit a `FitScreen` window on a new display (it would resize the window mid-run); follow a
+  new display's refresh rate in pacing (pacing reads none today; see "Refresh-aware rendering"
+  below); hand KEYMAPCHANGED to sprites too (a key-name label sprite; today the scene must pass
+  it on); and whether CLIPBOARDUPDATE and LOCALECHANGED join the golden-trace harness's
+  `ENVIRONMENT_EVENT_TYPES` (a copy in another program while recording a golden on a real driver
+  is recorded into it today; KEYMAPCHANGED and the window types are already dropped there).
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

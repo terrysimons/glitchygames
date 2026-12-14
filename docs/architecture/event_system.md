@@ -81,12 +81,12 @@ flowchart TB
 | `AUDIODEVICEADDED`, `AUDIODEVICEREMOVED` | `process_audio_event()` | `AudioEventManager` |
 | `CONTROLLER*` (axis, button, device, touchpad, sensor) | `process_controller_event()` | `ControllerEventManager` (see below) |
 | `JOY*` (axis, ball, hat, button, device) and `JOYBATTERYUPDATED` (a no-op; see SDL-only event types) | `process_joystick_event()` | `JoystickEventManager` (see below) |
-| `KEYDOWN`, `KEYUP` | `process_keyboard_event()` | `KeyboardEventManager` |
+| `KEYDOWN`, `KEYUP`, `KEYMAPCHANGED` (the scene only) | `process_keyboard_event()` | `KeyboardEventManager` |
 | `MOUSEMOTION`, `MOUSEBUTTON*`, `MOUSEWHEEL` | `process_mouse_event()` | `MouseEventManager` |
 | `FINGERDOWN`, `FINGERMOTION`, `FINGERUP` (`MULTIGESTURE` is unhandled) | `process_touch_event()` | `TouchEventManager` |
 | `DROPBEGIN`, `DROPFILE`, `DROPTEXT`, `DROPCOMPLETE` | `process_drop_event()` | `DropEventManager` |
-| `WINDOW*` (`WINDOWDISPLAYCHANGED` and `WINDOWICCPROFCHANGED` are unhandled) | `process_window_event()` | `WindowEventManager` |
-| `FPSEVENT`, `GAMEEVENT`, `MENUEVENT`, `QUIT`, `USEREVENT`, `ACTIVEEVENT`, `VIDEORESIZE`, `VIDEOEXPOSE`, `SYSWMEVENT` (every other type in `GAME_EVENTS`, such as `CLIPBOARDUPDATE`, is unhandled) | `process_game_event()` | `GameEventManager` |
+| `WINDOW*`, `WINDOWDISPLAYCHANGED` included (`WINDOWICCPROFCHANGED` is unhandled) | `process_window_event()` | `WindowEventManager` |
+| `FPSEVENT`, `GAMEEVENT`, `MENUEVENT`, `QUIT`, `USEREVENT`, `ACTIVEEVENT`, `VIDEORESIZE`, `VIDEOEXPOSE`, `SYSWMEVENT`, `CLIPBOARDUPDATE`, `LOCALECHANGED` (every other type in `GAME_EVENTS`, such as `RENDER_TARGETS_RESET`, is unhandled) | `process_game_event()` | `GameEventManager` |
 | `MIDIIN`, `MIDIOUT` | `process_midi_event()` | `MidiEventManager` |
 | `APP_*` | `process_app_event()` | `AppEventManager` |
 | `TEXTEDITING`, `TEXTINPUT` | `process_text_event()` | none: passed to the scene manager (the active scene's `on_text_*_event`) |
@@ -404,6 +404,7 @@ classDiagram
         +on_key_up_event()
         +on_key_chord_down_event()
         +on_key_chord_up_event()
+        +on_keymap_changed_event()
     }
 
     class MouseEventManager {
@@ -448,6 +449,7 @@ classDiagram
         +on_window_size_changed_event()
         +on_window_take_focus_event()
         +on_window_hit_test_event()
+        +on_window_display_changed_event()
     }
 
     class GameEventManager {
@@ -1181,7 +1183,13 @@ signatures).
 
 ### KeyboardEvents → KeyboardEventStubs
 
-??? note "Its 4 handlers: each diagram, then the handler's signature"
+`KEYMAPCHANGED` (the keyboard layout changed) reaches the scene's `on_keymap_changed_event`
+only: it presses and releases nothing, so it is not part of `KeyboardEvents`, the protocol every
+sprite carries; `KeyboardEventStubs` and `Scene` define it (`Scene`'s default does nothing). Key
+codes (`pygame.K_*`) and key names (`pygame.key.name`) follow the layout, scancodes do not: a
+scene that shows key names draws them again there.
+
+??? note "Its 4 sprite handlers and the scene's keymap handler: each diagram, then the handler's signature"
     ```mermaid
     flowchart LR
         K1["KEYDOWN"] --> KH1["on_key_down_event"]
@@ -1250,6 +1258,18 @@ signatures).
         }),
         keys: tuple[KeyEvent, ...],  # the KEYDOWN events of the keys still held
     ):
+        ...
+    ```
+
+    ```mermaid
+    flowchart LR
+        K3["KEYMAPCHANGED"] --> KH3["on_keymap_changed_event"]
+        click K3 "https://pyga.me/docs/ref/event.html" _blank
+    ```
+
+    ```py
+    # The scene only (Scene's default does nothing)
+    def on_keymap_changed_event(event: HashableEvent(KEYMAPCHANGED {})):
         ...
     ```
 
@@ -1694,10 +1714,21 @@ named type without a route.
 
 All window events carry `{'window': ...}` (the `pygame.Window`, or `None`; a replay serves
 `None`). WINDOWRESIZED, WINDOWMOVED, and WINDOWSIZECHANGED also carry `{'x': ..., 'y': ...}`.
-`GameEngine.process_window_event` routes the types below; WINDOWDISPLAYCHANGED and
-WINDOWICCPROFCHANGED reach no handler (they are counted as unhandled).
+WINDOWDISPLAYCHANGED also carries `{'display_index': ...}`, the display SDL says the window is on
+now. `GameEngine.process_window_event` routes the types below; WINDOWICCPROFCHANGED reaches no
+handler (it is counted as unhandled). `Scene` handles every one of them itself (a debug log), so
+a game overrides only those it needs.
 
-??? note "Its 16 handlers: each diagram, then the handler's signature"
+When the window moves to another display (WINDOWDISPLAYCHANGED), the engine re-reads the one
+thing it takes from the display that a move can change: the desktop size the window is checked
+against (`desktop_size_of_the_window(display_index=...)` in `glitchygames/screen_fit.py`; the
+"larger than the desktop" WARNING, once per distinct size). Nothing else follows the display:
+frame pacing never reads the refresh rate (`--target-fps` or the scene's `TARGET_FPS`), the
+engine reads no DPI or scale, and a `FitScreen` size is resolved once, as the run starts, and is
+the run's recorded resolution. A replay serves the recorded event, whose index names the
+recording machine's display; an index this machine does not have is not checked.
+
+??? note "Its 17 handlers: each diagram, then the handler's signature"
     ```mermaid
     flowchart LR
         W1["WINDOWCLOSE"] --> WH1["on_window_close_event"]
@@ -1874,6 +1905,22 @@ WINDOWICCPROFCHANGED reach no handler (they are counted as unhandled).
         ...
     ```
 
+    ```mermaid
+    flowchart LR
+        W17["WINDOWDISPLAYCHANGED"] --> WH17["on_window_display_changed_event"]
+        click W17 "https://pyga.me/docs/ref/window.html" _blank
+    ```
+
+    ```py
+    def on_window_display_changed_event(
+        event: WindowDisplayChangedEvent(WINDOWDISPLAYCHANGED {
+            'display_index': ...,
+            'window': ...,
+        })
+    ):
+        ...
+    ```
+
 ### DropEvents → DropEventStubs
 
 ??? note "Its 4 handlers: each diagram, then the handler's signature"
@@ -2026,7 +2073,7 @@ WINDOWICCPROFCHANGED reach no handler (they are counted as unhandled).
 
 ### GameEvents → GameEventStubs
 
-??? note "Its 8 always-routed handlers: each diagram, then the handler's signature"
+??? note "Its 10 always-routed handlers: each diagram, then the handler's signature"
     ```mermaid
     flowchart LR
         G1["FPSEVENT"] --> GH1["on_fps_event"]
@@ -2151,12 +2198,39 @@ WINDOWICCPROFCHANGED reach no handler (they are counted as unhandled).
         ...
     ```
 
+    ```mermaid
+    flowchart LR
+        G9["CLIPBOARDUPDATE"] --> GH9["on_clipboard_update_event"]
+        click G9 "https://pyga.me/docs/ref/event.html" _blank
+    ```
+
+    ```py
+    # Any program's copy, the game's own included; read the clipboard when it is needed
+    def on_clipboard_update_event(event: HashableEvent(CLIPBOARDUPDATE {})):
+        ...
+    ```
+
+    ```mermaid
+    flowchart LR
+        G10["LOCALECHANGED"] --> GH10["on_locale_changed_event"]
+        click G10 "https://pyga.me/docs/ref/event.html" _blank
+    ```
+
+    ```py
+    # The system's preferred locales changed
+    def on_locale_changed_event(event: HashableEvent(LOCALECHANGED {})):
+        ...
+    ```
+
     `SYSWMEVENT` reaches `on_sys_wm_event` only when the game opts in (see Native window
-    messages). `GameEventManager` and the stubs also define `on_clipboard_update_event`,
-    `on_locale_changed_event`, `on_render_device_reset_event` and
-    `on_render_targets_reset_event`, but `GameEngine.process_game_event` does not route
-    `CLIPBOARDUPDATE`, `LOCALECHANGED` or the `RENDER_*` types today: they are counted as
-    unhandled. `FontEventStubs` defines `on_font_changed_event`, which no event type reaches.
+    messages). `Scene` handles `CLIPBOARDUPDATE` and `LOCALECHANGED` itself (a debug log): they
+    arrive whatever the game does, so a game that ignores them never fails, even under
+    `--no-unhandled-events`. Neither is blocked at SDL during a replay: live ones are dropped by
+    the replay's pump, recorded ones are served. `GameEventManager` and the stubs also define
+    `on_render_device_reset_event` and `on_render_targets_reset_event`, but
+    `GameEngine.process_game_event` does not route the `RENDER_*` types (the engine draws on
+    surfaces, not an SDL renderer): they are counted as unhandled. `FontEventStubs` defines
+    `on_font_changed_event`, which no event type reaches.
 
 ### AppEvents → AppEventStubs
 
@@ -2895,10 +2969,10 @@ list of pygame event type constants and maps every one to the corresponding
 |---|---|---|
 | `AUDIO_EVENTS` | `AUDIODEVICEADDED`, `AUDIODEVICEREMOVED` | `process_audio_event` |
 | `CONTROLLER_EVENTS` | `CONTROLLERAXISMOTION`, `CONTROLLERBUTTONDOWN`, ... | `process_controller_event` |
-| `KEYBOARD_EVENTS` | `KEYDOWN`, `KEYUP` | `process_keyboard_event` |
+| `KEYBOARD_EVENTS` | `KEYDOWN`, `KEYUP`, `KEYMAPCHANGED` | `process_keyboard_event` |
 | `MOUSE_EVENTS` | `MOUSEMOTION`, `MOUSEBUTTONDOWN`, `MOUSEBUTTONUP`, `MOUSEWHEEL` | `process_mouse_event` |
 | `JOYSTICK_EVENTS` | `JOYAXISMOTION`, `JOYBUTTONDOWN`, `JOYBUTTONUP`, ... | `process_joystick_event` |
-| `WINDOW_EVENTS` | `WINDOWCLOSE`, `WINDOWRESIZED`, `WINDOWMOVED`, ... | `process_window_event` (`WINDOWDISPLAYCHANGED`, `WINDOWICCPROFCHANGED` unhandled) |
+| `WINDOW_EVENTS` | `WINDOWCLOSE`, `WINDOWRESIZED`, `WINDOWMOVED`, `WINDOWDISPLAYCHANGED`, ... | `process_window_event` (`WINDOWICCPROFCHANGED` unhandled) |
 | `DROP_EVENTS` | `DROPBEGIN`, `DROPFILE`, `DROPTEXT`, `DROPCOMPLETE` | `process_drop_event` |
 | `TOUCH_EVENTS` | `FINGERDOWN`, `FINGERMOTION`, `FINGERUP`, `MULTIGESTURE` | `process_touch_event` (`MULTIGESTURE` unhandled) |
 | `GAME_EVENTS` | every other supported type, plus `FPSEVENT`, `GAMEEVENT`, `MENUEVENT` (`QUIT`, `ACTIVEEVENT`, `USEREVENT`, ...) | `process_game_event` |

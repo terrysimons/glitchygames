@@ -1705,6 +1705,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # The window sizes already warned about as larger than the desktop, so each distinct
         # size warns once, not on every resize event (see the warning's own method below)
         self._window_sizes_warned_as_larger_than_the_desktop: set[tuple[int, int]] = set()
+        # The display the window is on, for that check: 0, where pygame opens it, until SDL
+        # says it moved (WINDOWDISPLAYCHANGED, process_window_event)
+        self._window_display_index = 0
         # The context's feature flags are this command line's from here on, before anything
         # reads one or a recording's options are put in place (glitchygames/feature_flags.py)
         take_flag_options(options=options)
@@ -2054,14 +2057,16 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         A window larger than the desktop runs off its edge, and nothing else notices: a 1920x1080
         default opened at full size on a 1728x1117-point screen (windowed SCALED scales only by
-        whole factors, glitchygames/screen_fit.py). Checked as the window opens and on every
-        resize event. Skipped in a headless run, on a render target (no window of its own) and
-        on drivers with no real desktop (dummy, offscreen). The window's size and the desktop's
-        are both points on macOS (``desktop_size_of_the_window``).
+        whole factors, glitchygames/screen_fit.py). Checked as the window opens, on every
+        resize event and when the window moves to another display. Skipped in a headless run,
+        on a render target (no window of its own) and on drivers with no real desktop (dummy,
+        offscreen). The window's size and the desktop's are both points on macOS
+        (``desktop_size_of_the_window``). The desktop is that of the display the window is on
+        (``_window_display_index``).
         """
         if self.options.get('headless') or render_target() is not None:
             return
-        desktop_size = desktop_size_of_the_window()
+        desktop_size = desktop_size_of_the_window(display_index=self._window_display_index)
         if desktop_size is None:
             return
         window_width, window_height = pygame.display.get_window_size()
@@ -5252,6 +5257,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             self.keyboard_manager.on_key_up_event(event)
             return True
 
+        if event.type == pygame.KEYMAPCHANGED:
+            # KEYMAPCHANGED    none: the keyboard layout changed (key codes and names follow it)
+            self.keyboard_manager.on_keymap_changed_event(event)
+            return True
+
         return False
 
     def process_joystick_event(self: Self, event: events.HashableEvent) -> bool:
@@ -5367,6 +5377,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             pygame.WINDOWSHOWN: self.window_manager.on_window_shown_event,
             # BUGS.md #200 item 1: it had a handler but no entry, so it was never routed
             pygame.WINDOWTAKEFOCUS: self.window_manager.on_window_take_focus_event,
+            pygame.WINDOWDISPLAYCHANGED: self.window_manager.on_window_display_changed_event,
         }
 
     def process_window_event(self: Self, event: events.HashableEvent) -> bool:
@@ -5382,6 +5393,12 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # A resize, by the player or by the game, may take the window past the desktop's edge
         if event.type in {pygame.WINDOWRESIZED, pygame.WINDOWSIZECHANGED}:
             self._warn_when_the_window_is_larger_than_the_desktop()
+        # ...and so may a move to a smaller display: the window is checked against the desktop
+        # of the display it is on now. Only that is read again; pacing never follows a display's
+        # refresh rate, and a FitScreen size is the run's resolution (glitchygames/screen_fit.py)
+        if event.type == pygame.WINDOWDISPLAYCHANGED:
+            self._window_display_index = int(event.display_index)
+            self._warn_when_the_window_is_larger_than_the_desktop()
         dispatch: dict[int, Callable[..., Any]] = self._build_window_event_dispatch()
         handler = dispatch.get(event.type)
         if handler:
@@ -5390,7 +5407,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         return False
 
-    def process_game_event(self: Self, event: events.HashableEvent) -> bool:  # ruff: ignore[too-many-return-statements]
+    def process_game_event(self: Self, event: events.HashableEvent) -> bool:
         """Process a game event.
 
         Args:
@@ -5400,59 +5417,51 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             bool: True if the event was handled, False otherwise.
 
         """
-        # Game events are listed in the order they're most
-        # likely to occur in; matched by class (the type's class from events.EVENT_CLASSES),
-        # or by type for the types without a class of their own
+        # The types with a class of their own are matched by class (the type's class from
+        # events.EVENT_CLASSES), the most frequent first; the others by type, from the table
         match event:
             case events.FpsEvent():
                 # FPSEVENT is pygame.USEREVENT + 1
                 self.game_manager.on_fps_event(event)
-                return True
-
             case events.GameEvent():
                 # GAMEEVENT is pygame.USEREVENT + 2
                 self.game_manager.on_game_event(event)
-                return True
-
-            case events.HashableEvent(type=events.MENUEVENT):
-                # MENUEVENT is pygame.USEREVENT + 3
-                self.game_manager.on_menu_item_event(event)
-                return True
-
             case events.ActiveEvent():
                 # ACTIVEEVENT      gain, state
                 self.game_manager.on_active_event(event)
-                return True
-
-            case events.HashableEvent(type=pygame.USEREVENT):
-                # USEREVENT        code
-                self.game_manager.on_user_event(event)
-                return True
-
             case events.VideoResizeEvent():
                 # VIDEORESIZE      size, w, h
                 self.game_manager.on_video_resize_event(event)
-                return True
-
-            case events.HashableEvent(type=pygame.VIDEOEXPOSE):
-                # VIDEOEXPOSE      none
-                self.game_manager.on_video_expose_event(event)
-                return True
-
-            case events.HashableEvent(type=pygame.SYSWMEVENT):
-                # SYSWMEVENT
-                self.game_manager.on_sys_wm_event(event)
-                return True
-
-            case events.HashableEvent(type=pygame.QUIT):
-                # QUIT             none
-                self.game_manager.on_quit_event(event)
-                return True
-
             case _:
-                pass
+                handler = self._build_game_event_dispatch().get(event.type)
+                if handler is None:
+                    return False
+                handler(event)
+        return True
 
-        return False
+    def _build_game_event_dispatch(self: Self) -> dict[int, Callable[..., Any]]:
+        """Build the dispatch table of the game event types matched by type alone.
+
+        Returns:
+            Dictionary mapping those event types to the game manager's handlers.
+
+        """
+        return {
+            # MENUEVENT is pygame.USEREVENT + 3
+            events.MENUEVENT: self.game_manager.on_menu_item_event,
+            # USEREVENT        code
+            pygame.USEREVENT: self.game_manager.on_user_event,
+            # VIDEOEXPOSE      none
+            pygame.VIDEOEXPOSE: self.game_manager.on_video_expose_event,
+            # SYSWMEVENT       the window system's message (NATIVE_WINDOW_MESSAGES games)
+            pygame.SYSWMEVENT: self.game_manager.on_sys_wm_event,
+            # QUIT             none
+            pygame.QUIT: self.game_manager.on_quit_event,
+            # CLIPBOARDUPDATE  none: the clipboard changed; read it when it is needed
+            pygame.CLIPBOARDUPDATE: self.game_manager.on_clipboard_update_event,
+            # LOCALECHANGED    none: the system's preferred locales changed
+            pygame.LOCALECHANGED: self.game_manager.on_locale_changed_event,
+        }
 
     def process_sprite_spawn_event(self: Self, event: pygame.event.Event) -> None:
         """Add the sprite a spawn event carries to the active scene's game (events/sprite_spawn.py).
