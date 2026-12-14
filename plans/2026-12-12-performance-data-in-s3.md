@@ -32,8 +32,8 @@ the docs build draws the Performance pages from the bucket; the 8,527 committed 
    historical rows keep today's placement through `history/v1/placements.jsonl`, written once by
    the migration ("Which rows are shown, and where", decision 8).
 5. The engine's `performance-pages` takes (row, main commit) pairs from the caller; its git-history
-   path (`landed_row_files`, `landed_rows`) was removed in sub-plan 2b (the tool places by recorded
-   commit) and the cutover supplies the placed rows ("Which rows are shown").
+   path (`landed_row_files`, `landed_rows`) is removed with sub-plan 2b at the cutover (the tool
+   then places by recorded commit), after the migration has run on it ("Which rows are shown").
 6. The docs build reads a synced copy (`.cache/performance-rows/`); only `deploy-docs` and
    `docs-serve` sync; pull requests never touch AWS and build a placeholder ("Reading").
 7. A deploy stops only when data went missing from the bucket (decision 7); a failed measurement

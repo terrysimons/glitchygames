@@ -7,10 +7,13 @@ uncommitted in named checkouts, only on gh-pages) and `.benchmarks/` into the bu
 placements manifest from today's placement logic, and refuses to finish until every object is
 verified.
 
+Decided 2026-12-13: the migration uses main's landing functions before the cutover; no copy.
+
 **Architecture:** `scripts/migrate_performance_rows.py` gathers rows from four sources into one
-de-duplicated set (by `LedgerRow.key`), computes each historical row's main commit with the landing
-rule the engine's git path had before sub-plan 2b removed it (`landed_row_files` + `landed_rows`:
-the script carries that rule itself, from git history, for row files; the published
+de-duplicated set (by `LedgerRow.key`), computes each historical row's main commit with the
+engine's `code_tree.landed_row_files` + `recording_metrics.landed_rows` on main for row files
+(they go with sub-plan 2b at the cutover, so the migration runs and is verified before it; a
+rerun after it uses the pre-cutover commit; the published
 ledger's own commit for rows only on gh-pages), uploads through `performance_store`, writes
 `history/v1/placements.jsonl` once, then verifies counts per prefix and each object's SHA-256.
 The owner runs it; Claude runs it only against the fake.
@@ -36,9 +39,8 @@ sub-plan 3 merged.
   once with `If-None-Match: *` (a rerun finds it and requires it byte-equal to what it would
   write, else refuses naming the first differing line). Rows today's rule does not place are not
   in it.
-- A row's placement: a row file's rows by the former `landed_row_files` and `landed_rows` rule,
-  carried in the script (the landing commit when its tree matches); a row only on gh-pages by its
-  published `commit` (the published
+- A row's placement: a row file's rows by `landed_row_files` and `landed_rows` (the landing
+  commit when its tree matches); a row only on gh-pages by its published `commit` (the published
   ledger already holds landed commits: Task 1 proves it); a row with no code tree (history) by its
   recorded commit when on `origin/main` and clean.
 - Verification: for each prefix (`replay-rows/v1/<platform>/<machine-slug>/`, `archive/`,
@@ -59,8 +61,7 @@ sub-plan 3 merged.
 4. A row file that is not readable JSON (a truncated write,
    bugs/2026-11-20-ledger-row-writes-are-not-atomic.md): listed as skipped with its path; the
    verification counts it as not expected; the run still finishes (Task 2).
-5. Run from a shallow or stale clone: the script refuses a shallow one (`LandedHistoryError`); a
-   stale
+5. Run from a shallow or stale clone: `landed_row_files` refuses a shallow one; a stale
    `origin/main` or `origin/gh-pages` would miss placements, so the script fetches both first and
    names their commits in its report (Task 3).
 
@@ -73,10 +74,8 @@ sub-plan 3 merged.
 
 - [ ] **Step 1: Write the test** `test_every_published_row_with_a_row_file_names_its_landing_commit`:
   in a repository built with `tests/ledger_repositories.py` (a row file landed by a squash commit,
-  published by today's build), the published row's `commit` equals the former `landed_row_files`'
-  commit
-  for its file (the script's copy of the rule). Then run the same comparison once over the real
-  repository by hand (`uv run python -c`
+  published by today's build), the published row's `commit` equals `landed_row_files`' commit for
+  its file. Then run the same comparison once over the real repository by hand (`uv run python -c`
   or a scratch script outside the tree) and record the counts (rows compared, equal, different) in
   the master plan's assumption table.
 - [ ] **Step 2: Run** `uv run pytest tests/test_migrate_performance_rows.py -q --no-cov`.
