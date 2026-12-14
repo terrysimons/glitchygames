@@ -19,6 +19,7 @@ from glitchygames.fonts.font_manager import ink_extent
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import MultiLineTextBox
+from glitchygames.ui.input_settings import release_every_input_focus
 from tests.fonts.font_fixtures import (
     fixture_font_path,
     font_manager_pygame_font,
@@ -58,16 +59,15 @@ def _install_frame_input(*, modifiers=0, mouse_position=(0, 0)):
 
 
 @pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """Put pygame's key repeat setting back after a test that activates a text box.
+def release_input_focus_left_held():
+    """A test that ends with a box still focused stands for a scene that ends without cleanup.
 
-    Yields:
-        None
+    The widgets give the game its key repeat and text input back when they lose the focus
+    (glitchygames/ui/input_settings.py); a test that never hands back does it here, so the next
+    test starts from the game's settings. The tests of the hand-back itself do not need this.
     """
-    delay, interval = pygame.key.get_repeat()
     yield
-    pygame.key.set_repeat(delay, interval)
-    pygame.key.stop_text_input()
+    release_every_input_focus()
 
 
 def _create_multiline_textbox(text='', parent=None):
@@ -918,14 +918,6 @@ class TestMultiLineTextBoxStacksMarksWithoutTouching:
         assert text_box._get_line_height() == 17
 
 
-# The autouse restore_key_repeat fixture above puts the setting back after each test and so hides
-# the leak; these tests read it before that.
-KEY_REPEAT_BUG = pytest.mark.xfail(
-    strict=True,
-    reason='bugs/2026-12-13-input-box-leaves-key-repeat-on.md',
-)
-
-
 class _SubmitParent:
     """A parent that takes the text a Ctrl+Enter submits (what the box's parent protocol asks)."""
 
@@ -1025,7 +1017,6 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
         assert textbox.is_active is False
         assert quiet_game_input.current_scenario() == QUIET_GAME
 
-    @KEY_REPEAT_BUG
     @LOSE_FOCUS_PATHS
     def test_a_game_with_its_own_repeat_and_text_input_gets_them_back(
         self, busy_game_input, lose_focus
@@ -1038,7 +1029,6 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
         assert textbox.is_active is False
         assert busy_game_input.current_scenario() == BUSY_GAME
 
-    @KEY_REPEAT_BUG
     def test_activate_then_deactivate_gives_the_game_its_settings_back(self, busy_game_input):
         textbox = _create_multiline_textbox()
 
@@ -1057,7 +1047,6 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
 
         assert quiet_game_input.current_scenario() == QUIET_GAME
 
-    @KEY_REPEAT_BUG
     @CLICK_OUTSIDE_PATHS
     def test_a_click_outside_a_box_that_never_had_focus_changes_nothing(
         self, busy_game_input, click_outside
@@ -1067,4 +1056,14 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
         click_outside(textbox)
 
         assert textbox.is_active is False
+        assert busy_game_input.current_scenario() == BUSY_GAME
+
+    def test_the_scene_unfocusing_the_box_gives_the_game_its_settings_back(self, busy_game_input):
+        textbox = _create_multiline_textbox(text='hello')
+        _focus_by_click(textbox)
+
+        # What Scene._unfocus_sprites does: is_active first, then on_focus_lost
+        textbox.is_active = False
+        textbox.on_focus_lost()
+
         assert busy_game_input.current_scenario() == BUSY_GAME

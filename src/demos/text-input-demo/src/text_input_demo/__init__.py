@@ -17,6 +17,7 @@ from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.scenes import Scene
 from glitchygames.ui import InputBox
+from glitchygames.ui.input_settings import set_key_repeat
 
 # Its level is the engine's (--log-level): set here, at import, it reached every game.* logger in
 # any process that imported the demo (the whole serial test suite logged at DEBUG; BUGS.md #235)
@@ -66,7 +67,9 @@ class Game(Scene):
     @override
     def setup(self: Self) -> None:
         """Set up the game."""
-        pygame.key.set_repeat(350)
+        # Through the engine's call, which does nothing in an Arcade tile (SDL's key repeat is the
+        # outer game's: glitchygames/ui/input_settings.py)
+        set_key_repeat(delay=350)
 
     @override
     def update(self: Self) -> None:

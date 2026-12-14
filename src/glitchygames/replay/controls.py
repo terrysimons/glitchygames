@@ -31,10 +31,11 @@ display instead of the status bar.
 The controls run on their own real-time cadence (``ControlCadence``, 60 ticks a second),
 whatever the replay's speed and whether it is paused: the driver reads the keys and refreshes
 the status line once per tick. Each key acts once per press: the operating system's key repeat
-(games turn it on: PaddleSlap calls ``pygame.key.set_repeat(1)``) is ignored until the key is
-released. Step keys repeat by themselves instead: after ``STEP_REPEAT_DELAY_SECONDS`` held, every
-``STEP_REPEAT_INTERVAL_SECONDS``. The real time comes from ``glitchygames.clock.measured_seconds``
-(never replayed), which is sound because the controls never change what is simulated.
+(a game may turn it on, as the text-input demo does with ``set_key_repeat(delay=350)``, and a
+focused text box does) is ignored until the key is released. Step keys repeat by themselves
+instead: after ``STEP_REPEAT_DELAY_SECONDS`` held, every ``STEP_REPEAT_INTERVAL_SECONDS``. The
+real time comes from ``glitchygames.clock.measured_seconds`` (never replayed), which is sound
+because the controls never change what is simulated.
 
 The status bar, a transient message, the driver's banner and the start screen are drawn on the
 presented frame after the debug overlay (``SceneManager._present_frame``), so they are never in

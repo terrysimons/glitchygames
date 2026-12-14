@@ -10,6 +10,7 @@ import pytest
 
 from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.ui import InputBox
+from glitchygames.ui.input_settings import release_every_input_focus
 from tests.ui.key_repeat_support import (
     BUSY_GAME,
     QUIET_GAME,
@@ -26,6 +27,18 @@ BACKGROUND_COLOR = (0, 0, 0)
 KEY_REPEAT_DELAY_MILLISECONDS = 200
 
 
+@pytest.fixture(autouse=True)
+def release_input_focus_left_held():
+    """A test that ends with a box still focused stands for a scene that ends without cleanup.
+
+    The widgets give the game its key repeat and text input back when they lose the focus
+    (glitchygames/ui/input_settings.py); a test that never hands back does it here, so the next
+    test starts from the game's settings. The hand-back tests assert before this runs.
+    """
+    yield
+    release_every_input_focus()
+
+
 @pytest.fixture
 def input_box():
     """A real InputBox on the real display.
@@ -34,13 +47,14 @@ def input_box():
         InputBox: The input box.
 
     """
-    return InputBox(
+    box = InputBox(
         x=TEST_INPUT_X_POS,
         y=TEST_INPUT_Y_POS,
         width=TEST_INPUT_WIDTH,
         height=TEST_INPUT_HEIGHT,
         name='TestInputBox',
     )
+    return box
 
 
 def _surface_in_cocoa_format(size):
@@ -556,14 +570,6 @@ class TestInputBoxKeyHandling:
         assert input_box.is_active is True
 
 
-# The files that keep this fixture's restore (key_repeat_off above, and the autouse ones in the
-# dialog and text box files) hide the leak; these tests read the setting before any restore.
-KEY_REPEAT_BUG = pytest.mark.xfail(
-    strict=True,
-    reason='bugs/2026-12-13-input-box-leaves-key-repeat-on.md',
-)
-
-
 @pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
 def game_input(request, mocker):
     """The process in the state a game had before the box took the focus.
@@ -578,7 +584,6 @@ def game_input(request, mocker):
 class TestInputBoxHandsBackTheGamesInputSettings:
     """After the box loses the focus, key repeat and text input are what the game had."""
 
-    @KEY_REPEAT_BUG
     def test_deactivate_after_a_key_was_let_go(self, input_box, game_input):
         input_box.activate()
         input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_a))
@@ -588,7 +593,6 @@ class TestInputBoxHandsBackTheGamesInputSettings:
         assert input_box.is_active is False
         assert game_input.current_scenario() == game_input.scenario
 
-    @KEY_REPEAT_BUG
     @pytest.mark.parametrize('key', [pygame.K_TAB, pygame.K_ESCAPE], ids=['tab', 'escape'])
     def test_key_up_that_deactivates_the_box(self, input_box, game_input, key):
         input_box.activate()
@@ -598,8 +602,24 @@ class TestInputBoxHandsBackTheGamesInputSettings:
         assert input_box.is_active is False
         assert game_input.current_scenario() == game_input.scenario
 
-    def test_gaining_the_focus_alone_changes_nothing(self, input_box, game_input):
+    def test_gaining_the_focus_twice_still_gives_back_the_games_settings(
+        self, input_box, game_input
+    ):
         input_box.activate()
+        input_box.activate()
+
+        assert pygame.key.get_repeat() == (KEY_REPEAT_DELAY_MILLISECONDS,) * 2
+        input_box.deactivate()
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_the_scene_unfocusing_the_box_gives_back_the_games_settings(
+        self, input_box, game_input
+    ):
+        input_box.activate()
+        # What Scene._unfocus_sprites does: is_active first, then on_focus_lost
+        input_box.is_active = False
+        input_box.on_focus_lost()
 
         assert game_input.current_scenario() == game_input.scenario
 

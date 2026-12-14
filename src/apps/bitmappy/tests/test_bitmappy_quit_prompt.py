@@ -57,18 +57,6 @@ SAVE_FAILED_MESSAGE = 'Error saving file'
 SETTLE_FRAMES = 3
 
 
-@pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """Put key repeat back: the Save dialog's input box turns it on at a key release.
-
-    The prompt's Enter is pressed in the prompt and released in the Save dialog it opens, whose
-    active input box turns key repeat on (InputBox.on_key_up_event).
-    """
-    delay, interval = pygame.key.get_repeat()
-    yield
-    pygame.key.set_repeat(delay, interval)
-
-
 def _request_quit(editor: RunningEditor, route: str) -> None:
     """Ask the running editor to quit one way, then let the request be handled and drawn."""
     if route == 'window close':
@@ -770,3 +758,73 @@ def _press_pad(editor, button: int) -> None:
             controller_button(instance_id=STAND_IN_PAD.instance_id, button=button, pressed=pressed)
         )
     editor.settle(SETTLE_FRAMES)
+
+
+class TestTheMouseCursorIsTheGamesAfterTheCanvasHidesIt:
+    """The canvas hides the cursor while the mouse is over it: a dialog opening must show it again.
+
+    pygame.mouse.get_visible() is SDL's, one per process. The sweep of
+    bugs/2026-12-13-input-box-leaves-key-repeat-on.md found the canvas hid it on entering and
+    showed it only on a motion event outside the canvas, which a dialog over it never gets.
+    """
+
+    @pytest.fixture(autouse=True)
+    def the_cursor_is_shown_after_the_test(self):
+        """Show the cursor again after the test, as SDL starts."""
+        yield
+        pygame.mouse.set_visible(True)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('dialog', ['save', 'load', 'new'])
+    def test_a_dialog_opened_over_the_canvas_shows_the_cursor(self, tmp_path, dialog):
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            canvas_center = editor.scene.canvas.rect.center
+            editor.run_frame(
+                pygame.event.Event(
+                    pygame.MOUSEMOTION, pos=canvas_center, rel=(1, 1), buttons=(0, 0, 0)
+                )
+            )
+            assert pygame.mouse.get_visible() is False
+            open_dialog = {
+                'save': editor.scene.on_save_dialog_event,
+                'load': editor.scene.on_load_dialog_event,
+                'new': editor.scene.on_new_canvas_dialog_event,
+            }[dialog]
+
+            open_dialog(pygame.event.Event(pygame.USEREVENT))
+            editor.settle()
+
+            assert pygame.mouse.get_visible() is True
+
+    @pytest.mark.draws_frames
+    def test_the_cursor_the_game_had_hidden_stays_hidden_after_the_canvas_is_left(self, tmp_path):
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            pygame.mouse.set_visible(False)
+            canvas = editor.scene.canvas
+            editor.run_frame(
+                pygame.event.Event(
+                    pygame.MOUSEMOTION, pos=canvas.rect.center, rel=(1, 1), buttons=(0, 0, 0)
+                )
+            )
+            editor.run_frame(
+                pygame.event.Event(pygame.MOUSEMOTION, pos=(0, 0), rel=(-1, -1), buttons=(0, 0, 0))
+            )
+
+            assert pygame.mouse.get_visible() is False
+
+    @pytest.mark.draws_frames
+    def test_ending_the_hover_over_the_canvas_shows_the_cursor(self, tmp_path):
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            editor.run_frame(
+                pygame.event.Event(
+                    pygame.MOUSEMOTION,
+                    pos=editor.scene.canvas.rect.center,
+                    rel=(1, 1),
+                    buttons=(0, 0, 0),
+                )
+            )
+            assert pygame.mouse.get_visible() is False
+
+            editor.scene.canvas.end_hover()
+
+            assert pygame.mouse.get_visible() is True

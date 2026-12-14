@@ -54,6 +54,7 @@ from glitchygames.ui.dialogs import (
     _get_load_path,
     _get_save_path,
 )
+from glitchygames.ui.input_settings import release_every_input_focus
 from glitchygames.user_files import install_user_files, installed_user_files
 from tests.ui.key_repeat_support import (
     BUSY_GAME,
@@ -130,11 +131,16 @@ class _PreviousScene(Scene):
 
 
 @pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """InputBox.on_key_up_event calls pygame.key.set_repeat; put the real setting back."""
-    delay, interval = pygame.key.get_repeat()
+def release_input_focus_left_held():
+    """A test that ends with a dialog's box still focused stands for a scene never cleaned up.
+
+    The widgets give the game its key repeat and text input back when they lose the focus
+    (glitchygames/ui/input_settings.py); a dialog a test never hands back or cleans up does it
+    here, so the next test starts from the game's settings. The hand-back tests below assert
+    before this runs.
+    """
     yield
-    pygame.key.set_repeat(delay, interval)
+    release_every_input_focus()
 
 
 @pytest.fixture
@@ -637,10 +643,27 @@ class TestDialogSceneSetupCleanupDismiss:
             previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
         )
         scene.dialog.input_box.deactivate()
+        scene.scene_manager.active_scene = scene
 
         scene.on_mouse_button_up_event(_mouse_up((0, 0)))
 
         assert scene.dialog.input_box.is_active is True
+
+    def test_the_mouse_up_after_the_hand_back_does_not_focus_the_box_again(
+        self, previous_scene, game_input
+    ):
+        """The click on Cancel ends in the dialog after it handed back: no focus, no leak."""
+        scene = InputConfirmationDialogScene(
+            previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
+        )
+        scene.scene_manager.switch_to_scene(scene)
+        scene.on_cancel_event(event=_mouse_up((0, 0)), trigger=scene)
+        scene.scene_manager.switch_to_scene(previous_scene)
+
+        scene.on_mouse_button_up_event(_mouse_up((0, 0)))
+
+        assert scene.dialog.input_box.is_active is False
+        assert game_input.current_scenario() == game_input.scenario
 
     def test_input_confirmation_dialog_key_up_tab_activates(self, previous_scene):
         """Test InputConfirmationDialogScene on_key_up_event with Tab activates input."""
@@ -2216,13 +2239,6 @@ class TestInputDialogUpdateNestedSprites:
 # The game's key repeat and text input are what they were after a dialog hands back
 # ============================================================================
 
-# The leak is hidden by this file's autouse restore_key_repeat fixture, which puts the setting back
-# after each test: these tests read it before that.
-KEY_REPEAT_BUG = pytest.mark.xfail(
-    strict=True,
-    reason='bugs/2026-12-13-input-box-leaves-key-repeat-on.md',
-)
-
 
 @pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
 def game_input(request, mocker):
@@ -2255,7 +2271,6 @@ def _delete_frame_dialog(previous_scene):
 class TestDeleteDialogsHandBackTheGamesInputSettings:
     """After a delete dialog closes, key repeat and text input are what the game had."""
 
-    @KEY_REPEAT_BUG
     def test_cancel_after_a_key_was_let_go(
         self, previous_scene, game_input, make_dialog, confirming_text
     ):
@@ -2268,7 +2283,6 @@ class TestDeleteDialogsHandBackTheGamesInputSettings:
         assert dialog.scene_manager.active_scene is previous_scene
         assert game_input.current_scenario() == game_input.scenario
 
-    @KEY_REPEAT_BUG
     def test_confirm_after_a_key_was_let_go(
         self, previous_scene, game_input, make_dialog, confirming_text
     ):
@@ -2282,7 +2296,6 @@ class TestDeleteDialogsHandBackTheGamesInputSettings:
         assert dialog.scene_manager.active_scene is previous_scene
         assert game_input.current_scenario() == game_input.scenario
 
-    @KEY_REPEAT_BUG
     def test_escape_in_the_box_cancels(
         self, previous_scene, game_input, make_dialog, confirming_text
     ):

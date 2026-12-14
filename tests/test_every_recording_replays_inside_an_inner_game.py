@@ -146,13 +146,11 @@ EXPECTED_RECORDING_COUNT = 19
 # plans/future-work.md entry that says why. None today: Bitmappy's, which read the host's window
 # (bugs/2026-11-20-bitmappy-tile-read-the-hosts-window.md), reads its own screen since 2026-11-20
 DIVERGES_INSIDE_A_TILE: dict[tuple[str, str], str] = {}
-# The recordings known to change the outer game's key repeat inside a tile, each with its entry
-CHANGES_THE_OUTER_KEY_REPEAT: dict[tuple[str, str], str] = {
-    ('text-input-demo', 'typing.jsonl.gz'): (
-        'plans/future-work.md, "A tile changes the outer game\'s key repeat": '
-        "pygame.key.set_repeat is SDL's, one per process, and the demo and its input box set it"
-    ),
-}
+# The recordings known to change the outer game's key repeat inside a tile, each with its entry.
+# None today: the text-input demo and the engine's input widgets set it through the engine's
+# input settings module, which does nothing in a tile (the bug record of 2026-12-13, an input
+# box leaving key repeat on)
+CHANGES_THE_OUTER_KEY_REPEAT: dict[tuple[str, str], str] = {}
 # The outer window the tiles run inside: an Arcade's, another size than any recording's
 OUTER_WINDOW_SIZE = (1280, 720)
 # The outer game's own blocked event types, none the engine's choice (it allows every type but

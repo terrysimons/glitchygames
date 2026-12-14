@@ -4,9 +4,8 @@
   the dialog's text box is active turns SDL key repeat on (200 ms delay). Nothing turns it off:
   not the box losing focus, not the dialog's confirm or cancel, not the hand-back to the editor.
   The editor, and anything after it in the process, then gets repeated KEYDOWNs for a held key.
-- **Status**: Open (triaged 2026-12-14; regression tests written, marked strict xfail; no fix yet:
-  the owner is choosing the design). Found 2026-12-13 while writing the hand-back invariant on
-  `fix/input-changed-while-paused-reaches-the-game`; not fixed there (the owner, 2026-12-13).
+- **Status**: Fixed 2026-12-14 (the owner chose the shared helper). The 26 strict-xfail
+  regression tests written at triage are green with their marks removed.
 - **Priority**: Low. Bitmappy's editor reads most keys on their press or from polled input, so
   a repeated press is mostly harmless today; a held arrow or shortcut key may act more than
   once after one of these dialogs.
@@ -95,7 +94,34 @@
   (`test_pause_screen.py:1551,1685`), `test_ui_input.py`'s `key_repeat_off`, and member fixtures
   in bitmappy's `test_bitmappy_quit_prompt.py` and text-input-demo's tests hide the leak; kept
   for now, remove them with the fix.
-- **Fix options** (for the owner): the box turns repeat on when it gets the focus and off when
+- **Fix (2026-12-14)**: `src/glitchygames/ui/input_settings.py`, modeled on `EventTypeBlock`:
+  `gain_input_focus` records the game's key repeat and text input when the first widget takes the
+  focus, `release_input_focus` restores them when the last releases (several holders, either
+  order; a release without a gain changes nothing; gaining twice records once; a collected holder
+  is dropped and the game's settings restored). Text input is tracked (`set_text_input`,
+  `text_input_is_on`) because pygame 2.5.8 has no getter and pygame-ce exposes no
+  `SDL_IsTextInputActive`; the ledger is an engine-context slot, and every call is a no-op in an
+  inner context (an Arcade tile), which closed the text-input demo's tile leak (its strict xfail
+  in `tests/test_every_recording_replays_inside_an_inner_game.py` is gone; the demo sets its
+  repeat through `set_key_repeat`). `InputBox` gains at `activate()` (repeat no longer set on each
+  key up) and releases at `deactivate()`/`on_focus_lost()`; every `MultiLineTextBox` path (click
+  inside or outside, mouse up, Escape, Ctrl+Enter, `activate`, `deactivate`, `on_focus_lost`) goes
+  through the helper, with no hard-coded "off". The delete dialogs release the box on cancel,
+  confirm and `cleanup()`; `InputConfirmationDialogScene` on `dismiss()` and `cleanup()`, and its
+  mouse-up (the click on Cancel ends in the dialog after the hand-back, which re-focused the box:
+  found by removing the hiding fixtures) only focuses the box while the dialog is the active
+  scene. The leaked-state guard now also watches text input. Sweep sibling fixed: the Bitmappy
+  canvas hid the mouse cursor on entering and showed it only on a motion event outside, so a
+  dialog opened over it left the cursor hidden (red test in
+  `src/apps/bitmappy/tests/test_bitmappy_quit_prompt.py`): the canvas remembers whether the
+  cursor was shown, `Scene.on_takeover_begins()` (called as a scene starts waiting behind a
+  takeover) lets the editor end the hover. The hiding fixtures: `restore_key_repeat` is gone
+  from the pause-screen classes and the quit-prompt tests; the text-widget test files keep an
+  autouse `release_input_focus_left_held` for tests that end with a box focused (a scene ending
+  without cleanup), and the text-input demo's `key_repeat_restored` stays because the demo sets
+  its own repeat. Remaining, in `plans/future-work.md`: the cursor's visibility in an inner
+  context.
+- **Fix options considered** (for the owner): the box turns repeat on when it gets the focus and off when
   it loses it (as `text_widgets.py` does), and the dialogs deactivate their box on hand-back;
   or the dialog scenes save the setting when they open and restore it at the hand-back.
 - **Reporter**: Claude (hand-back invariant, the pause-held-input fix)

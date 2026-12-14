@@ -10,6 +10,7 @@ from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
 from glitchygames.engine_context import default_context
 from glitchygames.testing import expected_logs
+from glitchygames.ui.input_settings import release_every_input_focus
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -26,6 +27,18 @@ def every_warning_is_expected(request: pytest.FixtureRequest) -> Generator[None]
     records count too.
     """
     yield from expected_logs.only_declared_warnings(request.node)
+
+
+@pytest.fixture(autouse=True)
+def release_input_focus_left_held() -> Generator[None]:
+    """A test that ends with a dialog's box still focused stands for a run that ends there.
+
+    The editor's dialogs give the game its key repeat and text input back when their box loses
+    the focus (glitchygames/ui/input_settings.py); a dialog still open when a test ends never
+    loses it, so the test gives it up here and the next one starts from the game's settings.
+    """
+    yield
+    release_every_input_focus()
 
 
 @pytest.fixture(autouse=True)

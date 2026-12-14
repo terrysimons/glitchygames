@@ -1547,13 +1547,6 @@ class TestEveryHandBackEndsInTheDevicesRealState:
     in the game). Bug record: bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md.
     """
 
-    @pytest.fixture(autouse=True)
-    def restore_key_repeat(self):
-        """A delete dialog's input box turns key repeat on for a key let go there; put it back."""
-        delay, interval = pygame.key.get_repeat()
-        yield
-        pygame.key.set_repeat(delay, interval)
-
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)
     @pytest.mark.parametrize(('kind_name', 'change'), INPUT_CHANGES)
@@ -1680,13 +1673,6 @@ class TestTheHandBackDelivery:
 
     bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md (the review's round).
     """
-
-    @pytest.fixture(autouse=True)
-    def restore_key_repeat(self):
-        """A delete dialog's input box turns key repeat on for a key let go there; put it back."""
-        delay, interval = pygame.key.get_repeat()
-        yield
-        pygame.key.set_repeat(delay, interval)
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)

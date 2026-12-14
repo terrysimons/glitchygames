@@ -124,6 +124,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # redraw below (_initialize_canvas_surface draws the first frame, hover effects included)
         self.hovered_pixel: tuple[int, int] | None = None
         self.is_hovered: bool = False
+        # Whether the mouse cursor was shown before the canvas hid it; None while it is not hidden
+        self.cursor_was_visible: bool | None = None
 
         # Initialize sprite data and frame management
         self._initialize_sprite_data(animated_sprite)
@@ -1145,6 +1147,25 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self._cleanup_drag_state()
         self.dirty = 1
 
+    def hide_mouse_cursor(self) -> None:
+        """Hide the mouse cursor, remembering whether it was shown (one hide at a time)."""
+        if self.cursor_was_visible is None:
+            self.cursor_was_visible = pygame.mouse.get_visible()
+            pygame.mouse.set_visible(False)
+
+    def show_mouse_cursor(self) -> None:
+        """Put the mouse cursor back as it was before the canvas hid it (nothing if it did not)."""
+        if self.cursor_was_visible is not None:
+            pygame.mouse.set_visible(self.cursor_was_visible)
+            self.cursor_was_visible = None
+
+    def end_hover(self) -> None:
+        """Forget the hover and show the cursor: the mouse is over something else now."""
+        if self.is_hovered:
+            self.is_hovered = False
+            self.dirty = 1
+        self.show_mouse_cursor()
+
     @override
     def on_mouse_motion_event(self, event: events.MouseMotionEvent) -> None:
         """Handle mouse motion events."""
@@ -1154,7 +1175,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 self.is_hovered = True
                 self.dirty = 1  # Mark for redraw to show canvas border
                 # Hide mouse cursor when entering canvas
-                pygame.mouse.set_visible(False)
+                self.hide_mouse_cursor()
 
             # Convert mouse position to pixel coordinates
             x = int((event.pos[0] - self.rect.x) // self.pixel_width)
@@ -1178,7 +1199,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 self.is_hovered = False
                 self.dirty = 1  # Mark for redraw to remove canvas border
                 # Show mouse cursor when leaving canvas
-                pygame.mouse.set_visible(True)
+                self.show_mouse_cursor()
 
             if self.hovered_pixel is not None:
                 self.hovered_pixel = None

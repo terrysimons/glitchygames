@@ -159,6 +159,14 @@ from glitchygames.sprites import AnimatedSprite, Singleton, Sprite
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
+from glitchygames.ui.input_settings import (
+    INPUT_SETTINGS_SLOT,
+    gain_input_focus,
+    holds_input_focus,
+    release_every_input_focus,
+    set_text_input,
+    text_input_is_on,
+)
 from tests import harness
 from tests.ast_scanning import PROJECT_ROOT
 from tests.engine_source import ENGINE_DIRECTORY
@@ -1387,6 +1395,31 @@ def check_sprite_counters(*, first: EngineContext, second: EngineContext) -> Non
     assert default_context().value(slot=SPRITE_COUNTERS_SLOT) == SpriteCounters()
 
 
+class InputFocusHolder:
+    """A stand-in widget that holds the input focus (a weak reference is taken of it)."""
+
+
+def check_input_settings(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps its own text input state and focus holders; the default context too."""
+    holder = InputFocusHolder()
+    with first.active():
+        set_text_input(active=True)
+        gain_input_focus(holder=holder, delay=200)
+    try:
+        with second.active():
+            assert text_input_is_on() is False
+            assert holds_input_focus(holder=holder) is False
+        with first.active():
+            assert text_input_is_on() is True
+            assert holds_input_focus(holder=holder) is True
+        assert text_input_is_on() is False
+        assert default_context().value(slot=INPUT_SETTINGS_SLOT).holders == {}
+    finally:
+        with first.active():
+            release_every_input_focus()
+            set_text_input(active=False)
+
+
 def check_render_target(*, first: EngineContext, second: EngineContext) -> None:
     """Each context keeps its own render target and hosted start, the default context none."""
     first_target = pygame.Surface((4, 3))
@@ -1581,6 +1614,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.input.state.current_input': check_current_input,
     'glitchygames.randomness.streams': check_random_streams,
     'glitchygames.sources.registry': check_sources_registry,
+    'glitchygames.ui.input_settings.ledger': check_input_settings,
     'glitchygames.scenes.scene.scene_managers': check_scene_managers,
     'glitchygames.engine.game_engine.current_engine': check_current_engine,
     'glitchygames.recording.internal_posts': check_internal_post_tracker,

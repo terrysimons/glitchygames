@@ -21,6 +21,7 @@ from glitchygames.sprites import (
     Sprite,
 )
 from glitchygames.ui.buttons import ButtonSprite
+from glitchygames.ui.input_settings import gain_input_focus, release_input_focus
 from glitchygames.ui.text_widgets import TextBoxSprite
 
 if TYPE_CHECKING:
@@ -56,6 +57,8 @@ CURSOR_BLINK_HALF_SECOND = 0.5
 INPUT_BOX_TEXT_COLOR = (255, 255, 255)
 # The text's font size (at the default --font-size) and its distance from the box's left edge
 INPUT_BOX_FONT_SIZE = 14
+# Key repeat while the box has the focus (bugs/2026-12-13-input-box-leaves-key-repeat-on.md)
+INPUT_BOX_KEY_REPEAT_MILLISECONDS = 200
 INPUT_BOX_TEXT_MARGIN = 4
 
 
@@ -140,14 +143,20 @@ class InputBox(Sprite):
         self.render()
 
     def activate(self: Self) -> None:
-        """Activate the input box."""
+        """Activate the input box: it takes the focus, with key repeat on while it has it."""
         self.is_active = True
+        gain_input_focus(holder=self, delay=INPUT_BOX_KEY_REPEAT_MILLISECONDS)
         self.dirty = 2
 
     def deactivate(self: Self) -> None:
-        """Deactivate the input box."""
+        """Deactivate the input box: the game gets back the key repeat it had."""
         self.is_active = False
+        release_input_focus(holder=self)
         self.dirty = 0
+
+    def on_focus_lost(self: Self) -> None:
+        """Release the focus when the scene unfocuses the box (it has set ``is_active``)."""
+        release_input_focus(holder=self)
 
     def on_input_box_submit_event(self: Self, _event: HashableEvent) -> None:
         """Handle input box submit events.
@@ -253,11 +262,8 @@ class InputBox(Sprite):
 
         """
         self.log.info('INPUT BOX EVENT: %s', event)
-        if self.is_active:
-            pygame.key.set_repeat(200)
-
-            if event.key in {pygame.K_TAB, pygame.K_ESCAPE}:
-                self.deactivate()
+        if self.is_active and event.key in {pygame.K_TAB, pygame.K_ESCAPE}:
+            self.deactivate()
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:

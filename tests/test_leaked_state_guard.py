@@ -96,6 +96,11 @@ PLANTED_LEAKS = {
         'pygame.key.get_repeat() == (0, 0)',
         'key repeat was (0, 0) and is (500, 50)',
     ),
+    'text input': (
+        'set_text_input(active=True)',
+        'text_input_is_on() is False',
+        'text input was off and is on',
+    ),
     # A FontManager once set it from --font-dpi: every later font then drew twice the size (#346)
     "freetype's default resolution": (
         'pygame.freetype.set_default_resolution(144)',
@@ -240,6 +245,7 @@ import pygame.freetype
 
 from tests import leaked_state_guard
 from tests.leaked_state_guard import environment_holds
+from glitchygames.ui.input_settings import set_text_input, text_input_is_on
 from tests.test_leaked_state_guard import END_PLANTED_THREAD, environment_is_the_process_s
 
 SYS_PATH = sys.path

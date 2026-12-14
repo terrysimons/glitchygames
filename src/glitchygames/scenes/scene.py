@@ -4957,6 +4957,15 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         if scene is not None:
             self.wait_behind_takeover(takeover=scene)
 
+    def on_takeover_begins(self: Self) -> None:
+        """A takeover (a dialog, the pause screen) begins over this scene, which now waits.
+
+        Give back what this scene changed in the process for as long as it is the scene on
+        screen, and puts back when it is the active scene again (the mouse cursor it hides over
+        a canvas: a widget restores what it changes). Called once, as the scene starts to wait;
+        nothing by default.
+        """
+
     def wait_behind_takeover(self: Self, *, takeover: Scene) -> None:
         """Make this scene wait behind a takeover: the one registration path.
 
@@ -4989,6 +4998,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             self._device_changes_kept_while_away = []
             self._kept_arrival_order = {}
             presses_seen: set[tuple[str, int | None, int]] = set()
+            self.on_takeover_begins()
         scene_behind._takeover_waited_behind = takeover
         takeover._scene_behind = scene_behind
         takeover._presses_seen_while_taking_over = presses_seen

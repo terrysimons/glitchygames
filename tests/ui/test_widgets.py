@@ -50,6 +50,7 @@ from glitchygames.ui import (
     TextLine,
     TextSprite,
 )
+from glitchygames.ui.input_settings import release_every_input_focus
 from glitchygames.ui.inputs import InputBox
 from glitchygames.ui.sliders import (
     DECIMAL_INPUT_FORMAT,
@@ -112,11 +113,15 @@ PLACEHOLDER_FILL = (9, 9, 9)
 
 
 @pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """Put pygame's key repeat back after each test: the text widgets set it for real."""
-    key_repeat = pygame.key.get_repeat()
+def release_input_focus_left_held():
+    """A test that ends with a box still focused stands for a scene that ends without cleanup.
+
+    The widgets give the game its key repeat and text input back when they lose the focus
+    (glitchygames/ui/input_settings.py); a test that never hands back does it here, so the next
+    test starts from the game's settings. The tests of the hand-back itself do not need this.
+    """
     yield
-    pygame.key.set_repeat(*key_repeat)
+    release_every_input_focus()
 
 
 @pytest.fixture(autouse=True)
@@ -1673,8 +1678,8 @@ class TestInputBoxCoverage:
         inputbox.activate()
         inputbox.on_key_up_event(_key_up(key=pygame.K_TAB))
         assert inputbox.is_active is False
-        # Keys held in an active input box repeat after 200 ms
-        assert pygame.key.get_repeat()[0] == 200
+        # The box's 200 ms repeat ended with its focus: the game's (here off) is back
+        assert pygame.key.get_repeat() == (0, 0)
 
     def test_inputbox_key_up_escape_deactivates(self):
         """Test InputBox on_key_up_event with Escape key deactivates."""

@@ -43,6 +43,7 @@ import pygame
 import pygame.freetype
 
 from glitchygames import ai_link, clock
+from glitchygames.ui.input_settings import set_text_input, text_input_is_on
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -154,6 +155,28 @@ def watch_key_repeat() -> LeakCheck:
             return []
         pygame.key.set_repeat(*before)
         return [f'key repeat was {before} and is {after}']
+
+    return check
+
+
+def watch_text_input() -> LeakCheck:
+    """Watch SDL's text input (a text box turns it on when it gets the focus).
+
+    pygame has no getter: the state is the engine's own tracking (glitchygames/ui/input_settings.py,
+    which every start and stop goes through).
+
+    Returns:
+        The check.
+
+    """
+    before = text_input_is_on()
+
+    def check() -> list[str]:
+        after = text_input_is_on()
+        if after == before:
+            return []
+        set_text_input(active=before)
+        return [f'text input was {"on" if before else "off"} and is {"on" if after else "off"}']
 
     return check
 
@@ -493,6 +516,7 @@ def watch_process_state(
     checks = [
         watch_environment(),
         watch_key_repeat(),
+        watch_text_input(),
         watch_global_random(reseeded_for_each_test=random_reseeded_for_each_test),
         watch_settings(),
         watch_list(name='path'),

@@ -6,8 +6,10 @@ exactly that back when the widget loses the focus or a dialog hands back
 (bugs/2026-12-13-input-box-leaves-key-repeat-on.md). The invariant does not depend on how a fix is
 designed: after the hand-back, both settings equal what the game had before.
 
-pygame 2.5.8 has no getter for text input, so the calls to ``start_text_input`` and
-``stop_text_input`` are recorded (the real calls still run) and the state is the last one made.
+pygame 2.5.8 has no getter for text input (the engine tracks it: glitchygames/ui/input_settings.py,
+which the busy game's setup goes through, as a game does). The calls to ``start_text_input`` and
+``stop_text_input`` are recorded here independently (the real calls still run) and the state is
+the last one made.
 """
 
 from __future__ import annotations
@@ -16,6 +18,12 @@ from typing import TYPE_CHECKING, Self
 
 import pygame
 from pydantic import BaseModel, ConfigDict
+
+from glitchygames.ui.input_settings import (
+    release_every_input_focus,
+    set_key_repeat,
+    set_text_input,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -61,18 +69,16 @@ class GameInputWatch:
         """
         mocker.patch.object(pygame.key, START, side_effect=self._record_start)
         mocker.patch.object(pygame.key, STOP, side_effect=self._record_stop)
-        pygame.key.set_repeat(*self.scenario.repeat)
-        if self.scenario.text_input_on:
-            pygame.key.start_text_input()
-        else:
-            pygame.key.stop_text_input()
+        # As a game does: through the engine's calls, which keep the text input state
+        set_key_repeat(delay=self.scenario.repeat[0], interval=self.scenario.repeat[1])
+        set_text_input(active=self.scenario.text_input_on)
         self._text_input_calls.clear()
         return self
 
     def end(self) -> None:
         """Put the process back to SDL's start: repeat off, text input off."""
         pygame.key.set_repeat()
-        self._real_stop()
+        set_text_input(active=False)
 
     def _record_start(self, *arguments: object) -> None:
         self._text_input_calls.append(START)
@@ -115,4 +121,6 @@ def watch_game_input(
     """
     watch = GameInputWatch(scenario=scenario).begin(mocker=mocker)
     yield watch
+    # A test that ends with a stand-in widget focused stands for a scene that ends without cleanup
+    release_every_input_focus()
     watch.end()

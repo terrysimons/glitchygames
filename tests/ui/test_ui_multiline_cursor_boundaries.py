@@ -14,6 +14,7 @@ from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import ink_extent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import MultiLineTextBox
+from glitchygames.ui.input_settings import release_every_input_focus
 
 # Test constants to avoid magic values
 TEST_TEXTBOX_X = 10
@@ -33,11 +34,15 @@ TEST_EMPTY_LINES_TEXT = 'Line 1\n\n\nLine 4'
 
 
 @pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """A click activates the text box, which calls pygame.key.set_repeat; put the setting back."""
-    delay, interval = pygame.key.get_repeat()
+def release_input_focus_left_held():
+    """A test that ends with a box still focused stands for a scene that ends without cleanup.
+
+    The widgets give the game its key repeat and text input back when they lose the focus
+    (glitchygames/ui/input_settings.py); a test that never hands back does it here, so the next
+    test starts from the game's settings. The tests of the hand-back itself do not need this.
+    """
     yield
-    pygame.key.set_repeat(delay, interval)
+    release_every_input_focus()
 
 
 def _key_down_event(key, unicode_char=''):
