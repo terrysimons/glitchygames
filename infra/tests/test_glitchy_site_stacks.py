@@ -6,18 +6,28 @@ Spec: docs/specs/2026-10-27-glitchy-games-website-design.md.
 from __future__ import annotations
 
 import dataclasses
+import operator
+import re
+from typing import TYPE_CHECKING
 
 import aws_cdk
 import pytest
-from aws_cdk.assertions import Template
+from aws_cdk.assertions import Match, Template
 from cdk_context import project_context
 
-from glitchy_site.app import build_app
+from glitchy_site.app import build_app, main
 from glitchy_site.dns_zones_stack import DnsZonesStack
 from glitchy_site.redirect_function import REDIRECT_FUNCTION_PATH
 from glitchy_site.redirect_stack import GlitchygamesAiRedirectStack
-from glitchy_site.settings import MissingSettingError
+from glitchy_site.settings import (
+    MissingSettingError,
+    WrongAccountError,
+    expected_account_from_environment,
+)
 from glitchy_site.site_stack import SiteStack
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 TEST_ENVIRONMENT = aws_cdk.Environment(account='123456789012', region='us-east-1')
 
@@ -231,12 +241,24 @@ COMPLETE_CONTEXT = {
     'circleci_project_id': 'project-id',
 }
 CIRCLECI_ISSUER = 'oidc.circleci.com/org/organization-id'
+# Every role CircleCI assumes trusts exactly this: the organization's audience, this project's
+# jobs building main of this repository, and a sub naming one ref (no crafted branch)
+MAIN_BRANCH_TRUST_CONDITION = {
+    'StringEquals': {f'{CIRCLECI_ISSUER}:aud': 'organization-id'},
+    'StringLike': {
+        f'{CIRCLECI_ISSUER}:sub': (
+            'org/organization-id/project/project-id/user/*'
+            '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main'
+        )
+    },
+    'StringNotLike': {f'{CIRCLECI_ISSUER}:sub': '*/vcs-ref/*/vcs-ref/*'},
+}
 
 
 def built_app(*, context: dict[str, str]) -> aws_cdk.App:
     """Return an app with every stack built for the test account."""
     app = aws_cdk.App(context=project_context(**context))
-    build_app(app=app, account='123456789012')
+    build_app(app=app, account='123456789012', expected_account='123456789012')
     return app
 
 
@@ -247,8 +269,8 @@ def stack_template(*, app: aws_cdk.App, stack_name: str) -> Template:
     return Template.from_stack(stack)
 
 
-def test_the_app_builds_five_stacks_in_us_east_1():
-    """Zones, site, glitchygames.ai redirect, deploy role and budget, all in us-east-1."""
+def test_the_app_builds_six_stacks_in_us_east_1():
+    """Zones, site, redirect, deploy role, budget and performance data, all in us-east-1."""
     assembly = built_app(context=COMPLETE_CONTEXT).synth()
 
     stacks = {stack.stack_name: stack.environment.region for stack in assembly.stacks}
@@ -258,6 +280,7 @@ def test_the_app_builds_five_stacks_in_us_east_1():
         'GlitchyGamesAiRedirect': 'us-east-1',
         'GlitchyGamesSiteDeployRole': 'us-east-1',
         'GlitchyGamesBudget': 'us-east-1',
+        'GlitchyGamesPerformanceData': 'us-east-1',
     }
 
 
@@ -295,15 +318,123 @@ def test_the_deploy_role_trusts_only_this_projects_main_branch():
     assert role['Properties']['RoleName'] == 'glitchy-games-site-deploy'
     (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
     assert statement['Action'] == 'sts:AssumeRoleWithWebIdentity'
-    assert statement['Condition'] == {
-        'StringEquals': {f'{CIRCLECI_ISSUER}:aud': 'organization-id'},
-        'StringLike': {
-            f'{CIRCLECI_ISSUER}:sub': (
-                'org/organization-id/project/project-id/user/*'
-                '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main'
-            )
-        },
+    assert statement['Condition'] == MAIN_BRANCH_TRUST_CONDITION
+
+
+def iam_wildcard_matches(*, pattern: str, value: str) -> bool:
+    """Return whether IAM's ``StringLike`` would match ``value`` against ``pattern``.
+
+    IAM's ``*`` matches any run of characters, ``/`` included, and ``?`` exactly one; every
+    other character is literal. The pattern is translated to a regular expression rather than
+    given to ``fnmatch``, whose ``[...]`` sets IAM does not have.
+    """
+    expression = ''.join(
+        '.*' if character == '*' else '.' if character == '?' else re.escape(character)
+        for character in pattern
+    )
+    return re.fullmatch(expression, value, flags=re.DOTALL) is not None
+
+
+def trust_conditions_allow(
+    *, conditions: dict[str, dict[str, str]], claims: dict[str, str]
+) -> bool:
+    """Return whether a trust statement's conditions allow a token with these claims.
+
+    Every operator must hold (IAM ands them); an operator this evaluator does not know fails
+    the test rather than being skipped.
+
+    Raises:
+        AssertionError: The conditions use an operator this evaluator does not know.
+    """
+    evaluators = {
+        'StringEquals': operator.eq,
+        'StringLike': lambda pattern, value: iam_wildcard_matches(pattern=pattern, value=value),
+        'StringNotLike': lambda pattern, value: (
+            not iam_wildcard_matches(pattern=pattern, value=value)
+        ),
     }
+    for condition_operator, keys in conditions.items():
+        if condition_operator not in evaluators:
+            message = f'The evaluator does not know the condition operator {condition_operator}'
+            raise AssertionError(message)
+        for key, pattern in keys.items():
+            if not evaluators[condition_operator](pattern, claims[key]):
+                return False
+    return True
+
+
+def circleci_trust_statements() -> dict[str, dict]:
+    """Return the trust statement of every role CircleCI assumes, by role name."""
+    app = built_app(context=COMPLETE_CONTEXT)
+    statements = {}
+    for stack_name in ('GlitchyGamesSiteDeployRole', 'GlitchyGamesPerformanceData'):
+        template = stack_template(app=app, stack_name=stack_name)
+        for role in template.find_resources('AWS::IAM::Role').values():
+            (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
+            statements[role['Properties']['RoleName']] = statement
+    return statements
+
+
+MAIN_BRANCH_SUBJECT = (
+    'org/organization-id/project/project-id/user/user-id'
+    '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main'
+)
+
+
+@pytest.mark.parametrize(
+    ('subject', 'allowed'),
+    [
+        pytest.param(MAIN_BRANCH_SUBJECT, True, id='main'),
+        pytest.param(
+            'org/organization-id/project/project-id/user/user-id'
+            '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/x'
+            '/vcs-origin/github.com/terrysimons/glitchygames/vcs-ref/refs/heads/main',
+            False,
+            id='crafted-branch-ending-in-main',
+        ),
+        pytest.param(
+            MAIN_BRANCH_SUBJECT.replace('refs/heads/main', 'refs/heads/feature'),
+            False,
+            id='another-branch',
+        ),
+        pytest.param(
+            MAIN_BRANCH_SUBJECT.replace('refs/heads/main', 'refs/pull/1/head'),
+            False,
+            id='pull-request',
+        ),
+        pytest.param(
+            MAIN_BRANCH_SUBJECT.replace('project/project-id', 'project/another-project-id'),
+            False,
+            id='another-project',
+        ),
+        pytest.param(
+            MAIN_BRANCH_SUBJECT.replace(
+                'github.com/terrysimons/glitchygames', 'github.com/someone-else/glitchygames'
+            ),
+            False,
+            id='another-vcs-origin',
+        ),
+    ],
+)
+def test_every_circleci_role_trusts_only_main_branch_subjects(*, subject: str, allowed: bool):
+    """Evaluated as IAM evaluates them, the trust conditions admit only this project's main.
+
+    IAM's ``*`` spans ``/``, so the pattern alone would let a branch named
+    ``x/vcs-origin/<this repository>/vcs-ref/refs/heads/main`` through
+    (bugs/2026-12-13-circleci-trust-sub-wildcard-matches-crafted-branch.md).
+    """
+    statements = circleci_trust_statements()
+    assert sorted(statements) == [
+        'glitchy-games-site-deploy',
+        'glitchygames-performance-read',
+        'glitchygames-performance-write',
+    ]
+    claims = {f'{CIRCLECI_ISSUER}:aud': 'organization-id', f'{CIRCLECI_ISSUER}:sub': subject}
+
+    for role_name, statement in statements.items():
+        assert (
+            trust_conditions_allow(conditions=statement['Condition'], claims=claims) is allowed
+        ), role_name
 
 
 def test_an_existing_circleci_provider_is_reused():
@@ -397,3 +528,240 @@ def test_the_budget_emails_the_owner_at_ten_dollars():
         ('ACTUAL', 'GREATER_THAN', 100, 'PERCENTAGE', (('EMAIL', 'owner@example.com'),)),
         ('FORECASTED', 'GREATER_THAN', 100, 'PERCENTAGE', (('EMAIL', 'owner@example.com'),)),
     ]
+
+
+def test_the_app_refuses_another_account():
+    """A CLI signed in to the wrong account stops the build, and the message prints no number."""
+    app = aws_cdk.App(context=project_context(**COMPLETE_CONTEXT))
+
+    with pytest.raises(WrongAccountError, match='GLITCHYGAMES_AWS_ACCOUNT_ID') as refusal:
+        build_app(app=app, account='123456789012', expected_account='210987654321')
+
+    assert '--profile glitchygames' in str(refusal.value)
+    assert '123456789012' not in str(refusal.value)
+    assert '210987654321' not in str(refusal.value)
+    assert app.node.children == []
+
+
+@pytest.mark.parametrize('environment', [{}, {'GLITCHYGAMES_AWS_ACCOUNT_ID': ''}])
+def test_the_expected_account_is_required(environment: dict[str, str]):
+    """No expected account (absent or empty), no build: the refusal names the variable."""
+    with pytest.raises(MissingSettingError, match='GLITCHYGAMES_AWS_ACCOUNT_ID'):
+        expected_account_from_environment(environment=environment)
+
+
+def test_main_builds_every_stack_in_the_clis_account(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """main() builds for CDK_DEFAULT_ACCOUNT when GLITCHYGAMES_AWS_ACCOUNT_ID names it.
+
+    The CDK CLI hands the app its context and output folder through the environment of the
+    jsii kernel, which started before this test could set them; the App the test gives main()
+    carries both instead.
+    """
+    expected_stack_names = {
+        stack.stack_name for stack in built_app(context=COMPLETE_CONTEXT).synth().stacks
+    }
+    cdk_app = aws_cdk.App
+    monkeypatch.setattr(
+        aws_cdk,
+        'App',
+        lambda: cdk_app(context=project_context(**COMPLETE_CONTEXT), outdir=str(tmp_path)),
+    )
+    monkeypatch.setenv('CDK_DEFAULT_ACCOUNT', '123456789012')
+    monkeypatch.setenv('GLITCHYGAMES_AWS_ACCOUNT_ID', '123456789012')
+
+    main()
+
+    assembly = aws_cdk.cx_api.CloudAssembly(str(tmp_path))
+    assert {stack.environment.account for stack in assembly.stacks} == {'123456789012'}
+    assert {stack.stack_name for stack in assembly.stacks} == expected_stack_names
+
+
+def test_main_refuses_a_cli_signed_in_to_another_account(*, monkeypatch: pytest.MonkeyPatch):
+    """main() stops when CDK_DEFAULT_ACCOUNT is not GLITCHYGAMES_AWS_ACCOUNT_ID's account."""
+    monkeypatch.setenv('CDK_DEFAULT_ACCOUNT', '123456789012')
+    monkeypatch.setenv('GLITCHYGAMES_AWS_ACCOUNT_ID', '210987654321')
+
+    with pytest.raises(WrongAccountError, match='GLITCHYGAMES_AWS_ACCOUNT_ID'):
+        main()
+
+
+def test_main_refuses_without_the_expected_account(*, monkeypatch: pytest.MonkeyPatch):
+    """main() stops naming GLITCHYGAMES_AWS_ACCOUNT_ID when the variable is not set."""
+    monkeypatch.setenv('CDK_DEFAULT_ACCOUNT', '123456789012')
+    monkeypatch.delenv('GLITCHYGAMES_AWS_ACCOUNT_ID', raising=False)
+
+    with pytest.raises(MissingSettingError, match='GLITCHYGAMES_AWS_ACCOUNT_ID'):
+        main()
+
+
+def test_the_performance_bucket_is_private_versioned_and_kept():
+    """The performance bucket is generated-name, private, encrypted, versioned and retained."""
+    template = stack_template(
+        app=built_app(context=COMPLETE_CONTEXT), stack_name='GlitchyGamesPerformanceData'
+    )
+
+    buckets = template.find_resources('AWS::S3::Bucket')
+    bucket = only_resource(template=template, resource_type='AWS::S3::Bucket')
+    properties = bucket['Properties']
+    assert 'BucketName' not in properties
+    assert properties['PublicAccessBlockConfiguration'] == {
+        'BlockPublicAcls': True,
+        'BlockPublicPolicy': True,
+        'IgnorePublicAcls': True,
+        'RestrictPublicBuckets': True,
+    }
+    assert properties['OwnershipControls'] == {
+        'Rules': [{'ObjectOwnership': 'BucketOwnerEnforced'}]
+    }
+    encryption = properties['BucketEncryption']['ServerSideEncryptionConfiguration']
+    assert encryption == [{'ServerSideEncryptionByDefault': {'SSEAlgorithm': 'AES256'}}]
+    assert properties['VersioningConfiguration'] == {'Status': 'Enabled'}
+    assert {'NoncurrentVersionExpiration': {'NoncurrentDays': 90}, 'Status': 'Enabled'} in (
+        properties['LifecycleConfiguration']['Rules']
+    )
+    assert bucket['DeletionPolicy'] == 'Retain'
+    outputs = template.find_outputs('PerformanceBucketName')
+    assert outputs['PerformanceBucketName']['Value'] == {'Ref': next(iter(buckets))}
+    assert 'GLITCHYGAMES_PERFORMANCE_BUCKET' in outputs['PerformanceBucketName']['Description']
+    template.has_resource_properties(
+        'AWS::S3::BucketPolicy',
+        {
+            'PolicyDocument': {
+                'Statement': Match.array_with([
+                    Match.object_like({
+                        'Effect': 'Deny',
+                        'Condition': {'Bool': {'aws:SecureTransport': 'false'}},
+                    })
+                ])
+            }
+        },
+    )
+
+
+PERFORMANCE_STACK = 'GlitchyGamesPerformanceData'
+PERFORMANCE_ROLE_NAMES = ['glitchygames-performance-read', 'glitchygames-performance-write']
+
+
+def performance_role_statements(*, template: Template, role_name: str) -> tuple[str, list[dict]]:
+    """Return the role's logical ID and the statements of the policy attached to it."""
+    (role_id,) = [
+        logical_id
+        for logical_id, role in template.find_resources('AWS::IAM::Role').items()
+        if role['Properties']['RoleName'] == role_name
+    ]
+    (policy,) = [
+        policy
+        for policy in template.find_resources('AWS::IAM::Policy').values()
+        if policy['Properties']['Roles'] == [{'Ref': role_id}]
+    ]
+    return role_id, policy['Properties']['PolicyDocument']['Statement']
+
+
+def test_both_performance_roles_trust_only_this_projects_main_branch():
+    """Both roles trust the same main-branch jobs of this project as the deploy role.
+
+    With no existing provider, the principal is the deploy-role stack's provider, read across
+    stacks from the output CDK publishes for it.
+    """
+    app = built_app(context=COMPLETE_CONTEXT)
+    template = stack_template(app=app, stack_name=PERFORMANCE_STACK)
+    deploy_role_template = stack_template(app=app, stack_name='GlitchyGamesSiteDeployRole')
+    (provider_id,) = deploy_role_template.find_resources('AWS::IAM::OIDCProvider')
+
+    roles = template.find_resources('AWS::IAM::Role')
+    assert (
+        sorted(role['Properties']['RoleName'] for role in roles.values()) == PERFORMANCE_ROLE_NAMES
+    )
+    for role in roles.values():
+        (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
+        assert statement['Effect'] == 'Allow'
+        assert statement['Action'] == 'sts:AssumeRoleWithWebIdentity'
+        assert statement['Condition'] == MAIN_BRANCH_TRUST_CONDITION
+        stack_output = statement['Principal']['Federated']['Fn::GetStackOutput']
+        assert stack_output['StackName'] == 'GlitchyGamesSiteDeployRole'
+        assert stack_output['Region'] == 'us-east-1'
+        provider_output = deploy_role_template.find_outputs(stack_output['OutputName'])
+        assert provider_output[stack_output['OutputName']]['Value'] == {'Ref': provider_id}
+
+
+def bucket_resources(*, template: Template) -> tuple[dict, list[dict]]:
+    """Return the bucket's ARN and its objects' ARN under each prefix, as CloudFormation says."""
+    (bucket_id,) = template.find_resources('AWS::S3::Bucket')
+    bucket_arn = {'Fn::GetAtt': [bucket_id, 'Arn']}
+    return bucket_arn, [
+        {'Fn::Join': ['', [bucket_arn, f'/{prefix}*']]} for prefix in ('replay-rows/', 'history/')
+    ]
+
+
+def test_the_read_role_reads_only_rows_and_history():
+    """The read role lists the bucket and gets rows and history objects: nothing else."""
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+    bucket_arn, (rows_arn, history_arn) = bucket_resources(template=template)
+
+    _, statements = performance_role_statements(
+        template=template, role_name='glitchygames-performance-read'
+    )
+
+    list_statement, get_statement = statements
+    assert list_statement == {
+        'Action': 's3:ListBucket',
+        'Effect': 'Allow',
+        'Resource': bucket_arn,
+    }
+    # CDK sorts a statement's resources, so their order is not the code's
+    assert {key: value for key, value in get_statement.items() if key != 'Resource'} == {
+        'Action': 's3:GetObject',
+        'Effect': 'Allow',
+    }
+    assert sorted(get_statement['Resource'], key=repr) == sorted([rows_arn, history_arn], key=repr)
+
+
+def test_the_write_role_writes_rows_once_and_never_deletes():
+    """The write role lists the bucket and puts rows only with If-None-Match: no delete."""
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+    bucket_arn, (rows_arn, _) = bucket_resources(template=template)
+
+    _, statements = performance_role_statements(
+        template=template, role_name='glitchygames-performance-write'
+    )
+
+    assert statements == [
+        {'Action': 's3:ListBucket', 'Effect': 'Allow', 'Resource': bucket_arn},
+        {
+            'Action': 's3:PutObject',
+            'Effect': 'Allow',
+            'Resource': rows_arn,
+            'Condition': {'Null': {'s3:if-none-match': 'false'}},
+        },
+    ]
+
+
+def test_the_performance_roles_reuse_an_existing_circleci_provider():
+    """An account that already trusts CircleCI keeps its provider for both roles."""
+    existing_arn = 'arn:aws:iam::123456789012:oidc-provider/oidc.circleci.com/org/organization-id'
+    template = stack_template(
+        app=built_app(context={**COMPLETE_CONTEXT, 'circleci_oidc_provider_arn': existing_arn}),
+        stack_name=PERFORMANCE_STACK,
+    )
+
+    template.resource_count_is('AWS::IAM::OIDCProvider', 0)
+    roles = template.find_resources('AWS::IAM::Role')
+    assert len(roles) == len(PERFORMANCE_ROLE_NAMES)
+    for role in roles.values():
+        (statement,) = role['Properties']['AssumeRolePolicyDocument']['Statement']
+        assert statement['Principal'] == {'Federated': existing_arn}
+
+
+def test_the_performance_stack_names_its_role_arns():
+    """Each role's ARN is an output naming the CircleCI variable it goes in."""
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+
+    for output_name, variable in (
+        ('PerformanceReadRoleArn', 'PERFORMANCE_READ_ROLE_ARN'),
+        ('PerformanceWriteRoleArn', 'PERFORMANCE_WRITE_ROLE_ARN'),
+    ):
+        outputs = template.find_outputs(output_name)
+        assert variable in outputs[output_name]['Description']
+        assert 'never in the public .circleci/config.yml' in outputs[output_name]['Description']
