@@ -117,27 +117,6 @@ class RosterScene(PadTolerantScene):
         return actions
 
     @override
-    def unpause(self) -> None:
-        """Play on, once the pads unplugged during the pause are dropped.
-
-        The engine tells only the active scene that a device left
-        (``SceneManager.on_input_device_removed``), so a pad unplugged on the pause screen never
-        reached this one. Every pad in the roster must still be a connected device.
-        """
-        super().unpause()
-        self._drop_pads_no_longer_connected()
-
-    def _drop_pads_no_longer_connected(self) -> None:
-        """Free the slot of every joined pad the engine no longer sees."""
-        for player in self.roster.joined_players:
-            device = player.device
-            if device.instance_id is None:
-                # The keyboard is never unplugged
-                continue
-            if self.input_devices.get(instance_id=device.instance_id) is None:
-                self._device_left(device=device)
-
-    @override
     def replay_arguments(self) -> dict[str, Any]:
         """Rebuild this screen as it began.
 

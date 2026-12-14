@@ -201,10 +201,10 @@ local branches are deleted. The decisions made on the way, for the record:
   2026-12-13 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md): a takeover
   scene keeps releases, the latest stick and hat values and device changes for the scene
   behind it, delivered at the hand-back (the owner's option 1; presses stay out).
-- **Zombies' `RosterScene.unpause` work-around is now redundant** (2026-12-13): the engine
-  tells a handed-back scene of every device added or removed while it waited, so
-  `_drop_pads_no_longer_connected` in `RosterScene.unpause` (#215) does what the engine now
-  does. It stays until the owner decides to remove it (with its tests).
+- ~~**Zombies' `RosterScene.unpause` work-around is now redundant**~~ Done 2026-12-14 (the
+  owner): the override and `_drop_pads_no_longer_connected` (#215) are removed; the engine
+  tells a handed-back scene of every device added or removed while it waited, and Zombies'
+  pause-unplug tests now guard the engine.
 - **A kept key release skips the chord-up handler** (2026-12-13, review round 1): a scene handed
   back after a takeover gets a key let go there through `on_key_up_event` only; live, the
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
