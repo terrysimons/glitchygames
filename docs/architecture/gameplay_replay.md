@@ -1059,7 +1059,11 @@ own git repository.
   same `LedgerInputs`). The build then uses those rows, relabelled as committed code at their
   commits (`relabelled_row`), and reads neither the row files nor the published ledger; the pending
   rows join only a local build (not `--published`). The engine never reads a bucket or a manifest.
-  Without `placed_rows`, nothing changes.
+  Without `placed_rows`, the build reads the `ledger-directory` row files and places each row at
+  the commit it recorded when that commit is on `landed-ref` (`place_rows` with
+  `code_tree.landed_commits`; a shallow clone is refused): a row of a branch commit, or measured on
+  uncommitted changes, is left out of a `--published` build and shown, marked unlanded, in a local
+  one.
 - **Rebaseline and audit are options of `replay-trace`** (`--rebaseline NEW`, `--audit`), since
   they take the same recording and find the game the same way; so is the onion skin
   (`--compare-trace OLD`, above). `--replay-frame-stream PORT:TOKEN` is a hidden option the

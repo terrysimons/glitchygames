@@ -25,7 +25,6 @@ import pygame
 import pytest
 
 from glitchygames.__main__ import PYGAME_BANNER_VARIABLE
-from glitchygames.code_tree import staged_code_tree
 from glitchygames.exit_codes import ExitCode
 from glitchygames.machine_state import MachineState, PowerSource
 from glitchygames.process import OutputCapture, run_command
@@ -596,69 +595,99 @@ def test_a_build_from_placed_rows_writes_pages(tmp_path):
 
 
 def clone_with_measured_rows(*, tmp_path: Path) -> tuple[Path, LedgerRow, LedgerRow, str]:
-    """Commit a code change carrying two row files: one of its own code tree, one of another.
+    """Commit a code change carrying two row files: one of a main commit, one of a branch's.
 
-    The first landed (its tree is the commit's code tree); the second names a tree no commit
-    has (an intermediate commit's, or a branch's that was behind main). The rows are in the
-    stand-in project's ledger directory, and its code tree is its measured paths' (``src``).
+    The first row names the commit origin/main is at (the stand-in project's ``landed-ref``
+    default); the second names the clone's own new commit, which main does not have. The rows
+    are in the stand-in project's ledger directory.
 
     Returns:
-        The clone, the landed row, the unlanded row and the commit the first landed in.
+        The clone, the row of a main commit, the row of a branch commit and the main commit.
 
     """
     clone = clone_with_published_ledger(
         tmp_path=tmp_path, ledger='', published_path=STAND_IN_PUBLISHED_LEDGER_PATH
     )
+    main_commit = git(repository=clone, arguments=['rev-parse', 'origin/main']).strip()
     code = clone / 'src' / 'stand_in_rally' / 'world.py'
     code.parent.mkdir(parents=True, exist_ok=True)
     code.write_text('gravity = 9.8\n', encoding='utf-8')
     git(repository=clone, arguments=['add', 'src/stand_in_rally/world.py'])
-    tree = staged_code_tree(repository=clone, paths=STAND_IN_SETTINGS.code_tree_paths)
-    landed = stand_in_row(measured_at='2026-10-25T10:00:00+00:00').model_copy(
-        update={'code_tree': tree, 'allowed_uncommitted_changes': True}
-    )
-    unlanded = stand_in_row(measured_at='2026-10-25T09:00:00+00:00').model_copy(
-        update={'code_tree': '2' * 40, 'allowed_uncommitted_changes': True}
-    )
+    git(repository=clone, arguments=['commit', '--quiet', '-m', 'Gravity'])
+    branch_commit = git(repository=clone, arguments=['rev-parse', 'HEAD']).strip()
+    landed = stand_in_row(measured_at='2026-10-25T10:00:00+00:00', commit=main_commit)
+    unlanded = stand_in_row(measured_at='2026-10-25T09:00:00+00:00', commit=branch_commit)
     write_row_files(rows=[landed, unlanded], directory=clone / STAND_IN_LEDGER_DIRECTORY)
     git(repository=clone, arguments=['add', STAND_IN_LEDGER_DIRECTORY])
-    git(repository=clone, arguments=['commit', '--quiet', '-m', 'Gravity, measured'])
-    commit = git(repository=clone, arguments=['rev-parse', 'HEAD']).strip()
-    return clone, landed, unlanded, commit
+    git(repository=clone, arguments=['commit', '--quiet', '-m', 'Measured'])
+    return clone, landed, unlanded, main_commit
 
 
-def test_the_engines_published_build_shows_the_rows_whose_code_landed(tmp_path):
-    """The project's row files: the landed one labelled with its commit, the other left out."""
+def ledger_inputs_of(*, project: Path, tmp_path: Path) -> LedgerInputs:
+    """Return the stand-in project's inputs with no pending ledger and no placed rows.
+
+    Returns:
+        The inputs.
+
+    """
+    return LedgerInputs(
+        project_root=project, settings=STAND_IN_SETTINGS, pending_path=tmp_path / 'no-pending.jsonl'
+    )
+
+
+def test_the_tool_places_row_files_by_their_recorded_commit(tmp_path):
+    """A row file of a main commit is shown at it; a branch commit's is left out when published."""
     clone, landed, _unlanded, commit = clone_with_measured_rows(tmp_path=tmp_path)
 
     sources = merged_ledger(
-        ledger=LedgerInputs(
-            project_root=clone,
-            settings=STAND_IN_SETTINGS,
-            pending_path=tmp_path / 'no-pending.jsonl',
-        ),
-        include_uncommitted_changes=False,
+        ledger=ledger_inputs_of(project=clone, tmp_path=tmp_path), include_uncommitted_changes=False
     )
 
     assert sources.repository_rows == 2
-    assert [row.code_tree for row in sources.rows] == [landed.code_tree]
+    assert [row.key for row in sources.rows] == [landed.key]
     assert sources.rows[0].commit == commit
+    main_date = git(repository=clone, arguments=['log', '-1', '--format=%cI', commit]).strip()
+    revision = sources.rows[0].run.game_or_engine_revision
+    assert revision is not None
+    assert revision.committed_at == main_date
 
 
-def test_the_engines_local_build_also_shows_rows_whose_code_has_not_landed(tmp_path):
-    """A branch's rows show locally before it merges."""
-    clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
+def test_the_engines_local_build_also_shows_rows_whose_commit_is_not_on_main(tmp_path):
+    """A branch's rows show locally before it merges, marked unlanded."""
+    clone, landed, unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
 
     sources = merged_ledger(
-        ledger=LedgerInputs(
-            project_root=clone,
-            settings=STAND_IN_SETTINGS,
-            pending_path=tmp_path / 'no-pending.jsonl',
-        ),
-        include_uncommitted_changes=True,
+        ledger=ledger_inputs_of(project=clone, tmp_path=tmp_path), include_uncommitted_changes=True
     )
 
-    assert len(sources.rows) == 2
+    assert {row.key: row.unlanded for row in sources.rows} == {
+        landed.key: False,
+        unlanded.key: True,
+    }
+
+
+def test_a_row_file_of_a_main_commit_measured_with_uncommitted_changes_is_not_published(tmp_path):
+    """A Mac that measured main's tip with edits: shown by a local build only, as unlanded."""
+    clone, landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
+    trial = landed.model_copy(
+        update={
+            'run': with_uncommitted_changes(landed.run),
+        }
+    )
+    directory = clone / STAND_IN_LEDGER_DIRECTORY
+    for row_file in directory.glob('*.json'):
+        row_file.unlink()
+    write_row_files(rows=[trial], directory=directory)
+
+    published = merged_ledger(
+        ledger=ledger_inputs_of(project=clone, tmp_path=tmp_path), include_uncommitted_changes=False
+    )
+    local = merged_ledger(
+        ledger=ledger_inputs_of(project=clone, tmp_path=tmp_path), include_uncommitted_changes=True
+    )
+
+    assert published.rows == ()
+    assert [(row.key, row.unlanded) for row in local.rows] == [(trial.key, True)]
 
 
 def run_stand_in_game(

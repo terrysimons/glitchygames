@@ -7,18 +7,18 @@ site's paths and the snippet its page includes, and calls this module:
 1. ``merged_ledger``: the project's ledger rows from every source, each row once
    (``glitchygames.recording_metrics.merge_ledgers``), driven by its ``[tool.glitchygames]``
    settings (passed in, never read here from any one project). There are two paths. By default
-   (the git path): the row files in its
-   ``ledger-directory`` (labelled with the commit their code landed in: ``landed_rows``, by the
-   git history of the ``measured-paths``), the ledger it publishes (``published-ledger``,
-   ``git show REF:PATH`` of the local ref; nothing is fetched) and its ``pending-ledger``. Rows
-   measured on uncommitted changes (``LedgerRow.from_uncommitted_changes``), and row files whose
-   code never landed, are left out of a build that is published (``include_uncommitted_changes``
-   False) and shown, labelled, in a local one. Given ``LedgerInputs.placed_rows`` (the placed
-   path: a caller that keeps its rows elsewhere, such as a bucket, maps them to ``PlacedRow``s,
-   each a row and the main commit it is shown at; the engine never reads a bucket or a
-   manifest), the rows are those, relabelled as committed code at their placed commits
-   (``relabelled_row``); neither the row files nor the published ledger is read, and the pending
-   rows join only a local build (``include_uncommitted_changes``);
+   (the git path): the row files in its ``ledger-directory`` (each row placed at the commit it
+   recorded when that commit is on the ``landed-ref``: ``place_rows`` with ``landed_commits``),
+   the ledger it publishes (``published-ledger``, ``git show REF:PATH`` of the local ref; nothing
+   is fetched) and its ``pending-ledger``. Rows measured on uncommitted changes
+   (``LedgerRow.from_uncommitted_changes``), and rows whose commit is not on main, are left out
+   of a build that is published (``include_uncommitted_changes`` False) and shown, labelled, in
+   a local one. Given ``LedgerInputs.placed_rows`` (the placed path: a caller that keeps its rows
+   elsewhere, such as a bucket, maps them to ``PlacedRow``s, each a row and the main commit it
+   is shown at; the engine never reads a bucket or a manifest), the rows are those, relabelled
+   as committed code at their placed commits (``relabelled_row``);
+   neither the row files nor the published ledger is read, and the pending rows join only a
+   local build (``include_uncommitted_changes``);
 2. ``write_performance_pages``: the merged ledger as one file (``ledger_file_name``: the
    published ledger's name, so a deploy publishes it where it is read back), then one graph page
    per recording (``<console-script>-<name>.html``): processing time per frame (p50, p99 and
@@ -77,7 +77,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.code_tree import landed_row_files
+from glitchygames.code_tree import landed_commits
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     MILLISECONDS_PER_SECOND,
@@ -87,11 +87,11 @@ from glitchygames.recording_metrics import (
     PlacedRow,
     UnreadableRowFileError,
     fps_from_seconds,
-    landed_rows,
     ledger_text,
     merge_ledgers,
     parse_ledger,
     performance_series,
+    place_rows,
     publishable_rows,
     published_ledger_text,
     read_ledger_file,
@@ -111,7 +111,7 @@ from glitchygames.replay.tools.verify import verify_project_root
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from glitchygames.replay.tools.registry import Tool
     from glitchygames.scenes import Scene
@@ -890,6 +890,41 @@ def merged_placed_ledger(
     )
 
 
+def placed_row_file_rows(
+    *,
+    repository: Mapping[str, Iterable[LedgerRow]],
+    main_commits: Mapping[str, str],
+    keep_unlanded: bool,
+) -> list[LedgerRow]:
+    """Place the project's row files' rows at the main commits they recorded.
+
+    A row is shown at its recorded commit when main has it and the row measured no uncommitted
+    changes (``place_rows``, as the placed path does). The others (a branch's, or measured on
+    edits) are left out, unless ``keep_unlanded`` (a local build, showing a branch's rows before
+    it merges): they stay as recorded, marked ``unlanded``.
+
+    Args:
+        repository: File name -> its rows (``read_row_files_by_name``).
+        main_commits: Full commit hash -> commit date, for every commit on main.
+        keep_unlanded: Keep the rows that were not placed, marked ``unlanded``.
+
+    Returns:
+        The placed rows relabelled as committed code, then (if kept) the unlanded rows.
+
+    """
+    rows = [row for file_rows in repository.values() for row in file_rows]
+    placed, _counts = place_rows(rows=rows, main_commits=main_commits)
+    kept = [relabelled_row(placed=placed_row) for placed_row in placed]
+    if keep_unlanded:
+        placed_identities = {id(placed_row.row) for placed_row in placed}
+        kept.extend(
+            row.model_copy(update={'unlanded': True})
+            for row in rows
+            if id(row) not in placed_identities
+        )
+    return kept
+
+
 def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) -> LedgerSources:
     """Merge the project's row files, published ledger and pending rows, each row once.
 
@@ -897,9 +932,9 @@ def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) ->
         ledger: Where the rows come from: the project, its settings, the pending rows and,
             optionally, rows the caller placed (``LedgerInputs``).
         include_uncommitted_changes: Keep rows that measured other code than their commit
-            (``LedgerRow.from_uncommitted_changes``) and row files whose code has not landed,
-            labelled: a local build. False for a build that is published: they leave the ledger
-            file and every graph.
+            (``LedgerRow.from_uncommitted_changes``) and rows whose commit is
+            not on the landed ref, labelled: a local build. False for a build that is published:
+            they leave the ledger file and every graph.
 
     Returns:
         The rows and how many each source gave.
@@ -922,13 +957,9 @@ def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) ->
         raise UnreadableLedgerError(path=error.path, cause=error.cause) from error
     landed = (
         # Only when there are rows: a project without any needs no git
-        landed_rows(
-            row_files=repository,
-            landed=landed_row_files(
-                repository=project_root,
-                ledger_directory=settings.ledger_directory,
-                paths=settings.code_tree_paths,
-            ),
+        placed_row_file_rows(
+            repository=repository,
+            main_commits=landed_commits(repository=project_root, landed_ref=settings.landed_ref),
             keep_unlanded=include_uncommitted_changes,
         )
         if repository
@@ -1033,7 +1064,7 @@ def build_performance_pages(
             the build's rows instead of the row files and the published ledger).
         directory: Where the pages go (created when missing, after the rows are read).
         published: Build what a deploy publishes: leave out rows measured on uncommitted
-            changes and row files whose code has not landed (``merged_ledger``'s
+            changes and rows whose commit is not on main (``merged_ledger``'s
             ``include_uncommitted_changes`` False). Otherwise a local build shows them, labelled.
 
     Returns:
@@ -1086,7 +1117,7 @@ def performance_pages_in(
         sys.stderr.write(f'{prefix} {error}\n')
         return ExitCode.UNUSABLE_INPUT
     except RuntimeError as error:
-        # git could not date the row files (landed_row_files): no repository, or a broken one
+        # git could not list main's commits (landed_commits): no repository, or a broken one
         sys.stderr.write(f'{prefix} {error}\n')
         return ExitCode.UNUSABLE_INPUT
     except OSError as error:
