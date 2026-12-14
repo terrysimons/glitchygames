@@ -949,7 +949,7 @@ ROW_FILE_HISTORY_PREFIX = 'history'
 ROW_FILE_SUFFIX = '.json'
 
 
-def _file_name_part(text: str) -> str:
+def file_name_part(text: str) -> str:
     """Return ``text`` as a file-name part: letters and digits, runs of anything else as ``-``.
 
     Returns:
@@ -974,9 +974,9 @@ def row_file_name(*, row: LedgerRow) -> str:
         if row.code_tree is None
         else row.code_tree[:ROW_FILE_TREE_CHARACTERS]
     )
-    recording = _file_name_part(row.recording.removesuffix('.jsonl.gz'))
+    recording = file_name_part(row.recording.removesuffix('.jsonl.gz'))
     measured_at = re.sub(r'[^0-9]', '', row.run.measured_at)
-    return f'{tree}-{_file_name_part(row.machine)}-{measured_at}-{recording}{ROW_FILE_SUFFIX}'
+    return f'{tree}-{file_name_part(row.machine)}-{measured_at}-{recording}{ROW_FILE_SUFFIX}'
 
 
 def write_row_files(*, rows: Iterable[LedgerRow], directory: Path) -> list[Path]:
