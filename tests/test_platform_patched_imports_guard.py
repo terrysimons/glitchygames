@@ -353,3 +353,37 @@ def test_a_test_naming_no_stand_in_never_scans_the_modules(mocker: MockerFixture
 
     assert stand_ins_left_behind(stand_ins=()) == []
     assert compared.call_count == 0
+
+
+ASYNCIO_UNDER_A_FAKED_PLATFORM = """
+import asyncio
+import sys
+
+REAL_PLATFORM = sys.platform
+
+
+def test_an_event_loop_made_under_a_faked_platform_is_the_real_platforms(monkeypatch):
+    monkeypatch.setattr(sys, 'platform', 'linux' if REAL_PLATFORM == 'win32' else 'win32')
+    loop = asyncio.new_event_loop()
+    try:
+        assert ('Proactor' in type(loop).__name__) == (REAL_PLATFORM == 'win32')
+    finally:
+        loop.close()
+"""
+
+
+def test_asyncio_is_set_up_for_the_real_platform_before_any_test(pytester: pytest.Pytester) -> None:
+    """A worker's first asyncio use may be under a faked platform: the harness set it up first.
+
+    asyncio picks its default event loop policy on first use, importing ``unix_events`` or
+    ``windows_events`` by ``sys.platform`` then, and keeps it for the process. 2026-12-13, #372's
+    Windows job (CircleCI 7455, seed 3082737582): the first asyncio use on a worker was a font test
+    faking ``emscripten``, so asyncio imported ``unix_events`` on Windows and the guard failed it
+    (bugs/2026-12-13-asyncio-set-up-under-a-faked-platform.md). The inner test is a worker's first:
+    it fakes the other platform family before its first event loop.
+    """
+    pytester.makepyfile(test_inner=ASYNCIO_UNDER_A_FAKED_PLATFORM)
+
+    result = run_inner_pytest(pytester=pytester, arguments=['-rE', '-q', 'test_inner.py'])
+
+    result.assert_outcomes(passed=1)
