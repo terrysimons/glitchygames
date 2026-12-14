@@ -517,6 +517,15 @@ Found while fixing that review (2026-10-27):
 
 ## Gameplay replay
 
+- Stale `frames_vary` marks (2026-12-13, live frames on a fixed frame time): ten tests carry
+  `frames_vary(reason='the session runs the real frame loop: each frame moves by its measured
+  frame time')`, but the harness now serves their live frames `FRAME_SECONDS`
+  (`tests/live_frame_time.py`), so the reason no longer holds and their frames may now match
+  across drivers: `tests/replay/tools/test_scripted_sessions.py` lines 230, 268, 295, 413, 481
+  and 814, and `tests/world/test_gameplay_replay.py` lines 2496, 2524, 2543 and 2574. Run the
+  driver comparison on them with the marks dropped; drop each mark whose frames match, and
+  restate the reason of any that still vary.
+
 - [ ] **A replay touches nothing real** (clipboard, the player's files, the sound cache): decided, not
   built: [the plan](2026-11-24-replays-touch-nothing-real.md).
 - [ ] **In-process replays: review leftovers** (fix/shared-in-process-replay-helper, 2026-12-07;

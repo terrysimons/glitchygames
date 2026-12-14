@@ -67,15 +67,35 @@
   all about the measured frame time itself:
   - `tests/world/test_finish_frame.py` (10 failed): the module checks the start-to-start time
     `_finish_frame` measures, on a fake clock; marked `measured_frame_time` for the module.
-  - `tests/scenes/test_scene.py::...::test_paced_frame_of_fractional_target_records_exact_fps`:
-    the measured time on a patched counter; marked.
+  - `tests/scenes/test_scene.py::TestFinishFrameMeasurement` (1 failed:
+    `test_paced_frame_of_fractional_target_records_exact_fps`): the measured time on a patched
+    counter. The class is marked; its two other tests expected 60 FPS from a 1/60 s
+    measurement, so they passed whatever was measured under the 1/60 s pin (found in review);
+    each now fails under a planted wrong measurement (`_set_frame_time` given 1.5 times it).
   - `tests/world/test_gameplay_recording.py::...::test_recording_holds_header_dt_and_events`
     (draws): it asserted the recorded dts differ, which the fake clock's measurements did. It
     now pins the live door to frame times that differ (`VARYING_LIVE_FRAME_SECONDS`), keeping
     its claim and its frame comparison; marking it would have needed `frames_vary`.
-  - `tests/test_recording.py::...::test_everything_else_is_delegated`: it checks delegation, so
-    it now compares the recording doors' answer with the inner doors' own.
-  No other test changed. Earlier, a guard that counted measured frames in drawing tests (the
+  - `tests/test_recording.py::...::test_everything_else_is_delegated`: it checks that the
+    recording doors pass the measurement on, so it is marked and expects the measurement
+    (0.25); comparing with the inner door's own answer passed under any pin, and it now fails
+    when `RecordingSources.frame_seconds` drops the measurement (a planted defect).
+  Besides those, the change dropped seven test pins of the door to `FRAME_SECONDS`, which the
+  harness now serves (`test_instant_replay.py`, `test_playback_scope.py`, the Brave Adventurer
+  modes tests and the PaddleSlap demo-in-game test), and moved `test_playback_scope.py`'s
+  long-frame pin into `step_finishing(live_frame_seconds=...)`.
+- **Vacuous-pass sweep** (defect class: a test passes whatever is measured because the pin
+  equals what it expects): the whole dummy suite ran with the harness pin planted at 1/37 s
+  (a scratch plugin outside the tree). Three tests failed, each truly about 1/60 s:
+  `test_harness_serves_a_fixed_frame_time.py::test_slow_live_loop_frames_draw_what_quick_ones_do`
+  and `test_playback_fixtures.py::test_live_frames_take_the_fixed_frame_time` (they check the
+  harness serves `FRAME_SECONDS`), and
+  `test_instant_replay.py::...::test_fps_events_posted_before_the_scene_began_play_back[3-0]`
+  (its FPS events fall every other frame at 60 FPS). A pin at an odd value cannot catch a test
+  that compares with the door's own answer (the delegation test's old form), so tests that ask
+  a door directly (`frame_seconds(measured=`) were read too: none other compares with a door's
+  answer.
+- Earlier, a guard that counted measured frames in drawing tests (the
   reverted commit) flagged 483 drawing tests, 169 of them false positives (a playback scope asks
   the live door and discards the answer): the harness-wide pin made it unnecessary.
 - **Not covered**: a game a test runs in a child process measures its own frames. Tests marked

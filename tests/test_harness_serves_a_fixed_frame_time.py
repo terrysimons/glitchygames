@@ -20,7 +20,7 @@ from glitchygames.live_sources import LiveSources
 from glitchygames.render_target import display_surface
 from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
 from tests.inner_pytest_run import run_inner_pytest
-from tests.live_frame_time import fixed_live_frame_seconds
+from tests.live_frame_time import FIXED_LIVE_FRAME_SECONDS
 from tests.replay.test_playback_fixtures import (
     LIVE_FRAMES,
     SLOW_FRAME_EXTRA_SECONDS,
@@ -136,8 +136,59 @@ def test_a_test_that_measures_its_frame_time_gets_the_slow_frames_real_time(
 
 
 def test_the_harness_pins_the_live_door_for_the_test():
-    """While a test runs, the live door is the harness's fixed answer."""
-    assert LiveSources.__dict__['frame_seconds'] is fixed_live_frame_seconds
+    """While a test runs, the live door answers the harness's fixed frame time."""
+    assert LiveSources(random_seed=1).frame_seconds(measured=0.25) == FIXED_LIVE_FRAME_SECONDS
+
+
+# Inner tests: a module-scoped fixture pins the door during the first test's setup, which the
+# harness would drop at that test's end
+INNER_WIDE_PIN_TESTS = textwrap.dedent(
+    """
+    import pytest
+
+    from glitchygames.live_sources import LiveSources
+
+
+    @pytest.fixture(scope='module')
+    def module_wide_door():
+        patcher = pytest.MonkeyPatch()
+        patcher.setattr(LiveSources, 'frame_seconds', lambda sources, *, measured: 0.5)
+        yield
+        patcher.undo()
+
+
+    def test_a_first_test_under_a_module_pin(module_wide_door):
+        assert LiveSources.frame_seconds(None, measured=0.25) == 0.5
+
+
+    def test_b_a_function_scoped_pin_is_fine(monkeypatch):
+        monkeypatch.setattr(LiveSources, 'frame_seconds', lambda sources, *, measured: 0.5)
+        assert LiveSources.frame_seconds(None, measured=0.25) == 0.5
+    """
+)
+
+
+def test_a_wider_scoped_pin_of_the_door_fails_loudly(pytester: pytest.Pytester):
+    """A module-scoped fixture's pin would be dropped after its first test: both ends fail.
+
+    At the first test's end the door is the fixture's, not the harness's; at the module's end
+    the fixture's own teardown puts back the first test's harness door, not the current one.
+    """
+    tests = pytester.makepyfile(test_inner_wide_pin=INNER_WIDE_PIN_TESTS)
+
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=['-rE', str(tests)],
+        plugins=('tests.harness', 'glitchygames.testing.frame_fingerprints'),
+        timeout_seconds=INNER_RUN_TIMEOUT_SECONDS,
+    )
+
+    result.assert_outcomes(passed=2, errors=2)
+    result.stdout.fnmatch_lines([
+        '*ERROR at teardown of test_a_first_test_under_a_module_pin*',
+        '*left the live frame-time door pinned past its teardown*pin*only in function scope*',
+        '*ERROR at teardown of test_b_a_function_scoped_pin_is_fine*',
+    ])
 
 
 def test_the_markers_a_measured_frame_time_needs_are_enforced(pytester: pytest.Pytester):

@@ -937,8 +937,8 @@ class TestRecordingDuringAPlayback:
         Frames run as start() runs them (``step_finishing``), so the frame clock advances and
         FPS events are posted from each frame's time. The long frame's time is read as it ends
         (the start of the scope's first frame), so the scope begins right after it. The live
-        doors answer with the measurement they are given, which entering the scope gives them
-        again, so the long time stays the answer until the scope's first frame has ended.
+        door is pinned to the long time for that frame and for the scope's first frame, which
+        asks it again on entering.
         """
         step_finishing(manager, frames=LIVE_FRAMES_BEFORE - 1)
         step_finishing(manager, live_frame_seconds=LONG_LIVE_FRAME_SECONDS)

@@ -19,6 +19,7 @@ from glitchygames.scenes import SceneManager
 from glitchygames.state import open_saves
 from glitchygames.tracing import FRAMES_FIELD, read_trace_result, write_trace
 from glitchygames.transitions import FadeTransition
+from tests.live_frame_time import pinned_live_door
 from tests.world.test_frame_integration import (
     TEST_FADE_SECONDS,
     CameraFreeScene,
@@ -234,19 +235,9 @@ def step_finishing(
     """
     with pytest.MonkeyPatch.context() as live_frame_time:
         if live_frame_seconds is not None:
-            fixed_seconds = live_frame_seconds
-
-            def fixed_frame_seconds(self: LiveSources, *, measured: float) -> float:
-                """Answer the live frame-time door with the given frame time.
-
-                Returns:
-                    ``fixed_seconds``, whatever was measured.
-
-                """
-                del self, measured
-                return fixed_seconds
-
-            live_frame_time.setattr(LiveSources, 'frame_seconds', fixed_frame_seconds)
+            live_frame_time.setattr(
+                LiveSources, 'frame_seconds', pinned_live_door(seconds=live_frame_seconds)
+            )
         for frame_index in range(frames):
             discard_environment_events()
             if frame_index == 0:

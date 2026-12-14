@@ -1912,6 +1912,9 @@ class TestHandleFramePacing:
         mock_timer.sleep_until_next.assert_not_called()
 
 
+@pytest.mark.measured_frame_time(
+    reason='checks the frame time _finish_frame measures, on a patched counter'
+)
 class TestFinishFrameMeasurement:
     """SceneManager._finish_frame() measures frames with perf_counter, never the timer's clock."""
 
@@ -1972,9 +1975,6 @@ class TestFinishFrameMeasurement:
         for recorded_fps in recorded_values:
             assert abs(recorded_fps - 60.0) < 0.01
 
-    @pytest.mark.measured_frame_time(
-        reason='checks the frame time _finish_frame measures, on a patched counter'
-    )
     def test_paced_frame_of_fractional_target_records_exact_fps(self, mocker):
         """A paced frame lasting exactly 1/60.5 s records 60.5 FPS."""
         manager = SceneManager()

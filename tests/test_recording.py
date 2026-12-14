@@ -1506,6 +1506,9 @@ class TestRecordingSources:
         assert DEVICE_ENUMERATION_FIELD not in second
         assert inner_end_frame.call_count == 2
 
+    @pytest.mark.measured_frame_time(
+        reason='checks that the recording doors pass the measurement on to the live door'
+    )
     def test_everything_else_is_delegated(self, tmp_path, mocker):
         """Seed, opened stores, stop request, frame time, clocks and control events: inner's."""
         mocker.patch(
@@ -1520,7 +1523,7 @@ class TestRecordingSources:
         assert sources.random_seed == 1
         assert dict(sources.opened_save_namespaces) == {'opened-inside': opened_by_inner}
         assert sources.stop_requested is False
-        assert sources.frame_seconds(measured=0.25) == inner.frame_seconds(measured=0.25)
+        assert sources.frame_seconds(measured=0.25) == 0.25
         assert sources.control_events_for_frame(frame_number=3) == []
         assert sources.wall_clock_time().tzinfo is not None
 

@@ -17,10 +17,18 @@ its live frames take their measurement. Such a test's frames vary with the machi
 test that also draws (``draws_frames``) must be marked ``frames_vary(reason=...)`` too, or the
 harness fails it at setup (``measured_frame_time_problem``).
 
+Pin the door only in function scope (``mocker``, or a test's own ``monkeypatch``). A module-,
+class- or session-scoped fixture that pinned it during a test's setup would be undone by the
+harness at that test's end, silently dropping the fixture's pin for the rest of its scope; so the
+harness checks, before it puts the door back, that the door is still its own, and fails the test
+(naming what it found) when it is not.
+
 Not covered: a game a test runs in a child process, which measures its own frames.
 """
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -28,32 +36,52 @@ from glitchygames.live_sources import LiveSources
 from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
 from glitchygames.testing.frame_fingerprints import DRAWS_FRAMES_MARKER, FRAMES_VARY_MARKER
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 MEASURED_FRAME_TIME_MARKER = 'measured_frame_time'
 MEASURED_FRAME_TIME_MARKER_HELP = (
-    f'{MEASURED_FRAME_TIME_MARKER}(reason): the test is about real frame timing, so its live '
+    f'{MEASURED_FRAME_TIME_MARKER}(reason=...): the test is about real frame timing, so its live '
     'frames take their measured frame time instead of the fixed FRAME_SECONDS the harness '
     f'serves every other test (tests/live_frame_time.py); one that draws must also be marked '
-    f'{FRAMES_VARY_MARKER}(reason)'
+    f'{FRAMES_VARY_MARKER}(reason=...)'
 )
 # The frame time the harness serves every live frame
 FIXED_LIVE_FRAME_SECONDS = FRAME_SECONDS
-# Where an item keeps the patcher that pins its live door, from setup to teardown
-LIVE_FRAME_TIME_PATCH_KEY = pytest.StashKey[pytest.MonkeyPatch]()
+# Where an item keeps the patcher that pins its live door and the door it installed, from
+# setup to teardown
+LIVE_FRAME_TIME_PATCH_KEY = pytest.StashKey[tuple[pytest.MonkeyPatch, object]]()
 
 
-def fixed_live_frame_seconds(self: LiveSources, *, measured: float) -> float:
-    """Answer the live frame-time door with the harness's fixed frame time.
+def pinned_live_door(*, seconds: float) -> Callable[..., float]:
+    """Make a live frame-time door that answers every frame with the same frame time.
+
+    The one way tests pin the door: the harness's pin and ``step_finishing``'s
+    ``live_frame_seconds`` (tests/replay/playback_fixtures.py) both install one.
 
     Args:
-        self: The live doors (not used).
-        measured: The frame's measured start-to-start time (not used).
+        seconds: The frame time it answers.
 
     Returns:
-        ``FIXED_LIVE_FRAME_SECONDS``.
+        A replacement for ``LiveSources.frame_seconds``.
 
     """
-    del self, measured
-    return FIXED_LIVE_FRAME_SECONDS
+
+    def pinned_frame_seconds(self: LiveSources, *, measured: float) -> float:
+        """Answer the live frame-time door with the pinned frame time.
+
+        Args:
+            self: The live doors (not used).
+            measured: The frame's measured start-to-start time (not used).
+
+        Returns:
+            The pinned seconds, whatever was measured.
+
+        """
+        del self, measured
+        return seconds
+
+    return pinned_frame_seconds
 
 
 def measures_its_frame_time(*, item: pytest.Item) -> bool:
@@ -110,19 +138,34 @@ def pin_live_frame_time(*, item: pytest.Item) -> None:
     if measures_its_frame_time(item=item):
         return
     patcher = pytest.MonkeyPatch()
-    patcher.setattr(LiveSources, 'frame_seconds', fixed_live_frame_seconds)
-    item.stash[LIVE_FRAME_TIME_PATCH_KEY] = patcher
+    door = pinned_live_door(seconds=FIXED_LIVE_FRAME_SECONDS)
+    patcher.setattr(LiveSources, 'frame_seconds', door)
+    item.stash[LIVE_FRAME_TIME_PATCH_KEY] = (patcher, door)
 
 
-def unpin_live_frame_time(*, item: pytest.Item) -> None:
+def unpin_live_frame_time(*, item: pytest.Item) -> str | None:
     """Put back the live frame-time door a test's setup pinned (nothing if it was not pinned).
 
     Args:
         item: The test that has been torn down.
 
+    Returns:
+        A problem when the door was no longer the harness's own at the test's end (a wider-scoped
+        fixture's pin, which putting the door back drops: see the module docstring); else None.
+        The door is put back either way.
+
     """
-    patcher = item.stash.get(LIVE_FRAME_TIME_PATCH_KEY, None)
-    if patcher is None:
-        return
+    pinned = item.stash.get(LIVE_FRAME_TIME_PATCH_KEY, None)
+    if pinned is None:
+        return None
     del item.stash[LIVE_FRAME_TIME_PATCH_KEY]
+    patcher, door = pinned
+    found = LiveSources.__dict__.get('frame_seconds')
     patcher.undo()
+    if found is door:
+        return None
+    return (
+        f'{item.nodeid} left the live frame-time door pinned past its teardown ({found!r}): pin '
+        'LiveSources.frame_seconds only in function scope (mocker), as the harness puts the door '
+        'back after every test (tests/live_frame_time.py)'
+    )

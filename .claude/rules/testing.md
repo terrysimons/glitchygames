@@ -43,5 +43,7 @@ A replay's frames still take the recording's dt, and a test's own pin goes over 
   `frames_vary(reason=...)`, or the harness fails it at setup; so must a reason be given.
 - A test that needs other live frame times pins the door itself
   (`mocker.patch.object(LiveSources, 'frame_seconds', ...)`, or `step_finishing`'s
-  `live_frame_seconds=`); it needs no pin for `FRAME_SECONDS`.
+  `live_frame_seconds=`); it needs no pin for `FRAME_SECONDS`. Pin it only in function scope:
+  the harness puts its own door back after each test, so a module- or session-scoped fixture's
+  pin would be dropped after its first test, and the harness fails the test that leaves one.
 - Not covered: a game a test runs in a child process measures its own frames.

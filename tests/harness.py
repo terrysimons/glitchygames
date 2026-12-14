@@ -1223,19 +1223,26 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
 
     """
     try:
+        result = yield
+    except BaseException as error:
         try:
-            result = yield
-        except BaseException as error:
             for problem in end_of_item_problems(item=item):
                 error.add_note(problem)
-            raise
+        finally:
+            # Last: the test's own pins of the live door are undone by now
+            door_problem = unpin_live_frame_time(item=item)
+        if door_problem is not None:
+            error.add_note(door_problem)
+        raise
+    try:
         problems = end_of_item_problems(item=item)
-        if problems:
-            pytest.fail('\n'.join(problems), pytrace=False)
-        return result
     finally:
-        # Last: the test's own pins of the live door are undone by now
-        unpin_live_frame_time(item=item)
+        door_problem = unpin_live_frame_time(item=item)
+    if door_problem is not None:
+        problems.append(door_problem)
+    if problems:
+        pytest.fail('\n'.join(problems), pytrace=False)
+    return result
 
 
 def end_of_item_problems(*, item: pytest.Item) -> list[str]:
