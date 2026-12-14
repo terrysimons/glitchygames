@@ -498,6 +498,26 @@ commands:
           command: |
             export PATH="$HOME/.local/bin:$PATH"
             nox -s performance-test
+      # The benchmarks write their reports (test-results/channel-fade-*.md, logging-cost.md) and a
+      # failing channel-fade benchmark's recording (test-results/channel-fade-failed/) after
+      # nox-test stored test-results/: only those are gathered and stored, pass or fail, not the
+      # suite's files again (bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-
+      # trial.md: job 7461 kept no trial report and no recording)
+      - run:
+          name: "Gather the benchmarks' reports and kept recordings"
+          when: always
+          command: |
+            mkdir -p test-results/performance-test
+            for report in test-results/channel-fade-*.md test-results/logging-cost.md; do
+              if [ -f "$report" ]; then cp "$report" test-results/performance-test/; fi
+            done
+            if [ -d test-results/channel-fade-failed ]; then
+              cp -R test-results/channel-fade-failed test-results/performance-test/
+            fi
+      - store_artifacts:
+          path: test-results/performance-test
+          destination: test-results-performance-test
+          when: always
 
   # The Bitmappy binary and the wheels, on Python 3.15 (noxfile.BUILD_PYTHONS; the owner,
   # 2026-11-18: "Switch the builds over to 3.15"). A job builds on its last machine only: every

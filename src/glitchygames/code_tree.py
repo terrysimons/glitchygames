@@ -323,6 +323,30 @@ def _is_string_list(value: object) -> bool:
     )
 
 
+class LandedHistoryError(RuntimeError):
+    """The landed history cannot be read as it is: a shallow clone, or no landed ref.
+
+    Either would silently drop rows of commits main has, so the tools refuse and name the fix
+    (``git fetch --unshallow``, or ``git fetch`` for the ref). A ``RuntimeError``, so a caller
+    that catches git failures broadly still catches it; one that wants only these catches this.
+    """
+
+
+def _refuse_shallow_clone(*, repository: Path) -> None:
+    """Refuse a shallow clone: its log stops at the clone's depth (BUGS.md #220.8).
+
+    Raises:
+        LandedHistoryError: If the repository is a shallow clone (the message names the fix).
+
+    """
+    if run_git(repository=repository, arguments=['rev-parse', '--is-shallow-repository']) == 'true':
+        message = (
+            f'{repository} is a shallow clone: its history stops short, so measured rows of older '
+            f'commits would be left out. Fetch the full history first: git fetch --unshallow'
+        )
+        raise LandedHistoryError(message)
+
+
 def landed_row_files(
     *, repository: Path, ledger_directory: str, paths: CodeTreePaths, revision: str = 'HEAD'
 ) -> dict[str, LandedRowFile]:
@@ -346,20 +370,16 @@ def landed_row_files(
     Returns:
         Row file name (in the ledger directory) -> where it landed.
 
-    Raises:
-        RuntimeError: If the repository is a shallow clone: its log stops at the clone's depth,
-            so rows of older commits would silently not land (BUGS.md #220.8).
+    A shallow clone raises ``RuntimeError`` (``_refuse_shallow_clone``): its log stops at the
+    clone's depth, so rows of older commits would silently not land (BUGS.md #220.8). Any other
+    git failure raises ``RuntimeError`` too (``run_git``: the command and its output in the
+    message).
 
     Each commit's tree is cached for the process (``_LANDED_COMMIT_CODE_TREES``): the log is read
     every call, the trees only of commits not seen before.
 
     """
-    if run_git(repository=repository, arguments=['rev-parse', '--is-shallow-repository']) == 'true':
-        message = (
-            f'{repository} is a shallow clone: its history stops short, so measured rows of older '
-            f'commits would be left out. Fetch the full history first: git fetch --unshallow'
-        )
-        raise RuntimeError(message)
+    _refuse_shallow_clone(repository=repository)
     resolved_repository = repository.resolve()
     output = run_git(
         repository=repository,
@@ -443,3 +463,41 @@ def commit_has_landed(*, repository: Path, commit: str, landed_ref: str) -> bool
     return _git_succeeds(
         repository=repository, arguments=['merge-base', '--is-ancestor', commit, landed_ref]
     )
+
+
+def landed_commits(*, repository: Path, landed_ref: str) -> dict[str, str]:
+    """Return every commit reachable from the landed ref, each with its committer date.
+
+    Args:
+        repository: The repository's working directory.
+        landed_ref: The ref whose commits count as landed (``[tool.glitchygames]`` ``landed-ref``).
+
+    Returns:
+        Full commit hash -> committer date (ISO 8601 with offset, ``%cI``).
+
+    Raises:
+        LandedHistoryError: If the repository is a shallow clone (``_refuse_shallow_clone``,
+            checked before the ref is looked up: its log stops at the clone's depth, so older
+            commits would silently be missing; ``git fetch --unshallow`` fixes it), or lacks the
+            ref (a fresh clone that never fetched it: with no main to place against every row
+            would be dropped without a word, and a stale ref leaves out the latest commits).
+
+    Any other git failure raises ``RuntimeError`` (``run_git``: the command and its output in
+    the message).
+
+    """
+    _refuse_shallow_clone(repository=repository)
+    if not landed_ref_exists(repository=repository, landed_ref=landed_ref):
+        message = (
+            f'{repository} has no {landed_ref} (the landed-ref setting), so its row files '
+            f'cannot be placed on main. Fetch it first: git fetch origin main (a stale '
+            f'{landed_ref} leaves out the latest merged commits)'
+        )
+        raise LandedHistoryError(message)
+    # The trailing -- ends the revisions: a working-tree file named like the ref is no ambiguity
+    output = run_git(repository=repository, arguments=['log', '--format=%H %cI', landed_ref, '--'])
+    commits: dict[str, str] = {}
+    for line in output.splitlines():
+        commit, committed_at = line.split(' ', maxsplit=1)
+        commits[commit] = committed_at
+    return commits
