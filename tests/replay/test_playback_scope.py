@@ -33,7 +33,6 @@ from glitchygames.input.devices import (
 )
 from glitchygames.input.input_devices import InputMode
 from glitchygames.input.state import IDLE_INPUT, current_input
-from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
 from glitchygames.randomness import random_stream
 from glitchygames.recording import (
@@ -889,9 +888,7 @@ class TestRecordingDuringAPlayback:
             assert replay_sources.result.frames_replayed == len(session_frames)
 
     @pytest.mark.draws_frames
-    def test_a_session_whose_scope_began_after_a_long_frame_replays_exactly(
-        self, tmp_path, mocker: MockerFixture
-    ):
+    def test_a_session_whose_scope_began_after_a_long_frame_replays_exactly(self, tmp_path):
         """The scope's first frame records the live frame time, which ended the frame before.
 
         The live frame that asks for the playback ends on the live doors: its frame time
@@ -903,7 +900,6 @@ class TestRecordingDuringAPlayback:
         """
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         session_path = tmp_path / 'session.jsonl.gz'
-        mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
         with running_scene(CountingScene) as manager:
             engine = manager.game_engine
             assert engine is not None
@@ -2867,7 +2863,6 @@ class TestScenesThatBeganMidRun:
         switch tick leaves an FPS event queued for the scene's first logic frame, the other
         none; both need the recorded FPS timer.
         """
-        mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
         mocker.patch.object(SwitchingCountingScene, 'SWITCH_TICK', switch_tick)
         header, frames = record_switching_session(
             tmp_path=tmp_path,
