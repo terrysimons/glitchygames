@@ -126,7 +126,7 @@ SCENE_SCREEN = "the scene's display surface"
 # and motion, so nothing pressed during a ride acts when it ends. Releases (KEYUP,
 # MOUSEBUTTONUP, JOYBUTTONUP, CONTROLLERBUTTONUP, FINGERUP), quit, window, focus and device
 # events are still delivered, so held-input state (ActionMap) is never left stuck. Motion back
-# to neutral is a release too and is delivered: see is_discarded_during_transition.
+# to rest is a release too and is delivered: see is_discarded_during_transition.
 # CONTROLLERTOUCHPADUP is a release and is delivered. DROPFILE and DROPTEXT are deliberately
 # delivered too, to the arriving scene: a file or text dropped during a ride should land.
 TRANSITION_DISCARDED_EVENT_TYPES: frozenset[int] = frozenset({
@@ -155,15 +155,16 @@ _AXIS_MOTION_EVENT_TYPES: frozenset[int] = frozenset({
     pygame.JOYAXISMOTION,
     pygame.CONTROLLERAXISMOTION,
 })
-_HAT_CENTRED: tuple[int, int] = (0, 0)
+_HAT_CENTERED: tuple[int, int] = (0, 0)
 
 
 def is_discarded_during_transition(event: pygame.event.Event) -> bool:
     """Report whether a transition frame drops this event.
 
     Presses and motion (TRANSITION_DISCARDED_EVENT_TYPES) are dropped, except motion back to
-    neutral, which releases a held stick or hat: an axis inside ActionMap's DEFAULT_DEADZONE
-    (the value ActionMap treats as zero) or a hat at (0, 0).
+    rest, which releases a held stick or hat: an axis inside ActionMap's DEFAULT_DEADZONE (the
+    value ActionMap treats as zero) or a hat at (0, 0). A playback scope sorts motion its own way
+    (``replay/playback.py``: the latest value of each axis and hat is held).
 
     Args:
         event: A raw pygame event.
@@ -178,7 +179,7 @@ def is_discarded_during_transition(event: pygame.event.Event) -> bool:
         position = normalized_axis_value(event_type=event.type, value=event.value)
         return abs(position) >= DEFAULT_DEADZONE
     if event.type == pygame.JOYHATMOTION:
-        return tuple(event.value) != _HAT_CENTRED
+        return tuple(event.value) != _HAT_CENTERED
     return True
 
 
@@ -2474,7 +2475,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         installed doors' latest), and makes the stashed live scene active again without setting it
         up again (its snap mode, the event proxies, the caption and a full redraw), with no shake or
         rumble carried out. The events the scope held for the live game (its own posts, the player's
-        releases, device and window events) are delivered before the next pump in the order they
+        releases, each stick axis's and hat's latest value, device events and the notifications of
+        ``PLAYBACK_HELD_EVENT_TYPES``) are delivered before the next pump in the order they
         were pumped (``sources.redeliver_events``), unless the run is ending (dropped: no frame
         follows). A ``then`` other than the live scene is then switched to normally (the live scene
         is cleaned up as it is left), unless the run is ending.
@@ -4636,6 +4638,60 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # WINDOWTAKEFOCUS  none
         self.log.debug('%s: Window Take Focus Event: %s', type(self), event)
+
+    @override
+    def on_window_display_changed_event(
+        self: Self, event: events.WindowDisplayChangedEvent
+    ) -> None:
+        """Handle the window moving to another display (monitor).
+
+        The engine has already checked the window against the new display's desktop. A game
+        that draws for the display (a refresh-rate readout, a size chosen for the monitor)
+        overrides this.
+
+        Args:
+            event (WindowDisplayChangedEvent): The event to handle.
+
+        """
+        # WINDOWDISPLAYCHANGED display_index
+        self.log.debug('%s: Window Display Changed Event: %s', type(self), event)
+
+    @override
+    def on_clipboard_update_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the clipboard changing: the default does nothing.
+
+        It arrives whenever any program copies, so a game that ignores it must not fail.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # CLIPBOARDUPDATE  none
+        self.log.debug('%s: Clipboard Update Event: %s', type(self), event)
+
+    @override
+    def on_locale_changed_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the system's preferred locales changing: the default does nothing.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # LOCALECHANGED    none
+        self.log.debug('%s: Locale Changed Event: %s', type(self), event)
+
+    @override
+    def on_keymap_changed_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the keyboard layout changing: the default does nothing.
+
+        A scene showing key names (``pygame.key.name`` follows the layout) draws them again here.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # KEYMAPCHANGED    none
+        self.log.debug('%s: Keymap Changed Event: %s', type(self), event)
 
     @override
     def on_quit_event(self: Self, event: events.HashableEvent) -> None:

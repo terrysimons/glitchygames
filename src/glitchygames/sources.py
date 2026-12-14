@@ -424,7 +424,8 @@ def redeliver_events(*, events: list[RedeliveredEvent]) -> None:
     """Deliver ``events`` before the next pump's batch (``take_redelivered_events``).
 
     A playback scope holds the live game's events that must not be lost (its own posts, the
-    player's releases, device and window events) while it plays, then hands them back here as
+    player's releases, device events and window, app, clipboard, locale and keyboard layout
+    changes) while it plays, then hands them back here as
     it ends (glitchygames/replay/playback.py). They are not read from any door this frame: a
     recording writes them into the frame they are delivered in (its ``redelivered_events``
     field, ``pending_redelivered_events``), and a replay of the session holds and redelivers
