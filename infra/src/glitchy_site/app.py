@@ -15,19 +15,38 @@ import aws_cdk
 from glitchy_site.budget_stack import BudgetStack
 from glitchy_site.deploy_role_stack import CircleCiDeployRoleStack
 from glitchy_site.dns_zones_stack import DnsZonesStack
+from glitchy_site.performance_data_stack import PerformanceDataStack
 from glitchy_site.redirect_stack import GlitchygamesAiRedirectStack
-from glitchy_site.settings import REGION, SITE_STACK_NAME, site_settings_from_context
+from glitchy_site.settings import (
+    EXPECTED_ACCOUNT_ENVIRONMENT_VARIABLE,
+    PERFORMANCE_STACK_NAME,
+    REGION,
+    SITE_STACK_NAME,
+    WrongAccountError,
+    expected_account_from_environment,
+    site_settings_from_context,
+)
 from glitchy_site.site_stack import SiteStack
 
 
-def build_app(*, app: aws_cdk.App, account: str) -> None:
+def build_app(*, app: aws_cdk.App, account: str, expected_account: str) -> None:
     """Add every stack to the app, each in the account and ``REGION``.
 
     Args:
         app: The app; its context holds the settings (``glitchy_site.settings``).
-        account: The AWS account to deploy to.
+        account: The AWS account the CLI is signed in to.
+        expected_account: The account the stacks belong to.
+
+    Raises:
+        WrongAccountError: ``account`` is not ``expected_account`` (no stack is added).
 
     """
+    if account != expected_account:
+        message = (
+            f"The AWS CLI's account is not the one {EXPECTED_ACCOUNT_ENVIRONMENT_VARIABLE} "
+            'names: run the CDK with --profile glitchygames'
+        )
+        raise WrongAccountError(message)
     settings = site_settings_from_context(node=app.node)
     environment = aws_cdk.Environment(account=account, region=REGION)
     zones = DnsZonesStack(app, 'GlitchyGamesDnsZones', env=environment)
@@ -35,7 +54,7 @@ def build_app(*, app: aws_cdk.App, account: str) -> None:
     GlitchygamesAiRedirectStack(
         app, 'GlitchyGamesAiRedirect', zone=zones.glitchygames_ai_zone, env=environment
     )
-    CircleCiDeployRoleStack(
+    deploy_role = CircleCiDeployRoleStack(
         app,
         'GlitchyGamesSiteDeployRole',
         settings=settings,
@@ -44,12 +63,23 @@ def build_app(*, app: aws_cdk.App, account: str) -> None:
         env=environment,
     )
     BudgetStack(app, 'GlitchyGamesBudget', settings=settings, env=environment)
+    PerformanceDataStack(
+        app,
+        PERFORMANCE_STACK_NAME,
+        settings=settings,
+        provider_arn=deploy_role.provider_arn,
+        env=environment,
+    )
 
 
 def main() -> None:
     """Build the app for the CLI's account (``CDK_DEFAULT_ACCOUNT``) and synthesize it."""
     app = aws_cdk.App()
-    build_app(app=app, account=os.environ['CDK_DEFAULT_ACCOUNT'])
+    build_app(
+        app=app,
+        account=os.environ['CDK_DEFAULT_ACCOUNT'],
+        expected_account=expected_account_from_environment(environment=os.environ),
+    )
     app.synth()
 
 

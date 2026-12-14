@@ -114,9 +114,9 @@ then 5 Task 6; then 6 and 7.
 | CircleCI's pipeline-trigger API with parameters, under this project's setup workflow (dynamic config) | Sub-plan 6, Task 1 | The setup config (`.circleci/config.yml`) declares no parameters; a triggered parameter must be declared there and passed through to the continuation. |
 | Serial groups queue and order as the rebuild needs | Sub-plan 6, Task 1 | Open. |
 | Pi measuring times, for the job limit | Sub-plan 6, Task 1 | From the committed rows (first to last row of a 19-recording set, so without checkout, sync or the last recording): Pi 4 median 5.8 min (max 12.0), Pi 5 rev 1.1 median 2.1 min (max 8.0), Pi 5 rev 1.0 median 2.3 min (max 8.2). The whole job is measured in the spike. |
-| S3 condition key for `If-None-Match` on `PutObject` | Sub-plan 1, Task 1 | To check against AWS's documentation (the AWS documentation server did not load in this session). |
+| S3 condition key for `If-None-Match` on `PutObject` | Sub-plan 1, Task 1 | Confirmed (2026-12-13): `s3:if-none-match`, required by an Allow with `Null` `false` (AWS's conditional-writes-enforce page, Example 1); a refused write is 412, a concurrent one 409 (retry). URLs in sub-plan 1's Global Constraints. |
 | An explicit boto3 profile ignores exported `AWS_ACCESS_KEY_ID` | Sub-plan 3, Task 2 | To check against botocore's credential resolver. |
-| Whether an existing bucket is meant for this (design decision 2) | Sub-plan 1, Task 1 (owner) | Open; otherwise the stack creates one with a generated name. |
+| Whether an existing bucket is meant for this (design decision 2) | Sub-plan 1, Task 1 (owner) | Decided (the owner, 2026-12-13): none is; the stack creates one with a generated name. |
 
 ## Decided while planning (2026-12-12)
 
