@@ -39,8 +39,10 @@ from glitchygames.replay.tools.golden_traces import (
     GoldenTraceSceneManager,
     command_line,
 )
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sources import advance_frame_clock
 from glitchygames.state import DiskSaveManager
+from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.world import position_world_sprites
 from paddleslap import (
     GAME_OVER_IDLE_SECONDS,
@@ -53,6 +55,8 @@ from paddleslap import (
     PaddleSlapGameOverScene,
 )
 from paddleslap import log as paddleslap_log
+from tests.world.frame_harness import running_scene
+from tests.world.test_frame_integration import step
 
 if TYPE_CHECKING:
     from pytest_mock import MockType
@@ -1254,3 +1258,84 @@ def test_building_the_game_compiles_nothing_it_did_not_declare():
     Game(options=dict(PADDLESLAP_TEST_OPTIONS))
 
     assert audio.sounds.statistics().compiles == declared
+
+
+def _posted_key(*, event_type: int, key: int) -> pygame.event.Event:
+    """Return a key press or release to post, as SDL posts it (with its US QWERTY scancode)."""
+    return pygame.event.Event(
+        event_type, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE, unicode=''
+    )
+
+
+# Frames W is held before the pause, and frames run after the resume
+FRAMES_MOVING_BEFORE_THE_PAUSE = 3
+FRAMES_AFTER_THE_RESUME = 10
+
+
+class TestPaddleslapPauseAndResume:
+    """Pausing and resuming through the real frame loop and the engine's pause screen.
+
+    bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md: the paused game learns at
+    the resume what changed on the pause screen, before its next frame, and PaddleSlap pauses only
+    on the release that is the pause key's.
+    """
+
+    @staticmethod
+    def _pause_while_moving_up(manager: GoldenTraceSceneManager) -> Game:
+        """Hold W for a few frames, then press and let go of SPACE: the pause screen comes up.
+
+        Returns:
+            The paused game.
+
+        """
+        game = manager.active_scene
+        assert isinstance(game, Game)
+        step(manager, _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_w))
+        step(manager, frames=FRAMES_MOVING_BEFORE_THE_PAUSE)
+        assert game.p1_actions.is_held('up')
+        step(
+            manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_SPACE),
+            _posted_key(event_type=pygame.KEYUP, key=pygame.K_SPACE),
+        )
+        assert isinstance(manager.active_scene, PauseScene)
+        return game
+
+    @pytest.mark.draws_frames
+    def test_w_let_go_on_the_pause_screen_stops_the_paddle_at_the_resume(self):
+        """The triage's case: the paddle no longer moves on after the resume."""
+        with running_scene(Game) as manager:
+            game = self._pause_while_moving_up(manager)
+            step(manager, _posted_key(event_type=pygame.KEYUP, key=pygame.K_w))
+            step(manager, _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_SPACE))
+            step(manager, _posted_key(event_type=pygame.KEYUP, key=pygame.K_SPACE))
+            assert manager.active_scene is game
+            paddle_y = game.player1.rect.y
+
+            step(manager, frames=FRAMES_AFTER_THE_RESUME)
+
+            assert manager.active_scene is game
+            assert not game.p1_actions.is_held('up')
+            assert game.player1.rect.y == paddle_y
+
+    @pytest.mark.draws_frames
+    def test_a_key_let_go_with_the_resume_does_not_pause_again(self):
+        """A key-up reaching the game before its next tick after a resume never pauses it.
+
+        W is let go in the batch that resumes, after SPACE: it reaches the resumed game before
+        its next frame. The game's ``just_released('pause')`` from the pause it made is still
+        set then (``begin_frame`` runs in ``dt_tick``), and read alone it paused the game again.
+        """
+        with running_scene(Game) as manager:
+            game = self._pause_while_moving_up(manager)
+            step(manager, _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_SPACE))
+            step(
+                manager,
+                _posted_key(event_type=pygame.KEYUP, key=pygame.K_SPACE),
+                _posted_key(event_type=pygame.KEYUP, key=pygame.K_w),
+            )
+
+            step(manager)
+
+            assert manager.active_scene is game
+            assert not game.p1_actions.is_held('up')

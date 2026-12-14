@@ -245,7 +245,7 @@ from __future__ import annotations
 import collections
 import logging
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self
 
 import pygame
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -352,10 +352,12 @@ PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     *WINDOW_EVENTS,
 })
 # The player's stick and hat motion while a scope plays: only the latest value of each axis of
-# each joystick or controller, and of each hat, is held (``_hold_latest_control``, the way a MIDI
+# each joystick or controller, and of each hat, is held (``hold_latest_control``, the way a MIDI
 # control is), at rest or not, so the live game ends in the device's real state after the scope.
 # The owner, 2026-12-13: the latest value per axis and hat replaces holding only motion back to
-# rest; the bug record is bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md
+# rest; the bug record is bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
+# The same rule keeps a scene's input while another scene takes over (``Scene.next_scene``,
+# bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md)
 PLAYBACK_LATEST_HELD_EVENT_TYPES: Final = frozenset({
     pygame.JOYAXISMOTION,
     pygame.CONTROLLERAXISMOTION,
@@ -407,6 +409,25 @@ class PlaybackOptions(BaseModel):
 
 # A playback with no options: no exit on input, a demo, from the recording's first frame
 DEFAULT_PLAYBACK_OPTIONS = PlaybackOptions()
+
+
+class EventWithFields(Protocol):
+    """An event as the latest-control rule reads it: a pygame event or a ``HashableEvent``.
+
+    A playback scope holds pygame events (``held_live_events``); a scene that waits while another
+    takes over keeps the ``HashableEvent``s that scene was handed (``Scene.next_scene``). Both
+    have a type and their fields.
+    """
+
+    @property
+    def type(self) -> int:
+        """The event's type."""
+        ...
+
+    @property
+    def dict(self) -> Mapping[str, Any]:
+        """The event's fields."""
+        ...
 
 
 def _is_one_of(
@@ -465,7 +486,7 @@ def _is_midi_release(*, event: pygame.event.Event) -> bool:
     return kind == MIDI_NOTE_OFF
 
 
-def _midi_control(*, event: pygame.event.Event) -> tuple[int, int, int | None] | None:
+def _midi_control(*, event: EventWithFields) -> tuple[int, int, int | None] | None:
     """Return which continuous control a MIDI message moves: its port, channel and control.
 
     Pitch bend, channel pressure, polyphonic pressure (per note) and the controllers (pedals
@@ -494,7 +515,7 @@ def _midi_control(*, event: pygame.event.Event) -> tuple[int, int, int | None] |
     return None
 
 
-def _is_midi_pedal_press(*, event: pygame.event.Event) -> bool:
+def _is_midi_pedal_press(*, event: EventWithFields) -> bool:
     """Report whether a control's message (``_midi_control``) presses a switch pedal.
 
     Returns:
@@ -508,7 +529,7 @@ def _is_midi_pedal_press(*, event: pygame.event.Event) -> bool:
     )
 
 
-def _device_control(*, event: pygame.event.Event) -> tuple[int, int | None, int] | None:
+def _device_control(*, event: EventWithFields) -> tuple[int, int | None, int] | None:
     """Return which stick axis or hat a motion moves: its type, its device and its axis or hat.
 
     Each part keeps two controls apart: the type (a pad's raw axis 1, its controller-layer axis
@@ -530,7 +551,7 @@ def _device_control(*, event: pygame.event.Event) -> tuple[int, int | None, int]
     return event.type, instance_id, number
 
 
-def _continuous_control(*, event: pygame.event.Event) -> tuple[int | None, ...] | None:
+def _continuous_control(*, event: EventWithFields) -> tuple[int | None, ...] | None:
     """Return the continuous control an event moves, whose latest value a scope holds (rule 5).
 
     A MIDI control (``_midi_control``) or a stick axis or hat (``_device_control``), each told
@@ -546,7 +567,9 @@ def _continuous_control(*, event: pygame.event.Event) -> tuple[int | None, ...] 
     return _device_control(event=event)
 
 
-def _hold_latest_control(*, event: pygame.event.Event, held_events: list[RedeliveredEvent]) -> bool:
+def hold_latest_control[HeldEventT: EventWithFields](
+    *, event: HeldEventT, held_events: list[tuple[HeldEventT, str]]
+) -> bool:
     """Hold a continuous control's latest value for the live game, if ``event`` moves one (rule 5).
 
     A MIDI control, a stick axis or a hat (``_continuous_control``). It replaces the control's
@@ -559,9 +582,14 @@ def _hold_latest_control(*, event: pygame.event.Event, held_events: list[Redeliv
     both. A pedal pressed further takes its press's place instead, so a note let go since stays
     sustained.
 
+    One rule for every scene that gets the player's input back after another had it: a playback
+    scope's held events (``held_live_events``, each with its origin) and the input a scene keeps
+    while another scene takes over (``Scene.keep_input_for_scene_behind``, every entry the
+    player's, ``EXTERNAL_ORIGIN``).
+
     Args:
         event: The player's event.
-        held_events: The scope's held events (changed in place).
+        held_events: The held events, each with its origin (changed in place).
 
     Returns:
         True when it was one (held).
@@ -896,7 +924,7 @@ class PlaybackSources:
 
         Releases, device and window events are held for the live game
         (``PLAYBACK_HELD_EVENT_TYPES``), and so is the latest value of each stick axis and hat
-        (``PLAYBACK_LATEST_HELD_EVENT_TYPES``, ``_hold_latest_control``); a press ends a scope that
+        (``PLAYBACK_LATEST_HELD_EVENT_TYPES``, ``hold_latest_control``); a press ends a scope that
         exits on input (``PLAYBACK_EXIT_EVENT_TYPES``); anything else (a press without exit on
         input, other motion) reaches nothing. MIDI input is sorted by its message: a note played is
         a press, a note or channel let go a release, where a control was left is held (its latest
@@ -907,7 +935,7 @@ class PlaybackSources:
             event: The external event.
 
         """
-        if _hold_latest_control(event=event, held_events=self.held_live_events):
+        if hold_latest_control(event=event, held_events=self.held_live_events):
             return
         if event.type in PLAYBACK_HELD_EVENT_TYPES or _is_midi_release(event=event):
             self.held_live_events.append((event, EXTERNAL_ORIGIN))

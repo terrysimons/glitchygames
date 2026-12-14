@@ -24,7 +24,12 @@ from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.shake import ScreenShake, Shake, ShakeTarget
 from glitchygames.effects.tween import TweenManager
 from glitchygames.engine_context import ContextSlot, current_context
-from glitchygames.events.mouse import MousePointer
+from glitchygames.events.mouse import (
+    MOUSE_BUTTON_LEFT,
+    MOUSE_BUTTON_RIGHT,
+    MOUSE_BUTTON_WHEEL,
+    MousePointer,
+)
 from glitchygames.exit_codes import BUG_REPORT_HINT
 from glitchygames.game_frames import game_frame_clock, restart_game_frame_clock
 from glitchygames.input.action_map import DEFAULT_DEADZONE, normalized_axis_value
@@ -49,6 +54,7 @@ from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
 from glitchygames.randomness import restore_stream_states
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 from glitchygames.recording import (
+    EXTERNAL_ORIGIN,
     SCENE_START_DEVICES_HEADER_FIELD,
     discard_events_left_at_the_runs_end,
     is_input_post,
@@ -181,6 +187,82 @@ def is_discarded_during_transition(event: pygame.event.Event) -> bool:
     if event.type == pygame.JOYHATMOTION:
         return tuple(event.value) != _HAT_CENTERED
     return True
+
+
+# A scene that takes over and hands back (Scene.PAUSES_PREVIOUS_SCENE: the pause screen, the
+# dialog scenes) keeps, for the scene waiting behind it, the releases of keys, mouse buttons and
+# gamepad buttons that scene held, the latest value of each stick axis and hat, and device
+# changes, and the waiting scene gets them once as it is handed back (Scene.next_scene). A press
+# made while the takeover is up is never kept: the resume key is pressed there, and a game must
+# never see it held (the owner, 2026-12-13, mouse buttons included;
+# bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md)
+TAKEOVER_PRESS_EVENT_TYPES: frozenset[int] = frozenset({
+    pygame.KEYDOWN,
+    pygame.MOUSEBUTTONDOWN,
+    pygame.JOYBUTTONDOWN,
+    pygame.CONTROLLERBUTTONDOWN,
+})
+TAKEOVER_RELEASE_EVENT_TYPES: frozenset[int] = frozenset({
+    pygame.KEYUP,
+    pygame.MOUSEBUTTONUP,
+    pygame.JOYBUTTONUP,
+    pygame.CONTROLLERBUTTONUP,
+})
+# The input event classes a takeover looks at for the scene behind it
+type TakeoverInputEvent = (
+    events.KeyEvent
+    | events.MouseButtonEvent
+    | events.JoyButtonEvent
+    | events.ControllerButtonEvent
+    | events.JoyAxisEvent
+    | events.ControllerAxisEvent
+    | events.JoyHatEvent
+)
+_TAKEOVER_INPUT_EVENT_CLASSES: tuple[type[TakeoverInputEvent], ...] = (
+    events.KeyEvent,
+    events.MouseButtonEvent,
+    events.JoyButtonEvent,
+    events.ControllerButtonEvent,
+    events.JoyAxisEvent,
+    events.ControllerAxisEvent,
+    events.JoyHatEvent,
+)
+
+
+def _pressed_control(*, event: TakeoverInputEvent) -> tuple[str, int | None, int]:
+    """Return which key or button a press or release is: its layer, its device and its number.
+
+    A press and its release give the same answer, so a takeover tells the releases of presses it
+    saw itself from those of presses the scene behind it saw.
+
+    Returns:
+        ``('key', None, key)`` for a key, ``('mouse', None, button)`` for a mouse button,
+        ``('joystick' or 'controller', instance id, button)`` for a gamepad button.
+
+    """
+    if isinstance(event, events.KeyEvent):
+        return 'key', None, event.dict.get('key', 0)
+    if isinstance(event, events.MouseButtonEvent):
+        return 'mouse', None, event.dict.get('button', 0)
+    layer = 'joystick' if isinstance(event, events.JoyButtonEvent) else 'controller'
+    return layer, event.dict.get('instance_id', event.dict.get('joy')), event.dict.get('button', 0)
+
+
+def _keeping_input_for_scene_behind(
+    *, scene: Scene, handler: Callable[..., Any]
+) -> Callable[..., Any]:
+    """Wrap a takeover's handler so the input it is handed is kept for the scene behind it first.
+
+    Returns:
+        The handler, as called, after ``scene.keep_input_for_scene_behind``.
+
+    """
+
+    def keep_then_handle(*args: Any, **kwargs: Any) -> object:
+        scene.keep_input_for_scene_behind(event=args[0] if args else kwargs.get('event'))
+        return handler(*args, **kwargs)
+
+    return keep_then_handle
 
 
 def required_scene(*, next_scene: object) -> Scene | None:
@@ -509,6 +591,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         if self.active_scene is not None:
+            self.active_scene.keep_device_change_for_scene_behind(device=device, is_added=True)
             self.active_scene.on_input_device_added(device=device)
 
     def on_input_device_removed(self: Self, *, device: InputDevice) -> None:
@@ -519,6 +602,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         if self.active_scene is not None:
+            self.active_scene.keep_device_change_for_scene_behind(device=device, is_added=False)
             self.active_scene.on_input_device_removed(device=device)
 
     # This enables collided_sprites in sprites.py, since SceneManager is
@@ -1572,6 +1656,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self.debug_overlay.handle_key(key=event.key)
             return
         if self.active_scene is not None:
+            # A scene taking over notes the press, so its release is never the scene behind's
+            self.active_scene.keep_input_for_scene_behind(event=event)
             # Recorded before dispatch, so a quit-key release knows this scene saw the press
             self.active_scene.record_key_press(key=event.key)
             self.active_scene.on_key_down_event(event)
@@ -2894,16 +2980,20 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         # Attempt to proxy the call to the active scene.
-        if attr.startswith('on_') and attr.endswith('_event'):
-            try:
-                # Pass it to the active scene for handling
-                return getattr(self.active_scene, attr)
-            except AttributeError:
-                # Pass it to the game engine for suppression
-                return getattr(self.game_engine, attr)
-        else:
+        if not (attr.startswith('on_') and attr.endswith('_event')):
             message = f"'{type(self)}' object has no attribute '{attr}'"
             raise AttributeError(message)
+        try:
+            # Pass it to the active scene for handling
+            handler = getattr(self.active_scene, attr)
+        except AttributeError:
+            # Pass it to the game engine for suppression
+            return getattr(self.game_engine, attr)
+        receiving_scene = self.active_scene
+        if receiving_scene is not None and receiving_scene.takes_over_input:
+            # A scene taking over keeps what the scene behind it must learn (Scene.next_scene)
+            return _keeping_input_for_scene_behind(scene=receiving_scene, handler=handler)
+        return handler
 
     def handle_event(self, event: events.HashableEvent) -> None:
         """Handle pygame events.
@@ -3097,6 +3187,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # A press recorded before the pause (the key that paused it, released in the pause
         # scene) must not let a later release quit
         unpaused.forget_key_presses()
+        # What changed while it waited: a dialog that switches back itself, not through the
+        # scene's unpause(), hands it back here (a second delivery finds nothing)
+        unpaused.receive_input_kept_while_away()
         self._activate_scene_snap_mode(unpaused)
 
     def _setup_new_scene(self, next_scene: Scene | None) -> None:
@@ -3413,9 +3506,22 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # Logic seconds since this scene started (game_time); the scene manager adds each
         # frame's scene dt before dt_tick
         self._game_time_seconds: float = 0.0
+        # Taking over (PAUSES_PREVIOUS_SCENE): the scene that waits behind this one, for which
+        # the input this scene is handed is kept, and the presses this scene saw meanwhile, whose
+        # releases are its own (next_scene, keep_input_for_scene_behind)
+        self._scene_behind: Scene | None = None
+        self._presses_seen_while_taking_over: set[tuple[str, int | None, int]] = set()
+        # The event last looked at: one mouse release reaches a scene through several handlers
+        # (the button's own and the generic one), and is kept once
+        self._input_last_seen_while_taking_over: object = None
+        # Waiting behind a takeover: what is kept for this scene, which
+        # receive_input_kept_while_away delivers once at the hand-back
+        self._waits_for_hand_back: bool = False
+        self._input_kept_while_away: list[tuple[TakeoverInputEvent, str]] = []
+        self._device_changes_kept_while_away: list[tuple[InputDevice, bool]] = []
         # The scene to switch to at the end of this frame; None: stay (never self, which would
         # make every scene a reference cycle that only the cycle collector frees)
-        self.next_scene: Scene | None = None
+        self._next_scene: Scene | None = None
         # What this frame's present sends to the window (SceneManager._update_display): None
         # sends the whole screen (a scene drawing outside its sprites sets it every frame: Brave
         # Adventurer's parallax and pits, Drawing Fire's world); a list sends those rects, and an
@@ -4807,6 +4913,159 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         self.log.info("Text submitted: '%s'", text)
 
+    @property
+    def next_scene(self: Self) -> Scene | None:
+        """The scene to switch to at the end of this frame; None: stay (never self).
+
+        Set to a scene that takes over and hands this one back (``PAUSES_PREVIOUS_SCENE``: the
+        pause screen ``pause()`` asks for, a dialog scene), it makes this scene wait behind it:
+        from then on the input that scene is handed is kept for this one
+        (``keep_input_for_scene_behind``), and this scene gets it once as it is handed back
+        (``receive_input_kept_while_away``). A scene that took over and asks for another
+        takeover (a dialog opening the next) passes the waiting scene on: the new one keeps for
+        it too. Any other value is only the switch.
+        """
+        return self._next_scene
+
+    @next_scene.setter
+    def next_scene(self: Self, scene: Scene | None) -> None:
+        self._next_scene = scene
+        # `is not True`: a test's Mock scene reports a truthy Mock for any attribute
+        if scene is None or scene is self or scene.PAUSES_PREVIOUS_SCENE is not True:
+            return
+        scene_behind = self._scene_behind if self.takes_over_input else None
+        if scene_behind is None:
+            # This scene waits: nothing is left over from an earlier takeover
+            scene_behind = self
+            self._waits_for_hand_back = True
+            self._input_kept_while_away = []
+            self._device_changes_kept_while_away = []
+            presses_seen: set[tuple[str, int | None, int]] = set()
+        else:
+            presses_seen = set(self._presses_seen_while_taking_over)
+        scene._scene_behind = scene_behind
+        scene._presses_seen_while_taking_over = presses_seen
+
+    @property
+    def takes_over_input(self: Self) -> bool:
+        """Whether this scene keeps the input it is handed for a scene waiting behind it."""
+        return self._scene_behind is not None and self._scene_behind._waits_for_hand_back
+
+    def keep_input_for_scene_behind(self: Self, *, event: object) -> None:
+        """Keep, for the scene waiting behind this one, what it must learn from an input event.
+
+        SceneManager calls it with every event it hands this scene, before the scene's handler;
+        it does nothing unless this scene takes over (``takes_over_input``), and looks at each
+        event once (a mouse release reaches it through several handlers). Kept: the release of
+        a key, mouse or gamepad button whose press this scene never saw (the scene behind held
+        it), and the latest value of each stick axis and hat (``hold_latest_control``, the
+        playback scope's rule: glitchygames/replay/playback.py). A press is only noted, so its
+        release is never kept. Games never call it; it is public only because the scene manager
+        calls it.
+
+        Args:
+            event: The event handed to this scene (anything but an input event is ignored).
+
+        """
+        scene_behind = self._scene_behind
+        if (
+            scene_behind is None
+            or not scene_behind._waits_for_hand_back
+            or not isinstance(event, _TAKEOVER_INPUT_EVENT_CLASSES)
+            or event is self._input_last_seen_while_taking_over
+        ):
+            return
+        self._input_last_seen_while_taking_over = event
+        if event.type in TAKEOVER_PRESS_EVENT_TYPES:
+            self._presses_seen_while_taking_over.add(_pressed_control(event=event))
+        elif event.type in TAKEOVER_RELEASE_EVENT_TYPES:
+            control = _pressed_control(event=event)
+            if control in self._presses_seen_while_taking_over:
+                self._presses_seen_while_taking_over.discard(control)
+            else:
+                scene_behind._input_kept_while_away.append((event, EXTERNAL_ORIGIN))
+        else:
+            # Function-level import, for layering (see play_recording): the one latest-value rule
+            # a playback scope holds its controls by
+            from glitchygames.replay.playback import hold_latest_control
+
+            hold_latest_control(event=event, held_events=scene_behind._input_kept_while_away)
+
+    def keep_device_change_for_scene_behind(
+        self: Self, *, device: InputDevice, is_added: bool
+    ) -> None:
+        """Keep a device's arrival or departure for the scene waiting behind this one.
+
+        SceneManager calls it before telling this scene; it does nothing unless this scene takes
+        over (``takes_over_input``). Games never call it; it is public only because the scene
+        manager calls it.
+
+        Args:
+            device: The device.
+            is_added: True for a device connected, False for one disconnected.
+
+        """
+        scene_behind = self._scene_behind
+        if scene_behind is not None and scene_behind._waits_for_hand_back:
+            scene_behind._device_changes_kept_while_away.append((device, is_added))
+
+    def receive_input_kept_while_away(self: Self) -> None:
+        """Take, once, what was kept for this scene while another took over (the hand-back).
+
+        ``unpause()`` calls it before switching back, and SceneManager calls it as it hands any
+        paused scene back (a dialog switches back itself); the second call finds nothing, and
+        the takeover keeps nothing more. The key presses this scene recorded are forgotten
+        first, as at any hand-back, so no release delivered here quits. Then this scene's
+        handlers get each device change, in order (``on_input_device_added`` and
+        ``on_input_device_removed``), then each kept event, in order. Games never call it.
+        """
+        if not self._waits_for_hand_back:
+            return
+        self._waits_for_hand_back = False
+        device_changes = self._device_changes_kept_while_away
+        kept_events = self._input_kept_while_away
+        self._device_changes_kept_while_away = []
+        self._input_kept_while_away = []
+        self.forget_key_presses()
+        for device, is_added in device_changes:
+            if is_added:
+                self.on_input_device_added(device=device)
+            else:
+                self.on_input_device_removed(device=device)
+        for event, _origin in kept_events:
+            self._receive_kept_event(event=event)
+
+    def _receive_kept_event(self: Self, *, event: TakeoverInputEvent) -> None:
+        """Hand a kept release or control value to this scene's handler for it."""
+        if isinstance(event, events.KeyEvent):
+            self.on_key_up_event(event)
+        elif isinstance(event, events.MouseButtonEvent):
+            self._receive_kept_mouse_release(event=event)
+        elif isinstance(event, events.JoyButtonEvent):
+            self.on_joy_button_up_event(event)
+        elif isinstance(event, events.ControllerButtonEvent):
+            self.on_controller_button_up_event(event)
+        elif isinstance(event, events.JoyAxisEvent):
+            self.on_joy_axis_motion_event(event)
+        elif isinstance(event, events.ControllerAxisEvent):
+            self.on_controller_axis_motion_event(event)
+        else:
+            self.on_joy_hat_motion_event(event)
+
+    def _receive_kept_mouse_release(self: Self, *, event: events.MouseButtonEvent) -> None:
+        """Hand a kept mouse release to this scene as the mouse manager hands one over.
+
+        The released button's own handler first, then the generic one (MouseEventManager's
+        order). No drop: a drag the takeover saw end was the takeover's.
+        """
+        if event.button == MOUSE_BUTTON_LEFT:
+            self.on_left_mouse_button_up_event(event)
+        elif event.button == MOUSE_BUTTON_WHEEL:
+            self.on_middle_mouse_button_up_event(event)
+        elif event.button == MOUSE_BUTTON_RIGHT:
+            self.on_right_mouse_button_up_event(event)
+        self.on_mouse_button_up_event(event)
+
     @override
     def pause(self: Self) -> None:
         """Pause the current scene.
@@ -4828,10 +5087,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def unpause(self: Self) -> None:
         """Make this paused scene active again, as it was: it is not set up again.
 
-        The pause screen calls it on the scene it paused. A scene that must catch up with what
-        happened meanwhile overrides it and calls ``super().unpause()``.
+        The pause screen calls it on the scene it paused. It first gives this scene what was kept
+        for it while the pause screen was up (``receive_input_kept_while_away``): releases, the
+        latest stick and hat values and device changes, never a press made there. A scene that
+        must catch up with more overrides it and calls ``super().unpause()``
+        (tests/test_unpause_overrides_call_super.py holds every override to that).
 
         """
+        self.receive_input_kept_while_away()
         self.scene_manager.switch_to_scene(self)
         self.log.info('Scene unpaused')
 
