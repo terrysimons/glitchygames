@@ -1344,7 +1344,8 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   something"). By then `quality/replay-ledger/` held 7,368 row files (17.6 MB, about 2.4 KB each)
   and grew by about 19 per commit plus each Pi push's, so the `replay-metrics` pre-commit and
   `raspberry-pi-replay-metrics` pre-push hooks were removed; `nox -s measure-staged` and
-  `measure-on-raspberry-pi` still measure by hand and stage rows, which stay uncommitted.
+  `measure-on-raspberry-pi` still measure by hand and, since sub-plan 3, upload their rows to the
+  store (the Pis measure with `--no-upload`; the rows come back through this machine's outbox).
   - Design first (brainstorm): an S3 bucket beside the site's (infra/, CDK), uploaded by whom
     (a session by hand, the Pis, or a CircleCI job; CI never measures, its machines vary),
     keyed by code tree and machine as the row files are now; the docs build

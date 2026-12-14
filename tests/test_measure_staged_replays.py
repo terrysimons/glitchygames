@@ -450,7 +450,7 @@ def test_an_unreadable_row_outside_this_machines_prefix_does_not_fail_the_run(
 def test_rows_an_earlier_run_left_upload_when_measure_refuses_its_options(
     mocker, repository, store
 ):
-    """``glitchygames measure`` itself refusing (65) is not the untracked-files refusal.
+    """``glitchygames measure`` itself refusing (``OPTIONS_REFUSED``) is not the untracked refusal.
 
     The outbox holds an earlier run's row: it still goes to the store.
     """

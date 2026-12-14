@@ -90,7 +90,9 @@ changes". They stay in the pending file after a deploy, so they remain visible l
    the same on the Raspberry Pis (a Pi 4 and three Pi 5s, `ansible/inventory.yml`'s
    `raspberry_pis`), all at once, one push at a time per Pi, and copied their rows here, staged.
    `nox -s measure-staged` still runs by hand but stages nothing now: it uploads its rows to the
-   performance store (below). `nox -s measure-on-raspberry-pi` still stages the Pis' rows.
+   performance store (below). `nox -s measure-on-raspberry-pi` runs by hand too: each Pi measures
+   with `--no-upload` (a Pi never holds a credential), the rows come back into this machine's
+   outbox, and one upload follows after every Pi.
 2. **The site shows what landed on `main`.** Every docs build reads the repository's row files
    and keeps each row whose code tree is the code tree of the commit that added its file: on
    `main`, the squash merge, so each is shown under the commit its code landed in (code that

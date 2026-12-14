@@ -759,14 +759,17 @@ def replay_metrics(session: nox.Session) -> None:
 
 @nox.session(venv_backend='none', name='measure-on-raspberry-pi', default=False)
 def measure_on_raspberry_pi(session: nox.Session) -> None:
-    """Measure HEAD's replays on the Raspberry Pi too, and stage the rows it sends back here.
+    """Measure HEAD's replays on the Raspberry Pis too, and upload the rows they send back.
 
-    The pre-push hook ``raspberry-pi-replay-metrics`` runs this, on what is being pushed. The rows
-    land in quality/replay-ledger/ (scripts/measure_on_raspberry_pi.py has the rules).
+    By hand only (no hook runs it). Each Pi measures with ``measure-staged -- --no-upload`` (a Pi
+    holds no credential and never uploads); the rows of HEAD's code tree come back into this
+    machine's ``.cache/performance-outbox``, which is uploaded once after every Pi. Needs the
+    store target (``GLITCHYGAMES_AWS_ACCOUNT_ID``, ``GLITCHYGAMES_PERFORMANCE_BUCKET``) and a login
+    (``aws login --region us-east-1 --profile glitchygames``); a failed upload leaves the rows in
+    the outbox for ``nox -s performance-upload``. scripts/measure_on_raspberry_pi.py has the rules.
 
     Usage:
-        nox -s measure-on-raspberry-pi   # Measure there, unless the Pi already has
-        git commit                       # The rows it staged
+        nox -s measure-on-raspberry-pi   # Measure there, unless the Pi already has; upload
     """
     session.run(
         'uv', 'run', '--locked', 'python', '-m', 'scripts.measure_on_raspberry_pi', external=True
@@ -787,8 +790,8 @@ def measure_staged(session: nox.Session) -> None:
     would rewrite the lock.
 
     First ``glitchygames font-cache-fill``, into the root the measurement reads, as
-    ``replay-metrics`` does (the Raspberry Pi's measurement, ``measure-on-raspberry-pi``, runs this
-    session there, so it fills there too).
+    ``replay-metrics`` does (the Raspberry Pis' measurement, ``measure-on-raspberry-pi``, runs this
+    session there with ``--no-upload``, so it fills there too).
 
     Usage:
         nox -s measure-staged                  # Measure, unless this machine already has; upload

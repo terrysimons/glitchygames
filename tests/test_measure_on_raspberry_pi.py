@@ -1,11 +1,12 @@
 """scripts/measure_on_raspberry_pi.py: the pre-push hook that also measures on the Raspberry Pis.
 
-Driven against real git repositories in tmp_path (a real push, real staging, a real tar); only ssh
-is replaced, by bash running the same scripts here, the measurement, by a stand-in that stages
-a row file the way ``scripts/measure_staged_replays.py`` does (named for the checkout's code tree
-and holding it), and util-linux's ``flock``, which macOS lacks, by a stand-in locking the same
-inherited descriptor with the same system call. Two stand-in Pis are two clones, each staging a
-row file named for itself, as each machine's rows are.
+Driven against real git repositories in tmp_path (a real push, a real tar, a real outbox); only
+ssh is replaced, by bash running the same scripts here, the measurement, by a stand-in that writes
+a row file into the clone's outbox the way ``scripts/measure_staged_replays.py --no-upload`` does
+(named for the checkout's code tree and holding it), util-linux's ``flock``, which macOS lacks, by
+a stand-in locking the same inherited descriptor with the same system call, and the bucket, by
+``RowBucketFake`` (no test reaches AWS). Two stand-in Pis are two clones, each writing a row file
+named for itself, as each machine's rows are.
 
 Local only (the owner, 2026-11-09): the hook runs only on the owner's machine, at ``git push``, so
 its tests run there (``uv run pytest``, the push hooks' shuffled suite) and never in CI, on any
@@ -24,17 +25,21 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs the rende
 import sys
 import tarfile
 import threading
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
-from scripts import measure_on_raspberry_pi
+from scripts import measure_on_raspberry_pi, performance_store
 from scripts.measure_on_raspberry_pi import RaspberryPi
+from scripts.performance_store import CredentialsUnavailableError
 
 from glitchygames.code_tree import CodeTreePaths, commit_code_tree
 from glitchygames.exit_codes import ExitCode
+from glitchygames.recording_metrics import ledger_text
 from glitchygames.replay.tools.settings import load_project_settings
 from tests.ansible_inventory import raspberry_pi_hosts
+from tests.s3_bucket_fake import RowBucketFake
 from tests.test_code_tree import git, write
+from tests.test_recording_metrics import ledger_row
 from tests.wait_for_work import WAIT_SECONDS, wait_at_barrier, wait_until
 
 # The hook and its Pis are POSIX (flock): a platform without fcntl (Windows) skips this module
@@ -52,8 +57,10 @@ pytestmark = [
     ),
 ]
 
-LEDGER = 'quality/replay-ledger'
-OTHER_ROW = f'{LEDGER}/tree-other-machine-row.json'
+OUTBOX = '.cache/performance-outbox'
+# Stands for the checkout's code tree in a stand-in row's text: the stand-in measurement swaps in
+# the tree it computes from its own checkout
+TREE_PLACEHOLDER = '0' * 40
 # The stand-in repositories' code tree holds src/ only
 CODE_TREE_PATHS = CodeTreePaths(measured=('src',))
 # The same code tree, computed by the stand-in measurement on the Pi from its checkout: a tree
@@ -115,42 +122,82 @@ def code_tree_of(*, repository: Path, commit: str = 'HEAD') -> str:
     return commit_code_tree(repository=repository, commit=commit, paths=CODE_TREE_PATHS)
 
 
+def row_text(*, code_tree: str | None, recording: str) -> str:
+    """Return the text of a real ledger row file holding a code tree (None: a history row).
+
+    Returns:
+        The text, as ``write_row_files`` writes it.
+
+    """
+    row = ledger_row(recording=f'{recording}.jsonl.gz').model_copy(update={'code_tree': code_tree})
+    return ledger_text(rows=[row])
+
+
+def key_of(*, code_tree: str | None, recording: str) -> str:
+    """Return the store key of the row ``row_text`` makes.
+
+    Returns:
+        The key.
+
+    """
+    row = ledger_row(recording=f'{recording}.jsonl.gz').model_copy(update={'code_tree': code_tree})
+    return performance_store.row_key(row=row)
+
+
 def row_of(*, code_tree: str, machine: str) -> str:
-    """Return the row file a stand-in measurement of a code tree on a machine stages.
+    """Return the row file a stand-in measurement of a code tree on a machine writes.
 
     Returns:
         Its path, relative to the repository.
 
     """
-    return f'{LEDGER}/{code_tree[:12]}-{machine}-row.json'
+    return f'{OUTBOX}/{code_tree[:12]}-{machine}-row.json'
 
 
 def measure_command(*, machine: str) -> str:
-    """Return a stand-in measurement: stage the checkout's row unless the commit holds it.
+    """Return a stand-in measurement: write the checkout's row into the outbox.
 
-    As the commit hook does for an unmeasured tree: the row is named for the code tree of what is
-    checked out, and holds it.
+    As ``measure-staged --no-upload`` does for an unmeasured tree: the row is a real ledger row,
+    named for the code tree of what is checked out, and holding it.
 
     Returns:
         The shell command.
 
     """
+    contents = shlex.quote(row_text(code_tree=TREE_PLACEHOLDER, recording=machine))
     return (
-        f'tree=$({SHELL_CODE_TREE}); row={LEDGER}/${{tree:0:12}}-{machine}-row.json; '
-        f'mkdir -p {LEDGER} && if ! git cat-file -e "HEAD:$row" 2>/dev/null; then '
-        'printf \'{"code_tree": "%s"}\\n\' "$tree" > "$row" && git add "$row"; fi'
+        f'tree=$({SHELL_CODE_TREE}); row={OUTBOX}/${{tree:0:12}}-{machine}-row.json; '
+        f'mkdir -p {OUTBOX} && printf %s {contents} | sed "s/{TREE_PLACEHOLDER}/$tree/g" > "$row"'
     )
 
 
 def stage_row_command(*, path: str, code_tree: str | None) -> str:
-    """Return a command the stand-in Pi runs to stage a row file holding a code tree.
+    """Return a command the stand-in Pi runs to write a row file holding a code tree.
 
     Returns:
         The shell command.
 
     """
-    contents = shlex.quote(json.dumps({'code_tree': code_tree}))
-    return f'mkdir -p {LEDGER} && printf %s {contents} > {path} && git add {path}'
+    contents = shlex.quote(row_text(code_tree=code_tree, recording=PurePosixPath(path).stem))
+    return f'mkdir -p {OUTBOX} && printf %s {contents} > {path}'
+
+
+@pytest.fixture(autouse=True)
+def bucket(monkeypatch, mocker) -> RowBucketFake:
+    """Return the bucket fake the hook uploads to, with the store's target and account check set.
+
+    The target is made up and the account check (an STS request) replaced, so no test reaches AWS.
+
+    Returns:
+        The fake.
+
+    """
+    monkeypatch.setenv(performance_store.ACCOUNT_VARIABLE, '123456789012')
+    monkeypatch.setenv(performance_store.BUCKET_VARIABLE, 'stand-in-bucket')
+    mocker.patch.object(performance_store, 'check_account')
+    fake = RowBucketFake()
+    mocker.patch.object(performance_store, 'open_bucket', return_value=fake)
+    return fake
 
 
 @pytest.fixture
@@ -261,7 +308,7 @@ def other_raspberry_pi(repository: Path, tmp_path: Path, stand_in_bin: Path) -> 
 
 @pytest.fixture
 def row(repository: Path) -> str:
-    """Return the row the first stand-in Pi stages for HEAD.
+    """Return the row file the first stand-in Pi writes for HEAD.
 
     Returns:
         Its path, relative to the repository.
@@ -274,7 +321,7 @@ def row(repository: Path) -> str:
 
 @pytest.fixture
 def other_pi_row(repository: Path) -> str:
-    """Return the row the second stand-in Pi stages for HEAD.
+    """Return the row file the second stand-in Pi writes for HEAD.
 
     Returns:
         Its path, relative to the repository.
@@ -287,13 +334,61 @@ def other_pi_row(repository: Path) -> str:
 
 @pytest.fixture
 def both_rows(row: str, other_pi_row: str) -> list[str]:
-    """Return the rows both stand-in Pis stage for HEAD.
+    """Return the row files both stand-in Pis write for HEAD.
 
     Returns:
         Their paths, relative to the repository, sorted.
 
     """
     return sorted([row, other_pi_row])
+
+
+@pytest.fixture
+def both_pis(raspberry_pi: RaspberryPi, other_raspberry_pi: RaspberryPi) -> tuple[RaspberryPi, ...]:
+    """Return both stand-in Pis.
+
+    Returns:
+        The two Pis.
+
+    """
+    return (raspberry_pi, other_raspberry_pi)
+
+
+@pytest.fixture
+def key(repository: Path) -> str:
+    """Return the store key of the first stand-in Pi's row for HEAD.
+
+    Returns:
+        The key.
+
+    """
+    return key_of(
+        code_tree=code_tree_of(repository=repository), recording='raspberry-pi-4-4gb-ubuntu'
+    )
+
+
+@pytest.fixture
+def other_pi_key(repository: Path) -> str:
+    """Return the store key of the second stand-in Pi's row for HEAD.
+
+    Returns:
+        The key.
+
+    """
+    return key_of(
+        code_tree=code_tree_of(repository=repository), recording='raspberry-pi-5-16gb-ubuntu'
+    )
+
+
+@pytest.fixture
+def both_keys(key: str, other_pi_key: str) -> list[str]:
+    """Return the store keys of both stand-in Pis' rows for HEAD.
+
+    Returns:
+        The keys, sorted.
+
+    """
+    return sorted([key, other_pi_key])
 
 
 def with_measurement(*, raspberry_pi: RaspberryPi, command: str) -> RaspberryPi:
@@ -334,22 +429,33 @@ def measure(*, repository: Path, raspberry_pis: tuple[RaspberryPi, ...]) -> int:
     return measure_on_raspberry_pi.measure_on_raspberry_pis(
         repository=repository,
         raspberry_pis=raspberry_pis,
-        ledger_directory=LEDGER,
+        outbox_directory=OUTBOX,
         code_tree_paths=CODE_TREE_PATHS,
         commit_name='HEAD',
     )
 
 
-def staged(*, repository: Path) -> list[str]:
-    """Return the staged files.
+def outbox_files(*, repository: Path) -> list[str]:
+    """Return the files in this machine's outbox.
 
     Returns:
-        Their paths, sorted.
+        Their paths, relative to the repository, sorted.
 
     """
-    return sorted(
-        git(repository=repository, arguments=['diff', '--cached', '--name-only']).splitlines()
-    )
+    directory = repository / OUTBOX
+    if not directory.is_dir():
+        return []
+    return sorted(f'{OUTBOX}/{each.name}' for each in directory.iterdir())
+
+
+def stored_keys(*, bucket: RowBucketFake) -> list[str]:
+    """Return the keys the bucket fake holds.
+
+    Returns:
+        The keys, sorted.
+
+    """
+    return sorted(bucket.objects)
 
 
 def archive_of(files: dict[str, bytes]) -> bytes:
@@ -368,31 +474,52 @@ def archive_of(files: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
-def test_rows_from_the_pi_land_in_the_ledger_staged_and_stop_the_push(
-    repository, raspberry_pi, row, capsys
+def test_the_pis_measure_never_uploads():
+    """A Pi holds no credential: its measurement is told not to upload, whatever else it runs."""
+    assert measure_on_raspberry_pi.MEASURE_COMMAND.endswith(' -- --no-upload')
+    for each in measure_on_raspberry_pi.RASPBERRY_PIS:
+        assert each.measure_command == measure_on_raspberry_pi.MEASURE_COMMAND
+        assert '--no-upload' in each.measure_command.split()
+
+
+def test_rows_from_the_pi_are_uploaded_and_leave_the_outbox(
+    repository, raspberry_pi, bucket, key, capsys
 ):
-    """The row files reach this repository's ledger directory, and the push waits for a commit."""
+    """The Pi's row goes through this machine's outbox to the store; nothing waits for a commit."""
     exit_code = measure(repository=repository, raspberry_pis=(raspberry_pi,))
 
-    assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert (repository / row).is_file()
-    assert staged(repository=repository) == [row]
-    assert 'commit them and push again' in capsys.readouterr().err
+    assert exit_code == ExitCode.SUCCESS
+    assert stored_keys(bucket=bucket) == [key]
+    assert outbox_files(repository=repository) == []
+    assert 'uploaded 1' in capsys.readouterr().out
 
 
-def test_every_pis_rows_land_staged_in_one_push(
-    repository, raspberry_pi, other_raspberry_pi, both_rows
+def test_fetched_rows_go_to_the_outbox_and_are_uploaded_once(
+    repository, both_pis, bucket, mocker, both_keys
 ):
-    """Each Pi measures and its own rows come back; both are staged together."""
-    exit_code = measure(repository=repository, raspberry_pis=(raspberry_pi, other_raspberry_pi))
+    """Every Pi's rows are written into the outbox first, and the outbox goes up in one upload."""
+    in_the_outbox_at_upload: list[list[str]] = []
+    real_upload = performance_store.upload_rows
 
-    assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert staged(repository=repository) == both_rows
+    def upload_and_note(**arguments):
+        in_the_outbox_at_upload.append(outbox_files(repository=repository))
+        return real_upload(**arguments)
+
+    upload = mocker.patch.object(performance_store, 'upload_rows', side_effect=upload_and_note)
+
+    exit_code = measure(repository=repository, raspberry_pis=both_pis)
+
+    assert exit_code == ExitCode.SUCCESS
+    assert upload.call_count == 1
+    assert upload.call_args.kwargs['outbox'] == repository / OUTBOX
+    assert len(in_the_outbox_at_upload) == 1
+    assert len(in_the_outbox_at_upload[0]) == len(both_pis)
+    assert all(name.endswith('-row.json') for name in in_the_outbox_at_upload[0])
+    assert stored_keys(bucket=bucket) == both_keys
+    assert outbox_files(repository=repository) == []
 
 
-def test_the_pis_measure_at_the_same_time(
-    repository, raspberry_pi, other_raspberry_pi, both_rows, tmp_path
-):
+def test_the_pis_measure_at_the_same_time(repository, both_pis, bucket, both_keys, tmp_path):
     """Each stand-in waits for the other to start: one after the other, the first would give up.
 
     Each Pi has its own lock: the lock keeps pushes apart on one Pi, never the Pis apart.
@@ -420,19 +547,19 @@ def test_the_pis_measure_at_the_same_time(
     exit_code = measure(
         repository=repository,
         raspberry_pis=(
-            waiting_for_the_other(raspberry_pi=raspberry_pi, other=other_raspberry_pi.name),
-            waiting_for_the_other(raspberry_pi=other_raspberry_pi, other=raspberry_pi.name),
+            waiting_for_the_other(raspberry_pi=both_pis[0], other=both_pis[1].name),
+            waiting_for_the_other(raspberry_pi=both_pis[1], other=both_pis[0].name),
         ),
     )
 
-    assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert staged(repository=repository) == both_rows
+    assert exit_code == ExitCode.SUCCESS
+    assert stored_keys(bucket=bucket) == both_keys
 
 
-def test_the_pis_rows_are_fetched_at_the_same_time_and_staged_once(
-    repository, raspberry_pi, other_raspberry_pi, both_rows, mocker
+def test_the_pis_rows_are_fetched_at_the_same_time_and_uploaded_once(
+    repository, both_pis, bucket, mocker, both_keys
 ):
-    """Both fetches are under way together; staging, git's index, happens once for both."""
+    """Both fetches are under way together; the upload happens once, after both."""
     both_fetching = threading.Barrier(parties=2)
     hung: list[str] = []
     real_fetch = measure_on_raspberry_pi._fetch_rows
@@ -442,15 +569,14 @@ def test_the_pis_rows_are_fetched_at_the_same_time_and_staged_once(
         return real_fetch(**arguments)
 
     mocker.patch.object(measure_on_raspberry_pi, '_fetch_rows', fetch_once_both_are_fetching)
-    stage = mocker.spy(measure_on_raspberry_pi, '_stage_rows')
+    upload = mocker.spy(performance_store, 'upload_rows')
 
-    exit_code = measure(repository=repository, raspberry_pis=(raspberry_pi, other_raspberry_pi))
+    exit_code = measure(repository=repository, raspberry_pis=both_pis)
 
     assert hung == []
-    assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert stage.call_count == 1
-    assert sorted(stage.call_args.kwargs['names']) == both_rows
-    assert staged(repository=repository) == both_rows
+    assert exit_code == ExitCode.SUCCESS
+    assert upload.call_count == 1
+    assert stored_keys(bucket=bucket) == both_keys
 
 
 def test_each_line_a_pi_prints_names_the_pi(repository, raspberry_pi, other_raspberry_pi, capsys):
@@ -467,54 +593,91 @@ def test_each_line_a_pi_prints_names_the_pi(repository, raspberry_pi, other_rasp
 
     output = capsys.readouterr().out
 
-    assert exit_code == ExitCode.OPTIONS_REFUSED
+    assert exit_code == ExitCode.SUCCESS
     assert 'raspberry-pi-4-4gb-ubuntu: measuring here\n' in output
     assert 'raspberry-pi-5-16gb-ubuntu: measuring here\n' in output
 
 
-def test_the_next_push_passes_once_the_rows_are_committed(repository, raspberry_pi, capsys):
-    """A commit of the rows brings no new rows from the Pi, so the push goes on."""
+def test_a_second_run_sends_the_rows_again_and_the_store_already_has_them(
+    repository, raspberry_pi, bucket, key, capsys
+):
+    """The Pi keeps its outbox, so it sends the rows again: the same bytes are already there."""
     measure(repository=repository, raspberry_pis=(raspberry_pi,))
-    git(repository=repository, arguments=['commit', '--quiet', '--message', 'rows'])
+    stored = dict(bucket.objects)
 
     exit_code = measure(repository=repository, raspberry_pis=(raspberry_pi,))
 
     assert exit_code == ExitCode.SUCCESS
-    assert staged(repository=repository) == []
-    assert 'needs no new rows' in capsys.readouterr().out
+    assert bucket.objects == stored
+    assert outbox_files(repository=repository) == []
+    assert 'already there 1' in capsys.readouterr().out
 
 
-def test_pushing_again_without_the_commit_stops_again_with_the_rows_still_staged(
-    repository, raspberry_pi, row
+def test_rows_that_could_not_be_uploaded_stay_in_the_outbox_and_name_the_session(
+    repository, raspberry_pi, row, mocker, capsys
 ):
-    """Rows nobody committed yet are not lost, and the push is stopped until they are."""
-    measure(repository=repository, raspberry_pis=(raspberry_pi,))
+    """Logged out or offline: the rows wait in the outbox, and the push fails."""
+    mocker.patch.object(
+        performance_store, 'upload_rows', side_effect=CredentialsUnavailableError('logged out')
+    )
 
     exit_code = measure(repository=repository, raspberry_pis=(raspberry_pi,))
 
+    errors = capsys.readouterr().err
+    assert exit_code == ExitCode.SERVICE_UNAVAILABLE
+    assert outbox_files(repository=repository) == [row]
+    assert 'nox -s performance-upload' in errors
+    assert 'logged out' in errors
+
+
+def test_a_refused_row_file_stays_in_the_outbox_and_fails_the_run(
+    repository, raspberry_pi, bucket, key, capsys
+):
+    """A file in the outbox the upload refuses (an earlier run's cut-short write) stays, named."""
+    write(repository=repository, relative_path=f'{OUTBOX}/earlier-row.json', text='{cut')
+
+    exit_code = measure(repository=repository, raspberry_pis=(raspberry_pi,))
+
+    errors = capsys.readouterr().err
+    assert exit_code == ExitCode.UNUSABLE_INPUT
+    assert outbox_files(repository=repository) == [f'{OUTBOX}/earlier-row.json']
+    assert stored_keys(bucket=bucket) == [key]
+    assert 'earlier-row.json' in errors
+
+
+def test_a_missing_store_setting_stops_before_any_pi_is_reached(
+    repository, other_raspberry_pi, bucket, monkeypatch, capsys
+):
+    """No target means nowhere to upload: nothing goes to a Pi, and the variable is named."""
+    monkeypatch.delenv(performance_store.BUCKET_VARIABLE)
+
+    exit_code = measure(repository=repository, raspberry_pis=(other_raspberry_pi,))
+
     assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert staged(repository=repository) == [row]
+    assert performance_store.BUCKET_VARIABLE in capsys.readouterr().err
+    assert 'to-measure' not in git(
+        repository=other_raspberry_pi.clone_directory, arguments=['branch', '--all']
+    )
 
 
 def test_rows_left_in_the_clone_survive_the_checkout_of_another_commit(
-    repository, raspberry_pi, row
+    repository, raspberry_pi, row, bucket, key
 ):
-    """A later run does not delete rows staged by an earlier one: they stay, and are not lost."""
+    """A later run does not delete the outbox rows an earlier one left in the clone."""
     measure(repository=repository, raspberry_pis=(raspberry_pi,))
-    git(repository=repository, arguments=['reset', '--quiet'])
     write(repository=repository, relative_path='README', text='docs\n')
     git(repository=repository, arguments=['commit', '--quiet', '--message', 'docs'])
-    keep_measured = with_measurement(raspberry_pi=raspberry_pi, command=f'git add {row}')
+    measures_nothing = with_measurement(raspberry_pi=raspberry_pi, command='true')
 
-    exit_code = measure(repository=repository, raspberry_pis=(keep_measured,))
+    exit_code = measure(repository=repository, raspberry_pis=(measures_nothing,))
 
-    assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert (repository / row).is_file()
-    assert staged(repository=repository) == [row]
+    assert exit_code == ExitCode.SUCCESS
+    assert (Path(raspberry_pi.clone_directory) / row).is_file()
+    assert stored_keys(bucket=bucket) == [key]
 
 
 def test_a_failed_measurement_keeps_its_rows_and_fails_with_its_status(
-    repository, raspberry_pi, row, capsys
+    repository, raspberry_pi, bucket, key, capsys
 ):
     """The rows written before the failure are valid; the push stops with the failure's status."""
     failing = with_measurement(
@@ -525,23 +688,23 @@ def test_a_failed_measurement_keeps_its_rows_and_fails_with_its_status(
     exit_code = measure(repository=repository, raspberry_pis=(failing,))
 
     assert exit_code == FAILED_MEASUREMENT_STATUS
-    assert staged(repository=repository) == [row]
+    assert stored_keys(bucket=bucket) == [key]
     assert 'measuring on raspberry-pi-4-4gb-ubuntu failed (1 rows copied' in capsys.readouterr().err
 
 
 def test_one_pis_failed_measurement_keeps_the_other_pis_rows(
-    repository, raspberry_pi, other_raspberry_pi, other_pi_row, capsys
+    repository, both_pis, bucket, other_pi_key, capsys
 ):
     """The Pi that measured still brings its rows; the push stops with the failure's status."""
     failing = with_measurement(
-        raspberry_pi=raspberry_pi, command=f'exit {FAILED_MEASUREMENT_STATUS}'
+        raspberry_pi=both_pis[0], command=f'exit {FAILED_MEASUREMENT_STATUS}'
     )
 
-    exit_code = measure(repository=repository, raspberry_pis=(failing, other_raspberry_pi))
+    exit_code = measure(repository=repository, raspberry_pis=(failing, both_pis[1]))
 
     errors = capsys.readouterr().err
     assert exit_code == FAILED_MEASUREMENT_STATUS
-    assert staged(repository=repository) == [other_pi_row]
+    assert stored_keys(bucket=bucket) == [other_pi_key]
     assert 'measuring on raspberry-pi-4-4gb-ubuntu failed (0 rows copied' in errors
     assert 'raspberry-pi-5-16gb-ubuntu failed' not in errors
 
@@ -562,7 +725,7 @@ def test_a_pi_that_cannot_be_reached_stops_the_measurement_and_says_how_to_retry
 
 
 def test_one_unreachable_pi_stops_the_push_before_any_pi_measures(
-    repository, other_raspberry_pi, capsys
+    repository, other_raspberry_pi, bucket, capsys
 ):
     """The reachable Pi is sent nothing either, so no push is left half measured."""
     unreachable = unreachable_pi(script_runner=('false',))
@@ -572,7 +735,7 @@ def test_one_unreachable_pi_stops_the_push_before_any_pi_measures(
     errors = capsys.readouterr().err
     assert exit_code == ExitCode.OPTIONS_REFUSED
     assert 'could not reach raspberry-pi-4-4gb-ubuntu;' in errors
-    assert staged(repository=repository) == []
+    assert bucket.objects == {}
     # Nothing was pushed to the reachable Pi's clone
     branches = git(repository=other_raspberry_pi.clone_directory, arguments=['branch', '--all'])
     assert 'to-measure' not in branches
@@ -592,45 +755,49 @@ def test_a_runner_that_exits_without_reading_the_script_reports_its_status():
     assert completed.returncode == FAILED_MEASUREMENT_STATUS
 
 
-def test_a_failed_copy_is_reported_not_taken_for_no_rows(repository, raspberry_pi):
+def test_a_failed_copy_is_reported_not_taken_for_no_rows(repository, raspberry_pi, bucket):
     """The Pi failing to send the rows raises, so the push cannot go on without them.
 
-    The stand-in stages its row and deletes the file, so the archive's tar fails.
+    The stand-in leaves its row unreadable, so the archive's tar fails.
     """
     loses_its_row = with_measurement(
         raspberry_pi=raspberry_pi,
-        command=f'{raspberry_pi.measure_command}; rm -f {LEDGER}/*-row.json',
+        command=f'{raspberry_pi.measure_command}; chmod 000 {OUTBOX}/*-row.json',
     )
 
     with pytest.raises(
         RuntimeError, match='copying the rows from raspberry-pi-4-4gb-ubuntu failed'
     ):
         measure(repository=repository, raspberry_pis=(loses_its_row,))
-    assert staged(repository=repository) == []
+    assert bucket.objects == {}
 
 
-def test_one_pis_failed_copy_still_stages_the_other_pis_rows(
-    repository, raspberry_pi, other_raspberry_pi, other_pi_row
+def test_one_pis_failed_copy_still_uploads_the_other_pis_rows(
+    repository, raspberry_pi, other_raspberry_pi, bucket, other_pi_key
 ):
-    """The other Pi's rows are staged before the failure is raised, so they are not lost."""
+    """The other Pi's rows are uploaded before the failure is raised, so they are not lost."""
     loses_its_row = with_measurement(
         raspberry_pi=raspberry_pi,
-        command=f'{raspberry_pi.measure_command}; rm -f {LEDGER}/*-row.json',
+        command=f'{raspberry_pi.measure_command}; chmod 000 {OUTBOX}/*-row.json',
     )
 
     with pytest.raises(
         RuntimeError, match='copying the rows from raspberry-pi-4-4gb-ubuntu failed'
     ):
         measure(repository=repository, raspberry_pis=(loses_its_row, other_raspberry_pi))
-    assert staged(repository=repository) == [other_pi_row]
+    assert stored_keys(bucket=bucket) == [other_pi_key]
 
 
-def test_a_measurement_that_stages_nothing_brings_no_rows(repository, raspberry_pi, capsys):
-    """An archive of no files is no rows: the push goes on."""
+def test_a_measurement_that_writes_nothing_brings_no_rows(
+    repository, raspberry_pi, bucket, mocker, capsys
+):
+    """An archive of no files is no rows: nothing is uploaded, and the push goes on."""
     measures_nothing = with_measurement(raspberry_pi=raspberry_pi, command='true')
+    upload = mocker.patch.object(performance_store, 'upload_rows')
 
     assert measure(repository=repository, raspberry_pis=(measures_nothing,)) == ExitCode.SUCCESS
-    assert staged(repository=repository) == []
+    assert upload.call_count == 0
+    assert bucket.objects == {}
     assert 'needs no new rows' in capsys.readouterr().out
 
 
@@ -640,31 +807,40 @@ def test_an_empty_answer_from_the_pi_is_no_rows(repository, raspberry_pi):
         repository=repository,
         raspberry_pi=raspberry_pi,
         archive=b'',
-        ledger_directory=LEDGER,
+        outbox_directory=OUTBOX,
         code_tree=code_tree_of(repository=repository),
     )
 
     assert fetched == []
 
 
-def test_only_the_pis_rows_are_copied_not_what_is_staged_here(repository, raspberry_pi, row):
-    """Other staged work here stays as it was, and only the Pi's rows stop the push."""
-    write(repository=repository, relative_path=OTHER_ROW, text='{}\n')
+def test_rows_an_earlier_run_left_in_the_outbox_go_up_with_the_pis(
+    repository, raspberry_pi, bucket, key
+):
+    """The outbox is uploaded whole: an earlier run's rows (a failed upload) are not left behind."""
+    earlier = row_text(code_tree=FOREIGN_TREE, recording='earlier')
+    write(repository=repository, relative_path=f'{OUTBOX}/earlier-row.json', text=earlier)
 
     exit_code = measure(repository=repository, raspberry_pis=(raspberry_pi,))
 
-    assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert staged(repository=repository) == sorted([row, OTHER_ROW])
+    assert exit_code == ExitCode.SUCCESS
+    assert stored_keys(bucket=bucket) == sorted([
+        key,
+        key_of(code_tree=FOREIGN_TREE, recording='earlier'),
+    ])
+    assert outbox_files(repository=repository) == []
 
 
-def test_only_the_pushed_trees_rows_and_history_rows_leave_the_pi(repository, raspberry_pi, row):
-    """Rows of another code tree staged in the clone stay there (BUGS.md #273).
+def test_only_the_pushed_trees_rows_and_history_rows_leave_the_pi(
+    repository, raspberry_pi, bucket, key
+):
+    """Rows of another code tree in the clone's outbox stay there (BUGS.md #273).
 
     History rows (``history-...``, a recording's earlier runs that landed) name no code tree, and
     the measurement of this tree wrote them: they come back.
     """
     foreign_row = row_of(code_tree=FOREIGN_TREE, machine='raspberry-pi-4-4gb-ubuntu')
-    history_row = f'{LEDGER}/history-raspberry-pi-4-row.json'
+    history_row = f'{OUTBOX}/history-raspberry-pi-4-row.json'
     stages_others_too = with_measurement(
         raspberry_pi=raspberry_pi,
         command=(
@@ -676,17 +852,20 @@ def test_only_the_pushed_trees_rows_and_history_rows_leave_the_pi(repository, ra
 
     exit_code = measure(repository=repository, raspberry_pis=(stages_others_too,))
 
-    assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert staged(repository=repository) == sorted([row, history_row])
+    assert exit_code == ExitCode.SUCCESS
+    assert stored_keys(bucket=bucket) == sorted([
+        key,
+        key_of(code_tree=None, recording='history-raspberry-pi-4-row'),
+    ])
     assert not (repository / foreign_row).exists()
+    assert (Path(raspberry_pi.clone_directory) / foreign_row).is_file()
 
 
-def test_a_row_named_for_the_pushed_tree_but_measuring_another_is_refused(
-    repository, raspberry_pi, row
-):
-    """A row whose ``code_tree`` is not the pushed tree's is never staged: the hook fails.
+def test_a_pi_sending_another_trees_row_has_none_uploaded(repository, raspberry_pi, row, bucket):
+    """A row whose ``code_tree`` is not the pushed tree's is refused and never uploaded.
 
     As in BUGS.md #273, where a measurement of the other push's checkout carried this push's name.
+    The bucket fake holds nothing for it, and nothing was asked of it (no upload, no check).
     """
     mislabelled = with_measurement(
         raspberry_pi=raspberry_pi, command=stage_row_command(path=row, code_tree=FOREIGN_TREE)
@@ -694,8 +873,9 @@ def test_a_row_named_for_the_pushed_tree_but_measuring_another_is_refused(
 
     with pytest.raises(RuntimeError, match=f'not of the pushed code tree.*{row}'):
         measure(repository=repository, raspberry_pis=(mislabelled,))
-    assert staged(repository=repository) == []
-    assert not (repository / row).exists()
+    assert bucket.objects == {}
+    assert bucket.calls == []
+    assert outbox_files(repository=repository) == []
 
 
 @pytest.mark.parametrize(
@@ -721,7 +901,7 @@ def test_fetching_refuses_any_file_that_is_not_a_row_of_the_pushed_tree(
     """A Pi sending one file that is not this push's row has none of its rows copied."""
     code_tree = code_tree_of(repository=repository)
     good_row = row_of(code_tree=code_tree, machine='raspberry-pi-4-4gb-ubuntu')
-    bad_file = f'{LEDGER}/{name.format(tree=code_tree[:12])}'
+    bad_file = f'{OUTBOX}/{name.format(tree=code_tree[:12])}'
     archive = archive_of({
         good_row: json.dumps({'code_tree': code_tree}).encode(),
         bad_file: contents.replace('{full_tree}', code_tree).encode(),
@@ -734,7 +914,7 @@ def test_fetching_refuses_any_file_that_is_not_a_row_of_the_pushed_tree(
             repository=repository,
             raspberry_pi=raspberry_pi,
             archive=archive,
-            ledger_directory=LEDGER,
+            outbox_directory=OUTBOX,
             code_tree=code_tree,
         )
     assert not (repository / good_row).exists()
@@ -749,11 +929,11 @@ def test_fetching_skips_and_names_a_row_file_cut_short(repository, raspberry_pi,
 
     Before, it refused every row the Pi sent, on every push of that tree, until someone deleted
     the file in the Pi's clone (bugs/2026-11-20-ledger-row-writes-are-not-atomic.md). A row file
-    that reads but holds another tree is still refused: that check guards what is staged.
+    that reads but holds another tree is still refused: that check guards what is uploaded.
     """
     code_tree = code_tree_of(repository=repository)
     good_row = row_of(code_tree=code_tree, machine='raspberry-pi-4-4gb-ubuntu')
-    cut_row = f'{LEDGER}/{code_tree[:12]}-raspberry-pi-4-cut-row.json'
+    cut_row = f'{OUTBOX}/{code_tree[:12]}-raspberry-pi-4-cut-row.json'
     whole = json.dumps({'code_tree': code_tree, 'recording': 'golden.jsonl.gz'})
     archive = archive_of({
         good_row: json.dumps({'code_tree': code_tree}).encode(),
@@ -764,7 +944,7 @@ def test_fetching_skips_and_names_a_row_file_cut_short(repository, raspberry_pi,
         repository=repository,
         raspberry_pi=raspberry_pi,
         archive=archive,
-        ledger_directory=LEDGER,
+        outbox_directory=OUTBOX,
         code_tree=code_tree,
     )
 
@@ -775,8 +955,8 @@ def test_fetching_skips_and_names_a_row_file_cut_short(repository, raspberry_pi,
     assert f'raspberry-pi-4-4gb-ubuntu: skipped {cut_row}' in output
 
 
-def test_fetching_refuses_a_file_outside_the_ledger(repository, raspberry_pi):
-    """Only the ledger directory's rows: a file anywhere else is refused."""
+def test_fetching_refuses_a_file_outside_the_outbox(repository, raspberry_pi):
+    """Only the outbox's rows: a file anywhere else is refused."""
     code_tree = code_tree_of(repository=repository)
     outside = f'src/{code_tree[:12]}-raspberry-pi-4-row.json'
     archive = archive_of({outside: json.dumps({'code_tree': code_tree}).encode()})
@@ -786,29 +966,14 @@ def test_fetching_refuses_a_file_outside_the_ledger(repository, raspberry_pi):
             repository=repository,
             raspberry_pi=raspberry_pi,
             archive=archive,
-            ledger_directory=LEDGER,
+            outbox_directory=OUTBOX,
             code_tree=code_tree,
         )
     assert not (repository / outside).exists()
 
 
-def test_staging_refuses_a_row_of_another_tree(repository):
-    """The last check before git's index: a row file named for another tree is not staged."""
-    foreign_row = row_of(code_tree=FOREIGN_TREE, machine='raspberry-pi-4-4gb-ubuntu')
-    write(repository=repository, relative_path=foreign_row, text='{}\n')
-    git(repository=repository, arguments=['reset', '--quiet'])
-
-    with pytest.raises(RuntimeError, match=f'refusing to stage .*{foreign_row}'):
-        measure_on_raspberry_pi._stage_rows(
-            repository=repository,
-            names=[foreign_row],
-            code_tree=code_tree_of(repository=repository),
-        )
-    assert staged(repository=repository) == []
-
-
 def test_a_pi_printing_before_the_script_fails_the_hook_rather_than_passing(
-    repository, raspberry_pi
+    repository, raspberry_pi, bucket
 ):
     """A line on standard output before the script's (a ~/.bashrc's) hides the header: fail.
 
@@ -834,7 +999,7 @@ def test_a_pi_printing_before_the_script_fails_the_hook_rather_than_passing(
         ),
     ):
         measure(repository=repository, raspberry_pis=(chatty,))
-    assert staged(repository=repository) == []
+    assert bucket.objects == {}
 
 
 @pytest.mark.parametrize(
@@ -864,13 +1029,16 @@ def test_an_unreadable_answer_from_the_pi_is_a_copy_failure(
         return real_run(raspberry_pi=raspberry_pi, script=prints_the_answer)
 
     mocker.patch.object(measure_on_raspberry_pi, '_run_on_raspberry_pi', answer)
+    upload = mocker.spy(performance_store, 'upload_rows')
 
     with pytest.raises(RuntimeError, match=re.escape(expected)):
         measure(repository=repository, raspberry_pis=(raspberry_pi,))
-    assert staged(repository=repository) == []
+    assert upload.call_count == 0
 
 
-def test_the_measurement_holds_neither_the_rows_channel_nor_the_lock(repository, raspberry_pi, row):
+def test_the_measurement_holds_neither_the_rows_channel_nor_the_lock(
+    repository, raspberry_pi, bucket, key
+):
     """Only the script's own shell holds descriptors 3 and 9.
 
     A measurement child that outlived the script would otherwise keep the hook reading the rows
@@ -887,11 +1055,13 @@ def test_the_measurement_holds_neither_the_rows_channel_nor_the_lock(repository,
 
     exit_code = measure(repository=repository, raspberry_pis=(checks_its_descriptors,))
 
-    assert exit_code == ExitCode.OPTIONS_REFUSED
-    assert staged(repository=repository) == [row]
+    assert exit_code == ExitCode.SUCCESS
+    assert stored_keys(bucket=bucket) == [key]
 
 
-def test_a_checkout_moved_during_the_measurement_sends_no_rows(repository, raspberry_pi, capsys):
+def test_a_checkout_moved_during_the_measurement_sends_no_rows(
+    repository, raspberry_pi, bucket, capsys
+):
     """After measuring, the clone's HEAD must still be the pushed commit, or no rows come back."""
     write(repository=repository, relative_path='src/more.py', text='more\n')
     git(repository=repository, arguments=['commit', '--quiet', '--message', 'more'])
@@ -905,7 +1075,7 @@ def test_a_checkout_moved_during_the_measurement_sends_no_rows(repository, raspb
     captured = capsys.readouterr()
     pushed = git(repository=repository, arguments=['rev-parse', 'HEAD'])
     assert exit_code == measure_on_raspberry_pi.CHECKOUT_MOVED_STATUS
-    assert staged(repository=repository) == []
+    assert bucket.objects == {}
     assert "raspberry-pi-4-4gb-ubuntu: the clone's HEAD is " in captured.out
     assert f'not the pushed {pushed}' in captured.out
     assert (
@@ -915,7 +1085,7 @@ def test_a_checkout_moved_during_the_measurement_sends_no_rows(repository, raspb
 
 
 def test_a_run_gives_up_on_a_lock_held_too_long_and_measures_nothing(
-    repository, raspberry_pi, tmp_path, capsys
+    repository, raspberry_pi, bucket, tmp_path, capsys
 ):
     """Another push holding the Pi's lock throughout fails this push, naming the lock.
 
@@ -935,7 +1105,7 @@ def test_a_run_gives_up_on_a_lock_held_too_long_and_measures_nothing(
     captured = capsys.readouterr()
     assert exit_code == measure_on_raspberry_pi.LOCK_TIMED_OUT_STATUS
     assert not measured.exists()
-    assert staged(repository=repository) == []
+    assert bucket.objects == {}
     assert captured.out.count('raspberry-pi-4-4gb-ubuntu: waiting for the lock') == 1
     assert (
         f'raspberry-pi-4-4gb-ubuntu: gave up waiting for the lock {impatient.lock_file}'
@@ -948,7 +1118,7 @@ def test_a_run_gives_up_on_a_lock_held_too_long_and_measures_nothing(
 
 
 def test_two_pushes_at_once_take_turns_on_a_pi_and_each_gets_only_its_own_rows(
-    repository, raspberry_pi, tmp_path, capsys
+    repository, raspberry_pi, bucket, tmp_path, capsys
 ):
     """BUGS.md #273: a second push's run waits for the first's whole run on the same Pi.
 
@@ -1001,17 +1171,18 @@ def test_two_pushes_at_once_take_turns_on_a_pi_and_each_gets_only_its_own_rows(
         f'begin {second_commit}',
         f'end {second_commit}',
     ]
-    assert first_exit_codes == [ExitCode.OPTIONS_REFUSED]
-    assert second_exit_code == ExitCode.OPTIONS_REFUSED
+    assert first_exit_codes == [ExitCode.SUCCESS]
+    assert second_exit_code == ExitCode.SUCCESS
     first_tree = code_tree_of(repository=repository)
     second_tree = code_tree_of(repository=second_repository)
     assert first_tree != second_tree
-    assert staged(repository=repository) == [
-        row_of(code_tree=first_tree, machine='raspberry-pi-4-4gb-ubuntu')
-    ]
-    assert staged(repository=second_repository) == [
-        row_of(code_tree=second_tree, machine='raspberry-pi-4-4gb-ubuntu')
-    ]
+    # Each push uploaded its own tree's row and nothing of the other's: one key per tree
+    assert stored_keys(bucket=bucket) == sorted([
+        key_of(code_tree=first_tree, recording='raspberry-pi-4-4gb-ubuntu'),
+        key_of(code_tree=second_tree, recording='raspberry-pi-4-4gb-ubuntu'),
+    ])
+    assert outbox_files(repository=repository) == []
+    assert outbox_files(repository=second_repository) == []
     assert capsys.readouterr().out.count('raspberry-pi-4-4gb-ubuntu: waiting for the lock') == 1
 
 
@@ -1037,7 +1208,9 @@ def test_each_pis_clone_is_the_one_ansible_makes():
     assert f'/{measure_on_raspberry_pi.RASPBERRY_PI_CLONE}"\n' in playbook
     for each in measure_on_raspberry_pi.RASPBERRY_PIS:
         assert each.clone_directory == measure_on_raspberry_pi.RASPBERRY_PI_CLONE
-        assert each.measure_command == 'uv run --locked --extra dev nox -s measure-staged'
+        assert each.measure_command == (
+            'uv run --locked --extra dev nox -s measure-staged -- --no-upload'
+        )
         # An unreachable Pi fails at once, never waiting at a password prompt
         assert 'BatchMode=yes' in each.script_runner
         # A Pi that drops off mid-run fails the hook rather than hanging it
@@ -1063,7 +1236,7 @@ def test_the_measuring_script_locks_before_the_checkout_and_archives_under_the_l
     script = measure_on_raspberry_pi.measure_script(
         raspberry_pi=raspberry_pi,
         commit='c' * 40,
-        ledger_directory=LEDGER,
+        outbox_directory=OUTBOX,
         code_tree='0123456789ab' + 'd' * 28,
     )
 
@@ -1072,8 +1245,10 @@ def test_the_measuring_script_locks_before_the_checkout_and_archives_under_the_l
     assert script.index(f'cd {raspberry_pi.clone_directory}') < script.index('git checkout')
     assert script.index('git checkout') < script.index('measured_head=$(git rev-parse HEAD)')
     assert script.index('measured_head=') < script.index('tar -cf -')
-    # Only the pushed tree's row files and history rows are listed for the archive
-    assert f"'{LEDGER}/0123456789ab-*.json' '{LEDGER}/history-*.json'" in script
+    # Only the outbox's files of the pushed tree and history rows are listed for the archive
+    assert "-name '0123456789ab-*.json' -o -name 'history-*.json'" in script
+    assert f'find {OUTBOX} ' in script
+    assert '--cached' not in script
     # Nothing in the script lets go of the lock before it exits: the script's shell opens it once
     # and never closes it (only the measurement's subshell goes without it)
     assert script.count('exec 9>>') == 1
@@ -1096,7 +1271,7 @@ def test_the_measurement_stops_the_ai_after_the_lock(raspberry_pi, stand_in_bin,
     script = measure_on_raspberry_pi.measure_script(
         raspberry_pi=raspberry_pi,
         commit='c' * 40,
-        ledger_directory=LEDGER,
+        outbox_directory=OUTBOX,
         code_tree='0123456789ab' + 'd' * 28,
     )
 
@@ -1171,5 +1346,5 @@ def test_main_measures_what_is_being_pushed(mocker, monkeypatch, environment, ex
     settings = load_project_settings(project_root=measure_on_raspberry_pi.PROJECT_ROOT)
     assert core.call_args.kwargs['commit_name'] == expected
     assert core.call_args.kwargs['raspberry_pis'] is measure_on_raspberry_pi.RASPBERRY_PIS
-    assert core.call_args.kwargs['ledger_directory'] == LEDGER
+    assert core.call_args.kwargs['outbox_directory'] == performance_store.DEFAULT_OUTBOX
     assert core.call_args.kwargs['code_tree_paths'] == settings.code_tree_paths
