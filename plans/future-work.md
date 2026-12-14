@@ -197,11 +197,12 @@ local branches are deleted. The decisions made on the way, for the record:
   longer share this (they hold each axis's latest value). Fix options for the owner: the same
   latest-value rule for transitions, or a trigger-aware check (the joystick layer cannot tell a
   trigger from a stick without the game's ActionMap).
-- **Input let go while the pause scene is up may stay held in the paused scene** (suspected
-  2026-12-13, by reading, not run; the sibling sweep of the bug above): the paused scene's own
-  ActionMap gets no events while the pause scene is active, so a key, button or stick let go
-  during the pause may stay held after the game resumes. Needs its own triage (a reproduction
-  through the real pause scene) before any fix.
+- **Input changed while the pause screen is up is lost to the paused game** (reproduced
+  2026-12-13, triage only; bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md):
+  a key, button, stick or hat let go on the pause screen stays held after the resume, and a
+  stick or hat pushed there reads at rest. Pinned by strict xfails in
+  tests/scenes/builtin_scenes/test_pause_screen.py. The dialog scenes share the path. The fix
+  waits for the owner's choice among the record's options.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 
