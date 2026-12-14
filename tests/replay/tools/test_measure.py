@@ -1513,11 +1513,19 @@ def test_a_known_rows_directory_that_is_not_a_directory_is_refused(
     assert not (tmp_path / 'fresh-rows').exists()
 
 
-@pytest.mark.parametrize('inside', ['rows-directory', 'pending-file'])
+@pytest.mark.parametrize(
+    'scenario',
+    list(
+        itertools.product(
+            ['measure', 'unmeasured'], ['command', 'game-flag'], ['rows-directory', 'pending-file']
+        )
+    ),
+)
 def test_a_known_rows_directory_holding_what_the_tool_writes_is_refused(
-    tmp_path, capfd, stand_in_game, stand_in_golden, inside
+    tmp_path, capfd, stand_in_game, stand_in_golden, scenario
 ):
     """The known directory is never written: no rows directory or pending file inside it."""
+    tool, front_end, inside = scenario
     project = write_stand_in_project(
         project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
     )
@@ -1529,15 +1537,24 @@ def test_a_known_rows_directory_holding_what_the_tool_writes_is_refused(
         arguments += ['--rows-directory', str(written)]
     else:
         arguments += ['--pending', str(known / 'pending.jsonl')]
+        if tool == 'measure':
+            arguments += ['--rows-directory', str(tmp_path / 'fresh-rows')]
+    if tool == 'measure':
+        arguments = ['--allow-dirty', *arguments]
     capfd.readouterr()
-
-    status = command.main(['unmeasured', *arguments, '--project-root', str(project)])
-    output = capfd.readouterr().err
+    if front_end == 'command':
+        status = command.main([tool, *arguments, '--project-root', str(project)])
+        output = capfd.readouterr().err
+    else:
+        status, output = run_game_flag(
+            game=stand_in_game, arguments=[f'--{tool}', *arguments], working_directory=project
+        )
 
     assert status == ExitCode.UNUSABLE_INPUT, output
     assert 'inside --known-rows-directory' in output
     assert not written.exists()
     assert not (known / 'pending.jsonl').exists()
+    assert not (tmp_path / 'fresh-rows').exists()
 
 
 @pytest.mark.parametrize('front_end', ['command', 'game-flag'])
