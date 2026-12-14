@@ -8,7 +8,6 @@ GameEngine.start() installs a game, so PauseScene reads the engine's own options
 
 import logging
 import re
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Self, override
 
 import pygame
@@ -32,6 +31,7 @@ from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
 from glitchygames.testing.keys import qwerty_scancode
+from glitchygames.transitions import FadeTransition
 from glitchygames.ui.dialogs import (
     ConfirmationChoice,
     ConfirmationDialogScene,
@@ -41,9 +41,10 @@ from glitchygames.ui.dialogs import (
 )
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 from tests.world.test_frame_integration import step
+from tests.world.test_transition_input import step_until_transition_ends
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from glitchygames.events.base import (
         ControllerAxisEvent,
@@ -711,7 +712,10 @@ class HeldInputGame(Game):
     It pauses on SPACE as ``Game`` does, keeps its hat's position from its events (ActionMap binds
     no hat) and the devices it was told of (``device_ids``, from ``on_input_device_added`` and
     ``on_input_device_removed``), and lists every input event it receives (``received``: its
-    type), so a test can tell which events reached it while the pause screen was up.
+    type), so a test can tell which events reached it while the pause screen was up. It keeps
+    each stick axis's and hat's latest value as the event gave it (``control_values``), and
+    forgets a device's values when the device goes, as a game that frees a player's controls
+    does; ``arrivals`` lists everything it was handed, device changes included, in order.
     """
 
     def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
@@ -730,10 +734,19 @@ class HeldInputGame(Game):
         # Mouse buttons held, from the releases each button's own handler and the generic one get
         self.mouse_buttons_held: set[int] = set()
         self.mouse_releases_by_handler: list[tuple[str, int]] = []
+        self.control_values: dict[tuple[int, int | None, int], object] = {}
+        self.arrivals: list[tuple[str, object]] = []
 
     def _take(self: Self, event: Any) -> None:
         self.received.append(event.type)
+        self.arrivals.append((
+            pygame.event.event_name(event.type),
+            event.dict.get('key', event.dict.get('button', event.dict.get('value'))),
+        ))
         self.actions.handle_event(event)
+
+    def _keep_value(self: Self, event: Any, *, number: int, value: object) -> None:
+        self.control_values[event.type, event.dict.get('instance_id'), number] = value
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:
@@ -769,30 +782,36 @@ class HeldInputGame(Game):
 
     @override
     def on_joy_axis_motion_event(self: Self, event: JoyAxisEvent) -> None:
-        """Feed the stick's motion to the ActionMap."""
+        """Feed the stick's motion to the ActionMap, and keep its value."""
         self._take(event)
+        self._keep_value(event, number=event.axis, value=event.value)
 
     @override
     def on_controller_axis_motion_event(self: Self, event: ControllerAxisEvent) -> None:
-        """Feed the stick's motion to the ActionMap."""
+        """Feed the stick's motion to the ActionMap, and keep its value."""
         self._take(event)
+        self._keep_value(event, number=event.axis, value=event.value)
 
     @override
     def on_joy_hat_motion_event(self: Self, event: JoyHatEvent) -> None:
         """Keep the hat's position."""
         self.received.append(event.type)
+        self.arrivals.append((pygame.event.event_name(event.type), tuple(event.value)))
         self.hat_position = tuple(event.value)
+        self._keep_value(event, number=event.hat, value=tuple(event.value))
 
     @override
     def on_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
         """Note the button held."""
         self.received.append(event.type)
+        self.arrivals.append((pygame.event.event_name(event.type), event.button))
         self.mouse_buttons_held.add(event.button)
 
     @override
     def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
         """Note the button let go."""
         self.received.append(event.type)
+        self.arrivals.append((pygame.event.event_name(event.type), event.button))
         self.mouse_buttons_held.discard(event.button)
         self.mouse_releases_by_handler.append(('generic', event.button))
 
@@ -826,12 +845,19 @@ class HeldInputGame(Game):
     @override
     def on_input_device_added(self: Self, *, device: InputDevice) -> None:
         """Note the device."""
+        self.arrivals.append(('device added', device.instance_id))
         self.device_ids.add(device.instance_id)
 
     @override
     def on_input_device_removed(self: Self, *, device: InputDevice) -> None:
-        """Forget the device."""
+        """Forget the device, and the values of its sticks and hats."""
+        self.arrivals.append(('device removed', device.instance_id))
         self.device_ids.discard(device.instance_id)
+        self.control_values = {
+            control: value
+            for control, value in self.control_values.items()
+            if control[1] != device.instance_id
+        }
 
 
 def _posted_key(*, event_type: int, key: int) -> pygame.event.Event:
@@ -846,7 +872,9 @@ def _space(event_type: int) -> pygame.event.Event:
     return _posted_key(event_type=event_type, key=pygame.K_SPACE)
 
 
-def _start_held_input_game(scene_manager: GoldenTraceSceneManager) -> HeldInputGame:
+def _start_held_input_game(
+    scene_manager: GoldenTraceSceneManager, *, game_class: type[HeldInputGame] = HeldInputGame
+) -> HeldInputGame:
     """Start HeldInputGame on the harness engine with the stand-in stick and pad plugged in.
 
     Returns:
@@ -854,7 +882,7 @@ def _start_held_input_game(scene_manager: GoldenTraceSceneManager) -> HeldInputG
 
     """
     _engine, game = _start_game(
-        scene_manager, game_class=HeldInputGame, engine_arguments=DIALOG_SIZED_ENGINE_ARGUMENTS
+        scene_manager, game_class=game_class, engine_arguments=DIALOG_SIZED_ENGINE_ARGUMENTS
     )
     assert isinstance(game, HeldInputGame)
     # Plugged in once the game runs: SDL announces each, as it does a hot plug
@@ -1102,6 +1130,16 @@ def _resume_from_the_pause_screen(scene_manager: GoldenTraceSceneManager, takeov
     step(scene_manager, _space(pygame.KEYUP))
 
 
+def _transition_back_from_the_pause_screen(
+    scene_manager: GoldenTraceSceneManager, takeover: Scene
+) -> None:
+    """Leave the pause screen for the paused game with a fade (``transition_to``, no unpause())."""
+    paused_game = required(scene_manager.previous_scene, what='the paused game')
+    takeover.transition_to(paused_game, FadeTransition(duration=0.25))
+    step(scene_manager)
+    step_until_transition_ends(scene_manager)
+
+
 def _opening(
     dialog: Callable[[HeldInputGame], Scene],
 ) -> Callable[[GoldenTraceSceneManager, HeldInputGame], None]:
@@ -1163,6 +1201,11 @@ def _confirmation_dialog(game: HeldInputGame, *, then: Callable[[], Scene | None
 HAND_BACKS = [
     pytest.param(_open_the_pause_screen, _resume_from_the_pause_screen, id='pause-screen'),
     pytest.param(
+        _open_the_pause_screen,
+        _transition_back_from_the_pause_screen,
+        id='pause-screen-then-transition-back',
+    ),
+    pytest.param(
         _opening(lambda game: InputConfirmationDialogScene(game, options=game.options)),
         _dismiss,
         id='input-dialog',
@@ -1214,8 +1257,8 @@ def _mouse_button(event_type: int, *, button: int = 1) -> pygame.event.Event:
     return pygame.event.Event(event_type, pos=MOUSE_CORNER, button=button, touch=False)
 
 
-def _is_mouse_left_held(game: HeldInputGame) -> bool:
-    return 1 in game.mouse_buttons_held
+def _left_mouse_button(event_type: int) -> pygame.event.Event:
+    return _mouse_button(event_type)
 
 
 def _removal_of(*, descriptor: DeviceDescriptor) -> list[pygame.event.Event]:
@@ -1228,95 +1271,167 @@ def _removal_of(*, descriptor: DeviceDescriptor) -> list[pygame.event.Event]:
     return removals
 
 
-def _is_walking(game: HeldInputGame) -> bool:
-    return game.actions.is_held(WALK_ACTION)
+ALL_ACTIONS = (WALK_ACTION, FIRE_ACTION, BLOCK_ACTION, MOVE_ACTION)
 
 
-def _is_firing(game: HeldInputGame) -> bool:
-    return game.actions.is_held(FIRE_ACTION)
+def _view(game: HeldInputGame) -> dict[str, object]:
+    """Return the game's view of the devices: what it holds and every value it kept.
+
+    Returns:
+        Its held actions, its stick action's value, each stick axis's and hat's value as the
+        events gave it, its hat, its mouse buttons held and its devices.
+
+    """
+    return {
+        'held': sorted(action for action in ALL_ACTIONS if game.actions.is_held(action)),
+        'move_axis_value': game.actions.axis_value(MOVE_ACTION),
+        'control_values': dict(game.control_values),
+        'hat_position': game.hat_position,
+        'mouse_buttons_held': sorted(game.mouse_buttons_held),
+        'device_ids': sorted(game.device_ids, key=str),
+    }
 
 
-def _is_blocking(game: HeldInputGame) -> bool:
-    return game.actions.is_held(BLOCK_ACTION)
+PRESS_TYPES = frozenset({
+    pygame.KEYDOWN,
+    pygame.MOUSEBUTTONDOWN,
+    pygame.JOYBUTTONDOWN,
+    pygame.CONTROLLERBUTTONDOWN,
+})
+RELEASE_TYPES = frozenset({
+    pygame.KEYUP,
+    pygame.MOUSEBUTTONUP,
+    pygame.JOYBUTTONUP,
+    pygame.CONTROLLERBUTTONUP,
+})
+# Each press type's release, so a press and its release name the same control
+PRESS_OF_RELEASE = {
+    pygame.KEYUP: pygame.KEYDOWN,
+    pygame.MOUSEBUTTONUP: pygame.MOUSEBUTTONDOWN,
+    pygame.JOYBUTTONUP: pygame.JOYBUTTONDOWN,
+    pygame.CONTROLLERBUTTONUP: pygame.CONTROLLERBUTTONDOWN,
+}
 
 
-def _is_moving(game: HeldInputGame) -> bool:
-    return game.actions.is_held(MOVE_ACTION)
+def _without_presses_made_during(
+    during: Sequence[pygame.event.Event],
+) -> list[pygame.event.Event]:
+    """Return the input made during a takeover that a game that never paused is compared with.
 
+    The owner's rule (2026-12-13): a press made during a takeover never reaches the game, nor
+    its release; everything else does.
 
-def _is_hat_pushed(game: HeldInputGame) -> bool:
-    return game.hat_position == HAT_PUSHED_RIGHT
+    Returns:
+        The events, without those presses and their releases.
+
+    """
+    pressed: set[tuple[int, object, object]] = set()
+    kept: list[pygame.event.Event] = []
+    for event in during:
+        number = event.dict.get('key', event.dict.get('button'))
+        if event.type in PRESS_TYPES:
+            pressed.add((event.type, event.dict.get('instance_id'), number))
+            continue
+        if event.type in RELEASE_TYPES:
+            control = (PRESS_OF_RELEASE[event.type], event.dict.get('instance_id'), number)
+            if control in pressed:
+                pressed.discard(control)
+                continue
+        kept.append(event)
+    return kept
 
 
 class InputKind(BaseModel):
-    """One kind of input, as the devices and the game see it.
+    """One kind of input, as the devices give it: held before a takeover, changed during it.
 
     Attributes:
-        pushed: The event that presses or pushes it.
-        released: The event that lets it go (back to rest).
-        is_pushed: Whether the game holds it.
-        is_press: True for a key or button (a press made during a takeover never acts after).
-        device: The device it is on (None: the keyboard, never unplugged).
+        before: What the game gets before the takeover (it holds the control).
+        let_go_during: Several changes during it, ending let go (at rest).
+        pushed_during: Several changes during it, ending pushed (a press made during, held).
+        moved_before_unplugged: Changes during it before its device is unplugged.
+        device: The device it is on (None: the keyboard or mouse, never unplugged).
 
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
 
-    pushed: pygame.event.Event
-    released: pygame.event.Event
-    is_pushed: Callable[[HeldInputGame], bool]
-    is_press: bool
+    before: tuple[pygame.event.Event, ...]
+    let_go_during: tuple[pygame.event.Event, ...]
+    pushed_during: tuple[pygame.event.Event, ...]
+    moved_before_unplugged: tuple[pygame.event.Event, ...]
     device: DeviceDescriptor | None
 
 
+def _button_kind(
+    press_and_release: Callable[[int], pygame.event.Event],
+    *,
+    press_type: int,
+    release_type: int,
+    device: DeviceDescriptor | None,
+) -> InputKind:
+    """Return a key's or button's kind: let go, pressed again and let go; or pressed during.
+
+    Returns:
+        The kind.
+
+    """
+    press, release = press_and_release(press_type), press_and_release(release_type)
+    return InputKind(
+        before=(press,),
+        let_go_during=(release, press, release),
+        pushed_during=(press, release, press),
+        moved_before_unplugged=(release, press),
+        device=device,
+    )
+
+
 INPUT_KINDS = {
-    'key': InputKind(
-        pushed=_key_right(pygame.KEYDOWN),
-        released=_key_right(pygame.KEYUP),
-        is_pushed=_is_walking,
-        is_press=True,
+    'key': _button_kind(
+        _key_right, press_type=pygame.KEYDOWN, release_type=pygame.KEYUP, device=None
+    ),
+    'mouse-button': _button_kind(
+        _left_mouse_button,
+        press_type=pygame.MOUSEBUTTONDOWN,
+        release_type=pygame.MOUSEBUTTONUP,
         device=None,
     ),
-    'mouse-button': InputKind(
-        pushed=_mouse_button(pygame.MOUSEBUTTONDOWN),
-        released=_mouse_button(pygame.MOUSEBUTTONUP),
-        is_pushed=_is_mouse_left_held,
-        is_press=True,
-        device=None,
-    ),
-    'joystick-button': InputKind(
-        pushed=_joystick_button(pygame.JOYBUTTONDOWN),
-        released=_joystick_button(pygame.JOYBUTTONUP),
-        is_pushed=_is_firing,
-        is_press=True,
+    'joystick-button': _button_kind(
+        _joystick_button,
+        press_type=pygame.JOYBUTTONDOWN,
+        release_type=pygame.JOYBUTTONUP,
         device=STAND_IN_STICK,
     ),
-    'controller-button': InputKind(
-        pushed=_controller_button(pygame.CONTROLLERBUTTONDOWN),
-        released=_controller_button(pygame.CONTROLLERBUTTONUP),
-        is_pushed=_is_blocking,
-        is_press=True,
+    'controller-button': _button_kind(
+        _controller_button,
+        press_type=pygame.CONTROLLERBUTTONDOWN,
+        release_type=pygame.CONTROLLERBUTTONUP,
         device=STAND_IN_PAD,
     ),
+    # Each stick and hat goes through several values; the last is never the first, and the
+    # values held are not all over the action's threshold, so the game's values tell them apart
     'joystick-axis': InputKind(
-        pushed=_joystick_stick_x(STICK_FULL_RIGHT),
-        released=_joystick_stick_x(STICK_AT_REST),
-        is_pushed=_is_moving,
-        is_press=False,
+        before=(_joystick_stick_x(STICK_FULL_RIGHT),),
+        let_go_during=tuple(
+            _joystick_stick_x(value) for value in (0.5, -0.75, 0.25, STICK_AT_REST)
+        ),
+        pushed_during=tuple(_joystick_stick_x(value) for value in (0.25, -0.5, 1.0, 0.75)),
+        moved_before_unplugged=tuple(_joystick_stick_x(value) for value in (0.5, -0.25)),
         device=STAND_IN_STICK,
     ),
     'controller-axis': InputKind(
-        pushed=_controller_stick_x(CONTROLLER_STICK_FULL_RIGHT),
-        released=_controller_stick_x(CONTROLLER_STICK_AT_REST),
-        is_pushed=_is_moving,
-        is_press=False,
+        before=(_controller_stick_x(CONTROLLER_STICK_FULL_RIGHT),),
+        let_go_during=tuple(
+            _controller_stick_x(value) for value in (16000, -24000, 8000, CONTROLLER_STICK_AT_REST)
+        ),
+        pushed_during=tuple(_controller_stick_x(value) for value in (8000, -16000, 32767, 24000)),
+        moved_before_unplugged=tuple(_controller_stick_x(value) for value in (16000, -8000)),
         device=STAND_IN_PAD,
     ),
     'hat': InputKind(
-        pushed=_hat(HAT_PUSHED_RIGHT),
-        released=_hat(HAT_CENTERED),
-        is_pushed=_is_hat_pushed,
-        is_press=False,
+        before=(_hat(HAT_PUSHED_RIGHT),),
+        let_go_during=tuple(_hat(position) for position in ((0, 1), (-1, 1), HAT_CENTERED)),
+        pushed_during=tuple(_hat(position) for position in ((0, 1), HAT_CENTERED, (-1, 0))),
+        moved_before_unplugged=tuple(_hat(position) for position in ((0, -1), (1, 1))),
         device=STAND_IN_STICK,
     ),
 }
@@ -1333,15 +1448,50 @@ INPUT_CHANGES = [
 ]
 
 
+def _changes_during(*, kind: InputKind, change: str) -> list[pygame.event.Event]:
+    """Return the events a change makes while the takeover is up, in order.
+
+    Returns:
+        The events.
+
+    """
+    if change == LET_GO_DURING:
+        return list(kind.let_go_during)
+    if change == PUSHED_DURING:
+        return list(kind.pushed_during)
+    device = required(kind.device, what="the unplugged input kind's device")
+    return [*kind.moved_before_unplugged, *_removal_of(descriptor=device)]
+
+
+def _view_of_a_game_that_never_paused(
+    scene_manager: GoldenTraceSceneManager,
+    *,
+    before: Sequence[pygame.event.Event],
+    during: Sequence[pygame.event.Event],
+) -> dict[str, object]:
+    """Run a new game through the same input with no takeover, and return its view.
+
+    Returns:
+        The view (``_view``) of a game that got ``before``, then ``during`` without the presses
+        made during the takeover and their releases.
+
+    """
+    game = _start_held_input_game(scene_manager)
+    for event in [*before, *_without_presses_made_during(during)]:
+        step(scene_manager, event)
+    return _view(game)
+
+
 class TestEveryHandBackEndsInTheDevicesRealState:
     """The class invariant: after any hand-back, the game's view is the devices' real state.
 
     For every scene that takes over and hands the game back (the pause screen; each dialog
-    scene, which goes back through the same hand-back) and every input kind changed while it
-    was up (let go, pushed, the device unplugged), the game holds exactly what the devices
-    hold, except a key or button pressed during the takeover (the owner, 2026-12-13: the resume
-    key is pressed there, and must never act in the game). An unplugged device is gone from the
-    game's devices. Bug record: bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md.
+    scene, which goes back through the same hand-back) and every input kind changed several
+    times while it was up (let go, pushed, the device unplugged), the game's view after the
+    hand-back (what it holds, each stick's and hat's value, its devices) is the view of a game
+    that never paused and got the same input, but for the presses made during the takeover and
+    their releases (the owner, 2026-12-13: the resume key is pressed there, and must never act
+    in the game). Bug record: bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md.
     """
 
     @pytest.fixture(autouse=True)
@@ -1354,38 +1504,35 @@ class TestEveryHandBackEndsInTheDevicesRealState:
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)
     @pytest.mark.parametrize(('kind_name', 'change'), INPUT_CHANGES)
-    def test_the_game_ends_in_the_devices_state(
+    def test_the_games_view_is_a_game_that_never_paused(
         self, isolated_scene_manager, open_takeover, hand_back, kind_name, change
     ):
         kind = INPUT_KINDS[kind_name]
+        during = _changes_during(kind=kind, change=change)
         game = _start_held_input_game(isolated_scene_manager)
-        if change != PUSHED_DURING:
-            step(isolated_scene_manager, kind.pushed)
-            if not kind.is_pushed(game):
-                pytest.fail(f'{kind_name} was never held before the takeover')
+        view_at_the_start = _view(game)
+        for event in kind.before:
+            step(isolated_scene_manager, event)
+        if _view(game) == view_at_the_start:
+            pytest.fail(f'{kind_name} was never held before the takeover')
         open_takeover(isolated_scene_manager, game)
         takeover = isolated_scene_manager.active_scene
         if takeover is game or takeover is None or not takeover.PAUSES_PREVIOUS_SCENE:
             pytest.fail(f'No takeover came up over the game, but {takeover}')
-        during = {
-            LET_GO_DURING: [kind.released],
-            PUSHED_DURING: [kind.pushed],
-            UNPLUGGED_DURING: _removal_of(descriptor=kind.device) if kind.device else [],
-        }[change]
-        step(isolated_scene_manager, *during)
+        for event in during:
+            step(isolated_scene_manager, event)
         hand_back(isolated_scene_manager, takeover)
         if isolated_scene_manager.active_scene is not game:
             pytest.fail(f'The takeover never handed the game back: {takeover}')
+        view_after_the_hand_back = _view(game)
+        assert game.device_ids == {device.instance_id for device in game.input_devices}
+
+        expected = _view_of_a_game_that_never_paused(
+            isolated_scene_manager, before=kind.before, during=during
+        )
         _draw_the_active_scene(isolated_scene_manager)
 
-        engine_device_ids = {device.instance_id for device in game.input_devices}
-        assert game.device_ids == engine_device_ids
-        if change == UNPLUGGED_DURING:
-            assert kind.device is not None
-            assert kind.device.instance_id not in game.device_ids
-        else:
-            device_ends_pushed = change == PUSHED_DURING
-            assert kind.is_pushed(game) is (device_ends_pushed and not kind.is_press)
+        assert view_after_the_hand_back == expected
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)
@@ -1413,6 +1560,232 @@ class TestEveryHandBackEndsInTheDevicesRealState:
 
         assert STAND_IN_STICK.instance_id in game.device_ids
         assert game.device_ids == {device.instance_id for device in game.input_devices}
+
+
+class PausesOnRightRelease(HeldInputGame):
+    """A game that asks for the pause screen when RIGHT is let go (a takeover on a release)."""
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """Pause on RIGHT's release, after keeping it."""
+        super().on_key_up_event(event)
+        if event.key == pygame.K_RIGHT:
+            self.pause()
+
+
+class TouchableSprite(Sprite):
+    """A sprite that lists the mouse releases the scene's hit test hands it."""
+
+    def __init__(self: Self, **kwargs: Any) -> None:
+        """Make the sprite, with no release handed to it."""
+        super().__init__(**kwargs)
+        self.releases: list[int] = []
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the release."""
+        self.releases.append(event.button)
+
+
+class ClickableGame(HeldInputGame):
+    """A game whose left-button release goes on to the base scene's sprite hit test."""
+
+    def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
+        """Put a touchable sprite under the mouse's corner."""
+        super().__init__(options=options)
+        self.touchable = TouchableSprite(x=0, y=0, width=8, height=8, groups=self.all_sprites)
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the release, then hit-test it against the sprites as the base scene does."""
+        super().on_left_mouse_button_up_event(event)
+        Scene.on_left_mouse_button_up_event(self, event)
+
+
+# Each way a takeover can start other than next_scene: a direct switch, and a transition
+def _switch_to_pause_screen(scene_manager: GoldenTraceSceneManager, game: HeldInputGame) -> None:
+    scene_manager.switch_to_scene(PauseScene(options=game.options))
+    step(scene_manager)
+
+
+def _transition_to_pause_screen(
+    scene_manager: GoldenTraceSceneManager, game: HeldInputGame
+) -> None:
+    game.transition_to(PauseScene(options=game.options), FadeTransition(duration=0.25))
+    step(scene_manager)
+    step_until_transition_ends(scene_manager)
+
+
+DIRECT_TAKEOVERS = [
+    pytest.param(_switch_to_pause_screen, id='switch-to-scene'),
+    pytest.param(_transition_to_pause_screen, id='transition-to'),
+]
+
+
+class TestTheHandBackDelivery:
+    """How what was kept reaches the game: once, in arrival order, however the takeover began.
+
+    bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md (the review's round).
+    """
+
+    @pytest.fixture(autouse=True)
+    def restore_key_repeat(self):
+        """A delete dialog's input box turns key repeat on for a key let go there; put it back."""
+        delay, interval = pygame.key.get_repeat()
+        yield
+        pygame.key.set_repeat(delay, interval)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)
+    def test_each_hand_back_delivers_once(self, isolated_scene_manager, open_takeover, hand_back):
+        game = _start_held_input_game(isolated_scene_manager)
+        step(isolated_scene_manager, _key_right(pygame.KEYDOWN), _controller_stick_x(32767))
+        open_takeover(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        arrivals_before_the_takeover = len(game.arrivals)
+        step(isolated_scene_manager, _key_right(pygame.KEYUP), _controller_stick_x(16000))
+        hand_back(isolated_scene_manager, takeover)
+        step(isolated_scene_manager)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        delivered = game.arrivals[arrivals_before_the_takeover:]
+        assert delivered.count((pygame.event.event_name(pygame.KEYUP), pygame.K_RIGHT)) == 1
+        assert delivered.count((pygame.event.event_name(pygame.CONTROLLERAXISMOTION), 16000)) == 1
+
+    @pytest.mark.draws_frames
+    def test_a_takeover_asked_for_during_the_delivery_keeps_its_own_input(
+        self, isolated_scene_manager
+    ):
+        """A delivered release that pauses again: the second pause keeps for the game too.
+
+        The review's probe: RIGHT's release, delivered at the resume, pauses the game again;
+        the joystick button let go on the second pause screen must not stay held after it.
+        """
+        game = _start_held_input_game(isolated_scene_manager, game_class=PausesOnRightRelease)
+        step(
+            isolated_scene_manager,
+            _key_right(pygame.KEYDOWN),
+            _joystick_button(pygame.JOYBUTTONDOWN),
+        )
+        if not game.actions.is_held(FIRE_ACTION):
+            pytest.fail('The joystick button was never held before the pause')
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _key_right(pygame.KEYUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, isolated_scene_manager.active_scene)
+        step(isolated_scene_manager)
+        second_pause = isolated_scene_manager.active_scene
+        if not isinstance(second_pause, PauseScene):
+            pytest.fail(f'The delivered release did not pause again: {second_pause}')
+
+        assert second_pause.takes_over_input
+        step(isolated_scene_manager, _joystick_button(pygame.JOYBUTTONUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, second_pause)
+        step(isolated_scene_manager)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is game
+        assert not game.actions.is_held(FIRE_ACTION)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)
+    def test_device_changes_arrive_in_their_place_among_the_input(
+        self, isolated_scene_manager, open_takeover, hand_back
+    ):
+        """A stick pushed, then its pad unplugged: the motion first, nothing of the pad after."""
+        game = _start_held_input_game(isolated_scene_manager)
+        open_takeover(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        arrivals_before_the_takeover = len(game.arrivals)
+        step(isolated_scene_manager, _controller_stick_x(16000))
+        step(isolated_scene_manager, *_removal_of(descriptor=STAND_IN_PAD))
+        hand_back(isolated_scene_manager, takeover)
+        step(isolated_scene_manager)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        delivered = game.arrivals[arrivals_before_the_takeover:]
+        motion = (pygame.event.event_name(pygame.CONTROLLERAXISMOTION), 16000)
+        removal = ('device removed', STAND_IN_PAD.instance_id)
+        assert motion in delivered
+        assert removal in delivered
+        assert delivered.index(motion) < delivered.index(removal)
+        assert STAND_IN_PAD.instance_id not in {
+            instance_id for _type, instance_id, _number in game.control_values
+        }
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('open_takeover', DIRECT_TAKEOVERS)
+    def test_a_takeover_started_without_next_scene_keeps_input_too(
+        self, isolated_scene_manager, open_takeover
+    ):
+        game = _start_held_input_game(isolated_scene_manager)
+        step(isolated_scene_manager, _key_right(pygame.KEYDOWN))
+        open_takeover(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        if not isinstance(takeover, PauseScene):
+            pytest.fail(f'The pause screen never came up over the game, but {takeover}')
+
+        assert takeover.takes_over_input
+        step(isolated_scene_manager, _key_right(pygame.KEYUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, takeover)
+        step(isolated_scene_manager)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is game
+        assert not game.actions.is_held(WALK_ACTION)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'debug_key',
+        [
+            # F3 shows the overlay for a frame: its performance panel draws measured frame times
+            pytest.param(
+                pygame.K_F3,
+                marks=pytest.mark.frames_vary(reason='the debug overlay draws measured times'),
+                id='F3',
+            ),
+            pytest.param(pygame.K_F4, id='F4'),
+        ],
+    )
+    def test_a_debug_key_pressed_on_the_pause_screen_is_never_the_games(
+        self, isolated_scene_manager, debug_key
+    ):
+        """F3 and F4 pressed and let go on the pause screen: no release of theirs is delivered."""
+        game = _start_held_input_game(isolated_scene_manager)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        arrivals_before_the_takeover = len(game.arrivals)
+        for _ in range(2):  # Twice: the overlay ends as it began
+            step(isolated_scene_manager, _posted_key(event_type=pygame.KEYDOWN, key=debug_key))
+            step(isolated_scene_manager, _posted_key(event_type=pygame.KEYUP, key=debug_key))
+        _resume_from_the_pause_screen(isolated_scene_manager, takeover)
+        step(isolated_scene_manager)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        delivered = game.arrivals[arrivals_before_the_takeover:]
+        assert (pygame.event.event_name(pygame.KEYUP), debug_key) not in delivered
+
+    @pytest.mark.draws_frames
+    def test_a_kept_mouse_release_is_not_hit_tested_against_the_games_sprites(
+        self, isolated_scene_manager
+    ):
+        """The owner's ruling (2026-12-13): the pointer's position was the takeover's."""
+        game = _start_held_input_game(isolated_scene_manager, game_class=ClickableGame)
+        assert isinstance(game, ClickableGame)
+        # Live, a release over the sprite reaches it: the hit test can be seen
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP))
+        if game.touchable.releases != [1]:
+            pytest.fail(f'A live release never reached the sprite: {game.touchable.releases}')
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, isolated_scene_manager.active_scene)
+        step(isolated_scene_manager)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert 1 not in game.mouse_buttons_held
+        assert game.mouse_releases_by_handler[-2:] == [('left', 1), ('generic', 1)]
+        assert game.touchable.releases == [1]
 
 
 # Each mouse button's own release handler, as the mouse manager calls it (none: only the generic)
