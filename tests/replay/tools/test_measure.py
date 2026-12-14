@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pygame
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from glitchygames.build_info import (
     BUILD_STAMP_FILE_NAME,
@@ -1011,6 +1013,82 @@ class TestClearingPublishedRows:
         assert not pending.exists()
         clear_published(pending_path=pending, published_text='')
         assert 'No pending rows' in capsys.readouterr().out
+
+    def test_unreadable_lines_stay_in_place_when_a_row_is_published(self, tmp_path, capsys):
+        """Only the published row's line goes: all other lines stay, byte for byte."""
+        pending = tmp_path / 'pending.jsonl'
+        published_row = ledger_row()
+        unpublished_row = ledger_row(measured_at='2026-10-24T09:00:00+00:00')
+        unreadable = ['{"not": "a row"}', 'not json at all']
+        row_lines = ledger_text(rows=[published_row, unpublished_row]).splitlines()
+        before = '\n'.join([row_lines[0], unreadable[0], row_lines[1], unreadable[1]]) + '\n'
+        pending.write_text(before, encoding='utf-8')
+        clear_published(pending_path=pending, published_text=ledger_text(rows=[published_row]))
+        expected = '\n'.join([unreadable[0], row_lines[1], unreadable[1]]) + '\n'
+        assert pending.read_text(encoding='utf-8') == expected
+        output = capsys.readouterr().out
+        assert '1 published row removed, 1 still pending' in output
+        assert '2 unreadable lines kept' in output
+
+    def test_a_file_with_only_an_unreadable_line_left_is_kept(self, tmp_path, capsys):
+        pending = tmp_path / 'pending.jsonl'
+        published_row = ledger_row()
+        row_line = ledger_text(rows=[published_row]).splitlines()[0]
+        pending.write_text(f'{row_line}\nnot json at all\n', encoding='utf-8')
+        clear_published(pending_path=pending, published_text=ledger_text(rows=[published_row]))
+        assert pending.read_text(encoding='utf-8') == 'not json at all\n'
+        assert '1 unreadable line kept' in capsys.readouterr().out
+
+    def test_blank_lines_are_not_data_and_do_not_keep_the_file(self, tmp_path):
+        pending = tmp_path / 'pending.jsonl'
+        published_row = ledger_row()
+        pending.write_text(f'\n{ledger_text(rows=[published_row])}\n  \n', encoding='utf-8')
+        clear_published(pending_path=pending, published_text=ledger_text(rows=[published_row]))
+        assert not pending.exists()
+
+    def test_no_unreadable_lines_means_no_unreadable_note(self, tmp_path, capsys):
+        pending = tmp_path / 'pending.jsonl'
+        pending.write_text(ledger_text(rows=[ledger_row()]), encoding='utf-8')
+        clear_published(pending_path=pending, published_text='')
+        assert 'unreadable line' not in capsys.readouterr().out
+
+    @settings(max_examples=50, deadline=None)
+    @given(
+        lines=st.lists(
+            st.one_of(
+                st.tuples(st.just('row'), st.booleans()),
+                st.tuples(
+                    st.just('junk'), st.sampled_from(['not json', '{"not": "a row"}', '[1]'])
+                ),
+            ),
+            min_size=1,
+            max_size=8,
+        )
+    )
+    def test_lines_after_are_lines_before_minus_the_published_rows(self, tmp_path_factory, lines):
+        """Conservation: a clear removes exactly the published rows' lines, nothing else."""
+        pending = tmp_path_factory.mktemp('pending') / 'pending.jsonl'
+        before: list[str] = []
+        published_rows = []
+        kept: list[str] = []
+        for index, (kind, detail) in enumerate(lines):
+            if kind == 'junk':
+                before.append(detail)
+                kept.append(detail)
+                continue
+            row = ledger_row(measured_at=f'2026-10-24T09:{index:02d}:00+00:00')
+            row_line = ledger_text(rows=[row]).splitlines()[0]
+            before.append(row_line)
+            if detail:
+                published_rows.append(row)
+            else:
+                kept.append(row_line)
+        pending.write_text('\n'.join(before) + '\n', encoding='utf-8')
+        clear_published(pending_path=pending, published_text=ledger_text(rows=published_rows))
+        if kept:
+            assert pending.read_text(encoding='utf-8').splitlines() == kept
+        else:
+            assert not pending.exists()
 
     def test_rows_from_uncommitted_changes_stay_pending_after_a_publish(self, tmp_path):
         """A publish takes only clean rows, so the trial stays local and pending."""

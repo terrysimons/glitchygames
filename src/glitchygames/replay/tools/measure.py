@@ -92,6 +92,7 @@ from glitchygames.bundled_demos import BUNDLED_DEMO_DIRECTORY_NAME, DEMO_SUFFIX,
 from glitchygames.code_tree import commit_has_landed, landed_ref_exists
 from glitchygames.exit_codes import ExitCode
 from glitchygames.machine_state import current_machine_state
+from glitchygames.output_files import write_text_whole
 from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 from glitchygames.recording_metrics import (
     UnreadableRowFileError,
@@ -101,11 +102,11 @@ from glitchygames.recording_metrics import (
     ledger_rows_from_rebaseline,
     merge_ledgers,
     parse_ledger,
+    parse_ledger_line,
     published_ledger_text,
     read_ledger_file,
     read_row_files,
     read_row_files_recursively,
-    write_ledger_file,
     write_row_files,
 )
 from glitchygames.replay.processing import machine_description
@@ -957,15 +958,33 @@ def clear_published(*, pending_path: Path, published_text: str) -> None:
         sys.stdout.write(f'No pending rows in {pending_path}\n')
         return
     published_keys = {row.key for row in parse_ledger(text=published_text).rows}
-    remaining = [row for row in pending if row.key not in published_keys]
-    if remaining:
-        write_ledger_file(path=pending_path, rows=remaining)
+    # Filter the file's own lines: only a line whose row is published goes. Every other line,
+    # including one that can't be read (a cut-short line, a newer schema's row), stays as it is.
+    # See the bug record clear-published-drops-unreadable-pending-lines (2026-12-13).
+    kept_lines: list[str] = []
+    unreadable_kept = 0
+    for line in pending_path.read_text(encoding='utf-8').splitlines(keepends=True):
+        if not line.strip():
+            continue
+        row = parse_ledger_line(line=line)
+        if row is not None and row.key in published_keys:
+            continue
+        if row is None:
+            unreadable_kept += 1
+        kept_lines.append(line if line.endswith('\n') else f'{line}\n')
+    if kept_lines:
+        write_text_whole(destination=pending_path, text=''.join(kept_lines))
     else:
         pending_path.unlink()
-    removed = len(pending) - len(remaining)
+    removed = len(pending) - (len(kept_lines) - unreadable_kept)
+    note = (
+        f', {unreadable_kept} unreadable line{"" if unreadable_kept == 1 else "s"} kept'
+        if unreadable_kept
+        else ''
+    )
     sys.stdout.write(
         f'{removed} published row{"" if removed == 1 else "s"} removed, '
-        f'{len(remaining)} still pending in {pending_path}\n'
+        f'{len(pending) - removed} still pending in {pending_path}{note}\n'
     )
 
 
