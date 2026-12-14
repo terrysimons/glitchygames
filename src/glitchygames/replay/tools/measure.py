@@ -104,7 +104,6 @@ from glitchygames.recording_metrics import (
     parse_ledger,
     parse_ledger_line,
     published_ledger_text,
-    read_ledger_file,
     read_row_files,
     read_row_files_recursively,
     write_row_files,
@@ -218,7 +217,7 @@ class UnreadableLedgerError(ValueError):
     """A ledger file that exists but can't be read (no permission, not UTF-8), with its path.
 
     Every tool that reads the pending ledger reports it as ``ExitCode.UNUSABLE_INPUT`` with this
-    message: ``measure``, ``unmeasured`` and ``clear-published`` (``read_pending_ledger``) and
+    message: ``measure``, ``unmeasured`` and ``clear-published`` (``read_pending_text``) and
     ``performance-pages`` (glitchygames/replay/tools/performance_pages.py).
     """
 
@@ -724,6 +723,25 @@ def _write_new_rows(
     return new_rows
 
 
+def read_pending_text(*, path: Path) -> str:
+    """Read the pending ledger's text (a missing one is empty): the one read of that file.
+
+    Args:
+        path: The pending ledger.
+
+    Returns:
+        Its text, read in plain text mode.
+
+    Raises:
+        UnreadableLedgerError: If it exists but can't be read (no permission, not UTF-8).
+
+    """
+    try:
+        return path.read_text(encoding='utf-8') if path.is_file() else ''
+    except (OSError, UnicodeDecodeError) as error:
+        raise UnreadableLedgerError(path=path, cause=error) from error
+
+
 def read_pending_ledger(*, path: Path) -> list[LedgerRow]:
     """Read the pending ledger's rows (a missing one has none).
 
@@ -733,14 +751,11 @@ def read_pending_ledger(*, path: Path) -> list[LedgerRow]:
     Returns:
         Its rows.
 
-    Raises:
-        UnreadableLedgerError: If it exists but can't be read (no permission, not UTF-8).
+    A pending ledger that exists but can't be read raises ``read_pending_text``'s
+    ``UnreadableLedgerError``.
 
     """
-    try:
-        return list(read_ledger_file(path=path).rows)
-    except (OSError, UnicodeDecodeError) as error:
-        raise UnreadableLedgerError(path=path, cause=error) from error
+    return list(parse_ledger(text=read_pending_text(path=path)).rows)
 
 
 def known_rows(
@@ -949,17 +964,12 @@ def clear_published(*, pending_path: Path, published_text: str) -> None:
         pending_path: The pending ledger (removed when no row is left).
         published_text: The published ledger's text (after the publish).
 
-    Raises:
-        UnreadableLedgerError: If the pending ledger exists but can't be read (no permission, not
-            UTF-8), before anything is changed.
+    A pending ledger that exists but can't be read raises ``read_pending_text``'s
+    ``UnreadableLedgerError``, before anything is changed.
 
     """
-    try:
-        # One read (plain text mode, so a CRLF is already a newline) gives the filter and every
-        # count, so a row appended meanwhile can't skew them
-        text = pending_path.read_text(encoding='utf-8') if pending_path.is_file() else ''
-    except (OSError, UnicodeDecodeError) as error:
-        raise UnreadableLedgerError(path=pending_path, cause=error) from error
+    # One read gives the filter and every count, so a row appended meanwhile can't skew them
+    text = read_pending_text(path=pending_path)
     published_keys = {row.key for row in parse_ledger(text=published_text).rows}
     # Filter the file's own lines: only a line whose row is published goes. Every other line,
     # including one that can't be read (a cut-short line, a newer schema's row), stays as it is.

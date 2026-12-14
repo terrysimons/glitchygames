@@ -29,16 +29,17 @@
   loses what was skipped.
 - **Fix**: `clear_published` now filters the file's own lines. Only a line whose parsed row's key
   is in the published ledger is dropped; every other line (other rows and unreadable lines) is
-  kept in order, line for line (in plain text mode; a CRLF reads as a newline). The file is read once, and lines end at a newline only (a form feed or U+2028 inside an unreadable
-  line does not split it). Decided treatment of the edges: blank lines are dropped (they hold no
-  data) and the final line always gets its line break. A ledger of only unreadable lines is left
-  untouched and the tool says so. The file is removed only when no line is left. The summary names the
-  unreadable lines kept (", 2 unreadable lines kept"). Lines are read by the new
-  `recording_metrics.parse_ledger_line`, which `parse_ledger` now also uses (one parsing path).
-  The rewrite goes through `write_text_whole`, as `write_ledger_file` did. Exit behavior is
-  unchanged. Regression tests (failed first) in `tests/replay/tools/test_measure.py`,
-  `TestClearingPublishedRows`, including a Hypothesis conservation property: lines after = lines
-  before minus exactly the published rows' lines.
+  kept in order, line for line (in plain text mode; a CRLF reads as a newline). The file is read
+  once (`read_pending_text`, shared with `read_pending_ledger`), and lines end at a newline only
+  (a form feed or U+2028 inside an unreadable line does not split it). Decided treatment of the
+  edges: blank lines are dropped (they hold no data) and the final line always gets its line
+  break. A ledger of only unreadable lines is left untouched and the tool says so. The file is
+  removed only when no line is left. The summary names the unreadable lines kept (", 2 unreadable
+  lines kept"). Lines are read by the new `recording_metrics.parse_ledger_line`, which
+  `parse_ledger` now also uses (one parsing path). The rewrite goes through `write_text_whole`,
+  as `write_ledger_file` did. Exit behavior is unchanged. Regression tests (failed first) in
+  `tests/replay/tools/test_measure.py`, `TestClearingPublishedRows`, including a Hypothesis
+  conservation property: lines after = lines before minus exactly the published rows' lines.
 - **Sweep**: every writer that starts from `parse_ledger`, `read_ledger_file`,
   `read_pending_ledger` or `LedgerParse.rows` in `src/` and `scripts/`: only `clear_published`
   rewrote a file from a lenient parse. `scripts/performance_store.py` (upload) was fixed earlier

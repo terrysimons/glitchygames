@@ -2176,12 +2176,7 @@ def unreadable_pending_ledger(request, tmp_path, monkeypatch, mocker) -> Path:
     pending.parent.mkdir()
     if request.param == 'not permitted':
         pending.write_text(ledger_text(rows=[ledger_row()]), encoding='utf-8')
-        mocker.patch.object(
-            measure,
-            'read_ledger_file',
-            side_effect=PermissionError(errno.EACCES, 'Permission denied', str(pending)),
-        )
-        # clear-published reads the file itself (once), not through read_ledger_file
+        # One injection point: every tool reads the pending ledger through read_pending_text
         original_read_text = Path.read_text
 
         def read_text_without_permission(self, *args, **kwargs):
