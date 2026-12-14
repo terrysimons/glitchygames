@@ -83,7 +83,10 @@ layout", "The Mac, by hand", "Tests": row_key, account check, upload). Master pl
   `HISTORY_TREE = 'history'`; `class UnkeyableRowError(ValueError)`;
   `platform_slug(*, machine: str) -> str`;
   `machine_prefix(*, platform: str, machine_slug: str, code_tree: str) -> str` (ends in `/`);
-  `row_key(*, row: LedgerRow) -> str`;
+  `row_key(*, row: LedgerRow) -> str`; `is_code_tree_part(code_tree: str) -> bool`, the one
+  rule `machine_prefix` (so `row_key`) and `parse_row_key` share: 40 lower-case hex digits or
+  `history`, so nothing is written to the write-once bucket under a key the readers refuse
+  (decided 2026-12-13, final review);
   `this_machine_prefix(*, code_tree: str) -> str` (from `measure.this_machine()` and
   `processing.machine_description()`, so a job can list its prefix before it has rows);
   `class RowKeyParts(BaseModel)` and `parse_row_key(*, key: str) -> RowKeyParts` (platform,
@@ -182,13 +185,23 @@ layout", "The Mac, by hand", "Tests": row_key, account check, upload). Master pl
   - `upload_rows(*, outbox: Path, bucket: RowBucket, store_target: StoreTarget, credentials:
     CredentialSource) -> UploadResult`: `check_account` first; each row file's rows keyed and put; a file is deleted
     only when all its rows were uploaded or already there with the same bytes.
-  - `sync_down(*, bucket: RowBucket, destination: Path, prefix: str = 'replay-rows/') ->
-    SyncResult` (`downloaded: int`, `kept: int`, `total: int`): mirrors keys under `prefix` to
-    `destination/<key>`; an object whose local file exists with the same SHA-256 (`sha256_of`) is
-    kept; `history/v1/placements.jsonl` is synced too when present (master plan, decided 2).
+  - `sync_down(*, bucket: RowBucket, destination: Path, prefix: str = 'replay-rows/',
+    include_placements: bool = False) -> SyncResult` (`downloaded: int`, `kept: int`, `total:
+    int`): mirrors keys under `prefix` to `destination/<key>`; an object whose local file exists
+    with the same SHA-256 (`sha256_of`) is kept; `history/v1/placements.jsonl` is synced too when
+    present only with `include_placements=True`, which only the docs build's sync passes (the read
+    role, sub-plan 5; master plan, decided 2). Decided 2026-12-13 (final review): the write role
+    cannot read `history/*`, so a measuring sync never asks for it.
+  - `prefix_directory(*, mirror: Path, prefix: str) -> Path`: where `sync_down` puts a prefix's
+    keys, the known directory a measuring run hands the engine.
+  - `upload_and_report(*, store_target, outbox, label, credentials, bucket_opener=None) -> int`:
+    the one upload-and-report path (`performance-upload`, `measure-staged`,
+    `measure-on-raspberry-pi`): `SERVICE_UNAVAILABLE` when the store cannot be used (rows stay,
+    `nox -s performance-upload` named), `UNUSABLE_INPUT` for a refused file or a conflict.
+    Decided 2026-12-13 (final review): one shared function, no per-tool copies.
   - `main(arguments: list[str] | None = None) -> int` with subcommands `upload [--outbox PATH]
     [--credentials profile|web-identity]` and `sync [--destination PATH] [--prefix PREFIX]
-    [--credentials ...]`; run as `uv run python -m scripts.performance_store`. Every subcommand
+    [--include-placements] [--credentials ...]`; run as `uv run python -m scripts.performance_store`. Every subcommand
     starts with `target()` and exits non-zero naming a missing setting.
 
 - [ ] **Step 1: Write the failing tests** (all on `RowBucketFake`, account check patched to pass):
@@ -227,7 +240,7 @@ layout", "The Mac, by hand", "Tests": row_key, account check, upload). Master pl
   (skipped with a notice when not logged in: it then measures what the outbox lacks);
   `glitchygames measure
   --code-tree T --rows-directory <outbox> --known-rows-directory <known> --allow-dirty`; then,
-  when `upload`, `upload_rows`. Command line: `--no-upload` (the Pi clone's run; Task 5).
+  when `upload`, `upload_and_report`. Command line: `--no-upload` (the Pi clone's run; Task 5).
   The staging code, `_stage`, `_is_partial_commit` and the partial-commit refusal go (nothing is
   staged any more); the untracked-measured-files refusal stays. The docstring is rewritten: no
   "hook", no staging.
@@ -261,7 +274,7 @@ layout", "The Mac, by hand", "Tests": row_key, account check, upload). Master pl
 - Test: `tests/test_measure_on_raspberry_pi.py`
 
 **Interfaces:**
-- Consumes: Task 4's `--no-upload`, Task 3's `upload_rows`.
+- Consumes: Task 4's `--no-upload`, Task 3's `upload_and_report`.
 - The checks on fetched rows stay as they are (names and `code_tree` against the commit's tree);
   `_stage_rows` is replaced by writing into the outbox.
 
