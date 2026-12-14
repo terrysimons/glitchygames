@@ -155,15 +155,38 @@ _AXIS_MOTION_EVENT_TYPES: frozenset[int] = frozenset({
     pygame.JOYAXISMOTION,
     pygame.CONTROLLERAXISMOTION,
 })
-_HAT_CENTRED: tuple[int, int] = (0, 0)
+_HAT_CENTERED: tuple[int, int] = (0, 0)
+
+
+def is_motion_back_to_rest(event: pygame.event.Event) -> bool:
+    """Report whether an event is motion back to rest: a release of a held stick or hat.
+
+    An axis motion inside ActionMap's DEFAULT_DEADZONE (the value ActionMap treats as zero) or a
+    hat at (0, 0). Every filter that drops motion keeps these, so held-input state (ActionMap, a
+    game's own stick or hat) is never left stuck: a transition delivers them
+    (``is_discarded_during_transition``), a playback scope holds them for the live game
+    (``replay/playback.py``, ``PlaybackSources._sort_player_event``).
+
+    Args:
+        event: A raw pygame event.
+
+    Returns:
+        True for a stick back at rest or a centered hat.
+
+    """
+    if event.type in _AXIS_MOTION_EVENT_TYPES:
+        position = normalized_axis_value(event_type=event.type, value=event.value)
+        return abs(position) < DEFAULT_DEADZONE
+    if event.type == pygame.JOYHATMOTION:
+        return tuple(event.value) == _HAT_CENTERED
+    return False
 
 
 def is_discarded_during_transition(event: pygame.event.Event) -> bool:
     """Report whether a transition frame drops this event.
 
     Presses and motion (TRANSITION_DISCARDED_EVENT_TYPES) are dropped, except motion back to
-    neutral, which releases a held stick or hat: an axis inside ActionMap's DEFAULT_DEADZONE
-    (the value ActionMap treats as zero) or a hat at (0, 0).
+    rest (``is_motion_back_to_rest``), which releases a held stick or hat.
 
     Args:
         event: A raw pygame event.
@@ -172,14 +195,7 @@ def is_discarded_during_transition(event: pygame.event.Event) -> bool:
         True if the event is dropped, False if it is delivered.
 
     """
-    if event.type not in TRANSITION_DISCARDED_EVENT_TYPES:
-        return False
-    if event.type in _AXIS_MOTION_EVENT_TYPES:
-        position = normalized_axis_value(event_type=event.type, value=event.value)
-        return abs(position) >= DEFAULT_DEADZONE
-    if event.type == pygame.JOYHATMOTION:
-        return tuple(event.value) != _HAT_CENTRED
-    return True
+    return event.type in TRANSITION_DISCARDED_EVENT_TYPES and not is_motion_back_to_rest(event)
 
 
 def required_scene(*, next_scene: object) -> Scene | None:
@@ -2474,8 +2490,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         installed doors' latest), and makes the stashed live scene active again without setting it
         up again (its snap mode, the event proxies, the caption and a full redraw), with no shake or
         rumble carried out. The events the scope held for the live game (its own posts, the player's
-        releases, device events and the notifications of ``PLAYBACK_HELD_EVENT_TYPES``) are
-        delivered before the next pump in the order they
+        releases, a stick or hat back at rest, device events and the notifications of
+        ``PLAYBACK_HELD_EVENT_TYPES``) are delivered before the next pump in the order they
         were pumped (``sources.redeliver_events``), unless the run is ending (dropped: no frame
         follows). A ``then`` other than the live scene is then switched to normally (the live scene
         is cleaned up as it is left), unless the run is ending.

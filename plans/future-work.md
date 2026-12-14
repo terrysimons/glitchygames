@@ -180,14 +180,15 @@ local branches are deleted. The decisions made on the way, for the record:
   for the display, clipboard, locale and keymap events. Give it the same debug-log default (and
   look at the other types a plain `Scene` leaves to the stubs that arrive regardless: APP_*,
   JOYDEVICEADDED/REMOVED, DROP*).
-- **A stick or hat let go during a demo or instant replay stays held** (found 2026-12-13, the
-  round-1 re-review of `feature/route-display-clipboard-keymap-events`; predates it): a playback
-  scope drops motion back to neutral, which a transition delivers as a release, so an
-  `ActionMap` axis action pushed before the scope stays held after it. Pinned by strict xfails
-  (`TestHeldInputLetGoDuringAScope`); fix options and the recommendation in
-  bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md. Suspected sibling, not
-  yet run: input let go while the pause scene is up never reaches the paused scene's own
-  ActionMap.
+- ~~**A stick or hat let go during a demo or instant replay stays held**~~ Fixed 2026-12-13 on
+  `feature/route-display-clipboard-keymap-events`: a playback scope holds motion back to rest
+  as a release, by the check transitions use (`is_motion_back_to_rest`);
+  bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
+- **Input let go while the pause scene is up may stay held in the paused scene** (suspected
+  2026-12-13, by reading, not run; the sibling sweep of the bug above): the paused scene's own
+  ActionMap gets no events while the pause scene is active, so a key, button or stick let go
+  during the pause may stay held after the game resumes. Needs its own triage (a reproduction
+  through the real pause scene) before any fix.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

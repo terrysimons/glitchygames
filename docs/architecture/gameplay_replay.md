@@ -1223,7 +1223,8 @@ engine run (`src/glitchygames/replay/playback.py`'s docstring is the contract): 
 rebuilt from its start (see Scene starts above) on scoped doors that serve the recording, the
 live scene is stashed untouched, saves are a sandbox, the random streams, clocks and FPS timer
 are put back afterwards, and the live game's own posts and the player's releases (MIDI note-offs
-among them), device events, window, app, clipboard, locale and keyboard layout changes, and where
+among them, and a stick or hat let go: motion back to rest, as a transition delivers it), device
+events, window, app, clipboard, locale and keyboard layout changes, and where
 each MIDI control was left, are held and handed back when the scope ends. The live controllers and MIDI ports wait while the scope holds stand-ins
 of its own, so nothing it rumbles or writes reaches a device. A `--record-trace` session that
 plays a scope records it, and replays it exactly. An error inside the scope ends the scope
