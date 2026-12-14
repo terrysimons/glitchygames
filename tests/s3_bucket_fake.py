@@ -8,7 +8,11 @@ Built from S3's contract, not from what a caller assumes:
   continuation token while more remain. ``list_keys`` follows the pages itself (the caller sees
   the whole list, as with ``Boto3RowBucket``), so paging is exercised here: each page is a
   ``list_page`` entry in ``calls``, and a test can count them.
-- ``sha256_of`` is the object's stored SHA-256 checksum (hex here; S3 sends it base64).
+- ``sha256_of`` is the object's stored SHA-256 checksum (hex here; S3 sends it base64), or None
+  for a bucket made ``without_checksum`` (an object stored without one: callers compare bytes).
+- A ``denied_prefixes`` key answers a get, a HEAD or a put with HTTP 403, as S3 does a role
+  without that permission (the write role cannot read ``history/*``). Listing is never denied by
+  prefix: the stack grants ``s3:ListBucket`` on the whole bucket.
 """
 
 from __future__ import annotations
@@ -16,7 +20,12 @@ from __future__ import annotations
 import hashlib
 from typing import Final
 
-from scripts.performance_store import MissingRowError
+from scripts.performance_store import (
+    ACCESS_DENIED_STATUS,
+    MissingRowError,
+    ResponseDetails,
+    StoreRequestError,
+)
 
 LIST_PAGE_SIZE: Final = 1000
 
@@ -26,14 +35,35 @@ class RowBucketFake:
 
     Attributes:
         objects: Key to body.
-        calls: Every call made, as ``(method name, arguments)``, in order.
+        calls: Every call made, as ``(method name, arguments)``, in order (a denied one too).
+        denied_prefixes: Keys under these answer get, HEAD and put with HTTP 403.
+        without_checksum: Whether objects hold no SHA-256 checksum (``sha256_of`` answers None).
 
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, denied_prefixes: tuple[str, ...] = (), without_checksum: bool = False
+    ) -> None:
         """Start with an empty bucket."""
         self.objects: dict[str, bytes] = {}
         self.calls: list[tuple[str, dict[str, object]]] = []
+        self.denied_prefixes = denied_prefixes
+        self.without_checksum = without_checksum
+
+    def _refuse_if_denied(self, *, operation: str, key: str) -> None:
+        """Answer 403 for a key under a denied prefix, as S3 does.
+
+        Raises:
+            StoreRequestError: The key is under a denied prefix.
+
+        """
+        if key.startswith(self.denied_prefixes):
+            raise StoreRequestError(
+                operation=operation,
+                subject=key,
+                reason='AccessDenied',
+                details=ResponseDetails(http_status=ACCESS_DENIED_STATUS),
+            )
 
     def put_if_absent(self, *, key: str, body: bytes) -> bool:
         """Store the body unless the key exists (S3's ``If-None-Match: *``).
@@ -43,6 +73,7 @@ class RowBucketFake:
 
         """
         self.calls.append(('put_if_absent', {'key': key, 'body': body}))
+        self._refuse_if_denied(operation='put', key=key)
         if key in self.objects:
             return False
         self.objects[key] = body
@@ -59,6 +90,7 @@ class RowBucketFake:
 
         """
         self.calls.append(('get', {'key': key}))
+        self._refuse_if_denied(operation='get', key=key)
         if key not in self.objects:
             raise MissingRowError(key)
         return self.objects[key]
@@ -109,13 +141,16 @@ class RowBucketFake:
         """Return the object's stored SHA-256 checksum, hex.
 
         Returns:
-            The checksum.
+            The checksum, or None for a bucket made ``without_checksum``.
 
         Raises:
             MissingRowError: The key does not exist (S3's 404 on a HEAD).
 
         """
         self.calls.append(('sha256_of', {'key': key}))
+        self._refuse_if_denied(operation='head', key=key)
         if key not in self.objects:
             raise MissingRowError(key)
+        if self.without_checksum:
+            return None
         return hashlib.sha256(self.objects[key]).hexdigest()

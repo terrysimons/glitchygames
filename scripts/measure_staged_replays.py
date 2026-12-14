@@ -22,10 +22,12 @@ The flow:
    leave the mirror) refuses the run, naming it, before anything is measured.
 3. ``glitchygames measure`` writes the rows the known directory and the outbox lack into the
    outbox (``.cache/performance-outbox``), which is never inside the known directory.
-4. The outbox is uploaded (``performance_store.upload_rows``). A failed upload (offline, logged
-   out) leaves every row in the outbox, says so, names ``nox -s performance-upload`` (which
-   uploads it later) and exits non-zero. ``--no-upload`` stops after step 3 (the Raspberry Pi
-   clones, whose rows scripts/measure_on_raspberry_pi.py copies back).
+4. The outbox is uploaded (``performance_store.upload_and_report``, the path every uploader
+   reports through). A failed upload (offline, logged out) leaves every row in the outbox, says
+   so, names ``nox -s performance-upload`` (which uploads it later) and exits non-zero; a
+   different row already stored under a key exits ``UNUSABLE_INPUT`` (a retry cannot help).
+   ``--no-upload`` stops after step 3 (the Raspberry Pi clones, whose rows
+   scripts/measure_on_raspberry_pi.py copies back).
 
 Refused when measuring is needed and the result could not be told from the checkout: untracked
 files under the measured paths (they would be measured though not committed). A missing
@@ -47,7 +49,7 @@ import contextlib
 import io
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 from glitchygames.code_tree import staged_code_tree, untracked_measured_files
 from glitchygames.exit_codes import ExitCode
@@ -57,13 +59,11 @@ from scripts import performance_store
 from scripts.performance_store import (
     DEFAULT_MIRROR,
     DEFAULT_OUTBOX,
-    ConflictingRowError,
     CredentialSource,
     CredentialsUnavailableError,
     MissingTargetSettingError,
     StoreRequestError,
     UnkeyableRowError,
-    WrongAccountError,
 )
 
 if TYPE_CHECKING:
@@ -72,14 +72,6 @@ if TYPE_CHECKING:
     from scripts.performance_store import RowBucket, StoreTarget
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-UPLOAD_SESSION_COMMAND: Final = 'nox -s performance-upload'
-# What stops a sync or an upload without being a bug: the rows stay where they are
-STORE_FAILURES: Final = (
-    ConflictingRowError,
-    CredentialsUnavailableError,
-    StoreRequestError,
-    WrongAccountError,
-)
 
 
 def glitchygames(*, arguments: list[str]) -> int:
@@ -214,7 +206,10 @@ def _sync_known_rows(
     """
     try:
         bucket = _open_store(bucket_opener=bucket_opener, store_target=store_target)
-        performance_store.sync_down(bucket=bucket, destination=mirror, prefix=prefix)
+        # The write role cannot read history/*: a measuring sync never asks for the placements
+        performance_store.sync_down(
+            bucket=bucket, destination=mirror, prefix=prefix, include_placements=False
+        )
     except (CredentialsUnavailableError, StoreRequestError) as error:
         sys.stderr.write(
             f'measure-staged: the store was not synced ({error}); measuring what the outbox '
@@ -223,47 +218,6 @@ def _sync_known_rows(
     except UnkeyableRowError as error:
         sys.stderr.write(
             f'measure-staged: the store holds a key that cannot be mirrored ({error})\n'
-        )
-        return ExitCode.UNUSABLE_INPUT
-    return ExitCode.SUCCESS
-
-
-def _upload(
-    *,
-    bucket_opener: Callable[[], RowBucket] | None,
-    store_target: StoreTarget,
-    outbox: Path,
-) -> int:
-    """Upload the outbox; on any failure the rows stay and the message names the session.
-
-    Returns:
-        ``SUCCESS``, or a failure code (the rows are still in the outbox).
-
-    """
-    try:
-        bucket = _open_store(bucket_opener=bucket_opener, store_target=store_target)
-        result = performance_store.upload_rows(
-            outbox=outbox,
-            bucket=bucket,
-            store_target=store_target,
-            credentials=CredentialSource.PROFILE,
-        )
-    except STORE_FAILURES as error:
-        sys.stderr.write(
-            f'measure-staged: the rows could not be uploaded ({error}); they stay in '
-            f'{outbox}; upload them later with {UPLOAD_SESSION_COMMAND}\n'
-        )
-        return ExitCode.SERVICE_UNAVAILABLE
-    sys.stdout.write(
-        f'measure-staged: uploaded {len(result.uploaded)}, already there '
-        f'{len(result.already_there)}, refused {len(result.refused)}\n'
-    )
-    if result.refused:
-        for refusal in result.refused:
-            sys.stderr.write(f'measure-staged: refused {refusal}\n')
-        sys.stderr.write(
-            f'measure-staged: refused rows stay in {outbox}; after fixing them, run '
-            f'{UPLOAD_SESSION_COMMAND}\n'
         )
         return ExitCode.UNUSABLE_INPUT
     return ExitCode.SUCCESS
@@ -311,7 +265,7 @@ def measure_staged(
     except UnkeyableRowError as error:
         sys.stderr.write(f'measure-staged: this machine has no store prefix ({error})\n')
         return ExitCode.UNUSABLE_INPUT
-    known = known_rows_directory / prefix.rstrip('/')
+    known = performance_store.prefix_directory(mirror=known_rows_directory, prefix=prefix)
     known.mkdir(parents=True, exist_ok=True)
     if store_target is not None:
         sync_code = _sync_known_rows(
@@ -329,7 +283,13 @@ def measure_staged(
         return exit_code
     # Rows written before a failed measurement are valid ones, and so are an earlier run's: all
     # are uploaded
-    upload_code = _upload(bucket_opener=bucket_opener, store_target=store_target, outbox=outbox)
+    upload_code = performance_store.upload_and_report(
+        store_target=store_target,
+        outbox=outbox,
+        label='measure-staged',
+        credentials=CredentialSource.PROFILE,
+        bucket_opener=bucket_opener,
+    )
     return exit_code if exit_code != ExitCode.SUCCESS else upload_code
 
 

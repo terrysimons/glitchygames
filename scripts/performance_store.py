@@ -71,7 +71,6 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     ROW_FILE_SUFFIX,
     LedgerRow,
-    UnreadableRowFileError,
     file_name_part,
     ledger_text,
     parse_ledger,
@@ -80,7 +79,7 @@ from glitchygames.replay import processing
 from glitchygames.replay.tools import measure
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable, Mapping
+    from collections.abc import Callable, Generator, Iterable, Mapping
 
 REGION: Final = 'us-east-1'
 PROFILE_NAME: Final = 'glitchygames'
@@ -91,6 +90,8 @@ ACCOUNT_PATTERN: Final = re.compile(r'[0-9]{12}')
 LOGIN_COMMAND: Final = f'aws login --region {REGION} --profile {PROFILE_NAME}'
 WHERE_TO_SET: Final = '.envrc.local locally, or the CircleCI context'
 PRECONDITION_FAILED_CODES: Final = frozenset({'PreconditionFailed', '412'})
+# S3's answer to a conditional put racing another on the same key: the put may be tried again
+CONDITIONAL_CONFLICT_CODES: Final = frozenset({'ConditionalRequestConflict', '409'})
 MISSING_KEY_CODES: Final = frozenset({'NoSuchKey', 'NotFound', '404'})
 # What the credentials' own failures look like (botocore exceptions and STS/S3 error codes)
 CREDENTIAL_ERRORS: Final = (
@@ -115,6 +116,8 @@ SYNC_PREFIX: Final = 'replay-rows/'
 PLACEMENTS_KEY: Final = 'history/v1/placements.jsonl'
 DEFAULT_OUTBOX: Final = '.cache/performance-outbox'
 DEFAULT_MIRROR: Final = '.cache/performance-rows'
+# The session that uploads what an earlier run left in the outbox (noxfile.py)
+UPLOAD_SESSION_COMMAND: Final = 'nox -s performance-upload'
 ACCESS_DENIED_STATUS: Final = 403
 HISTORY_TREE = 'history'
 ROW_KEY_SUFFIX = '.json'
@@ -184,14 +187,46 @@ def platform_slug(*, machine: str) -> str:
     return f'{parts[0]}-{architecture}'
 
 
+def is_code_tree_part(code_tree: str) -> bool:
+    """Whether a key may hold this code tree: the one rule ``row_key`` and ``parse_row_key`` share.
+
+    A git tree here is SHA-1, 40 lower-case hex digits; ``history`` is the part for rows with none.
+    Anything else (a SHA-256 tree, upper case, a slash) would be written to the write-once bucket
+    under a key the readers refuse, so it is refused before any request.
+
+    Returns:
+        True for 40 lower-case hex digits or ``history``.
+
+    """
+    return code_tree == HISTORY_TREE or CODE_TREE_PATTERN.fullmatch(code_tree) is not None
+
+
 def machine_prefix(*, platform: str, machine_slug: str, code_tree: str) -> str:
     """Return the key prefix of one machine's rows for one code tree.
 
     Returns:
         The prefix, ending in ``/``.
 
+    Raises:
+        UnkeyableRowError: The code tree is not one a key may hold (``is_code_tree_part``).
+
     """
+    if not is_code_tree_part(code_tree):
+        message = f'{code_tree!r}: not a code tree a key may hold (40 lower-case hex digits)'
+        raise UnkeyableRowError(message)
     return f'{ROWS_PREFIX}{platform}/{machine_slug}/{code_tree}/'
+
+
+def prefix_directory(*, mirror: Path, prefix: str) -> Path:
+    """Return the directory of the mirror that ``sync_down`` fills with a prefix's keys.
+
+    A measuring run gives it to the engine as its known rows directory.
+
+    Returns:
+        ``<mirror>/<prefix without its trailing slash>``.
+
+    """
+    return mirror / prefix.rstrip('/')
 
 
 def row_key(*, row: LedgerRow) -> str:
@@ -201,7 +236,8 @@ def row_key(*, row: LedgerRow) -> str:
         The key.
 
     Raises:
-        UnkeyableRowError: The platform or a key part (machine, recording, timestamp) is empty.
+        UnkeyableRowError: The platform or a key part (machine, recording, timestamp) is empty,
+            or the code tree is not one a key may hold (``is_code_tree_part``).
 
     """
     machine_slug = file_name_part(row.machine)
@@ -253,7 +289,7 @@ def parse_row_key(*, key: str) -> RowKeyParts:
         or not key.endswith(ROW_KEY_SUFFIX)
         or len(parts) != KEY_PART_COUNT
         or not all(parts)
-        or not (parts[2] == HISTORY_TREE or CODE_TREE_PATTERN.fullmatch(parts[2]))
+        or not is_code_tree_part(parts[2])
     ):
         message = f'{key}: not a row key ({ROWS_PREFIX}<platform>/.../<timestamp>.json)'
         raise UnkeyableRowError(message)
@@ -613,6 +649,10 @@ class Boto3RowBucket:
     def put_if_absent(self, *, key: str, body: bytes) -> bool:
         """Store the body unless the key exists (``If-None-Match: *``), with a SHA-256 checksum.
 
+        S3 answers 409 ``ConditionalRequestConflict`` when another conditional write to the key
+        is under way (the master plan's spike): the put is tried once more, and a second 409 is
+        raised (the file stays in the outbox, and a rerun retries it).
+
         Returns:
             False when S3 answers 412.
 
@@ -623,17 +663,34 @@ class Boto3RowBucket:
         """
         with translating_errors(operation='put', subject=key):
             try:
-                self._client.put_object(
-                    **self._request,
-                    Key=key,
-                    Body=body,
-                    IfNoneMatch='*',
-                    ChecksumAlgorithm='SHA256',
-                )
+                return self._put_once(key=key, body=body)
             except ClientError as error:
-                if error_code(error=error) in PRECONDITION_FAILED_CODES:
-                    return False
-                raise
+                if error_code(error=error) not in CONDITIONAL_CONFLICT_CODES:
+                    raise
+            return self._put_once(key=key, body=body)
+
+    def _put_once(self, *, key: str, body: bytes) -> bool:
+        """Send one conditional put.
+
+        Returns:
+            True when stored, False when S3 answers 412 (the key exists).
+
+        Raises:
+            ClientError: Any other refusal (the caller translates it).
+
+        """
+        try:
+            self._client.put_object(
+                **self._request,
+                Key=key,
+                Body=body,
+                IfNoneMatch='*',
+                ChecksumAlgorithm='SHA256',
+            )
+        except ClientError as error:
+            if error_code(error=error) in PRECONDITION_FAILED_CODES:
+                return False
+            raise
         return True
 
     def get(self, *, key: str) -> bytes:
@@ -838,9 +895,8 @@ def confirm_rows(
 ) -> list[str]:
     """Put each row, or confirm it is already stored; collect the keys and the refusals.
 
-    A 403 on the comparison is the safety net for a write role that cannot read the stored row:
-    the deployed write role can read ``replay-rows/*`` once the 2026-12-13 change is deployed
-    (it was write-only before), and the refusal stays for any role or deploy that cannot.
+    A 403 on the comparison is the safety net for a role that cannot read the stored row: that
+    row is refused (its file stays), never guessed at.
 
     Args:
         bucket: The bucket.
@@ -853,6 +909,7 @@ def confirm_rows(
 
     Raises:
         StoreRequestError: A request failed with anything but HTTP 403 on the comparison.
+
     """
     reasons: list[str] = []
     for row in rows:
@@ -867,6 +924,27 @@ def confirm_rows(
                 raise
             reasons.append(f'the stored row could not be read to compare ({error})')
     return reasons
+
+
+def delete_if_unchanged(*, path: Path, original_bytes: bytes) -> list[str]:
+    """Delete a row file whose rows are all confirmed, unless its bytes changed since the read.
+
+    A file already gone was deleted by an overlapping upload in this checkout (or by hand): its
+    rows are confirmed in the bucket, so that is done, not an error.
+
+    Returns:
+        The reason the file was kept, if it was.
+
+    """
+    try:
+        if path.read_bytes() != original_bytes:
+            return ['the file changed during upload, so it was kept']
+        path.unlink(missing_ok=True)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        return [f'its rows are stored, but the file could not be deleted ({error})']
+    return []
 
 
 def upload_rows(
@@ -915,19 +993,32 @@ def upload_rows(
         reasons.extend(
             confirm_rows(bucket=bucket, rows=rows, uploaded=uploaded, already_there=already_there)
         )
-        if not reasons and path.read_bytes() != original_bytes:
-            reasons.append('the file changed during upload, so it was kept')
+        if not reasons:
+            reasons.extend(delete_if_unchanged(path=path, original_bytes=original_bytes))
         if reasons:
             refused.append(f'{file_name}: {"; ".join(reasons)}')
-        else:
-            path.unlink()
     return UploadResult(
         uploaded=tuple(uploaded), already_there=tuple(already_there), refused=tuple(refused)
     )
 
 
-def sync_down(*, bucket: RowBucket, destination: Path, prefix: str = SYNC_PREFIX) -> SyncResult:
-    """Mirror the keys under the prefix (and the placements manifest, when present) locally.
+def sync_down(
+    *,
+    bucket: RowBucket,
+    destination: Path,
+    prefix: str = SYNC_PREFIX,
+    include_placements: bool = False,
+) -> SyncResult:
+    """Mirror the keys under the prefix locally, and the placements manifest only when asked.
+
+    Args:
+        bucket: The bucket.
+        destination: The mirror's root; each key lands at ``<destination>/<key>``.
+        prefix: The keys to mirror.
+        include_placements: Also mirror ``history/v1/placements.jsonl`` when present. Only the
+            docs build's sync passes True (the read role, sub-plan 5): the write role a measuring
+            run uses cannot read ``history/*``, so measuring (``measure_staged``, a Pi's run,
+            sub-plan 6's ``measure_main``) never asks for it.
 
     Returns:
         How many objects were downloaded, kept (same SHA-256) and held in all.
@@ -937,7 +1028,11 @@ def sync_down(*, bucket: RowBucket, destination: Path, prefix: str = SYNC_PREFIX
 
     """
     keys = bucket.list_keys(prefix=prefix)
-    if PLACEMENTS_KEY not in keys and PLACEMENTS_KEY in bucket.list_keys(prefix=PLACEMENTS_KEY):
+    if (
+        include_placements
+        and PLACEMENTS_KEY not in keys
+        and PLACEMENTS_KEY in bucket.list_keys(prefix=PLACEMENTS_KEY)
+    ):
         keys.append(PLACEMENTS_KEY)
     root = destination.resolve()
     downloaded = 0
@@ -964,6 +1059,74 @@ def sync_down(*, bucket: RowBucket, destination: Path, prefix: str = SYNC_PREFIX
     return SyncResult(downloaded=downloaded, kept=kept, total=len(keys))
 
 
+# What stops an upload without being a bug, and a retry may get past: the rows stay in the outbox
+RETRYABLE_UPLOAD_FAILURES: Final = (
+    CredentialsUnavailableError,
+    WrongAccountError,
+    StoreRequestError,
+    MissingRowError,
+)
+
+
+def upload_and_report(
+    *,
+    store_target: StoreTarget,
+    outbox: Path,
+    label: str,
+    credentials: CredentialSource,
+    bucket_opener: Callable[[], RowBucket] | None = None,
+) -> int:
+    """Upload the outbox and say what happened: the one path every uploader reports through.
+
+    ``performance-upload``, ``measure-staged`` and ``measure-on-raspberry-pi`` all call this, so
+    their messages and exit codes cannot drift apart.
+
+    Args:
+        store_target: The store's target.
+        outbox: The outbox.
+        label: What starts each line (the tool's name).
+        credentials: Where the credentials come from.
+        bucket_opener: Opens the bucket; None opens the store's with ``credentials``.
+
+    Returns:
+        ``SUCCESS``; ``SERVICE_UNAVAILABLE`` when the store could not be used (logged out,
+        another account, offline: every row stays, and ``nox -s performance-upload`` is named);
+        ``UNUSABLE_INPUT`` when a file was refused or a different row is stored under a key (the
+        file stays: a retry alone cannot help).
+
+    """
+    try:
+        bucket = (
+            open_bucket(store_target=store_target, credentials=credentials)
+            if bucket_opener is None
+            else bucket_opener()
+        )
+        result = upload_rows(
+            outbox=outbox, bucket=bucket, store_target=store_target, credentials=credentials
+        )
+    except ConflictingRowError as error:
+        sys.stderr.write(f'{label}: {error}; the file stays in {outbox}\n')
+        return ExitCode.UNUSABLE_INPUT
+    except RETRYABLE_UPLOAD_FAILURES as error:
+        sys.stderr.write(
+            f'{label}: the rows could not be uploaded ({error}); they stay in {outbox}; upload '
+            f'them later with {UPLOAD_SESSION_COMMAND}\n'
+        )
+        return ExitCode.SERVICE_UNAVAILABLE
+    sys.stdout.write(
+        f'{label}: uploaded {len(result.uploaded)}, already there '
+        f'{len(result.already_there)}, refused {len(result.refused)}\n'
+    )
+    if not result.refused:
+        return ExitCode.SUCCESS
+    for refusal in result.refused:
+        sys.stderr.write(f'{label}: refused {refusal}\n')
+    sys.stderr.write(
+        f'{label}: refused rows stay in {outbox}; after fixing them, run {UPLOAD_SESSION_COMMAND}\n'
+    )
+    return ExitCode.UNUSABLE_INPUT
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the command line's parser.
 
@@ -978,6 +1141,11 @@ def build_parser() -> argparse.ArgumentParser:
     sync = subcommands.add_parser('sync', help='mirror the bucket locally')
     sync.add_argument('--destination', type=Path, default=DEFAULT_MIRROR)
     sync.add_argument('--prefix', default=SYNC_PREFIX)
+    sync.add_argument(
+        '--include-placements',
+        action='store_true',
+        help='also mirror the placements manifest (the docs build, with the read role)',
+    )
     for subcommand in (upload, sync):
         subcommand.add_argument(
             '--credentials',
@@ -996,22 +1164,20 @@ def run_command(*, arguments: argparse.Namespace) -> int:
 
     """
     store_target = target()
-    bucket = open_bucket(store_target=store_target, credentials=arguments.credentials)
     if arguments.command == 'upload':
-        result = upload_rows(
-            outbox=arguments.outbox,
-            bucket=bucket,
+        return upload_and_report(
             store_target=store_target,
+            outbox=arguments.outbox,
+            label='performance-upload',
             credentials=arguments.credentials,
         )
-        sys.stdout.write(
-            f'uploaded {len(result.uploaded)}, already there {len(result.already_there)}, '
-            f'refused {len(result.refused)}\n'
-        )
-        for refusal in result.refused:
-            sys.stderr.write(f'refused {refusal}\n')
-        return ExitCode.UNUSABLE_INPUT if result.refused else ExitCode.SUCCESS
-    synced = sync_down(bucket=bucket, destination=arguments.destination, prefix=arguments.prefix)
+    bucket = open_bucket(store_target=store_target, credentials=arguments.credentials)
+    synced = sync_down(
+        bucket=bucket,
+        destination=arguments.destination,
+        prefix=arguments.prefix,
+        include_placements=arguments.include_placements,
+    )
     sys.stdout.write(f'downloaded {synced.downloaded}, kept {synced.kept}, total {synced.total}\n')
     return ExitCode.SUCCESS
 
@@ -1032,7 +1198,6 @@ def main(arguments: list[str] | None = None) -> int:
     except (
         ConflictingRowError,
         UnkeyableRowError,
-        UnreadableRowFileError,
         WrongAccountError,
         CredentialsUnavailableError,
     ) as error:

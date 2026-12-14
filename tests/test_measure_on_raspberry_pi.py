@@ -494,6 +494,18 @@ def test_rows_from_the_pi_are_uploaded_and_leave_the_outbox(
     assert 'uploaded 1' in capsys.readouterr().out
 
 
+def test_the_upload_reports_through_the_stores_shared_path(repository, raspberry_pi, mocker):
+    """One upload-and-report path for every uploader: labelled, PROFILE, the repository's outbox."""
+    shared = mocker.spy(performance_store, 'upload_and_report')
+
+    assert measure(repository=repository, raspberry_pis=(raspberry_pi,)) == ExitCode.SUCCESS
+
+    shared.assert_called_once()
+    assert shared.call_args.kwargs['label'] == 'raspberry-pi-replay-metrics'
+    assert shared.call_args.kwargs['outbox'] == repository / OUTBOX
+    assert shared.call_args.kwargs['credentials'] == performance_store.CredentialSource.PROFILE
+
+
 def test_fetched_rows_go_to_the_outbox_and_are_uploaded_once(
     repository, both_pis, bucket, mocker, both_keys
 ):

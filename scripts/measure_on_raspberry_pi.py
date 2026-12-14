@@ -10,8 +10,10 @@ rules are the same: once per code tree per machine). It sends the commit being p
 on each Pi that only this uses (``ansible/raspberry_pi_runner.yml`` makes it), measures there with
 ``--no-upload`` (``MEASURE_COMMAND``: a Pi never holds a credential and never uploads), copies the
 row files of the pushed commit's code tree from the Pi's outbox into this machine's outbox, and
-uploads that outbox once, after every Pi (``performance_store.upload_rows``). The store target
-must be set (``performance_store.target``): without it nothing is sent to any Pi.
+uploads that outbox once, after every Pi (``performance_store.upload_and_report``, the path
+every uploader reports through). The upload runs only when a Pi sent rows: what an earlier run
+left in the outbox waits for the next such run or for ``nox -s performance-upload``. The store
+target must be set (``performance_store.target``): without it nothing is sent to any Pi.
 
 The Pis (``RASPBERRY_PIS``, the hosts of ``ansible/inventory.yml``'s ``raspberry_pis``) work at
 the same time, each in its own thread: the push to its clone, the measurement and fetching its
@@ -97,7 +99,6 @@ from glitchygames.recording_metrics import (
 )
 from glitchygames.replay.tools.settings import load_project_settings
 from scripts import performance_store
-from scripts.measure_staged_replays import STORE_FAILURES, UPLOAD_SESSION_COMMAND
 from scripts.performance_store import (
     DEFAULT_OUTBOX,
     CredentialSource,
@@ -688,44 +689,6 @@ def _unreachable(*, raspberry_pis: tuple[RaspberryPi, ...]) -> list[RaspberryPi]
     ]
 
 
-def _upload_outbox(*, store_target: performance_store.StoreTarget, outbox: Path) -> int:
-    """Upload this machine's outbox once; on any failure the rows stay and the message says how.
-
-    Returns:
-        ``SUCCESS``, or a failure code (the rows are still in the outbox).
-
-    """
-    try:
-        bucket = performance_store.open_bucket(
-            store_target=store_target, credentials=CredentialSource.PROFILE
-        )
-        result = performance_store.upload_rows(
-            outbox=outbox,
-            bucket=bucket,
-            store_target=store_target,
-            credentials=CredentialSource.PROFILE,
-        )
-    except STORE_FAILURES as error:
-        sys.stderr.write(
-            f'raspberry-pi-replay-metrics: the rows could not be uploaded ({error}); they stay '
-            f'in {outbox}; upload them later with {UPLOAD_SESSION_COMMAND}\n'
-        )
-        return ExitCode.SERVICE_UNAVAILABLE
-    sys.stdout.write(
-        f'raspberry-pi-replay-metrics: uploaded {len(result.uploaded)}, already there '
-        f'{len(result.already_there)}, refused {len(result.refused)}\n'
-    )
-    for refusal in result.refused:
-        sys.stderr.write(f'raspberry-pi-replay-metrics: refused {refusal}\n')
-    if result.refused:
-        sys.stderr.write(
-            f'raspberry-pi-replay-metrics: refused rows stay in {outbox}; after fixing them, run '
-            f'{UPLOAD_SESSION_COMMAND}\n'
-        )
-        return ExitCode.UNUSABLE_INPUT
-    return ExitCode.SUCCESS
-
-
 def measure_on_raspberry_pis(
     *,
     repository: Path,
@@ -791,7 +754,12 @@ def measure_on_raspberry_pis(
         outcomes = list(pool.map(measure_one, raspberry_pis))
     copied = [name for outcome in outcomes for name in outcome.fetched]
     upload_code = (
-        _upload_outbox(store_target=store_target, outbox=repository / outbox_directory)
+        performance_store.upload_and_report(
+            store_target=store_target,
+            outbox=repository / outbox_directory,
+            label='raspberry-pi-replay-metrics',
+            credentials=CredentialSource.PROFILE,
+        )
         if copied
         else ExitCode.SUCCESS
     )

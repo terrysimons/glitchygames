@@ -25,10 +25,14 @@ from botocore.exceptions import (
 )
 from scripts import performance_store
 from scripts.performance_store import (
+    ACCESS_DENIED_STATUS,
     ACCOUNT_VARIABLE,
     BUCKET_VARIABLE,
     HISTORY_TREE,
+    PLACEMENTS_KEY,
     ROWS_PREFIX,
+    SYNC_PREFIX,
+    UPLOAD_SESSION_COMMAND,
     ConflictingRowError,
     CredentialSource,
     CredentialsUnavailableError,
@@ -46,10 +50,12 @@ from scripts.performance_store import (
     open_bucket,
     parse_row_key,
     platform_slug,
+    prefix_directory,
     row_key,
     sync_down,
     target,
     this_machine_prefix,
+    upload_and_report,
     upload_rows,
 )
 
@@ -150,6 +156,32 @@ def test_a_row_key_round_trips_its_fields(row, platform, machine_slug, code_tree
         recording_slug=RECORDING_SLUG,
         timestamp=MEASURED_DIGITS,
     )
+
+
+MALFORMED_CODE_TREES = ['', 'A' * 40, 'a' * 39, 'b' * 64, 'g' * 40, 'a/b', 'HISTORY']
+
+
+@pytest.mark.parametrize('code_tree', MALFORMED_CODE_TREES)
+def test_a_row_of_a_malformed_code_tree_is_refused(code_tree: str) -> None:
+    """A tree ``parse_row_key`` would refuse is never written: the bucket is write-once."""
+    with pytest.raises(UnkeyableRowError, match='code tree'):
+        row_key(row=mac_row(code_tree=code_tree))
+
+
+@pytest.mark.parametrize('code_tree', MALFORMED_CODE_TREES)
+def test_a_prefix_of_a_malformed_code_tree_is_refused(code_tree: str) -> None:
+    """``this_machine_prefix`` shares the rule, so a sync never asks for a prefix no row has."""
+    with pytest.raises(UnkeyableRowError, match='code tree'):
+        machine_prefix(platform='macos-arm64', machine_slug='apple-m4-max', code_tree=code_tree)
+
+
+@pytest.mark.parametrize('code_tree', [CODE_TREE, 'c0ffee' * 6 + 'c0ff', None])
+@pytest.mark.parametrize('make_row', [mac_row, pi_row])
+def test_every_key_row_key_makes_parses_back(make_row, code_tree: str | None) -> None:
+    """The invariant: ``parse_row_key(row_key(row))`` never raises for a row ``row_key`` takes."""
+    row = make_row(code_tree=code_tree)
+    parts = parse_row_key(key=row_key(row=row))
+    assert parts.code_tree == (HISTORY_TREE if code_tree is None else code_tree)
 
 
 def test_a_row_without_a_code_tree_is_keyed_under_history():
@@ -1058,12 +1090,12 @@ def test_sync_replaces_a_local_file_that_differs(tmp_path: Path) -> None:
     assert (tmp_path / key).read_bytes() == b'right\n'
 
 
-def test_sync_includes_the_placements_manifest_when_present(tmp_path: Path) -> None:
-    """Sync includes the placements manifest when present."""
+def test_sync_includes_the_placements_manifest_when_asked_and_present(tmp_path: Path) -> None:
+    """The docs build's sync (the read role) asks for the manifest; it comes when present."""
     bucket = RowBucketFake()
     bucket.objects['history/v1/placements.jsonl'] = b'{}\n'
     bucket.objects['other/thing'] = b'no\n'
-    result = sync_down(bucket=bucket, destination=tmp_path)
+    result = sync_down(bucket=bucket, destination=tmp_path, include_placements=True)
     assert result.total == 1
     assert (tmp_path / 'history/v1/placements.jsonl').read_bytes() == b'{}\n'
     assert not (tmp_path / 'other').exists()
@@ -1318,3 +1350,253 @@ def test_a_file_that_will_not_decode_is_refused_and_kept(
     assert len(result.refused) == 1
     assert result.refused[0].startswith('bad.json: ')
     assert 'cannot be read' in result.refused[0]
+
+
+def test_a_machine_prefix_sync_asks_for_nothing_outside_replay_rows(tmp_path: Path) -> None:
+    """A measuring sync (the write role, which cannot read ``history/*``) never asks for it.
+
+    The bucket holds the placements manifest, behind a denial like the write role's: the sync
+    still succeeds, and no request names a key or prefix outside ``replay-rows/``.
+    """
+    bucket = RowBucketFake(denied_prefixes=('history/',))
+    bucket.objects[PLACEMENTS_KEY] = b'{}\n'
+    key = row_key(row=timed_row(minute=0))
+    bucket.objects[key] = b'row\n'
+    prefix = machine_prefix(
+        platform='macos-arm64', machine_slug='apple-m4-max', code_tree=CODE_TREE
+    )
+    result = sync_down(bucket=bucket, destination=tmp_path, prefix=prefix)
+    assert result.total == 1
+    asked = [str(arguments.get('key', arguments.get('prefix'))) for _, arguments in bucket.calls]
+    assert asked
+    assert all(each.startswith(SYNC_PREFIX) for each in asked), asked
+    assert not (tmp_path / PLACEMENTS_KEY).exists()
+
+
+def test_a_whole_bucket_sync_leaves_the_manifest_unless_asked(tmp_path: Path) -> None:
+    """The default is False whatever the prefix: only the docs build's sync passes the flag."""
+    bucket = RowBucketFake()
+    bucket.objects[PLACEMENTS_KEY] = b'{}\n'
+    sync_down(bucket=bucket, destination=tmp_path)
+    assert not (tmp_path / PLACEMENTS_KEY).exists()
+    assert all(PLACEMENTS_KEY not in str(arguments) for _, arguments in bucket.calls)
+
+
+def test_a_denied_manifest_fails_the_sync_that_asked_for_it(tmp_path: Path) -> None:
+    """The write role asking for the manifest is the 403 the flag exists to avoid."""
+    bucket = RowBucketFake(denied_prefixes=('history/',))
+    bucket.objects[PLACEMENTS_KEY] = b'{}\n'
+    with pytest.raises(StoreRequestError) as refusal:
+        sync_down(bucket=bucket, destination=tmp_path, include_placements=True)
+    assert refusal.value.http_status == ACCESS_DENIED_STATUS
+
+
+@pytest.mark.parametrize('flag', [[], ['--include-placements']])
+def test_the_sync_command_fetches_the_manifest_only_when_asked(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    command_environment: None,
+    flag: list[str],
+) -> None:
+    """``sync`` leaves the manifest out unless ``--include-placements`` asks for it."""
+    del command_environment
+    bucket = RowBucketFake()
+    bucket.objects[PLACEMENTS_KEY] = b'{}\n'
+    mocker.patch('scripts.performance_store.open_bucket', return_value=bucket)
+    assert main(['sync', '--destination', str(tmp_path), *flag]) == ExitCode.SUCCESS
+    assert (tmp_path / PLACEMENTS_KEY).exists() is bool(flag)
+
+
+def test_the_fake_denies_reads_and_writes_under_a_denied_prefix() -> None:
+    """A denied prefix answers like S3 does a role without the permission: HTTP 403."""
+    bucket = RowBucketFake(denied_prefixes=('history/',))
+    bucket.objects['history/x'] = b'x'
+    for request in (
+        lambda: bucket.get(key='history/x'),
+        lambda: bucket.sha256_of(key='history/x'),
+        lambda: bucket.put_if_absent(key='history/y', body=b'y'),
+    ):
+        with pytest.raises(StoreRequestError) as refusal:
+            request()
+        assert refusal.value.http_status == ACCESS_DENIED_STATUS
+    # Listing is bucket-wide in the stack (s3:ListBucket), so it is never denied by prefix
+    assert bucket.list_keys(prefix='history/') == ['history/x']
+    assert 'history/y' not in bucket.objects
+
+
+def test_the_fake_can_hold_an_object_without_a_checksum(tmp_path: Path) -> None:
+    """An object stored before checksums (or copied without one) answers None: bytes compare."""
+    bucket = RowBucketFake(without_checksum=True)
+    key = row_key(row=timed_row(minute=0))
+    bucket.objects[key] = b'row\n'
+    assert bucket.sha256_of(key=key) is None
+    assert sync_down(bucket=bucket, destination=tmp_path).downloaded == 1
+    assert sync_down(bucket=bucket, destination=tmp_path).kept == 1
+
+
+def test_a_file_gone_before_its_delete_counts_as_uploaded(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """Two uploads overlapping in one checkout: the other one deleted the file first.
+
+    Every row is confirmed in the bucket, so nothing is lost: no traceback, no refusal.
+    """
+    del account_checked
+    path = write_row_files(rows=[timed_row(minute=0)], directory=tmp_path)[0]
+
+    class OverlappingUpload(RowBucketFake):
+        def put_if_absent(self, *, key: str, body: bytes) -> bool:
+            path.unlink()
+            return super().put_if_absent(key=key, body=body)
+
+    result = upload(outbox=tmp_path, bucket=OverlappingUpload())
+    assert result.uploaded == (row_key(row=timed_row(minute=0)),)
+    assert result.refused == ()
+
+
+def test_a_file_that_cannot_be_deleted_is_refused_not_raised(
+    tmp_path: Path, mocker: MockerFixture, account_checked: Mock
+) -> None:
+    """Its rows are stored; the file stays and says why, and the rerun finds them there."""
+    del account_checked
+    path = write_row_files(rows=[timed_row(minute=0)], directory=tmp_path)[0]
+    mocker.patch.object(Path, 'unlink', side_effect=PermissionError('read-only outbox'))
+    result = upload(outbox=tmp_path, bucket=RowBucketFake())
+    assert path.exists()
+    assert len(result.refused) == 1
+    assert 'could not be deleted' in result.refused[0]
+
+
+def test_a_concurrent_conditional_write_is_retried_once(mocker: MockerFixture) -> None:
+    """S3 answers 409 ConditionalRequestConflict to a put racing another: try it again once."""
+    client = patched_session(mocker=mocker).return_value.client.return_value
+    bucket = open_bucket(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+    client.put_object.side_effect = [
+        client_error(code='ConditionalRequestConflict', status=409),
+        client_error(code='PreconditionFailed', status=412),
+    ]
+    assert bucket.put_if_absent(key='k', body=b'') is False
+    assert client.put_object.call_count == 2
+    client.put_object.reset_mock()
+    client.put_object.side_effect = [
+        client_error(code='ConditionalRequestConflict', status=409),
+        client_error(code='ConditionalRequestConflict', status=409),
+    ]
+    with pytest.raises(StoreRequestError, match='ConditionalRequestConflict'):
+        bucket.put_if_absent(key='k', body=b'')
+    assert client.put_object.call_count == 2
+
+
+LABEL = 'some-tool'
+
+
+def report(*, outbox: Path, bucket: RowBucketFake) -> int:
+    """Run the shared upload-and-report path against the fake.
+
+    Returns:
+        Its exit status.
+    """
+    return upload_and_report(
+        store_target=fake_target(),
+        outbox=outbox,
+        label=LABEL,
+        credentials=CredentialSource.PROFILE,
+        bucket_opener=lambda: bucket,
+    )
+
+
+def test_the_shared_report_counts_what_went_up(
+    tmp_path: Path, account_checked: Mock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Success: one line with the label and the three counts, exit 0, the outbox empty."""
+    del account_checked
+    write_row_files(rows=[timed_row(minute=0)], directory=tmp_path)
+    assert report(outbox=tmp_path, bucket=RowBucketFake()) == ExitCode.SUCCESS
+    assert capsys.readouterr().out == f'{LABEL}: uploaded 1, already there 0, refused 0\n'
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_shared_report_names_refused_files_and_where_they_stay(
+    tmp_path: Path, account_checked: Mock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A refusal: each file named, where it stays, the session that retries; UNUSABLE_INPUT."""
+    del account_checked
+    (tmp_path / 'stray.json').write_text('', encoding='utf-8')
+    assert report(outbox=tmp_path, bucket=RowBucketFake()) == ExitCode.UNUSABLE_INPUT
+    error = capsys.readouterr().err
+    assert f'{LABEL}: refused stray.json' in error
+    assert f'refused rows stay in {tmp_path}' in error
+    assert UPLOAD_SESSION_COMMAND in error
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        CredentialsUnavailableError('expired'),
+        WrongAccountError('different'),
+        StoreRequestError(operation='put', subject='k', reason='EndpointConnectionError'),
+        MissingRowError('k'),
+    ],
+)
+def test_the_shared_report_keeps_the_rows_when_the_store_fails(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+) -> None:
+    """Offline, logged out, another account: the rows stay and a retry is named."""
+    mocker.patch('scripts.performance_store.check_account', side_effect=failure)
+    path = write_row_files(rows=[timed_row(minute=0)], directory=tmp_path)[0]
+    assert report(outbox=tmp_path, bucket=RowBucketFake()) == ExitCode.SERVICE_UNAVAILABLE
+    error = capsys.readouterr().err
+    assert path.exists()
+    assert str(failure) in error
+    assert f'they stay in {tmp_path}' in error
+    assert UPLOAD_SESSION_COMMAND in error
+
+
+def test_the_shared_report_stops_on_a_conflict_without_suggesting_a_retry(
+    tmp_path: Path, account_checked: Mock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A different row under a key: a retry cannot help, so UNUSABLE_INPUT and the file stays."""
+    del account_checked
+    row = timed_row(minute=0)
+    path = write_row_files(rows=[row], directory=tmp_path)[0]
+    bucket = RowBucketFake()
+    bucket.objects[row_key(row=row)] = b'another row\n'
+    assert report(outbox=tmp_path, bucket=bucket) == ExitCode.UNUSABLE_INPUT
+    error = capsys.readouterr().err
+    assert path.exists()
+    assert 'never replaced' in error
+    assert f'the file stays in {tmp_path}' in error
+    assert UPLOAD_SESSION_COMMAND not in error
+
+
+def test_the_upload_command_reports_through_the_shared_path(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    command_environment: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``performance-upload`` says where refused rows stay, like the measuring scripts do."""
+    del command_environment
+    mocker.patch('scripts.performance_store.open_bucket', return_value=RowBucketFake())
+    mocker.patch('scripts.performance_store.check_account')
+    (tmp_path / 'stray.json').write_text('', encoding='utf-8')
+    assert main(['upload', '--outbox', str(tmp_path)]) == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr()
+    assert shown.out.startswith('performance-upload: uploaded 0')
+    assert f'refused rows stay in {tmp_path}' in shown.err
+
+
+def test_a_known_directory_is_the_prefix_inside_the_mirror(tmp_path: Path) -> None:
+    """Where ``sync_down`` writes a prefix's keys, so the engine reads them as known."""
+    prefix = machine_prefix(
+        platform='macos-arm64', machine_slug='apple-m4-max', code_tree=CODE_TREE
+    )
+    assert prefix_directory(mirror=tmp_path, prefix=prefix) == tmp_path / prefix.rstrip('/')
+    bucket = RowBucketFake()
+    key = f'{prefix}{RECORDING_SLUG}/{MEASURED_DIGITS}.json'
+    bucket.objects[key] = b'row\n'
+    sync_down(bucket=bucket, destination=tmp_path, prefix=prefix)
+    assert (prefix_directory(mirror=tmp_path, prefix=prefix) / RECORDING_SLUG).is_dir()

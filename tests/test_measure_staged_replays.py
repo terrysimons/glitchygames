@@ -22,7 +22,11 @@ import pytest
 import yaml
 from scripts import measure_staged_replays, performance_store
 from scripts.measure_staged_replays import measure_staged
-from scripts.performance_store import CredentialsUnavailableError, StoreRequestError
+from scripts.performance_store import (
+    ConflictingRowError,
+    CredentialsUnavailableError,
+    StoreRequestError,
+)
 
 from glitchygames.code_tree import staged_code_tree
 from glitchygames.exit_codes import ExitCode
@@ -353,6 +357,26 @@ def test_a_skipped_or_empty_sync_still_measures(mocker, repository, store, capsy
     assert len(store.bucket.objects) == MEASURED_RECORDING_COUNT
 
 
+def test_the_sync_reads_nothing_the_write_role_cannot(mocker, repository, store, capsys):
+    """The placements manifest is behind a 403, as for the write role: the sync still succeeds.
+
+    Every request the run makes names a key or prefix under ``replay-rows/``.
+    """
+    stand_in_measurement(mocker, repository=repository)
+    store.bucket.denied_prefixes = ('history/',)
+    store.bucket.objects[performance_store.PLACEMENTS_KEY] = b'{}\n'
+    change_code(repository=repository, speed=21)
+
+    assert run_measuring(repository=repository, store=store) == ExitCode.SUCCESS
+
+    assert 'the store was not synced' not in capsys.readouterr().err
+    asked = [
+        str(arguments.get('key', arguments.get('prefix'))) for _, arguments in store.bucket.calls
+    ]
+    assert all(each.startswith(performance_store.SYNC_PREFIX) for each in asked), asked
+    assert not (store.known / performance_store.PLACEMENTS_KEY).exists()
+
+
 def test_a_tree_already_in_the_bucket_is_not_measured_again(mocker, repository, store):
     """The bucket holds a row for every recording of the tree on this machine: sync, no measure."""
     stand_in_measurement(mocker, repository=repository)
@@ -391,6 +415,39 @@ def test_a_failed_upload_leaves_the_outbox_and_names_performance_upload(
     assert len(outbox_files(store=store)) == MEASURED_RECORDING_COUNT
     assert 'nox -s performance-upload' in capsys.readouterr().err
     assert store.bucket.objects == {}
+
+
+def test_the_upload_reports_through_the_stores_shared_path(mocker, repository, store, capsys):
+    """One upload-and-report path for every uploader: labelled ``measure-staged``, PROFILE."""
+    stand_in_measurement(mocker, repository=repository)
+    shared = mocker.spy(performance_store, 'upload_and_report')
+    change_code(repository=repository, speed=19)
+
+    assert run_measuring(repository=repository, store=store) == ExitCode.SUCCESS
+
+    shared.assert_called_once()
+    assert shared.call_args.kwargs['label'] == 'measure-staged'
+    assert shared.call_args.kwargs['outbox'] == store.outbox
+    assert shared.call_args.kwargs['credentials'] == performance_store.CredentialSource.PROFILE
+    assert capsys.readouterr().out.endswith(
+        f'measure-staged: uploaded {MEASURED_RECORDING_COUNT}, already there 0, refused 0\n'
+    )
+
+
+def test_a_different_row_under_a_key_fails_the_run_as_unusable_input(
+    mocker, repository, store, capsys
+):
+    """A conflict is not a retry case: the file stays, and the run exits UNUSABLE_INPUT."""
+    stand_in_measurement(mocker, repository=repository)
+    mocker.patch.object(
+        store.bucket, 'put_if_absent', side_effect=ConflictingRowError('k: never replaced')
+    )
+    change_code(repository=repository, speed=20)
+
+    assert run_measuring(repository=repository, store=store) == ExitCode.UNUSABLE_INPUT
+
+    assert len(outbox_files(store=store)) == MEASURED_RECORDING_COUNT
+    assert 'never replaced' in capsys.readouterr().err
 
 
 def test_an_offline_upload_leaves_the_outbox_too(mocker, repository, store, capsys):

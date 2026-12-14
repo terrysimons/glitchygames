@@ -659,6 +659,11 @@ def performance_role_statements(*, template: Template, role_name: str) -> tuple[
     return role_id, policy['Properties']['PolicyDocument']['Statement']
 
 
+def as_list(value: str | list[str]) -> list[str]:
+    """Return an IAM Action or Resource value as a list."""
+    return [value] if isinstance(value, str) else value
+
+
 def test_both_performance_roles_trust_only_this_projects_main_branch():
     """Both roles trust the same main-branch jobs of this project as the deploy role.
 
@@ -732,15 +737,10 @@ def test_the_write_role_reads_only_the_rows_so_a_retried_upload_can_compare():
     )
 
     read_statements = [
-        statement for statement in statements if 's3:GetObject' in _as_list(statement['Action'])
+        statement for statement in statements if 's3:GetObject' in as_list(statement['Action'])
     ]
     assert read_statements == [{'Action': 's3:GetObject', 'Effect': 'Allow', 'Resource': rows_arn}]
     assert str(history_arn) not in str(read_statements)
-
-
-def _as_list(value: str | list[str]) -> list[str]:
-    """Return an IAM Action or Resource value as a list."""
-    return [value] if isinstance(value, str) else value
 
 
 def test_the_write_role_writes_rows_once_and_never_deletes():
@@ -763,7 +763,7 @@ def test_the_write_role_writes_rows_once_and_never_deletes():
         {'Action': 's3:GetObject', 'Effect': 'Allow', 'Resource': rows_arn},
     ]
     allowed_actions = {
-        action for statement in statements for action in _as_list(statement['Action'])
+        action for statement in statements for action in as_list(statement['Action'])
     }
     assert allowed_actions == {'s3:ListBucket', 's3:PutObject', 's3:GetObject'}
 
