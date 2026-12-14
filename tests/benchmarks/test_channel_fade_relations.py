@@ -87,7 +87,7 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
     report_every_trial(samples, case=STEAL_IMMEDIATE, request=request, capsys=capsys)
     stolen = chunk_levels(samples, frequency=STOLEN_TONE_HZ)
     stealer = chunk_levels(samples, frequency=STEALER_TONE_HZ)
-    recorded_trials = trial_chunks(samples)
+    recorded_trials = trial_chunks(samples, case=STEAL_IMMEDIATE)
 
     assert trial_report_path(case=STEAL_IMMEDIATE).is_file()
     assert len(recorded_trials) == TRIAL_COUNT
@@ -114,7 +114,7 @@ def test_a_delayed_steal_starts_the_stealer_after_the_fades_first_chunk(
     report_every_trial(samples, case=STEAL_DELAYED, request=request, capsys=capsys)
     stolen = chunk_levels(samples, frequency=STOLEN_TONE_HZ)
     stealer = chunk_levels(samples, frequency=STEALER_TONE_HZ)
-    recorded_trials = trial_chunks(samples)
+    recorded_trials = trial_chunks(samples, case=STEAL_DELAYED)
 
     assert trial_report_path(case=STEAL_DELAYED).is_file()
     assert len(recorded_trials) == TRIAL_COUNT
