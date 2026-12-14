@@ -60,7 +60,13 @@ INPUT_BOX_TEXT_MARGIN = 4
 
 
 class InputBox(Sprite):
-    """An input box class."""
+    """An input box class.
+
+    The text is drawn at its real size in the scene's font, inside the box's border. Text that is
+    wider than the box scrolls horizontally so its end, where typing happens and the cursor sits,
+    stays visible: the box shows the last part of the text, clipped at the text margin on the left
+    and never drawn over the border. Text that fits is drawn from the left margin, unscrolled.
+    """
 
     def __init__(
         self: Self,
@@ -103,9 +109,9 @@ class InputBox(Sprite):
         # system font scan (BUGS.md #156). It is a TextFont, in the font system the options
         # select (pygame.font under the default `auto`).
         self.font = bundled_font(bold=False, size=INPUT_BOX_FONT_SIZE, relative=True)
-        self.text = text
+        self._text = text
         self.text_image = self.font.render(
-            self.text, antialias=FontManager.antialias(), color=INPUT_BOX_TEXT_COLOR
+            self._text, antialias=FontManager.antialias(), color=INPUT_BOX_TEXT_COLOR
         )
         self.is_active = False
         # Keep convert()'s result: the converted copy is the one in the display's format (#143)
@@ -116,6 +122,22 @@ class InputBox(Sprite):
         self.cursor = pygame.Rect(self.cursor_rect.topright, (3, self.cursor_rect.height))
 
         self.dirty = 2
+
+    @property
+    def text(self: Self) -> str:
+        """The typed text.
+
+        Returns:
+            The text in the box.
+
+        """
+        return self._text
+
+    @text.setter
+    def text(self: Self, value: str) -> None:
+        """Set the text and redraw it, so the box never shows text it no longer holds."""
+        self._text = value
+        self.render()
 
     def activate(self: Self) -> None:
         """Activate the input box."""
@@ -156,17 +178,42 @@ class InputBox(Sprite):
         """
         return (INPUT_BOX_TEXT_MARGIN, int(self.rect.height - self.font.get_height()) // 2)
 
+    def _scroll_offset(self: Self) -> int:
+        """Return how many pixels of the text's left side are scrolled out of the box.
+
+        The text has the box's width less a text margin on each side. Text that fits is not
+        scrolled (offset 0), so it is drawn exactly as it always was, cursor included (the cursor
+        starts at the text's end and stays left of the border). Longer text is scrolled so its end
+        ends at the right text margin, where the cursor then sits.
+
+        Returns:
+            The number of text pixels hidden left of the visible area, 0 when the text fits.
+
+        """
+        visible_width = int(self.rect.width) - 2 * INPUT_BOX_TEXT_MARGIN
+        return max(0, self.text_image.get_width() - visible_width)
+
     @override
     def update(self: Self) -> None:
         """Update the input box."""
         self.image.fill((0, 0, 0))
-        self.image.blit(self.text_image, self._text_topleft())
+        scroll_offset = self._scroll_offset()
+        text_left, text_top = self._text_topleft()
+        visible_width = self.rect.width - 2 * INPUT_BOX_TEXT_MARGIN
+        # Only the visible part of the text is blitted, so a long line never reaches the border
+        self.image.blit(
+            self.text_image,
+            (text_left, text_top),
+            area=Rect(scroll_offset, 0, visible_width, self.text_image.get_height()),
+        )
 
         pygame.draw.rect(self.image, self.color, (0, 0, self.rect.width, self.rect.height), 1)
 
         # Blit the  cursor
         if clock.frame_clock_seconds() % 1 > CURSOR_BLINK_HALF_SECOND and self.is_active:
-            self.cursor_rect = self.text_image.get_rect(topleft=self._text_topleft())
+            self.cursor_rect = self.text_image.get_rect(
+                topleft=(text_left - scroll_offset, text_top)
+            )
 
             self.cursor.midleft = self.cursor_rect.midright
 
@@ -226,19 +273,18 @@ class InputBox(Sprite):
                 on_cancel = getattr(self.parent, 'on_cancel_event', None)
                 if on_cancel:
                     on_cancel(event=event, trigger=self)
-            else:
-                # Handle other key input
-                if event.key == pygame.K_BACKSPACE:
-                    self.text = self.text[:-1]
-                # Handle colon character - check key combination first, then unicode
-                elif event.key == pygame.K_SEMICOLON and (event.mod & pygame.KMOD_SHIFT):
-                    # Shift+; produces colon (:) - handle case where unicode might not be set
-                    self.text += ':'
-                elif event.unicode and event.unicode.isprintable():
-                    # Printable text only: control characters (Tab, Ctrl+letters) would be
-                    # invisible in a file name (BUGS.md #165 item 6)
-                    self.text += event.unicode
-                self.render()
+            # Other keys edit the text; the text setter re-renders, so a key that changes
+            # nothing draws nothing
+            elif event.key == pygame.K_BACKSPACE:
+                self.text = self.text[:-1]
+            # Handle colon character - check key combination first, then unicode
+            elif event.key == pygame.K_SEMICOLON and (event.mod & pygame.KMOD_SHIFT):
+                # Shift+; produces colon (:) - handle case where unicode might not be set
+                self.text += ':'
+            elif event.unicode and event.unicode.isprintable():
+                # Printable text only: control characters (Tab, Ctrl+letters) would be
+                # invisible in a file name (BUGS.md #165 item 6)
+                self.text += event.unicode
 
 
 class InputDialog(BitmappySprite):
