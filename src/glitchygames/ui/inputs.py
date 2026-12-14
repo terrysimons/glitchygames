@@ -60,7 +60,13 @@ INPUT_BOX_TEXT_MARGIN = 4
 
 
 class InputBox(Sprite):
-    """An input box class."""
+    """An input box class.
+
+    The text is drawn at its real size in the scene's font, inside the box's border. Text that is
+    wider than the box scrolls horizontally so its end, where typing happens and the cursor sits,
+    stays visible: the box shows the last part of the text, clipped at the text margin on the left
+    and never drawn over the border. Text that fits is drawn from the left margin, unscrolled.
+    """
 
     def __init__(
         self: Self,
@@ -156,17 +162,41 @@ class InputBox(Sprite):
         """
         return (INPUT_BOX_TEXT_MARGIN, int(self.rect.height - self.font.get_height()) // 2)
 
+    def _scroll_offset(self: Self) -> int:
+        """Return how many pixels of the text's left side are scrolled out of the box.
+
+        The text, plus the cursor drawn after it, has the box's width less a text margin on each
+        side. Text that fits is not scrolled (offset 0); longer text is scrolled so its end (and
+        the cursor) end at the right text margin.
+
+        Returns:
+            The number of text pixels hidden left of the visible area, 0 when the text fits.
+
+        """
+        visible_width = int(self.rect.width) - 2 * INPUT_BOX_TEXT_MARGIN
+        return max(0, self.text_image.get_width() + self.cursor.width - visible_width)
+
     @override
     def update(self: Self) -> None:
         """Update the input box."""
         self.image.fill((0, 0, 0))
-        self.image.blit(self.text_image, self._text_topleft())
+        scroll_offset = self._scroll_offset()
+        text_left, text_top = self._text_topleft()
+        visible_width = self.rect.width - 2 * INPUT_BOX_TEXT_MARGIN
+        # Only the visible part of the text is blitted, so a long line never reaches the border
+        self.image.blit(
+            self.text_image,
+            (text_left, text_top),
+            area=Rect(scroll_offset, 0, visible_width, self.text_image.get_height()),
+        )
 
         pygame.draw.rect(self.image, self.color, (0, 0, self.rect.width, self.rect.height), 1)
 
         # Blit the  cursor
         if clock.frame_clock_seconds() % 1 > CURSOR_BLINK_HALF_SECOND and self.is_active:
-            self.cursor_rect = self.text_image.get_rect(topleft=self._text_topleft())
+            self.cursor_rect = self.text_image.get_rect(
+                topleft=(text_left - scroll_offset, text_top)
+            )
 
             self.cursor.midleft = self.cursor_rect.midright
 
