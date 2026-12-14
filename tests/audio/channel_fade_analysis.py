@@ -9,12 +9,13 @@ for the file (``shared_recording``).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -34,12 +35,16 @@ from tests.audio.channel_fade_probe import (
     tones_for,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # Where the steal benchmarks write each run's per-trial reports (test-results/ is untracked, as
 # for every test artifact; the same place as tests/benchmarks/test_logging_cost.py's report)
 TRIAL_REPORT_DIRECTORY = REPOSITORY_ROOT / 'test-results'
-# Where a recording that fails the chunk grid is kept (check_on_the_chunk_grid): CI stores
-# test-results/ as an artifact, so a failure on a CircleCI machine can be analysed afterwards
+# Where a recording that fails a check is kept (keep_failed_recording: the chunk grid's check and
+# the steal benchmarks): CI stores test-results/ as an artifact (the performance job its
+# channel-fade files), so a failure on a CircleCI machine can be analysed afterwards
 FAILED_RECORDING_DIRECTORY = TRIAL_REPORT_DIRECTORY / 'channel-fade-failed'
 # Where a step and a discontinuity spike may fall within a mixer chunk: a step between samples
 # k - 1 and k is at a boundary when k is a multiple of the chunk, and diagnostics' second-difference
@@ -235,7 +240,10 @@ def trial_chunks(samples: np.ndarray, *, case: str) -> list[range]:
     (CircleCI job 7461, 2026-12-13), so the longest silences are not the separating ones. A
     silence between trials shorter than TRIAL_SEPARATING_SAMPLES merges two trials into one:
     ``record`` records such a recording again, and the callers' count check catches one that
-    reaches them.
+    reaches them. In a single-tone case (bus-fade, crt-skip) the onset check is vacuous: the one
+    tone always follows, so every silence of at least TRIAL_SEPARATING_SAMPLES separates, and a
+    stall that long inside a trial adds a trial, which the same count checks catch. The 100 ms
+    floor is kept as it was: no real recording has been measured with a lower one.
     The disk driver writes whole chunks from the file's start, so chunk ``i`` is samples
     ``i * 512 .. (i + 1) * 512``.
 
@@ -486,6 +494,50 @@ def off_grid(positions: np.ndarray | list[int], *, allowed_offsets: frozenset[in
     ]
 
 
+def keep_failed_recording(
+    recording: Path, *, case: str, kept_directory: Path = FAILED_RECORDING_DIRECTORY
+) -> Path:
+    """Copy a failing case's recording, byte for byte, to ``channel-fade-<case>.raw`` there.
+
+    Returns:
+        The kept copy.
+    """
+    kept_directory.mkdir(parents=True, exist_ok=True)
+    kept = kept_directory / f'channel-fade-{case}.raw'
+    shutil.copyfile(recording, kept)
+    return kept
+
+
+@contextlib.contextmanager
+def recording_kept_on_failure(
+    recording: Path, *, case: str, kept_directory: Path = FAILED_RECORDING_DIRECTORY
+) -> Generator[None]:
+    """Keep the recording (``keep_failed_recording``) when an assertion inside fails.
+
+    The steal benchmarks assert inside it: their recording lives in pytest's temporary folder,
+    which CI discards, so without this a failure leaves only its trial report (CircleCI job
+    7461 kept nothing: bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md).
+    The failure is raised again with a note naming the copy.
+
+    Args:
+        recording: The case's recording file.
+        case: The probe case.
+        kept_directory: Where it is kept (``FAILED_RECORDING_DIRECTORY``).
+
+    Yields:
+        Nothing; the body runs the assertions.
+
+    Raises:
+        AssertionError: The body's failure, with the kept copy's path noted.
+    """
+    try:
+        yield
+    except AssertionError as failure:
+        kept = keep_failed_recording(recording, case=case, kept_directory=kept_directory)
+        failure.add_note(f'{case}: the recording is kept at {kept}')
+        raise
+
+
 def check_on_the_chunk_grid(
     samples: np.ndarray,
     *,
@@ -519,9 +571,7 @@ def check_on_the_chunk_grid(
     off_grid_spikes = off_grid(find_discontinuities(samples), allowed_offsets=SPIKE_OFFSETS)
     if not off_grid_steps and not off_grid_spikes:
         return
-    kept_directory.mkdir(parents=True, exist_ok=True)
-    kept = kept_directory / f'channel-fade-{case}.raw'
-    shutil.copyfile(recording, kept)
+    kept = keep_failed_recording(recording, case=case, kept_directory=kept_directory)
     whole_chunks, remainder = divmod(samples.size, DEFAULT_BUFFER_SAMPLES)
     length = (
         f'{whole_chunks} whole chunks'

@@ -13,7 +13,8 @@ stays in the normal suite, tests/audio/test_channel_fades.py.
 
 Each test reports every trial, whether or not it passes (printed, and written to
 ``test-results/channel-fade-<case>.md`` by ``write_trial_report``), so a flaky run can be
-diagnosed afterwards by how close the relations came to flipping.
+diagnosed afterwards by how close the relations came to flipping; a failing test also keeps its
+recording in ``test-results/channel-fade-failed/`` (``recording_kept_on_failure``).
 
 Measured 2026-11-02 (pygame-ce 2.5.8, SDL 2.32.10, SDL_mixer 2.8.2): ``play`` at once replaces
 the fading sound at the next chunk (worst step 10.3 times the tone's own), so the voice table
@@ -21,6 +22,8 @@ keeps its one-frame delayed play; with the wait, the stealer starts after the fa
 """
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
@@ -33,6 +36,7 @@ from tests.audio.channel_fade_analysis import (
     chunk_levels,
     delayed_steal_trials,
     recording_directory,
+    recording_kept_on_failure,
     shared_recording,
     trial_chunks,
     trial_report_path,
@@ -47,19 +51,24 @@ from tests.audio.channel_fade_probe import (
     TRIAL_COUNT,
 )
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 SKIP_REASON = 'depends on real-time scheduling of the mixer thread: run with --benchmark-only'
 
 
-def recorded(case: str, *, benchmark, request, tmp_path_factory) -> np.ndarray:
+def recorded(case: str, *, benchmark, request, tmp_path_factory) -> tuple[np.ndarray, Path]:
     """Record a case under the benchmark (once), or skip outside ``--benchmark-only``.
 
     Returns:
-        The recording's left channel.
+        The recording's left channel, and its file (kept by ``recording_kept_on_failure`` when
+        the test fails).
     """
     if not request.config.getoption('benchmark_only'):
         pytest.skip(SKIP_REASON)
     directory = recording_directory(tmp_path_factory.getbasetemp())
-    return benchmark.pedantic(shared_recording, args=(case, directory), rounds=1, iterations=1)
+    samples = benchmark.pedantic(shared_recording, args=(case, directory), rounds=1, iterations=1)
+    return samples, directory / f'{case}.raw'
 
 
 def report_every_trial(samples: np.ndarray, *, case: str, request, capsys) -> None:
@@ -81,7 +90,7 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
     above the metric. The voice table therefore keeps its one-frame delayed play
     (src/glitchygames/audio/voices.py).
     """
-    samples = recorded(
+    samples, recording = recorded(
         STEAL_IMMEDIATE, benchmark=benchmark, request=request, tmp_path_factory=tmp_path_factory
     )
     report_every_trial(samples, case=STEAL_IMMEDIATE, request=request, capsys=capsys)
@@ -89,13 +98,14 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
     stealer = chunk_levels(samples, frequency=STEALER_TONE_HZ)
     recorded_trials = trial_chunks(samples, case=STEAL_IMMEDIATE)
 
-    assert trial_report_path(case=STEAL_IMMEDIATE).is_file()
-    assert len(recorded_trials) == TRIAL_COUNT
-    for chunks in recorded_trials:
-        first_changed = action_chunk(stolen, chunks)
-        assert stolen[first_changed] <= ABSENT_LEVEL
-        assert stealer[first_changed] > ABSENT_LEVEL
-    assert worst_step_ratio(samples, case=STEAL_IMMEDIATE) > DISCONTINUITY_THRESHOLD
+    with recording_kept_on_failure(recording, case=STEAL_IMMEDIATE):
+        assert trial_report_path(case=STEAL_IMMEDIATE).is_file()
+        assert len(recorded_trials) == TRIAL_COUNT
+        for chunks in recorded_trials:
+            first_changed = action_chunk(stolen, chunks)
+            assert stolen[first_changed] <= ABSENT_LEVEL
+            assert stealer[first_changed] > ABSENT_LEVEL
+        assert worst_step_ratio(samples, case=STEAL_IMMEDIATE) > DISCONTINUITY_THRESHOLD
 
 
 def test_a_delayed_steal_starts_the_stealer_after_the_fades_first_chunk(
@@ -108,7 +118,7 @@ def test_a_delayed_steal_starts_the_stealer_after_the_fades_first_chunk(
     in a trial, which one late wake-up must not fail, while a delay that stopped working shows in
     all of them. In every trial the stealer sounds from that chunk on.
     """
-    samples = recorded(
+    samples, recording = recorded(
         STEAL_DELAYED, benchmark=benchmark, request=request, tmp_path_factory=tmp_path_factory
     )
     report_every_trial(samples, case=STEAL_DELAYED, request=request, capsys=capsys)
@@ -116,10 +126,13 @@ def test_a_delayed_steal_starts_the_stealer_after_the_fades_first_chunk(
     stealer = chunk_levels(samples, frequency=STEALER_TONE_HZ)
     recorded_trials = trial_chunks(samples, case=STEAL_DELAYED)
 
-    assert trial_report_path(case=STEAL_DELAYED).is_file()
-    assert len(recorded_trials) == TRIAL_COUNT
-    for chunks in recorded_trials:
-        first_changed = action_chunk(stolen, chunks)
-        assert np.any(stealer[first_changed : chunks.stop] > ABSENT_LEVEL)
-    delayed = delayed_steal_trials(stolen=stolen, stealer=stealer, recorded_trials=recorded_trials)
-    assert delayed >= MINIMUM_DELAYED_STEAL_TRIALS
+    with recording_kept_on_failure(recording, case=STEAL_DELAYED):
+        assert trial_report_path(case=STEAL_DELAYED).is_file()
+        assert len(recorded_trials) == TRIAL_COUNT
+        for chunks in recorded_trials:
+            first_changed = action_chunk(stolen, chunks)
+            assert np.any(stealer[first_changed : chunks.stop] > ABSENT_LEVEL)
+        delayed = delayed_steal_trials(
+            stolen=stolen, stealer=stealer, recorded_trials=recorded_trials
+        )
+        assert delayed >= MINIMUM_DELAYED_STEAL_TRIALS

@@ -29,6 +29,7 @@ workers (tests/audio/channel_fade_analysis.py).
 from __future__ import annotations
 
 import itertools
+import re
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -58,6 +59,7 @@ from tests.audio.channel_fade_analysis import (
     read_recording,
     record,
     recording_directory,
+    recording_kept_on_failure,
     shared_recording,
     trial_chunks,
     trial_report_path,
@@ -330,17 +332,64 @@ def made_up_steal_recording(trials: list[MadeUpTrial]) -> tuple[np.ndarray, list
     return np.concatenate(pieces), expected
 
 
-def trial_start_tones(samples: np.ndarray, *, recorded_trials: list[range], case: str) -> list:
-    """The tone each recorded trial starts with (``onset_tone`` at its first sounding sample).
+# The trial-start check's spectrum: two chunks, so a bin is 43 Hz and the probe's tones (440, 660,
+# 1000 Hz) are several bins apart
+TRIAL_START_SPECTRUM_SAMPLES = 2 * DEFAULT_BUFFER_SAMPLES
+TRIAL_START_BIN_HZ = DEFAULT_SAMPLE_RATE / TRIAL_START_SPECTRUM_SAMPLES
+
+
+def strongest_frequency_at_the_start(samples: np.ndarray, *, chunks: range) -> float:
+    """The strongest frequency in a trial's first two chunks.
+
+    Its own FFT (numpy's, under a Hann window), not ``onset_tone`` or ``chunk_levels``: the check
+    of where trials start must not share the splitter's measurement.
 
     Returns:
-        One frequency per trial.
+        The frequency of the spectrum's peak bin, in Hz.
     """
-    starts = []
+    start = chunks.start * DEFAULT_BUFFER_SAMPLES
+    window = samples[start : start + TRIAL_START_SPECTRUM_SAMPLES]
+    spectrum = np.abs(np.fft.rfft(window * np.hanning(window.size)))
+    frequencies = np.fft.rfftfreq(window.size, d=1.0 / DEFAULT_SAMPLE_RATE)
+    return float(frequencies[int(np.argmax(spectrum))])
+
+
+def check_trials_start_where_the_probe_starts_them(samples: np.ndarray, *, case: str) -> None:
+    """The invariant of splitting a recording into trials, checked apart from the splitter.
+
+    The probe plays TRIAL_COUNT trials and starts each, and only each, with the case's first
+    tone: the recording splits into exactly TRIAL_COUNT trials, each one's first two chunks peak
+    at that tone (``strongest_frequency_at_the_start``), in order, apart, holding all the sound.
+    A trial that starts with the stealer was split inside a trial; a count short of
+    TRIAL_COUNT merged two.
+    """
+    recorded_trials = trial_chunks(samples, case=case)
+    first_tone = tones_for(case)[0]
+
+    assert len(recorded_trials) == TRIAL_COUNT, f'{len(recorded_trials)} trials, not {TRIAL_COUNT}'
     for chunks in recorded_trials:
-        first = chunks.start * DEFAULT_BUFFER_SAMPLES
-        starts.append(first + int(np.flatnonzero(samples[first:])[0]))
-    return [onset_tone(samples, onset=start, frequencies=tones_for(case)) for start in starts]
+        peak = strongest_frequency_at_the_start(samples, chunks=chunks)
+        assert abs(peak - first_tone) <= TRIAL_START_BIN_HZ, (
+            f'the trial at chunks {chunks} starts with {peak:.0f} Hz, not {first_tone:.0f} Hz'
+        )
+    assert all(
+        earlier.stop <= later.start for earlier, later in itertools.pairwise(recorded_trials)
+    )
+    sounding_chunks = set(np.flatnonzero(samples) // DEFAULT_BUFFER_SAMPLES)
+    assert sounding_chunks <= {chunk for chunks in recorded_trials for chunk in chunks}
+
+
+# CircleCI job 7461's shape (bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-
+# trial.md), one of the two causes its table fits: trial 4's halt followed by 10 silent chunks, the
+# silence after trial 2 shortened to 9
+JOB_7461_TRIALS = (
+    MadeUpTrial(lead_chunks=9),
+    MadeUpTrial(lead_chunks=10, separator_chunks=9),
+    MadeUpTrial(lead_chunks=10),
+    MadeUpTrial(lead_chunks=11, plateau_gains=(0.6,), halt_silence_chunks=10),
+    MadeUpTrial(lead_chunks=11),
+    MadeUpTrial(lead_chunks=12, plateau_gains=(0.7,), halt_silence_chunks=1),
+)
 
 
 def test_a_stalled_trial_stays_one_trial():
@@ -365,56 +414,68 @@ def test_a_stalled_trial_stays_one_trial():
 def test_a_silence_inside_a_trial_longer_than_one_between_trials_does_not_split_it():
     """CircleCI job 7461 (2026-12-13), rebuilt: the trials split where the probe starts them.
 
-    The CI table's shape: trial 4's halt is followed by 10 silent chunks (a late wake-up after
-    the fade) while the silence after trial 2 recorded only 9 (a starved disk driver). Both are
-    above TRIAL_SEPARATING_SAMPLES. Splitting at the five longest silences took trial 4's and
-    missed trial 2's: trials 2 and 3 read as one, trial 4 ended at its fade's plateau (its stealer
-    "never sounded", the benchmark's failure) and its stealer read as a trial of its own.
+    The CI table's shape (``JOB_7461_TRIALS``; trials numbered as played): trial 4's halt is
+    followed by 10 silent chunks (a late wake-up after the fade) while the silence after trial 2
+    recorded only 9 (a starved disk driver). Both are above TRIAL_SEPARATING_SAMPLES. Splitting at
+    the five longest silences took trial 4's and missed trial 2's: trials 2 and 3 read as one
+    (CI's row 2), trial 4 ended at its fade's plateau (CI's row 3: its stealer "never sounded",
+    the benchmark's failure) and its stealer read as a trial of its own (CI's row 4).
     """
-    trials = [
-        MadeUpTrial(lead_chunks=9),
-        MadeUpTrial(lead_chunks=10, separator_chunks=9),
-        MadeUpTrial(lead_chunks=10),
-        MadeUpTrial(lead_chunks=11, plateau_gains=(0.6,), halt_silence_chunks=10),
-        MadeUpTrial(lead_chunks=11),
-        MadeUpTrial(lead_chunks=12, plateau_gains=(0.7,), halt_silence_chunks=1),
-    ]
-    samples, expected = made_up_steal_recording(trials)
+    samples, expected = made_up_steal_recording(list(JOB_7461_TRIALS))
     stolen = chunk_levels(samples, frequency=STOLEN_TONE_HZ)
     stealer = chunk_levels(samples, frequency=STEALER_TONE_HZ)
 
     recorded_trials = trial_chunks(samples, case=STEAL_DELAYED)
 
     assert recorded_trials == expected
-    assert (
-        trial_start_tones(samples, recorded_trials=recorded_trials, case=STEAL_DELAYED)
-        == [STOLEN_TONE_HZ] * TRIAL_COUNT
-    )
+    check_trials_start_where_the_probe_starts_them(samples, case=STEAL_DELAYED)
     for chunks in recorded_trials:
         first_changed = action_chunk(stolen, chunks)
         assert np.any(stealer[first_changed : chunks.stop] > ABSENT_LEVEL), chunks
 
 
 @pytest.mark.parametrize('case', [STEAL_IMMEDIATE, STEAL_DELAYED, BUS_FADE, CRT_SKIP])
-def test_every_recorded_trial_starts_with_the_cases_first_tone(recordings, case):
-    """The invariant of splitting: a trial begins only where the probe begins one.
+def test_every_recording_splits_into_its_trials_where_the_probe_starts_them(recordings, case):
+    """The invariant of splitting holds on every real recording.
 
-    The probe starts each trial by playing the case's first tone, and nothing else does; a trial
-    that starts with any other sound (a stealer after a long halt) was split inside a trial. The
-    trials are in order, do not overlap, and hold every sounding chunk.
+    The probe starts each trial by playing the case's first tone, and nothing else does: the
+    recording is TRIAL_COUNT trials, each starting with that tone by a spectrum of its own
+    (``check_trials_start_where_the_probe_starts_them``).
     """
-    samples = recordings(case)
+    check_trials_start_where_the_probe_starts_them(recordings(case), case=case)
 
-    recorded_trials = trial_chunks(samples, case=case)
 
-    assert trial_start_tones(samples, recorded_trials=recorded_trials, case=case) == [
-        tones_for(case)[0]
-    ] * len(recorded_trials)
-    assert all(
-        earlier.stop <= later.start for earlier, later in itertools.pairwise(recorded_trials)
-    )
-    sounding_chunks = set(np.flatnonzero(samples) // DEFAULT_BUFFER_SAMPLES)
-    assert sounding_chunks <= {chunk for chunks in recorded_trials for chunk in chunks}
+def test_the_trial_check_fails_a_recording_whose_trials_merged():
+    """Planted: a silence between trials shorter than the floor merges two trials into one.
+
+    Seven chunks (81 ms) after trial 2, the other cause job 7461's table fits: the splitter gives
+    five trials, and the check fails the count.
+    """
+    trials = list(JOB_7461_TRIALS)
+    trials[1] = MadeUpTrial(lead_chunks=10, separator_chunks=7)
+    samples, _ = made_up_steal_recording(trials)
+
+    with pytest.raises(AssertionError, match=f'{TRIAL_COUNT - 1} trials, not {TRIAL_COUNT}'):
+        check_trials_start_where_the_probe_starts_them(samples, case=STEAL_DELAYED)
+
+
+def test_the_trial_check_fails_a_splitter_that_ignores_which_tone_follows(mocker):
+    """Planted: ``onset_tone`` always answering the first tone splits at the stealer's start.
+
+    Five of job 7461's trials, the long halt kept: the broken splitter cuts the long-halted one in
+    two and finds TRIAL_COUNT trials, so the count passes and only the start check,
+    which measures the tones apart from the splitter, fails.
+    """
+    samples, _ = made_up_steal_recording(list(JOB_7461_TRIALS[1:]))
+    mocker.patch('tests.audio.channel_fade_analysis.onset_tone', return_value=STOLEN_TONE_HZ)
+
+    with pytest.raises(AssertionError, match=r'starts with (\d+) Hz, not 440 Hz') as failure:
+        check_trials_start_where_the_probe_starts_them(samples, case=STEAL_DELAYED)
+
+    started = re.search(r'starts with (\d+) Hz', str(failure.value))
+    assert started is not None
+    started_with = float(started.group(1))
+    assert abs(started_with - STEALER_TONE_HZ) <= TRIAL_START_BIN_HZ
 
 
 def test_a_tone_starting_at_the_recordings_end_reads_past_it_as_silence():
@@ -657,3 +718,38 @@ def test_a_recording_of_part_chunks_is_named_as_one(tmp_path):
         check_on_the_chunk_grid(
             samples, case=BUS_FADE, recording=recording, kept_directory=tmp_path / 'kept'
         )
+
+
+def test_a_benchmark_failure_keeps_its_recording_and_names_it(tmp_path):
+    """A failing assertion inside ``recording_kept_on_failure`` keeps the recording byte for byte.
+
+    The benchmarks' recordings live in pytest's temporary folder, which CI discards (job 7461 kept
+    nothing); the copy goes where ``check_on_the_chunk_grid`` keeps its own, and the failure
+    names it.
+    """
+    samples = stepped_samples(
+        steps_at=[2 * DEFAULT_BUFFER_SAMPLES], frames=4 * DEFAULT_BUFFER_SAMPLES
+    )
+    recording = written_recording(samples, path=tmp_path / f'{STEAL_DELAYED}.raw')
+    kept_directory = tmp_path / 'kept'
+
+    with (
+        pytest.raises(AssertionError, match='planted') as failure,
+        recording_kept_on_failure(recording, case=STEAL_DELAYED, kept_directory=kept_directory),
+    ):
+        assert samples.size == 0, 'planted'
+
+    kept = kept_directory / f'channel-fade-{STEAL_DELAYED}.raw'
+    assert kept.read_bytes() == recording.read_bytes()
+    assert f'the recording is kept at {kept}' in '\n'.join(failure.value.__notes__)
+
+
+def test_a_benchmark_that_passes_keeps_nothing(tmp_path):
+    """Only a failure is kept: a passing body copies nothing."""
+    recording = written_recording(np.zeros(DEFAULT_BUFFER_SAMPLES), path=tmp_path / 'case.raw')
+    kept_directory = tmp_path / 'kept'
+
+    with recording_kept_on_failure(recording, case=STEAL_DELAYED, kept_directory=kept_directory):
+        pass
+
+    assert not kept_directory.exists()

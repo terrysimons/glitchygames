@@ -498,12 +498,24 @@ commands:
           command: |
             export PATH="$HOME/.local/bin:$PATH"
             nox -s performance-test
-      # The benchmarks' reports (test-results/channel-fade-*.md, logging-cost.md) are written
-      # after nox-test stored test-results/, so they are stored again here, pass or fail
-      # (bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md: job 7461 kept
-      # no trial report)
+      # The benchmarks write their reports (test-results/channel-fade-*.md, logging-cost.md) and a
+      # failing channel-fade benchmark's recording (test-results/channel-fade-failed/) after
+      # nox-test stored test-results/: only those are gathered and stored, pass or fail, not the
+      # suite's files again (bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-
+      # trial.md: job 7461 kept no trial report and no recording)
+      - run:
+          name: "Gather the benchmarks' reports and kept recordings"
+          when: always
+          command: |
+            mkdir -p test-results/performance-test
+            for report in test-results/channel-fade-*.md test-results/logging-cost.md; do
+              if [ -f "$report" ]; then cp "$report" test-results/performance-test/; fi
+            done
+            if [ -d test-results/channel-fade-failed ]; then
+              cp -R test-results/channel-fade-failed test-results/performance-test/
+            fi
       - store_artifacts:
-          path: test-results
+          path: test-results/performance-test
           destination: test-results-performance-test
           when: always
 

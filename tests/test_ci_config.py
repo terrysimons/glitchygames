@@ -3925,6 +3925,31 @@ def test_the_raspberry_pi_job_allows_30_minutes_of_silence_per_step():
     assert job.count('          no_output_timeout: 30m\n') == 4
 
 
+def test_the_performance_step_stores_only_the_benchmarks_reports_and_kept_recordings():
+    """The benchmarks' files outlive a failure, without storing the suite's files a second time.
+
+    nox-test stores test-results/ before the benchmarks run, so their reports and a failing
+    channel-fade benchmark's kept recording are gathered into one folder and stored, pass or fail
+    (bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md).
+    """
+    commands = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))['commands']
+    steps = commands['nox-performance-test']['steps']
+    gather, store = steps[1]['run'], steps[2]['store_artifacts']
+
+    assert 'nox -s performance-test' in steps[0]['run']['command']
+    assert gather['when'] == 'always'
+    assert 'test-results/channel-fade-*.md test-results/logging-cost.md' in gather['command']
+    assert (
+        'cp -R test-results/channel-fade-failed test-results/performance-test/'
+        in (gather['command'])
+    )
+    assert store == {
+        'path': 'test-results/performance-test',
+        'destination': 'test-results-performance-test',
+        'when': 'always',
+    }
+
+
 def test_the_raspberry_pi_job_never_runs_the_benchmarks():
     """performance-test runs test_logging_cost.py, whose heavy logs wear the Pi's SD card."""
     steps = raspberry_pi_job().split('    steps:\n')[1]
