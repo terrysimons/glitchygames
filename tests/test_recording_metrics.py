@@ -1039,6 +1039,85 @@ class TestPlacedRows:
         assert relabelled.run.game_source_revision.uncommitted_changes is False
         assert relabelled.run.source_revision == engine_revision
 
+    def test_a_relabelled_row_relabels_an_engine_revision_of_the_same_commit_too(self):
+        revision = SourceRevision(
+            source=RevisionSource.GIT_CHECKOUT,
+            commit=OLDER_COMMIT,
+            committed_at='2026-10-01T00:00:00+00:00',
+            uncommitted_changes=True,
+        )
+        row = ledger_row(commit=None)
+        row = row.model_copy(
+            update={
+                'run': row.run.model_copy(
+                    update={'source_revision': revision, 'game_source_revision': revision}
+                )
+            }
+        )
+        placed = PlacedRow(row=row, commit=NEWER_COMMIT, committed_at=self.MAIN_DATE)
+
+        relabelled = relabelled_row(placed=placed)
+
+        for relabelled_revision in (
+            relabelled.run.source_revision,
+            relabelled.run.game_source_revision,
+        ):
+            assert relabelled_revision is not None
+            assert relabelled_revision.commit == NEWER_COMMIT
+            assert relabelled_revision.committed_at == self.MAIN_DATE
+            assert relabelled_revision.uncommitted_changes is False
+
+    def test_an_empty_commit_is_off_main(self):
+        placed, counts = place_rows(rows=[ledger_row(commit='')], main_commits=self.main_commits())
+
+        assert placed == []
+        assert counts.dropped_off_main == 1
+
+    def test_the_game_revision_decides_whether_a_row_is_uncommitted(self):
+        """A dirty engine checkout with a clean game revision is placed; the reverse is not."""
+        clean = SourceRevision(
+            source=RevisionSource.GIT_CHECKOUT,
+            commit=NEWER_COMMIT,
+            committed_at='2026-10-01T00:00:00+00:00',
+            uncommitted_changes=False,
+        )
+        dirty = clean.model_copy(update={'uncommitted_changes': True})
+        base = ledger_row(commit=None)
+
+        def row_with(*, engine: SourceRevision, game: SourceRevision) -> LedgerRow:
+            return base.model_copy(
+                update={
+                    'run': base.run.model_copy(
+                        update={'source_revision': engine, 'game_source_revision': game}
+                    )
+                }
+            )
+
+        placed, counts = place_rows(
+            rows=[row_with(engine=dirty, game=clean), row_with(engine=clean, game=dirty)],
+            main_commits=self.main_commits(),
+        )
+
+        assert [placed_row.row.measured_uncommitted_changes for placed_row in placed] == [False]
+        assert counts == PlacementCounts(placed=1, dropped_off_main=0, dropped_uncommitted=1)
+
+    def test_every_kind_of_row_is_counted_once(self):
+        """Conservation, with placed, dirty, branch and commit-less rows together."""
+        dirty = ledger_row(commit=NEWER_COMMIT)
+        dirty = dirty.model_copy(update={'run': with_uncommitted_changes(dirty.run)})
+        rows = [
+            ledger_row(commit=NEWER_COMMIT),
+            dirty,
+            ledger_row(commit=OLDER_COMMIT),
+            ledger_row(commit=None),
+        ]
+
+        placed, counts = place_rows(rows=rows, main_commits=self.main_commits())
+
+        assert counts == PlacementCounts(placed=1, dropped_off_main=2, dropped_uncommitted=1)
+        assert counts.placed == len(placed)
+        assert counts.placed + counts.dropped_off_main + counts.dropped_uncommitted == len(rows)
+
 
 class TestFramesPerSecond:
     """Seconds are stored; FPS is one division away, for display (fps_from_seconds)."""
