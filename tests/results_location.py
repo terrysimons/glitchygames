@@ -37,6 +37,7 @@ from hypothesis.configuration import set_hypothesis_home_dir, storage_directory
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import PurePath
 
 COVERAGE_FILE_VARIABLE = 'COVERAGE_FILE'
 COVERAGE_FILE_NAME = '.coverage'
@@ -47,7 +48,7 @@ FILE_STORAGE_PREFIX = 'file://'
 STORAGE_SCHEME_SEPARATOR = '://'
 
 
-def anchored_path(*, path: str | Path, root: Path) -> Path:
+def anchored_path(*, path: str | PurePath, root: PurePath) -> PurePath:
     """Return a path made relative to the root, an absolute one as it is.
 
     Args:
@@ -61,7 +62,7 @@ def anchored_path(*, path: str | Path, root: Path) -> Path:
     return root / path
 
 
-def anchored_benchmark_storage(*, storage: str, root: Path) -> str:
+def anchored_benchmark_storage(*, storage: str, root: PurePath) -> str:
     """Return pytest-benchmark's storage URI with a relative file path anchored on the root.
 
     Args:
@@ -76,6 +77,9 @@ def anchored_benchmark_storage(*, storage: str, root: Path) -> str:
     if STORAGE_SCHEME_SEPARATOR in storage and not storage.startswith(FILE_STORAGE_PREFIX):
         return storage
     path = storage.removeprefix(FILE_STORAGE_PREFIX)
+    # ``file://`` plus the local path as the platform writes it, not ``Path.as_uri()``: pytest-
+    # benchmark cuts the prefix off and hands the rest to ``Path`` (``load_storage``), and
+    # ``file:///C:/dir`` would leave ``/C:/dir``, which is not a Windows path
     return f'{FILE_STORAGE_PREFIX}{anchored_path(path=path, root=root)}'
 
 

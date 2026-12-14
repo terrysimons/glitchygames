@@ -68,3 +68,13 @@
   and the report path's `~` and `$VARIABLE` are expanded before it is anchored. Not this branch's
   (pre-existing): an explicit `COVERAGE_FILE` (the Linux container's) is inherited by child `--cov`
   runs, as on main; `run_inner_pytest` could drop it (to-do).
+- **Windows CI** (PR #377, CircleCI Windows job 7516, 7 failures, all in the new test file): all seven
+  were tests that assumed POSIX paths, none a plugin bug. The home-expansion test set only `HOME`
+  (Windows' `expanduser` reads `USERPROFILE`); `/elsewhere/junit.xml` is not absolute on Windows (it
+  takes the root's drive: `C:/elsewhere/...`); the "nothing under src" list used `str()` of a
+  relative path (backslashes; now `as_posix()`); the benchmark expectations wrote `/` into a Windows
+  path and expected `file:///elsewhere` to stay. The benchmark storage stays `file://` plus the
+  platform's own local path, not `Path.as_uri()`: pytest-benchmark's `load_storage` cuts `file://` off
+  and passes the rest to `Path`, and `file:///C:/dir` would leave `/C:/dir`. The path and storage tests
+  now run explicit `PurePosixPath` and `PureWindowsPath` roots on every machine. Test gap: the
+  suite's first Windows run of this file was CI's.

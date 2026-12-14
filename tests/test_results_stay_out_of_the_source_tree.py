@@ -19,7 +19,7 @@ import shlex
 import signal
 import sys
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 import pytest
@@ -139,7 +139,7 @@ def output_addopts() -> list[str]:
 def everything_under(*, folder: Path) -> list[str]:
     """Return every file and folder under a folder, relative to it, but for ``__pycache__``."""
     return sorted(
-        str(path.relative_to(folder))
+        path.relative_to(folder).as_posix()
         for path in folder.rglob('*')
         if '__pycache__' not in path.parts
     )
@@ -331,30 +331,69 @@ def test_the_hooks_that_start_coverage_leave_the_environment_as_they_found_it(
         assert not variable_left_behind
 
 
-def test_a_path_is_anchored_on_the_root_unless_it_is_absolute(tmp_path: Path) -> None:
-    """A relative path joins the root; an absolute one stays."""
-    assert anchored_path(path='test-results/junit.xml', root=tmp_path) == (
-        tmp_path / 'test-results' / 'junit.xml'
-    )
-    assert anchored_path(path='/elsewhere/junit.xml', root=tmp_path) == Path('/elsewhere/junit.xml')
+# (root, given path, expected): each path flavor on every machine, as Windows treats a rooted path
+# with no drive (``/elsewhere``: the root's drive) differently from POSIX (absolute as it stands)
+ANCHORED_PATHS = [
+    (
+        PurePosixPath('/root'),
+        'test-results/junit.xml',
+        PurePosixPath('/root/test-results/junit.xml'),
+    ),
+    (PurePosixPath('/root'), '/elsewhere/junit.xml', PurePosixPath('/elsewhere/junit.xml')),
+    (
+        PureWindowsPath('C:/root'),
+        'test-results/junit.xml',
+        PureWindowsPath('C:/root/test-results/junit.xml'),
+    ),
+    (
+        PureWindowsPath('C:/root'),
+        'D:/elsewhere/junit.xml',
+        PureWindowsPath('D:/elsewhere/junit.xml'),
+    ),
+    (PureWindowsPath('C:/root'), '/elsewhere/junit.xml', PureWindowsPath('C:/elsewhere/junit.xml')),
+]
 
 
-@pytest.mark.parametrize(
-    ('storage', 'expected'),
-    [
-        ('file://./.benchmarks', 'file://{root}/.benchmarks'),
-        ('.benchmarks', 'file://{root}/.benchmarks'),
-        ('file:///elsewhere', 'file:///elsewhere'),
-        ('elasticsearch+http://host/index', 'elasticsearch+http://host/index'),
-    ],
-)
+@pytest.mark.parametrize(('root', 'given', 'expected'), ANCHORED_PATHS)
+def test_a_path_is_anchored_on_the_root_unless_it_is_absolute(
+    root: PurePath, given: str, expected: PurePath
+) -> None:
+    """A relative path joins the root; an absolute one stays; a drive-less rooted one (Windows)."""
+    assert anchored_path(path=given, root=root) == expected
+
+
+def test_a_real_absolute_path_on_this_machine_is_left_as_it_is(tmp_path: Path) -> None:
+    """Whatever the platform's own absolute path looks like, the root does not change it."""
+    absolute = tmp_path / 'elsewhere' / 'junit.xml'
+
+    assert anchored_path(path=absolute, root=tmp_path / 'root') == absolute
+
+
+# (root, storage, expected): ``file://`` plus the platform's own local path, which is what
+# pytest-benchmark hands to Path
+ANCHORED_STORAGES = [
+    (PurePosixPath('/root'), 'file://./.benchmarks', 'file:///root/.benchmarks'),
+    (PurePosixPath('/root'), '.benchmarks', 'file:///root/.benchmarks'),
+    (PurePosixPath('/root'), 'file:///elsewhere', 'file:///elsewhere'),
+    (PurePosixPath('/root'), 'elasticsearch+http://host/index', 'elasticsearch+http://host/index'),
+    (PureWindowsPath('C:/root'), 'file://./.benchmarks', 'file://C:\\root\\.benchmarks'),
+    (PureWindowsPath('C:/root'), '.benchmarks', 'file://C:\\root\\.benchmarks'),
+    (PureWindowsPath('C:/root'), 'file://D:\\elsewhere', 'file://D:\\elsewhere'),
+    (PureWindowsPath('C:/root'), 'file:///elsewhere', 'file://C:\\elsewhere'),
+    (
+        PureWindowsPath('C:/root'),
+        'elasticsearch+http://host/index',
+        'elasticsearch+http://host/index',
+    ),
+]
+
+
+@pytest.mark.parametrize(('root', 'storage', 'expected'), ANCHORED_STORAGES)
 def test_benchmark_storage_is_anchored_only_when_it_is_a_relative_file_path(
-    tmp_path: Path, storage: str, expected: str
+    root: PurePath, storage: str, expected: str
 ) -> None:
     """A relative file path joins the root; an absolute one or another scheme stays."""
-    assert anchored_benchmark_storage(storage=storage, root=tmp_path) == expected.format(
-        root=tmp_path
-    )
+    assert anchored_benchmark_storage(storage=storage, root=root) == expected
 
 
 def configuration_for(*, mocker: MockerFixture, root: Path, xmlpath: str | None) -> tuple:
@@ -385,7 +424,9 @@ def test_a_report_path_with_a_home_or_a_variable_is_expanded_before_it_is_anchor
     tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``~`` and ``$VARIABLE`` mean what pytest's own expansion makes of them."""
+    # POSIX reads HOME; Windows reads USERPROFILE (ntpath.expanduser)
     monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path / 'home'))
     monkeypatch.setenv('RESULTS_FOLDER_FOR_THE_TEST', str(tmp_path / 'results'))
     for given, expected in (
         ('~/report.xml', tmp_path / 'home' / 'report.xml'),
