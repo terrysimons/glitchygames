@@ -1060,6 +1060,11 @@ own git repository.
   commits (`relabelled_row`), and reads neither the row files nor the published ledger; the pending
   rows join only a local build (not `--published`). The engine never reads a bucket or a manifest.
   Without `placed_rows`, nothing changes.
+- **`--known-rows-directory DIRECTORY`** (`measure`, `unmeasured`): row files held elsewhere (a
+  synced bucket copy) count as measured, so the tool does not measure them again. It is read
+  recursively and never written: the directory must exist (a missing or non-directory path is
+  refused, exit 65, as a mistyped path would re-measure everything), a row file that cannot be
+  read stops the tool naming it, and `--rows-directory` or `--pending` may not lie inside it.
 - **Rebaseline and audit are options of `replay-trace`** (`--rebaseline NEW`, `--audit`), since
   they take the same recording and find the game the same way; so is the onion skin
   (`--compare-trace OLD`, above). `--replay-frame-stream PORT:TOKEN` is a hidden option the

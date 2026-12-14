@@ -190,7 +190,7 @@ class LedgerSources(BaseModel):
         rows: Ledger rows after merging (and, for a published build, leaving out trials).
         repository_rows: Row files read from the project's ledger directory, landed or not.
         published_rows: Rows read from the published ledger.
-        placed_rows: Rows given placed (``placed_rows``), 0 on the git path.
+        placed_rows: Distinct rows given placed (``placed_rows``), 0 on the git path.
         pending_rows: Rows read from the pending file.
         unreadable_lines: Lines of either that were not a readable row (skipped).
 
@@ -848,7 +848,7 @@ def ledger_file_name(*, settings: ProjectSettings) -> str:
     return DEFAULT_LEDGER_NAME if path is None else Path(path).name
 
 
-def merged_placed_ledger(
+def _merged_placed_ledger(
     *, pending_path: Path, include_uncommitted_changes: bool, placed_rows: Sequence[PlacedRow]
 ) -> LedgerSources:
     """Merge rows the caller placed, plus the pending rows of a local build (``merged_ledger``).
@@ -884,7 +884,7 @@ def merged_placed_ledger(
         rows=tuple(rows),
         repository_rows=0,
         published_rows=0,
-        placed_rows=len(placed),
+        placed_rows=len({row.key for row in placed}),
         pending_rows=len(pending_rows),
         unreadable_lines=unreadable_lines,
     )
@@ -911,7 +911,7 @@ def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) ->
     project_root, settings, pending_path = ledger.project_root, ledger.settings, ledger.pending_path
     placed_rows = ledger.placed_rows
     if placed_rows is not None:
-        return merged_placed_ledger(
+        return _merged_placed_ledger(
             pending_path=pending_path,
             include_uncommitted_changes=include_uncommitted_changes,
             placed_rows=placed_rows,

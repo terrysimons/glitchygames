@@ -1513,6 +1513,33 @@ def test_a_known_rows_directory_that_is_not_a_directory_is_refused(
     assert not (tmp_path / 'fresh-rows').exists()
 
 
+@pytest.mark.parametrize('inside', ['rows-directory', 'pending-file'])
+def test_a_known_rows_directory_holding_what_the_tool_writes_is_refused(
+    tmp_path, capfd, stand_in_game, stand_in_golden, inside
+):
+    """The known directory is never written: no rows directory or pending file inside it."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known = tmp_path / 'known'
+    known.mkdir()
+    arguments = ['--code-tree', TREE, '--known-rows-directory', str(known)]
+    written = known / 'nested' / 'rows'
+    if inside == 'rows-directory':
+        arguments += ['--rows-directory', str(written)]
+    else:
+        arguments += ['--pending', str(known / 'pending.jsonl')]
+    capfd.readouterr()
+
+    status = command.main(['unmeasured', *arguments, '--project-root', str(project)])
+    output = capfd.readouterr().err
+
+    assert status == ExitCode.UNUSABLE_INPUT, output
+    assert 'inside --known-rows-directory' in output
+    assert not written.exists()
+    assert not (known / 'pending.jsonl').exists()
+
+
 @pytest.mark.parametrize('front_end', ['command', 'game-flag'])
 def test_an_unreadable_row_file_in_the_known_rows_is_refused(
     tmp_path, capfd, stand_in_game, stand_in_golden, front_end

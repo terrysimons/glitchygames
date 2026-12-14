@@ -1082,8 +1082,8 @@ KNOWN_ROWS_DIRECTORY_OPTION = ToolOption(
     kind='path',
     metavar='DIRECTORY',
     help=(
-        'with --measure or --unmeasured: rows there (read recursively, never written) count as '
-        'measured'
+        'with --measure or --unmeasured: rows there (read recursively, never written; it must '
+        'exist, and an unreadable file stops the tool) count as measured'
     ),
 )
 PENDING_OPTION = ToolOption(

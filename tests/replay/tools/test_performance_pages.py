@@ -401,6 +401,25 @@ def test_placed_rows_are_the_published_builds_only_rows(tmp_path):
     assert sources.unreadable_lines == 0
 
 
+def test_the_same_row_placed_twice_is_shown_and_counted_once(tmp_path):
+    """The count is of distinct rows, as many as the page shows."""
+    clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
+    placed = placed_older_row()
+
+    sources = merged_ledger(
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+            placed_rows=(placed, placed),
+        ),
+        include_uncommitted_changes=False,
+    )
+
+    assert sources.rows == (relabelled_row(placed=placed),)
+    assert sources.placed_rows == 1
+
+
 def test_a_local_build_from_placed_rows_adds_the_pending_rows(tmp_path):
     """Pending rows (trials too) join the placed ones, labelled as in any local build."""
     clone, pending, _rows = published_and_pending(tmp_path=tmp_path)

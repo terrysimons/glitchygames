@@ -761,10 +761,16 @@ def known_rows(
     Returns:
         The rows, merged (``merge_ledgers``).
 
-    A pending ledger or row file that can't be read, or a known rows directory that is not a
-    directory, raises ``UnreadableLedgerError`` naming the path.
+    A pending ledger or row file that can't be read, a known rows directory that is not a
+    directory, or a rows directory or pending ledger inside the known one (the tool would write
+    into a directory it promised never to write to), raises ``UnreadableLedgerError`` naming the
+    path.
 
     """
+    _refuse_writes_inside_known_rows(
+        known_rows_directory=known_rows_directory,
+        written_paths=[path for path in (rows_directory, pending_path) if path is not None],
+    )
     return merge_ledgers(
         ledgers=[
             parse_ledger(text=published_text).rows,
@@ -773,6 +779,29 @@ def known_rows(
             _read_rows_directory(directory=known_rows_directory, recursive=True),
         ]
     )
+
+
+def _refuse_writes_inside_known_rows(
+    *, known_rows_directory: Path | None, written_paths: Sequence[Path]
+) -> None:
+    """Refuse a known rows directory that holds a path the tool writes (it is never written).
+
+    Raises:
+        UnreadableLedgerError: If a written path is the known directory or inside it.
+
+    """
+    if known_rows_directory is None:
+        return
+    known = known_rows_directory.resolve()
+    for written_path in written_paths:
+        resolved = written_path.resolve()
+        if resolved == known or known in resolved.parents:
+            raise UnreadableLedgerError(
+                path=written_path,
+                cause=OSError(
+                    errno.EINVAL, f'inside --known-rows-directory {known_rows_directory}'
+                ),
+            )
 
 
 def _read_rows_directory(*, directory: Path | None, recursive: bool) -> list[LedgerRow]:
