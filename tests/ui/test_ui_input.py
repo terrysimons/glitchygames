@@ -364,8 +364,12 @@ class TestInputBoxLongText:
         expected = wide_pixels[wide_last_column - shown_width + 1 : wide_last_column + 1]
         assert (shown == expected).all()
 
-    def test_nothing_is_drawn_left_of_the_text_margin(self):
-        """Scrolled text is clipped at the margin: no half letters over the left border."""
+    def test_scrolled_text_is_clipped_at_the_text_margin(self):
+        """Guards the blit's `area=` clip, not the original bug (that never drew left of 4 px).
+
+        Scrolling without the clip would draw the hidden left part of the text over the left
+        margin and the border; this fails if the clip is removed.
+        """
         narrow_box = _box_showing(LONG_TEXT)
 
         assert _ink_columns(narrow_box).min() >= TEXT_MARGIN
@@ -430,6 +434,83 @@ class TestInputBoxLongText:
         assert (
             pygame.surfarray.array3d(short_box.image) == pygame.surfarray.array3d(reference)
         ).all()
+
+
+def _drawn_as_before_scrolling(box):
+    """What the box drew before it scrolled: the text from the margin, border, then the cursor.
+
+    Returns:
+        numpy.ndarray: The box's RGB pixels, indexed [x][y][channel].
+
+    """
+    reference = pygame.Surface(box.image.get_size())
+    reference.fill(BACKGROUND_COLOR)
+    text_top = (box.rect.height - box.font.get_height()) // 2
+    reference.blit(box.text_image, (TEXT_MARGIN, text_top))
+    pygame.draw.rect(reference, box.color, (0, 0, box.rect.width, box.rect.height), 1)
+    if box.is_active:
+        cursor = pygame.Rect(
+            TEXT_MARGIN + box.text_image.get_width(), 0, 3, box.text_image.get_height()
+        )
+        cursor.centery = text_top + box.text_image.get_height() // 2
+        pygame.draw.rect(reference, box.color, cursor)
+    return pygame.surfarray.array3d(reference)
+
+
+class TestInputBoxFitBoundary:
+    """Text that fits the box is drawn pixel-identically to before scrolling existed."""
+
+    @pytest.mark.parametrize('active', [False, True])
+    @pytest.mark.parametrize('pixels_over', [-1, 0])
+    def test_text_that_fits_is_unchanged(self, pixels_over, active, mocker):
+        """Text 1 px short of the visible width, and exactly its width, do not scroll."""
+        mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.75)
+        text_width = _box_showing('hello').text_image.get_width()
+        box_width = text_width + 2 * TEXT_MARGIN - pixels_over
+        box = _box_showing('hello', width=box_width)
+        if active:
+            box.activate()
+            box.update()
+
+        assert (pygame.surfarray.array3d(box.image) == _drawn_as_before_scrolling(box)).all()
+
+    def test_text_one_pixel_too_wide_scrolls_by_one_pixel(self):
+        """One pixel over the visible width hides exactly one pixel column at the left."""
+        text_width = _box_showing('hello').text_image.get_width()
+        box = _box_showing('hello', width=text_width + 2 * TEXT_MARGIN - 1)
+
+        unscrolled = _drawn_as_before_scrolling(box)
+        shown = pygame.surfarray.array3d(box.image)
+        visible_width = text_width - 1
+        assert (
+            shown[TEXT_MARGIN : TEXT_MARGIN + visible_width]
+            == unscrolled[TEXT_MARGIN + 1 : TEXT_MARGIN + 1 + visible_width]
+        ).all()
+
+
+class TestInputBoxTextChanges:
+    """The drawn text follows the text attribute, however it is set."""
+
+    def test_clearing_the_text_clears_the_drawn_text(self, input_box):
+        """Setting the text to '' (the delete-animation dialog does) draws an empty box."""
+        input_box.text = 'something typed'
+        input_box.update()
+        assert _interior_text_pixel_count(input_box) > 0
+
+        input_box.text = ''
+        input_box.update()
+
+        assert _interior_text_pixel_count(input_box) == 0
+
+    def test_assigning_text_draws_the_new_text(self, input_box):
+        input_box.text = 'abc'
+        input_box.update()
+        short_drawing = pygame.surfarray.array3d(input_box.image)
+
+        input_box.text = 'abcdef'
+        input_box.update()
+
+        assert (pygame.surfarray.array3d(input_box.image) != short_drawing).any()
 
 
 class TestInputBoxKeyHandling:

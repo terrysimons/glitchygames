@@ -29,11 +29,16 @@ def _screen_pixels() -> np.ndarray:
     return pygame.surfarray.array3d(required(pygame.display.get_surface(), what='the display'))
 
 
+SHORT_FILE_NAME = 'cat.toml'
+
+
 class TestTheSaveDialogsFileNameBox:
     """The Save dialog's file name box, read from the display."""
 
     @pytest.mark.draws_frames
-    def test_a_long_name_stays_in_the_box_and_shows_its_end(self):
+    def test_a_long_name_stays_in_the_box_and_shows_its_end(self, mocker):
+        # The cursor's blink phase is pinned off, so only the typed text is drawn in the box
+        mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.25)
         with running_editor_manager() as manager:
             editor = UndoingEditor(manager)
             editor.scene.on_save_dialog_event(pygame.event.Event(pygame.USEREVENT))
@@ -42,22 +47,23 @@ class TestTheSaveDialogsFileNameBox:
             assert isinstance(save_dialog, SaveDialogScene)
             input_box = save_dialog.dialog.input_box
             box_rect = input_box.rect
-            before = _screen_pixels()
+
+            input_box.text = SHORT_FILE_NAME
+            input_box.dirty = 2
+            editor.settle()
+            with_short_name = _screen_pixels()
 
             input_box.text = LONG_FILE_NAME
-            input_box.render()
             input_box.dirty = 2
             editor.settle()
             after = _screen_pixels()
 
-        changed = (after != before).any(axis=2)
-        changed_columns = np.flatnonzero(changed.any(axis=1))
-        changed_rows = np.flatnonzero(changed.any(axis=0))
-        # Nothing outside the box's rectangle changed
-        assert changed_columns.min() >= box_rect.left
-        assert changed_columns.max() < box_rect.right
-        assert changed_rows.min() >= box_rect.top
-        assert changed_rows.max() < box_rect.bottom
+        # The whole screen outside the box is what the short name left: the long name spilled
+        # nowhere (every pixel of the screen outside the box's rectangle)
+        outside_the_box = np.ones(after.shape[:2], dtype=bool)
+        outside_the_box[box_rect.left : box_rect.right, box_rect.top : box_rect.bottom] = False
+        differs = (after != with_short_name).any(axis=2)
+        assert not (differs & outside_the_box).any()
         # The end of the name is drawn, clear of the border, exactly as a box wide enough draws it
         wide_box = InputBox(
             x=0, y=0, width=WIDE_BOX_WIDTH, height=box_rect.height, text=LONG_FILE_NAME

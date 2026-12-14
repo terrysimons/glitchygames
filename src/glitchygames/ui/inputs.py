@@ -109,9 +109,9 @@ class InputBox(Sprite):
         # system font scan (BUGS.md #156). It is a TextFont, in the font system the options
         # select (pygame.font under the default `auto`).
         self.font = bundled_font(bold=False, size=INPUT_BOX_FONT_SIZE, relative=True)
-        self.text = text
+        self._text = text
         self.text_image = self.font.render(
-            self.text, antialias=FontManager.antialias(), color=INPUT_BOX_TEXT_COLOR
+            self._text, antialias=FontManager.antialias(), color=INPUT_BOX_TEXT_COLOR
         )
         self.is_active = False
         # Keep convert()'s result: the converted copy is the one in the display's format (#143)
@@ -122,6 +122,22 @@ class InputBox(Sprite):
         self.cursor = pygame.Rect(self.cursor_rect.topright, (3, self.cursor_rect.height))
 
         self.dirty = 2
+
+    @property
+    def text(self: Self) -> str:
+        """The typed text.
+
+        Returns:
+            The text in the box.
+
+        """
+        return self._text
+
+    @text.setter
+    def text(self: Self, value: str) -> None:
+        """Set the text and redraw it, so the box never shows text it no longer holds."""
+        self._text = value
+        self.render()
 
     def activate(self: Self) -> None:
         """Activate the input box."""
@@ -165,16 +181,17 @@ class InputBox(Sprite):
     def _scroll_offset(self: Self) -> int:
         """Return how many pixels of the text's left side are scrolled out of the box.
 
-        The text, plus the cursor drawn after it, has the box's width less a text margin on each
-        side. Text that fits is not scrolled (offset 0); longer text is scrolled so its end (and
-        the cursor) end at the right text margin.
+        The text has the box's width less a text margin on each side. Text that fits is not
+        scrolled (offset 0), so it is drawn exactly as it always was, cursor included (the cursor
+        starts at the text's end and stays left of the border). Longer text is scrolled so its end
+        ends at the right text margin, where the cursor then sits.
 
         Returns:
             The number of text pixels hidden left of the visible area, 0 when the text fits.
 
         """
         visible_width = int(self.rect.width) - 2 * INPUT_BOX_TEXT_MARGIN
-        return max(0, self.text_image.get_width() + self.cursor.width - visible_width)
+        return max(0, self.text_image.get_width() - visible_width)
 
     @override
     def update(self: Self) -> None:
