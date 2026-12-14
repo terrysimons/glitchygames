@@ -949,42 +949,58 @@ def clear_published(*, pending_path: Path, published_text: str) -> None:
         pending_path: The pending ledger (removed when no row is left).
         published_text: The published ledger's text (after the publish).
 
-    A pending ledger that exists but can't be read raises ``read_pending_ledger``'s
-    ``UnreadableLedgerError``, before anything is changed.
+    Raises:
+        UnreadableLedgerError: If the pending ledger exists but can't be read (no permission, not
+            UTF-8), before anything is changed.
 
     """
-    pending = read_pending_ledger(path=pending_path)
-    if not pending:
-        sys.stdout.write(f'No pending rows in {pending_path}\n')
-        return
+    try:
+        # One read (plain text mode, so a CRLF is already a newline) gives the filter and every
+        # count, so a row appended meanwhile can't skew them
+        text = pending_path.read_text(encoding='utf-8') if pending_path.is_file() else ''
+    except (OSError, UnicodeDecodeError) as error:
+        raise UnreadableLedgerError(path=pending_path, cause=error) from error
     published_keys = {row.key for row in parse_ledger(text=published_text).rows}
     # Filter the file's own lines: only a line whose row is published goes. Every other line,
     # including one that can't be read (a cut-short line, a newer schema's row), stays as it is.
+    # Lines end at a newline only (str.splitlines would also split at a form feed or U+2028).
     # See the bug record clear-published-drops-unreadable-pending-lines (2026-12-13).
     kept_lines: list[str] = []
+    removed = 0
+    rows_kept = 0
     unreadable_kept = 0
-    for line in pending_path.read_text(encoding='utf-8').splitlines(keepends=True):
+    for line in text.split('\n'):
         if not line.strip():
             continue
         row = parse_ledger_line(line=line)
-        if row is not None and row.key in published_keys:
-            continue
         if row is None:
             unreadable_kept += 1
-        kept_lines.append(line if line.endswith('\n') else f'{line}\n')
+        elif row.key in published_keys:
+            removed += 1
+            continue
+        else:
+            rows_kept += 1
+        kept_lines.append(f'{line}\n')
+    note = (
+        f'{unreadable_kept} unreadable line{"" if unreadable_kept == 1 else "s"} kept'
+        if unreadable_kept
+        else ''
+    )
+    if not removed and not rows_kept:
+        # No row at all: the file (if it holds unreadable lines) is left as it is
+        sys.stdout.write(
+            f'No pending rows; {note} in {pending_path}\n'
+            if note
+            else f'No pending rows in {pending_path}\n'
+        )
+        return
     if kept_lines:
         write_text_whole(destination=pending_path, text=''.join(kept_lines))
     else:
         pending_path.unlink()
-    removed = len(pending) - (len(kept_lines) - unreadable_kept)
-    note = (
-        f', {unreadable_kept} unreadable line{"" if unreadable_kept == 1 else "s"} kept'
-        if unreadable_kept
-        else ''
-    )
     sys.stdout.write(
         f'{removed} published row{"" if removed == 1 else "s"} removed, '
-        f'{len(pending) - removed} still pending in {pending_path}{note}\n'
+        f'{rows_kept} still pending in {pending_path}{", " + note if note else ""}\n'
     )
 
 

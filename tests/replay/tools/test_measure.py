@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pygame
 import pytest
-from hypothesis import given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from glitchygames.build_info import (
@@ -51,6 +51,7 @@ from glitchygames.replay.tools.identity import GameIdentity, console_script_iden
 from glitchygames.replay.tools.measure import (
     LandedCommits,
     MeasureSettings,
+    UnreadableLedgerError,
     UnreplayableRecording,
     clear_published,
     combined_exit_code,
@@ -1052,39 +1053,105 @@ class TestClearingPublishedRows:
         clear_published(pending_path=pending, published_text='')
         assert 'unreadable line' not in capsys.readouterr().out
 
-    @settings(max_examples=50, deadline=None)
+    @pytest.mark.parametrize('breaker', ['\x0c', '\u2028', '\x0b', '\x85'])
+    def test_an_unreadable_line_with_a_unicode_break_stays_one_line(
+        self, tmp_path, capsys, breaker
+    ):
+        """Only a newline ends a line: form feed and U+2028 inside junk do not split it."""
+        pending = tmp_path / 'pending.jsonl'
+        published_row = ledger_row()
+        junk = f'not json{breaker}at all'
+        row_line = ledger_text(rows=[published_row]).splitlines()[0]
+        pending.write_text(f'{row_line}\n{junk}\n', encoding='utf-8')
+        clear_published(pending_path=pending, published_text=ledger_text(rows=[published_row]))
+        assert pending.read_text(encoding='utf-8').split('\n') == [junk, '']
+        assert '1 unreadable line kept' in capsys.readouterr().out
+
+    def test_a_ledger_of_only_unreadable_lines_says_so_and_stays(self, tmp_path, capsys):
+        pending = tmp_path / 'pending.jsonl'
+        before = '{"not": "a row"}\nnot json at all\n'
+        pending.write_text(before, encoding='utf-8')
+        clear_published(pending_path=pending, published_text='')
+        assert pending.read_text(encoding='utf-8') == before
+        assert f'No pending rows; 2 unreadable lines kept in {pending}' in capsys.readouterr().out
+
+    def test_a_pending_file_that_cannot_be_read_raises_naming_it(self, tmp_path):
+        pending = tmp_path / 'pending.jsonl'
+        pending.write_bytes(b'\xff\xfe not utf-8\n')
+        with pytest.raises(UnreadableLedgerError) as raised:
+            clear_published(pending_path=pending, published_text='')
+        assert str(pending) in str(raised.value)
+        assert pending.read_bytes() == b'\xff\xfe not utf-8\n'
+
+    def test_the_pending_file_is_read_once(self, tmp_path, mocker):
+        """One read gives both the filter and the counts, so a late append can't skew them."""
+        pending = tmp_path / 'pending.jsonl'
+        pending.write_text(ledger_text(rows=[ledger_row()]), encoding='utf-8')
+        spy = mocker.spy(Path, 'read_text')
+        clear_published(pending_path=pending, published_text='')
+        assert [call.args[0] for call in spy.call_args_list].count(pending) == 1
+
+    @settings(
+        max_examples=60,
+        deadline=None,
+        suppress_health_check=[HealthCheck.function_scoped_fixture],
+    )
     @given(
         lines=st.lists(
             st.one_of(
-                st.tuples(st.just('row'), st.booleans()),
+                st.tuples(st.just('row'), st.integers(0, 2)),
                 st.tuples(
                     st.just('junk'), st.sampled_from(['not json', '{"not": "a row"}', '[1]'])
                 ),
+                st.tuples(st.just('blank'), st.sampled_from(['', '  '])),
             ),
             min_size=1,
-            max_size=8,
-        )
+            max_size=10,
+        ),
+        published_identities=st.sets(st.integers(0, 3)),
     )
-    def test_lines_after_are_lines_before_minus_the_published_rows(self, tmp_path_factory, lines):
-        """Conservation: a clear removes exactly the published rows' lines, nothing else."""
+    def test_lines_after_are_lines_before_minus_the_published_rows(
+        self, tmp_path_factory, capsys, lines, published_identities
+    ):
+        """Conservation: exactly the published rows' lines go (duplicate keys too), counts agree.
+
+        A row's identity is its key: the same identity twice is a duplicate key. Identity 3 may be
+        published without being pending.
+        """
         pending = tmp_path_factory.mktemp('pending') / 'pending.jsonl'
-        before: list[str] = []
-        published_rows = []
-        kept: list[str] = []
-        for index, (kind, detail) in enumerate(lines):
-            if kind == 'junk':
-                before.append(detail)
-                kept.append(detail)
-                continue
-            row = ledger_row(measured_at=f'2026-10-24T09:{index:02d}:00+00:00')
-            row_line = ledger_text(rows=[row]).splitlines()[0]
-            before.append(row_line)
-            if detail:
-                published_rows.append(row)
-            else:
-                kept.append(row_line)
-        pending.write_text('\n'.join(before) + '\n', encoding='utf-8')
-        clear_published(pending_path=pending, published_text=ledger_text(rows=published_rows))
+
+        def row_for(identity):
+            return ledger_row(measured_at=f'2026-10-24T09:0{identity}:00+00:00')
+
+        before = [
+            ledger_text(rows=[row_for(detail)]).splitlines()[0] if kind == 'row' else detail
+            for kind, detail in lines
+        ]
+        published_lines = {
+            ledger_text(rows=[row_for(identity)]).splitlines()[0]
+            for identity in published_identities
+        }
+        kept = [line for line in before if line.strip() and line not in published_lines]
+        removed = sum(1 for line in before if line in published_lines)
+        junk_kept = sum(1 for kind, detail in lines if kind == 'junk')
+        rows_kept = len(kept) - junk_kept
+        original = '\n'.join(before) + '\n'
+        pending.write_text(original, encoding='utf-8')
+        capsys.readouterr()
+        clear_published(
+            pending_path=pending,
+            published_text=ledger_text(
+                rows=[row_for(identity) for identity in published_identities]
+            ),
+        )
+        output = capsys.readouterr().out
+        if rows_kept + removed == 0:
+            assert output.startswith('No pending rows')
+            assert pending.read_text(encoding='utf-8') == original
+            return
+        assert f'{removed} published row' in output
+        assert f'{rows_kept} still pending' in output
+        assert (f'{junk_kept} unreadable line' in output) == bool(junk_kept)
         if kept:
             assert pending.read_text(encoding='utf-8').splitlines() == kept
         else:
@@ -2114,6 +2181,15 @@ def unreadable_pending_ledger(request, tmp_path, monkeypatch, mocker) -> Path:
             'read_ledger_file',
             side_effect=PermissionError(errno.EACCES, 'Permission denied', str(pending)),
         )
+        # clear-published reads the file itself (once), not through read_ledger_file
+        original_read_text = Path.read_text
+
+        def read_text_without_permission(self, *args, **kwargs):
+            if self == pending:
+                raise PermissionError(errno.EACCES, 'Permission denied', str(pending))
+            return original_read_text(self, *args, **kwargs)
+
+        mocker.patch.object(Path, 'read_text', read_text_without_permission)
     else:
         pending.write_bytes(b'\xff\xfe not a ledger\n')
     monkeypatch.chdir(tmp_path)
