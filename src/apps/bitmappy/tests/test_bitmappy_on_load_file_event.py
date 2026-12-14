@@ -232,6 +232,17 @@ class TestOnLoadFileEvent:
         assert self.canvas.animated_sprite is sprite_before
         assert self.canvas.pixels == pixels_before
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
+    def test_a_missing_file_is_named_as_the_player_typed_it(self, tmp_path, monkeypatch, caplog):
+        """The message shows the whole name typed, folders too: the folder may be the typo."""
+        monkeypatch.chdir(tmp_path)
+        typed_name = 'sprites/old/hero.toml'
+
+        with caplog.at_level(logging.ERROR):
+            self.canvas.on_load_file_event(load_file_event(filename=typed_name))
+
+        assert self.scene.debug_text.text == f'Error: File not found - {typed_name}'
+
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
     )
@@ -249,6 +260,54 @@ class TestOnLoadFileEvent:
         # Logged once, with its traceback, not three times (BUGS.md #178 item 5)
         assert error_messages == ['Error in on_load_file_event for animated sprite']
         assert self.scene.debug_text.text.startswith('Error loading sprite')
+        assert self.canvas.animated_sprite is sprite_before
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_failed_load_is_shown_by_the_one_load_failure_reporter(self, tmp_path, mocker):
+        """The desktop's failed read goes through report_load_failure, as a browser's does.
+
+        One message format (the error, then the file's name) and one writer of the debug text for
+        both platforms (bugs/2026-12-13-browser-failed-file-open-is-silent.md, review I-1).
+        """
+        invalid_file = self._write_sprite_file(
+            directory=tmp_path, file_name='invalid.txt', content='this is not a sprite\n'
+        )
+        reporter = mocker.spy(self.canvas, 'report_load_failure')
+
+        self.canvas.on_load_file_event(load_file_event(filename=invalid_file))
+
+        assert reporter.call_count == 1
+        assert reporter.call_args.kwargs['file_name'] == str(invalid_file)
+        error = reporter.call_args.kwargs['error']
+        # The text box wraps long lines: compare the words
+        assert ' '.join(self.scene.debug_text.text.split()) == ' '.join(
+            f'Error loading sprite: {error} ({invalid_file})'.split()
+        )
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_an_event_naming_no_file_is_shown_as_a_load_error(self, mocker):
+        """A load event without ``text`` is a failed load shown to the player, not a crash.
+
+        The file's name used to be read before the try, so the AttributeError escaped
+        (review N-2 of bugs/2026-12-13-browser-failed-file-open-is-silent.md).
+        """
+        sprite_before = self.canvas.animated_sprite
+        reporter = mocker.spy(self.canvas, 'report_load_failure')
+
+        self.canvas.on_load_file_event(HashableEvent(pygame.USEREVENT))
+
+        assert reporter.call_count == 1
+        assert not reporter.call_args.kwargs['file_name']
+        error = reporter.call_args.kwargs['error']
+        assert isinstance(error, AttributeError)
+        # No file to name: the message is the error alone
+        assert ' '.join(self.scene.debug_text.text.split()) == ' '.join(
+            f'Error loading sprite: {error}'.split()
+        )
         assert self.canvas.animated_sprite is sprite_before
 
     def test_canvas_resize_on_different_dimensions(self, tmp_path):

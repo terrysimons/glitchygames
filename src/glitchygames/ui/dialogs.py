@@ -479,8 +479,10 @@ class SaveDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
-            on_saved: Called once after a save that worked (never after a refused name or a
-                failed save), or None. Bitmappy's quit prompt passes its quit here.
+            on_saved: Called once after a save that worked, written and (where the game's files
+                are not the player's) handed over; never after a refused name, a failed save or
+                a refused hand-over. None for nothing. Bitmappy notes its drawing as saved here
+                (its quit prompt then quits).
 
 
         """
@@ -521,14 +523,17 @@ class SaveDialogScene(InputConfirmationDialogScene):
         # goes on (it used to reach the engine's crash boundary and end the editor, BUGS.md #217)
         try:
             self.previous_scene.canvas.on_save_file_event(str(save_path))
-        except (OSError, ValueError, KeyError) as error:
-            self._show_save_error(message=f'Error saving {save_path}: {error}')
-        else:
             # Where the game's files are not the player's (a browser), the saved file is handed
-            # to the player (a download)
+            # to the player (a download). A hand-over that fails raises OSError and is shown like
+            # a failed save, not left to the engine's crash boundary (review M-1 of
+            # bugs/2026-12-13-browser-failed-file-open-is-silent.md); the player has no copy, so
+            # it does not count as saved
             user_files = installed_user_files()
             if user_files is not None:
                 user_files.save_file(path=save_path)
+        except (OSError, ValueError, KeyError) as error:
+            self._show_save_error(message=f'Error saving {save_path}: {error}')
+        else:
             if self.on_saved is not None:
                 self.on_saved()
         self.dismiss()

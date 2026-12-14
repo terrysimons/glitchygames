@@ -19,3 +19,4 @@ dest  # noqa: F821
 # Location: glitchygames/user_files.py UserFiles Protocol (open_file)
 accepted_extensions  # noqa: F821
 on_opened  # noqa: F821
+on_failed  # noqa: F821

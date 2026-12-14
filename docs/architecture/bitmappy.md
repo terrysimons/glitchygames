@@ -51,6 +51,15 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   | Browser (`emscripten`) | Allowed (Save is a download; the browser sanitizes the name) |
 
   Load is unchanged (a missing name is reported as "File not found").
+  In a browser, Load opens the player's file picker instead (`src/glitchygames/user_files.py`); a
+  chosen file the page cannot read or copy in is shown in the same debug text and logged on
+  `game.browser`, and the drawing is kept. Every failed load of a file the player chose (Load on
+  either platform, the browser's picker, a dropped file) is shown by one reporter, the canvas's
+  `report_load_failure` ("Error loading sprite: why (NAME)"; a missing file: "Error: File not
+  found - NAME", the player's name for it, never a path inside the page); whoever caught the
+  failure logs it (the desktop on `game.tools.bitmappy` and `game.tools.bitmappy.file_io`). In a
+  browser a Save whose download the page cannot start is shown like a failed save ("Error saving
+  NAME: why") and does not count as saved.
 
 ## Bootstrap & Main Loop
 
@@ -337,7 +346,8 @@ quits are Esc's or Q's release with no text box active, the window's close butto
   (each animation's name, and each frame's size, duration and pixels). The editor keeps the
   fingerprint from the last save that worked, the last load of a file of the user's (`--file`,
   the Load dialog, a drop, the browser's opened file), or new canvas (`remember_content_as_saved`,
-  called by the canvas's save and load and by `on_new_file_event`), and `has_unsaved_changes`
+  called by the Save dialog's `on_saved` once the whole save worked, written and in a browser
+  handed to the player, by the canvas's load and by `on_new_file_event`), and `has_unsaved_changes`
   compares. An AI answer is loaded with `on_load_file_event(..., counts_as_saved=False)`: its temp
   file is deleted, so the sprite is unsaved. Undoing back to the saved picture gives the saved fingerprint again, so it counts as
   saved; a failed save never updates it.
@@ -345,7 +355,8 @@ quits are Esc's or Q's release with no text box active, the window's close butto
 - Unsaved changes: it says no and shows the quit prompt, the engine's `ConfirmationDialogScene`
   (Save..., focused; Quit without saving; Cancel). The prompt pauses the editor
   (`PAUSES_PREVIOUS_SCENE`), so Cancel brings it back as it was, without a new `setup()`.
-  Save... opens `SaveDialogScene` with `on_saved=scene_manager.quit`; Quit without saving gives
+  Save... opens `SaveDialogScene` with an `on_saved` that notes the drawing as saved, then quits;
+  Quit without saving gives
   the changes up (`remember_content_as_saved`) and posts QUIT again, which then goes through.
 - While the prompt or a Save dialog is open, a quit is passed to the editor by the dialog, and the
   editor says no without opening another prompt: the dialog stays until it is answered.

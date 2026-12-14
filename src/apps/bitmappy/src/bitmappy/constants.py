@@ -86,3 +86,6 @@ RETRYABLE_CLIENT_ERROR_STATUS_CODES = frozenset({
     HTTPStatus.CONFLICT,
     HTTPStatus.TOO_MANY_REQUESTS,
 })
+
+# What the player reads when a PNG could not be made into a sprite (a drop or a load)
+PNG_CONVERSION_FAILED_MESSAGE = 'Failed to convert PNG to bitmappy format'

@@ -39,6 +39,7 @@ from glitchygames.ui.dialogs import (
     LoadDialogScene,
     SaveDialogScene,
 )
+from glitchygames.user_files import install_user_files
 from tests.input.stand_in_devices import STAND_IN_PAD
 
 if TYPE_CHECKING:
@@ -252,6 +253,85 @@ class TestWithNothingToLose:
 
             assert _quit_prompt(editor) is None
             assert editor.manager.quit_requested is True
+
+
+class _HandingOverUserFiles:
+    """A browser's user files (glitchygames/user_files.py) whose downloads work or are refused."""
+
+    def __init__(self, *, refuse: bool) -> None:
+        """Hand over every saved file, or refuse each as UserFiles.save_file says: OSError."""
+        self.refuse = refuse
+        self.handed_over: list[Path] = []
+
+    def open_file(self, *, accepted_extensions, on_opened, on_failed) -> None:
+        raise AssertionError((accepted_extensions, on_opened, on_failed))
+
+    def save_file(self, *, path: Path) -> None:
+        if self.refuse:
+            message = f'the browser could not start the download of {path}'
+            raise OSError(message)
+        self.handed_over.append(path)
+
+
+class TestASaveInTheBrowserCountsOnlyOnceThePlayerHasIt:
+    """The drawing is saved for the quit prompt only once the download was handed over.
+
+    The canvas used to note it as saved as soon as the file was written to the page's file
+    system, before the hand-over; a refused hand-over then left a drawing the player had no copy
+    of counted as saved, and quitting asked nothing (review N-1 of
+    bugs/2026-12-13-browser-failed-file-open-is-silent.md).
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_refused_hand_over_leaves_the_changes_unsaved_and_a_quit_asks(
+        self, tmp_path, monkeypatch
+    ):
+        """The file was written but not handed over: still unsaved, and the quit prompt shows."""
+        monkeypatch.chdir(tmp_path)
+        install_user_files(user_files=_HandingOverUserFiles(refuse=True))
+        with running_editor_manager() as manager:
+            editor = _painted(UndoingEditor(manager))
+            assert editor.scene.has_unsaved_changes()
+
+            _save_through_the_save_dialog(editor, file_name='face.toml')
+
+            assert (tmp_path / 'face.toml').is_file()
+            assert editor.scene.has_unsaved_changes()
+            _request_quit(editor, 'escape')
+            assert _quit_prompt(editor) is not None
+            assert editor.manager.quit_requested is False
+
+    @pytest.mark.draws_frames
+    def test_a_handed_over_save_is_saved_and_quits_at_once(self, tmp_path, monkeypatch):
+        """The download was handed over: nothing to lose, the quit asks nothing."""
+        monkeypatch.chdir(tmp_path)
+        user_files = _HandingOverUserFiles(refuse=False)
+        install_user_files(user_files=user_files)
+        with running_editor_manager() as manager:
+            editor = _painted(UndoingEditor(manager))
+
+            _save_through_the_save_dialog(editor, file_name='face.toml')
+
+            assert user_files.handed_over == [Path('face.toml')]
+            assert not editor.scene.has_unsaved_changes()
+            _request_quit(editor, 'escape')
+            assert _quit_prompt(editor) is None
+            assert editor.manager.quit_requested is True
+
+    @pytest.mark.draws_frames
+    def test_a_refused_hand_over_from_the_quit_prompt_does_not_quit(self, tmp_path, monkeypatch):
+        """Save... from the prompt, the download refused: the run goes on, still unsaved."""
+        monkeypatch.chdir(tmp_path)
+        install_user_files(user_files=_HandingOverUserFiles(refuse=True))
+        with running_editor_manager() as manager:
+            editor = _painted(UndoingEditor(manager))
+            _request_quit(editor, 'escape')
+            _choose(editor, keys=[pygame.K_RETURN])
+
+            _confirm_the_save_dialog(editor, file_name='face.toml')
+
+            assert editor.manager.quit_requested is False
+            assert editor.scene.has_unsaved_changes()
 
 
 def _save_through_the_save_dialog(editor: RunningEditor, *, file_name: str) -> None:
