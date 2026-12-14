@@ -10,6 +10,7 @@ packages = [
 "./glitchygames.zip" = "./*"
 "./zombies_aint_my_neighbors.zip" = "./*"
 "./browser_boot.py" = "./browser_boot.py"
+"./browser_page.py" = "./browser_page.py"
 "./browser_storage.py" = "./browser_storage.py"
 "./browser_clipboard.py" = "./browser_clipboard.py"
 "./browser_user_files.py" = "./browser_user_files.py"

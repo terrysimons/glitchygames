@@ -24,7 +24,13 @@ pyscript.toml lists them) into the working directory. ``main`` then:
 4. runs the game with ``GameEngine.start_async``, one outer tick per animation frame: the game
    host's ``TickPacer`` runs a frame on every whole number of display ticks when the target
    period is that close (60 FPS: every tick at 60 Hz, every second at 120 Hz, so frames follow
-   the display), and otherwise averages the target FPS (60 FPS on 144 Hz).
+   the display), and otherwise averages the target FPS (60 FPS on 144 Hz);
+5. once the game has ended, however it ended (``run_until_the_game_ends``), releases what the
+   page started for it: the animation-frame callback and, in Bitmappy, the MasterHUB bridge's
+   heartbeat and message listener (``MasterHubBridge.stop``); then flushes the storage.
+
+Page elements are looked up through ``browser_page.element_by_id``, which answers None for a
+missing one (Pyodide hands JavaScript's null to Python as ``jsnull``, not None).
 
 It runs only in the browser (it imports Pyodide's ``js`` and ``pyodide_js``), outside the package
 and its desktop test suite. It is a module of its own, not boot.py's body, so ruff and both type
@@ -37,7 +43,7 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 import browser_clipboard
 import browser_font_client
@@ -45,7 +51,14 @@ import browser_storage
 import browser_user_files
 import js
 import pyodide_js
+from browser_page import element_by_id
 from pyodide.ffi import create_once_callable, create_proxy
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Sequence
+
+    from masterhub_bridge import MasterHubBridge
+    from pyodide.ffi import JsProxy
 
 LOG = logging.getLogger('game.browser')
 BOOT_CONFIG_PATH = Path('boot_config.json')
@@ -101,15 +114,35 @@ class AnimationFrameTicks:
 
 def set_status(text: str) -> None:
     """Show ``text`` in the page's status line (and the log)."""
-    element = js.document.getElementById('status')
+    element = element_by_id(element_id='status')
     if element is not None:
         element.textContent = text
     LOG.info(text)
 
 
+def required_element(*, element_id: str) -> JsProxy:
+    """Return the page's element with this id, which index.html always has.
+
+    Returns:
+        The element.
+
+    Raises:
+        RuntimeError: When the page has none (a page not made from browser/index.html).
+
+    """
+    element = element_by_id(element_id=element_id)
+    if element is None:
+        message = f'The page has no {element_id!r} element (browser/index.html has one)'
+        raise RuntimeError(message)
+    return element
+
+
 async def wait_for_click() -> None:
-    """Show the start overlay and wait until the player clicks or presses a key on the page."""
-    overlay = js.document.getElementById('start-overlay')
+    """Show the start overlay and wait until the player clicks or presses a key on the page.
+
+    A page without the overlay fails here (``required_element``'s RuntimeError names it).
+    """
+    overlay = required_element(element_id='start-overlay')
     clicked: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
     def start(_event: object) -> None:
@@ -139,13 +172,16 @@ def read_boot_config() -> BootConfig:
     return config
 
 
-def install_masterhub_bridge() -> None:
+def install_masterhub_bridge() -> MasterHubBridge | None:
     """Register bitmappy's MasterHUB web-hub bridge, when this bundle ships it (bitmappy only).
 
     The bridge (masterhub_bridge.py) and bitmappy.masterhub ship only in the bitmappy bundle, so a
     missing ``masterhub_bridge`` module just means "not this game" and is skipped. Any other import
     error -- a real break inside the bridge or the seam -- propagates instead of being swallowed
     into a silent no-op (the failure mode that once hid a bug), and each path logs one line.
+
+    Returns:
+        The bridge, whose ``stop`` the caller runs once the game ends; None in other bundles.
 
     Raises:
         ModuleNotFoundError: If importing the bridge or the seam fails for any reason other than
@@ -160,9 +196,11 @@ def install_masterhub_bridge() -> None:
         if error.name != 'masterhub_bridge':
             raise
         LOG.info('No MasterHUB bridge in this bundle; the hub mirror is off')
-        return
-    install_masterhub(installer=masterhub_bridge.install)
+        return None
+    bridge = masterhub_bridge.MasterHubBridge()
+    install_masterhub(installer=bridge.install)
     LOG.info('MasterHUB bridge registered; the hub mirror is active')
+    return bridge
 
 
 def install_frame_probe(*, config: BootConfig) -> None:
@@ -181,6 +219,32 @@ def install_frame_probe(*, config: BootConfig) -> None:
     LOG.info('Frame-phase probe installed: %s', settings)
 
 
+async def run_until_the_game_ends(
+    *,
+    title: str,
+    run_game: Callable[[], Awaitable[None]],
+    end_steps: Sequence[Callable[[], None]],
+) -> None:
+    """Run the game, say on the page that it ended, then run each end step once, in order.
+
+    The end steps run however the game ends (it returns, exits, or raises: the error then
+    propagates), so nothing the page started for the game outlives it. Each runs on its own: one
+    that fails is logged and the rest still run.
+    """
+    try:
+        await run_game()
+        set_status(f'{title} ended. Reload the page to play again.')
+    except SystemExit as exit_request:
+        set_status(f'{title} ended (exit {exit_request.code}). Reload to play again.')
+    finally:
+        for end_step in end_steps:
+            try:
+                end_step()
+            except Exception:
+                # One failing step must not skip the rest or replace the game's own error
+                LOG.exception('An end step failed: %r', end_step)
+
+
 async def main() -> None:
     """Boot the configured game and run it until it ends."""
     # Standard output reaches only the browser console; PyScript shows anything written to
@@ -190,7 +254,7 @@ async def main() -> None:
     config = read_boot_config()
     set_status(f'Loading {config["title"]}...')
 
-    pyodide_js.canvas.setCanvas2D(js.document.getElementById('canvas'))
+    pyodide_js.canvas.setCanvas2D(required_element(element_id='canvas'))
 
     storage_report = await browser_storage.mount_persistent_directory(str(SAVE_ROOT))
     LOG.info('Save storage: %s', storage_report)
@@ -214,7 +278,8 @@ async def main() -> None:
         user_files=browser_user_files.BrowserUserFiles(directory=OPENED_FILES_DIRECTORY)
     )
     browser_font_client.install_from_boot_config(config=config)
-    install_masterhub_bridge()  # bitmappy's hub mirror (skipped in bundles without the bridge)
+    # bitmappy's hub mirror (None in bundles without the bridge); stopped when the game ends
+    masterhub_bridge = install_masterhub_bridge()
     install_frame_probe(config=config)  # a measurement build's probe (nothing otherwise)
 
     set_status(f'{config["title"]}: click to play')
@@ -222,14 +287,17 @@ async def main() -> None:
     set_status(config['title'])
 
     ticks = AnimationFrameTicks()
-    try:
+
+    async def run_game() -> None:
         engine = GameEngine(game=game_class)
         # The engine's own options (C8), not GameEngine.OPTIONS, the current game's view
         logging.getLogger().setLevel(engine.options['log_level'].upper())
         await engine.start_async(wait_for_tick=ticks.wait_for_tick)
-        set_status(f'{config["title"]} ended. Reload the page to play again.')
-    except SystemExit as exit_request:
-        set_status(f'{config["title"]} ended (exit {exit_request.code}). Reload to play again.')
+
+    end_steps = [ticks.destroy]
+    if masterhub_bridge is not None:
+        end_steps.append(masterhub_bridge.stop)
+    try:
+        await run_until_the_game_ends(title=config['title'], run_game=run_game, end_steps=end_steps)
     finally:
-        ticks.destroy()
         await browser_storage.flush()
