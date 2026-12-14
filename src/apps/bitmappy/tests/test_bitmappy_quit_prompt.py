@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pygame
@@ -41,8 +42,7 @@ from glitchygames.ui.dialogs import (
 from tests.input.stand_in_devices import STAND_IN_PAD
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-    from pathlib import Path
+    from collections.abc import Callable, Generator
 
 # The prompt's choices, left to right
 QUIT_PROMPT_LABELS = ('Save...', 'Quit without saving', 'Cancel')
@@ -265,24 +265,82 @@ def _save_through_the_save_dialog(editor: RunningEditor, *, file_name: str) -> N
     _confirm_the_save_dialog(editor, file_name=file_name)
 
 
+def _type_the_name(dialog: SaveDialogScene | LoadDialogScene, *, file_name: str) -> None:
+    """Type a file name into a dialog's input box; the name must be relative.
+
+    The box draws the end of a long name, so an absolute name (a ``tmp_path``, which holds the
+    xdist worker's number) puts a run-specific value on screen and the frame differs from run
+    to run (bug 2026-12-13). A test changes into its temporary folder and types a relative name.
+
+    Raises:
+        ValueError: When the name is absolute.
+
+    """
+    if Path(file_name).is_absolute():
+        message = f'{file_name!r} is absolute: change into the folder and type a relative name'
+        raise ValueError(message)
+    dialog.dialog.input_box.text = file_name
+
+
 def _confirm_the_save_dialog(editor: RunningEditor, *, file_name: str) -> None:
     """Name the file in the open Save dialog and click its Save button, then settle."""
     save_dialog = editor.manager.active_scene
     assert isinstance(save_dialog, SaveDialogScene)
-    save_dialog.dialog.input_box.text = file_name
+    _type_the_name(save_dialog, file_name=file_name)
     _click(editor, save_dialog.dialog.confirm_button.rect.center)
     editor.settle(SETTLE_FRAMES)
 
 
-def _drawn_input_box(editor: RunningEditor, *, file_name: str) -> bytes:
-    """Name a file in the open Save dialog; the input box's pixels as drawn."""
+def _the_save_dialogs_input_box_as_drawn(editor: RunningEditor) -> bytes:
+    """The pixels of the open Save dialog's input box, after the frames settle."""
     save_dialog = editor.manager.active_scene
     assert isinstance(save_dialog, SaveDialogScene)
-    save_dialog.dialog.input_box.text = file_name
     editor.settle(SETTLE_FRAMES)
     screen = required(pygame.display.get_surface(), what='the display')
     box = save_dialog.dialog.input_box.rect
     return pygame.image.tobytes(screen.subsurface(box).copy(), 'RGB')
+
+
+def _open_the_save_dialog(editor: RunningEditor) -> SaveDialogScene:
+    """Open the Save dialog as the menu does.
+
+    Returns:
+        SaveDialogScene: The open dialog.
+
+    """
+    editor.scene.on_save_dialog_event(pygame.event.Event(pygame.USEREVENT))
+    editor.settle()
+    save_dialog = editor.manager.active_scene
+    assert isinstance(save_dialog, SaveDialogScene)
+    return save_dialog
+
+
+# Folders as xdist makes them: the same test, two workers
+WORKER_FOLDER_NAMES = ('popen-gw12', 'popen-gw13')
+
+
+def _drawn_boxes_per_worker_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, name_for: Callable[[Path], str]
+) -> list[bytes]:
+    """Draw the Save dialog's input box once per worker-named folder, typing name_for(folder).
+
+    The text is set on the box directly, so this can also type an absolute name (the defect).
+
+    Returns:
+        list[bytes]: The box's pixels, one entry per folder.
+
+    """
+    drawn = []
+    for worker in WORKER_FOLDER_NAMES:
+        folder = tmp_path / worker / 'test_a_save_dialog_run'
+        folder.mkdir(parents=True)
+        monkeypatch.chdir(folder)
+        with running_editor_manager() as manager:
+            editor = _painted(UndoingEditor(manager))
+            save_dialog = _open_the_save_dialog(editor)
+            save_dialog.dialog.input_box.text = name_for(folder)
+            drawn.append(_the_save_dialogs_input_box_as_drawn(editor))
+    return drawn
 
 
 class TestADrawnFrameHoldsNothingOfTheRun:
@@ -293,22 +351,45 @@ class TestADrawnFrameHoldsNothingOfTheRun:
     """
 
     @pytest.mark.draws_frames
-    def test_the_save_dialog_draws_the_same_box_in_folders_named_for_different_workers(
+    @pytest.mark.frames_vary(
+        reason='it types an absolute temporary path on purpose, which holds the worker number'
+    )
+    def test_an_absolute_name_draws_differently_in_folders_of_different_workers(
         self, tmp_path, monkeypatch
     ):
-        """Two runs whose folders differ only in the worker part draw identical input boxes."""
-        drawn = []
-        for worker in ('popen-gw12', 'popen-gw13'):
-            folder = tmp_path / worker / 'test_the_save_dialog_run'
-            folder.mkdir(parents=True)
-            monkeypatch.chdir(folder)
-            with running_editor_manager() as manager:
-                editor = _painted(UndoingEditor(manager))
-                editor.scene.on_save_dialog_event(pygame.event.Event(pygame.USEREVENT))
-                editor.settle()
-                drawn.append(_drawn_input_box(editor, file_name='face.toml'))
+        """The mechanism: folders differing only in the worker part draw different boxes."""
+        drawn = _drawn_boxes_per_worker_folder(
+            tmp_path, monkeypatch, name_for=lambda folder: str(folder / 'face.toml')
+        )
+
+        assert drawn[0] != drawn[1]
+
+    @pytest.mark.draws_frames
+    def test_a_relative_name_draws_the_same_box_in_every_worker_folder(self, tmp_path, monkeypatch):
+        """The fix: the same name typed in each folder draws identical boxes."""
+        drawn = _drawn_boxes_per_worker_folder(
+            tmp_path, monkeypatch, name_for=lambda folder: 'face.toml'
+        )
 
         assert drawn[0] == drawn[1]
+
+    def test_the_typing_helper_refuses_an_absolute_name(self, tmp_path, mocker):
+        """A test that types a temporary path fails at once, not at the next driver comparison."""
+        dialog = mocker.Mock()
+        dialog.dialog.input_box.text = 'untouched'
+
+        with pytest.raises(ValueError, match='is absolute'):
+            _type_the_name(dialog, file_name=str(tmp_path / 'face.toml'))
+
+        assert dialog.dialog.input_box.text == 'untouched'
+
+    def test_the_typing_helper_types_a_relative_name(self, mocker):
+        """A relative name reaches the input box as given."""
+        dialog = mocker.Mock()
+
+        _type_the_name(dialog, file_name='sub/face.toml')
+
+        assert dialog.dialog.input_box.text == 'sub/face.toml'
 
 
 class TestThePromptWithUnsavedChanges:
@@ -627,7 +708,7 @@ class TestWhereALoadedSpriteCameFrom:
             editor.settle()
             load_dialog = editor.manager.active_scene
             assert isinstance(load_dialog, LoadDialogScene)
-            load_dialog.dialog.input_box.text = 'ball.toml'
+            _type_the_name(load_dialog, file_name='ball.toml')
 
             _click(editor, load_dialog.dialog.confirm_button.rect.center)
             editor.settle(SETTLE_FRAMES)
