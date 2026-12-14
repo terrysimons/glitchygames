@@ -32,8 +32,9 @@ branch exactly as `glitchy-games-site-deploy` does, reusing its provider.
   versioned, noncurrent versions expire after 90 days, `RemovalPolicy.RETAIN`.
 - Roles: `glitchygames-performance-read` (`s3:ListBucket` on the bucket, `s3:GetObject` on
   `replay-rows/*` and `history/*`: master plan, decided 2) and
-  `glitchygames-performance-write` (`s3:ListBucket`, `s3:PutObject` on `replay-rows/*` only when
-  the request carries `If-None-Match`; no `s3:DeleteObject`, no other prefix).
+  `glitchygames-performance-write` (`s3:ListBucket`, `s3:GetObject` on `replay-rows/*`
+  (Decided 2026-12-13, owner: so a retried upload can compare the stored row), `s3:PutObject` on
+  `replay-rows/*` only when the request carries `If-None-Match`; no `s3:DeleteObject`, no other prefix).
 - The write condition (Task 1, AWS's documentation): an Allow with
   `"Condition": {"Null": {"s3:if-none-match": "false"}}`, the form of Example 1 in
   https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html; the key

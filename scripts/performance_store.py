@@ -838,6 +838,10 @@ def confirm_rows(
 ) -> list[str]:
     """Put each row, or confirm it is already stored; collect the keys and the refusals.
 
+    A 403 on the comparison is the safety net for a write role that cannot read the stored row:
+    the deployed write role can read ``replay-rows/*`` once the 2026-12-13 change is deployed
+    (it was write-only before), and the refusal stays for any role or deploy that cannot.
+
     Args:
         bucket: The bucket.
         rows: The rows of one file.
@@ -849,7 +853,6 @@ def confirm_rows(
 
     Raises:
         StoreRequestError: A request failed with anything but HTTP 403 on the comparison.
-
     """
     reasons: list[str] = []
     for row in rows:

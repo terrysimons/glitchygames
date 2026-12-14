@@ -135,7 +135,8 @@ performance data, apart from the website. Its parts:
   and `history/*`. Output: `PerformanceReadRoleArn`.
 - **The write role, `glitchygames-performance-write`.** Lists the bucket and writes
   `replay-rows/*`, and only with the `If-None-Match` header, so a row is written once and never
-  replaced. It cannot delete anything. Output: `PerformanceWriteRoleArn`.
+  replaced. It also reads `replay-rows/*` (and nothing else), so a retried upload can compare the
+  stored row with its own. It cannot delete anything. Output: `PerformanceWriteRoleArn`.
 - Both roles trust only this project's CircleCI jobs on `main`, through the same OIDC provider
   and trust rule as the site's deploy role.
 
