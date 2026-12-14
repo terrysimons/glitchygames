@@ -275,6 +275,30 @@ class TestOnLoadFileEvent:
             f'Error loading sprite: {error} (invalid.txt)'.split()
         )
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_an_event_naming_no_file_is_shown_as_a_load_error(self, mocker):
+        """A load event without ``text`` is a failed load shown to the player, not a crash.
+
+        The file's name used to be read before the try, so the AttributeError escaped
+        (review N-2 of bugs/2026-12-13-browser-failed-file-open-is-silent.md).
+        """
+        sprite_before = self.canvas.animated_sprite
+        reporter = mocker.spy(self.canvas, 'report_load_failure')
+
+        self.canvas.on_load_file_event(HashableEvent(pygame.USEREVENT))
+
+        assert reporter.call_count == 1
+        assert not reporter.call_args.kwargs['file_name']
+        error = reporter.call_args.kwargs['error']
+        assert isinstance(error, AttributeError)
+        # No file to name: the message is the error alone
+        assert ' '.join(self.scene.debug_text.text.split()) == ' '.join(
+            f'Error loading sprite: {error}'.split()
+        )
+        assert self.canvas.animated_sprite is sprite_before
+
     def test_canvas_resize_on_different_dimensions(self, tmp_path):
         """A 10x10 sprite resizes the 32x32 canvas to 10x10 and fills it with the frame."""
         sprite_file = self._write_sprite_file(

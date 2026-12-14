@@ -479,8 +479,10 @@ class SaveDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
-            on_saved: Called once after a save that worked (never after a refused name or a
-                failed save), or None. Bitmappy's quit prompt passes its quit here.
+            on_saved: Called once after a save that worked, written and (where the game's files
+                are not the player's) handed over; never after a refused name, a failed save or
+                a refused hand-over. None for nothing. Bitmappy notes its drawing as saved here
+                (its quit prompt then quits).
 
 
         """

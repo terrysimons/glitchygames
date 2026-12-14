@@ -501,8 +501,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     def on_save_dialog_event(self: Self, event: events.HashableEvent) -> None:  # ruff: ignore[unused-method-argument]
         """Handle the save dialog event."""
-        # Create a fresh dialog scene each time
-        save_dialog_scene = SaveDialogScene(options=self.options, previous_scene=self)
+        # Create a fresh dialog scene each time. The drawing counts as saved only once the dialog
+        # says the whole save worked: written and, in a browser, handed to the player
+        save_dialog_scene = SaveDialogScene(
+            options=self.options, previous_scene=self, on_saved=self.remember_content_as_saved
+        )
         # Set the dialog's background to the screenshot
         save_dialog_scene.background = self.screenshot
         self.next_scene = save_dialog_scene
@@ -1210,8 +1213,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def remember_content_as_saved(self) -> None:
         """Note the sprite as it is now as saved: quitting with it unchanged asks nothing.
 
-        The canvas calls it after a save that worked and after a load; a new canvas calls it
-        too. A failed save never does, so its changes stay unsaved.
+        The Save dialog calls it (its ``on_saved``) once the whole save worked: the file written
+        and, in a browser, handed to the player; the canvas calls it after a load, and a new
+        canvas calls it too. A failed save or a refused hand-over never does, so its changes stay
+        unsaved (bugs/2026-12-13-browser-failed-file-open-is-silent.md, review N-1).
         """
         self._saved_content_fingerprint = self.canvas.content_fingerprint()
 
@@ -1281,10 +1286,15 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         """
         save_dialog_scene = SaveDialogScene(
-            options=self.options, previous_scene=self, on_saved=self.scene_manager.quit
+            options=self.options, previous_scene=self, on_saved=self._remember_saved_then_quit
         )
         save_dialog_scene.background = self.screenshot
         return save_dialog_scene
+
+    def _remember_saved_then_quit(self) -> None:
+        """The prompt's save worked: note the drawing as saved, then quit."""
+        self.remember_content_as_saved()
+        self.scene_manager.quit()
 
     def _quit_without_saving(self) -> None:
         """The prompt's Quit without saving: give the changes up, then post QUIT again.

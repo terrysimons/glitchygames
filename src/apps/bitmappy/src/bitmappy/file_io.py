@@ -16,6 +16,7 @@ from glitchygames.input.state import current_input
 from glitchygames.output_files import write_text_whole
 from glitchygames.sprites.sprite_text import surface_rgba_pixels
 
+from .constants import PNG_CONVERSION_FAILED_MESSAGE
 from .toml_processing import sprite_text_from_pixels
 
 if TYPE_CHECKING:
@@ -88,8 +89,9 @@ class FileIOManager:
         try:
             file_size = Path(file_path).stat().st_size
             self.log.info('File size: %s bytes', file_size)
-        except OSError:
+        except OSError as error:
             self.log.exception('Could not get file size')
+            self._report_load_failure(file_name=file_path, error=error)
             return
 
         # First, check if any film strip sprites can handle the drop
@@ -143,13 +145,16 @@ class FileIOManager:
             converted_toml_path = self.convert_png_to_bitmappy(file_path)
             if converted_toml_path:
                 # Auto-load the converted TOML file
-                self._load_converted_sprite(converted_toml_path)
+                self._load_converted_sprite(converted_toml_path, dropped_file=file_path)
             else:
-                self.log.error('Failed to convert PNG to bitmappy format')
+                self.log.error(PNG_CONVERSION_FAILED_MESSAGE)
+                self._report_load_failure(
+                    file_name=file_path, error=ValueError(PNG_CONVERSION_FAILED_MESSAGE)
+                )
         elif file_path.lower().endswith('.toml'):
             self.log.info('TOML file detected - loading directly')
             # Load the TOML file directly
-            self._load_converted_sprite(file_path)
+            self._load_converted_sprite(file_path, dropped_file=file_path)
         else:
             self.log.info('Unsupported file type dropped on canvas: %s', file_path)
 
@@ -310,14 +315,16 @@ class FileIOManager:
     # Sprite loading into canvas
     # ──────────────────────────────────────────────────────────────────────
 
-    def _load_converted_sprite(self, toml_path: str) -> None:
+    def _load_converted_sprite(self, toml_path: str, *, dropped_file: str) -> None:
         """Load a converted TOML sprite into the editor.
 
         Args:
             toml_path: Path to the converted TOML file.
+            dropped_file: The file the player dropped (the PNG it was made from, or itself),
+                named when the load fails.
 
         """
-        # A dropped file is a load boundary: a failed load is logged, never raised
+        # A dropped file is a load boundary: a failed load is logged and shown, never raised
         try:
             self._load_toml_into_canvas(toml_path)
         except (
@@ -327,8 +334,24 @@ class FileIOManager:
             TypeError,
             KeyError,
             pygame.error,
-        ):
+        ) as error:
             self.log.exception('Error loading converted sprite into editor')
+            self._report_load_failure(file_name=dropped_file, error=error)
+
+    def _report_load_failure(self, *, file_name: str, error: Exception) -> None:
+        """Show the player a dropped file that could not be loaded (the caller has logged it).
+
+        Through the canvas's ``report_load_failure``, the one reporter of a failed load
+        (bugs/2026-12-13-browser-failed-file-open-is-silent.md); it used to be logged only.
+
+        Args:
+            file_name: The dropped file.
+            error: Why it could not be loaded.
+
+        """
+        canvas = self._canvas()
+        if canvas is not None:
+            canvas.report_load_failure(file_name=file_name, error=error)
 
     def _load_toml_into_canvas(self, toml_path: str) -> None:
         """Load a TOML sprite into the editor's canvas sprite, if there is one.

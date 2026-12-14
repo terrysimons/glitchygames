@@ -29,6 +29,7 @@ from .constants import (
     LARGE_SPRITE_DIMENSION,
     LOG,
     MIN_PIXEL_DISPLAY_SIZE,
+    PNG_CONVERSION_FAILED_MESSAGE,
 )
 from .panning import PanSession, can_pan_to, shift_pixels
 from .pixel_ops import brush_color_for
@@ -66,6 +67,18 @@ def pixel_row_repair_notice(sprite: object) -> str:
         f'\nRepaired the pixel rows of {len(repaired_blocks)} block(s) while loading (details '
         'in the log). Saving writes the repaired rows.'
     )
+
+
+def _named_file(event: events.HashableEvent | str) -> str:
+    """Return the file a load names: the text itself, or the event's ``text`` ('' for none).
+
+    Returns:
+        The file as named, or '' when a malformed event names none.
+    """
+    if isinstance(event, str):
+        return event
+    # An event is a mapping of its fields
+    return str(event.get('text', ''))
 
 
 class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-methods]
@@ -1252,7 +1265,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             LOG.debug(f'Best-effort frame sync failed: {frame_sync_error}')
 
     def on_save_file_event(self, filename: str) -> None:
-        """Handle save file events.
+        """Write the sprite to ``filename``; the caller notes it as saved once the save is done.
 
         Raises:
             OSError: If an I/O error occurs while saving.
@@ -1267,9 +1280,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         except OSError, ValueError, KeyError:
             self.log.exception('Error saving file')
             raise
-        # Saved: quitting now loses nothing (the editor's quit prompt asks only when it would)
-        if self.parent_scene is not None:
-            self.parent_scene.remember_content_as_saved()
+        # Written, but not yet saved for the quit prompt: in a browser the file still has to be
+        # handed to the player. The Save dialog's on_saved notes it once the whole save worked
 
     def content_fingerprint(self) -> str:
         """Return a digest of what Save would write: every animation's frames, in order.
@@ -1366,17 +1378,17 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
         LOG.debug(f'DEBUG: Canvas on_load_file_event called with event: {event}')
-        # A load is a file boundary: any failure is shown to the user instead of crashing
-        filename = event if isinstance(event, str) else event.text
+        # A load is a file boundary: any failure is shown to the user instead of crashing. The
+        # file's name is read only here, so an event naming none is a load error too
         try:
             self._load_file_into_canvas(event, counts_as_saved=counts_as_saved)
         except FileNotFoundError as e:
             self.log.exception('File not found')
-            self.report_load_failure(file_name=filename, error=e)
+            self.report_load_failure(file_name=_named_file(event), error=e)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, pygame.error) as e:
             # One record: log.exception already carries the type and traceback (BUGS.md #178 item 5)
             self.log.exception('Error in on_load_file_event for animated sprite')
-            self.report_load_failure(file_name=filename, error=e)
+            self.report_load_failure(file_name=_named_file(event), error=e)
 
     def report_load_failure(self, *, file_name: str, error: Exception) -> None:
         """Tell the player a sprite file could not be loaded; the canvas keeps its sprite.
@@ -1389,15 +1401,19 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         a browser page on ``game.browser``).
 
         Args:
-            file_name: The file, as named (only its last part is shown).
+            file_name: The file, as named (only its last part is shown); empty when the load
+                named none (a malformed event): then the error alone is shown.
             error: Why it could not be loaded.
 
         """
+        name = Path(file_name).name
         if isinstance(error, FileNotFoundError):
-            # Its text already names the whole path
-            self._show_load_message(f'Error: File not found - {error}')
+            # The player's name for it: the error's own text is a path, in a browser one inside
+            # the page's file system that the player never chose
+            self._show_load_message(f'Error: File not found - {name or error}')
             return
-        self._show_load_message(f'Error loading sprite: {error} ({Path(file_name).name})')
+        named = f' ({name})' if name else ''
+        self._show_load_message(f'Error loading sprite: {error}{named}')
 
     def _load_file_into_canvas(
         self, event: events.HashableEvent | str, *, counts_as_saved: bool
@@ -1487,8 +1503,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 filename = converted_toml_path
                 self.log.info('Using converted TOML file: %s', filename)
             else:
-                msg = 'Failed to convert PNG to bitmappy format'
-                raise ValueError(msg)
+                raise ValueError(PNG_CONVERSION_FAILED_MESSAGE)
 
         # Detect file format and load the sprite
         file_format = detect_file_format(filename)

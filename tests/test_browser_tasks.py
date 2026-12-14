@@ -34,8 +34,23 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 BROWSER_DIRECTORY = PROJECT_ROOT / 'browser'
 # The one module allowed to start a task
 TASK_HELPER_PATH = BROWSER_DIRECTORY / 'browser_tasks.py'
-# What starts a task (or a future) that nobody has to await
-TASK_STARTERS = frozenset({'ensure_future', 'create_task', 'gather'})
+# What starts a task (or a future) that nobody has to await. Checked against asyncio's API
+# (round 2, review N-3): ensure_future, create_task (also a TaskGroup's and a loop's), gather,
+# shield, as_completed, run_coroutine_threadsafe and a loop's run_in_executor schedule work whose
+# result nobody has to read. Not starters: run and a loop's run_until_complete wait for it; wait,
+# wait_for and timeout are awaited by their caller; sleep, create_future and call_* take no
+# coroutine (call_* are callback takers, below)
+TASK_STARTERS = frozenset({
+    'ensure_future',
+    'create_task',
+    'gather',
+    'shield',
+    'as_completed',
+    'run_coroutine_threadsafe',
+    'run_in_executor',
+})
+# A class whose call schedules a task; as a type (``asyncio.Task[None]``) it starts nothing
+TASK_CLASSES = frozenset({'Task'})
 # What calls a function later, from the page or the loop: an async function there makes a coroutine
 # nobody awaits
 CALLBACK_TAKERS = frozenset({
@@ -216,7 +231,9 @@ def task_starter_findings(*, path: Path, tree: ast.Module) -> list[str]:
         if not isinstance(node, ast.expr):
             continue
         name = referred_name(node=node)
-        if name in TASK_STARTERS:
+        if isinstance(node, ast.Call) and referred_name(node=node.func) in TASK_CLASSES:
+            findings.append(f'{path.name}:{node.lineno}: {referred_name(node=node.func)} {advice}')
+        elif name in TASK_STARTERS:
             findings.append(f'{path.name}:{node.lineno}: {name} {advice}')
         elif name in aliases and isinstance(node, ast.Name):
             findings.append(
@@ -372,6 +389,57 @@ PLANTED_FORMS = [
         ),
         'planted.py:6: spawn, an alias of ensure_future (use browser_tasks.start_in_background)',
     ),
+    # Round 2 (review N-3): more of asyncio's ways to schedule work nobody has to await
+    (
+        'shield, not awaited',
+        (
+            'import asyncio\n'
+            '\n'
+            'def chosen(user_files, chosen_file):\n'
+            '    asyncio.shield(user_files.copy_in(chosen_file))\n'
+        ),
+        'planted.py:4: shield (use browser_tasks.start_in_background)',
+    ),
+    (
+        'run_coroutine_threadsafe',
+        (
+            'import asyncio\n'
+            '\n'
+            'def chosen(loop, user_files, chosen_file):\n'
+            '    asyncio.run_coroutine_threadsafe(user_files.copy_in(chosen_file), loop)\n'
+        ),
+        'planted.py:4: run_coroutine_threadsafe (use browser_tasks.start_in_background)',
+    ),
+    (
+        'as_completed, partly read',
+        (
+            'import asyncio\n'
+            '\n'
+            'def chosen(user_files, chosen_files):\n'
+            '    return asyncio.as_completed([user_files.copy_in(f) for f in chosen_files])\n'
+        ),
+        'planted.py:4: as_completed (use browser_tasks.start_in_background)',
+    ),
+    (
+        'run_in_executor, not awaited',
+        (
+            'import asyncio\n'
+            '\n'
+            'def chosen(work):\n'
+            '    asyncio.get_running_loop().run_in_executor(None, work)\n'
+        ),
+        'planted.py:4: run_in_executor (use browser_tasks.start_in_background)',
+    ),
+    (
+        'a Task made directly',
+        (
+            'import asyncio\n'
+            '\n'
+            'def chosen(user_files, chosen_file):\n'
+            '    asyncio.Task(user_files.copy_in(chosen_file))\n'
+        ),
+        'planted.py:4: Task (use browser_tasks.start_in_background)',
+    ),
 ]
 
 
@@ -391,3 +459,13 @@ def test_the_scan_finds_each_form_the_first_guard_missed(
     findings = unobserved_task_findings(paths=[other_module, planted], helper_path=TASK_HELPER_PATH)
 
     assert finding in findings
+
+
+def test_a_task_type_in_an_annotation_is_not_a_finding(tmp_path: Path) -> None:
+    """``asyncio.Task[...]`` as a type starts nothing: only a call of Task does."""
+    planted = tmp_path / 'planted.py'
+    planted.write_text(
+        'import asyncio\n\npending: set[asyncio.Task[None]] = set()\n', encoding='utf-8'
+    )
+
+    assert unobserved_task_findings(paths=[planted], helper_path=TASK_HELPER_PATH) == []

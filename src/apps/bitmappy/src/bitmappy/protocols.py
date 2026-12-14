@@ -490,6 +490,10 @@ class LoadingCanvas(Protocol):
         """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
         ...
 
+    def report_load_failure(self, *, file_name: str, error: Exception) -> None:
+        """Show the player a file that could not be loaded (the caller has logged it)."""
+        ...
+
     def _update_border_thickness(self) -> None:
         """Fit the canvas's border to its new size."""
         ...

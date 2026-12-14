@@ -55,6 +55,26 @@
     `on_opened`, a defect inside a flush) is never left for asyncio.
   - `browser_storage.flush()` logs a refused write-back as a warning on `game.browser` (and still
     returns its text), covering every caller: the background flushes and the final one.
+- **Fixed in review round 2**:
+  - N-1: a refused hand-over left the drawing counted as saved, so quitting asked nothing,
+    though the player had no copy. The canvas noted it as saved when the file was written,
+    before the hand-over. Now the Save dialog's `on_saved`, which runs only after the save and
+    the hand-over both worked, is the one place a save marks the drawing saved (Bitmappy passes
+    `remember_content_as_saved`, and the quit prompt's Save... remembers, then quits); the
+    canvas's `on_save_file_event` only writes. Tested on the real editor
+    (`TestASaveInTheBrowserCountsOnlyOnceThePlayerHasIt`).
+  - A dropped file that could not be loaded was logged only (`file_io.py`): a file gone before it
+    could be read, a PNG that could not be converted, and a failure after the canvas's own load.
+    Each now goes through the canvas's `report_load_failure`, named by the file the player dropped.
+    The AI's failed load is not in this class: its sprite comes from the model's answer, not a file
+    the player chose, and it already shows its own message (the error, the prompt and the answer;
+    tested in test_bitmappy_ai_manager.py), so it is unchanged.
+  - N-2: the load's file name is read only inside the failure handling, so an event naming no
+    file is shown as a load error instead of escaping.
+  - N-4: a missing file is shown by the player's name for it ("Error: File not found - NAME"),
+    never the path inside the page's file system.
+  - N-3: the guard also flags `shield`, `as_completed`, `run_coroutine_threadsafe`,
+    `run_in_executor` and a call of `Task` (as a type, `asyncio.Task[None]` is not flagged).
 - **Test gap**: the copy-in and the background flushes were tested only on their happy paths; no
   stand-in file could fail to read, and no test looked at what a fire-and-forget task did with an
   exception. The interface's docstring said nothing about failures.
@@ -88,8 +108,11 @@
   `_copy_in` given to `create_proxy`, an unawaited `asyncio.gather`,
   `create_proxy(browser_storage.flush)`, and `call_soon` with a lambda calling the alias; each
   failed the guard.
+  Round 2 added `shield`, `as_completed`, `run_coroutine_threadsafe`, `run_in_executor` and a call
+  of `Task`, each proved by a plant in browser_user_files.py.
   What it does not catch: it is syntactic, so a starter reached through a variable it cannot name
-  (`starter = getattr(asyncio, name)`, a module alias passed around), an async function bound to
+  (`starter = getattr(asyncio, name)`, a module alias passed around, `from asyncio import Task as
+  T`), an async function bound to
   another name first (`handler = copy_in; create_proxy(handler)`), or a coroutine function from a
   module outside browser/ passes; a sync function that shares a name with an async one in another
   browser/ module would be a false alarm (none today).

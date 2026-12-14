@@ -80,3 +80,22 @@ class TestLoadThroughUserFiles:
             '(from the player.toml)'
         )
         assert bitmap_editor.canvas.animated_sprite is sprite_before
+
+    def test_a_missing_copy_is_shown_by_the_players_file_name_not_the_pages_path(
+        self, bitmap_editor
+    ):
+        """A FileNotFoundError from the browser's copy names the player's file, not the page's path.
+
+        Its text is the path inside Pyodide's file system, which the player never chose (review
+        N-4 of bugs/2026-12-13-browser-failed-file-open-is-silent.md).
+        """
+        error = FileNotFoundError(
+            2, 'No such file or directory', '/home/pyodide/opened/from the player.toml'
+        )
+
+        bitmap_editor.show_open_failure('from the player.toml', error)
+
+        assert ' '.join(bitmap_editor.debug_text.text.split()) == (
+            'Error: File not found - from the player.toml'
+        )
+        assert '/home/pyodide' not in bitmap_editor.debug_text.text
