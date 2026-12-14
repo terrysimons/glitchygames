@@ -20,7 +20,7 @@ Credentials: `aws login --profile <profile>`; pass `--profile <profile>` after `
 the app with `KeyError: 'CDK_DEFAULT_ACCOUNT'`). `infra/` is its own uv project with
 its own `uv.lock` (its own workspace root, not a member: the engine's lock never holds the CDK):
 the CDK app (`glitchy_site.app`: stacks `GlitchyGamesDnsZones`, `GlitchyGamesSite`,
-`GlitchyGamesAiRedirect`, `GlitchyGamesSiteDeployRole`, `GlitchyGamesBudget`, all us-east-1), the
+`GlitchyGamesAiRedirect`, `GlitchyGamesSiteDeployRole`, `GlitchyGamesBudget`, `GlitchyGamesPerformanceData` (the performance bucket and its read and write roles, `performance_data_stack`; deploy steps in the README), all us-east-1), the
 viewer-request CloudFront Function both distributions run
 (`glitchy_site/functions/redirect_to_play.js`: every host but play.glitchy.games gets a 301
 there, path and query kept; directory URLs fetch their `index.html`) and the publisher
@@ -33,7 +33,7 @@ measures no replay).
 
 ```bash
 nox -s infra-test          # pytest infra/tests (CDK templates built with infra/cdk.json's feature flags) + node --test 'infra/tests/functions/**/*.test.mjs'
-nox -s infra-diff -- --profile P     # cdk diff (needs AWS credentials and GLITCHY_SITE_BUDGET_EMAIL, never written in the repo)
+nox -s infra-diff -- --profile P     # cdk diff (needs AWS credentials, GLITCHYGAMES_AWS_ACCOUNT_ID and GLITCHY_SITE_BUDGET_EMAIL, never written in the repo)
 nox -s infra-deploy -- --profile P   # cdk deploy --all (or `-- GlitchyGamesDnsZones --profile P` first); the owner's Mac only
 nox -s site-publish        # Upload src/website (or `-- --source DIR`) and invalidate; `-- --dry-run` changes nothing
                            # Refused off origin/main or with uncommitted source; `-- --allow-unmerged` previews a branch

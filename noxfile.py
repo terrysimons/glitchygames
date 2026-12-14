@@ -3916,9 +3916,14 @@ def infra_test(session: nox.Session) -> None:
 def infra_diff(session: nox.Session) -> None:
     """Show what infra-deploy would change in AWS (cdk diff); needs AWS credentials.
 
-    Usage:
-        GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-diff
-        GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-diff -- GlitchyGamesSite   # One stack
+    Every CDK command needs GLITCHYGAMES_AWS_ACCOUNT_ID, the account the stacks belong to (the
+    app refuses to synthesize without it or in another account): export it in .envrc.local and
+    run through ``direnv exec .``, or set it in the command (infra/README.md). Set
+    GLITCHY_SITE_BUDGET_EMAIL in the command as well.
+
+    Usage (both variables set):
+        nox -s infra-diff
+        nox -s infra-diff -- GlitchyGamesSite   # One stack
     """
     _run_cdk(session, 'diff', *session.posargs)
 
@@ -3930,10 +3935,12 @@ def infra_deploy(session: nox.Session) -> None:
     Deploy GlitchyGamesDnsZones first and set its name servers at Namecheap: the other stacks'
     certificates validate through those zones (docs/specs/2026-10-27-glitchy-games-website-
     design.md, Manual steps). A change that widens IAM permissions asks for approval first.
+    A named stack also deploys the stacks it depends on, unless ``--exclusively`` follows it.
+    Every CDK command needs GLITCHYGAMES_AWS_ACCOUNT_ID, as infra-diff says.
 
-    Usage:
-        GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-deploy -- GlitchyGamesDnsZones
-        GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-deploy              # Every stack
+    Usage (GLITCHYGAMES_AWS_ACCOUNT_ID and GLITCHY_SITE_BUDGET_EMAIL set):
+        nox -s infra-deploy -- GlitchyGamesDnsZones
+        nox -s infra-deploy              # Every stack
     """
     stacks = session.posargs or ['--all']
     _run_cdk(session, 'deploy', *stacks, '--require-approval', 'broadening')
