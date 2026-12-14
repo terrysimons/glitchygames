@@ -41,6 +41,12 @@ if TYPE_CHECKING:
     from glitchygames.audio.accounting import AudioFrameAccount
     from glitchygames.supervision import ControlEvent
 
+# The module checks the measured start-to-start frame time itself (on a fake clock), so its live
+# frames take their measurement, not the harness's fixed FRAME_SECONDS (tests/live_frame_time.py)
+pytestmark = pytest.mark.measured_frame_time(
+    reason='checks the start-to-start frame time _finish_frame measures, on a fake clock'
+)
+
 NANOSECONDS_PER_SECOND = 1_000_000_000
 CLOCK_START_SECONDS = 100.0
 # Every perf_counter() reading takes a little fake time, as reading a real clock does

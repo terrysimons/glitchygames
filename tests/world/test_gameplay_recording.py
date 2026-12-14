@@ -14,6 +14,7 @@ import contextlib
 import errno
 import gzip
 import importlib.metadata
+import itertools
 import json
 import os
 import platform
@@ -97,6 +98,10 @@ if TYPE_CHECKING:
 FAKE_CLOCK_STEP_SECONDS = 0.004
 RECORDING_RESOLUTION = '320x240'
 RANDOM_SEED = 123
+
+# The live door's frame times in test_recording_holds_header_dt_and_events, in turn: they differ,
+# so the recording must hold each frame's own (exact binary fractions, near the fake clock's)
+VARYING_LIVE_FRAME_SECONDS = (1 / 128, 1 / 64)
 
 # The departure scene starts its transition in this frame; the transition runs this many frames
 TRANSITION_START_FRAME = 3
@@ -577,6 +582,15 @@ class TestRecordingThroughTheEngine:
                 ],
             }
             _schedule_quit_in_arrival()
+            # The live door answers with frame times that differ from frame to frame (the
+            # harness would serve each the same FRAME_SECONDS), so the recording must hold
+            # each frame's own
+            scripted_frame_seconds = itertools.cycle(VARYING_LIVE_FRAME_SECONDS)
+            mocker.patch.object(
+                LiveSources,
+                'frame_seconds',
+                side_effect=lambda *, measured: next(scripted_frame_seconds),
+            )
 
             engine = run_engine('--record-trace', str(path), '--random-seed', str(RANDOM_SEED))
 
