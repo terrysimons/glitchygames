@@ -28,14 +28,26 @@
 - **Fix**:
   - `UserFiles.open_file` (src/glitchygames/user_files.py) takes a required
     `on_failed(file_name, error)`: for a chosen file exactly one of `on_opened` and `on_failed` is
-    called, between frames. The browser's `_copy_in` catches the expected failures
-    (`JsException` from `arrayBuffer()`, `OSError` from the folder or the write), logs a warning on
-    `game.browser` naming the file and the error, and calls `on_failed`.
-  - Bitmappy passes `show_open_failure`, which shows "Error loading sprite: could not open NAME
-    (why)" in the editor's debug text, where a desktop Load reports a file it cannot read; the
-    drawing is kept. The desktop has no `UserFiles` (its Load dialog reads the file through
-    `on_load_file_event`, which already reported read failures there), so the player reads both in
-    one place.
+    called, between frames. The browser's `_copy_in` catches every `Exception` of the copy step
+    (`JsException` from `arrayBuffer()`, `OSError` from the folder or the write, and, from review
+    I-2, the unexpected ones: `ValueError` for a NUL in the name, `MemoryError` for a file too
+    large for the page), logs one warning on `game.browser` naming the file and the error (with
+    its traceback), and calls `on_failed` once. A `BaseException` is not caught: `CancelledError`
+    (the page or the loop stopping: not the player's failure, and swallowing it would break
+    asyncio's cancellation; the task ends cancelled and nothing is logged or handed on),
+    `KeyboardInterrupt` and `SystemExit` propagate.
+  - One reporter for a failed load on both platforms (review I-1): the canvas's
+    `report_load_failure(file_name=..., error=...)` builds and shows the message in the editor's
+    debug text ("Error loading sprite: why (NAME)"; a missing file keeps "Error: File not found -
+    ..."). The desktop's `on_load_file_event` and Bitmappy's `show_open_failure` (the browser's
+    `on_failed`) both call it. It only shows: whoever caught the failure logs it, once (the desktop
+    on `game.tools.bitmappy`, the page on `game.browser`). The desktop still has no `UserFiles`
+    (its Load dialog reads the file itself; making it one is the owner's call).
+  - A failed hand-over of a save (review M-1): the browser's `save_file` raises only `OSError`
+    (a `JsException` from the Blob/URL calls becomes its cause), logged on `game.browser`; the Save
+    dialog calls it inside the save's try, so it is shown like a failed save ("Error saving NAME:
+    why"), the dialog closes and it does not count as saved. It used to reach the engine's crash
+    boundary.
   - `browser/browser_tasks.py` `start_in_background(work=..., description=..., keep_in=...)`: the
     one way browser/ starts a task nobody awaits. It holds the task until it ends and logs its
     exception, with the traceback, as an error on `game.browser` ("Opening NAME failed", "A
@@ -61,8 +73,23 @@
   browser_clipboard.py's refused write is a synchronous `.catch` listener that logs;
   masterhub_bridge.py starts no tasks. Uncovered: JavaScript in touch_controls.js and index.html;
   a Promise whose rejection nobody attaches a handler to (none in browser/ today).
-- **Invariant / guard**: tests/test_browser_tasks.py fails on any `ensure_future` or
-  `create_task` in browser/*.py outside browser_tasks.py, and on an async function of a module
-  handed to `create_proxy`, `create_once_callable`, `call_soon` or `call_later` (proved by planting
-  the old `asyncio.ensure_future(flush())` in browser_storage.py: it named
-  `browser_storage.py:141`; and the planted old picker lines in the test's own scratch file).
+- **Invariant / guard**: tests/test_browser_tasks.py scans browser/*.py. It fails on any reference
+  to `ensure_future`, `create_task` or `gather` outside browser_tasks.py, called or not: an
+  attribute (`asyncio.ensure_future`, `loop.create_task`), a bare name, a
+  `from asyncio import ensure_future as spawn` import and every use of the alias, and
+  `getattr(asyncio, 'gather')`. And it fails on an async function of any browser/ module (the
+  bundle imports them by name, so `browser_storage.flush` counts) referred to anywhere in the
+  arguments of a callback taker (`create_proxy`, `create_once_callable`, `call_soon`, `call_later`,
+  `call_at`, `add_done_callback`, `addEventListener`, `setTimeout`, `setInterval`,
+  `requestAnimationFrame`, `then`, `catch`): directly, in a lambda or in a partial. Proved by
+  planting the old `asyncio.ensure_future(flush())` in browser_storage.py (it named
+  `browser_storage.py:141`) and, after review I-3 showed the first version passed them, each of
+  five forms in browser_user_files.py: an import alias of `ensure_future`, a lambda wrapping
+  `_copy_in` given to `create_proxy`, an unawaited `asyncio.gather`,
+  `create_proxy(browser_storage.flush)`, and `call_soon` with a lambda calling the alias; each
+  failed the guard.
+  What it does not catch: it is syntactic, so a starter reached through a variable it cannot name
+  (`starter = getattr(asyncio, name)`, a module alias passed around), an async function bound to
+  another name first (`handler = copy_in; create_proxy(handler)`), or a coroutine function from a
+  module outside browser/ passes; a sync function that shares a name with an async one in another
+  browser/ module would be a false alarm (none today).

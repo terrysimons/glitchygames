@@ -17,12 +17,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.browser_page_stand_ins import (
+    StandInBlob,
     StandInElement,
     StandInFile,
     StandInFileList,
     StandInJsError,
     StandInPage,
     load_browser_module,
+    page_log_records,
 )
 
 if TYPE_CHECKING:
@@ -88,19 +90,6 @@ def refuse_failure(file_name: str, error: Exception) -> None:
     """
     message = f'the copy of {file_name} failed: {error!r}'
     raise AssertionError(message)
-
-
-def browser_log_records(*, caplog: pytest.LogCaptureFixture) -> list[tuple[str, int, str]]:
-    """Return what was logged on ``game.browser`` and asyncio's logger, as (name, level, text).
-
-    Returns:
-        One tuple per record, in order.
-    """
-    return [
-        (record.name, record.levelno, record.getMessage())
-        for record in caplog.records
-        if record.name in {'game.browser', 'asyncio'}
-    ]
 
 
 def open_one_file(
@@ -366,7 +355,7 @@ def test_a_file_the_browser_cannot_read_is_reported_to_the_game_and_logged(
 
     assert opened == []
     assert failures == [('sprite.toml', read_error)]
-    assert browser_log_records(caplog=caplog) == [
+    assert page_log_records(caplog=caplog) == [
         ('game.browser', logging.WARNING, f'Could not open sprite.toml: {read_error}')
     ]
     assert not directory.exists()
@@ -415,7 +404,7 @@ def test_a_copy_the_file_system_refuses_is_reported_to_the_game_and_logged(
     ((file_name, error),) = failures
     assert file_name == 'sprite.toml'
     assert isinstance(error, OSError)
-    assert browser_log_records(caplog=caplog) == [
+    assert page_log_records(caplog=caplog) == [
         ('game.browser', logging.WARNING, f'Could not open sprite.toml: {error}')
     ]
 
@@ -446,10 +435,170 @@ def test_a_game_whose_on_opened_raises_has_its_error_logged_not_lost(
             on_failed=refuse_failure,
         )
 
-    assert browser_log_records(caplog=caplog) == [
+    assert page_log_records(caplog=caplog) == [
         ('game.browser', logging.INFO, 'Opened sprite.toml (1 bytes)'),
         ('game.browser', logging.ERROR, 'Opening sprite.toml failed'),
     ]
     exception_info = caplog.records[-1].exc_info
     assert isinstance(exception_info, tuple)
     assert exception_info[1] is defect
+
+
+@pytest.mark.expected_log('WARNING', 'game.browser', 'Could not open', count=1)
+@pytest.mark.parametrize(
+    ('chosen_file', 'error_type'),
+    [
+        pytest.param(
+            StandInFile(name='bad\x00name.toml', data=b'x'),
+            ValueError,
+            id='a NUL in the name (ValueError from write_bytes)',
+        ),
+        pytest.param(
+            StandInFile(name='huge.toml', data=b'x', to_bytes_error=MemoryError()),
+            MemoryError,
+            id='too large for the page (MemoryError from to_bytes)',
+        ),
+    ],
+)
+def test_any_failure_of_the_copy_reaches_the_game_once_and_is_logged_once(
+    mocker: MockerFixture,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    chosen_file: StandInFile,
+    error_type: type[Exception],
+) -> None:
+    """Not only JsException and OSError: every Exception of the copy step goes to on_failed.
+
+    For a chosen file exactly one of on_opened and on_failed runs (glitchygames/user_files.py);
+    an error the copy did not expect left the player with nothing again (review I-2).
+    """
+    page = StandInPage()
+    user_files = load_browser_user_files(mocker=mocker, page=page).BrowserUserFiles(
+        directory=tmp_path / 'opened'
+    )
+    opened: list[Path] = []
+    failures: list[tuple[str, Exception]] = []
+
+    with caplog.at_level(logging.INFO):
+        open_one_file(
+            page=page,
+            user_files=user_files,
+            chosen_file=chosen_file,
+            on_opened=opened.append,
+            on_failed=lambda file_name, error: failures.append((file_name, error)),
+        )
+
+    assert opened == []
+    ((file_name, error),) = failures
+    assert file_name == chosen_file.name
+    assert isinstance(error, error_type)
+    assert page_log_records(caplog=caplog) == [
+        ('game.browser', logging.WARNING, f'Could not open {chosen_file.name}: {error}')
+    ]
+
+
+def test_a_cancelled_copy_is_neither_opened_nor_failed_and_logs_nothing(
+    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Cancelling is not a failure (the page or the loop is stopping): it is not handed on.
+
+    CancelledError is a BaseException: the copy's except does not catch it, so the task ends
+    cancelled and asyncio's cancellation goes on as it should.
+    """
+    page = StandInPage()
+    user_files = load_browser_user_files(mocker=mocker, page=page).BrowserUserFiles(
+        directory=tmp_path
+    )
+    opened: list[Path] = []
+    failures: list[tuple[str, Exception]] = []
+
+    with caplog.at_level(logging.INFO):
+        open_one_file(
+            page=page,
+            user_files=user_files,
+            chosen_file=StandInFile(
+                name='sprite.toml', data=b'x', read_error=asyncio.CancelledError()
+            ),
+            on_opened=opened.append,
+            on_failed=lambda file_name, error: failures.append((file_name, error)),
+        )
+
+    assert (opened, failures) == ([], [])
+    assert page_log_records(caplog=caplog) == []
+
+
+@pytest.mark.parametrize('stop', [KeyboardInterrupt, SystemExit], ids=lambda stop: stop.__name__)
+def test_a_stop_of_the_program_during_the_copy_is_not_handed_to_the_game(
+    mocker: MockerFixture, tmp_path: Path, stop: type[BaseException]
+) -> None:
+    """KeyboardInterrupt and SystemExit stop the program: they propagate, not reach on_failed."""
+    page = StandInPage()
+    user_files = load_browser_user_files(mocker=mocker, page=page).BrowserUserFiles(
+        directory=tmp_path
+    )
+    failures: list[tuple[str, Exception]] = []
+
+    with pytest.raises(stop):
+        open_one_file(
+            page=page,
+            user_files=user_files,
+            chosen_file=StandInFile(name='sprite.toml', data=b'x', read_error=stop()),
+            on_opened=lambda _path: None,
+            on_failed=lambda file_name, error: failures.append((file_name, error)),
+        )
+
+    assert failures == []
+
+
+@pytest.mark.expected_log(
+    'WARNING', 'game.browser', 'Could not hand sprite.toml to the player', count=1
+)
+def test_a_download_the_browser_refuses_is_an_os_error_and_is_logged(
+    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A JavaScript failure starting the download raises OSError, the one error save_file raises.
+
+    So the Save dialog, which cannot name Pyodide's JsException, shows it like a failed save
+    (review M-1); the JavaScript error is its cause.
+    """
+    page = StandInPage()
+    user_files = load_browser_user_files(mocker=mocker, page=page).BrowserUserFiles(
+        directory=tmp_path
+    )
+    saved = tmp_path / 'sprite.toml'
+    saved.write_bytes(b'x')
+    refusal = StandInJsError('QuotaExceededError: the blob could not be made')
+    mocker.patch.object(StandInBlob, 'new', side_effect=refusal)
+
+    with (
+        caplog.at_level(logging.INFO),
+        pytest.raises(OSError, match='QuotaExceededError') as raised,
+    ):
+        user_files.save_file(path=saved)
+
+    assert raised.value.__cause__ is refusal
+    assert page.downloads == []
+    assert page_log_records(caplog=caplog) == [
+        ('game.browser', logging.WARNING, f'Could not hand sprite.toml to the player: {refusal}')
+    ]
+
+
+@pytest.mark.expected_log(
+    'WARNING', 'game.browser', 'Could not hand sprite.toml to the player', count=1
+)
+def test_a_saved_file_that_cannot_be_read_back_is_logged_and_raised(
+    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The saved file is gone before the download: its OSError is logged and raised as it is."""
+    page = StandInPage()
+    user_files = load_browser_user_files(mocker=mocker, page=page).BrowserUserFiles(
+        directory=tmp_path
+    )
+
+    with caplog.at_level(logging.INFO), pytest.raises(FileNotFoundError):
+        user_files.save_file(path=tmp_path / 'sprite.toml')
+
+    assert page.downloads == []
+    assert [(name, level) for name, level, _text in page_log_records(caplog=caplog)] == [
+        ('game.browser', logging.WARNING)
+    ]

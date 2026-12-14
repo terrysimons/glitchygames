@@ -872,6 +872,12 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   was loaded with, or `sprite.toml`. The desktop keeps its dialog. Check in Chrome, Safari and
   on a phone. The phone keyboard for other text input is in
   `plans/2026-11-20-window-owner-events.md` (question 8).
+- **Tell the player when a save may not survive a reload in the browser** (2026-12-13, from
+  bugs/2026-12-13-browser-failed-file-open-is-silent.md). `browser/browser_storage.py` `flush()`
+  now logs a write-back IndexedDB refuses (a warning on `game.browser`), but the player is not
+  told: the save is in the page's memory and is lost on reload. Telling them needs a hook from the
+  page's storage to the game (no such hook exists; the flushes run after the save returned), and a
+  message where the game shows such things (Bitmappy's debug text). Owner's call on the design.
 - **AI sprite generation failed with "Mixed static and animated format (invalid)"** (the owner's
   screenshot, 2026-11-28; set aside on the owner's word, not triaged). The retry reached attempt
   2/3 with the same error. The message is `src/glitchygames/ai/sprite_generator.py`'s line scan

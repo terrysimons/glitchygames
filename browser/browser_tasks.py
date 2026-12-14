@@ -48,9 +48,13 @@ def start_in_background[Result](
 
 
 def _log_failure(task: asyncio.Task[object], *, description: str) -> None:
-    """Log the ended task's exception, if it raised (reading it tells asyncio it was seen)."""
+    """Log the ended task's exception, if it raised (reading it tells asyncio it was seen).
+
+    A cancelled task is not a failure. Nor is KeyboardInterrupt or SystemExit: the event loop
+    raises those out of itself as the program stops, so they are already seen.
+    """
     if task.cancelled():
         return
     error = task.exception()
-    if error is not None:
+    if isinstance(error, Exception):
         LOG.error('%s failed', description, exc_info=error)

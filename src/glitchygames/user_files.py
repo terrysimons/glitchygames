@@ -52,6 +52,10 @@ class UserFiles(Protocol):
         Args:
             path: The saved file, in the game's file system.
 
+        Raises:
+            OSError: When the file cannot be handed over (the platform has logged it); the Save
+                dialog shows it like a failed save.
+
         """
         ...
 

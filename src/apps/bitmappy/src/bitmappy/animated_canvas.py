@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Self, override
 
 import pygame
@@ -1366,17 +1367,37 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
         LOG.debug(f'DEBUG: Canvas on_load_file_event called with event: {event}')
         # A load is a file boundary: any failure is shown to the user instead of crashing
+        filename = event if isinstance(event, str) else event.text
         try:
             self._load_file_into_canvas(event, counts_as_saved=counts_as_saved)
         except FileNotFoundError as e:
             self.log.exception('File not found')
-            # Show user-friendly error message instead of crashing
-            self._show_load_message(f'Error: File not found - {e}')
+            self.report_load_failure(file_name=filename, error=e)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, pygame.error) as e:
             # One record: log.exception already carries the type and traceback (BUGS.md #178 item 5)
             self.log.exception('Error in on_load_file_event for animated sprite')
-            # Show user-friendly error message instead of crashing
-            self._show_load_message(f'Error loading sprite: {e}')
+            self.report_load_failure(file_name=filename, error=e)
+
+    def report_load_failure(self, *, file_name: str, error: Exception) -> None:
+        """Tell the player a sprite file could not be loaded; the canvas keeps its sprite.
+
+        The one reporter of a failed load, on every platform: the desktop's read (above) and a
+        browser's file the page could not copy in (the editor's ``show_open_failure``), so the
+        message is built and shown in one place
+        (bugs/2026-12-13-browser-failed-file-open-is-silent.md). It only shows: whoever caught the
+        failure has logged it, once (the desktop on this module's ``game.tools.bitmappy`` logger,
+        a browser page on ``game.browser``).
+
+        Args:
+            file_name: The file, as named (only its last part is shown).
+            error: Why it could not be loaded.
+
+        """
+        if isinstance(error, FileNotFoundError):
+            # Its text already names the whole path
+            self._show_load_message(f'Error: File not found - {error}')
+            return
+        self._show_load_message(f'Error loading sprite: {error} ({Path(file_name).name})')
 
     def _load_file_into_canvas(
         self, event: events.HashableEvent | str, *, counts_as_saved: bool

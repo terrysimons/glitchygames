@@ -24,7 +24,12 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.browser_page_stand_ins import StandInDocument, StandInJsNull, StandInWindow
+from tests.browser_page_stand_ins import (
+    StandInDocument,
+    StandInJsNull,
+    StandInWindow,
+    page_log_records,
+)
 from tests.harness import PROJECT_ROOT
 
 if TYPE_CHECKING:
@@ -650,19 +655,6 @@ def test_a_sync_callback_called_twice_settles_the_flush_once(mocker: MockerFixtu
     assert asyncio.run(storage.flush()) is None
 
 
-def storage_log_records(*, caplog: pytest.LogCaptureFixture) -> list[tuple[str, int, str]]:
-    """Return what was logged on ``game.browser`` and asyncio's logger, as (name, level, text).
-
-    Returns:
-        One tuple per record, in order.
-    """
-    return [
-        (record.name, record.levelno, record.getMessage())
-        for record in caplog.records
-        if record.name in {'game.browser', 'asyncio'}
-    ]
-
-
 @pytest.mark.expected_log(
     'WARNING', 'game.browser', 'Writing the stored files back to IndexedDB failed', count=1
 )
@@ -682,7 +674,7 @@ def test_a_failed_flush_is_logged_and_still_returns_its_text(
         result = asyncio.run(storage.flush())
 
     assert result == 'ErrnoError: FS error'
-    assert storage_log_records(caplog=caplog) == [
+    assert page_log_records(caplog=caplog) == [
         (
             'game.browser',
             logging.WARNING,
@@ -718,7 +710,7 @@ def test_a_flush_started_without_waiting_that_raises_is_logged_not_lost(
         asyncio.run(start_and_settle())
         gc.collect()
 
-    assert storage_log_records(caplog=caplog) == [
+    assert page_log_records(caplog=caplog) == [
         ('game.browser', logging.ERROR, f'{description} failed')
     ]
     exception_info = caplog.records[-1].exc_info

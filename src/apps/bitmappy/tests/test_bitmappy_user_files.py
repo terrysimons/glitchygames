@@ -59,17 +59,24 @@ class TestLoadThroughUserFiles:
         assert bitmap_editor.canvas.animated_sprite is not sprite_before
         assert bitmap_editor.canvas.animated_sprite.name == 'bttlaxe.get'
 
-    def test_a_file_that_could_not_be_opened_is_shown_where_a_load_error_shows(self, bitmap_editor):
-        """The picker's copy failed: the player reads why in the debug text; the drawing stays."""
+    def test_a_file_that_could_not_be_opened_is_shown_where_a_load_error_shows(
+        self, bitmap_editor, mocker
+    ):
+        """The picker's copy failed: the player reads why in the debug text; the drawing stays.
+
+        Through the canvas's report_load_failure, the one reporter a desktop load uses too; the
+        page has logged it already, so the editor logs nothing more (review I-1).
+        """
         sprite_before = bitmap_editor.canvas.animated_sprite
+        reporter = mocker.spy(bitmap_editor.canvas, 'report_load_failure')
+        error = OSError('NotReadableError: the file could not be read')
 
-        bitmap_editor.show_open_failure(
-            'from the player.toml', OSError('NotReadableError: the file could not be read')
-        )
+        bitmap_editor.show_open_failure('from the player.toml', error)
 
+        reporter.assert_called_once_with(file_name='from the player.toml', error=error)
         # The text box wraps long lines: compare the words
         assert ' '.join(bitmap_editor.debug_text.text.split()) == (
-            'Error loading sprite: could not open from the player.toml '
-            '(NotReadableError: the file could not be read)'
+            'Error loading sprite: NotReadableError: the file could not be read '
+            '(from the player.toml)'
         )
         assert bitmap_editor.canvas.animated_sprite is sprite_before

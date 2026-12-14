@@ -77,11 +77,13 @@ class BrowserUserFiles:
             files = file_input.files
             if files.length:
                 chosen_file = files.item(0)
+                # Only the name: a browser gives no directories, but the name is the player's text
+                name = Path(chosen_file.name).name
                 start_in_background(
                     work=self._copy_in(
-                        chosen_file=chosen_file, on_opened=on_opened, on_failed=on_failed
+                        chosen_file=chosen_file, name=name, on_opened=on_opened, on_failed=on_failed
                     ),
-                    description=f'Opening {Path(chosen_file.name).name}',
+                    description=f'Opening {name}',
                     keep_in=self._pending_copies,
                 )
             release()
@@ -96,26 +98,49 @@ class BrowserUserFiles:
         self,
         *,
         chosen_file: JsProxy,
+        name: str,
         on_opened: Callable[[Path], None],
         on_failed: Callable[[str, Exception], None],
     ) -> None:
-        # Only the name: a browser gives no directories, but the name is the player's text
-        name = Path(chosen_file.name).name
         path = self.directory / name
         try:
             # Rejects (JsException) when the browser cannot read the file: it changed or vanished
             contents = await chosen_file.arrayBuffer()
             self.directory.mkdir(parents=True, exist_ok=True)
             path.write_bytes(contents.to_bytes())
-        except (JsException, OSError) as error:
-            LOG.warning('Could not open %s: %s', name, error)
+        except Exception as error:
+            # Every failure of the copy goes to the game, not only the expected JsException and
+            # OSError: a NUL in the name (ValueError), a file too large for the page's memory
+            # (MemoryError). A BaseException is not caught: CancelledError (the page or the loop is
+            # stopping: not the player's failure, and asyncio's cancellation must go on),
+            # KeyboardInterrupt and SystemExit propagate. Logged once, here, with its traceback
+            LOG.warning('Could not open %s: %s', name, error, exc_info=True)
             on_failed(name, error)
             return
         LOG.info('Opened %s (%d bytes)', path.name, contents.byteLength)
         on_opened(path)
 
     def save_file(self, *, path: Path) -> None:
-        """Download the file the game saved at ``path``, under its name."""
+        """Download the file the game saved at ``path``, under its name.
+
+        Raises:
+            OSError: When it cannot be handed over (logged on ``game.browser``): the file cannot
+                be read back, or the browser refuses the download (its ``JsException`` is the
+                cause), so the Save dialog shows it like a failed save.
+
+        """
+        name = Path(path).name
+        try:
+            self._download(path=path)
+        except OSError as error:
+            LOG.warning('Could not hand %s to the player: %s', name, error)
+            raise
+        except JsException as error:
+            LOG.warning('Could not hand %s to the player: %s', name, error)
+            message = f'the browser could not start the download of {name} ({error})'
+            raise OSError(message) from error
+
+    def _download(self, *, path: Path) -> None:
         contents = Path(path).read_bytes()
         array = js.Uint8Array.new(len(contents))
         array.assign(contents)

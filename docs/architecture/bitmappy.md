@@ -52,9 +52,12 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
 
   Load is unchanged (a missing name is reported as "File not found").
   In a browser, Load opens the player's file picker instead (`src/glitchygames/user_files.py`); a
-  chosen file the page cannot read or copy in is shown in the same debug text ("Error loading
-  sprite: could not open NAME (why)", `show_open_failure`) and logged on `game.browser`, and the
-  drawing is kept.
+  chosen file the page cannot read or copy in is shown in the same debug text and logged on
+  `game.browser`, and the drawing is kept. Both platforms' failed loads are shown by one reporter,
+  the canvas's `report_load_failure` ("Error loading sprite: why (NAME)"; a missing file: "Error:
+  File not found - ..."); whoever caught the failure logs it (the desktop on
+  `game.tools.bitmappy`). In a browser a Save whose download the page cannot start is shown like a
+  failed save ("Error saving NAME: why") and does not count as saved.
 
 ## Bootstrap & Main Loop
 

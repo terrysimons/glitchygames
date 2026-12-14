@@ -46,6 +46,7 @@ from tests.harness import PROJECT_ROOT
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    import pytest
     from pytest_mock import MockerFixture
 
 BROWSER_DIRECTORY = PROJECT_ROOT / 'browser'
@@ -206,24 +207,40 @@ class StandInElementProxy:
 class StandInArrayBuffer:
     """What ``file.arrayBuffer()`` resolves to: bytes with ``to_bytes()`` and ``byteLength``."""
 
-    def __init__(self, data: bytes) -> None:
-        """Hold the bytes."""
+    def __init__(self, data: bytes, *, to_bytes_error: BaseException | None = None) -> None:
+        """Hold the bytes; with ``to_bytes_error``, copying them into Python fails.
+
+        Args:
+            data: The bytes.
+            to_bytes_error: What ``to_bytes()`` raises instead (a ``MemoryError`` for a file too
+                large for the page's 32-bit memory).
+        """
         self.data = data
         self.byteLength = len(data)  # the DOM's name
+        self._to_bytes_error = to_bytes_error
 
     def to_bytes(self) -> bytes:
         """Copy the contents into Python.
 
         Returns:
-            The bytes.
+            The bytes (the buffer's ``to_bytes_error`` is raised instead, when it has one).
         """
+        if self._to_bytes_error is not None:
+            raise self._to_bytes_error
         return self.data
 
 
 class StandInFile:
     """A ``File`` the player chose: a name (the browser gives no directory) and its bytes."""
 
-    def __init__(self, *, name: str, data: bytes, read_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        name: str,
+        data: bytes,
+        read_error: BaseException | None = None,
+        to_bytes_error: BaseException | None = None,
+    ) -> None:
         """Make a file; with ``read_error``, reading it fails (the file changed or vanished).
 
         Args:
@@ -231,10 +248,12 @@ class StandInFile:
             data: Its bytes.
             read_error: What awaiting ``arrayBuffer()`` raises instead: the Promise rejects (a
                 ``NotReadableError`` DOMException), which Pyodide raises as ``JsException``.
+            to_bytes_error: What its contents' ``to_bytes()`` raises (StandInArrayBuffer).
         """
         self.name = name
         self._data = data
         self._read_error = read_error
+        self._to_bytes_error = to_bytes_error
         self.arrayBuffer = self.array_buffer  # the DOM's name
 
     async def array_buffer(self) -> StandInArrayBuffer:
@@ -245,7 +264,7 @@ class StandInFile:
         """
         if self._read_error is not None:
             raise self._read_error
-        return StandInArrayBuffer(self._data)
+        return StandInArrayBuffer(self._data, to_bytes_error=self._to_bytes_error)
 
 
 class StandInFileList:
@@ -935,3 +954,19 @@ def load_browser_module(
         mocker.patch.dict('sys.modules', {name: loaded[name]})
         specification.loader.exec_module(loaded[name])
     return loaded[module_name]
+
+
+def page_log_records(*, caplog: pytest.LogCaptureFixture) -> list[tuple[str, int, str]]:
+    """Return what was logged on ``game.browser`` and asyncio's logger, as (name, level, text).
+
+    asyncio's logger is where a task's unobserved exception goes ("Task exception was never
+    retrieved"), so a test that expects nothing there sees it if one is lost.
+
+    Returns:
+        One tuple per record, in order.
+    """
+    return [
+        (record.name, record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.name in {'game.browser', 'asyncio'}
+    ]
