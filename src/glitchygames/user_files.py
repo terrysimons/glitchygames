@@ -6,6 +6,11 @@ browser the game's files live in Pyodide's in-memory file system, which the play
 so the page installs a ``UserFiles`` (browser/browser_user_files.py): opening a file shows the
 browser's file picker and copies the chosen file in, and saving hands the saved file to the
 player as a download.
+
+A chosen file that cannot be copied in (the browser cannot read it, or the copy cannot be written)
+reaches the game's ``on_failed``, which tells the player, as a desktop Load tells them about a file
+it cannot read (Bitmappy shows both in its debug text); the page also logs it on ``game.browser``.
+It used to be silent (bugs/2026-12-13-browser-failed-file-open-is-silent.md).
 """
 
 from __future__ import annotations
@@ -21,16 +26,22 @@ class UserFiles(Protocol):
     """Moves files between the player's device and the game's file system."""
 
     def open_file(
-        self, *, accepted_extensions: Sequence[str], on_opened: Callable[[Path], None]
+        self,
+        *,
+        accepted_extensions: Sequence[str],
+        on_opened: Callable[[Path], None],
+        on_failed: Callable[[str, Exception], None],
     ) -> None:
         """Ask the player for a file; ``on_opened`` gets its copy in the game's file system.
 
-        Returns at once: ``on_opened`` is called later, between frames, and never when the
-        player chooses nothing.
+        Returns at once: later, between frames, exactly one of ``on_opened`` and ``on_failed``
+        is called for a chosen file, and neither when the player chooses nothing.
 
         Args:
             accepted_extensions: The extensions offered (``.toml``).
             on_opened: Called with the copy's path.
+            on_failed: Called with the chosen file's name and the error when it could not be
+                copied in; the game tells the player (the platform has logged it).
 
         """
         ...
@@ -40,6 +51,10 @@ class UserFiles(Protocol):
 
         Args:
             path: The saved file, in the game's file system.
+
+        Raises:
+            OSError: When the file cannot be handed over (the platform has logged it); the Save
+                dialog shows it like a failed save.
 
         """
         ...

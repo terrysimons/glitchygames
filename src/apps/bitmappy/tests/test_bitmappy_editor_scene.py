@@ -3978,11 +3978,15 @@ class TestUndoHistoryStartsOverInTheRealEditor:
             side_effect=ValueError('finalizing failed'),
         )
 
+        second_sprite = tmp_path / 'second.toml'
         bitmap_editor.canvas.on_load_file_event(
-            _write_two_animation_sprite(tmp_path / 'second.toml', dark_color=GREEN_RGB),
+            _write_two_animation_sprite(second_sprite, dark_color=GREEN_RGB),
         )
 
-        assert bitmap_editor.debug_text.text == 'Error loading sprite: finalizing failed'
+        # The text box wraps long lines: compare the words
+        assert ' '.join(bitmap_editor.debug_text.text.split()) == (
+            f'Error loading sprite: finalizing failed ({second_sprite})'
+        )
         assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
         assert not bitmap_editor.undo_redo_manager.can_undo()
 

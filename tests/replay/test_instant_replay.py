@@ -28,7 +28,6 @@ from glitchygames.instant_replay import (
     InstantReplayJournal,
     JournalRecording,
 )
-from glitchygames.live_sources import LiveSources
 from glitchygames.recording import (
     DEVICE_ENUMERATION_FIELD,
     EXTERNAL_ORIGIN,
@@ -821,7 +820,6 @@ class TestPlayingTheJournalBack:
         logic frame, the other none. Posts are tracked from the scene's setup (the end of the
         switching frame, before its FPS event), so the count is exact in plain live play.
         """
-        mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
         mocker.patch.object(SwitchingToInstantScene, 'SWITCH_TICK', switch_tick)
         with running_scene(SwitchingToInstantScene) as manager:
             mocker.patch.dict(
@@ -980,7 +978,6 @@ class TestPlaybackScopesAndTheJournal:
         Run as start() runs frames, with FPS events every other frame, so the frame clock and
         the FPS event timer the scene resumed with matter.
         """
-        mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
         with running_scene(InstantSelfReplayingScene) as manager:
             mocker.patch.dict(
                 manager.OPTIONS, {'fps_log_interval_ms': FPS_EVENT_INTERVAL_MILLISECONDS}

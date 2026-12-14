@@ -1912,6 +1912,9 @@ class TestHandleFramePacing:
         mock_timer.sleep_until_next.assert_not_called()
 
 
+@pytest.mark.measured_frame_time(
+    reason='checks the frame time _finish_frame measures, on a patched counter'
+)
 class TestFinishFrameMeasurement:
     """SceneManager._finish_frame() measures frames with perf_counter, never the timer's clock."""
 

@@ -564,6 +564,24 @@ Found while fixing that review (2026-10-27):
 
 ## Gameplay replay
 
+- [ ] **Stale `frames_vary` marks** (2026-12-13, live frames on a fixed frame time): ten tests
+  carry `frames_vary(reason='the session runs the real frame loop: each frame moves by its
+  measured frame time')`, but the harness now serves their live frames `FRAME_SECONDS`
+  (`tests/live_frame_time.py`), so the reason no longer holds and their frames may now match
+  across drivers. Run the driver comparison on them with the marks dropped; drop each mark whose
+  frames match, and restate the reason of any that still vary.
+  - `tests/replay/tools/test_scripted_sessions.py`: `test_scripted_session_records_and_replays`,
+    `test_a_polled_input_session_shows_the_posted_keys_held`,
+    `test_a_session_drops_events_left_queued_before_it`,
+    `test_a_session_with_a_stand_in_pad_records_and_replays_it`,
+    `test_a_session_with_no_stand_in_devices_has_no_devices_at_all`,
+    `test_a_tail_whose_quit_does_not_quit_fails_the_recording`.
+  - `tests/world/test_gameplay_replay.py`:
+    `TestRecordedAxisDeadzone::test_the_recording_holds_the_raw_stick_position_and_the_deadzone`,
+    `TestRecordedAxisDeadzone::test_a_replay_given_another_deadzone_plays_the_recorded_one`,
+    `TestRecordedAxisDeadzone::test_without_the_recorded_deadzone_another_one_diverges`,
+    `TestRecordedDisplaySize::test_a_recording_on_a_window_of_another_size_replays_at_that_size`.
+
 - [ ] **A replay touches nothing real** (clipboard, the player's files, the sound cache): decided, not
   built: [the plan](2026-11-24-replays-touch-nothing-real.md).
 - [ ] **In-process replays: review leftovers** (fix/shared-in-process-replay-helper, 2026-12-07;
@@ -924,6 +942,12 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   was loaded with, or `sprite.toml`. The desktop keeps its dialog. Check in Chrome, Safari and
   on a phone. The phone keyboard for other text input is in
   `plans/2026-11-20-window-owner-events.md` (question 8).
+- **Tell the player when a save may not survive a reload in the browser** (2026-12-13, from
+  bugs/2026-12-13-browser-failed-file-open-is-silent.md). `browser/browser_storage.py` `flush()`
+  now logs a write-back IndexedDB refuses (a warning on `game.browser`), but the player is not
+  told: the save is in the page's memory and is lost on reload. Telling them needs a hook from the
+  page's storage to the game (no such hook exists; the flushes run after the save returned), and a
+  message where the game shows such things (Bitmappy's debug text). Owner's call on the design.
 - **AI sprite generation failed with "Mixed static and animated format (invalid)"** (the owner's
   screenshot, 2026-11-28; set aside on the owner's word, not triaged). The retry reached attempt
   2/3 with the same error. The message is `src/glitchygames/ai/sprite_generator.py`'s line scan
@@ -1629,14 +1653,13 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Developer environment
 
-- **Measure `browser/` in the 100% coverage gate** (the owner, 2026-12-13; its own branch).
-  `pyproject.toml`'s pytest `addopts` `--cov` list has no `browser/` entry, so the bridge, boot and
-  page modules ran with no coverage requirement, and the JS-null bug
-  (bugs/2026-12-13-browser-page-lookup-misses-js-null.md) shipped through that gap. Needs:
-  tests for every uncovered line (the stand-in page, `tests/browser_page_stand_ins.py`, loads
-  `browser/<module>.py` on the desktop); `browser/boot.py` is PyScript's top-level await, which
-  cannot be parsed outside the page, so it will need an exclusion the owner approves; and the
-  coverage settings change itself is the owner's call.
+- ~~**Measure `browser/` in the 100% coverage gate**~~ **Done** (the owner, 2026-12-13; branch
+  `feature/browser-under-coverage`). `--cov=browser` is in pytest's `addopts` and `"browser"` in
+  `[tool.coverage.run] source`; every browser/ module is at 100% line and branch (the stand-in page,
+  `tests/browser_page_stand_ins.py`, loads `browser/<module>.py` on the desktop). The one omission,
+  approved by the owner, is `browser/boot.py` (PyScript's top-level await, which coverage cannot
+  parse), under `[tool.coverage.report] omit`: `coverage report` ignores a `[tool.coverage.run]`
+  omit for it.
 - **`on_message` in `browser/masterhub_bridge.py` has no origin check** (security, pre-existing;
   found in review 2026-12-13, the owner to decide). It accepts a message from any window whose data
   says `source: 'masterhub-hub'`, so any page that frames Bitmappy can turn the knobs and move the

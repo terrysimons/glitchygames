@@ -319,8 +319,8 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
   `tests/input/stand_in_devices.py`); fonts come read-only from what `nox -s font-cache` fills.
 - Driver comparison: outside CI, `pytest` also runs the drawing tests on the native driver and
   fails on any differing frame. A test that draws carries `@pytest.mark.draws_frames` (the plugin
-  fails it otherwise); one whose frames vary also `frames_vary(reason=...)`.
-  Docs: docs/quality/driver_comparison.md.
+  fails it otherwise); one whose frames vary also `frames_vary(reason=...)`. Live frames take a
+  fixed dt unless `measured_frame_time(reason=...)`. Docs: docs/quality/driver_comparison.md.
 - A test that leaves a process running fails (`tests/child_process_guard.py`, the harness's
   autouse `no_child_process_left_running`, BUGS.md #275). Stop a child you start with its whole
   group (`process.stop_command`, never a hand-written `os.killpg`: macOS can miss a process forked
@@ -335,8 +335,8 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
 - `GLITCHYGAMES_TEST_SPLIT=circleci` (split CI jobs only: it needs `circleci tests split` and
   `CIRCLE_NODE_*`) runs one machine's share: whole files by timings, the `heavy_replay` files'
   tests dealt out, coverage off (`tests/circleci_test_split.py`; a new marked file joins its list).
-- Coverage is 100% with no configured exclusions; a deliberate defensive line carries
-  `# pragma: no cover` with its reason.
+- Coverage is 100% (browser/ too) with one configured exclusion, browser/boot.py (pyproject.toml
+  says why); a deliberate defensive line carries `# pragma: no cover` with its reason.
 - Run the linters after modifying files.
 - A new autouse fixture that resets engine state must join a group in `tests/harness.py` (see
   `tests/test_engine_context.py`).
