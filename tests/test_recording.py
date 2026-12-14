@@ -1506,6 +1506,9 @@ class TestRecordingSources:
         assert DEVICE_ENUMERATION_FIELD not in second
         assert inner_end_frame.call_count == 2
 
+    @pytest.mark.measured_frame_time(
+        reason='checks that the recording doors pass the measurement on to the live door'
+    )
     def test_everything_else_is_delegated(self, tmp_path, mocker):
         """Seed, opened stores, stop request, frame time, clocks and control events: inner's."""
         mocker.patch(

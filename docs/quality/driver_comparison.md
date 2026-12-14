@@ -100,6 +100,26 @@ nothing (a read and a SHA-256 of the display; it keeps only the blank screen's d
 The contract is `src/glitchygames/testing/frame_fingerprints.py`'s docstring; the
 decisions are in `plans/2026-11-22-compare-drivers-only-drawing-tests.md`.
 
+### Live frames run on a fixed frame time
+
+Live play gives scene logic each frame's measured time (`LiveSources.frame_seconds`), so a frame
+drawn after a slow frame on a busy machine differs from the same frame on an idle one: Zombies'
+stage-2 playback test moved its TV static about one run in four under load
+(`bugs/2026-12-13-live-test-frames-run-on-measured-frame-time.md`). So the test harness serves
+every test's live frames the fixed `FRAME_SECONDS` (1/60 s), from its setup to its teardown, in
+every live loop it runs in process (`start()`, `run_frame_step`, `GameHost.run_async`,
+`step_finishing`): `tests/live_frame_time.py`. A replay's frames still take the recording's dt.
+
+A test about real frame timing opts out with `@pytest.mark.measured_frame_time(reason=...)`. Its
+frames then vary with the machine's load, so one that draws must also carry
+`frames_vary(reason=...)`, or the harness fails it at setup:
+
+- `... is marked measured_frame_time and draws_frames: its live frames take their measured time,
+  so its frames vary with the machine's load; mark it frames_vary(reason=...) too, or drop
+  measured_frame_time so the harness serves it FRAME_SECONDS`.
+
+A game a test runs in a child process measures its own frames; its frames are not recorded here.
+
 ## On demand: `nox -s compare-drivers`
 
 The session compares every driver configuration available on this machine with every other, an
