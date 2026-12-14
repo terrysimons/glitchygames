@@ -81,7 +81,7 @@ class InputBox(Sprite):
         color: tuple[int, ...] = (233, 248, 215),
         text: str = '',
         name: str | None = None,
-        parent: RectProtocol | None = None,
+        parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
     ) -> None:
         """Initialize an InputBox.
@@ -369,7 +369,7 @@ class InputDialog(BitmappySprite):
             width=width - 40,
             height=20,
             text='',
-            parent=self,  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+            parent=self,
             groups=groups,
         )
 

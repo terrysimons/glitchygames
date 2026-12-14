@@ -20,6 +20,7 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.process import OutputCapture, run_command
+from glitchygames.ui.input_settings import holds_input_focus
 from tests.demo_runs import engine_run_environment, run_demo_main
 from tests.display_canvas import show_canvas_on_new_display
 
@@ -213,6 +214,25 @@ def test_a_click_gives_the_box_the_keyboard(scene: text_input_demo.Game) -> None
     _type(scene, 'ab')
 
     assert _shows_box(_draw_frame(scene), text=f'{STARTING_TEXT}ab', text_rgb=WHITE_RGB)
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+def test_the_scenes_cleanup_lets_go_of_the_boxs_focus(scene: text_input_demo.Game) -> None:
+    """A focused box holds SDL's key repeat; the scene's cleanup gives it back (like N2)."""
+    scene.on_mouse_button_up_event(MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1))
+    assert holds_input_focus(holder=scene.input_box) is True
+
+    scene.cleanup()
+
+    assert scene.input_box.is_active is False
+    assert holds_input_focus(holder=scene.input_box) is False
+
+
+def test_the_box_belongs_to_the_scene_so_a_forgotten_release_is_named(
+    scene: text_input_demo.Game,
+) -> None:
+    """The box's parent is the scene, which is how the cleanup fixture finds the scene to check."""
+    assert scene.input_box.parent is scene
 
 
 @pytest.mark.draws_frames

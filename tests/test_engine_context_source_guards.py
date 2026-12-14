@@ -395,11 +395,6 @@ def test_a_member_slot_without_a_check_and_a_check_without_a_slot_are_both_found
 # without a harness reset or a row here fails the test below (the gap that let
 # SYSTEM_FONT_FALLBACKS_SLOT leak a failed system font from one test into the next, 2026-12-06).
 HARNESS_RESET_EXEMPT_SLOTS: dict[str, str] = {
-    'glitchygames.ui.input_settings.ledger': (
-        'reset by tests/engine_written_state.reset_input_settings, which the leaked-state guard '
-        'calls after its checks (a reset before them would hide a test that left a widget '
-        'holding the focus, or key repeat or text input changed)'
-    ),
     'glitchygames.audio.live.live_streams': (
         'kept: the evidence the end-of-test check reads (end_of_test_sound_problems); it holds '
         'streams weakly and its unreleased reports are taken, so emptied, by that check every '
@@ -433,6 +428,11 @@ HARNESS_RESET_EXEMPT_SLOTS: dict[str, str] = {
     ),
     'glitchygames.sources.registry': (
         'emptied in place by sources.reset_sources() (reset_engine_sources)'
+    ),
+    'glitchygames.ui.input_settings.ledger': (
+        'reset by tests/engine_written_state.reset_input_settings, which the leaked-state guard '
+        'calls after its checks (a reset before them would hide a test that left a widget '
+        'holding the focus, or key repeat or text input changed)'
     ),
 }
 

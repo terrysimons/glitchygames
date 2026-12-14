@@ -55,6 +55,7 @@ class Game(Scene):
             width=200,
             height=20,
             text='Test',
+            parent=self,
             groups=groups,
         )
 
@@ -70,6 +71,12 @@ class Game(Scene):
         # Through the engine's call, which does nothing in an Arcade tile (SDL's key repeat is the
         # outer game's: glitchygames/ui/input_settings.py)
         set_key_repeat(delay=350)
+
+    @override
+    def cleanup(self: Self) -> None:
+        """Clean up the game: the box gives up the focus, so key repeat is the game's again."""
+        self.input_box.deactivate()
+        super().cleanup()
 
     @override
     def update(self: Self) -> None:
