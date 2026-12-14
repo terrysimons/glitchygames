@@ -145,7 +145,7 @@ class InputBox(Sprite):
     def activate(self: Self) -> None:
         """Activate the input box: it takes the focus, with key repeat on while it has it."""
         self.is_active = True
-        gain_input_focus(holder=self, delay=INPUT_BOX_KEY_REPEAT_MILLISECONDS)
+        gain_input_focus(holder=self, delay=INPUT_BOX_KEY_REPEAT_MILLISECONDS, text_input=True)
         self.dirty = 2
 
     def deactivate(self: Self) -> None:

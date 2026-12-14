@@ -169,6 +169,7 @@ class TestFilmStripAddDeleteFunctionality:
         assert delete_tab.target_frame_index == 0
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestBitmapEditorFilmStripIntegration:
     """Test bitmap editor film strip integration, in a real editor."""
 
@@ -316,6 +317,7 @@ class TestBitmapEditorFilmStripIntegration:
         assert real_editor.canvas.animated_sprite.animations['strip_2'] == loaded_frames
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestFilmStripWidgetIntegration:
     """Test film strip widget integration with tabs, in a real editor."""
 

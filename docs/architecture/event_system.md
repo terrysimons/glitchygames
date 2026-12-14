@@ -977,7 +977,7 @@ rule for every widget and scene: **what it changes in the process it puts back**
 that ends its use of it (a click outside, Escape, a submit, `deactivate()`, a scene's `cleanup()`
 or hand-back, a quit).
 
-`glitchygames/ui/input_settings.py` is the one place for it, modeled on `EventTypeBlock`
+`src/glitchygames/ui/input_settings.py` is the one place for it, modeled on `EventTypeBlock`
 (`replay/input_blocking.py`):
 
 - `gain_input_focus(holder=self, delay=..., text_input=...)` records the game's key repeat and
@@ -987,18 +987,27 @@ or hand-back, a quit).
   (a click that moves the focus from one box to another reaches the two in either order); a
   release without a gain changes nothing. A holder that is garbage collected while holding is
   dropped and the game's settings restored at the next call.
-- pygame 2.5.8 has no text input getter and pygame-ce exposes no `SDL_IsTextInputActive`, so the
-  state is tracked: every start and stop goes through `set_text_input`. A game that calls
-  `pygame.key.start_text_input` itself is invisible to the tracking; it calls `set_text_input`
-  instead.
+- pygame-ce 2.5.8 has no text input getter, so the state is tracked: every start and stop goes
+  through `set_text_input`, and the engine calls `set_text_input(active=True)` as it sets up the
+  display, because SDL2 starts with text input **on** (measured with `SDL_IsTextInputActive` on
+  SDL 2.32.10, the dummy and cocoa drivers). A game that calls `pygame.key.start_text_input`
+  itself is invisible to the tracking; it calls `set_text_input` instead
+  (`tests/test_key_repeat_source_guard.py` fails a direct call in `src/`).
+- While several widgets hold the focus, SDL has the settings of the one that gained last (the
+  earlier one's again when it releases); a game's own `set_key_repeat` or `set_text_input` while
+  one holds changes what the game gets back, not what the widget has. A widget collected while
+  holding is dropped at the next call (a finalizer would call pygame from the garbage collector).
 - An inner context (an Arcade tile) does not own SDL's keyboard settings: every call does
   nothing there, as `set_event_types_allowed` does for SDL's blocked event types.
 - A scene that opens a widget with a box releases the focus in `cleanup()` and when it hands
-  back (`ui/dialogs.py`). `Scene.on_takeover_begins()` tells a scene it now waits behind a
-  takeover (Bitmappy shows the mouse cursor its canvas hid).
+  back (`ui/dialogs.py`). `Scene.on_takeover_begins()` tells a scene, once, as it starts to wait
+  behind a takeover, however that began (Bitmappy shows the mouse cursor its canvas hid).
 
 The harness's leaked-state guard (`tests/leaked_state_guard.py`) fails a test that leaves key
-repeat or text input changed. Record: `bugs/2026-12-13-input-box-leaves-key-repeat-on.md`.
+repeat or text input changed (text input read from SDL itself where the library can be asked) or
+a widget still holding the focus, naming it. A test class that opens such widgets and ends with
+them focused asks for the `widgets_let_go_of_the_focus` fixture (`src/glitchygames/testing/input_focus.py`),
+which has each deactivate as a scene's cleanup would. Record: `bugs/2026-12-13-input-box-leaves-key-repeat-on.md`.
 
 ## Controller State Machine
 

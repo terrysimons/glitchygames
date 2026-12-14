@@ -54,7 +54,6 @@ from glitchygames.ui.dialogs import (
     _get_load_path,
     _get_save_path,
 )
-from glitchygames.ui.input_settings import release_every_input_focus
 from glitchygames.user_files import install_user_files, installed_user_files
 from tests.ui.key_repeat_support import (
     BUSY_GAME,
@@ -128,19 +127,6 @@ class _PreviousScene(Scene):
 
     def on_new_file_event(self, dimensions):
         self.new_file_dimensions.append(dimensions)
-
-
-@pytest.fixture(autouse=True)
-def release_input_focus_left_held():
-    """A test that ends with a dialog's box still focused stands for a scene never cleaned up.
-
-    The widgets give the game its key repeat and text input back when they lose the focus
-    (glitchygames/ui/input_settings.py); a dialog a test never hands back or cleans up does it
-    here, so the next test starts from the game's settings. The hand-back tests below assert
-    before this runs.
-    """
-    yield
-    release_every_input_focus()
 
 
 @pytest.fixture
@@ -235,6 +221,7 @@ def _text_pixel_count(surface, area):
 # ============================================================================
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputConfirmationDialogScene:
     """Test InputConfirmationDialogScene functionality."""
 
@@ -314,6 +301,7 @@ class TestInputConfirmationDialogScene:
         assert _rgb_at(screen, (dialog_rect.right, dialog_rect.bottom)) == MARKER_COLOR
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogScenesUseTheirGroups:
     """The New, Load and Save dialog scenes keep the sprite group they are given (BUGS.md #135)."""
 
@@ -330,6 +318,7 @@ class TestDialogScenesUseTheirGroups:
         assert scene.dialog in groups
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestLoadDialogScene:
     """Test LoadDialogScene functionality."""
 
@@ -361,6 +350,7 @@ class TestLoadDialogScene:
         assert previous_scene.canvas.loaded_paths == []
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestSaveDialogScene:
     """Test SaveDialogScene functionality."""
 
@@ -400,6 +390,7 @@ class TestSaveDialogScene:
         assert scene.next_scene is previous_scene
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestNewCanvasDialogScene:
     """Test NewCanvasDialogScene functionality."""
 
@@ -550,6 +541,7 @@ class TestFileNameProblem:
         )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogSceneSetupCleanupDismiss:
     """Test dialog scene lifecycle methods."""
 
@@ -717,6 +709,7 @@ class TestDialogSceneSetupCleanupDismiss:
         assert not scene.dialog.input_box.text
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteAnimationDialogScene:
     """Test DeleteAnimationDialogScene."""
 
@@ -877,6 +870,7 @@ def _create_delete_frame_dialog(previous_scene, *, confirm_callback, cancel_call
     )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteFrameDialogScene:
     """Test DeleteFrameDialogScene."""
 
@@ -1032,6 +1026,7 @@ class TestLoadDialogConfirm:
         assert previous_scene.canvas.loaded_paths == ['examples:heart.toml']
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestSaveDialogConfirm:
     """Test SaveDialogScene.on_confirm_event."""
 
@@ -1163,6 +1158,7 @@ class TestSaveDialogConfirm:
         assert not user_files.saved_files
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteAnimationDialogSetup:
     """Test DeleteAnimationDialogScene.setup method."""
 
@@ -1224,6 +1220,7 @@ class TestDeleteAnimationDialogSetup:
         assert dialog.dialog.input_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteFrameDialogSetup:
     """Test DeleteFrameDialogScene.setup method."""
 
@@ -1275,6 +1272,7 @@ class TestDeleteFrameDialogSetup:
         assert dialog.dialog.input_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputConfirmationDialogGroupsNone:
     """Test InputConfirmationDialogScene with groups=None (line 156)."""
 
@@ -1335,6 +1333,7 @@ class TestBaseOnConfirmEventIsinstance:
         assert previous_scene.new_file_dimensions == []
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogKeyUpElseBranch:
     """Test InputConfirmationDialogScene.on_key_up_event else branch (line 289)."""
 
@@ -1352,6 +1351,7 @@ class TestDialogKeyUpElseBranch:
         assert dialog.dialog.input_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogSubclassGroupsNone:
     """Test groups=None branches in dialog subclasses (lines 331, 380, 431, 482, 600)."""
 
@@ -1475,6 +1475,7 @@ def _button_fill_at(screen, rect):
     return _rgb_at(screen, (rect.x + 3, rect.y + 3))
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestConfirmationDialogScene:
     """The confirmation dialog: drawn over the previous scene, answered by key, pad or mouse."""
 
@@ -1818,6 +1819,7 @@ DIALOG_KINDS_AND_THEIR_CANCEL = {
 }
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestADialogLeavesTheSceneBelowAsItWas:
     """Opening and cancelling any dialog leaves the scene below as it was (bugs/2026-12-07).
 
@@ -1883,6 +1885,7 @@ class TestADialogLeavesTheSceneBelowAsItWas:
             assert _rgb_at(screen, screen.get_rect().center) == GAME_BACKGROUND_COLOR
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogScenesPassQuitRequestsOn:
     """Every dialog scene shown over another passes a quit request to the scene below."""
 
@@ -1914,6 +1917,7 @@ class TestDialogScenesPassQuitRequestsOn:
         assert dialog.agrees_to_quit(quit_event) is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestSaveDialogOnSaved:
     """SaveDialogScene's on_saved runs after a save that worked, and only then."""
 
@@ -2002,6 +2006,7 @@ def _local_center(dialog, component):
     return (component.rect.centerx - dialog.rect.x, component.rect.centery - dialog.rect.y)
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogUpdate:
     """Test InputDialog.update() rendering, on its real image."""
 
@@ -2066,6 +2071,7 @@ class TestInputDialogUpdate:
         assert dialog.confirm_button.dirty == 1
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogConfirmEvent:
     """Test InputDialog.on_confirm_event()."""
 
@@ -2087,6 +2093,7 @@ class TestInputDialogConfirmEvent:
         assert 'test_input_dialog: Got confirm event!' in caplog.text
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogCancelEvent:
     """Test InputDialog.on_cancel_event()."""
 
@@ -2140,6 +2147,7 @@ class TestInputDialogInputBoxCancelEvent:
         assert scene.next_scene is previous_scene
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogMouseButtonUpEvent:
     """Test InputDialog.on_mouse_button_up_event()."""
 
@@ -2165,6 +2173,7 @@ class TestInputDialogMouseButtonUpEvent:
         assert dialog.input_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogKeyUpEvent:
     """Test InputDialog.on_key_up_event()."""
 
@@ -2197,6 +2206,7 @@ class TestInputDialogKeyUpEvent:
         assert not dialog.input_box.text
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogKeyDownEvent:
     """Test InputDialog.on_key_down_event()."""
 
@@ -2221,6 +2231,7 @@ class TestInputDialogKeyDownEvent:
         assert dialog.input_box.text_image.get_width() > empty_text_width
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogUpdateNestedSprites:
     """Test InputDialog.update_nested_sprites()."""
 

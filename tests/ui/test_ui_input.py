@@ -10,7 +10,6 @@ import pytest
 
 from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.ui import InputBox
-from glitchygames.ui.input_settings import release_every_input_focus
 from tests.ui.key_repeat_support import (
     BUSY_GAME,
     QUIET_GAME,
@@ -25,18 +24,6 @@ TEST_INPUT_HEIGHT = 30
 INPUT_BOX_COLOR = (233, 248, 215)
 BACKGROUND_COLOR = (0, 0, 0)
 KEY_REPEAT_DELAY_MILLISECONDS = 200
-
-
-@pytest.fixture(autouse=True)
-def release_input_focus_left_held():
-    """A test that ends with a box still focused stands for a scene that ends without cleanup.
-
-    The widgets give the game its key repeat and text input back when they lose the focus
-    (glitchygames/ui/input_settings.py); a test that never hands back does it here, so the next
-    test starts from the game's settings. The hand-back tests assert before this runs.
-    """
-    yield
-    release_every_input_focus()
 
 
 @pytest.fixture
@@ -132,6 +119,7 @@ def _interior_text_pixel_count(box):
     return int((interior != BACKGROUND_COLOR).any(axis=2).sum())
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxFunctionality:
     """Test InputBox functionality."""
 
@@ -276,6 +264,7 @@ class TestInputBoxFunctionality:
         assert _interior_text_pixel_count(input_box) == 0
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxDrawing:
     """InputBox.update() on its real image."""
 
@@ -359,6 +348,7 @@ LONG_TEXT = 'a_very_long_sprite_file_name_' * 4 + 'END.toml'
 TEXT_MARGIN = 4
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxLongText:
     """Text wider than the box scrolls so its end (and the cursor) stay inside the box."""
 
@@ -476,6 +466,7 @@ def _drawn_as_before_scrolling(box):
     return pygame.surfarray.array3d(reference)
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxFitBoundary:
     """Text that fits the box is drawn pixel-identically to before scrolling existed."""
 
@@ -532,6 +523,7 @@ class TestInputBoxTextChanges:
         assert (pygame.surfarray.array3d(input_box.image) != short_drawing).any()
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxKeyHandling:
     """InputBox key events while active and inactive."""
 

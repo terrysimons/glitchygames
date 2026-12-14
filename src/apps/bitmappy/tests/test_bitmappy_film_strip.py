@@ -1425,6 +1425,7 @@ class TestFilmStripRemoveFrame:
         assert widget_with_multi_frame_sprite.current_frame < 2
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestFilmStripHandleRemovalButtonClick:
     """Test _handle_removal_button_click method."""
 

@@ -217,6 +217,7 @@ from glitchygames.timing import (
     pacing_timer_for_options,
 )
 from glitchygames.tracing import TraceFormatError
+from glitchygames.ui.input_settings import set_text_input
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Generator, Sequence
@@ -2048,6 +2049,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             size=self.desired_resolution,
             flags=self.mode_flags,
         )
+        # SDL2 starts with text input on: say so through the helper that tracks it, so the state a
+        # widget records as the game's is the real one (glitchygames/ui/input_settings.py)
+        set_text_input(active=True)
         # A new display is black, which cannot be told from "nothing rendered": until the
         # first scene draws, it shows the default background (glitchygames/backgrounds.py)
         paint_default_background(surface=self.screen)

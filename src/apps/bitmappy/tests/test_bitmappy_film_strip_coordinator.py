@@ -1090,6 +1090,7 @@ class TestAPaintUndoKeepsTheView:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteAnimation:
     """delete_animation removes an animation once confirmed."""
 
@@ -1190,6 +1191,7 @@ class TestDeleteAnimation:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 def test_delete_animation_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp_path):
     """An unconfirmed delete on a freshly built coordinator opens the dialog (BUGS.md #90)."""
     coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
@@ -1200,6 +1202,7 @@ def test_delete_animation_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp
     assert _animation_names(bitmap_editor) == ['idle', 'walk']
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 def test_delete_frame_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp_path):
     """Asking to delete a frame on a freshly built coordinator opens the dialog (BUGS.md #90)."""
     coordinator = _open(bitmap_editor, tmp_path, {'walk': 2})
@@ -1210,6 +1213,7 @@ def test_delete_frame_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp_pat
     assert len(bitmap_editor.canvas.animated_sprite.animation_data['walk']) == 2
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteAnimationConfirmation:
     """The delete animation dialog deletes on confirm and resets tabs on cancel."""
 
@@ -1267,6 +1271,7 @@ class TestDeleteAnimationConfirmation:
         assert _animation_names(bitmap_editor) == ['idle', 'walk']
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteFrameConfirmation:
     """The delete frame dialog removes the frame on confirm and clears hover on cancel."""
 
@@ -2328,6 +2333,7 @@ class TestSelectInitialFilmStripWithoutStrips:
         assert bitmap_editor.selected_animation is None
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestCancelWithoutStripSprites:
     """Cancelling the animation dialog with no strip sprites changes nothing."""
 

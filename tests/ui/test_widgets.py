@@ -50,7 +50,6 @@ from glitchygames.ui import (
     TextLine,
     TextSprite,
 )
-from glitchygames.ui.input_settings import release_every_input_focus
 from glitchygames.ui.inputs import InputBox
 from glitchygames.ui.sliders import (
     DECIMAL_INPUT_FORMAT,
@@ -110,18 +109,6 @@ TEST_MENUBAR_HEIGHT = 50
 LIT_CHANNEL_THRESHOLD = 128
 # A fill no widget draws, so a pixel still holding it was not drawn over
 PLACEHOLDER_FILL = (9, 9, 9)
-
-
-@pytest.fixture(autouse=True)
-def release_input_focus_left_held():
-    """A test that ends with a box still focused stands for a scene that ends without cleanup.
-
-    The widgets give the game its key repeat and text input back when they lose the focus
-    (glitchygames/ui/input_settings.py); a test that never hands back does it here, so the next
-    test starts from the game's settings. The tests of the hand-back itself do not need this.
-    """
-    yield
-    release_every_input_focus()
 
 
 @pytest.fixture(autouse=True)
@@ -1633,6 +1620,7 @@ class TestCheckboxSpriteCoverage:
         assert checkbox.dirty == 0
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxCoverage:
     """Coverage tests for InputBox."""
 
@@ -1902,6 +1890,7 @@ def _input_dialog(**keyword_arguments):
     )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogCoverage:
     """Coverage tests for InputDialog widget."""
 
@@ -2342,6 +2331,7 @@ class TestMultiLineTextBoxClipboardKeys:
         assert result is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxDeactivation:
     """Test MultiLineTextBox activation and deactivation."""
 
@@ -2595,6 +2585,7 @@ class TestMultiLineTextBoxKeyHandling:
         assert text_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxMouseUpActivation:
     """Test MultiLineTextBox on_mouse_up_event activation."""
 
@@ -2956,6 +2947,7 @@ def _input_box(*, text='', parent=None):
     )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxKeyHandling:
     """Test InputBox key handling methods."""
 
@@ -3942,6 +3934,7 @@ def _small_multiline_text_box(*, text, height=100):
     return textbox
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxCursorNavigation:
     """Test MultiLineTextBox cursor navigation edge cases."""
 
@@ -4128,6 +4121,7 @@ class TestMultiLineTextBoxScrolling:
         assert _pixel_count_of(textbox.image, textbox.cursor_color) == 0
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxMouseEvents:
     """Test MultiLineTextBox mouse event handlers."""
 
@@ -4678,6 +4672,7 @@ def test_a_pinned_widget_stays_pinned(make_widget, change):
     assert clean.dirty == 1
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 def test_an_input_dialogs_update_keeps_its_pinned_parts_pinned():
     """The dialog marks its text and buttons each update; a part pinned at 2 stays at 2."""
     dialog = _input_dialog()

@@ -19,7 +19,6 @@ from glitchygames.fonts.font_manager import ink_extent
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import MultiLineTextBox
-from glitchygames.ui.input_settings import release_every_input_focus
 from tests.fonts.font_fixtures import (
     fixture_font_path,
     font_manager_pygame_font,
@@ -56,18 +55,6 @@ def _install_frame_input(*, modifiers=0, mouse_position=(0, 0)):
             mouse_focused=True,
         )
     )
-
-
-@pytest.fixture(autouse=True)
-def release_input_focus_left_held():
-    """A test that ends with a box still focused stands for a scene that ends without cleanup.
-
-    The widgets give the game its key repeat and text input back when they lose the focus
-    (glitchygames/ui/input_settings.py); a test that never hands back does it here, so the next
-    test starts from the game's settings. The tests of the hand-back itself do not need this.
-    """
-    yield
-    release_every_input_focus()
 
 
 def _create_multiline_textbox(text='', parent=None):
@@ -179,32 +166,35 @@ class TestMultiLineTextBoxKeyDownCtrlEnter:
         assert textbox._original_text == 'hello'
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxActivateDeactivate:
     """Test activate() and deactivate() methods."""
 
-    def test_activate_sets_active_and_starts_text_input(self, mocker):
-        """Test activate() sets active=True, starts text input and turns on key repeat."""
+    def test_activate_sets_active_and_starts_text_input(self, busy_game_input):
+        """Test activate() sets active=True, starts text input and turns on key repeat.
+
+        The game had stopped text input (SDL starts with it on, so a start would be no change).
+        """
         textbox = _create_multiline_textbox()
-        # Whether SDL's text input is on cannot be read back: spy on the real call
-        start_text_input = mocker.spy(pygame.key, 'start_text_input')
+        assert busy_game_input.text_input_on is False
 
         textbox.activate()
 
         assert textbox.is_active is True
-        start_text_input.assert_called_once_with()
+        assert busy_game_input.text_input_on is True
         assert pygame.key.get_repeat() == (200, 200)
+        textbox.deactivate()
 
-    def test_deactivate_clears_active_and_stops_text_input(self, mocker):
-        """Test deactivate() sets active=False, stops text input and turns off key repeat."""
+    def test_deactivate_clears_active_and_stops_text_input(self, busy_game_input):
+        """Test deactivate() sets active=False and gives the game its text input and repeat."""
         textbox = _create_multiline_textbox()
         textbox.activate()
-        stop_text_input = mocker.spy(pygame.key, 'stop_text_input')
 
         textbox.deactivate()
 
         assert textbox.is_active is False
-        stop_text_input.assert_called_once_with()
-        assert pygame.key.get_repeat() == (0, 0)
+        assert busy_game_input.text_input_on is False
+        assert pygame.key.get_repeat() == BUSY_GAME.repeat
 
 
 class TestMultiLineTextBoxMouseWheel:
@@ -410,6 +400,7 @@ class TestMultiLineTextBoxClipboardOperations:
         assert textbox.cursor_pos == 3
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxMouseUpEvent:
     """Test on_mouse_up_event() activate/deactivate."""
 

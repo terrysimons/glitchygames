@@ -1403,21 +1403,21 @@ def check_input_settings(*, first: EngineContext, second: EngineContext) -> None
     """Each context keeps its own text input state and focus holders; the default context too."""
     holder = InputFocusHolder()
     with first.active():
-        set_text_input(active=True)
+        set_text_input(active=False)
         gain_input_focus(holder=holder, delay=200)
     try:
         with second.active():
-            assert text_input_is_on() is False
+            assert text_input_is_on() is True
             assert holds_input_focus(holder=holder) is False
         with first.active():
-            assert text_input_is_on() is True
+            assert text_input_is_on() is False
             assert holds_input_focus(holder=holder) is True
-        assert text_input_is_on() is False
+        assert text_input_is_on() is True
         assert default_context().value(slot=INPUT_SETTINGS_SLOT).holders == {}
     finally:
         with first.active():
             release_every_input_focus()
-            set_text_input(active=False)
+            set_text_input(active=True)
 
 
 def check_render_target(*, first: EngineContext, second: EngineContext) -> None:

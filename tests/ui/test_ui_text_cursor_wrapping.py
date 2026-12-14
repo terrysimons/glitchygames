@@ -12,7 +12,6 @@ import pytest
 
 from glitchygames.fonts import FontManager
 from glitchygames.ui import MultiLineTextBox
-from glitchygames.ui.input_settings import release_every_input_focus
 
 # Test constants to avoid magic values
 TEST_CURSOR_POSITION_20 = 20
@@ -23,18 +22,6 @@ LONG_TEXT = (
     'This is a very long line that will definitely be wrapped to '
     'multiple lines because it is much longer than the text box width'
 )
-
-
-@pytest.fixture(autouse=True)
-def release_input_focus_left_held():
-    """A test that ends with a box still focused stands for a scene that ends without cleanup.
-
-    The widgets give the game its key repeat and text input back when they lose the focus
-    (glitchygames/ui/input_settings.py); a test that never hands back does it here, so the next
-    test starts from the game's settings. The tests of the hand-back itself do not need this.
-    """
-    yield
-    release_every_input_focus()
 
 
 def _make_textbox(*, width=150, height=120):
@@ -119,6 +106,7 @@ def _mouse_down(position):
     return pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxCursorWrapping:
     """Test MultiLineTextBox cursor behavior with text wrapping."""
 

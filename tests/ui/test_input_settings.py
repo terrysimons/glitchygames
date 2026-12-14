@@ -11,10 +11,14 @@ import gc
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
+from glitchygames.testing.input_focus import widgets_let_go_of_the_focus
+from glitchygames.ui import InputBox
 from glitchygames.ui.input_settings import (
     gain_input_focus,
+    held_input_focus_names,
     holds_input_focus,
     release_every_input_focus,
     release_input_focus,
@@ -22,7 +26,11 @@ from glitchygames.ui.input_settings import (
     set_text_input,
     text_input_is_on,
 )
+from tests.sdl_text_input_probe import NO_LIBRARY_REASON, sdl_text_input_is_active
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
+
+# A color for the frame these tests present (the native driver compares drawing tests)
+PRESENTED_COLOR = (10, 20, 30)
 
 
 class Widget:
@@ -136,27 +144,193 @@ class TestGainAndRelease:
         assert game_input.current_scenario() == game_input.scenario
 
 
-class TestTextInputState:
-    """pygame has no text input getter: the state is the last start or stop made here."""
+class TestOverlappingHolders:
+    """Overlapping focus: SDL has the holder that gained last, then the one still holding it.
 
-    def test_it_starts_off(self):
-        assert text_input_is_on() is False
+    The game has its own again when the last releases.
+    """
+
+    def test_the_earlier_holder_gets_its_settings_back_when_the_later_one_releases(
+        self, game_input
+    ):
+        earlier, later = Widget(), Widget()
+        gain_input_focus(holder=earlier, delay=500, interval=50, text_input=True)
+        gain_input_focus(holder=later, delay=200, text_input=True)
+        assert pygame.key.get_repeat() == (200, 200)
+
+        release_input_focus(holder=later)
+
+        assert pygame.key.get_repeat() == (500, 50)
+        release_input_focus(holder=earlier)
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_holder_that_gains_again_is_the_one_whose_settings_are_left(self, game_input):
+        first, second = Widget(), Widget()
+        gain_input_focus(holder=first, delay=500, interval=50)
+        gain_input_focus(holder=second, delay=200)
+        gain_input_focus(holder=first, delay=500, interval=50)
+
+        release_input_focus(holder=first)
+
+        assert pygame.key.get_repeat() == (200, 200)
+        release_input_focus(holder=second)
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_holder_that_asked_for_no_text_input_change_leaves_the_games(self, game_input):
+        wants = Widget()
+        indifferent = Widget()
+        gain_input_focus(
+            holder=wants, delay=500, interval=50, text_input=not (game_input.scenario.text_input_on)
+        )
+        gain_input_focus(holder=indifferent, delay=200)
+
+        assert text_input_is_on() is game_input.scenario.text_input_on
+        release_input_focus(holder=indifferent)
+        release_input_focus(holder=wants)
+
+        assert game_input.current_scenario() == game_input.scenario
+
+
+class TestTheGameChangesItsOwnSettingsWhileAWidgetHoldsTheFocus:
+    """What it chose is what it gets back; the widget keeps what it needs meanwhile."""
+
+    def test_key_repeat_the_game_sets_is_what_is_restored(self, game_input):
+        widget = Widget()
+        gain_input_focus(holder=widget, delay=500, interval=50, text_input=True)
+
+        set_key_repeat(delay=123, interval=45)
+
+        assert pygame.key.get_repeat() == (500, 50)
+        release_input_focus(holder=widget)
+        assert pygame.key.get_repeat() == (123, 45)
+
+    def test_text_input_the_game_chooses_is_what_is_restored(self, game_input):
+        widget = Widget()
+        gain_input_focus(holder=widget, delay=500, interval=50, text_input=True)
+
+        set_text_input(active=not game_input.scenario.text_input_on)
+
+        assert text_input_is_on() is True
+        release_input_focus(holder=widget)
+        assert text_input_is_on() is (not game_input.scenario.text_input_on)
+        # A game that left things as they were then makes the restored state its own
+        set_text_input(active=game_input.scenario.text_input_on)
+
+
+class TestTheCleanUpHelper:
+    """glitchygames.testing.input_focus: what a test class that ends focused asks for."""
+
+    def test_each_holder_is_deactivated_by_its_own_method(self, game_input):
+        box = InputBox(x=1, y=1, width=50, height=20, name='cleaned-up')
+        box.activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        assert list(cleanup) == []
+
+        assert box.is_active is False
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_holder_without_a_deactivate_method_is_released(self, game_input):
+        widget = Widget()
+        gain_input_focus(holder=widget, delay=200, text_input=True)
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        assert list(cleanup) == []
+
+        assert holds_input_focus(holder=widget) is False
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_held_widgets_are_named_for_a_failure_message(self, game_input):
+        box = InputBox(x=1, y=1, width=50, height=20, name='the-box')
+        box.activate()
+
+        assert held_input_focus_names() == ["InputBox 'the-box'"]
+        box.deactivate()
+
+
+class TestTextInputState:
+    """pygame-ce has no text input getter: the state is the last start or stop made here."""
+
+    def test_it_starts_on_as_sdl2_does(self):
+        assert text_input_is_on() is True
 
     def test_it_follows_the_last_call(self, mocker):
         start = mocker.spy(pygame.key, 'start_text_input')
         stop = mocker.spy(pygame.key, 'stop_text_input')
 
-        set_text_input(active=True)
-        assert text_input_is_on() is True
         set_text_input(active=False)
-
         assert text_input_is_on() is False
+        set_text_input(active=True)
+
+        assert text_input_is_on() is True
         assert (start.call_count, stop.call_count) == (1, 1)
+
+    def test_a_game_that_never_touched_it_still_has_it_on_after_a_text_box_gains_and_releases(self):
+        widget = Widget()
+
+        gain_input_focus(holder=widget, delay=500, interval=50, text_input=True)
+        release_input_focus(holder=widget)
+
+        assert text_input_is_on() is True
 
     def test_set_key_repeat_sets_sdls(self, game_input):
         set_key_repeat(delay=350, interval=20)
 
         assert pygame.key.get_repeat() == (350, 20)
+
+
+class TestTheTrackingIsSdlsRealState:
+    """The engine's tracked text input state equals ``SDL_IsTextInputActive`` (a ctypes probe).
+
+    The probe reads the SDL library pygame-ce ships (tests/sdl_text_input_probe.py): with no
+    such library on a platform these skip, and the leaked-state guard falls back to the tracking.
+    """
+
+    @pytest.fixture(autouse=True)
+    def sdl_can_be_asked(self):
+        """Skip where SDL cannot be asked; else present a frame, so the native driver runs these."""
+        if sdl_text_input_is_active() is None:
+            pytest.skip(NO_LIBRARY_REASON)
+        screen = required(pygame.display.get_surface(), what='the display')
+        screen.fill(PRESENTED_COLOR)
+        pygame.display.flip()
+
+    @pytest.mark.draws_frames
+    def test_text_input_starts_on_in_sdl_itself(self):
+        assert sdl_text_input_is_active() is True
+        assert text_input_is_on() is True
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('active', [False, True], ids=['stopped', 'started'])
+    def test_the_tracked_state_equals_sdls_after_a_call(self, active):
+        try:
+            set_text_input(active=active)
+
+            assert sdl_text_input_is_active() is active
+            assert text_input_is_on() is active
+        finally:
+            set_text_input(active=True)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scenario', [QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
+    def test_the_tracked_state_equals_sdls_while_a_widget_holds_the_focus_and_after(
+        self, mocker, scenario
+    ):
+        # Real calls still run: the watch records them and the probe asks SDL
+        for watch in watch_game_input(mocker=mocker, scenario=scenario):
+            assert sdl_text_input_is_active() is scenario.text_input_on
+            widget = Widget()
+
+            gain_input_focus(holder=widget, delay=500, interval=50, text_input=True)
+            assert sdl_text_input_is_active() is True
+            assert text_input_is_on() is True
+            release_input_focus(holder=widget)
+
+            assert sdl_text_input_is_active() is scenario.text_input_on
+            assert text_input_is_on() is scenario.text_input_on
+            assert watch.current_scenario() == scenario
 
 
 class TestAnInnerContextLeavesTheOuterGamesSettingsAlone:

@@ -130,3 +130,25 @@
   `src/glitchygames/ui/dialogs.py` (`DeleteAnimationDialogScene`, `DeleteFrameDialogScene`),
   `tests/ui/test_dialogs.py` and `tests/scenes/builtin_scenes/test_pause_screen.py`
   (`restore_key_repeat`)
+
+## Fix round 1 (2026-12-14, after the review)
+
+- **Text input starts ON** (the review's critical): `SDL_IsTextInputActive` is 1 after `set_mode`
+  on the dummy and cocoa drivers (ctypes probe, `tests/sdl_text_input_probe.py`). The helper
+  recorded off, so a text box turned text input off in every game that never touched it. The
+  tracked state now starts on, the engine calls `set_text_input(active=True)` as it sets up the
+  display, `InputBox` gains with text input on (it types from `KEYDOWN.unicode`), and the test
+  doubles are SDL's: a quiet game has text input on, the busy game turned it off. Whether
+  `KEYDOWN.unicode` is empty with text input off could not be reproduced: SDL's keyboard injectors
+  (`SDL_SendKeyboardKey`, `SDL_SendKeyboardText`) are not exported by the bundled library and the
+  dummy driver has no IME; it stays a reasoned claim, and the measured fact is the state itself.
+- Overlapping holders keep their own settings (the last to gain is what SDL has); a game setting
+  its own while a widget holds changes what it gets back; the cursor is not hidden again by a
+  motion in the frame a dialog is asked for (red test), and hidden again after the hand-back.
+- Accepted: a widget collected without releasing gives the game its settings back at the next
+  call in `input_settings.py`, not at once (a `weakref.finalize` would call pygame from the
+  garbage collector, in any context).
+- Guards: `tests/test_key_repeat_source_guard.py` (no direct `pygame.key` setter in `src/`), the
+  leaked-state guard reads SDL's text input itself and fails a test that ends with a widget still
+  holding the focus, naming it; the per-file autouse release fixtures are gone (tests that end
+  focused ask for `widgets_let_go_of_the_focus`).

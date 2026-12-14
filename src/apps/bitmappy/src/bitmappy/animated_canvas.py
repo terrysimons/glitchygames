@@ -1148,8 +1148,15 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.dirty = 1
 
     def hide_mouse_cursor(self) -> None:
-        """Hide the mouse cursor, remembering whether it was shown (one hide at a time)."""
-        if self.cursor_was_visible is None:
+        """Hide the mouse cursor, remembering whether it was shown (one hide at a time).
+
+        Not while a takeover (a dialog) is asked for and has not yet begun: a motion over the
+        canvas in the same frame must not hide what the takeover's start just showed.
+        """
+        takeover_is_pending = (
+            self.parent_scene is not None and self.parent_scene.next_scene is not None
+        )
+        if self.cursor_was_visible is None and not takeover_is_pending:
             self.cursor_was_visible = pygame.mouse.get_visible()
             pygame.mouse.set_visible(False)
 
@@ -1176,6 +1183,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 self.dirty = 1  # Mark for redraw to show canvas border
                 # Hide mouse cursor when entering canvas
                 self.hide_mouse_cursor()
+
+            # Over the canvas the cursor stays hidden (again, once a takeover that began in
+            # this frame is over)
+            self.hide_mouse_cursor()
 
             # Convert mouse position to pixel coordinates
             x = int((event.pos[0] - self.rect.x) // self.pixel_width)
