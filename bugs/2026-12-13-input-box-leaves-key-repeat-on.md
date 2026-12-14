@@ -152,3 +152,13 @@
   leaked-state guard reads SDL's text input itself and fails a test that ends with a widget still
   holding the focus, naming it; the per-file autouse release fixtures are gone (tests that end
   focused ask for `widgets_let_go_of_the_focus`).
+
+## Fix round 4 (2026-12-14, after the pre-push gate)
+
+- `InputDialog` took the focus in its constructor, though a scene is built before it is shown
+  (`next_scene = Dialog(...)` runs mid-frame) and an `__init__` that fails would leave it held.
+  The box now takes the focus when the owning scene sets up (`InputConfirmationDialogScene.setup()`;
+  the delete dialogs already did), tests first (`TestTheFocusComesWhenTheSceneSetsUpNotWhenItIsBuilt`).
+- `glitchygames.ui.input_settings.ledger` is listed in the engine-slot harness exemptions with its
+  reason (reset after the leaked-state guard's checks), and `test_the_text_input_script_types_and_submits`
+  releases its own box.

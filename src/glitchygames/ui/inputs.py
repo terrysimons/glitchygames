@@ -397,8 +397,9 @@ class InputDialog(BitmappySprite):
             parent=self,  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
             groups=groups,
         )
-
-        self.input_box.activate()
+        # Not activated here: the box takes SDL's key repeat and text input when the owning scene
+        # sets up (a scene is built before it is shown, and an __init__ that fails would leave the
+        # focus held)
 
     @override
     def update_nested_sprites(self: Self) -> None:

@@ -251,6 +251,8 @@ class InputConfirmationDialogScene(Scene):
         }
 
         self.dialog.add(self.all_sprites)
+        # The scene is active now: the box takes the focus, so the user can type at once
+        self.dialog.input_box.activate()
 
     @override
     def cleanup(self: Self) -> None:

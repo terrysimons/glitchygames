@@ -1902,7 +1902,8 @@ class TestInputDialogCoverage:
         assert dialog.input_box.rect == pygame.Rect(120, 190, 360, 20)
         assert dialog.cancel_button.rect.topleft == (405, 260)
         assert dialog.confirm_button.rect.topleft == (320, 260)
-        assert dialog.input_box.is_active is True
+        # The owning scene's setup() gives it the focus, not the constructor
+        assert dialog.input_box.is_active is False
         for child in [
             dialog.dialog_text_sprite,
             dialog.input_box,

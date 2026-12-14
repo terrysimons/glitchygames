@@ -54,6 +54,7 @@ from glitchygames.ui.dialogs import (
     _get_load_path,
     _get_save_path,
 )
+from glitchygames.ui.input_settings import held_input_focus_names
 from glitchygames.user_files import install_user_files, installed_user_files
 from tests.ui.key_repeat_support import (
     BUSY_GAME,
@@ -252,6 +253,7 @@ class TestInputConfirmationDialogScene:
     def test_input_confirmation_dialog_cancellation(self, previous_scene):
         """Releasing Escape in the active input box deactivates it; the dialog stays open."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)
+        scene.setup()
         assert scene.dialog.input_box.is_active is True
 
         scene.on_key_up_event(_key_up(pygame.K_ESCAPE))
@@ -262,6 +264,7 @@ class TestInputConfirmationDialogScene:
     def test_escape_key_down_cancels_the_dialog_and_types_nothing(self, previous_scene):
         """Pressing Escape in the input box cancels the dialog without typing (BUGS.md #165.6)."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)
+        scene.setup()
 
         # pygame delivers Escape's key-down with unicode '\x1b'
         scene.on_key_down_event(_key_down(pygame.K_ESCAPE, unicode='\x1b'))
@@ -365,6 +368,7 @@ class TestSaveDialogScene:
     def test_save_dialog_filename_input(self, previous_scene):
         """A file name typed as key-downs lands in the input box."""
         scene = SaveDialogScene(previous_scene=previous_scene)
+        scene.setup()
 
         _type_text(scene, 'new_file')
 
@@ -405,6 +409,7 @@ class TestNewCanvasDialogScene:
     def test_new_canvas_dialog_dimension_input(self, previous_scene):
         """Dimensions typed as key-downs land in the input box."""
         scene = NewCanvasDialogScene(previous_scene=previous_scene)
+        scene.setup()
 
         _type_text(scene, '1024')
 
@@ -2227,6 +2232,7 @@ class TestInputDialogKeyDownEvent:
     def test_key_down_routes_to_input_box(self):
         """A non-Tab key-down types into the input box, which redraws its text."""
         dialog = _create_input_dialog()
+        dialog.input_box.activate()
         empty_text_width = dialog.input_box.text_image.get_width()
 
         dialog.on_key_down_event(_key_down(pygame.K_a, unicode='a'))
@@ -2321,3 +2327,69 @@ class TestDeleteDialogsHandBackTheGamesInputSettings:
 
         assert dialog.scene_manager.active_scene is previous_scene
         assert game_input.current_scenario() == game_input.scenario
+
+
+def _dialog_scenes_over(previous_scene):
+    """Build one of each scene that holds an InputDialog, without setting any up.
+
+    Returns:
+        list: The input, delete animation and delete frame dialog scenes.
+    """
+    return [
+        InputConfirmationDialogScene(
+            previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
+        ),
+        DeleteAnimationDialogScene(
+            previous_scene=previous_scene,
+            animation_name='idle',
+            on_confirm_callback=lambda: None,
+            on_cancel_callback=lambda: None,
+            groups=pygame.sprite.LayeredDirty(),
+        ),
+        DeleteFrameDialogScene(
+            previous_scene=previous_scene,
+            animation_name='idle',
+            frame_index=0,
+            on_confirm_callback=lambda: None,
+            on_cancel_callback=lambda: None,
+            groups=pygame.sprite.LayeredDirty(),
+        ),
+    ]
+
+
+class TestTheFocusComesWhenTheSceneSetsUpNotWhenItIsBuilt:
+    """A scene asked for (``next_scene = Dialog(...)``) is built while the game still runs.
+
+    Its box takes SDL's key repeat and text input when the scene becomes active (``setup()``), so
+    a dialog built and never shown, or whose ``__init__`` fails, holds nothing
+    (bugs/2026-12-13-input-box-leaves-key-repeat-on.md).
+    """
+
+    def test_building_a_dialog_scene_holds_nothing(self, previous_scene, game_input):
+        scenes = _dialog_scenes_over(previous_scene)
+
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+        assert len(scenes) == 3
+
+    def test_building_an_input_dialog_holds_nothing(self, previous_scene, game_input):
+        scene = InputConfirmationDialogScene(
+            previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
+        )
+
+        assert scene.dialog.input_box.is_active is False
+        assert held_input_focus_names() == []
+
+    def test_setting_up_gives_the_box_the_focus_and_cleanup_gives_it_back(
+        self, previous_scene, game_input
+    ):
+        for scene in _dialog_scenes_over(previous_scene):
+            scene.setup()
+
+            assert scene.dialog.input_box.is_active is True
+            assert len(held_input_focus_names()) == 1
+
+            scene.cleanup()
+
+            assert held_input_focus_names() == []
+            assert game_input.current_scenario() == game_input.scenario
