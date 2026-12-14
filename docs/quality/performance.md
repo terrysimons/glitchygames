@@ -79,9 +79,9 @@ changes". They stay in the pending file after a deploy, so they remain visible l
 ## Where the numbers come from
 
 1. **New rows are no longer committed** (the owner, 2026-11-22: about 19 more files per commit,
-   7,368 of them by then, were too many for git; they move to S3, a to-do in
-   `plans/future-work.md`). The rows already in `quality/replay-ledger/` stay, and the site
-   still shows them. Until then a commit carried the measurements of its code: a pre-commit hook
+   7,368 of them by then, were too many for git). They go to the performance store in S3 instead
+   (`plans/2026-12-12-performance-data-in-s3.md`). The rows already in `quality/replay-ledger/`
+   stay, and the site still shows them. Until then a commit carried the measurements of its code: a pre-commit hook
    (`scripts/measure_staged_replays.py`) worked out the *code tree* of what was being committed
    (`src/glitchygames/code_tree.py`: only what can change how the replays run, the engine, games,
    demos, apps, recordings, `uv.lock` and `pyproject.toml`) and, when this machine had not
@@ -135,7 +135,14 @@ differs, with both runs' commits). Design:
 
 ### Getting a machine onto the page
 
-Measure the machine, then upload its rows to the performance store (S3, one object per row):
+Measure the machine, then upload its rows to the performance store (S3, one object per row).
+
+!!! note "Uploaded rows are not on the pages yet"
+    An upload reaches the bucket now, but the pages show it only after the docs build starts
+    reading the bucket (sub-plan 5 of `plans/2026-12-12-performance-data-in-s3.md`). Until that
+    cutover the pages are built from git: they show the rows already in
+    `quality/replay-ledger/`, and nothing measured since.
+
 
 ```bash
 aws login --region us-east-1 --profile glitchygames   # when the session has expired
@@ -156,6 +163,10 @@ nox -s performance-upload                              # upload what an earlier 
   and run that session. A row file leaves the outbox only once every row in it is stored; a row
   already stored with the same bytes is a no-op, and a different row under the same key is
   refused (rows are never replaced).
+- The outbox belongs to the checkout (each worktree has its own `.cache`). `git worktree
+  remove` deletes ignored files without asking, so a worktree's outbox goes with it: run
+  `nox -s performance-upload` in the worktree, and see it report nothing refused, before you
+  remove it.
 
 ## What logging costs
 

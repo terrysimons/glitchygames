@@ -116,11 +116,22 @@ and 3; lands after sub-plan 5's cutover.
 - Test: `tests/test_measure_main.py`
 
 **Interfaces:**
-- Consumes: `performance_store` (`this_machine_prefix`, `sync_down`, `upload_rows`,
-  `open_bucket`), sub-plan 2's `--known-rows-directory`, `code_tree.commit_code_tree`.
-  `measure_main` creates the known directory (`mkdir -p`) before `sync_down`, so "nothing synced"
-  is an empty one: the engine refuses a missing known directory (exit 65).
-  Decided 2026-12-13: the engine keeps refusing it; `measure_main` creates it.
+- Consumes: `performance_store` (`this_machine_prefix`, `prefix_directory`, `sync_down`,
+  `upload_rows`, `upload_and_report`, `open_bucket`), sub-plan 2's `--known-rows-directory`,
+  `code_tree.commit_code_tree`.
+  - The known directory is `prefix_directory(mirror=..., prefix=this_machine_prefix(...))`, the
+    same helper `measure_staged` uses (no second copy of the layout).
+  - `measure_main` calls `sync_down(..., include_placements=False)` explicitly: the write role
+    reads only `replay-rows/*`, so asking for `history/v1/placements.jsonl` would be a 403.
+  - It uploads and reports through `upload_and_report` (the one path every uploader shares:
+    messages, exit codes, the rows kept on failure), not a copy of its own. `uploaded` in
+    `MeasureMainResult` is taken from that path's result; if it needs the counts back, the
+    shared function grows a return of them rather than `measure_main` reporting by itself.
+  - `measure_main` creates the known directory (`mkdir -p`) before `sync_down`, so "nothing
+    synced" is an empty one: the engine refuses a missing known directory (exit 65).
+  - Decided 2026-12-13: the engine keeps refusing it; `measure_main` creates it. Decided
+    2026-12-13 (sub-plan 3's final review): measuring never syncs the placements manifest, and
+    every uploader shares `upload_and_report`.
 - Produces: `class MeasureMainResult(BaseModel)`: `code_tree: str`, `missing_before: tuple[str,
   ...]`, `uploaded: int`, `failures: tuple[str, ...]`, `rebuild_triggered: bool`;
   `measure_main(*, repository: Path, bucket: RowBucket, measure: Callable[[list[str]], int],
@@ -133,6 +144,9 @@ and 3; lands after sub-plan 5's cutover.
   - `test_every_row_present_ends_at_once`: no measure call, no upload, no rebuild, exit 0.
   - `test_a_partial_set_measures_only_what_is_missing`: measure's arguments name only the missing
     recordings' run (through `unmeasured`'s list).
+  - `test_the_sync_asks_for_nothing_outside_replay_rows` (the fake's `denied_prefixes` holds
+    `history/`, as the write role; the sync succeeds and `RowBucketFake.calls` names only keys and
+    prefixes under `replay-rows/`).
   - `test_an_empty_or_skipped_sync_still_measures` (the known directory exists and is empty:
     measure runs and measures every recording).
   - `test_uploaded_rows_trigger_one_rebuild`.
