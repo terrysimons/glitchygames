@@ -5427,8 +5427,11 @@ engine run (<code>src/glitchygames/replay/playback.py</code>'s docstring is the 
 rebuilt from its start (see Scene starts above) on scoped doors that serve the recording, the
 live scene is stashed untouched, saves are a sandbox, the random streams, clocks and <abbr title="Frames per second">FPS</abbr> timer
 are put back afterwards, and the live game's own posts and the player's releases (<abbr title="Musical Instrument Digital Interface">MIDI</abbr> note-offs
-among them), device and window events, and where each <abbr title="Musical Instrument Digital Interface">MIDI</abbr> control was left, are held and handed
-back when the scope ends. The live controllers and <abbr title="Musical Instrument Digital Interface">MIDI</abbr> ports wait while the scope holds stand-ins
+among them), device events, window, app, clipboard, locale and keyboard layout changes, and where
+each stick axis, hat and <abbr title="Musical Instrument Digital Interface">MIDI</abbr> control was left (only its latest value), are held and handed back
+when the scope ends, so the live game ends in the devices' real state. A session recorded before
+2026-12-13 that crossed a scope while a stick or hat moved may replay with one held motion more
+than it recorded, and diverge. The live controllers and <abbr title="Musical Instrument Digital Interface">MIDI</abbr> ports wait while the scope holds stand-ins
 of its own, so nothing it rumbles or writes reaches a device. A <code>--record-trace</code> session that
 plays a scope records it, and replays it exactly. An error inside the scope ends the scope
 (logged) and the live game goes on. <code>scene_manager.last_playback_outcome</code> says how the last
@@ -5598,7 +5601,7 @@ play: they have no hitbox and change nothing the game does.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 22:23:11 UTC">December 12, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 14, 2026 05:41:50 UTC">December 14, 2026</span>
   </span>
 
     
