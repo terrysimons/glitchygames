@@ -36,6 +36,63 @@ if TYPE_CHECKING:
     from glitchy_site.settings import SiteSettings
 
 
+def circleci_provider_arn(*, scope: constructs.Construct, settings: SiteSettings) -> str:
+    """Return CircleCI's OIDC provider ARN: the existing one, or a new provider in ``scope``.
+
+    Args:
+        scope: Where to create the provider when the settings name none.
+        settings: The CircleCI organization and the optional existing provider.
+
+    Returns:
+        The provider's ARN.
+
+    """
+    if settings.circleci_oidc_provider_arn:
+        return settings.circleci_oidc_provider_arn
+    organization_id = settings.circleci_organization_id
+    return iam.OidcProviderNative(
+        scope,
+        'CircleCiOidcProvider',
+        url=f'https://oidc.circleci.com/org/{organization_id}',
+        client_ids=[organization_id],
+    ).oidc_provider_arn
+
+
+def main_branch_jobs_principal(
+    *, provider_arn: str, settings: SiteSettings
+) -> iam.WebIdentityPrincipal:
+    """Return the principal of this project's CircleCI jobs building ``main`` of this repository.
+
+    Every role CircleCI assumes (deploy, performance read and write) trusts exactly this.
+
+    Args:
+        provider_arn: CircleCI's OIDC provider.
+        settings: The CircleCI organization and project IDs.
+
+    Returns:
+        The web identity principal, conditioned on the token's audience and ``sub``.
+
+    """
+    organization_id = settings.circleci_organization_id
+    issuer = f'oidc.circleci.com/org/{organization_id}'
+    # Any user may have started the job; the project, repository and ref are fixed
+    main_branch_jobs = (
+        f'org/{organization_id}/project/{settings.circleci_project_id}/user/*'
+        f'/vcs-origin/{REPOSITORY_ORIGIN}/vcs-ref/{DEPLOY_REF}'
+    )
+    return iam.WebIdentityPrincipal(
+        provider_arn,
+        conditions={
+            'StringEquals': {f'{issuer}:aud': organization_id},
+            'StringLike': {f'{issuer}:sub': main_branch_jobs},
+            # IAM's * spans /, so the user's * could absorb a branch named
+            # x/vcs-origin/<this repository>/vcs-ref/refs/heads/main; a genuine sub holds
+            # /vcs-ref/ once (bugs/2026-12-13-circleci-trust-sub-wildcard-matches-crafted-branch.md)
+            'StringNotLike': {f'{issuer}:sub': '*/vcs-ref/*/vcs-ref/*'},
+        },
+    )
+
+
 class CircleCiDeployRoleStack(aws_cdk.Stack):
     """CircleCI as an identity provider, and the site's deploy role."""
 
@@ -61,30 +118,14 @@ class CircleCiDeployRoleStack(aws_cdk.Stack):
 
         """
         super().__init__(scope, construct_id, **kwargs)
-        organization_id = settings.circleci_organization_id
-        issuer = f'oidc.circleci.com/org/{organization_id}'
-        if settings.circleci_oidc_provider_arn:
-            provider_arn = settings.circleci_oidc_provider_arn
-        else:
-            provider_arn = iam.OidcProviderNative(
-                self, 'CircleCiOidcProvider', url=f'https://{issuer}', client_ids=[organization_id]
-            ).oidc_provider_arn
-        # Any user may have started the job; the project, repository and ref are fixed
-        main_branch_jobs = (
-            f'org/{organization_id}/project/{settings.circleci_project_id}/user/*'
-            f'/vcs-origin/{REPOSITORY_ORIGIN}/vcs-ref/{DEPLOY_REF}'
-        )
+        self.provider_arn = circleci_provider_arn(scope=self, settings=settings)
         role = iam.Role(
             self,
             'DeployRole',
             role_name=DEPLOY_ROLE_NAME,
             description='CircleCI deploy-site on main: publish the glitchy.games site',
-            assumed_by=iam.WebIdentityPrincipal(
-                provider_arn,
-                conditions={
-                    'StringEquals': {f'{issuer}:aud': organization_id},
-                    'StringLike': {f'{issuer}:sub': main_branch_jobs},
-                },
+            assumed_by=main_branch_jobs_principal(
+                provider_arn=self.provider_arn, settings=settings
             ),
         )
         role.add_to_policy(

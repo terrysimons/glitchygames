@@ -226,3 +226,6 @@ src/quicklook/App/SpritePreview.xcodeproj/
 # AI behaviour test snapshots: generated from the recordings by uv run python -m
 # scripts.ai_behaviour.capture GAME (about 10 MB; plans/lucid-circuit-5-load-harness.md, Part 2b)
 scripts/ai_behaviour/fixtures/
+
+# AWS account ID and performance bucket name, sourced by .envrc (never committed)
+.envrc.local

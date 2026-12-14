@@ -509,6 +509,21 @@ def test_the_bundle_carries_the_client_wheels_and_its_config_names_them(tmp_path
     assert config['font_download_wheels'] == list(CLIENT_WHEEL_CONTENTS)
 
 
+def top_level_imports(*, source: str) -> set[str]:
+    """Return the top-level name of every absolute import in ``source``, function bodies included.
+
+    Returns:
+        The names (``import a.b`` and ``from a.b import c`` both name ``a``).
+    """
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.partition('.')[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.partition('.')[0])
+    return names
+
+
 class TestGeneratedFiles:
     """pyscript.toml, boot_config.json and index.html."""
 
@@ -520,6 +535,7 @@ class TestGeneratedFiles:
         assert config['files']['./boot_config.json'] == './boot_config.json'
         for module in (
             'browser_boot.py',
+            'browser_page.py',
             'browser_storage.py',
             'browser_clipboard.py',
             'browser_user_files.py',
@@ -549,6 +565,36 @@ class TestGeneratedFiles:
             './masterhub_bridge.py'
             not in tomllib.loads(pyscript_config(wheel_name=WHEEL_NAME))['files']
         )  # a bundle that names none does not list it
+
+    @pytest.mark.parametrize('game', sorted(GAMES))
+    def test_every_page_module_a_bundle_imports_is_in_that_bundle(self, game: str):
+        """Each browser/ module a shipped page file imports ships in the same game's bundle.
+
+        A page module missing from BROWSER_MODULES (or a game's browser_modules) is a
+        ModuleNotFoundError on the page only. The one optional import is browser_boot.py's of
+        the MasterHUB bridge, which it catches and skips in bundles without the bridge.
+        """
+        shipped = {
+            'boot.py',
+            *build_browser_bundle.BROWSER_MODULES,
+            *GAMES[game].browser_modules,
+        }
+        page_module_names = {
+            path.stem for path in build_browser_bundle.BROWSER_DIRECTORY.glob('*.py')
+        }
+        optional_imports = {('browser_boot.py', 'masterhub_bridge')}
+        missing = sorted(
+            f'{file_name} imports {imported}'
+            for file_name in shipped
+            for imported in top_level_imports(
+                source=(build_browser_bundle.BROWSER_DIRECTORY / file_name).read_text()
+            )
+            if imported in page_module_names
+            and f'{imported}.py' not in shipped
+            and (file_name, imported) not in optional_imports
+        )
+
+        assert missing == []
 
     def test_only_bitmappy_names_a_browser_module(self):
         """The MasterHUB bridge ships only in bitmappy's bundle; no other game names one."""
@@ -824,6 +870,7 @@ class TestMain:
             'browser_boot.py',
             'browser_clipboard.py',
             'browser_font_client.py',
+            'browser_page.py',
             'browser_storage.py',
             'browser_user_files.py',
             'glitchygames.zip',

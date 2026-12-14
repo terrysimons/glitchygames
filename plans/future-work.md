@@ -837,6 +837,11 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
     the `glitchy.games` hosts' 301s carry `strict-transport-security`, the `.ai` ones don't), so
     a browser's first `http://glitchygames.ai` request isn't upgraded by the browser itself.
     Give `GlitchyGamesAiRedirect`'s behavior the same security headers policy as the site's.
+- **Protect the CircleCI OIDC provider from deletion** (final review of performance data in S3,
+  sub-plan 1, 2026-12-13). The provider lives in `GlitchyGamesSiteDeployRole` and the deploy
+  role and both performance roles trust it, the performance stack through a cross-stack output.
+  Replacing or deleting that stack (or the provider) would cut all three off; give the provider
+  a retain policy, or move it to a stack of its own, and say which in `infra/README.md`.
 - **One CircleCI job publishes the docs and the site** (the owner, 2026-11-20). Today
   `deploy-docs` and `deploy-site` are two jobs that run side by side, each under its own
   serial-group lock (`ci/deploys-in-parallel`). The owner wants them as one job, with the two
@@ -961,11 +966,12 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   the service now stops models no session claims within `UNCLAIMED_MODELS_SECONDS` (120 s) of
   their being ready.
 
-- **A streamed AI request whose client leaves before the stream starts keeps its upstream open**
-  (review R9; predates fix/ai-link-launch-after-quit): `stream_chat` closes the upstream only in
-  `forward()`'s `finally`, which never runs for a generator that never started, so the model keeps
-  generating the abandoned answer in one of llama-server's `--parallel` slots, up to `max_tokens`.
-  Close the upstream in `ClaimedStreamingResponse.__call__`'s `finally`, with the claim, idempotent.
+- ~~**A streamed AI request whose client leaves before the stream starts keeps its upstream
+  open**~~ **Done** 2026-12-12 (`fix/ai-service-close-upstream-stream`, stacked on
+  fix/ai-link-launch-after-quit; review R9): `ClaimedStreamingResponse` now owns the model's stream
+  as well as the claim and closes it when its ASGI call ends, whether the client left before the
+  response started, mid-stream or never (a client leaving mid-stream also left it to the garbage
+  collector). Test: `test_every_upstream_stream_opened_is_closed`.
 
 - **The AI service refuses a session while its stop script runs** (review of
   fix/ai-link-launch-after-quit, M1): a game connecting while `ai-service.sh stop` runs ends with
@@ -1581,6 +1587,19 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Developer environment
 
+- **Measure `browser/` in the 100% coverage gate** (the owner, 2026-12-13; its own branch).
+  `pyproject.toml`'s pytest `addopts` `--cov` list has no `browser/` entry, so the bridge, boot and
+  page modules ran with no coverage requirement, and the JS-null bug
+  (bugs/2026-12-13-browser-page-lookup-misses-js-null.md) shipped through that gap. Needs:
+  tests for every uncovered line (the stand-in page, `tests/browser_page_stand_ins.py`, loads
+  `browser/<module>.py` on the desktop); `browser/boot.py` is PyScript's top-level await, which
+  cannot be parsed outside the page, so it will need an exclusion the owner approves; and the
+  coverage settings change itself is the owner's call.
+- **`on_message` in `browser/masterhub_bridge.py` has no origin check** (security, pre-existing;
+  found in review 2026-12-13, the owner to decide). It accepts a message from any window whose data
+  says `source: 'masterhub-hub'`, so any page that frames Bitmappy can turn the knobs and move the
+  faders (`apply_knob_delta`, `apply_fader`). Options: check `event.source` is `window.parent` and
+  `event.origin` is an allowed origin (a setting for the portal's origin).
 - **The local x11 Docker image on Ubuntu 26.04** (the owner, 2026-11-20: "use the latest 26.04
   images, since that's our target OS for Raspberry Pi"). `scripts/linux_x11/Dockerfile`
   (`nox -s test-linux-x11`, compare-drivers' x11-linux) is `python:3.15-slim`, Debian 13
