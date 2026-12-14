@@ -1,15 +1,25 @@
 """Pytest plugin: a run's output files go to the repository root, whatever folder it started in.
 
-Two outputs are named by relative paths and so followed the folder the run started in: the JUnit
-report (``--junitxml=test-results/junit.xml`` in addopts) and coverage's data file (``.coverage``).
-A run started inside a member's tests folder wrote both there, in the source tree, where they can
-be committed by mistake or picked up by a package's file patterns
+Four outputs are named by paths relative to the working directory, so they followed the folder the
+run started in: the JUnit report (``--junitxml=test-results/junit.xml`` in addopts), coverage's
+data file (``.coverage``), Hypothesis's storage (``.hypothesis/``, written by every ``@given``
+run) and pytest-benchmark's storage (``.benchmarks/``). A run started inside a member's tests
+folder wrote them there, in the source tree, where they can be committed by mistake or picked up
+by a package's file patterns
 (bugs/2026-12-13-test-results-were-written-inside-the-source-tree.md).
 
 Loaded with ``-p tests.results_location`` in the repository's addopts, so it is in place before
 pytest-cov starts coverage (that plugin's ``pytest_load_initial_conftests`` runs first of the
-ones that are not wrappers; this one wraps it). Both are anchored on pytest's rootdir, the folder
-of the ``pyproject.toml`` that holds the settings.
+ones that are not wrappers; this one wraps it). All four are anchored on pytest's rootdir, the
+folder of the ``pyproject.toml`` that holds the settings.
+
+Nothing this plugin decides reaches a child process: coverage reads ``COVERAGE_FILE`` only when
+a ``Coverage`` object is made, so the variable is in ``os.environ`` just while pytest-cov makes
+its controller (and, in an xdist worker, its worker controller) and is removed again at once.
+A child pytest run a test starts with ``--cov`` therefore keeps its own data file: with
+``parallel = true`` its ``erase()`` would delete every ``<data file>.*`` beside the outer run's.
+Hypothesis and pytest-benchmark are told in process (``set_hypothesis_home_dir``, the parsed
+option), not through the environment.
 
 An explicit absolute path, and an explicit ``COVERAGE_FILE`` (the Linux CI container sets one),
 are left as they are.
@@ -17,57 +27,122 @@ are left as they are.
 
 from __future__ import annotations
 
+import contextlib
 import os
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from hypothesis.configuration import set_hypothesis_home_dir
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import Path
 
 COVERAGE_FILE_VARIABLE = 'COVERAGE_FILE'
 COVERAGE_FILE_NAME = '.coverage'
-JUNIT_OPTION_PREFIX = '--junitxml='
+HYPOTHESIS_FOLDER_NAME = '.hypothesis'
+FILE_STORAGE_PREFIX = 'file://'
+STORAGE_SCHEME_SEPARATOR = '://'
 
 
-def anchored_junit_option(*, option: str, root: Path) -> str:
-    """Return a ``--junitxml=PATH`` option with a relative PATH made relative to the root.
+def anchored_path(*, path: str | Path, root: Path) -> Path:
+    """Return a path made relative to the root, an absolute one as it is.
 
     Args:
-        option: One command-line argument.
-        root: The folder a relative report path is anchored on.
+        path: A path, as the user or an option's default gave it.
+        root: The folder a relative path is anchored on.
 
     Returns:
-        The option with its path anchored, or the argument as it was when it is not a
-        ``--junitxml=`` option or its path is already absolute.
+        The path, absolute.
 
     """
-    if not option.startswith(JUNIT_OPTION_PREFIX):
-        return option
-    report_path = Path(option.removeprefix(JUNIT_OPTION_PREFIX))
-    if report_path.is_absolute():
-        return option
-    return f'{JUNIT_OPTION_PREFIX}{root / report_path}'
+    return root / path
+
+
+def anchored_benchmark_storage(*, storage: str, root: Path) -> str:
+    """Return pytest-benchmark's storage URI with a relative file path anchored on the root.
+
+    Args:
+        storage: The ``--benchmark-storage`` value: ``file://PATH``, a bare path (taken as
+            ``file://PATH``), or another scheme (Elasticsearch).
+        root: The folder a relative path is anchored on.
+
+    Returns:
+        The URI with its file path anchored; another scheme as it was.
+
+    """
+    if STORAGE_SCHEME_SEPARATOR in storage and not storage.startswith(FILE_STORAGE_PREFIX):
+        return storage
+    path = storage.removeprefix(FILE_STORAGE_PREFIX)
+    return f'{FILE_STORAGE_PREFIX}{anchored_path(path=path, root=root)}'
+
+
+@contextlib.contextmanager
+def coverage_data_file_named(*, root: Path) -> Generator[None]:
+    """Name coverage's data file for the code inside, then take the variable away again.
+
+    Args:
+        root: The folder holding the data file.
+
+    Yields:
+        Once, with ``COVERAGE_FILE`` set to ``<root>/.coverage`` unless it was already set.
+
+    """
+    if COVERAGE_FILE_VARIABLE in os.environ:
+        yield
+        return
+    os.environ[COVERAGE_FILE_VARIABLE] = str(root / COVERAGE_FILE_NAME)
+    try:
+        yield
+    finally:
+        del os.environ[COVERAGE_FILE_VARIABLE]
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_load_initial_conftests(
-    early_config: pytest.Config,
-    args: list[str],
-) -> Generator[None]:
-    """Anchor the report path and coverage's data file on the rootdir, before coverage starts.
+def pytest_load_initial_conftests(early_config: pytest.Config) -> Generator[None]:
+    """Name coverage's data file while pytest-cov makes the run's coverage controller.
 
     Args:
         early_config: The configuration, its rootdir already found.
-        args: The command line with the addopts in it; changed in place, as pytest goes on to
-            parse this very list.
 
-    Yields:
-        Once, to let the other plugins' hooks run.
+    Returns:
+        What the other plugins' hooks return.
 
     """
-    root = early_config.rootpath
-    args[:] = [anchored_junit_option(option=option, root=root) for option in args]
-    os.environ.setdefault(COVERAGE_FILE_VARIABLE, str(root / COVERAGE_FILE_NAME))
-    return (yield)
+    with coverage_data_file_named(root=early_config.rootpath):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_sessionstart(session: pytest.Session) -> Generator[None]:
+    """Name coverage's data file while pytest-cov starts an xdist worker's controller.
+
+    Args:
+        session: The session; its config holds the rootdir.
+
+    Returns:
+        What the other plugins' hooks return.
+
+    """
+    with coverage_data_file_named(root=session.config.rootpath):
+        return (yield)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Anchor the report path, Hypothesis's storage and pytest-benchmark's on the rootdir.
+
+    Args:
+        config: The configuration; ``option.xmlpath`` covers every spelling of the report option
+            (``--junitxml=PATH``, ``--junitxml PATH``, ``--junit-xml``).
+
+    """
+    root = config.rootpath
+    if config.option.xmlpath:
+        config.option.xmlpath = str(anchored_path(path=config.option.xmlpath, root=root))
+    set_hypothesis_home_dir(root / HYPOTHESIS_FOLDER_NAME)
+    benchmark_storage = getattr(config.option, 'benchmark_storage', None)
+    if benchmark_storage:
+        config.option.benchmark_storage = anchored_benchmark_storage(
+            storage=benchmark_storage, root=root
+        )

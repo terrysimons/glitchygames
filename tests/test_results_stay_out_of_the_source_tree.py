@@ -1,28 +1,44 @@
-"""A test run's results land at the repository root, whatever folder it starts in.
+"""A test run's output lands at the repository root, whatever folder it starts in.
 
-``--junitxml=test-results/junit.xml`` and coverage's ``.coverage`` are relative paths, and pytest
-and coverage resolve them against the folder the run starts in: a run started inside a member's
-tests folder (``cd src/apps/bitmappy/tests && uv run pytest``) wrote ``test-results/junit.xml`` and
-``.coverage`` there, inside the source tree
+``--junitxml=test-results/junit.xml``, coverage's ``.coverage``, Hypothesis's ``.hypothesis/`` and
+pytest-benchmark's ``.benchmarks/`` are relative paths, and pytest, coverage and the two plugins
+resolve them against the folder the run starts in: a run started inside a member's tests folder
+(``cd src/apps/bitmappy/tests && uv run pytest``) wrote them there, inside the source tree
 (bugs/2026-12-13-test-results-were-written-inside-the-source-tree.md).
 
 These tests start a real pytest run, with the repository's own addopts that name an output or a
-plugin, from a folder deep inside a throwaway project, and look for what the run wrote.
+plugin, from a folder deep inside a throwaway project, and look for what the run wrote. They are
+also the invariant: after a run started in a member's folder, nothing is new under that folder
+but ``__pycache__``.
 """
 
 from __future__ import annotations
 
 import os
 import shlex
+import signal
 import sys
 import tomllib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from glitchygames.process import OutputCapture, run_command
+from glitchygames.process import ErrorOutput, StartOptions, start_command, stop_command
+from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.inner_pytest_run import PROJECT_ROOT
-from tests.results_location import anchored_junit_option
+from tests.results_location import (
+    COVERAGE_FILE_VARIABLE,
+    anchored_benchmark_storage,
+    anchored_path,
+    pytest_load_initial_conftests,
+    pytest_sessionstart,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from pytest_mock import MockerFixture
 
 RUN_TIMEOUT_SECONDS = 120
 # Where the run starts, relative to the throwaway project's root: a member's tests folder
@@ -30,8 +46,55 @@ START_FOLDER = Path('src', 'member', 'tests')
 # Environment variables of the outer run that would steer the inner one
 OUTER_RUN_ENVIRONMENT_PREFIXES = ('PYTEST_', 'COV_CORE', 'COVERAGE', 'GLITCHYGAMES_TEST')
 SAMPLE_MODULE = 'def answer():\n    return 42\n'
-SAMPLE_TEST = (
-    'from sample_module import answer\n\n\ndef test_answer():\n    assert answer() == 42\n'
+# A passing test, and a Hypothesis one (it writes .hypothesis/ even when it passes)
+SAMPLE_TEST = """
+from hypothesis import given, strategies
+
+from sample_module import answer
+
+
+def test_answer():
+    assert answer() == 42
+
+
+@given(strategies.integers())
+def test_an_integer_is_an_integer(value):
+    assert isinstance(value, int)
+"""
+# A test that plants a coverage data file of the outer run's (made after the outer run's own
+# start erased the old ones) and then runs a child pytest with --cov, as tests do
+# (tests/test_module_copies_guard.py): the child's erase() must leave the planted file alone
+CHILD_COVERAGE_RUN_TEST = (
+    PUBLISH_FILE_SOURCE
+    + """
+import subprocess
+import sys
+from pathlib import Path
+
+from sample_module import answer
+
+
+def test_a_child_coverage_run_leaves_the_outer_runs_data_alone():
+    root = Path(__file__).resolve().parents[3]
+    planted = root / '.coverage.planted'
+    publish_file(planted, 'planted')
+    child = root / 'child-project'
+    finished = subprocess.run(
+        [sys.executable, '-m', 'pytest', '--cov=child', '-p', 'no:xdist', str(child)],
+        cwd=child,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert finished.returncode == 0, finished.stdout
+    assert planted.read_text() == 'planted'
+    assert answer() == 42
+"""
+)
+# The child project that test starts pytest-cov in: coverage's parallel mode, as the repository's
+CHILD_PROJECT_PYPROJECT = (
+    '[tool.pytest.ini_options]\naddopts = "-p no:cacheprovider"\n'
+    '[tool.coverage.run]\nparallel = true\n'
 )
 
 
@@ -57,15 +120,23 @@ def output_addopts() -> list[str]:
     return chosen
 
 
-def files_under(*, folder: Path) -> list[str]:
-    """Return every file under a folder, relative to it."""
-    return sorted(str(path.relative_to(folder)) for path in folder.rglob('*') if path.is_file())
+def everything_under(*, folder: Path) -> list[str]:
+    """Return every file and folder under a folder, relative to it, but for ``__pycache__``."""
+    return sorted(
+        str(path.relative_to(folder))
+        for path in folder.rglob('*')
+        if '__pycache__' not in path.parts
+    )
 
 
 def run_pytest_from(
-    *, project: Path, start_folder: Path, extra_environment: dict[str, str] | None = None
+    *,
+    project: Path,
+    start_folder: Path,
+    extra_arguments: Sequence[str] = (),
+    extra_environment: dict[str, str] | None = None,
 ) -> None:
-    """Run the throwaway project's test from a folder, with the repository's output addopts."""
+    """Run the throwaway project's tests from a folder, with the repository's output addopts."""
     addopts = [*output_addopts(), '--cov=sample_module', '-p', 'no:xdist', '-p', 'no:randomly']
     (project / 'pyproject.toml').write_text(
         '[tool.pytest.ini_options]\n'
@@ -78,22 +149,28 @@ def run_pytest_from(
         for name, value in os.environ.items()
         if not name.startswith(OUTER_RUN_ENVIRONMENT_PREFIXES)
     }
-    # The repository root, so the repository's plugin modules (tests.*) import as they do there
     environment.update(extra_environment or {})
+    # The repository root, so the repository's plugin modules (tests.*) import as they do there
     environment['PYTHONPATH'] = os.pathsep.join([str(PROJECT_ROOT), str(project)])
-    finished = run_command(
-        command=[sys.executable, '-m', 'pytest', str(project / START_FOLDER / 'test_sample.py')],
+    # As Ctrl-C ends a pytest run (stop_command), so its cleanup runs
+    child = start_command(
+        command=[sys.executable, '-m', 'pytest', *extra_arguments, str(project / START_FOLDER)],
         environment=environment,
-        timeout_seconds=RUN_TIMEOUT_SECONDS,
-        capture_output=OutputCapture.TOGETHER,
-        working_directory=start_folder,
+        output=None,
+        errors=ErrorOutput.WITH_OUTPUT,
+        options=StartOptions(working_directory=start_folder),
     )
-    assert finished.returncode == 0, finished.stdout
+    try:
+        output, _ = child.communicate(timeout=RUN_TIMEOUT_SECONDS)
+    finally:
+        if child.poll() is None:
+            stop_command(process=child, first_signal=signal.SIGINT)
+    assert child.returncode == 0, output
 
 
 @pytest.fixture
 def throwaway_project(tmp_path: Path) -> Path:
-    """Return a project root with one passing test in a member's tests folder."""
+    """Return a project root with passing tests in a member's tests folder."""
     start_folder = tmp_path / START_FOLDER
     start_folder.mkdir(parents=True)
     (tmp_path / 'sample_module.py').write_text(SAMPLE_MODULE)
@@ -104,68 +181,133 @@ def throwaway_project(tmp_path: Path) -> Path:
 def test_a_run_started_in_a_members_tests_folder_writes_nothing_under_src(
     throwaway_project: Path,
 ) -> None:
-    """A run started in a members tests folder writes nothing under src."""
+    """A run started in a members tests folder leaves nothing new under src."""
     run_pytest_from(project=throwaway_project, start_folder=throwaway_project / START_FOLDER)
 
-    under_src = [
-        name
-        for name in files_under(folder=throwaway_project / 'src')
-        if name != str(Path('member', 'tests', 'test_sample.py')) and '__pycache__' not in name
+    assert everything_under(folder=throwaway_project / 'src') == [
+        'member',
+        'member/tests',
+        'member/tests/test_sample.py',
     ]
-    assert under_src == []
 
 
 def test_a_run_started_in_a_members_tests_folder_writes_its_results_at_the_project_root(
     throwaway_project: Path,
 ) -> None:
-    """A run started in a members tests folder writes its results at the project root."""
+    """A run started in a members tests folder writes all four outputs at the project root."""
     run_pytest_from(project=throwaway_project, start_folder=throwaway_project / START_FOLDER)
 
     assert (throwaway_project / 'test-results' / 'junit.xml').is_file()
     assert (throwaway_project / '.coverage').is_file()
+    assert (throwaway_project / '.hypothesis').is_dir()
+    assert (throwaway_project / '.benchmarks').is_dir()
 
 
 def test_a_run_started_at_the_project_root_writes_the_same_files(throwaway_project: Path) -> None:
-    """A run started at the project root writes the same files."""
+    """A run started at the project root writes its results there too."""
     run_pytest_from(project=throwaway_project, start_folder=throwaway_project)
 
     assert (throwaway_project / 'test-results' / 'junit.xml').is_file()
     assert (throwaway_project / '.coverage').is_file()
+    assert (throwaway_project / '.hypothesis').is_dir()
+
+
+@pytest.mark.parametrize(
+    'spelling',
+    [['--junitxml', 'custom.xml'], ['--junitxml=custom.xml'], ['--junit-xml=custom.xml']],
+    ids=['two words', 'equals', 'alias'],
+)
+def test_every_spelling_of_the_report_option_is_anchored_on_the_root(
+    throwaway_project: Path, spelling: list[str]
+) -> None:
+    """Every spelling of the report option, given on the command line, lands at the root."""
+    run_pytest_from(
+        project=throwaway_project,
+        start_folder=throwaway_project / START_FOLDER,
+        extra_arguments=spelling,
+    )
+
+    assert (throwaway_project / 'custom.xml').is_file()
+    assert not (throwaway_project / START_FOLDER / 'custom.xml').exists()
+
+
+def test_a_child_coverage_run_started_by_a_test_leaves_the_outer_runs_data_alone(
+    throwaway_project: Path,
+) -> None:
+    """A child pytest-cov run, as tests start them, does not erase the outer run's data files."""
+    (throwaway_project / START_FOLDER / 'test_sample.py').write_text(CHILD_COVERAGE_RUN_TEST)
+    child_project = throwaway_project / 'child-project'
+    child_project.mkdir()
+    (child_project / 'test_child.py').write_text('def test_child():\n    pass\n')
+    (child_project / 'pyproject.toml').write_text(CHILD_PROJECT_PYPROJECT)
+
+    run_pytest_from(project=throwaway_project, start_folder=throwaway_project / START_FOLDER)
+
+    assert (throwaway_project / '.coverage.planted').read_text() == 'planted'
 
 
 def test_the_repositorys_addopts_load_the_plugin_that_anchors_the_results() -> None:
-    """The repositorys addopts load the plugin that anchors the results."""
+    """The repository's addopts load the plugin."""
     assert 'tests.results_location' in output_addopts()
 
 
 def test_an_explicit_coverage_file_is_not_moved(throwaway_project: Path) -> None:
-    """An explicit coverage file is not moved."""
+    """A COVERAGE_FILE the environment names is kept."""
     chosen = throwaway_project / 'chosen-coverage-data'
 
     run_pytest_from(
         project=throwaway_project,
         start_folder=throwaway_project / START_FOLDER,
-        extra_environment={'COVERAGE_FILE': str(chosen)},
+        extra_environment={COVERAGE_FILE_VARIABLE: str(chosen)},
     )
 
     assert chosen.is_file()
     assert not (throwaway_project / '.coverage').exists()
 
 
-def test_a_relative_report_path_is_anchored_on_the_root(tmp_path: Path) -> None:
-    """A relative report path is anchored on the root."""
-    assert anchored_junit_option(option='--junitxml=test-results/junit.xml', root=tmp_path) == (
-        f'--junitxml={tmp_path / "test-results" / "junit.xml"}'
+def test_the_hooks_that_start_coverage_leave_the_environment_as_they_found_it(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The variable is set while coverage starts and gone after, in both hooks that start it."""
+    monkeypatch.delenv(COVERAGE_FILE_VARIABLE, raising=False)
+    root_session = mocker.Mock()
+    root_session.config.rootpath = tmp_path
+    for hook, argument in (
+        (pytest_load_initial_conftests, mocker.Mock(rootpath=tmp_path)),
+        (pytest_sessionstart, root_session),
+    ):
+        running_hook = hook(argument)
+        next(running_hook)
+        seen_inside = os.environ.get(COVERAGE_FILE_VARIABLE)
+        with pytest.raises(StopIteration):
+            running_hook.send(None)
+
+        assert seen_inside == str(tmp_path / '.coverage')
+        variable_left_behind = COVERAGE_FILE_VARIABLE in os.environ
+        assert not variable_left_behind
+
+
+def test_a_path_is_anchored_on_the_root_unless_it_is_absolute(tmp_path: Path) -> None:
+    """A relative path joins the root; an absolute one stays."""
+    assert anchored_path(path='test-results/junit.xml', root=tmp_path) == (
+        tmp_path / 'test-results' / 'junit.xml'
     )
+    assert anchored_path(path='/elsewhere/junit.xml', root=tmp_path) == Path('/elsewhere/junit.xml')
 
 
-def test_an_absolute_report_path_is_left_as_it_is(tmp_path: Path) -> None:
-    """An absolute report path is left as it is."""
-    option = f'--junitxml={tmp_path / "elsewhere" / "junit.xml"}'
-
-    assert anchored_junit_option(option=option, root=Path('/somewhere/else')) == option
-
-
-def test_an_option_that_is_not_the_report_path_is_left_as_it_is(tmp_path: Path) -> None:
-    """An option that is not the report path is left as it is."""
-    assert anchored_junit_option(option='--cov=glitchygames', root=tmp_path) == '--cov=glitchygames'
+@pytest.mark.parametrize(
+    ('storage', 'expected'),
+    [
+        ('file://./.benchmarks', 'file://{root}/.benchmarks'),
+        ('.benchmarks', 'file://{root}/.benchmarks'),
+        ('file:///elsewhere', 'file:///elsewhere'),
+        ('elasticsearch+http://host/index', 'elasticsearch+http://host/index'),
+    ],
+)
+def test_benchmark_storage_is_anchored_only_when_it_is_a_relative_file_path(
+    tmp_path: Path, storage: str, expected: str
+) -> None:
+    """A relative file path joins the root; an absolute one or another scheme stays."""
+    assert anchored_benchmark_storage(storage=storage, root=tmp_path) == expected.format(
+        root=tmp_path
+    )

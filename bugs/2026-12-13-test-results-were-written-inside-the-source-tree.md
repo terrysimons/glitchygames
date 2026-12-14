@@ -13,18 +13,26 @@
   and `src/apps/bitmappy/tests/.coverage`. The same run from the repository root wrote
   `test-results/junit.xml` and `.coverage` there. No nox session, script or CI job starts a run
   anywhere but the root; a developer's (or an editor's) run from a member's folder did.
-- **Fix**: `tests/results_location.py`, a plugin loaded first by addopts
-  (`-p tests.results_location`): a wrapper of `pytest_load_initial_conftests` (it must run before
-  pytest-cov starts coverage) anchors a relative `--junitxml=` path on pytest's rootdir and sets
-  `COVERAGE_FILE` to `<rootdir>/.coverage` unless the environment already names one (the Linux CI
-  container does). The same run from the member's folder now leaves nothing under `src/`.
+- **Fix**: `tests/results_location.py`, a plugin loaded by addopts (`-p tests.results_location`)
+  that anchors four outputs on pytest's rootdir: the report path (`config.option.xmlpath`, so every
+  spelling: `--junitxml=P`, `--junitxml P`, `--junit-xml`), coverage's data file, Hypothesis's
+  storage (`set_hypothesis_home_dir`, in process) and pytest-benchmark's (`--benchmark-storage`
+  made absolute). Coverage has no in-process option: `COVERAGE_FILE` is in `os.environ` only while
+  pytest-cov makes its controller (`pytest_load_initial_conftests`, and `pytest_sessionstart` for
+  an xdist worker) and is removed at once, so no child process inherits it (round 1, review C1: the
+  first version set it for the whole run, and a test's child `--cov` run, whose `erase()` deletes
+  every `<data file>.*` of a `parallel = true` configuration, then deleted the outer run's data
+  files; under xdist's worksteal that could drop finished workers' data and fail the 100% gate). An
+  explicit `COVERAGE_FILE` (the Linux CI container's) is kept.
 - **Test gap**: every run in the suite and the gates starts at the root, and no test started one
   anywhere else, so the relative paths were never exercised from another folder.
-- **Regression tests**: `tests/test_results_stay_out_of_the_source_tree.py` runs a real pytest
-  (the repository's own report and plugin addopts) from a member-style tests folder of a throwaway
-  project: nothing under `src/`, results at the project root, the same from the root, an explicit
-  `COVERAGE_FILE` kept. The first two failed before the plugin existed (`member/tests/.coverage`
-  and `member/tests/test-results/junit.xml` under src), the third passed.
+- **Regression tests**: `tests/test_results_stay_out_of_the_source_tree.py` runs a real pytest (the
+  repository's own report and plugin addopts, a passing and a Hypothesis test) from a member-style
+  tests folder of a throwaway project: nothing new under `src/` but `__pycache__` (files and
+  folders: the scoped invariant), all four outputs at the project root, the same from the root,
+  every report spelling anchored, an explicit `COVERAGE_FILE` kept, a planted `.coverage.planted`
+  surviving a child `--cov` run started by a test, and the hooks leaving `os.environ` as found. 11
+  of the 15 failed against the first plugin version.
 - **Defect class**: an output path that is relative to the working directory instead of anchored on
   the rootdir. **Sibling sweep** (`git grep` of `test-results`, `.coverage`, `.hypothesis`,
   `.benchmarks`, `Path('...')` outputs): covered: the frame-marker report
@@ -33,13 +41,18 @@
   from the root; the sessions' own paths are in the noxfile's anchored session directory).
   Uncovered, left as they are: `tests/circleci_test_split.py` (`SPLIT_INPUT`, `SPLIT_MESSAGES`, the
   share record: cwd-relative, written only in a split CI job, which starts at the checkout root) and
-  `tests/stale_event_probe.py` (`DEFAULT_LOG_PATH`: an opt-in debugging probe); Hypothesis's
-  default example database (`.hypothesis/` in the working directory, `tests/harness.py` registers
-  its profile without a `database`: written when an example fails; none was present after
-  runs from the root or from the tests folder, so not reproduced); pytest-benchmark's default
-  storage (`./.benchmarks`: an empty one exists at the root; the nox benchmark session saves
-  nothing). Each is the same class and wants the same anchoring if one is ever seen under `src/`.
-- **Invariant**: no whole-tree "nothing new under src/" check was added: a run legitimately
-  writes `__pycache__` and egg-info there, and a git-status check at session end would flake
-  under parallel runs. The regression test pins the two outputs a run is known to write; a new
-  relative output path needs the same anchoring (rootdir), as the sweep above lists.
+  `tests/stale_event_probe.py` (`DEFAULT_LOG_PATH`: an opt-in debugging probe). Round 1 corrected
+  an error here: the first record called Hypothesis's `.hypothesis/` "written when an example
+  fails, not reproduced". Hypothesis 6.170 writes `.hypothesis/constants/` on every `@given` run,
+  passing ones included, in the working folder; the probe test used did not use Hypothesis.
+  Hypothesis and pytest-benchmark (`.benchmarks/`, created empty on every run) are now covered.
+  A second defect class found: a process-wide variable set for this process reaches child runs
+  (swept: the other configure-time writes to `os.environ` are `tests/driver_comparison.py`'s, on
+  purpose, for its children).
+- **Not changed, noted**: from a member folder coverage also does not find the repository's
+  `[tool.coverage.*]` (it looks for a config file in the working folder), so `parallel` and the
+  report settings are not applied there; out of scope here.
+- **Invariant**: the first regression test is the scoped invariant: after a real run started in a
+  member-style folder, nothing is new under `src/` (files or folders) but `__pycache__`. A
+  session-end check over the real tree was not added: parallel runs and legitimate `.egg-info`
+  would make it flake.
