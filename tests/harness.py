@@ -157,6 +157,12 @@ from tests.leaked_state_guard import (
     leak_message,
     watch_process_state,
 )
+from tests.live_frame_time import (
+    MEASURED_FRAME_TIME_MARKER_HELP,
+    measured_frame_time_problem,
+    pin_live_frame_time,
+    unpin_live_frame_time,
+)
 from tests.platform_patched_imports_guard import PROCESS_RECORD as PLATFORM_PATCHED_IMPORTS
 from tests.platform_patched_imports_guard import STAND_IN_MODULES_MARKER_HELP
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
@@ -426,6 +432,7 @@ def pytest_configure(config):
         'the rest',
     )
     config.addinivalue_line('markers', STAND_IN_MODULES_MARKER_HELP)
+    config.addinivalue_line('markers', MEASURED_FRAME_TIME_MARKER_HELP)
     if CANVAS_PATTERN is not DEFAULT_BACKGROUND_PATTERN:
         config.option.frame_markers_report_only = True
 
@@ -1154,7 +1161,7 @@ def random_is_reseeded_for_each_test(*, config: pytest.Config) -> bool:
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
-    """Watch the process's state, and start every item on the canvas.
+    """Watch the process's state, pin the live frame time, and start every item on the canvas.
 
     The watch, and the watch for first imports under a patched ``sys.platform``, are checked in
     pytest_runtest_teardown, for every item. The state an engine run changes is first read here,
@@ -1188,7 +1195,16 @@ def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
             reset_engine_written_state, run_state=engine_written_state_for_run()
         ),
     )
-    return (yield)
+    # Every live frame takes the fixed frame time unless the test measures its own
+    # (tests/live_frame_time.py): pinned before any fixture, so a test's own pin goes over it,
+    # and put back in pytest_runtest_teardown
+    pin_live_frame_time(item=item)
+    result = yield
+    # After the setup, so every plugin's setup ran and its teardown finds what it set up
+    frame_time_problem = measured_frame_time_problem(item=item)
+    if frame_time_problem is not None:
+        pytest.fail(frame_time_problem, pytrace=False)
+    return result
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -1207,15 +1223,19 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
 
     """
     try:
-        result = yield
-    except BaseException as error:
-        for problem in end_of_item_problems(item=item):
-            error.add_note(problem)
-        raise
-    problems = end_of_item_problems(item=item)
-    if problems:
-        pytest.fail('\n'.join(problems), pytrace=False)
-    return result
+        try:
+            result = yield
+        except BaseException as error:
+            for problem in end_of_item_problems(item=item):
+                error.add_note(problem)
+            raise
+        problems = end_of_item_problems(item=item)
+        if problems:
+            pytest.fail('\n'.join(problems), pytrace=False)
+        return result
+    finally:
+        # Last: the test's own pins of the live door are undone by now
+        unpin_live_frame_time(item=item)
 
 
 def end_of_item_problems(*, item: pytest.Item) -> list[str]:

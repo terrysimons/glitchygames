@@ -17,7 +17,7 @@ from glitchygames import clock
 from glitchygames.live_sources import LiveSources
 from glitchygames.render_target import display_surface
 from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
-from tests.replay.playback_fixtures import LiveFrameTime, step_finishing
+from tests.replay.playback_fixtures import step_finishing
 from tests.world.frame_harness import running_scene
 from tests.world.test_frame_integration import CameraFreeScene, ScreenSprite
 
@@ -131,7 +131,7 @@ def test_slow_live_frames_draw_what_quick_ones_do(mocker: MockerFixture):
     """Two slow live frames draw the same pictures as quick ones: live frames run on a fixed dt.
 
     The regression test for Zombies' stage-2 playback (its last live frames moved the TV static
-    about one run in four under load).
+    about one run in four under load). The fixed dt is the harness's (tests/live_frame_time.py).
     """
     quick_frames = drawn_live_frames(on_tick=None)
     slow_frames = drawn_live_frames(on_tick=slow_counter(mocker=mocker))
@@ -145,36 +145,35 @@ def test_slow_live_frames_draw_what_quick_ones_do(mocker: MockerFixture):
 
 
 @pytest.mark.draws_frames
-def test_live_frames_take_the_fixed_frame_time_and_the_door_is_put_back(mocker: MockerFixture):
-    """By default a slow live frame takes FRAME_SECONDS; after it the door is as it was."""
-    door_before = LiveSources.__dict__['frame_seconds']
+def test_live_frames_take_the_fixed_frame_time(mocker: MockerFixture):
+    """By default a slow live frame takes the harness's FRAME_SECONDS."""
     with running_scene(GameTimeMarkerScene) as manager:
         active_marker_scene(manager).on_tick = slow_counter(mocker=mocker)
         step_finishing(manager, frames=max(SLOW_TICKS) + 1)
 
         assert manager.dt == FRAME_SECONDS
-    assert LiveSources.__dict__['frame_seconds'] is door_before
 
 
 @pytest.mark.draws_frames
-def test_live_frames_take_a_given_frame_time(mocker: MockerFixture):
-    """A caller may pin the live frames to another frame time (a long frame, on purpose)."""
+def test_live_frames_take_a_given_frame_time_and_the_door_is_put_back(mocker: MockerFixture):
+    """A caller may pin the live frames to another frame time; after them the door is as it was."""
     long_frame_seconds = 0.2
+    door_before = LiveSources.__dict__['frame_seconds']
     with running_scene(GameTimeMarkerScene) as manager:
         active_marker_scene(manager).on_tick = slow_counter(mocker=mocker)
         step_finishing(manager, frames=max(SLOW_TICKS) + 1, live_frame_seconds=long_frame_seconds)
 
         assert manager.dt == long_frame_seconds
+    assert LiveSources.__dict__['frame_seconds'] is door_before
 
 
+@pytest.mark.measured_frame_time(reason='checks that an opted-in test gets the measurement')
 @pytest.mark.frames_vary(reason='its live frames take their measured frame time, on purpose')
 @pytest.mark.draws_frames
 def test_measured_live_frames_take_the_slow_frames_real_time(mocker: MockerFixture):
-    """Asked for, live frames take their measurement: a slow frame's dt holds its delay."""
+    """In a test that measures its frame time, a slow frame's dt holds its delay."""
     with running_scene(GameTimeMarkerScene) as manager:
         active_marker_scene(manager).on_tick = slow_counter(mocker=mocker)
-        step_finishing(
-            manager, frames=max(SLOW_TICKS) + 1, live_frame_seconds=LiveFrameTime.MEASURED
-        )
+        step_finishing(manager, frames=max(SLOW_TICKS) + 1)
 
         assert manager.dt >= SLOW_FRAME_EXTRA_SECONDS

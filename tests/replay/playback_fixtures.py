@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 import pygame
@@ -15,11 +14,7 @@ from glitchygames.live_sources import LiveSources
 from glitchygames.randomness import random_stream
 from glitchygames.recording import post_event
 from glitchygames.replay.playback import start_playback_from_recording
-from glitchygames.replay.tools.golden_traces import (
-    FRAME_SECONDS,
-    GoldenTraceEngine,
-    discard_environment_events,
-)
+from glitchygames.replay.tools.golden_traces import GoldenTraceEngine, discard_environment_events
 from glitchygames.scenes import SceneManager
 from glitchygames.state import open_saves
 from glitchygames.tracing import FRAMES_FIELD, read_trace_result, write_trace
@@ -212,46 +207,37 @@ class DemoLoopScene(KeyReleaseCountingScene):
             start_playback_from_recording(manager=SceneManager(), path=self.demo_path, then=self)
 
 
-class LiveFrameTime(StrEnum):
-    """A live frame time ``step_finishing`` serves that is not a fixed number of seconds."""
-
-    # The frame's real start-to-start measurement: varies with the machine's load
-    MEASURED = 'measured'
-
-
 def step_finishing(
     manager: Any,
     *events: pygame.event.Event,
     frames: int = 1,
-    live_frame_seconds: float | LiveFrameTime = FRAME_SECONDS,
+    live_frame_seconds: float | None = None,
 ) -> None:
     """Run frames as SceneManager.start() does, _finish_frame included, without pacing.
 
     The frame clock advances and FPS events are posted from each frame's time, which comes
-    from the doors: a playback scope's frames take the recording's dt. Live frames take
-    ``live_frame_seconds``, FRAME_SECONDS by default: the live doors' ``frame_seconds`` is
-    pinned to it while the frames run (and put back after, a test's own pin included), so a
-    slow frame on a busy machine draws what a quick one does
-    (bugs/2026-12-13-live-test-frames-run-on-measured-frame-time.md). A test that means its
-    live frames to take their real measurement asks for ``LiveFrameTime.MEASURED``; its
-    frames then vary from run to run, so it is marked ``frames_vary`` (the draws_frames check
-    fails a drawing test whose live frames took a measured time unmarked:
-    glitchygames/testing/frame_fingerprints.py).
+    from the doors: a playback scope's frames take the recording's dt, and live frames the
+    live door's answer. The test harness serves every live frame the fixed FRAME_SECONDS
+    (tests/live_frame_time.py), or its measurement in a test marked
+    ``measured_frame_time(reason=...)``, so a slow frame on a busy machine draws what a quick
+    one does (bugs/2026-12-13-live-test-frames-run-on-measured-frame-time.md).
+    ``live_frame_seconds`` pins these frames to another fixed time (a long frame, on purpose):
+    the live door is pinned to it while they run and put back after.
 
     Args:
         manager: The running scene manager.
         *events: Events posted before the first frame.
         frames: How many frames to run.
-        live_frame_seconds: The live frames' frame time in seconds, or
-            ``LiveFrameTime.MEASURED`` for each frame's real measurement.
+        live_frame_seconds: The live frames' frame time in seconds, or None for what the live
+            door serves.
 
     """
     with pytest.MonkeyPatch.context() as live_frame_time:
-        if not isinstance(live_frame_seconds, LiveFrameTime):
+        if live_frame_seconds is not None:
             fixed_seconds = live_frame_seconds
 
             def fixed_frame_seconds(self: LiveSources, *, measured: float) -> float:
-                """Answer the live frame-time door with the fixed frame time.
+                """Answer the live frame-time door with the given frame time.
 
                 Returns:
                     ``fixed_seconds``, whatever was measured.
