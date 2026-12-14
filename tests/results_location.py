@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis.configuration import set_hypothesis_home_dir
+from hypothesis.configuration import set_hypothesis_home_dir, storage_directory
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -155,9 +155,10 @@ def pytest_configure(config: pytest.Config) -> None:
         expanded = Path(os.path.expandvars(config.option.xmlpath)).expanduser()
         config.option.xmlpath = str(anchored_path(path=expanded, root=root))
     if HYPOTHESIS_STORAGE_VARIABLE not in os.environ:
+        # Hypothesis keeps the setting in a module global: leave it exactly as found
+        previous_home = storage_directory(intent_to_write=False).home_directory
         set_hypothesis_home_dir(root / HYPOTHESIS_FOLDER_NAME)
-        # Hypothesis keeps the setting in a module global: leave it as found
-        config.add_cleanup(lambda: set_hypothesis_home_dir(None))
+        config.add_cleanup(lambda: set_hypothesis_home_dir(previous_home))
     benchmark_storage = getattr(config.option, 'benchmark_storage', None)
     if benchmark_storage:
         config.option.benchmark_storage = anchored_benchmark_storage(

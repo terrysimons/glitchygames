@@ -401,13 +401,15 @@ def test_a_report_path_with_a_home_or_a_variable_is_expanded_before_it_is_anchor
         assert config.option.xmlpath == str(expected)
 
 
-def test_hypothesis_storage_is_anchored_and_then_put_back(
+def test_hypothesis_storage_is_anchored_and_then_put_back_exactly(
     tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The setting is Hypothesis's module global: set at configure, undone by the cleanup."""
+    """The setting is Hypothesis's module global: set at configure, the prior value back after."""
     monkeypatch.delenv('HYPOTHESIS_STORAGE_DIRECTORY', raising=False)
     outer_home = storage_directory(intent_to_write=False).home_directory
-    config, cleanups = configuration_for(mocker=mocker, root=tmp_path, xmlpath=None)
+    prior_home = tmp_path / 'prior'
+    set_hypothesis_home_dir(prior_home)
+    config, cleanups = configuration_for(mocker=mocker, root=tmp_path / 'root', xmlpath=None)
     try:
         pytest_configure(config)
         anchored_home = storage_directory(intent_to_write=False).home_directory
@@ -417,8 +419,8 @@ def test_hypothesis_storage_is_anchored_and_then_put_back(
     finally:
         set_hypothesis_home_dir(outer_home)
 
-    assert anchored_home == tmp_path / '.hypothesis'
-    assert restored_home != anchored_home
+    assert anchored_home == tmp_path / 'root' / '.hypothesis'
+    assert restored_home == prior_home
 
 
 def test_an_explicit_hypothesis_storage_directory_is_kept(
