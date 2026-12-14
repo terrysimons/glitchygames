@@ -164,7 +164,10 @@ from tests.live_frame_time import (
     unpin_live_frame_time,
 )
 from tests.platform_patched_imports_guard import PROCESS_RECORD as PLATFORM_PATCHED_IMPORTS
-from tests.platform_patched_imports_guard import STAND_IN_MODULES_MARKER_HELP
+from tests.platform_patched_imports_guard import (
+    STAND_IN_MODULES_MARKER_HELP,
+    set_up_platform_lazy_state,
+)
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import (
     SdlDriverState,
@@ -448,9 +451,14 @@ def pytest_sessionstart() -> None:
     state the code under test reads (a dotted --cov does it; tests/module_copies_guard.py).
     The engine's own directory is checked as well as the checkout's ``src`` and ``tests``:
     ``nox -s test`` runs an installed copy.
+
+    What the standard library sets up lazily by ``sys.platform`` (asyncio's event loop policy) is
+    set up here, on the real platform, before any test can fake it
+    (tests/platform_patched_imports_guard.py's ``set_up_platform_lazy_state``).
     """
     stop_if_stop_signals_are_ignored()
     stop_if_modules_are_loaded_twice(roots=PROJECT_MODULE_ROOTS)
+    set_up_platform_lazy_state()
 
 
 # Optional: a run may load the harness without the frame fingerprints plugin that specifies the
