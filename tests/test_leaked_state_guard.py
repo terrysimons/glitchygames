@@ -107,6 +107,11 @@ PLANTED_LEAKS = {
         'sdl_text_input_is_active() is not False',
         'text input was on and is off',
     ),
+    'the mouse cursor hidden': (
+        'pygame.mouse.set_visible(False)',
+        'pygame.mouse.get_visible() is True',
+        'the mouse cursor was shown and is hidden',
+    ),
     'a widget still holding the input focus': (
         'gain_input_focus(holder=PLANTED_WIDGET, delay=200, text_input=True)',
         'held_input_focus_names() == []',

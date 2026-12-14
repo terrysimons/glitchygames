@@ -127,7 +127,8 @@ class Game(Scene):
 
         """
         if self.input_box.is_active:
-            # Return submits the text (the box itself has no parent to tell)
+            # Return submits the text: the box's key handling does not call its own submit event
+            # (which would forward to its parent, this scene), so the scene calls its handler
             if event.key == pygame.K_RETURN:
                 self.on_input_box_submit_event(control=self.input_box)
             self.input_box.on_key_down_event(event)

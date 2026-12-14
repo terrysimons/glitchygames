@@ -2,7 +2,6 @@
 
 from typing import TYPE_CHECKING
 
-import pygame
 import pytest
 from src.apps.bitmappy.tests.ai_run_support import make_engine
 
@@ -111,19 +110,3 @@ def widgets_let_go_of_the_focus() -> Generator[None]:
         None, while the test runs.
     """
     yield from input_focus.widgets_let_go_of_the_focus()
-
-
-@pytest.fixture(autouse=True)
-def mouse_cursor_shown_again() -> Generator[None]:
-    """Put SDL's one mouse cursor back to shown: a test that ends over the canvas leaves it hidden.
-
-    The cursor is one per process, so the next test on the worker (a canvas test that records
-    whether it was visible) would otherwise start with it hidden.
-
-    Yields:
-        None, while the test runs.
-
-    """
-    yield
-    if pygame.display.get_init():
-        pygame.mouse.set_visible(True)

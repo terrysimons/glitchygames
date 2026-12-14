@@ -50,7 +50,7 @@ from glitchygames.ui.input_settings import (
     set_text_input,
     text_input_is_on,
 )
-from tests.engine_written_state import reset_input_settings
+from tests.engine_written_state import reset_input_settings, show_mouse_cursor
 from tests.sdl_text_input_probe import sdl_text_input_is_active
 
 if TYPE_CHECKING:
@@ -163,6 +163,27 @@ def watch_key_repeat() -> LeakCheck:
             return []
         pygame.key.set_repeat(*before)
         return [f'key repeat was {before} and is {after}']
+
+    return check
+
+
+def watch_mouse_cursor_visibility() -> LeakCheck:
+    """Watch SDL's one mouse cursor: a test ends with it shown (a canvas hides it while hovered).
+
+    A test that hovers a canvas ends the hover as a real run does (``end_hover()``, or the
+    scene's ``cleanup()``). The harness shows the cursor again after the checks, so the next test
+    starts with it shown.
+
+    Returns:
+        The check.
+
+    """
+
+    def check() -> list[str]:
+        # A test that quit pygame left no cursor to show
+        if not pygame.display.get_init() or pygame.mouse.get_visible():
+            return []
+        return ['the mouse cursor was shown and is hidden']
 
     return check
 
@@ -562,6 +583,7 @@ def watch_process_state(
         watch_input_focus(),
         watch_key_repeat(),
         watch_text_input(),
+        watch_mouse_cursor_visibility(),
         watch_global_random(reseeded_for_each_test=random_reseeded_for_each_test),
         watch_settings(),
         watch_list(name='path'),
@@ -576,6 +598,7 @@ def watch_process_state(
         leaks = thread_leaks + [leak for check_kind in checks for leak in check_kind()]
         # After the checks: a widget left holding the focus was failed by name above
         reset_input_settings()
+        show_mouse_cursor()
         return leaks
 
     return check

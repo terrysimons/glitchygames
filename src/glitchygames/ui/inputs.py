@@ -94,7 +94,9 @@ class InputBox(Sprite):
             color (tuple): The color of the input box.
             text (str): The text to display in the input box.
             name (str): The name of the input box.
-            parent (object): The parent object.
+            parent (object | None): The owner, typed ``object`` because the box only looks up
+                its ``on_input_box_submit_event``, ``on_confirm_event`` and ``on_cancel_event``
+                handlers by name (plans/future-work.md: explicit callbacks would replace that).
             groups (pygame.sprite.LayeredDirty[Any] | None): The sprite groups to add the sprite to.
 
         """

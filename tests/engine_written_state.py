@@ -115,6 +115,16 @@ def reset_input_settings() -> None:
         pygame.key.start_text_input()
 
 
+def show_mouse_cursor() -> None:
+    """Show SDL's one mouse cursor again, as every test starts with it shown.
+
+    Run by tests/leaked_state_guard.py after its checks (a test that ends with it hidden is
+    failed by name there), with the input settings' reset.
+    """
+    if pygame.display.get_init():
+        pygame.mouse.set_visible(True)
+
+
 def reset_engine_written_state(*, run_state: EngineWrittenState) -> None:
     """Put back what differs from the run's start; a test that changed nothing costs the reads.
 
