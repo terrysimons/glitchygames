@@ -865,6 +865,11 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
     the `glitchy.games` hosts' 301s carry `strict-transport-security`, the `.ai` ones don't), so
     a browser's first `http://glitchygames.ai` request isn't upgraded by the browser itself.
     Give `GlitchyGamesAiRedirect`'s behavior the same security headers policy as the site's.
+- **Protect the CircleCI OIDC provider from deletion** (final review of performance data in S3,
+  sub-plan 1, 2026-12-13). The provider lives in `GlitchyGamesSiteDeployRole` and the deploy
+  role and both performance roles trust it, the performance stack through a cross-stack output.
+  Replacing or deleting that stack (or the provider) would cut all three off; give the provider
+  a retain policy, or move it to a stack of its own, and say which in `infra/README.md`.
 - **One CircleCI job publishes the docs and the site** (the owner, 2026-11-20). Today
   `deploy-docs` and `deploy-site` are two jobs that run side by side, each under its own
   serial-group lock (`ci/deploys-in-parallel`). The owner wants them as one job, with the two

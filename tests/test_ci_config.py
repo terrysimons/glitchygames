@@ -27,7 +27,7 @@ from scripts.workspace_packages import workspace_members
 from glitchygames.process import OutputCapture, run_command
 from tests.ansible_inventory import raspberry_pi_hosts
 from tests.filled_font_cache_folder import FILLED_FONT_CACHE_FOLDER_VARIABLE
-from tests.ledger_repositories import environment_without_git_variables, git
+from tests.ledger_repositories import GIT_TIMEOUT_SECONDS, environment_without_git_variables, git
 from tests.repository_sprite_files import (
     REPOSITORY_ACTUAL_SPRITE_FILES,
     repository_sprite_file_id,
@@ -1086,6 +1086,29 @@ def test_every_other_sync_installs_the_workspace_members():
     assert '--all-packages' in noxfile._LINUX_X11_SYNC.split()
     assert envrc_syncs
     assert all('--all-packages' in sync for sync in envrc_syncs)
+
+
+def test_the_local_aws_settings_file_is_ignored_and_sourced():
+    """``.envrc`` ends by sourcing ``.envrc.local``, which git ignores.
+
+    ``.envrc.local`` holds the AWS account ID and the performance bucket's name, which never go
+    in a tracked file.
+    """
+    commands = [
+        line.strip()
+        for line in (PROJECT_ROOT / '.envrc').read_text(encoding='utf-8').splitlines()
+        if line.strip() and not line.strip().startswith('#')
+    ]
+
+    ignored = run_command(
+        command=['git', 'check-ignore', '--quiet', '.envrc.local'],
+        environment=environment_without_git_variables(),
+        timeout_seconds=GIT_TIMEOUT_SECONDS,
+        working_directory=PROJECT_ROOT,
+    )
+
+    assert commands[-1] == 'source_env_if_exists .envrc.local'
+    assert ignored.returncode == 0
 
 
 # The uv commands that sync a nox session's environment (inside a session uv targets it)
