@@ -39,10 +39,11 @@ replay opens its window at the recording's ``screen_size`` as for any other size
 (``glitchygames.replay.driver.apply_recorded_screen_size``), never fitting again.
 
 A window that ends up larger than the desktop all the same (a fixed default or ``--resolution``
-too large, a resize, or a move to a smaller display) logs one WARNING per distinct size, naming
-both sizes and the remedy (``GameEngine._warn_when_the_window_is_larger_than_the_desktop``,
-against ``desktop_size_of_the_window`` of the display the window is on); never on the dummy or
-offscreen driver, nor in a headless run. A move to another display does not fit the window
+too large, a resize, or a move to a smaller display) logs one WARNING per window size and
+desktop, naming both sizes and the remedy
+(``GameEngine._warn_when_the_window_is_larger_than_the_desktop``, against
+``desktop_size_of_the_window`` of the display the window is on); never on the dummy or offscreen
+driver, nor in a headless run. A move to another display does not fit the window
 again: the fit is the run's resolution, recorded and replayed as it was resolved.
 """
 
@@ -174,8 +175,9 @@ def desktop_size_of_the_window(*, display_index: int = 0) -> tuple[int, int] | N
     1600x960). pygame-ce 2.5.8 cannot ask which display a window is on (SDL's
     ``SDL_GetWindowDisplayIndex`` is not exposed): the window opens on display 0, where pygame
     puts it (the fit's desktop above), and the engine follows it from there by the
-    ``display_index`` of each WINDOWDISPLAYCHANGED SDL sends as it moves
-    (``GameEngine.process_window_event``).
+    ``display_index`` of each WINDOWDISPLAYCHANGED the live window system sends as it moves
+    (``GameEngine.process_window_event``; never a recording's, which names another machine's
+    display).
 
     Args:
         display_index: The display the window is on (0, where it opens, by default).

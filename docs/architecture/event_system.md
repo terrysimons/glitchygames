@@ -1721,12 +1721,17 @@ a game overrides only those it needs.
 
 When the window moves to another display (WINDOWDISPLAYCHANGED), the engine re-reads the one
 thing it takes from the display that a move can change: the desktop size the window is checked
-against (`desktop_size_of_the_window(display_index=...)` in `glitchygames/screen_fit.py`; the
-"larger than the desktop" WARNING, once per distinct size). Nothing else follows the display:
+against (`desktop_size_of_the_window(display_index=...)` in `src/glitchygames/screen_fit.py`; the
+"larger than the desktop" WARNING, once per window size and desktop; a display this machine
+does not report is not checked). Nothing else follows the display:
 frame pacing never reads the refresh rate (`--target-fps` or the scene's `TARGET_FPS`), the
 engine reads no DPI or scale, and a `FitScreen` size is resolved once, as the run starts, and is
 the run's recorded resolution. A replay serves the recorded event, whose index names the
-recording machine's display; an index this machine does not have is not checked.
+recording machine's display, so the engine follows the window's display from live events only:
+one a recording serves (`--replay-trace`, or a demo or instant replay's playback scope) changes
+nothing, and a live move during a scope is held and delivered after it. Any later reaction that
+changes what is drawn (fitting the window again, following a refresh rate) needs a recorded
+display door first, or replays would differ by machine.
 
 ??? note "Its 17 handlers: each diagram, then the handler's signature"
     ```mermaid
@@ -2226,7 +2231,9 @@ recording machine's display; an index this machine does not have is not checked.
     messages). `Scene` handles `CLIPBOARDUPDATE` and `LOCALECHANGED` itself (a debug log): they
     arrive whatever the game does, so a game that ignores them never fails, even under
     `--no-unhandled-events`. Neither is blocked at SDL during a replay: live ones are dropped by
-    the replay's pump, recorded ones are served. `GameEventManager` and the stubs also define
+    the replay's pump, recorded ones are served. During a demo or instant replay (a playback
+    scope), live ones are held and delivered to the live game after it, as `KEYMAPCHANGED` and
+    the window events are (`PLAYBACK_HELD_EVENT_TYPES`). `GameEventManager` and the stubs also define
     `on_render_device_reset_event` and `on_render_targets_reset_event`, but
     `GameEngine.process_game_event` does not route the `RENDER_*` types (the engine draws on
     surfaces, not an SDL renderer): they are counted as unhandled. `FontEventStubs` defines

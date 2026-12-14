@@ -2474,7 +2474,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         installed doors' latest), and makes the stashed live scene active again without setting it
         up again (its snap mode, the event proxies, the caption and a full redraw), with no shake or
         rumble carried out. The events the scope held for the live game (its own posts, the player's
-        releases, device and window events) are delivered before the next pump in the order they
+        releases, device events and the notifications of ``PLAYBACK_HELD_EVENT_TYPES``) are
+        delivered before the next pump in the order they
         were pumped (``sources.redeliver_events``), unless the run is ending (dropped: no frame
         follows). A ``then`` other than the live scene is then switched to normally (the live scene
         is cleaned up as it is left), unless the run is ending.

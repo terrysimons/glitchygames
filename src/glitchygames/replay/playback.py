@@ -98,7 +98,8 @@ Demos and instant replays run inside a playback scope, not a new engine run
      them with the recorded ones. Internal events posted before the scope began (the live
      game's last FPS event, say: they are the live game's, and would be divergences of the
      recording's first frame) are held, as are the external events the live game must not
-     lose (releases, device and window events, ``PLAYBACK_HELD_EVENT_TYPES``): one list
+     lose (releases, device, window, app, clipboard, locale and keyboard layout events,
+     ``PLAYBACK_HELD_EVENT_TYPES``): one list
      (``held_live_events``), in the order they were pumped, each with its origin, delivered in
      that order before the first pump after the scope (``sources.redeliver_events``; a
      recording writes them into that frame's ``redelivered_events``). Events still waiting to
@@ -249,7 +250,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Self
 import pygame
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from glitchygames.events import AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
+from glitchygames.events import APP_EVENTS, AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
 from glitchygames.input.state import current_input
 from glitchygames.logical_names import logical_module_name, logical_name
 from glitchygames.randomness import capture_stream_states
@@ -321,8 +322,11 @@ PLAYBACK_EXIT_EVENT_TYPES: Final = frozenset({
     pygame.CONTROLLERBUTTONDOWN,
 })
 # The player's events the live game must not lose while a scope plays: releases (a key or
-# button let go during a demo would otherwise stay held), device arrivals and removals, and
-# window and app events. Held, then delivered after the scope (rule 5)
+# button let go during a demo would otherwise stay held), device arrivals and removals, and the
+# notifications of a change the live game would otherwise never learn of: window, app, clipboard,
+# locale and keyboard layout events. Held, then delivered after the scope (rule 5). Every type the
+# engine routes has one rule during a scope (held, an exit press, the kept QUIT, or dropped:
+# tests/replay/test_playback_scope.py, TestEveryLiveEventHasARuleDuringAScope)
 PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     pygame.KEYUP,
     pygame.MOUSEBUTTONUP,
@@ -339,6 +343,10 @@ PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     pygame.ACTIVEEVENT,
     pygame.VIDEORESIZE,
     pygame.VIDEOEXPOSE,
+    pygame.CLIPBOARDUPDATE,
+    pygame.LOCALECHANGED,
+    pygame.KEYMAPCHANGED,
+    *APP_EVENTS,
     *AUDIO_EVENTS,
     *WINDOW_EVENTS,
 })

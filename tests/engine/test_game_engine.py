@@ -720,6 +720,32 @@ class TestTheWindowMovedToAnotherDisplay:
         # Only the opening's warning: neither the move nor the resize is past display 1's edge
         assert len(_window_larger_than_desktop_warnings(caplog)) == 1
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', 'The window (800x600) is larger than the desktop (640x480)'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', 'The window (800x600) is larger than the desktop (700x500)'
+    )
+    def test_each_too_small_display_is_named_once(self, mocker, caplog):
+        """The same window on two displays too small for it warns once for each desktop.
+
+        The warnings were kept by window size alone, so the second display, as small, went
+        unreported and the only warning named the first display's desktop.
+        """
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(1920, 1080), (640, 480), (700, 500)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _move_the_window_to_display(engine, display_index=1)
+            _move_the_window_to_display(engine, display_index=2)
+            _move_the_window_to_display(engine, display_index=1)
+
+        warnings = [record.getMessage() for record in _window_larger_than_desktop_warnings(caplog)]
+        assert [message.split('desktop ')[1][:9] for message in warnings] == [
+            '(640x480)',
+            '(700x500)',
+        ]
+
     def test_a_display_this_machine_does_not_have_is_not_checked(self, mocker, caplog):
         """A display index past this machine's displays (a recording's) neither warns nor fails."""
         _on_a_driver_with_desktops(mocker, desktop_sizes=[(1920, 1080)])

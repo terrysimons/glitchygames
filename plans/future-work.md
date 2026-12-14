@@ -166,9 +166,20 @@ local branches are deleted. The decisions made on the way, for the record:
   re-fit a `FitScreen` window on a new display (it would resize the window mid-run); follow a
   new display's refresh rate in pacing (pacing reads none today; see "Refresh-aware rendering"
   below); hand KEYMAPCHANGED to sprites too (a key-name label sprite; today the scene must pass
-  it on); and whether CLIPBOARDUPDATE and LOCALECHANGED join the golden-trace harness's
-  `ENVIRONMENT_EVENT_TYPES` (a copy in another program while recording a golden on a real driver
-  is recorded into it today; KEYMAPCHANGED and the window types are already dropped there).
+  it on). Either display reaction needs a recorded display door first: the desktop and refresh
+  reads (`screen_fit.py`) go straight to pygame, which is acceptable only while they drive a log
+  line; a reaction that changes what is drawn would make replays differ by machine. The review
+  round (2026-12-13) also made the three new notifications held during a playback scope, with
+  the APP_* events the held set's comment always named (`PLAYBACK_HELD_EVENT_TYPES`), followed
+  the window's display from live events only, and dropped CLIPBOARDUPDATE and LOCALECHANGED in
+  the golden-trace harness (`ENVIRONMENT_EVENT_TYPES`; no committed recording held either).
+- **ACTIVEEVENT gets a silent `Scene` default** (found 2026-12-13, the review of
+  `feature/route-display-clipboard-keymap-events`): pygame-ce posts it with window focus and
+  mouse-enter changes, whatever the game does, yet a plain `Scene` defines no
+  `on_active_event`, so it raises under `--no-unhandled-events`: the exposure the branch removed
+  for the display, clipboard, locale and keymap events. Give it the same debug-log default (and
+  look at the other types a plain `Scene` leaves to the stubs that arrive regardless: APP_*,
+  JOYDEVICEADDED/REMOVED, DROP*).
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

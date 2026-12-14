@@ -199,6 +199,7 @@ from glitchygames.screen_fit import FitScreen, desktop_size_of_the_window, fitte
 from glitchygames.sources import (
     active_sources,
     install_sources,
+    is_replaying,
     reset_sources,
     take_redelivered_events,
 )
@@ -1702,11 +1703,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # This engine's parsed command line (audit C8: its own; GameEngine.OPTIONS is a
         # read-only view of it), set before the engine is current below
         self.options: dict[str, Any] = options
-        # The window sizes already warned about as larger than the desktop, so each distinct
-        # size warns once, not on every resize event (see the warning's own method below)
-        self._window_sizes_warned_as_larger_than_the_desktop: set[tuple[int, int]] = set()
-        # The display the window is on, for that check: 0, where pygame opens it, until SDL
-        # says it moved (WINDOWDISPLAYCHANGED, process_window_event)
+        # The (window size, desktop size) pairs already warned about, so each distinct window
+        # on each distinct desktop warns once, not on every resize event (see the warning's own
+        # method below)
+        self._window_sizes_warned_as_larger_than_the_desktop: set[
+            tuple[tuple[int, int], tuple[int, int]]
+        ] = set()
+        # The display the window is on, for that check: 0, where pygame opens it, until the live
+        # window system says it moved (WINDOWDISPLAYCHANGED, process_window_event)
         self._window_display_index = 0
         # The context's feature flags are this command line's from here on, before anything
         # reads one or a recording's options are put in place (glitchygames/feature_flags.py)
@@ -2053,7 +2057,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self._warn_when_the_window_is_larger_than_the_desktop()
 
     def _warn_when_the_window_is_larger_than_the_desktop(self: Self) -> None:
-        """Warn, once per distinct size, when the window is wider or taller than the desktop.
+        """Warn, once per window size and desktop, when the window is larger than the desktop.
 
         A window larger than the desktop runs off its edge, and nothing else notices: a 1920x1080
         default opened at full size on a 1728x1117-point screen (windowed SCALED scales only by
@@ -2074,9 +2078,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         desktop_width, desktop_height = desktop_size
         if window_size[0] <= desktop_width and window_size[1] <= desktop_height:
             return
-        if window_size in self._window_sizes_warned_as_larger_than_the_desktop:
+        warned_pair = (window_size, desktop_size)
+        if warned_pair in self._window_sizes_warned_as_larger_than_the_desktop:
             return
-        self._window_sizes_warned_as_larger_than_the_desktop.add(window_size)
+        self._window_sizes_warned_as_larger_than_the_desktop.add(warned_pair)
         self.log.warning(
             'The window (%sx%s) is larger than the desktop (%sx%s) and runs off its edge: ask '
             'for a size that fits with --resolution WIDTHxHEIGHT, or give the game a fitted '
@@ -5395,8 +5400,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             self._warn_when_the_window_is_larger_than_the_desktop()
         # ...and so may a move to a smaller display: the window is checked against the desktop
         # of the display it is on now. Only that is read again; pacing never follows a display's
-        # refresh rate, and a FitScreen size is the run's resolution (glitchygames/screen_fit.py)
-        if event.type == pygame.WINDOWDISPLAYCHANGED:
+        # refresh rate, and a FitScreen size is the run's resolution (glitchygames/screen_fit.py).
+        # The display is followed from the live window system's events only: one a recording
+        # serves (--replay-trace, or a demo or instant replay's scope) names the recording
+        # machine's display, not where this window is. A live move during a scope is held and
+        # delivered after it (replay/playback.py, PLAYBACK_HELD_EVENT_TYPES), so it still counts
+        if event.type == pygame.WINDOWDISPLAYCHANGED and not is_replaying(
+            replay_sources=self.replay_sources
+        ):
             self._window_display_index = int(event.display_index)
             self._warn_when_the_window_is_larger_than_the_desktop()
         dispatch: dict[int, Callable[..., Any]] = self._build_window_event_dispatch()

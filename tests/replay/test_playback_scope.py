@@ -22,7 +22,7 @@ from glitchygames.audio.instrument import Instrument
 from glitchygames.audio.live import take_unreleased_live_stream_reports
 from glitchygames.audio.synth import mixer_sample_rate
 from glitchygames.checks import required
-from glitchygames.events import FPSEVENT, GAMEEVENT
+from glitchygames.events import FPSEVENT, GAMEEVENT, SDL_ONLY_EVENT_TYPE_NAMES
 from glitchygames.exit_codes import BUG_REPORT_HINT
 from glitchygames.input.devices import (
     JOYSTICK_COUNT_CALL,
@@ -40,13 +40,17 @@ from glitchygames.recording import (
     EVENT_BATCHES_FIELD,
     EVENT_ORIGIN_FIELD,
     EVENT_TYPE_FIELD,
+    EXTERNAL_ORIGIN,
     REDELIVERED_EVENTS_FIELD,
     SCENE_START_FIELD,
+    event_to_record,
     post_event,
     post_input_event,
 )
 from glitchygames.replay.driver import DEFAULT_REPLAY_OPTIONS, ReplaySources
 from glitchygames.replay.playback import (
+    PLAYBACK_EXIT_EVENT_TYPES,
+    PLAYBACK_HELD_EVENT_TYPES,
     PlaybackOptions,
     PlaybackSources,
     find_scene_class,
@@ -69,6 +73,7 @@ from glitchygames.state import open_saves
 from glitchygames.supervision import PLAYBACK_KIND
 from glitchygames.tracing import read_trace_result
 from glitchygames.transitions import FadeTransition
+from tests.engine.test_game_engine import DELIBERATELY_IGNORED_EVENT_TYPES, DISPATCH_FIELDS
 from tests.replay.playback_fixtures import (
     COUNTING_SAVE_NAMESPACE,
     COUNTING_SAVE_SLOT,
@@ -1560,6 +1565,252 @@ class TestLiveEventsKeptThroughAPlayback:
             assert [(event.type, event.dict) for event in pump.spy_return] == [
                 (pygame.USEREVENT, {'live': True})
             ]
+
+
+# The releases among the held types: the rest of PLAYBACK_HELD_EVENT_TYPES are notifications (a
+# device, the window, the app, the clipboard, the locale or the keyboard layout changed)
+HELD_RELEASE_TYPES = frozenset({
+    pygame.KEYUP,
+    pygame.MOUSEBUTTONUP,
+    pygame.JOYBUTTONUP,
+    pygame.CONTROLLERBUTTONUP,
+    pygame.CONTROLLERTOUCHPADUP,
+    pygame.FINGERUP,
+})
+# The player's actions that reach nothing while a scope plays, with why: a press ends a scope
+# only when it exits on input (PLAYBACK_EXIT_EVENT_TYPES), and the rest act on the moment they
+# happen in. Polled input (where the pointer and sticks are) is read again after the scope
+SCOPE_DROPPED_EVENT_TYPES = {
+    pygame.MOUSEMOTION: 'motion: the pointer is polled again after the scope',
+    pygame.MOUSEWHEEL: 'a scroll acts when it happens, as a press does',
+    pygame.JOYAXISMOTION: 'motion: the stick is polled again after the scope',
+    pygame.JOYBALLMOTION: 'motion of a trackball',
+    pygame.JOYHATMOTION: 'motion: the hat is polled again after the scope',
+    pygame.CONTROLLERAXISMOTION: 'motion: the stick is polled again after the scope',
+    pygame.CONTROLLERTOUCHPADDOWN: 'a press on a touchpad',
+    pygame.CONTROLLERTOUCHPADMOTION: 'motion on a touchpad',
+    pygame.CONTROLLERSENSORUPDATE: 'a stream of sensor readings, like motion',
+    pygame.FINGERDOWN: 'a press on a touch screen',
+    pygame.FINGERMOTION: 'motion on a touch screen',
+    pygame.TEXTINPUT: 'typing acts when it happens, as a press does',
+    pygame.TEXTEDITING: 'typing (an input method composition) acts when it happens',
+    pygame.DROPBEGIN: 'a drop onto the playback acts on nothing the live game shows',
+    pygame.DROPFILE: 'a drop onto the playback acts on nothing the live game shows',
+    pygame.DROPTEXT: 'a drop onto the playback acts on nothing the live game shows',
+    pygame.DROPCOMPLETE: 'a drop onto the playback acts on nothing the live game shows',
+    pygame.MIDIIN: 'sorted by its message: releases and controls held, presses and motion not',
+    pygame.MIDIOUT: 'sorted by its message, as MIDIIN',
+    pygame.SYSWMEVENT: "the window system's raw messages, a stream the game opted into",
+}
+# What happens to the player's QUIT during a scope: it is kept, and quits the game
+SCOPE_KEPT_EVENT_TYPES = frozenset({pygame.QUIT})
+# Fields the engine reads, for the notification types whose events need them (pygame-ce's own
+# field names, from its event documentation)
+NOTIFICATION_FIELDS = {
+    **DISPATCH_FIELDS,
+    pygame.AUDIODEVICEADDED: {'which': 0, 'iscapture': 0},
+    pygame.AUDIODEVICEREMOVED: {'which': 0, 'iscapture': 0},
+    pygame.ACTIVEEVENT: {'gain': 1, 'state': pygame.APPMOUSEFOCUS},
+    pygame.VIDEORESIZE: {'size': (800, 480), 'w': 800, 'h': 480},
+    pygame.WINDOWMOVED: {'x': 10, 'y': 20, 'window': None},
+    pygame.WINDOWRESIZED: {'x': 800, 'y': 480, 'window': None},
+    pygame.WINDOWSIZECHANGED: {'x': 800, 'y': 480, 'window': None},
+}
+
+
+def sdl_event_types() -> set[int]:
+    """Return every SDL event type the engine can receive: pygame's named ones and its own.
+
+    Returns:
+        The types below USEREVENT that pygame names, and the SDL types the engine names itself.
+
+    """
+    return {
+        event_type
+        for event_type in range(pygame.USEREVENT)
+        if pygame.event.event_name(event_type) != 'Unknown'
+    } | set(SDL_ONLY_EVENT_TYPE_NAMES)
+
+
+class TestEveryLiveEventHasARuleDuringAScope:
+    """Every event type the engine routes is held, ends the scope, is kept or is dropped.
+
+    The conservation invariant for playback scopes: a type routed to a game's hook that has no
+    rule here was dropped during demos and instant replays without anyone deciding it
+    (CLIPBOARDUPDATE, LOCALECHANGED and KEYMAPCHANGED, routed 2026-12-13, were). A type the
+    engine routes nowhere (DELIBERATELY_IGNORED_EVENT_TYPES) needs no rule.
+    """
+
+    def test_every_routed_type_has_exactly_one_rule(self):
+        rules = {
+            'held': PLAYBACK_HELD_EVENT_TYPES,
+            'exits': PLAYBACK_EXIT_EVENT_TYPES,
+            'kept': SCOPE_KEPT_EVENT_TYPES,
+            'dropped': frozenset(SCOPE_DROPPED_EVENT_TYPES),
+        }
+        routed_types = sdl_event_types() - set(DELIBERATELY_IGNORED_EVENT_TYPES)
+
+        rules_by_type = {
+            pygame.event.event_name(event_type): [
+                name for name, event_types in rules.items() if event_type in event_types
+            ]
+            for event_type in routed_types
+        }
+
+        assert {
+            event_name: names for event_name, names in rules_by_type.items() if len(names) != 1
+        } == {}
+
+    def test_no_notification_is_among_the_dropped(self):
+        """The dropped are the player's actions: no device, window or app notification."""
+        assert not set(SCOPE_DROPPED_EVENT_TYPES) & PLAYBACK_HELD_EVENT_TYPES
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING', 'game.controllers', 'Controller at device index 77 vanished before it could'
+    )
+    def test_every_notification_reaches_the_live_game_after_the_scope(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """One live event of every routed notification type, during a demo, reaches the live game.
+
+        The notifications are every routed type that is not the player's action (a press, a
+        release, motion, QUIT), so a newly routed one is in the list whatever the held set says.
+        Run through a real scope: each is held as it arrives and delivered, in order and with its
+        fields, in the first frame after the scope. The stand-in controller arrival names no
+        device, so the engine warns that it vanished.
+        """
+        notification_types = (
+            sdl_event_types()
+            - set(DELIBERATELY_IGNORED_EVENT_TYPES)
+            - set(SCOPE_DROPPED_EVENT_TYPES)
+            - PLAYBACK_EXIT_EVENT_TYPES
+            - SCOPE_KEPT_EVENT_TYPES
+            - HELD_RELEASE_TYPES
+        )
+        notifications = [
+            pygame.event.Event(event_type, **NOTIFICATION_FIELDS.get(event_type, {}))
+            for event_type in sorted(notification_types)
+        ]
+        assert {pygame.CLIPBOARDUPDATE, pygame.LOCALECHANGED, pygame.KEYMAPCHANGED} <= {
+            event.type for event in notifications
+        }
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            start_playback_from_recording(
+                manager=manager, path=recording_path, then=active_counting_scene(manager)
+            )
+            step(manager)
+            step(manager, *notifications)
+            step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+            assert manager.playback_session is None
+            pump = mocker.spy(engine, '_pump_events')
+            step(manager)
+
+        assert [(event.type, event.dict) for event in pump.spy_return] == [
+            (event.type, event.dict) for event in notifications
+        ]
+
+
+# The live machine's displays in the display-follow test: the window (800x480) is wider than
+# display 0 and fits display 1
+LIVE_DESKTOP_SIZES = [(640, 480), (1920, 1080)]
+# The recorded frame that holds the recording machine's WINDOWDISPLAYCHANGED
+DISPLAY_CHANGE_FRAME = 2
+
+
+def add_recorded_display_change(*, recording_path: Path, display_index: int) -> None:
+    """Add the recording machine's WINDOWDISPLAYCHANGED to a recorded frame, as SDL's.
+
+    A recorder stores it as any external event (``event_to_record``): its window as None.
+    """
+    record = event_to_record(
+        event=pygame.event.Event(
+            pygame.WINDOWDISPLAYCHANGED, display_index=display_index, window=None
+        ),
+        origin=EXTERNAL_ORIGIN,
+    )
+
+    def add(trace: dict[str, Any]) -> None:
+        trace['frames'][DISPLAY_CHANGE_FRAME][EVENT_BATCHES_FIELD][0].append(record)
+
+    rewrite_recording(recording_path=recording_path, change=add)
+
+
+class TestTheWindowsDisplayFollowsTheLiveWindowOnly:
+    """A scope's served WINDOWDISPLAYCHANGED never moves the live engine's window display.
+
+    The engine checks the window against the desktop of the display the window is on, followed
+    by the live window system's WINDOWDISPLAYCHANGED. A demo or instant replay serves the
+    recording machine's: taken for the live window's, it outlived the scope, and the live run
+    checked its window against a display it was not on (or one this machine does not have).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', 'The window (800x480) is larger than the desktop (640x480)'
+    )
+    def test_after_a_scope_the_window_is_still_checked_against_its_own_display(
+        self, tmp_path, mocker: MockerFixture, caplog
+    ):
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        add_recorded_display_change(recording_path=recording_path, display_index=1)
+        with running_scene(CountingScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            start_playback_from_recording(
+                manager=manager, path=recording_path, then=active_counting_scene(manager)
+            )
+            step(manager, frames=SHORT_RECORDED_FRAMES)
+            assert manager.playback_session is None
+            assert manager.last_playback_result is not None
+            assert manager.last_playback_result.divergence is None
+            # The live window (never moved) is on display 0, which it does not fit
+            mocker.patch('glitchygames.screen_fit.video_driver_name', return_value='cocoa')
+            mocker.patch('pygame.display.get_desktop_sizes', return_value=LIVE_DESKTOP_SIZES)
+            with caplog.at_level(logging.WARNING):
+                step(manager, pygame.event.Event(pygame.WINDOWSIZECHANGED, x=800, y=480))
+
+        warned_desktops = [
+            record.getMessage().split('larger than the desktop ')[1].split(' ')[0]
+            for record in caplog.records
+            if 'is larger than the desktop' in record.getMessage()
+        ]
+        # Display 0's desktop, never the recording's display 1 (which the window fits)
+        assert warned_desktops == ['(640x480)']
+
+    @pytest.mark.draws_frames
+    def test_a_live_move_during_a_scope_counts_after_it(
+        self, tmp_path, mocker: MockerFixture, caplog
+    ):
+        """The live window moved to display 1 during the demo: held, delivered, then followed."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            start_playback_from_recording(
+                manager=manager, path=recording_path, then=active_counting_scene(manager)
+            )
+            step(manager)
+            step(
+                manager,
+                pygame.event.Event(pygame.WINDOWDISPLAYCHANGED, display_index=1, window=None),
+            )
+            step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+            assert manager.playback_session is None
+            # The held move is delivered in this frame
+            step(manager)
+            mocker.patch('glitchygames.screen_fit.video_driver_name', return_value='cocoa')
+            mocker.patch('pygame.display.get_desktop_sizes', return_value=LIVE_DESKTOP_SIZES)
+            with caplog.at_level(logging.WARNING):
+                step(manager, pygame.event.Event(pygame.WINDOWSIZECHANGED, x=800, y=480))
+
+        # Checked against display 1 (1920x1080), which the window fits
+        assert not [
+            record
+            for record in caplog.records
+            if 'is larger than the desktop' in record.getMessage()
+        ]
 
 
 class UpdatePostingScene(CountingScene):
