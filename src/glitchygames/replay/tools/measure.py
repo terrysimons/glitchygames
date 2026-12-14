@@ -92,6 +92,7 @@ from glitchygames.bundled_demos import BUNDLED_DEMO_DIRECTORY_NAME, DEMO_SUFFIX,
 from glitchygames.code_tree import commit_has_landed, landed_ref_exists
 from glitchygames.exit_codes import ExitCode
 from glitchygames.machine_state import current_machine_state
+from glitchygames.output_files import write_text_whole
 from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 from glitchygames.recording_metrics import (
     UnreadableRowFileError,
@@ -101,11 +102,10 @@ from glitchygames.recording_metrics import (
     ledger_rows_from_rebaseline,
     merge_ledgers,
     parse_ledger,
+    parse_ledger_line,
     published_ledger_text,
-    read_ledger_file,
     read_row_files,
     read_row_files_recursively,
-    write_ledger_file,
     write_row_files,
 )
 from glitchygames.replay.processing import machine_description
@@ -217,7 +217,7 @@ class UnreadableLedgerError(ValueError):
     """A ledger file that exists but can't be read (no permission, not UTF-8), with its path.
 
     Every tool that reads the pending ledger reports it as ``ExitCode.UNUSABLE_INPUT`` with this
-    message: ``measure``, ``unmeasured`` and ``clear-published`` (``read_pending_ledger``) and
+    message: ``measure``, ``unmeasured`` and ``clear-published`` (``read_pending_text``) and
     ``performance-pages`` (glitchygames/replay/tools/performance_pages.py).
     """
 
@@ -723,6 +723,25 @@ def _write_new_rows(
     return new_rows
 
 
+def read_pending_text(*, path: Path) -> str:
+    """Read the pending ledger's text (a missing one is empty): the one read of that file.
+
+    Args:
+        path: The pending ledger.
+
+    Returns:
+        Its text, read in plain text mode.
+
+    Raises:
+        UnreadableLedgerError: If it exists but can't be read (no permission, not UTF-8).
+
+    """
+    try:
+        return path.read_text(encoding='utf-8') if path.is_file() else ''
+    except (OSError, UnicodeDecodeError) as error:
+        raise UnreadableLedgerError(path=path, cause=error) from error
+
+
 def read_pending_ledger(*, path: Path) -> list[LedgerRow]:
     """Read the pending ledger's rows (a missing one has none).
 
@@ -732,14 +751,11 @@ def read_pending_ledger(*, path: Path) -> list[LedgerRow]:
     Returns:
         Its rows.
 
-    Raises:
-        UnreadableLedgerError: If it exists but can't be read (no permission, not UTF-8).
+    A pending ledger that exists but can't be read raises ``read_pending_text``'s
+    ``UnreadableLedgerError``.
 
     """
-    try:
-        return list(read_ledger_file(path=path).rows)
-    except (OSError, UnicodeDecodeError) as error:
-        raise UnreadableLedgerError(path=path, cause=error) from error
+    return list(parse_ledger(text=read_pending_text(path=path)).rows)
 
 
 def known_rows(
@@ -948,24 +964,53 @@ def clear_published(*, pending_path: Path, published_text: str) -> None:
         pending_path: The pending ledger (removed when no row is left).
         published_text: The published ledger's text (after the publish).
 
-    A pending ledger that exists but can't be read raises ``read_pending_ledger``'s
+    A pending ledger that exists but can't be read raises ``read_pending_text``'s
     ``UnreadableLedgerError``, before anything is changed.
 
     """
-    pending = read_pending_ledger(path=pending_path)
-    if not pending:
-        sys.stdout.write(f'No pending rows in {pending_path}\n')
-        return
+    # One read gives the filter and every count, so a row appended meanwhile can't skew them
+    text = read_pending_text(path=pending_path)
     published_keys = {row.key for row in parse_ledger(text=published_text).rows}
-    remaining = [row for row in pending if row.key not in published_keys]
-    if remaining:
-        write_ledger_file(path=pending_path, rows=remaining)
+    # Filter the file's own lines: only a line whose row is published goes. Every other line,
+    # including one that can't be read (a cut-short line, a newer schema's row), stays as it is.
+    # Lines end at a newline only (str.splitlines would also split at a form feed or U+2028).
+    # See the bug record clear-published-drops-unreadable-pending-lines (2026-12-13).
+    kept_lines: list[str] = []
+    removed = 0
+    rows_kept = 0
+    unreadable_kept = 0
+    for line in text.split('\n'):
+        if not line.strip():
+            continue
+        row = parse_ledger_line(line=line)
+        if row is None:
+            unreadable_kept += 1
+        elif row.key in published_keys:
+            removed += 1
+            continue
+        else:
+            rows_kept += 1
+        kept_lines.append(f'{line}\n')
+    note = (
+        f'{unreadable_kept} unreadable line{"" if unreadable_kept == 1 else "s"} kept'
+        if unreadable_kept
+        else ''
+    )
+    if not removed and not rows_kept:
+        # No row at all: the file (if it holds unreadable lines) is left as it is
+        sys.stdout.write(
+            f'No pending rows; {note} in {pending_path}\n'
+            if note
+            else f'No pending rows in {pending_path}\n'
+        )
+        return
+    if kept_lines:
+        write_text_whole(destination=pending_path, text=''.join(kept_lines))
     else:
         pending_path.unlink()
-    removed = len(pending) - len(remaining)
     sys.stdout.write(
         f'{removed} published row{"" if removed == 1 else "s"} removed, '
-        f'{len(remaining)} still pending in {pending_path}\n'
+        f'{rows_kept} still pending in {pending_path}{", " + note if note else ""}\n'
     )
 
 

@@ -918,6 +918,24 @@ class LedgerParse(BaseModel):
     unreadable_lines: int
 
 
+def parse_ledger_line(*, line: str) -> LedgerRow | None:
+    """Read one non-blank ledger line (the one reader ``parse_ledger`` and rewrites share).
+
+    Args:
+        line: The line, without its line break.
+
+    Returns:
+        Its row, or None when the line is not JSON or not a row.
+
+    """
+    try:
+        return LedgerRow.model_validate(json.loads(line))
+    # Not JSON (json.JSONDecodeError) or not a row (pydantic's ValidationError): both are
+    # ValueErrors
+    except ValueError:
+        return None
+
+
 def parse_ledger(*, text: str) -> LedgerParse:
     """Read a ledger's JSON Lines leniently: an unreadable line is skipped and counted.
 
@@ -933,12 +951,11 @@ def parse_ledger(*, text: str) -> LedgerParse:
     for line in text.splitlines():
         if not line.strip():
             continue
-        try:
-            rows.append(LedgerRow.model_validate(json.loads(line)))
-        # Not JSON (json.JSONDecodeError) or not a row (pydantic's ValidationError): both are
-        # ValueErrors
-        except ValueError:
+        row = parse_ledger_line(line=line)
+        if row is None:
             unreadable += 1
+        else:
+            rows.append(row)
     return LedgerParse(rows=tuple(rows), unreadable_lines=unreadable)
 
 
