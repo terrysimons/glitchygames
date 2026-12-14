@@ -42,11 +42,15 @@ The target and the credentials (the plan's Global Constraints):
 
 from __future__ import annotations
 
+import argparse
 import base64
+import hashlib
 import os
 import re
+import sys
 from contextlib import contextmanager
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
 import boto3
@@ -63,7 +67,14 @@ from botocore.exceptions import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 
-from glitchygames.recording_metrics import LedgerRow, file_name_part
+from glitchygames.exit_codes import ExitCode
+from glitchygames.recording_metrics import (
+    LedgerRow,
+    UnreadableRowFileError,
+    file_name_part,
+    ledger_text,
+    read_row_files_by_name,
+)
 from glitchygames.replay import processing
 from glitchygames.replay.tools import measure
 
@@ -99,6 +110,11 @@ CREDENTIAL_ERROR_CODES: Final = frozenset({
 })
 
 ROWS_PREFIX = 'replay-rows/v1/'
+SYNC_PREFIX: Final = 'replay-rows/'
+PLACEMENTS_KEY: Final = 'history/v1/placements.jsonl'
+DEFAULT_OUTBOX: Final = '.cache/performance-outbox'
+DEFAULT_MIRROR: Final = '.cache/performance-rows'
+ACCESS_DENIED_STATUS: Final = 403
 HISTORY_TREE = 'history'
 ROW_KEY_SUFFIX = '.json'
 KEY_PART_COUNT = 5
@@ -741,3 +757,238 @@ def check_account(*, store_target: StoreTarget, credentials: CredentialSource) -
             f'the accounts differ. Credential source: {credentials.value}'
         )
         raise WrongAccountError(message)
+
+
+class ConflictingRowError(RuntimeError):
+    """A different body is already stored under a row's key (rows are never overwritten)."""
+
+
+class UploadResult(BaseModel):
+    """What an upload did.
+
+    Attributes:
+        uploaded: Keys stored by this upload.
+        already_there: Keys already stored with the same bytes (no-ops).
+        refused: Row files left in the outbox, each as ``<file name>: <reason>``.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    uploaded: tuple[str, ...] = ()
+    already_there: tuple[str, ...] = ()
+    refused: tuple[str, ...] = ()
+
+
+class SyncResult(BaseModel):
+    """What a sync did.
+
+    Attributes:
+        downloaded: Objects written to the mirror.
+        kept: Objects whose local file already had the same SHA-256.
+        total: Objects the bucket holds under the synced keys.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    downloaded: int
+    kept: int
+    total: int
+
+
+def stored_sha256(*, bucket: RowBucket, key: str) -> str:
+    """Return the SHA-256 of a stored object (its checksum, else its bytes), hex.
+
+    Returns:
+        The hex digest.
+
+    """
+    checksum = bucket.sha256_of(key=key)
+    if checksum is not None:
+        return checksum
+    return hashlib.sha256(bucket.get(key=key)).hexdigest()
+
+
+def put_row(*, bucket: RowBucket, key: str, body: bytes) -> bool:
+    """Store a row, or confirm the same bytes are already there.
+
+    Returns:
+        True when stored now, False when the same body was already stored.
+
+    Raises:
+        ConflictingRowError: A different body is stored under the key.
+
+    """
+    if bucket.put_if_absent(key=key, body=body):
+        return True
+    if stored_sha256(bucket=bucket, key=key) != hashlib.sha256(body).hexdigest():
+        message = f'{key}: a different row is already stored under this key; it is never replaced'
+        raise ConflictingRowError(message)
+    return False
+
+
+def upload_rows(
+    *,
+    outbox: Path,
+    bucket: RowBucket,
+    store_target: StoreTarget,
+    credentials: CredentialSource,
+) -> UploadResult:
+    """Upload every row file of the outbox, deleting a file only once all its rows are confirmed.
+
+    A row is confirmed when its put succeeded or the same bytes are already stored. A file with
+    any row refused (unkeyable, no rows, stored row unreadable for comparison) stays whole in the
+    outbox; its confirmed rows are no-ops on the rerun.
+
+    Returns:
+        The keys uploaded and already there, and the files refused with their reasons.
+
+    A different body stored under a row's key raises ``ConflictingRowError`` (from ``put_row``;
+    the file stays).
+
+    Raises:
+        StoreRequestError: A request failed (anything but a refused HEAD, which is a refusal).
+
+    """
+    check_account(store_target=store_target, credentials=credentials)
+    uploaded: list[str] = []
+    already_there: list[str] = []
+    refused: list[str] = []
+    for file_name, rows in read_row_files_by_name(directory=outbox).items():
+        reason = None if rows else 'it holds no rows'
+        for row in rows:
+            try:
+                key = row_key(row=row)
+                body = ledger_text(rows=[row]).encode('utf-8')
+                (uploaded if put_row(bucket=bucket, key=key, body=body) else already_there).append(
+                    key
+                )
+            except UnkeyableRowError as error:
+                reason = str(error)
+            except StoreRequestError as error:
+                if error.http_status != ACCESS_DENIED_STATUS:
+                    raise
+                reason = f'the stored row could not be read to compare ({error})'
+        if reason is None:
+            (outbox / file_name).unlink()
+        else:
+            refused.append(f'{file_name}: {reason}')
+    return UploadResult(
+        uploaded=tuple(uploaded), already_there=tuple(already_there), refused=tuple(refused)
+    )
+
+
+def sync_down(*, bucket: RowBucket, destination: Path, prefix: str = SYNC_PREFIX) -> SyncResult:
+    """Mirror the keys under the prefix (and the placements manifest, when present) locally.
+
+    Returns:
+        How many objects were downloaded, kept (same SHA-256) and held in all.
+
+    Raises:
+        UnkeyableRowError: A key would land outside the destination.
+
+    """
+    keys = bucket.list_keys(prefix=prefix)
+    if PLACEMENTS_KEY not in keys and PLACEMENTS_KEY in bucket.list_keys(prefix=PLACEMENTS_KEY):
+        keys.append(PLACEMENTS_KEY)
+    root = destination.resolve()
+    downloaded = 0
+    kept = 0
+    for key in keys:
+        local = (destination / key).resolve()
+        if '..' in key.split('/') or not local.is_relative_to(root) or local == root:
+            message = f'{key}: this key would leave the destination'
+            raise UnkeyableRowError(message)
+        if local.is_file() and hashlib.sha256(local.read_bytes()).hexdigest() == stored_sha256(
+            bucket=bucket, key=key
+        ):
+            kept += 1
+            continue
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(bucket.get(key=key))
+        downloaded += 1
+    return SyncResult(downloaded=downloaded, kept=kept, total=len(keys))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the command line's parser.
+
+    Returns:
+        The parser.
+
+    """
+    parser = argparse.ArgumentParser(prog='python -m scripts.performance_store')
+    subcommands = parser.add_subparsers(dest='command', required=True)
+    upload = subcommands.add_parser('upload', help='upload the outbox to the bucket')
+    upload.add_argument('--outbox', type=Path, default=DEFAULT_OUTBOX)
+    sync = subcommands.add_parser('sync', help='mirror the bucket locally')
+    sync.add_argument('--destination', type=Path, default=DEFAULT_MIRROR)
+    sync.add_argument('--prefix', default=SYNC_PREFIX)
+    for subcommand in (upload, sync):
+        subcommand.add_argument(
+            '--credentials',
+            type=CredentialSource,
+            choices=list(CredentialSource),
+            default=CredentialSource.PROFILE,
+        )
+    return parser
+
+
+def run_command(*, arguments: argparse.Namespace) -> int:
+    """Run the parsed subcommand.
+
+    Returns:
+        The exit status (non-zero when anything was refused).
+
+    """
+    store_target = target()
+    bucket = open_bucket(store_target=store_target, credentials=arguments.credentials)
+    if arguments.command == 'upload':
+        result = upload_rows(
+            outbox=arguments.outbox,
+            bucket=bucket,
+            store_target=store_target,
+            credentials=arguments.credentials,
+        )
+        sys.stdout.write(
+            f'uploaded {len(result.uploaded)}, already there {len(result.already_there)}, '
+            f'refused {len(result.refused)}\n'
+        )
+        for refusal in result.refused:
+            sys.stderr.write(f'refused {refusal}\n')
+        return ExitCode.UNUSABLE_INPUT if result.refused else ExitCode.SUCCESS
+    synced = sync_down(bucket=bucket, destination=arguments.destination, prefix=arguments.prefix)
+    sys.stdout.write(f'downloaded {synced.downloaded}, kept {synced.kept}, total {synced.total}\n')
+    return ExitCode.SUCCESS
+
+
+def main(arguments: list[str] | None = None) -> int:
+    """Run the command line (``upload`` or ``sync``).
+
+    Returns:
+        0 on success; non-zero on any refusal or failure, with the reason on stderr.
+
+    """
+    parsed = build_parser().parse_args(arguments)
+    try:
+        return run_command(arguments=parsed)
+    except MissingTargetSettingError as error:
+        sys.stderr.write(f'{error}\n')
+        return ExitCode.OPTIONS_REFUSED
+    except (
+        ConflictingRowError,
+        UnkeyableRowError,
+        UnreadableRowFileError,
+        WrongAccountError,
+        CredentialsUnavailableError,
+    ) as error:
+        sys.stderr.write(f'{error}\n')
+        return ExitCode.UNUSABLE_INPUT
+    except StoreRequestError as error:
+        sys.stderr.write(f'{error}\n')
+        return ExitCode.SERVICE_UNAVAILABLE
+
+
+if __name__ == '__main__':
+    sys.exit(main())

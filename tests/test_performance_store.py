@@ -29,24 +29,32 @@ from scripts.performance_store import (
     BUCKET_VARIABLE,
     HISTORY_TREE,
     ROWS_PREFIX,
+    ConflictingRowError,
     CredentialSource,
     CredentialsUnavailableError,
     MissingRowError,
     MissingTargetSettingError,
+    ResponseDetails,
     RowKeyParts,
+    StoreRequestError,
     StoreTarget,
     UnkeyableRowError,
     WrongAccountError,
     check_account,
     machine_prefix,
+    main,
     open_bucket,
     parse_row_key,
     platform_slug,
     row_key,
+    sync_down,
     target,
     this_machine_prefix,
+    upload_rows,
 )
 
+from glitchygames.exit_codes import ExitCode
+from glitchygames.recording_metrics import ledger_text, write_row_files
 from tests.s3_bucket_fake import LIST_PAGE_SIZE, RowBucketFake
 from tests.test_recording_metrics import ledger_row
 
@@ -741,3 +749,427 @@ def test_a_botocore_error_has_no_status() -> None:
 
     assert error.http_status is None
     assert error.request_id is None
+
+
+# Task 3: upload, list and sync
+
+
+def timed_row(*, minute: int) -> LedgerRow:
+    """Return a Mac row measured at the given minute (each minute is its own key).
+
+    Returns:
+        The row.
+
+    """
+    row = mac_row()
+    run = row.run.model_copy(update={'measured_at': f'2026-10-23T20:{minute:02d}:00+00:00'})
+    return row.model_copy(update={'run': run})
+
+
+class FailingThirdPut(RowBucketFake):
+    """A bucket whose third put fails like a dropped network."""
+
+    def __init__(self) -> None:
+        """Start empty, with the failure armed."""
+        super().__init__()
+        self.failing = True
+
+    def put_if_absent(self, *, key: str, body: bytes) -> bool:
+        """Put, failing the third time while armed.
+
+        Returns:
+            What the fake returns.
+
+        Raises:
+            StoreRequestError: On the third put while armed.
+
+        """
+        if self.failing and len([call for call in self.calls if call[0] == 'put_if_absent']) == 2:
+            self.calls.append(('put_if_absent', {'key': key, 'body': body}))
+            raise StoreRequestError(operation='put', subject=key, reason='EndpointConnectionError')
+        return super().put_if_absent(key=key, body=body)
+
+
+class UnreadableBucket(RowBucketFake):
+    """A bucket whose HEAD is refused, like CircleCI's write-only role."""
+
+    def sha256_of(self, *, key: str) -> str | None:
+        """Refuse.
+
+        Raises:
+            StoreRequestError: Always, with HTTP 403.
+
+        """
+        raise StoreRequestError(
+            operation='head',
+            subject=key,
+            reason='403',
+            details=ResponseDetails(http_status=403),
+        )
+
+
+@pytest.fixture
+def account_checked(mocker: MockerFixture) -> Mock:
+    """Make the account check pass, and return the patch.
+
+    Returns:
+        The patched ``check_account``.
+    """
+    return mocker.patch('scripts.performance_store.check_account')
+
+
+def upload(*, outbox: Path, bucket: RowBucketFake):
+    """Run ``upload_rows`` against the fake.
+
+    Returns:
+        The result.
+    """
+    return upload_rows(
+        outbox=outbox,
+        bucket=bucket,
+        store_target=fake_target(),
+        credentials=CredentialSource.PROFILE,
+    )
+
+
+def test_the_outbox_is_emptied_only_after_a_successful_upload(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """The outbox is emptied only after a successful upload."""
+    rows = [timed_row(minute=minute) for minute in range(5)]
+    write_row_files(rows=rows, directory=tmp_path)
+    bucket = FailingThirdPut()
+    with pytest.raises(StoreRequestError):
+        upload(outbox=tmp_path, bucket=bucket)
+    account_checked.assert_called_once()
+    assert len(list(tmp_path.glob('*.json'))) == 3
+    assert len(bucket.objects) == 2
+    # The rerun uploads the rest and treats the uploaded ones as no-ops; then nothing remains
+    bucket.failing = False
+    result = upload(outbox=tmp_path, bucket=bucket)
+    assert len(result.uploaded) == 3
+    assert not list(tmp_path.glob('*.json'))
+    assert sorted(bucket.objects) == sorted(row_key(row=row) for row in rows)
+
+
+def test_a_file_stays_when_its_put_is_not_confirmed(tmp_path: Path, account_checked: Mock) -> None:
+    """A file stays when its put is not confirmed."""
+    del account_checked
+    write_row_files(rows=[timed_row(minute=0)], directory=tmp_path)
+    bucket = FailingThirdPut()
+    bucket.calls.extend([('put_if_absent', {})] * 2)
+    with pytest.raises(StoreRequestError):
+        upload(outbox=tmp_path, bucket=bucket)
+    assert len(list(tmp_path.glob('*.json'))) == 1
+
+
+def test_the_same_row_again_is_a_no_op(tmp_path: Path, account_checked: Mock) -> None:
+    """The same row again is a no op."""
+    del account_checked
+    rows = [timed_row(minute=minute) for minute in range(3)]
+    bucket = RowBucketFake()
+    write_row_files(rows=rows, directory=tmp_path)
+    first = upload(outbox=tmp_path, bucket=bucket)
+    stored = dict(bucket.objects)
+    write_row_files(rows=rows, directory=tmp_path)
+    second = upload(outbox=tmp_path, bucket=bucket)
+    assert len(first.uploaded) == 3
+    assert not second.uploaded
+    assert sorted(second.already_there) == sorted(row_key(row=row) for row in rows)
+    assert bucket.objects == stored
+    assert not list(tmp_path.glob('*.json'))
+
+
+def test_an_objects_body_is_the_rows_ledger_line(tmp_path: Path, account_checked: Mock) -> None:
+    """An objects body is the rows ledger line."""
+    del account_checked
+    row = timed_row(minute=0)
+    bucket = RowBucketFake()
+    write_row_files(rows=[row], directory=tmp_path)
+    upload(outbox=tmp_path, bucket=bucket)
+    assert bucket.objects[row_key(row=row)] == ledger_text(rows=[row]).encode('utf-8')
+
+
+def test_a_different_row_under_an_existing_key_is_refused(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """A different row under an existing key is refused."""
+    del account_checked
+    row = timed_row(minute=0)
+    bucket = RowBucketFake()
+    bucket.objects[row_key(row=row)] = b'something else\n'
+    paths = write_row_files(rows=[row], directory=tmp_path)
+    with pytest.raises(ConflictingRowError, match=row_key(row=row)):
+        upload(outbox=tmp_path, bucket=bucket)
+    assert paths[0].exists()
+    assert bucket.objects[row_key(row=row)] == b'something else\n'
+
+
+def test_an_unkeyable_row_stays_and_the_others_upload(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """An unkeyable row stays and the others upload."""
+    del account_checked
+    good = timed_row(minute=0)
+    bad = timed_row(minute=1)
+    bad = bad.model_copy(update={'run': bad.run.model_copy(update={'machine': 'nonsense'})})
+    bad_path = write_row_files(rows=[bad], directory=tmp_path)[0]
+    write_row_files(rows=[good], directory=tmp_path)
+    bucket = RowBucketFake()
+    result = upload(outbox=tmp_path, bucket=bucket)
+    assert result.uploaded == (row_key(row=good),)
+    assert len(result.refused) == 1
+    assert result.refused[0].startswith(bad_path.name)
+    assert [path.name for path in tmp_path.glob('*.json')] == [bad_path.name]
+
+
+def test_a_file_of_several_rows_stays_whole_when_any_row_fails(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """A file of several rows stays whole when any row fails."""
+    del account_checked
+    good = timed_row(minute=0)
+    bad = timed_row(minute=1)
+    bad = bad.model_copy(update={'run': bad.run.model_copy(update={'machine': 'nonsense'})})
+    path = tmp_path / 'several.json'
+    path.write_text(ledger_text(rows=[good, bad]), encoding='utf-8')
+    bucket = RowBucketFake()
+    result = upload(outbox=tmp_path, bucket=bucket)
+    assert result.uploaded == (row_key(row=good),)
+    assert path.read_text(encoding='utf-8') == ledger_text(rows=[good, bad])
+    again = upload(outbox=tmp_path, bucket=bucket)
+    assert again.already_there == (row_key(row=good),)
+    assert path.exists()
+
+
+def test_a_file_with_no_rows_stays_and_is_refused(tmp_path: Path, account_checked: Mock) -> None:
+    """A file with no rows stays and is refused."""
+    del account_checked
+    (tmp_path / 'empty.json').write_text('', encoding='utf-8')
+    result = upload(outbox=tmp_path, bucket=RowBucketFake())
+    assert len(result.refused) == 1
+    assert (tmp_path / 'empty.json').exists()
+
+
+def test_a_missing_outbox_uploads_nothing(tmp_path: Path, account_checked: Mock) -> None:
+    """A missing outbox uploads nothing."""
+    del account_checked
+    result = upload(outbox=tmp_path / 'absent', bucket=RowBucketFake())
+    assert result.uploaded == ()
+    assert result.already_there == ()
+    assert result.refused == ()
+
+
+def test_a_stored_row_that_cannot_be_read_is_not_guessed_at(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """A stored row that cannot be read is not guessed at."""
+    del account_checked
+    row = timed_row(minute=0)
+    bucket = UnreadableBucket()
+    bucket.objects[row_key(row=row)] = ledger_text(rows=[row]).encode('utf-8')
+    path = write_row_files(rows=[row], directory=tmp_path)[0]
+    result = upload(outbox=tmp_path, bucket=bucket)
+    assert result.already_there == ()
+    assert len(result.refused) == 1
+    assert 'could not be read to compare' in result.refused[0]
+    assert path.exists()
+
+
+def test_another_head_failure_is_not_swallowed(tmp_path: Path, account_checked: Mock) -> None:
+    """Another head failure is not swallowed."""
+    del account_checked
+    row = timed_row(minute=0)
+
+    class ServerErrorBucket(RowBucketFake):
+        def sha256_of(self, *, key: str) -> str | None:
+            raise StoreRequestError(
+                operation='head',
+                subject=key,
+                reason='500',
+                details=ResponseDetails(http_status=500),
+            )
+
+    bucket = ServerErrorBucket()
+    bucket.objects[row_key(row=row)] = b'x'
+    write_row_files(rows=[row], directory=tmp_path)
+    with pytest.raises(StoreRequestError):
+        upload(outbox=tmp_path, bucket=bucket)
+
+
+def test_a_stored_object_without_a_checksum_is_compared_by_its_bytes(
+    tmp_path: Path, account_checked: Mock
+) -> None:
+    """A stored object without a checksum is compared by its bytes."""
+    del account_checked
+    row = timed_row(minute=0)
+
+    class NoChecksumBucket(RowBucketFake):
+        def sha256_of(self, *, key: str) -> str | None:
+            return None
+
+    bucket = NoChecksumBucket()
+    bucket.objects[row_key(row=row)] = ledger_text(rows=[row]).encode('utf-8')
+    write_row_files(rows=[row], directory=tmp_path)
+    result = upload(outbox=tmp_path, bucket=bucket)
+    assert result.already_there == (row_key(row=row),)
+
+
+def test_the_account_is_checked_before_anything_is_read(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """The account is checked before anything is read."""
+    mocker.patch(
+        'scripts.performance_store.check_account', side_effect=WrongAccountError('different')
+    )
+    write_row_files(rows=[timed_row(minute=0)], directory=tmp_path)
+    bucket = RowBucketFake()
+    with pytest.raises(WrongAccountError):
+        upload(outbox=tmp_path, bucket=bucket)
+    assert bucket.calls == []
+
+
+def test_sync_downloads_only_changed_objects(tmp_path: Path) -> None:
+    """Sync downloads only changed objects."""
+    bucket = RowBucketFake()
+    keys = [row_key(row=timed_row(minute=minute)) for minute in range(3)]
+    for key in keys:
+        bucket.objects[key] = f'body {key}\n'.encode()
+    first = sync_down(bucket=bucket, destination=tmp_path)
+    assert (first.downloaded, first.kept, first.total) == (3, 0, 3)
+    assert (tmp_path / keys[0]).read_bytes() == bucket.objects[keys[0]]
+    second = sync_down(bucket=bucket, destination=tmp_path)
+    assert (second.downloaded, second.kept, second.total) == (0, 3, 3)
+    new_key = row_key(row=timed_row(minute=9))
+    bucket.objects[new_key] = b'new\n'
+    third = sync_down(bucket=bucket, destination=tmp_path)
+    assert (third.downloaded, third.kept, third.total) == (1, 3, 4)
+
+
+def test_sync_replaces_a_local_file_that_differs(tmp_path: Path) -> None:
+    """Sync replaces a local file that differs."""
+    bucket = RowBucketFake()
+    key = row_key(row=timed_row(minute=0))
+    bucket.objects[key] = b'right\n'
+    (tmp_path / key).parent.mkdir(parents=True)
+    (tmp_path / key).write_bytes(b'wrong\n')
+    result = sync_down(bucket=bucket, destination=tmp_path)
+    assert result.downloaded == 1
+    assert (tmp_path / key).read_bytes() == b'right\n'
+
+
+def test_sync_includes_the_placements_manifest_when_present(tmp_path: Path) -> None:
+    """Sync includes the placements manifest when present."""
+    bucket = RowBucketFake()
+    bucket.objects['history/v1/placements.jsonl'] = b'{}\n'
+    bucket.objects['other/thing'] = b'no\n'
+    result = sync_down(bucket=bucket, destination=tmp_path)
+    assert result.total == 1
+    assert (tmp_path / 'history/v1/placements.jsonl').read_bytes() == b'{}\n'
+    assert not (tmp_path / 'other').exists()
+
+
+def test_sync_refuses_a_key_that_would_leave_the_destination(tmp_path: Path) -> None:
+    """Sync refuses a key that would leave the destination."""
+    bucket = RowBucketFake()
+    bucket.objects[f'{ROWS_PREFIX}../../escape'] = b'x'
+    with pytest.raises(UnkeyableRowError):
+        sync_down(bucket=bucket, destination=tmp_path / 'inside')
+    assert not (tmp_path / 'escape').exists()
+
+
+@pytest.fixture
+def command_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point the process environment at the fake target."""
+    for name, value in FAKE_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_the_upload_command_uploads_and_exits_zero(
+    tmp_path: Path, mocker: MockerFixture, command_environment: None
+) -> None:
+    """The upload command uploads and exits zero."""
+    del command_environment
+    bucket = RowBucketFake()
+    mocker.patch('scripts.performance_store.open_bucket', return_value=bucket)
+    mocker.patch('scripts.performance_store.check_account')
+    write_row_files(rows=[timed_row(minute=0)], directory=tmp_path)
+    assert main(['upload', '--outbox', str(tmp_path)]) == ExitCode.SUCCESS
+    assert len(bucket.objects) == 1
+
+
+def test_the_command_exits_non_zero_on_any_refusal(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    command_environment: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command exits non zero on any refusal."""
+    del command_environment
+    bucket = RowBucketFake()
+    mocker.patch('scripts.performance_store.open_bucket', return_value=bucket)
+    mocker.patch('scripts.performance_store.check_account')
+    bad = timed_row(minute=1)
+    bad = bad.model_copy(update={'run': bad.run.model_copy(update={'machine': 'nonsense'})})
+    write_row_files(rows=[bad], directory=tmp_path)
+    assert main(['upload', '--outbox', str(tmp_path)]) != ExitCode.SUCCESS
+    shown = capsys.readouterr()
+    assert BUCKET_NAME not in shown.out + shown.err
+    assert STORE_ACCOUNT not in shown.out + shown.err
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        ConflictingRowError('key'),
+        WrongAccountError('different'),
+        CredentialsUnavailableError('expired'),
+        StoreRequestError(operation='put', subject='k', reason='x'),
+    ],
+)
+def test_the_command_exits_non_zero_on_every_failure(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    command_environment: None,
+    failure: Exception,
+) -> None:
+    """The command exits non zero on every failure."""
+    del command_environment
+    mocker.patch('scripts.performance_store.open_bucket', side_effect=failure)
+    assert main(['upload', '--outbox', str(tmp_path)]) != ExitCode.SUCCESS
+    assert main(['sync', '--destination', str(tmp_path)]) != ExitCode.SUCCESS
+
+
+def test_the_command_names_a_missing_setting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command names a missing setting."""
+    monkeypatch.delenv(ACCOUNT_VARIABLE, raising=False)
+    assert main(['upload', '--outbox', str(tmp_path)]) == ExitCode.OPTIONS_REFUSED
+    assert ACCOUNT_VARIABLE in capsys.readouterr().err
+
+
+def test_the_command_exits_non_zero_on_an_unreadable_row_file(
+    tmp_path: Path, mocker: MockerFixture, command_environment: None
+) -> None:
+    """The command exits non zero on an unreadable row file."""
+    del command_environment
+    mocker.patch('scripts.performance_store.open_bucket', return_value=RowBucketFake())
+    mocker.patch('scripts.performance_store.check_account')
+    (tmp_path / 'bad.json').write_bytes(b'\xff\xfe')
+    assert main(['upload', '--outbox', str(tmp_path)]) != ExitCode.SUCCESS
+
+
+def test_the_sync_command_mirrors_the_bucket(
+    tmp_path: Path, mocker: MockerFixture, command_environment: None
+) -> None:
+    """The sync command mirrors the bucket."""
+    del command_environment
+    bucket = RowBucketFake()
+    key = row_key(row=timed_row(minute=0))
+    bucket.objects[key] = b'x\n'
+    mocker.patch('scripts.performance_store.open_bucket', return_value=bucket)
+    assert main(['sync', '--destination', str(tmp_path), '--credentials', 'web-identity']) == 0
+    assert (tmp_path / key).read_bytes() == b'x\n'
