@@ -1580,6 +1580,9 @@ class TestLiveEventsKeptThroughAPlayback:
 
 # The actions HeldInputScene binds, one per input path a release can take
 STICK_ACTION = 'move_right'
+# Two players' joysticks of the same type, each its own action on the same axis
+PLAYER_ONE_ACTION = 'player_one_right'
+PLAYER_TWO_ACTION = 'player_two_right'
 TRIGGER_ACTION = 'accelerate'
 KEY_ACTION = 'jump'
 JOYSTICK_BUTTON_ACTION = 'fire'
@@ -1600,6 +1603,8 @@ JOYSTICK_TRIGGER_FULLY_PRESSED = 1.0
 HAT_PUSHED_RIGHT = (1, 0)
 HAT_PUSHED_UP = (0, 1)
 HAT_CENTERED = (0, 0)
+# A second stand-in joystick of STAND_IN_STICK's make: device index 2, instance id 6
+SECOND_STAND_IN_STICK = dataclasses.replace(STAND_IN_STICK, device_index=2, instance_id=6)
 JITTER_SAMPLES = 500
 JITTER_AMPLITUDE = 0.02  # A stick at rest wavering, well inside the deadzone
 
@@ -1621,6 +1626,15 @@ def held_input_actions() -> ActionMap:
         trigger=True,
     )
     actions.bind(KEY_ACTION, keyboard=pygame.K_SPACE)
+    for action, device in (
+        (PLAYER_ONE_ACTION, STAND_IN_STICK),
+        (PLAYER_TWO_ACTION, SECOND_STAND_IN_STICK),
+    ):
+        actions.bind(
+            action,
+            controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, STICK_ACTION_THRESHOLD),
+            instance_id=device.instance_id,
+        )
     actions.bind(JOYSTICK_BUTTON_ACTION, joystick_button=STAND_IN_JOYSTICK_BUTTON)
     actions.bind(CONTROLLER_BUTTON_ACTION, controller_layer_button=pygame.CONTROLLER_BUTTON_B)
     return actions
@@ -1722,13 +1736,14 @@ def run_a_scope_between(
     recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
     with running_scene(HeldInputScene) as manager:
         # Plugged in once the game runs: SDL announces each, as it does a hot plug
-        install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+        install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD, SECOND_STAND_IN_STICK])
         step(
             manager,
-            pygame.event.Event(
-                pygame.JOYDEVICEADDED,
-                device_index=STAND_IN_STICK.device_index,
-                guid=STAND_IN_STICK.guid,
+            *(
+                pygame.event.Event(
+                    pygame.JOYDEVICEADDED, device_index=device.device_index, guid=device.guid
+                )
+                for device in (STAND_IN_STICK, SECOND_STAND_IN_STICK)
             ),
             pygame.event.Event(
                 pygame.CONTROLLERDEVICEADDED,
@@ -2148,7 +2163,103 @@ class TestHeldInputLetGoDuringAScope:
             tmp_path=tmp_path, before=None, during=[pushed], is_pushed=is_pushed
         )
 
-        assert is_pushed(live_scene)
+        is_hat = pushed.type == pygame.JOYHATMOTION
+        assert (
+            live_scene.actions.is_held(STICK_ACTION),
+            live_scene.actions.axis_value(STICK_ACTION),
+            live_scene.hat_positions,
+        ) == ((False, 0.0, {0: HAT_PUSHED_RIGHT}) if is_hat else (True, 1.0, {}))
+
+    @pytest.mark.draws_frames
+    def test_two_joysticks_of_one_make_moving_the_same_axis_each_end_at_their_own_value(
+        self, tmp_path
+    ):
+        """Two players: the device is part of the held control, so one never replaces the other."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=None,
+            during=[
+                stand_in_stick_x(STICK_FULL_RIGHT),
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=SECOND_STAND_IN_STICK.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=STICK_FULL_RIGHT,
+                ),
+                stand_in_stick_x(STICK_AT_REST),
+            ],
+            is_pushed=lambda scene: scene.actions.is_held(PLAYER_TWO_ACTION),
+        )
+
+        assert (
+            live_scene.actions.is_held(PLAYER_ONE_ACTION),
+            live_scene.actions.is_held(PLAYER_TWO_ACTION),
+        ) == (False, True)
+        assert live_scene.motions == [
+            (
+                pygame.JOYAXISMOTION,
+                SECOND_STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                STICK_FULL_RIGHT,
+            ),
+            (
+                pygame.JOYAXISMOTION,
+                STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                STICK_AT_REST,
+            ),
+        ]
+
+    @pytest.mark.draws_frames
+    def test_an_axis_and_a_hat_of_one_number_on_one_device_each_end_at_their_own_value(
+        self, tmp_path
+    ):
+        """The type is part of the held control: axis 0 and hat 0 of one joystick stay apart."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=None,
+            during=[stand_in_stick_x(STICK_FULL_RIGHT), stand_in_hat(HAT_PUSHED_RIGHT)],
+            is_pushed=lambda scene: scene.actions.is_held(STICK_ACTION),
+        )
+
+        assert live_scene.actions.is_held(STICK_ACTION)
+        assert live_scene.hat_positions == {0: HAT_PUSHED_RIGHT}
+        assert live_scene.motions == [
+            (
+                pygame.JOYAXISMOTION,
+                STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                STICK_FULL_RIGHT,
+            ),
+            (pygame.JOYHATMOTION, STAND_IN_STICK.instance_id, 0, HAT_PUSHED_RIGHT),
+        ]
+
+    @pytest.mark.draws_frames
+    def test_a_motion_naming_no_device_is_never_taken_for_device_zero(self, tmp_path, mocker):
+        """A motion with no device field (a post, never SDL's) is held apart from instance 0."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        device_zero = pygame.event.Event(
+            pygame.JOYAXISMOTION, instance_id=0, axis=pygame.CONTROLLER_AXIS_LEFTX, value=0.5
+        )
+        naming_no_device = pygame.event.Event(
+            pygame.JOYAXISMOTION, axis=pygame.CONTROLLER_AXIS_LEFTX, value=STICK_FULL_RIGHT
+        )
+        with running_scene(CountingScene) as manager:
+            engine = required(manager.game_engine, what='the running engine')
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=active_counting_scene(manager)
+            )
+            step(manager)
+            step(manager, device_zero, naming_no_device)
+            step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+            assert manager.playback_session is None
+            pump = mocker.spy(engine, '_pump_events')
+            step(manager)
+
+        assert [(event.type, event.dict) for event in pump.spy_return] == [
+            (device_zero.type, device_zero.dict),
+            (naming_no_device.type, naming_no_device.dict),
+        ]
 
 
 # The releases among the held types: the rest of PLAYBACK_HELD_EVENT_TYPES are notifications (a

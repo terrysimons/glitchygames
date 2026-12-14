@@ -508,18 +508,24 @@ def _is_midi_pedal_press(*, event: pygame.event.Event) -> bool:
     )
 
 
-def _device_control(*, event: pygame.event.Event) -> tuple[int, int, int] | None:
+def _device_control(*, event: pygame.event.Event) -> tuple[int, int | None, int] | None:
     """Return which stick axis or hat a motion moves: its type, its device and its axis or hat.
 
+    Each part keeps two controls apart: the type (a pad's raw axis 1, its controller-layer axis
+    1 and its hat 1), the device (two players' joysticks moving the same axis) and the number.
+
     Returns:
-        The event type, the device's instance id and the axis or hat number, or None for any
-        event outside ``PLAYBACK_LATEST_HELD_EVENT_TYPES``.
+        The event type, the device's instance id (None when the event names none) and the axis
+        or hat number, or None for any event outside ``PLAYBACK_LATEST_HELD_EVENT_TYPES``.
 
     """
     if event.type not in PLAYBACK_LATEST_HELD_EVENT_TYPES:
         return None
-    # Joystick events name the device as instance_id (pygame-ce) or joy (pygame's older name)
-    instance_id = event.dict.get('instance_id', event.dict.get('joy', 0))
+    # Joystick events name the device as instance_id (pygame-ce) or joy (pygame's older name).
+    # SDL's always name one; an event that names none (a game's or supervisor's own post) is
+    # kept as a device of its own (None), never taken for instance id 0, a real device whose held
+    # value it would otherwise replace (ActionMap, too, lets it match any binding)
+    instance_id = event.dict.get('instance_id', event.dict.get('joy'))
     number = event.dict.get('hat' if event.type == pygame.JOYHATMOTION else 'axis', 0)
     return event.type, instance_id, number
 
@@ -545,7 +551,10 @@ def _hold_latest_control(*, event: pygame.event.Event, held_events: list[Redeliv
 
     A MIDI control, a stick axis or a hat (``_continuous_control``). It replaces the control's
     earlier held event and goes last, so each control is held once, in the order of its latest
-    event among the held events, and the live game ends where the player left it. A pedal press
+    event among the held events, and the live game ends where the player left it. Going last can
+    move a motion past a later release of the same device (stick, button up, stick: the button up
+    is delivered first); harmless for held state, which ends the same, though a game that reads
+    the stick at the moment a button is let go reads the value from before the scope. A pedal press
     keeps the release held before it (which lets go the notes it sustained); a release replaces
     both. A pedal pressed further takes its press's place instead, so a note let go since stays
     sustained.

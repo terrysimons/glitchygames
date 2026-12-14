@@ -96,6 +96,11 @@
   - A stick settling at 0.2 ends where the game's ActionMap threshold (0.3) puts it: released,
     axis value 0.2.
   - Two devices and two axes stay independent.
+  - Each part of the held control's key is pinned (round 3). Two joysticks of one make moving the
+    same axis each end at their own value (fails if the key drops the instance id). Axis 0 and
+    hat 0 of one joystick each end at their own value (fails if the key drops the event type). A
+    motion that names no device is held apart from instance id 0 (fails if a missing id is keyed
+    as 0; it is now keyed as None).
   - A stick or hat pushed during a scope ends pushed (3 cases; this flips the first fix's
     "pushed during is dropped" test, which the new rule reverses).
   - Kept: the key-up, joystick-button-up and controller-button-up guards, and the stick and hat
