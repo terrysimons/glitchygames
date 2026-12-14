@@ -27,6 +27,7 @@ ROWS_PREFIX = 'replay-rows/v1/'
 HISTORY_TREE = 'history'
 ROW_KEY_SUFFIX = '.json'
 KEY_PART_COUNT = 5
+CODE_TREE_PATTERN = re.compile(r'[0-9a-f]{40}')
 
 # The architectures a platform string names (``platform.platform()`` spells them these ways)
 KNOWN_ARCHITECTURES = frozenset({
@@ -107,14 +108,26 @@ def row_key(*, row: LedgerRow) -> str:
     Returns:
         The key.
 
+    Raises:
+        UnkeyableRowError: The platform or a key part (machine, recording, timestamp) is empty.
+
     """
-    prefix = machine_prefix(
-        platform=platform_slug(machine=row.run.machine),
-        machine_slug=file_name_part(row.machine),
-        code_tree=HISTORY_TREE if row.code_tree is None else row.code_tree,
-    )
+    machine_slug = file_name_part(row.machine)
     recording = file_name_part(row.recording.removesuffix('.jsonl.gz'))
     timestamp = re.sub(r'[^0-9]', '', row.run.measured_at)
+    for field, value in (
+        ('machine slug', machine_slug),
+        ('recording slug', recording),
+        ('timestamp', timestamp),
+    ):
+        if not value:
+            message = f'{row.key}: its {field} is empty, so the key would hold //'
+            raise UnkeyableRowError(message)
+    prefix = machine_prefix(
+        platform=platform_slug(machine=row.run.machine),
+        machine_slug=machine_slug,
+        code_tree=HISTORY_TREE if row.code_tree is None else row.code_tree,
+    )
     return f'{prefix}{recording}/{timestamp}{ROW_KEY_SUFFIX}'
 
 
@@ -147,6 +160,8 @@ def parse_row_key(*, key: str) -> RowKeyParts:
         not key.startswith(ROWS_PREFIX)
         or not key.endswith(ROW_KEY_SUFFIX)
         or len(parts) != KEY_PART_COUNT
+        or not all(parts)
+        or not (parts[2] == HISTORY_TREE or CODE_TREE_PATTERN.fullmatch(parts[2]))
     ):
         message = f'{key}: not a row key ({ROWS_PREFIX}<platform>/.../<timestamp>.json)'
         raise UnkeyableRowError(message)

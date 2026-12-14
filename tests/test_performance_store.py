@@ -141,10 +141,60 @@ def test_a_key_outside_the_rows_prefix_is_refused():
         parse_row_key(key='elsewhere/x.json')
 
 
-def test_this_machines_prefix_is_its_rows_prefix(mocker):
-    """This machines prefix is its rows prefix."""
-    mocker.patch.object(performance_store.measure, 'this_machine', return_value='Apple M4 Max')
-    mocker.patch.object(
-        performance_store.processing, 'machine_description', return_value=MAC_PLATFORM
-    )
-    assert row_key(row=mac_row()).startswith(this_machine_prefix(code_tree=CODE_TREE))
+@pytest.mark.parametrize(
+    ('row', 'cpu_model', 'platform'),
+    [
+        (mac_row(), 'Apple M4 Max', MAC_PLATFORM),
+        (pi_row(), 'Raspberry Pi 5 Model B Rev 1.1', PI_PLATFORM),
+    ],
+)
+def test_this_machines_prefix_is_its_rows_prefix(mocker, row, cpu_model, platform):
+    """This machine's prefix is its rows' prefix, on the Mac and on the Pi."""
+    mocker.patch.object(performance_store.measure, 'this_machine', return_value=cpu_model)
+    mocker.patch.object(performance_store.processing, 'machine_description', return_value=platform)
+    assert row_key(row=row).startswith(this_machine_prefix(code_tree=CODE_TREE))
+
+
+@pytest.mark.parametrize(
+    ('field', 'row'),
+    [
+        ('machine slug', row_on(platform=MAC_PLATFORM, cpu_model='!!!', code_tree=CODE_TREE)),
+        ('recording slug', ledger_row(recording='...jsonl.gz')),
+        ('timestamp', ledger_row(measured_at='none')),
+    ],
+)
+def test_a_row_with_an_empty_key_part_is_refused_by_field(field, row):
+    """A part that comes out empty would leave a double slash, so the row is refused."""
+    if field != 'machine slug':
+        row = row_on(
+            platform=MAC_PLATFORM, cpu_model='Apple M4 Max', code_tree=CODE_TREE
+        ).model_copy(
+            update={
+                'recording': row.recording,
+                'run': row.run.model_copy(update={'machine': MAC_PLATFORM}),
+            }
+        )
+    with pytest.raises(UnkeyableRowError, match=field):
+        row_key(row=row)
+
+
+GOOD_KEY = (
+    f'replay-rows/v1/macos-arm64/apple-m4-max/{CODE_TREE}/{RECORDING_SLUG}/{MEASURED_DIGITS}.json'
+)
+
+
+@pytest.mark.parametrize(
+    'key',
+    [
+        GOOD_KEY.replace('replay-rows/v1/', 'replay-rows/v2/'),
+        GOOD_KEY.replace('/apple-m4-max', ''),
+        GOOD_KEY.replace('/apple-m4-max/', '//'),
+        GOOD_KEY.replace(CODE_TREE, 'a' * 12),
+        GOOD_KEY.replace(CODE_TREE, 'Z' * 40),
+        GOOD_KEY.removesuffix('.json'),
+    ],
+)
+def test_a_malformed_row_key_is_refused(key):
+    """A key with the wrong prefix, part count, an empty part or a bad tree is refused."""
+    with pytest.raises(UnkeyableRowError):
+        parse_row_key(key=key)
