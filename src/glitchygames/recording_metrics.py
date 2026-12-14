@@ -1055,12 +1055,11 @@ class UnreadableRowFileError(ValueError):
 def _rows_of_row_files(*, paths: Iterable[Path]) -> dict[Path, tuple[LedgerRow, ...]]:
     """Read each row file, in the order given (the one reader every row-file read goes through).
 
-    Returns:
-        Path -> its rows (a line ``parse_ledger`` can't parse is skipped).
-
     Failing, not skipping, on a file that can't be read: a skipped file would read as "not
     measured" and be measured again.
 
+    Returns:
+        Path -> its rows (a line ``parse_ledger`` can't parse is skipped).
 
     Raises:
         UnreadableRowFileError: If a file can't be read (no permission, not UTF-8, a directory
@@ -1108,9 +1107,10 @@ def read_row_files_recursively(*, directory: Path) -> list[LedgerRow]:
     """Read every row file under ``directory`` at any depth, in path order.
 
     For rows held elsewhere in a nested layout (a synced bucket copy: ``replay-rows/v1/...``).
-    Symlinked directories are followed (a synced copy may link its prefixes; a link back up the
-    tree is not read twice or forever, as ``Path.glob`` with ``recurse_symlinks`` lists each
-    path once). Nothing is written.
+    Symlinked directories are followed (a synced copy may link its prefixes). ``Path.glob`` with
+    ``recurse_symlinks`` lists a file once per route to it (a link back up the tree gives up to 16
+    routes, until the operating system's symlink limit), so the paths are deduplicated by their
+    resolved path and each file is read once. Nothing is written.
 
     Returns:
         The rows (none when the directory is missing).
@@ -1120,7 +1120,11 @@ def read_row_files_recursively(*, directory: Path) -> list[LedgerRow]:
     """
     if not directory.is_dir():
         return []
-    paths = sorted(directory.glob(f'**/*{ROW_FILE_SUFFIX}', recurse_symlinks=True))
+    # One path per real file, the first in path order
+    first_route: dict[Path, Path] = {}
+    for path in sorted(directory.glob(f'**/*{ROW_FILE_SUFFIX}', recurse_symlinks=True)):
+        first_route.setdefault(path.resolve(), path)
+    paths = sorted(first_route.values())
     return [row for rows in _rows_of_row_files(paths=paths).values() for row in rows]
 
 

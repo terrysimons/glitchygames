@@ -749,7 +749,9 @@ class TestRowFiles:
             deep.run.measured_at,
         ]
 
-    def test_recursive_reading_follows_symlinked_directories_and_survives_a_loop(self, tmp_path):
+    def test_recursive_reading_follows_symlinked_directories_and_reads_each_file_once(
+        self, tmp_path, mocker
+    ):
         """A synced copy may link its prefixes; a link back up the tree is not read forever."""
         real = tmp_path / 'real'
         row = ledger_row(measured_at='2026-10-23T22:00:00+00:00')
@@ -759,10 +761,14 @@ class TestRowFiles:
         (known / 'linked').symlink_to(real, target_is_directory=True)
         (real / 'v1' / 'loop').symlink_to(known, target_is_directory=True)
 
+        reads = mocker.spy(Path, 'read_text')
+
         rows = read_row_files_recursively(directory=known)
 
-        assert rows
-        assert {found.run.measured_at for found in rows} == {row.run.measured_at}
+        assert [found.run.measured_at for found in rows] == [row.run.measured_at]
+        # Counted by real file: the loop offers the same file by up to 16 routes
+        assert len({call.args[0].resolve() for call in reads.call_args_list}) == 1
+        assert reads.call_count == 1
 
     @pytest.mark.parametrize('reader', [read_row_files, read_row_files_recursively])
     def test_an_unreadable_row_file_raises_naming_it(self, tmp_path, reader):
