@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from hypothesis.configuration import set_hypothesis_home_dir, storage_directory
 
 from glitchygames.process import ErrorOutput, StartOptions, start_command, stop_command
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
@@ -31,6 +32,7 @@ from tests.results_location import (
     COVERAGE_FILE_VARIABLE,
     anchored_benchmark_storage,
     anchored_path,
+    pytest_configure,
     pytest_load_initial_conftests,
     pytest_sessionstart,
 )
@@ -48,6 +50,8 @@ OUTER_RUN_ENVIRONMENT_PREFIXES = ('PYTEST_', 'COV_CORE', 'COVERAGE', 'GLITCHYGAM
 SAMPLE_MODULE = 'def answer():\n    return 42\n'
 # A passing test, and a Hypothesis one (it writes .hypothesis/ even when it passes)
 SAMPLE_TEST = """
+import os
+
 from hypothesis import given, strategies
 
 from sample_module import answer
@@ -55,6 +59,12 @@ from sample_module import answer
 
 def test_answer():
     assert answer() == 42
+
+
+def test_no_coverage_file_variable_reaches_the_tests():
+    inherited = os.environ.get('COVERAGE_FILE')
+    expected = os.environ.get('COVERAGE_FILE_EXPECTED_BY_THE_TEST')
+    assert inherited == expected
 
 
 @given(strategies.integers())
@@ -67,6 +77,7 @@ def test_an_integer_is_an_integer(value):
 CHILD_COVERAGE_RUN_TEST = (
     PUBLISH_FILE_SOURCE
     + """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -77,6 +88,8 @@ from sample_module import answer
 def test_a_child_coverage_run_leaves_the_outer_runs_data_alone():
     root = Path(__file__).resolve().parents[3]
     planted = root / '.coverage.planted'
+    inherited = os.environ.get('COVERAGE_FILE')
+    assert inherited is None
     publish_file(planted, 'planted')
     child = root / 'child-project'
     finished = subprocess.run(
@@ -87,7 +100,10 @@ def test_a_child_coverage_run_leaves_the_outer_runs_data_alone():
         check=False,
     )
     assert finished.returncode == 0, finished.stdout
-    assert planted.read_text() == 'planted'
+    survived = planted.read_text() == 'planted'
+    # Gone before the run ends: an xdist run combines every data file beside .coverage
+    planted.unlink()
+    assert survived
     assert answer() == 42
 """
 )
@@ -134,10 +150,20 @@ def run_pytest_from(
     project: Path,
     start_folder: Path,
     extra_arguments: Sequence[str] = (),
+    workers: int = 0,
     extra_environment: dict[str, str] | None = None,
 ) -> None:
     """Run the throwaway project's tests from a folder, with the repository's output addopts."""
-    addopts = [*output_addopts(), '--cov=sample_module', '-p', 'no:xdist', '-p', 'no:randomly']
+    # workers=0: this process runs the tests; else xdist as the repository's addopts run it
+    parallelism = ['-n', str(workers), '--dist', 'worksteal'] if workers else ['-p', 'no:xdist']
+    addopts = [
+        *output_addopts(),
+        '--cov=sample_module',
+        '--cov-fail-under=100',
+        *parallelism,
+        '-p',
+        'no:randomly',
+    ]
     (project / 'pyproject.toml').write_text(
         '[tool.pytest.ini_options]\n'
         f'addopts = "{shlex.join(addopts)}"\n'
@@ -178,11 +204,17 @@ def throwaway_project(tmp_path: Path) -> Path:
     return tmp_path
 
 
+WORKER_COUNTS = pytest.mark.parametrize('workers', [0, 2], ids=['one process', 'two workers'])
+
+
+@WORKER_COUNTS
 def test_a_run_started_in_a_members_tests_folder_writes_nothing_under_src(
-    throwaway_project: Path,
+    throwaway_project: Path, workers: int
 ) -> None:
     """A run started in a members tests folder leaves nothing new under src."""
-    run_pytest_from(project=throwaway_project, start_folder=throwaway_project / START_FOLDER)
+    run_pytest_from(
+        project=throwaway_project, start_folder=throwaway_project / START_FOLDER, workers=workers
+    )
 
     assert everything_under(folder=throwaway_project / 'src') == [
         'member',
@@ -191,11 +223,14 @@ def test_a_run_started_in_a_members_tests_folder_writes_nothing_under_src(
     ]
 
 
+@WORKER_COUNTS
 def test_a_run_started_in_a_members_tests_folder_writes_its_results_at_the_project_root(
-    throwaway_project: Path,
+    throwaway_project: Path, workers: int
 ) -> None:
     """A run started in a members tests folder writes all four outputs at the project root."""
-    run_pytest_from(project=throwaway_project, start_folder=throwaway_project / START_FOLDER)
+    run_pytest_from(
+        project=throwaway_project, start_folder=throwaway_project / START_FOLDER, workers=workers
+    )
 
     assert (throwaway_project / 'test-results' / 'junit.xml').is_file()
     assert (throwaway_project / '.coverage').is_file()
@@ -231,8 +266,10 @@ def test_every_spelling_of_the_report_option_is_anchored_on_the_root(
     assert not (throwaway_project / START_FOLDER / 'custom.xml').exists()
 
 
+@WORKER_COUNTS
+@pytest.mark.parametrize('start_at_root', [False, True], ids=['member folder', 'root'])
 def test_a_child_coverage_run_started_by_a_test_leaves_the_outer_runs_data_alone(
-    throwaway_project: Path,
+    throwaway_project: Path, workers: int, *, start_at_root: bool
 ) -> None:
     """A child pytest-cov run, as tests start them, does not erase the outer run's data files."""
     (throwaway_project / START_FOLDER / 'test_sample.py').write_text(CHILD_COVERAGE_RUN_TEST)
@@ -241,9 +278,13 @@ def test_a_child_coverage_run_started_by_a_test_leaves_the_outer_runs_data_alone
     (child_project / 'test_child.py').write_text('def test_child():\n    pass\n')
     (child_project / 'pyproject.toml').write_text(CHILD_PROJECT_PYPROJECT)
 
-    run_pytest_from(project=throwaway_project, start_folder=throwaway_project / START_FOLDER)
+    start_folder = throwaway_project if start_at_root else throwaway_project / START_FOLDER
 
-    assert (throwaway_project / '.coverage.planted').read_text() == 'planted'
+    # The test inside plants the file, runs the child and asserts it survived, and that no
+    # worker inherited the variable; a failure there fails this run
+    run_pytest_from(project=throwaway_project, start_folder=start_folder, workers=workers)
+
+    assert (throwaway_project / '.coverage').is_file()
 
 
 def test_the_repositorys_addopts_load_the_plugin_that_anchors_the_results() -> None:
@@ -258,7 +299,10 @@ def test_an_explicit_coverage_file_is_not_moved(throwaway_project: Path) -> None
     run_pytest_from(
         project=throwaway_project,
         start_folder=throwaway_project / START_FOLDER,
-        extra_environment={COVERAGE_FILE_VARIABLE: str(chosen)},
+        extra_environment={
+            COVERAGE_FILE_VARIABLE: str(chosen),
+            'COVERAGE_FILE_EXPECTED_BY_THE_TEST': str(chosen),
+        },
     )
 
     assert chosen.is_file()
@@ -311,3 +355,81 @@ def test_benchmark_storage_is_anchored_only_when_it_is_a_relative_file_path(
     assert anchored_benchmark_storage(storage=storage, root=tmp_path) == expected.format(
         root=tmp_path
     )
+
+
+def configuration_for(*, mocker: MockerFixture, root: Path, xmlpath: str | None) -> tuple:
+    """Return a stand-in pytest configuration for the plugin's configure hook, and its cleanups."""
+    cleanups: list = []
+    config = mocker.Mock(rootpath=root, add_cleanup=cleanups.append)
+    config.option = mocker.Mock(xmlpath=xmlpath, benchmark_storage=None)
+    return config, cleanups
+
+
+def test_a_worker_is_the_only_session_start_that_names_the_coverage_file(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A controller's session start leaves the variable out, or its workers would inherit it."""
+    monkeypatch.delenv(COVERAGE_FILE_VARIABLE, raising=False)
+    controller = mocker.Mock(spec_set=['config'])
+    controller.config = mocker.Mock(spec_set=['rootpath'], rootpath=tmp_path)
+    running_hook = pytest_sessionstart(controller)
+    next(running_hook)
+    seen_inside = os.environ.get(COVERAGE_FILE_VARIABLE)
+    with pytest.raises(StopIteration):
+        running_hook.send(None)
+
+    assert seen_inside is None
+
+
+def test_a_report_path_with_a_home_or_a_variable_is_expanded_before_it_is_anchored(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``~`` and ``$VARIABLE`` mean what pytest's own expansion makes of them."""
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    monkeypatch.setenv('RESULTS_FOLDER_FOR_THE_TEST', str(tmp_path / 'results'))
+    for given, expected in (
+        ('~/report.xml', tmp_path / 'home' / 'report.xml'),
+        ('$RESULTS_FOLDER_FOR_THE_TEST/report.xml', tmp_path / 'results' / 'report.xml'),
+    ):
+        config, cleanups = configuration_for(mocker=mocker, root=tmp_path / 'root', xmlpath=given)
+        try:
+            pytest_configure(config)
+        finally:
+            for cleanup in cleanups:
+                cleanup()
+
+        assert config.option.xmlpath == str(expected)
+
+
+def test_hypothesis_storage_is_anchored_and_then_put_back(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The setting is Hypothesis's module global: set at configure, undone by the cleanup."""
+    monkeypatch.delenv('HYPOTHESIS_STORAGE_DIRECTORY', raising=False)
+    outer_home = storage_directory(intent_to_write=False).home_directory
+    config, cleanups = configuration_for(mocker=mocker, root=tmp_path, xmlpath=None)
+    try:
+        pytest_configure(config)
+        anchored_home = storage_directory(intent_to_write=False).home_directory
+        for cleanup in cleanups:
+            cleanup()
+        restored_home = storage_directory(intent_to_write=False).home_directory
+    finally:
+        set_hypothesis_home_dir(outer_home)
+
+    assert anchored_home == tmp_path / '.hypothesis'
+    assert restored_home != anchored_home
+
+
+def test_an_explicit_hypothesis_storage_directory_is_kept(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A HYPOTHESIS_STORAGE_DIRECTORY the environment names is not overridden."""
+    monkeypatch.setenv('HYPOTHESIS_STORAGE_DIRECTORY', str(tmp_path / 'chosen'))
+    config, cleanups = configuration_for(mocker=mocker, root=tmp_path / 'root', xmlpath=None)
+    set_home = mocker.patch('tests.results_location.set_hypothesis_home_dir')
+
+    pytest_configure(config)
+
+    set_home.assert_not_called()
+    assert cleanups == []

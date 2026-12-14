@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -36,10 +37,11 @@ from hypothesis.configuration import set_hypothesis_home_dir
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
 
 COVERAGE_FILE_VARIABLE = 'COVERAGE_FILE'
 COVERAGE_FILE_NAME = '.coverage'
+HYPOTHESIS_STORAGE_VARIABLE = 'HYPOTHESIS_STORAGE_DIRECTORY'
+WORKER_ATTRIBUTE = 'workerinput'
 HYPOTHESIS_FOLDER_NAME = '.hypothesis'
 FILE_STORAGE_PREFIX = 'file://'
 STORAGE_SCHEME_SEPARATOR = '://'
@@ -117,6 +119,13 @@ def pytest_load_initial_conftests(early_config: pytest.Config) -> Generator[None
 def pytest_sessionstart(session: pytest.Session) -> Generator[None]:
     """Name coverage's data file while pytest-cov starts an xdist worker's controller.
 
+    Only in a worker (``config.workerinput`` exists there). In the controller, xdist starts the
+    workers inside this very hook (``DSession.pytest_sessionstart``), and a variable set around
+    it would be inherited by every worker for its whole life, reaching every child run a test
+    starts (the first version of this wrapper did that: bugs/2026-12-13-test-results-were-written-
+    inside-the-source-tree.md, round 2). The controller's own coverage controllers are made in
+    ``pytest_load_initial_conftests``.
+
     Args:
         session: The session; its config holds the rootdir.
 
@@ -124,6 +133,8 @@ def pytest_sessionstart(session: pytest.Session) -> Generator[None]:
         What the other plugins' hooks return.
 
     """
+    if not hasattr(session.config, WORKER_ATTRIBUTE):
+        return (yield)
     with coverage_data_file_named(root=session.config.rootpath):
         return (yield)
 
@@ -139,8 +150,14 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     root = config.rootpath
     if config.option.xmlpath:
-        config.option.xmlpath = str(anchored_path(path=config.option.xmlpath, root=root))
-    set_hypothesis_home_dir(root / HYPOTHESIS_FOLDER_NAME)
+        # Expanded as pytest's own junitxml expands it (~ and $VARIABLE), before the test for an
+        # absolute path
+        expanded = Path(os.path.expandvars(config.option.xmlpath)).expanduser()
+        config.option.xmlpath = str(anchored_path(path=expanded, root=root))
+    if HYPOTHESIS_STORAGE_VARIABLE not in os.environ:
+        set_hypothesis_home_dir(root / HYPOTHESIS_FOLDER_NAME)
+        # Hypothesis keeps the setting in a module global: leave it as found
+        config.add_cleanup(lambda: set_hypothesis_home_dir(None))
     benchmark_storage = getattr(config.option, 'benchmark_storage', None)
     if benchmark_storage:
         config.option.benchmark_storage = anchored_benchmark_storage(

@@ -18,8 +18,8 @@
   spelling: `--junitxml=P`, `--junitxml P`, `--junit-xml`), coverage's data file, Hypothesis's
   storage (`set_hypothesis_home_dir`, in process) and pytest-benchmark's (`--benchmark-storage`
   made absolute). Coverage has no in-process option: `COVERAGE_FILE` is in `os.environ` only while
-  pytest-cov makes its controller (`pytest_load_initial_conftests`, and `pytest_sessionstart` for
-  an xdist worker) and is removed at once, so no child process inherits it (round 1, review C1: the
+  pytest-cov makes its controller (`pytest_load_initial_conftests`, and `pytest_sessionstart` in an
+  xdist worker only) and is removed at once, so no child process inherits it (round 1, review C1: the
   first version set it for the whole run, and a test's child `--cov` run, whose `erase()` deletes
   every `<data file>.*` of a `parallel = true` configuration, then deleted the outer run's data
   files; under xdist's worksteal that could drop finished workers' data and fail the 100% gate). An
@@ -56,3 +56,15 @@
   member-style folder, nothing is new under `src/` (files or folders) but `__pycache__`. A
   session-end check over the real tree was not added: parallel runs and legitimate `.egg-info`
   would make it flake.
+- **Round 2** (review of 68c761fb4): the `pytest_sessionstart` wrapper still leaked under xdist, the
+  repository's default (`-n auto`): in the controller, xdist starts the workers inside that hook, so
+  every worker inherited `COVERAGE_FILE` for its life and a test's child `--cov` run erased the
+  root's `.coverage.*`. The wrapper now applies only where `config.workerinput` exists. Every real-run
+  test also runs under `-n 2` (planted file survives from a member folder and from the root, no
+  worker sees the variable, coverage combines at the root at 100%), pinning pytest-cov 7.1.0's
+  timing: the controller's coverage controllers are built in `pytest_load_initial_conftests`, a
+  worker's in `pytest_sessionstart`. Test gap: every real-run test had passed `-p no:xdist`. Also: an
+  explicit `HYPOTHESIS_STORAGE_DIRECTORY` is kept, the Hypothesis setting is undone at unconfigure,
+  and the report path's `~` and `$VARIABLE` are expanded before it is anchored. Not this branch's
+  (pre-existing): an explicit `COVERAGE_FILE` (the Linux container's) is inherited by child `--cov`
+  runs, as on main; `run_inner_pytest` could drop it (to-do).
