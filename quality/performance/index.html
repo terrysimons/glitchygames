@@ -1237,6 +1237,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Where the numbers come from">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#getting-a-machine-onto-the-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Getting a machine onto the page
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3087,6 +3104,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Where the numbers come from">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#getting-a-machine-onto-the-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Getting a machine onto the page
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4133,9 +4167,9 @@ changes". They stay in the pending file after a deploy, so they remain visible l
 <h2 id="where-the-numbers-come-from">Where the numbers come from<a class="headerlink" href="#where-the-numbers-come-from" title="Permanent link">#</a></h2>
 <ol>
 <li><strong>New rows are no longer committed</strong> (the owner, 2026-11-22: about 19 more files per commit,
-   7,368 of them by then, were too many for git; they move to S3, a to-do in
-   <code>plans/future-work.md</code>). The rows already in <code>quality/replay-ledger/</code> stay, and the site
-   still shows them. Until then a commit carried the measurements of its code: a pre-commit hook
+   7,368 of them by then, were too many for git). They go to the performance store in S3 instead
+   (<code>plans/2026-12-12-performance-data-in-s3.md</code>). The rows already in <code>quality/replay-ledger/</code>
+   stay, and the site still shows them. Until then a commit carried the measurements of its code: a pre-commit hook
    (<code>scripts/measure_staged_replays.py</code>) worked out the <em>code tree</em> of what was being committed
    (<code>src/glitchygames/code_tree.py</code>: only what can change how the replays run, the engine, games,
    demos, apps, recordings, <code>uv.lock</code> and <code>pyproject.toml</code>) and, when this machine had not
@@ -4143,8 +4177,10 @@ changes". They stay in the pending file after a deploy, so they remain visible l
    file per recording to the commit. A pre-push hook (<code>scripts/measure_on_raspberry_pi.py</code>) did
    the same on the Raspberry Pis (a Pi 4 and three Pi 5s, <code>ansible/inventory.yml</code>'s
    <code>raspberry_pis</code>), all at once, one push at a time per Pi, and copied their rows here, staged.
-   Both still run by hand (<code>nox -s measure-staged</code>, <code>nox -s measure-on-raspberry-pi</code>) and stage
-   their rows; leave those unstaged until the rows have their new home.</li>
+   <code>nox -s measure-staged</code> still runs by hand but stages nothing now: it uploads its rows to the
+   performance store (below). <code>nox -s measure-on-raspberry-pi</code> runs by hand too: each Pi measures
+   with <code>--no-upload</code> (a Pi never holds a credential), the rows come back into this machine's
+   outbox, and one upload follows after every Pi.</li>
 <li><strong>The site shows what landed on <code>main</code>.</strong> Every docs build reads the repository's row files
    and keeps each row whose code tree is the code tree of the commit that added its file: on
    <code>main</code>, the squash merge, so each is shown under the commit its code landed in (code that
@@ -4180,6 +4216,38 @@ the game's own flags.) Our docs build makes these pages through <code>scripts/mk
 work, by their content hash), and where behavior changed (the frames whose content hash
 differs, with both runs' commits). Design:
 <code>plans/2026-10-23-recording-metrics.md</code> (Parts 1 and 2).</p>
+<h3 id="getting-a-machine-onto-the-page">Getting a machine onto the page<a class="headerlink" href="#getting-a-machine-onto-the-page" title="Permanent link">#</a></h3>
+<p>Measure the machine, then upload its rows to the performance store (S3, one object per row).</p>
+<div class="admonition note">
+<p class="admonition-title">Uploaded rows are not on the pages yet</p>
+<p>An upload reaches the bucket now, but the pages show it only after the docs build starts
+reading the bucket (sub-plan 5 of <code>plans/2026-12-12-performance-data-in-s3.md</code>). Until that
+cutover the pages are built from git: they show the rows already in
+<code>quality/replay-ledger/</code>, and nothing measured since.</p>
+</div>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>aws<span class="w"> </span>login<span class="w"> </span>--region<span class="w"> </span>us-east-1<span class="w"> </span>--profile<span class="w"> </span>glitchygames<span class="w">   </span><span class="c1"># when the session has expired</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>nox<span class="w"> </span>-s<span class="w"> </span>measure-staged<span class="w">                                  </span><span class="c1"># sync, measure what is lacking, upload</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>nox<span class="w"> </span>-s<span class="w"> </span>measure-staged<span class="w"> </span>--<span class="w"> </span>--no-upload<span class="w">                   </span><span class="c1"># measure into the outbox only</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>nox<span class="w"> </span>-s<span class="w"> </span>performance-upload<span class="w">                              </span><span class="c1"># upload what an earlier run left</span>
+</span></code></pre></div>
+<ul>
+<li>The account and the bucket come from <code>GLITCHYGAMES_AWS_ACCOUNT_ID</code> and
+  <code>GLITCHYGAMES_PERFORMANCE_BUCKET</code> (set them in <code>.envrc.local</code>); a missing one fails before
+  anything is measured and names the variable. Neither value is ever printed.</li>
+<li><code>measure-staged</code> first mirrors this machine's rows for the code tree into
+  <code>.cache/performance-rows</code> (skipped with a notice when you are logged out or offline), measures
+  only the recordings that mirror and the outbox lack into <code>.cache/performance-outbox</code>, then
+  uploads the outbox. Both folders sit under the already-ignored <code>.cache</code>.</li>
+<li>Offline or logged out at the end of a long measurement loses nothing: the rows stay in the
+  outbox, the message names <code>nox -s performance-upload</code>, and the exit status is non-zero. Log in
+  and run that session. A row file leaves the outbox only once every row in it is stored; a row
+  already stored with the same bytes is a no-op, and a different row under the same key is
+  refused (rows are never replaced).</li>
+<li>The outbox belongs to the checkout (each worktree has its own <code>.cache</code>). <code>git worktree
+  remove</code> deletes ignored files without asking, so a worktree's outbox goes with it: run
+  <code>nox -s performance-upload</code> in the worktree, and see it report nothing refused, before you
+  remove it.</li>
+</ul>
 <h2 id="what-logging-costs">What logging costs<a class="headerlink" href="#what-logging-costs" title="Permanent link">#</a></h2>
 <p>A benchmark rebaselines every golden replay and bundled demo headless three times, through the
 same child command <code>glitchygames measure</code> runs: at <code>--log-level warning</code> (the replay tools' level
@@ -4187,7 +4255,7 @@ and a game's default: logging off), at <code>--log-level info</code> (what a bug
 with) and at <code>--log-level debug</code> (everything on). It is not part of the test run (<code>nox -s test</code>;
 it takes under a minute), but <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> runs it with the other benchmarks in the macOS job's
 <code>nox -s performance-test</code>, where a failed rebaseline fails the job. Run it alone with</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/benchmarks/test_logging_cost.py<span class="w"> </span>-o<span class="w"> </span><span class="nv">addopts</span><span class="o">=</span><span class="w"> </span>-p<span class="w"> </span>no:xdist<span class="w"> </span>--benchmark-only<span class="w"> </span>--dummy-only
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/benchmarks/test_logging_cost.py<span class="w"> </span>-o<span class="w"> </span><span class="nv">addopts</span><span class="o">=</span><span class="w"> </span>-p<span class="w"> </span>no:xdist<span class="w"> </span>--benchmark-only<span class="w"> </span>--dummy-only
 </span></code></pre></div>
 <p>or with every other benchmark in <code>nox -s performance-test</code>. It prints two tables and writes them
 to <code>test-results/logging-cost.md</code>:</p>
@@ -4218,7 +4286,7 @@ and <code>tests/test_logger_levels_at_import.py</code> fail on in the ordinary t
 demo (cold and warm) and the ten posters' fast-forward. Like the logging benchmark it runs only
 under <code>--benchmark-only</code> (it skips otherwise), so <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> runs it in <code>nox -s performance-test</code>. Run it
 alone with</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/benchmarks/test_demo_player_benchmarks.py<span class="w"> </span>-o<span class="w"> </span><span class="nv">addopts</span><span class="o">=</span><span class="w"> </span>-p<span class="w"> </span>no:xdist<span class="w"> </span>--benchmark-only<span class="w"> </span>--dummy-only
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/benchmarks/test_demo_player_benchmarks.py<span class="w"> </span>-o<span class="w"> </span><span class="nv">addopts</span><span class="o">=</span><span class="w"> </span>-p<span class="w"> </span>no:xdist<span class="w"> </span>--benchmark-only<span class="w"> </span>--dummy-only
 </span></code></pre></div>
 <p>It prints each demo's builds, each player's frames, loops and effective speed, and the Arcade
 frames the posters took. The numbers of the first run (2026-11-20) are in the engine context
@@ -4244,7 +4312,7 @@ ten-player row is checked against the 11 ms budget in the normal test run.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 24, 2026 13:41:28 UTC">November 24, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 14, 2026 18:37:09 UTC">December 14, 2026</span>
   </span>
 
     
