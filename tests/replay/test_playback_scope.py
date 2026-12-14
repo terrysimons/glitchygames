@@ -34,7 +34,6 @@ from glitchygames.input.devices import (
 )
 from glitchygames.input.input_devices import InputMode
 from glitchygames.input.state import IDLE_INPUT, current_input
-from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
 from glitchygames.randomness import random_stream
 from glitchygames.recording import (
@@ -905,9 +904,7 @@ class TestRecordingDuringAPlayback:
             assert replay_sources.result.frames_replayed == len(session_frames)
 
     @pytest.mark.draws_frames
-    def test_a_session_whose_scope_began_after_a_long_frame_replays_exactly(
-        self, tmp_path, mocker: MockerFixture
-    ):
+    def test_a_session_whose_scope_began_after_a_long_frame_replays_exactly(self, tmp_path):
         """The scope's first frame records the live frame time, which ended the frame before.
 
         The live frame that asks for the playback ends on the live doors: its frame time
@@ -919,18 +916,11 @@ class TestRecordingDuringAPlayback:
         """
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         session_path = tmp_path / 'session.jsonl.gz'
-        live_frame_seconds = mocker.patch.object(
-            LiveSources, 'frame_seconds', return_value=FRAME_SECONDS
-        )
         with running_scene(CountingScene) as manager:
             engine = manager.game_engine
             assert engine is not None
             engine.start_trace_recording(path=session_path)
-            self._play_after_a_long_frame(
-                manager=manager,
-                recording_path=recording_path,
-                live_frame_seconds=live_frame_seconds,
-            )
+            self._play_after_a_long_frame(manager=manager, recording_path=recording_path)
             engine.stop_trace_recording()
         _header, session_frames = recorded_trace(path=session_path)
         scope_start_frame = LIVE_FRAMES_BEFORE
@@ -951,35 +941,27 @@ class TestRecordingDuringAPlayback:
             assert engine is not None
             replay_sources = engine.replay_sources
             assert replay_sources is not None
-            self._play_after_a_long_frame(
-                manager=manager,
-                recording_path=recording_path,
-                live_frame_seconds=live_frame_seconds,
-            )
+            self._play_after_a_long_frame(manager=manager, recording_path=recording_path)
             replay_sources.finish_run()
             assert replay_sources.result.divergence is None
             assert replay_sources.result.frames_replayed == len(session_frames)
 
     @staticmethod
-    def _play_after_a_long_frame(
-        *, manager: Any, recording_path: Path, live_frame_seconds: Any
-    ) -> None:
+    def _play_after_a_long_frame(*, manager: Any, recording_path: Path) -> None:
         """Run live frames, the last of them long, then a playback and live frames after it.
 
         Frames run as start() runs them (``step_finishing``), so the frame clock advances and
         FPS events are posted from each frame's time. The long frame's time is read as it ends
         (the start of the scope's first frame), so the scope begins right after it. The live
-        doors answer with the measurement they are given, which entering the scope gives them
-        again, so the long time stays the answer until the scope's first frame has ended.
+        door is pinned to the long time for that frame and for the scope's first frame, which
+        asks it again on entering.
         """
         step_finishing(manager, frames=LIVE_FRAMES_BEFORE - 1)
-        live_frame_seconds.return_value = LONG_LIVE_FRAME_SECONDS
-        step_finishing(manager)
+        step_finishing(manager, live_frame_seconds=LONG_LIVE_FRAME_SECONDS)
         start_playback_from_recording(
             manager=manager, path=recording_path, then=active_counting_scene(manager)
         )
-        step_finishing(manager)
-        live_frame_seconds.return_value = FRAME_SECONDS
+        step_finishing(manager, live_frame_seconds=LONG_LIVE_FRAME_SECONDS)
         step_finishing(manager, frames=SHORT_RECORDED_FRAMES - 1 + LIVE_FRAMES_AFTER)
         assert manager.playback_session is None
         result = manager.last_playback_result
@@ -3848,7 +3830,6 @@ class TestScenesThatBeganMidRun:
         switch tick leaves an FPS event queued for the scene's first logic frame, the other
         none; both need the recorded FPS timer.
         """
-        mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
         mocker.patch.object(SwitchingCountingScene, 'SWITCH_TICK', switch_tick)
         header, frames = record_switching_session(
             tmp_path=tmp_path,
