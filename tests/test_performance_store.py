@@ -9,12 +9,19 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import boto3
 import pytest
-from botocore.exceptions import ClientError, ProfileNotFound
+from botocore.exceptions import (
+    ClientError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    ProfileNotFound,
+    UnknownCredentialError,
+)
 from scripts import performance_store
 from scripts.performance_store import (
     ACCOUNT_VARIABLE,
@@ -359,6 +366,19 @@ def test_every_s3_request_names_the_expected_bucket_owner(mocker: MockerFixture)
     assert client.put_object.call_args.kwargs['IfNoneMatch'] == '*'
 
 
+def test_the_put_asks_for_a_sha256_checksum_and_the_head_returns_it(mocker: MockerFixture) -> None:
+    """Task 3's same-body check needs the stored SHA-256: put writes it, head must ask for it."""
+    client = patched_session(mocker=mocker).return_value.client.return_value
+    client.head_object.return_value = {}
+    bucket = open_bucket(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    bucket.put_if_absent(key='k', body=b'row')
+    bucket.sha256_of(key='k')
+
+    assert client.put_object.call_args.kwargs['ChecksumAlgorithm'] == 'SHA256'
+    assert client.head_object.call_args.kwargs['ChecksumMode'] == 'ENABLED'
+
+
 def test_the_boto3_bucket_follows_continuation_tokens(mocker: MockerFixture) -> None:
     """The boto3 bucket follows continuation tokens."""
     client = patched_session(mocker=mocker).return_value.client.return_value
@@ -380,21 +400,21 @@ def test_the_boto3_bucket_maps_s3_answers(mocker: MockerFixture) -> None:
     client.put_object.side_effect = client_error(code='PreconditionFailed')
     assert bucket.put_if_absent(key='k', body=b'') is False
     client.put_object.side_effect = client_error(code='AccessDenied')
-    with pytest.raises(ClientError):
+    with pytest.raises(performance_store.StoreRequestError, match='AccessDenied'):
         bucket.put_if_absent(key='k', body=b'')
 
     client.get_object.side_effect = client_error(code='NoSuchKey')
     with pytest.raises(MissingRowError):
         bucket.get(key='k')
     client.get_object.side_effect = client_error(code='AccessDenied')
-    with pytest.raises(ClientError):
+    with pytest.raises(performance_store.StoreRequestError, match='AccessDenied'):
         bucket.get(key='k')
 
     client.head_object.side_effect = client_error(code='404')
     with pytest.raises(MissingRowError):
         bucket.sha256_of(key='k')
     client.head_object.side_effect = client_error(code='AccessDenied')
-    with pytest.raises(ClientError):
+    with pytest.raises(performance_store.StoreRequestError, match='AccessDenied'):
         bucket.sha256_of(key='k')
 
     client.head_object.side_effect = None
@@ -431,7 +451,6 @@ def test_botocore_ignores_environment_keys_when_a_profile_is_named(
             'AWS_SHARED_CREDENTIALS_FILE': str(credentials_file),
         },
     )
-    mocker.patch.dict(os.environ, clear=False)
     os.environ.pop('AWS_PROFILE', None)
 
     session_spy = mocker.spy(boto3, 'Session')
@@ -443,20 +462,28 @@ def test_botocore_ignores_environment_keys_when_a_profile_is_named(
     assert resolved.access_key == 'profilekey'
 
 
-def test_web_identity_needs_circlecis_variables(mocker: MockerFixture) -> None:
-    """Web identity needs circlecis variables."""
-    mocker.patch.dict(os.environ, {'AWS_WEB_IDENTITY_TOKEN_FILE': '/token'})
-    os.environ.pop('AWS_ROLE_ARN', None)
+@pytest.mark.parametrize('unset', ['AWS_ROLE_ARN', 'AWS_WEB_IDENTITY_TOKEN_FILE'])
+@pytest.mark.parametrize('how', ['absent', 'empty'])
+def test_web_identity_needs_circlecis_variables(
+    mocker: MockerFixture, unset: str, how: str
+) -> None:
+    """Each of the two variables is refused by name, whether absent or empty."""
+    variables = {'AWS_ROLE_ARN': 'arn-placeholder', 'AWS_WEB_IDENTITY_TOKEN_FILE': '/token'}
+    mocker.patch.dict(os.environ, variables)
+    if how == 'empty':
+        os.environ[unset] = ''
+    else:
+        del os.environ[unset]
     session_class = patched_session(mocker=mocker)
 
-    with pytest.raises(CredentialsUnavailableError, match='AWS_ROLE_ARN'):
+    with pytest.raises(CredentialsUnavailableError, match=unset):
         open_bucket(store_target=fake_target(), credentials=CredentialSource.WEB_IDENTITY)
 
     session_class.assert_not_called()
 
 
 def test_web_identity_uses_the_region_and_no_profile(mocker: MockerFixture) -> None:
-    """Web identity uses the region and no profile."""
+    """The web-identity session names the region and no profile."""
     mocker.patch.dict(
         os.environ, {'AWS_ROLE_ARN': 'arn-placeholder', 'AWS_WEB_IDENTITY_TOKEN_FILE': '/token'}
     )
@@ -464,7 +491,33 @@ def test_web_identity_uses_the_region_and_no_profile(mocker: MockerFixture) -> N
 
     check_account(store_target=fake_target(), credentials=CredentialSource.WEB_IDENTITY)
 
-    session_class.assert_called_once_with(region_name='us-east-1')
+    assert session_class.call_args.kwargs['region_name'] == 'us-east-1'
+    assert 'profile_name' not in session_class.call_args.kwargs
+
+
+def test_web_identity_is_the_provider_used_whatever_keys_the_shell_exports(
+    mocker: MockerFixture,
+) -> None:
+    """Exported access keys must not win: the chain has no environment provider."""
+    mocker.patch.dict(
+        os.environ,
+        {
+            'AWS_ACCESS_KEY_ID': 'stale',
+            'AWS_SECRET_ACCESS_KEY': 'stale',
+            'AWS_ROLE_ARN': 'arn-placeholder',
+            'AWS_WEB_IDENTITY_TOKEN_FILE': '/token',
+        },
+    )
+    session_class = patched_session(mocker=mocker)
+
+    performance_store.make_session(credentials=CredentialSource.WEB_IDENTITY)
+
+    resolver = session_class.call_args.kwargs['botocore_session'].get_component(
+        'credential_provider'
+    )
+    assert resolver.get_provider('assume-role-with-web-identity') is not None
+    with pytest.raises(UnknownCredentialError):
+        resolver.get_provider('env')
 
 
 def test_the_store_and_the_stack_read_the_same_variable() -> None:
@@ -514,3 +567,118 @@ def test_the_fake_reports_the_stored_checksum_and_missing_keys() -> None:
         'sha256_of',
         'get',
     ]
+
+
+CREDENTIAL_FAILURES = [
+    NoCredentialsError(),
+    client_error(code='ExpiredToken'),
+    client_error(code='InvalidClientTokenId'),
+]
+OTHER_FAILURES = [
+    EndpointConnectionError(endpoint_url=f'https://{BUCKET_NAME}.s3.amazonaws.com/'),
+    client_error(code='InternalFailure'),
+]
+
+
+def make_failing_bucket(*, mocker: MockerFixture, failure: Exception) -> Mock:
+    """Open a bucket over a client whose every call raises the failure.
+
+    Returns:
+        The client mock.
+    """
+    client = patched_session(mocker=mocker).return_value.client.return_value
+    for method in ('put_object', 'get_object', 'list_objects_v2', 'head_object'):
+        getattr(client, method).side_effect = failure
+    return client
+
+
+@pytest.mark.parametrize('failure', CREDENTIAL_FAILURES)
+def test_login_advice_is_given_for_credential_errors_of_the_profile(
+    mocker: MockerFixture, failure: Exception
+) -> None:
+    """A missing or expired profile credential says how to log in."""
+    session_class = patched_session(mocker=mocker)
+    session_class.return_value.client.return_value.get_caller_identity.side_effect = failure
+
+    with pytest.raises(CredentialsUnavailableError, match=LOGIN_ADVICE):
+        check_account(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+
+@pytest.mark.parametrize('failure', CREDENTIAL_FAILURES)
+def test_web_identity_credential_errors_get_no_local_login_advice(
+    mocker: MockerFixture, failure: Exception
+) -> None:
+    """CircleCI has no `aws login`: the refusal names the source and gives no such advice."""
+    mocker.patch.dict(
+        os.environ, {'AWS_ROLE_ARN': 'arn-placeholder', 'AWS_WEB_IDENTITY_TOKEN_FILE': '/token'}
+    )
+    session_class = patched_session(mocker=mocker)
+    session_class.return_value.client.return_value.get_caller_identity.side_effect = failure
+
+    with pytest.raises(CredentialsUnavailableError) as refusal:
+        check_account(store_target=fake_target(), credentials=CredentialSource.WEB_IDENTITY)
+
+    assert 'aws login' not in str(refusal.value)
+    assert 'web-identity' in str(refusal.value)
+
+
+@pytest.mark.parametrize('failure', OTHER_FAILURES)
+@pytest.mark.parametrize('credentials', list(CredentialSource))
+def test_a_network_or_sts_error_says_what_happened_without_login_advice(
+    mocker: MockerFixture, failure: Exception, credentials: CredentialSource
+) -> None:
+    """Only credential errors get the advice; the others name the operation and the error."""
+    mocker.patch.dict(
+        os.environ, {'AWS_ROLE_ARN': 'arn-placeholder', 'AWS_WEB_IDENTITY_TOKEN_FILE': '/token'}
+    )
+    session_class = patched_session(mocker=mocker)
+    session_class.return_value.client.return_value.get_caller_identity.side_effect = failure
+
+    with pytest.raises(performance_store.StoreRequestError) as refusal:
+        check_account(store_target=fake_target(), credentials=credentials)
+
+    message = str(refusal.value)
+    assert 'sts get-caller-identity' in message
+    assert type(failure).__name__ in message or 'InternalFailure' in message
+    assert 'aws login' not in message
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        EndpointConnectionError(endpoint_url=f'https://{BUCKET_NAME}.s3.amazonaws.com/k'),
+        ClientError(
+            {
+                'Error': {
+                    'Code': 'AccessDenied',
+                    'Message': f'bucket {BUCKET_NAME} account {STORE_ACCOUNT}',
+                }
+            },
+            'Operation',
+        ),
+    ],
+    ids=['connection', 'client'],
+)
+def test_no_raised_error_holds_the_bucket_or_the_account(
+    mocker: MockerFixture, failure: Exception
+) -> None:
+    """Our errors name the operation and the key, never the bucket or account, even chained."""
+    make_failing_bucket(mocker=mocker, failure=failure)
+    bucket = open_bucket(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+    calls = {
+        'put': lambda: bucket.put_if_absent(key='the/key', body=b''),
+        'get': lambda: bucket.get(key='the/key'),
+        'head': lambda: bucket.sha256_of(key='the/key'),
+        'list': lambda: bucket.list_keys(prefix='the/'),
+    }
+
+    for operation, call in calls.items():
+        with pytest.raises(performance_store.StoreRequestError) as refusal:
+            call()
+        printed = ''.join(traceback.format_exception(refusal.value))
+        assert BUCKET_NAME not in printed
+        assert STORE_ACCOUNT not in printed
+        assert refusal.value.__cause__ is None
+        assert refusal.value.__suppress_context__
+        assert str(refusal.value).startswith(operation)
+        assert 'the/' in str(refusal.value)

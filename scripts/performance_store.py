@@ -28,6 +28,16 @@ The target and the credentials (the plan's Global Constraints):
   ``AWS_SECRET_ACCESS_KEY`` exported by a shell are ignored (the one exception, per that
   comment, is all three of those and ``AWS_PROFILE`` set, which a profile named in code is not).
   ``boto3.Session(profile_name=...)`` sets that explicit profile.
+- In CircleCI (``CredentialSource.WEB_IDENTITY``) there is no profile, and the default chain puts
+  the environment provider first, so ``make_session`` removes it from the chain
+  (the session's ``credential_provider`` component, ``remove('env')``): web identity
+  (``AWS_ROLE_ARN`` and ``AWS_WEB_IDENTITY_TOKEN_FILE``) is the provider used whatever keys are
+  exported.
+- Our errors (``StoreRequestError``, ``CredentialsUnavailableError``) name the operation and the
+  key (or prefix) and never the bucket or the account, and are raised ``from None`` so botocore's
+  message (which holds the endpoint URL, so the bucket) stays out of the traceback. botocore's own
+  DEBUG logging does name the bucket (and sends the owner header), so ``botocore`` and ``boto3``
+  loggers must stay above DEBUG wherever the store runs.
 """
 
 from __future__ import annotations
@@ -35,11 +45,21 @@ from __future__ import annotations
 import base64
 import os
 import re
+from contextlib import contextmanager
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
 import boto3
-from botocore.exceptions import BotoCoreError, ClientError
+import botocore.session
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    CredentialRetrievalError,
+    NoCredentialsError,
+    PartialCredentialsError,
+    SSOError,
+    TokenRetrievalError,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 from glitchygames.recording_metrics import LedgerRow, file_name_part
@@ -47,7 +67,7 @@ from glitchygames.replay import processing
 from glitchygames.replay.tools import measure
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Generator, Mapping
 
 REGION: Final = 'us-east-1'
 PROFILE_NAME: Final = 'glitchygames'
@@ -59,6 +79,22 @@ LOGIN_COMMAND: Final = f'aws login --region {REGION} --profile {PROFILE_NAME}'
 WHERE_TO_SET: Final = '.envrc.local locally, or the CircleCI context'
 PRECONDITION_FAILED_CODES: Final = frozenset({'PreconditionFailed', '412'})
 MISSING_KEY_CODES: Final = frozenset({'NoSuchKey', 'NotFound', '404'})
+# What the credentials' own failures look like (botocore exceptions and STS/S3 error codes)
+CREDENTIAL_ERRORS: Final = (
+    NoCredentialsError,
+    PartialCredentialsError,
+    CredentialRetrievalError,
+    TokenRetrievalError,
+    SSOError,
+)
+CREDENTIAL_ERROR_CODES: Final = frozenset({
+    'ExpiredToken',
+    'ExpiredTokenException',
+    'InvalidClientTokenId',
+    'InvalidAccessKeyId',
+    'UnrecognizedClientException',
+    'InvalidToken',
+})
 
 ROWS_PREFIX = 'replay-rows/v1/'
 HISTORY_TREE = 'history'
@@ -248,6 +284,26 @@ class ClientSession(Protocol):
         ...
 
 
+class CredentialChain(Protocol):
+    """botocore's ``CredentialResolver``: the providers tried in order."""
+
+    def remove(self, name: str) -> bool:
+        """Drop a provider from the chain."""
+        ...
+
+
+class BotocoreSession(Protocol):
+    """The slice of ``botocore.session.Session`` the store uses."""
+
+    def set_config_variable(self, logical_name: str, value: object) -> None:
+        """Set a configuration variable."""
+        ...
+
+    def get_component(self, name: str) -> object:
+        """Return a component (built on first use, then kept)."""
+        ...
+
+
 class ReadableBody(Protocol):
     """A response body (botocore's ``StreamingBody``)."""
 
@@ -258,6 +314,25 @@ class ReadableBody(Protocol):
 
 class MissingTargetSettingError(RuntimeError):
     """A setting naming the store's target is unset, empty or malformed."""
+
+
+class StoreRequestError(RuntimeError):
+    """A request to the bucket (or STS) failed.
+
+    The message names the operation, the key and what happened (the error code, or the kind of
+    error), never the bucket or the account.
+
+    Attributes:
+        operation: ``put``, ``get``, ``head``, ``list`` or ``sts get-caller-identity``.
+        reason: The S3 or STS error code, or the name of botocore's error class.
+
+    """
+
+    def __init__(self, *, operation: str, subject: str, reason: str) -> None:
+        """Build the message from the operation, its key or prefix, and the reason."""
+        super().__init__(f'{operation} {subject}: {reason}'.rstrip())
+        self.operation = operation
+        self.reason = reason
 
 
 class WrongAccountError(RuntimeError):
@@ -372,7 +447,13 @@ def make_session(*, credentials: CredentialSource) -> ClientSession:
     if unset:
         message = f'web-identity credentials need {", ".join(unset)} (CircleCI sets them)'
         raise CredentialsUnavailableError(message)
-    return cast('ClientSession', boto3.Session(region_name=REGION))
+    # The default chain tries exported access keys before web identity: drop them from it
+    botocore_session = cast('BotocoreSession', botocore.session.Session())
+    botocore_session.set_config_variable('region', REGION)
+    cast('CredentialChain', botocore_session.get_component('credential_provider')).remove('env')
+    return cast(
+        'ClientSession', boto3.Session(botocore_session=botocore_session, region_name=REGION)
+    )
 
 
 def error_code(*, error: ClientError) -> str:
@@ -384,6 +465,36 @@ def error_code(*, error: ClientError) -> str:
     """
     response = cast('Mapping[str, Mapping[str, str]]', error.response)
     return response.get('Error', {}).get('Code', '')
+
+
+def reason_for(*, error: BotoCoreError | ClientError) -> str:
+    """Return what to say happened: the error code, or the name of botocore's error class.
+
+    Never botocore's message: for a connection error it holds the endpoint URL (the bucket).
+
+    Returns:
+        The reason.
+
+    """
+    if isinstance(error, ClientError):
+        return error_code(error=error) or type(error).__name__
+    return type(error).__name__
+
+
+@contextmanager
+def translating_errors(*, operation: str, subject: str) -> Generator[None]:
+    """Turn botocore's errors into ``StoreRequestError`` with a message free of the bucket.
+
+    Raises:
+        StoreRequestError: botocore or S3 failed.
+
+    """
+    try:
+        yield
+    except (BotoCoreError, ClientError) as error:
+        raise StoreRequestError(
+            operation=operation, subject=subject, reason=reason_for(error=error)
+        ) from None
 
 
 def raise_if_missing(*, error: ClientError, key: str) -> None:
@@ -409,27 +520,29 @@ class Boto3RowBucket:
         }
 
     def put_if_absent(self, *, key: str, body: bytes) -> bool:
-        """Store the body unless the key exists (``If-None-Match: *``).
+        """Store the body unless the key exists (``If-None-Match: *``), with a SHA-256 checksum.
 
         Returns:
             False when S3 answers 412.
 
         Raises:
-            ClientError: Any other refusal.
+            ClientError: An S3 refusal other than the one answered; ``translating_errors``
+                turns it into a ``StoreRequestError``.
 
         """
-        try:
-            self._client.put_object(
-                **self._request,
-                Key=key,
-                Body=body,
-                IfNoneMatch='*',
-                ChecksumAlgorithm='SHA256',
-            )
-        except ClientError as error:
-            if error_code(error=error) in PRECONDITION_FAILED_CODES:
-                return False
-            raise
+        with translating_errors(operation='put', subject=key):
+            try:
+                self._client.put_object(
+                    **self._request,
+                    Key=key,
+                    Body=body,
+                    IfNoneMatch='*',
+                    ChecksumAlgorithm='SHA256',
+                )
+            except ClientError as error:
+                if error_code(error=error) in PRECONDITION_FAILED_CODES:
+                    return False
+                raise
         return True
 
     def get(self, *, key: str) -> bytes:
@@ -441,15 +554,17 @@ class Boto3RowBucket:
             The body.
 
         Raises:
-            ClientError: Any refusal but a missing key.
+            ClientError: An S3 refusal other than the one answered; ``translating_errors``
+                turns it into a ``StoreRequestError``.
 
         """
-        try:
-            response = self._client.get_object(**self._request, Key=key)
-        except ClientError as error:
-            raise_if_missing(error=error, key=key)
-            raise
-        return cast('ReadableBody', response['Body']).read()
+        with translating_errors(operation='get', subject=key):
+            try:
+                response = self._client.get_object(**self._request, Key=key)
+            except ClientError as error:
+                raise_if_missing(error=error, key=key)
+                raise
+            return cast('ReadableBody', response['Body']).read()
 
     def list_keys(self, *, prefix: str) -> list[str]:
         """Return every key under the prefix, following the continuation tokens.
@@ -460,13 +575,16 @@ class Boto3RowBucket:
         """
         keys: list[str] = []
         continuation: dict[str, str] = {}
-        while True:
-            response = self._client.list_objects_v2(**self._request, Prefix=prefix, **continuation)
-            entries = cast('list[Mapping[str, str]]', response.get('Contents', []))
-            keys.extend(entry['Key'] for entry in entries)
-            if not response.get('IsTruncated'):
-                return keys
-            continuation = {'ContinuationToken': str(response['NextContinuationToken'])}
+        with translating_errors(operation='list', subject=prefix):
+            while True:
+                response = self._client.list_objects_v2(
+                    **self._request, Prefix=prefix, **continuation
+                )
+                entries = cast('list[Mapping[str, str]]', response.get('Contents', []))
+                keys.extend(entry['Key'] for entry in entries)
+                if not response.get('IsTruncated'):
+                    return keys
+                continuation = {'ContinuationToken': str(response['NextContinuationToken'])}
 
     def sha256_of(self, *, key: str) -> str | None:
         """Return the object's stored SHA-256 checksum, hex.
@@ -477,16 +595,20 @@ class Boto3RowBucket:
             The checksum, or None when the object has none.
 
         Raises:
-            ClientError: Any refusal but a missing key.
+            ClientError: An S3 refusal other than the one answered; ``translating_errors``
+                turns it into a ``StoreRequestError``.
 
         """
-        try:
-            response = self._client.head_object(**self._request, Key=key, ChecksumMode='ENABLED')
-        except ClientError as error:
-            raise_if_missing(error=error, key=key)
-            raise
-        checksum = response.get('ChecksumSHA256')
-        return None if checksum is None else base64.b64decode(str(checksum)).hex()
+        with translating_errors(operation='head', subject=key):
+            try:
+                response = self._client.head_object(
+                    **self._request, Key=key, ChecksumMode='ENABLED'
+                )
+            except ClientError as error:
+                raise_if_missing(error=error, key=key)
+                raise
+            checksum = response.get('ChecksumSHA256')
+            return None if checksum is None else base64.b64decode(str(checksum)).hex()
 
 
 def open_bucket(*, store_target: StoreTarget, credentials: CredentialSource) -> RowBucket:
@@ -500,12 +622,26 @@ def open_bucket(*, store_target: StoreTarget, credentials: CredentialSource) -> 
     return Boto3RowBucket(session=session, store_target=store_target)
 
 
+def is_credential_error(*, error: BotoCoreError | ClientError) -> bool:
+    """Whether the error says the credentials are missing, expired or invalid.
+
+    Returns:
+        True for a credential failure, False for a network or service one.
+
+    """
+    if isinstance(error, ClientError):
+        return error_code(error=error) in CREDENTIAL_ERROR_CODES
+    return isinstance(error, CREDENTIAL_ERRORS)
+
+
 def check_account(*, store_target: StoreTarget, credentials: CredentialSource) -> None:
     """Refuse unless the credentials belong to the target's account (``sts get-caller-identity``).
 
     Raises:
         WrongAccountError: The accounts differ (neither number is in the message).
-        CredentialsUnavailableError: The credentials are missing or expired.
+        CredentialsUnavailableError: The credentials are missing or expired (the profile source
+            adds how to log in).
+        StoreRequestError: STS failed for another reason (network, service).
 
     """
     session = make_session(credentials=credentials)
@@ -513,11 +649,17 @@ def check_account(*, store_target: StoreTarget, credentials: CredentialSource) -
         sts = cast('StsClient', session.client('sts'))
         identity = sts.get_caller_identity()
     except (BotoCoreError, ClientError) as error:
+        if not is_credential_error(error=error):
+            raise StoreRequestError(
+                operation='sts get-caller-identity',
+                subject='',
+                reason=reason_for(error=error),
+            ) from None
+        advice = f': run {LOGIN_COMMAND}' if credentials is CredentialSource.PROFILE else ''
         message = (
-            f'the {credentials.value} credentials could not be used (missing or expired): '
-            f'run {LOGIN_COMMAND}'
+            f'the {credentials.value} credentials could not be used (missing or expired){advice}'
         )
-        raise CredentialsUnavailableError(message) from error
+        raise CredentialsUnavailableError(message) from None
     if identity.get('Account') != store_target.account_id:
         message = (
             f"the credentials are for a different account than the store's ({ACCOUNT_VARIABLE}); "

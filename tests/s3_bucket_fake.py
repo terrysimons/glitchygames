@@ -5,8 +5,9 @@ Built from S3's contract, not from what a caller assumes:
 - A put with ``If-None-Match: *`` fails with 412 (``PreconditionFailed``) when the key exists;
   ``put_if_absent`` reports that as False.
 - ``ListObjectsV2`` returns at most 1,000 keys a page, in UTF-8 binary order of the key, and a
-  continuation token while more remain. ``list_keys`` follows the pages itself, so the pages are
-  counted in ``calls`` and a caller's own paging would be exercised.
+  continuation token while more remain. ``list_keys`` follows the pages itself (the caller sees
+  the whole list, as with ``Boto3RowBucket``), so paging is exercised here: each page is a
+  ``list_page`` entry in ``calls``, and a test can count them.
 - ``sha256_of`` is the object's stored SHA-256 checksum (hex here; S3 sends it base64).
 """
 
