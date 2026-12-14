@@ -772,12 +772,6 @@ class TestTheMouseCursorIsTheGamesAfterTheCanvasHidesIt:
     showed it only on a motion event outside the canvas, which a dialog over it never gets.
     """
 
-    @pytest.fixture(autouse=True)
-    def the_cursor_is_shown_after_the_test(self):
-        """Show the cursor again after the test, as SDL starts."""
-        yield
-        pygame.mouse.set_visible(True)
-
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('dialog', ['save', 'load', 'new'])
     def test_a_dialog_opened_over_the_canvas_shows_the_cursor(self, tmp_path, dialog):
@@ -804,17 +798,23 @@ class TestTheMouseCursorIsTheGamesAfterTheCanvasHidesIt:
     def test_the_cursor_the_game_had_hidden_stays_hidden_after_the_canvas_is_left(self, tmp_path):
         with _editor_with_a_file_opened(tmp_path) as editor:
             pygame.mouse.set_visible(False)
-            canvas = editor.scene.canvas
-            editor.run_frame(
-                pygame.event.Event(
-                    pygame.MOUSEMOTION, pos=canvas.rect.center, rel=(1, 1), buttons=(0, 0, 0)
+            try:
+                canvas = editor.scene.canvas
+                editor.run_frame(
+                    pygame.event.Event(
+                        pygame.MOUSEMOTION, pos=canvas.rect.center, rel=(1, 1), buttons=(0, 0, 0)
+                    )
                 )
-            )
-            editor.run_frame(
-                pygame.event.Event(pygame.MOUSEMOTION, pos=(0, 0), rel=(-1, -1), buttons=(0, 0, 0))
-            )
+                editor.run_frame(
+                    pygame.event.Event(
+                        pygame.MOUSEMOTION, pos=(0, 0), rel=(-1, -1), buttons=(0, 0, 0)
+                    )
+                )
 
-            assert pygame.mouse.get_visible() is False
+                assert pygame.mouse.get_visible() is False
+            finally:
+                # The game's own hidden cursor survived; showing it again is the test's job
+                pygame.mouse.set_visible(True)
 
     @pytest.mark.draws_frames
     def test_ending_the_hover_over_the_canvas_shows_the_cursor(self, tmp_path):
@@ -886,3 +886,20 @@ class TestTheMouseCursorIsTheGamesAfterTheCanvasHidesIt:
 
             assert debug_text.is_active is False
             assert holds_input_focus(holder=debug_text) is False
+
+    @pytest.mark.draws_frames
+    def test_the_editors_cleanup_ends_the_hover_and_shows_the_cursor(self, tmp_path):
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            editor.run_frame(
+                pygame.event.Event(
+                    pygame.MOUSEMOTION,
+                    pos=editor.scene.canvas.rect.center,
+                    rel=(1, 1),
+                    buttons=(0, 0, 0),
+                )
+            )
+            assert pygame.mouse.get_visible() is False
+
+            editor.scene.cleanup()
+
+            assert pygame.mouse.get_visible() is True

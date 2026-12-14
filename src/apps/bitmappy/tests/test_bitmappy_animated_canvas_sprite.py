@@ -48,18 +48,6 @@ BLACK_RGBA = (0, 0, 0, 255)
 RED_RGB = (255, 0, 0)
 
 
-@pytest.fixture
-def restore_mouse_cursor():
-    """Show the real mouse cursor again after a test that hovers the canvas (it hides it).
-
-    Yields:
-        None: Control returns to the test while the cursor may be hidden.
-
-    """
-    yield
-    pygame.mouse.set_visible(True)
-
-
 class CanvasConfig(NamedTuple):
     """Configuration for creating an AnimatedCanvasSprite in tests."""
 
@@ -1652,7 +1640,7 @@ class TestMouseEditing:
         assert 'animated_sprite_update' in parent_scene.film_strip_coordinator.names()
         assert canvas.dirty == 1
 
-    def test_mouse_motion_tracks_hover_in_and_out(self, restore_mouse_cursor):
+    def test_mouse_motion_tracks_hover_in_and_out(self):
         """Hovering shows the pixel under the mouse and hides the cursor until leaving."""
         canvas, _ = _make_real_canvas()
 
@@ -2623,7 +2611,6 @@ class TestHoverEdges:
 
     def test_moving_over_the_border_without_a_hovered_pixel_keeps_it_clear(
         self,
-        restore_mouse_cursor,
     ):
         """Over the canvas but off the pixel grid, with no hovered pixel, nothing is redrawn."""
         canvas, _ = _make_real_canvas()
@@ -2635,8 +2622,9 @@ class TestHoverEdges:
 
         assert canvas.hovered_pixel is None
         assert canvas.dirty == 0
+        canvas.end_hover()
 
-    def test_motion_within_the_hovered_pixel_does_not_redraw(self, restore_mouse_cursor):
+    def test_motion_within_the_hovered_pixel_does_not_redraw(self):
         """Moving inside the pixel already outlined changes nothing, so nothing is redrawn."""
         canvas, _ = _make_real_canvas()
         canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
@@ -2647,8 +2635,9 @@ class TestHoverEdges:
 
         assert canvas.hovered_pixel == (1, 2)
         assert canvas.dirty == 0
+        canvas.end_hover()
 
-    def test_moving_to_a_new_pixel_redraws(self, restore_mouse_cursor):
+    def test_moving_to_a_new_pixel_redraws(self):
         """Moving onto another pixel outlines it, and the canvas redraws once."""
         canvas, _ = _make_real_canvas()
         canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
@@ -2658,8 +2647,9 @@ class TestHoverEdges:
 
         assert canvas.hovered_pixel == (2, 2)
         assert canvas.dirty == 1
+        canvas.end_hover()
 
-    def test_leaving_the_canvas_clears_the_outline(self, restore_mouse_cursor):
+    def test_leaving_the_canvas_clears_the_outline(self):
         """Leaving the canvas clears the hovered pixel and redraws without the outline."""
         canvas, _ = _make_real_canvas()
         canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
@@ -2671,18 +2661,21 @@ class TestHoverEdges:
         assert canvas.is_hovered is False
         assert canvas.dirty == 1
 
-    def test_moving_elsewhere_while_not_hovering_changes_nothing(self, restore_mouse_cursor):
+    def test_moving_elsewhere_while_not_hovering_changes_nothing(self):
         """Outside the canvas, with no hover state to clear, nothing is redrawn."""
         canvas, _ = _make_real_canvas()
         canvas.dirty = 0
         # A cursor hidden by something else stays hidden: the canvas does not show it
         pygame.mouse.set_visible(False)
+        try:
+            canvas.on_mouse_motion_event(_event_at(x=0, y=0))
 
-        canvas.on_mouse_motion_event(_event_at(x=0, y=0))
-
-        assert canvas.is_hovered is False
-        assert canvas.dirty == 0
-        assert pygame.mouse.get_visible() is False
+            assert canvas.is_hovered is False
+            assert canvas.dirty == 0
+            assert pygame.mouse.get_visible() is False
+        finally:
+            # The test's own hidden cursor is the test's to show again
+            pygame.mouse.set_visible(True)
 
 
 class TestCanvasSurfacesWithShortPixels:

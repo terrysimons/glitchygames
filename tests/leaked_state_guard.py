@@ -180,7 +180,8 @@ def watch_mouse_cursor_visibility() -> LeakCheck:
     """
 
     def check() -> list[str]:
-        # A test that quit pygame left no cursor to show
+        # Safe to skip with the display down: quitting the display (or pygame) brings the cursor
+        # back shown (measured on the dummy and cocoa drivers), so there is nothing to leak
         if not pygame.display.get_init() or pygame.mouse.get_visible():
             return []
         return ['the mouse cursor was shown and is hidden']
