@@ -15,8 +15,10 @@ import pytest
 from glitchygames import code_tree
 from glitchygames.code_tree import (
     CodeTreePaths,
+    LandedHistoryError,
     commit_code_tree,
     commit_has_landed,
+    landed_commits,
     landed_ref_exists,
     landed_row_files,
     staged_code_tree,
@@ -501,3 +503,104 @@ def test_the_landed_ref_is_the_projects_own(repository):
     assert landed_ref_exists(repository=repository, landed_ref='upstream/trunk')
     assert commit_has_landed(repository=repository, commit=commit, landed_ref='upstream/trunk')
     assert not landed_ref_exists(repository=repository, landed_ref=LANDED_REF)
+
+
+def test_landed_commits_lists_every_commit_on_the_landed_ref_with_its_date(repository):
+    """Three commits on the landed ref, each with its date; a branch commit is left out."""
+    for number in (2, 3):
+        write(repository=repository, relative_path='README.md', text=f'# commit {number}\n')
+        git(repository=repository, arguments=['commit', '--quiet', '-m', f'Commit {number}'])
+    landed = git(repository=repository, arguments=['rev-parse', 'HEAD'])
+    git(repository=repository, arguments=['update-ref', 'refs/remotes/origin/main', landed])
+    write(repository=repository, relative_path='README.md', text='# branch work\n')
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Branch'])
+    expected_hashes = git(repository=repository, arguments=['rev-list', 'origin/main']).splitlines()
+
+    commits = landed_commits(repository=repository, landed_ref=LANDED_REF)
+
+    assert set(commits) == set(expected_hashes)
+    assert len(commits) == 3
+    for commit, committed_at in commits.items():
+        assert committed_at == git(
+            repository=repository, arguments=['show', '-s', '--format=%cI', commit]
+        )
+
+
+def test_landed_commits_refuses_a_missing_landed_ref_naming_it(repository):
+    """A fresh clone may lack the ref: refused, never read as nothing having landed."""
+    with pytest.raises(LandedHistoryError, match=f'{LANDED_REF}.*git fetch'):
+        landed_commits(repository=repository, landed_ref=LANDED_REF)
+
+
+def test_both_landed_history_refusals_are_runtime_errors(repository):
+    """So a caller that catches git failures broadly still catches them."""
+    assert issubclass(LandedHistoryError, RuntimeError)
+
+
+def test_landed_commits_refuses_a_shallow_clone(repository, tmp_path_factory):
+    """A shallow clone's log stops at its depth: refused, naming the fix."""
+    write(repository=repository, relative_path='README.md', text='# second\n')
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Second'])
+    shallow = tmp_path_factory.mktemp('clones') / 'shallow'
+    git(
+        repository=shallow.parent,
+        arguments=['clone', '--quiet', '--depth', '1', repository.as_uri(), str(shallow)],
+    )
+
+    with pytest.raises(LandedHistoryError, match='--unshallow'):
+        landed_commits(repository=shallow, landed_ref='origin/HEAD')
+
+
+def test_landed_commits_lists_the_ref_when_a_file_is_named_like_it(repository):
+    """A working-tree file named like the ref must not make git's argument ambiguous."""
+    commit = git(repository=repository, arguments=['rev-parse', 'HEAD'])
+    git(repository=repository, arguments=['update-ref', 'refs/heads/trunk', commit])
+    write(repository=repository, relative_path='trunk/notes.txt', text='notes\n')
+
+    assert set(landed_commits(repository=repository, landed_ref='trunk')) == {commit}
+
+
+def test_landed_commits_refuses_a_shallow_clone_before_looking_for_the_ref(
+    repository, tmp_path_factory
+):
+    """A shallow clone raises even when it lacks the ref: not read as nothing having landed."""
+    shallow = tmp_path_factory.mktemp('clones') / 'shallow'
+    git(
+        repository=shallow.parent,
+        arguments=['clone', '--quiet', '--depth', '1', repository.as_uri(), str(shallow)],
+    )
+
+    with pytest.raises(LandedHistoryError, match='--unshallow'):
+        landed_commits(repository=shallow, landed_ref='upstream/missing')
+
+
+def test_landed_commits_lists_the_commits_a_merge_brings_in(repository):
+    """A merged branch's own commits are reachable, so they are listed with the merge."""
+    git(repository=repository, arguments=['checkout', '--quiet', '-b', 'side'])
+    write(repository=repository, relative_path='README.md', text='# side\n')
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Side'])
+    git(repository=repository, arguments=['checkout', '--quiet', '-'])
+    write(repository=repository, relative_path='NOTES.md', text='# main\n')
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Main'])
+    git(repository=repository, arguments=['merge', '--quiet', '--no-ff', '-m', 'Merge', 'side'])
+    git(
+        repository=repository,
+        arguments=['update-ref', 'refs/remotes/origin/main', 'HEAD'],
+    )
+    expected = set(git(repository=repository, arguments=['rev-list', 'HEAD']).splitlines())
+
+    assert set(landed_commits(repository=repository, landed_ref=LANDED_REF)) == expected
+    assert len(expected) == 4  # first, side, main, merge
+
+
+def test_landed_commits_keeps_a_committer_date_offset_exactly(repository, monkeypatch):
+    """A commit made at +05:30 is listed as that local time with its offset, not as UTC."""
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '2026-03-04T05:06:07+05:30')
+    write(repository=repository, relative_path='README.md', text='# offset\n')
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Offset'])
+    commit = git(repository=repository, arguments=['rev-parse', 'HEAD'])
+    git(repository=repository, arguments=['update-ref', 'refs/remotes/origin/main', commit])
+
+    committed_at = landed_commits(repository=repository, landed_ref=LANDED_REF)[commit]
+
+    assert committed_at == '2026-03-04T05:06:07+05:30'

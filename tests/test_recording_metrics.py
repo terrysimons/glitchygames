@@ -36,7 +36,10 @@ from glitchygames.recording_metrics import (
     FrameSpan,
     LedgerOrigin,
     LedgerRow,
+    PlacedRow,
+    PlacementCounts,
     SpeedChange,
+    UnreadableRowFileError,
     append_ledger_rows,
     behaviour_changes,
     describe_fps,
@@ -53,10 +56,14 @@ from glitchygames.recording_metrics import (
     merge_ledgers,
     parse_ledger,
     performance_series,
+    place_rows,
     processing_comparisons,
     publishable_rows,
     read_ledger_file,
     read_row_files,
+    read_row_files_by_name,
+    read_row_files_recursively,
+    relabelled_row,
     row_file_name,
     row_label,
     short_commit,
@@ -729,6 +736,61 @@ class TestRowFiles:
     def test_a_missing_directory_has_no_rows(self, tmp_path):
         assert read_row_files(directory=tmp_path / 'none') == []
 
+    def test_recursive_reading_finds_rows_at_any_depth(self, tmp_path):
+        top = ledger_row(measured_at='2026-10-23T21:00:00+00:00')
+        deep = ledger_row(measured_at='2026-10-23T22:00:00+00:00')
+        write_row_files(rows=[top], directory=tmp_path)
+        write_row_files(rows=[deep], directory=tmp_path / 'replay-rows' / 'v1' / 'machine')
+
+        rows = read_row_files_recursively(directory=tmp_path)
+
+        assert sorted(row.run.measured_at for row in rows) == [
+            top.run.measured_at,
+            deep.run.measured_at,
+        ]
+
+    def test_recursive_reading_follows_symlinked_directories_and_reads_each_file_once(
+        self, tmp_path, mocker
+    ):
+        """A synced copy may link its prefixes; a link back up the tree is not read forever."""
+        real = tmp_path / 'real'
+        row = ledger_row(measured_at='2026-10-23T22:00:00+00:00')
+        write_row_files(rows=[row], directory=real / 'v1')
+        known = tmp_path / 'known'
+        known.mkdir()
+        (known / 'linked').symlink_to(real, target_is_directory=True)
+        (real / 'v1' / 'loop').symlink_to(known, target_is_directory=True)
+
+        reads = mocker.spy(Path, 'read_text')
+
+        rows = read_row_files_recursively(directory=known)
+
+        assert [found.run.measured_at for found in rows] == [row.run.measured_at]
+        # Counted by real file: the loop offers the same file by up to 16 routes
+        assert len({call.args[0].resolve() for call in reads.call_args_list}) == 1
+        assert reads.call_count == 1
+
+    @pytest.mark.parametrize('reader', [read_row_files, read_row_files_recursively])
+    def test_an_unreadable_row_file_raises_naming_it(self, tmp_path, reader):
+        """Skipping it would read as not measured, so it would be measured again."""
+        write_row_files(rows=[ledger_row()], directory=tmp_path)
+        bad = tmp_path / 'not-utf8.json'
+        bad.write_bytes(b'\xff\xfe\x00')
+
+        with pytest.raises(UnreadableRowFileError, match=r'not-utf8\.json') as raised:
+            reader(directory=tmp_path)
+
+        assert raised.value.path == bad
+
+    def test_a_directory_named_like_a_row_file_raises_naming_it(self, tmp_path):
+        (tmp_path / 'unreadable.json').mkdir()
+
+        with pytest.raises(UnreadableRowFileError, match=r'unreadable\.json'):
+            read_row_files_by_name(directory=tmp_path)
+
+    def test_recursive_reading_of_a_missing_directory_has_no_rows(self, tmp_path):
+        assert read_row_files_recursively(directory=tmp_path / 'none') == []
+
     def test_a_row_written_before_code_trees_still_reads(self):
         """Published history rows have no code_tree."""
         legacy = ledger_row().model_dump(mode='json')
@@ -933,6 +995,186 @@ class TestLandedRows:
         assert landed_rows(
             row_files={'history.json': [row]}, landed=self.landed(), keep_unlanded=False
         ) == [row]
+
+
+class TestPlacedRows:
+    """A measured row is shown at the main commit it was measured on, or not at all."""
+
+    MAIN_DATE = '2026-11-02T09:00:00-08:00'
+
+    def main_commits(self) -> dict[str, str]:
+        """Return the landed history: NEWER_COMMIT is on main."""
+        return {NEWER_COMMIT: self.MAIN_DATE}
+
+    def test_a_row_measured_on_a_main_commit_is_placed_at_that_commit(self):
+        row = ledger_row(commit=NEWER_COMMIT)
+
+        placed, counts = place_rows(rows=[row], main_commits=self.main_commits())
+
+        assert placed == [PlacedRow(row=row, commit=NEWER_COMMIT, committed_at=self.MAIN_DATE)]
+        assert counts == PlacementCounts(placed=1, dropped_off_main=0, dropped_uncommitted=0)
+
+    def test_a_row_of_a_branch_commit_is_not_placed(self):
+        (branch_row, no_commit_row) = (ledger_row(commit=OLDER_COMMIT), ledger_row(commit=None))
+
+        placed, counts = place_rows(
+            rows=[branch_row, no_commit_row], main_commits=self.main_commits()
+        )
+
+        assert placed == []
+        assert counts == PlacementCounts(placed=0, dropped_off_main=2, dropped_uncommitted=0)
+
+    def test_a_row_with_uncommitted_changes_is_not_placed_even_on_main(self):
+        row = ledger_row(commit=NEWER_COMMIT)
+        revision = row.run.source_revision
+        assert revision is not None
+        dirty = row.model_copy(
+            update={
+                'run': row.run.model_copy(
+                    update={
+                        'source_revision': revision.model_copy(update={'uncommitted_changes': True})
+                    }
+                )
+            }
+        )
+
+        placed, counts = place_rows(rows=[dirty], main_commits=self.main_commits())
+
+        assert placed == []
+        assert counts == PlacementCounts(placed=0, dropped_off_main=0, dropped_uncommitted=1)
+
+    def test_every_row_is_placed_or_counted_dropped_once(self):
+        """Conservation: placed plus both drop counts equal the rows given."""
+        rows = [ledger_row(commit=NEWER_COMMIT), ledger_row(commit=OLDER_COMMIT)]
+
+        placed, counts = place_rows(rows=rows, main_commits=self.main_commits())
+
+        assert counts.placed == len(placed)
+        assert counts.placed + counts.dropped_off_main + counts.dropped_uncommitted == len(rows)
+
+    def test_a_relabelled_row_names_the_placed_commit_as_committed_code(self):
+        row = ledger_row(commit=OLDER_COMMIT)
+        row = row.model_copy(update={'allowed_uncommitted_changes': True})
+        placed = PlacedRow(row=row, commit=NEWER_COMMIT, committed_at=self.MAIN_DATE)
+
+        relabelled = relabelled_row(placed=placed)
+
+        assert relabelled.commit == NEWER_COMMIT
+        assert relabelled.run.source_revision is not None
+        assert relabelled.run.source_revision.committed_at == self.MAIN_DATE
+        assert relabelled.run.source_revision.uncommitted_changes is False
+
+    def test_a_relabelled_row_keeps_another_repositorys_engine_revision(self):
+        game_revision = SourceRevision(
+            source=RevisionSource.GIT_CHECKOUT,
+            commit=OLDER_COMMIT,
+            committed_at='2026-10-01T00:00:00+00:00',
+            uncommitted_changes=True,
+        )
+        engine_revision = SourceRevision(
+            source=RevisionSource.GIT_CHECKOUT,
+            commit=NEWER_COMMIT,
+            committed_at='2026-10-02T00:00:00+00:00',
+            uncommitted_changes=False,
+        )
+        row = ledger_row(commit=None)
+        row = row.model_copy(
+            update={
+                'run': row.run.model_copy(
+                    update={
+                        'source_revision': engine_revision,
+                        'game_source_revision': game_revision,
+                    }
+                )
+            }
+        )
+        placed = PlacedRow(row=row, commit='f' * 40, committed_at=self.MAIN_DATE)
+
+        relabelled = relabelled_row(placed=placed)
+
+        assert relabelled.run.game_source_revision is not None
+        assert relabelled.run.game_source_revision.commit == 'f' * 40
+        assert relabelled.run.game_source_revision.uncommitted_changes is False
+        assert relabelled.run.source_revision == engine_revision
+
+    def test_a_relabelled_row_relabels_an_engine_revision_of_the_same_commit_too(self):
+        revision = SourceRevision(
+            source=RevisionSource.GIT_CHECKOUT,
+            commit=OLDER_COMMIT,
+            committed_at='2026-10-01T00:00:00+00:00',
+            uncommitted_changes=True,
+        )
+        row = ledger_row(commit=None)
+        row = row.model_copy(
+            update={
+                'run': row.run.model_copy(
+                    update={'source_revision': revision, 'game_source_revision': revision}
+                )
+            }
+        )
+        placed = PlacedRow(row=row, commit=NEWER_COMMIT, committed_at=self.MAIN_DATE)
+
+        relabelled = relabelled_row(placed=placed)
+
+        for relabelled_revision in (
+            relabelled.run.source_revision,
+            relabelled.run.game_source_revision,
+        ):
+            assert relabelled_revision is not None
+            assert relabelled_revision.commit == NEWER_COMMIT
+            assert relabelled_revision.committed_at == self.MAIN_DATE
+            assert relabelled_revision.uncommitted_changes is False
+
+    def test_an_empty_commit_is_off_main(self):
+        placed, counts = place_rows(rows=[ledger_row(commit='')], main_commits=self.main_commits())
+
+        assert placed == []
+        assert counts.dropped_off_main == 1
+
+    def test_the_game_revision_decides_whether_a_row_is_uncommitted(self):
+        """A dirty engine checkout with a clean game revision is placed; the reverse is not."""
+        clean = SourceRevision(
+            source=RevisionSource.GIT_CHECKOUT,
+            commit=NEWER_COMMIT,
+            committed_at='2026-10-01T00:00:00+00:00',
+            uncommitted_changes=False,
+        )
+        dirty = clean.model_copy(update={'uncommitted_changes': True})
+        base = ledger_row(commit=None)
+
+        def row_with(*, engine: SourceRevision, game: SourceRevision) -> LedgerRow:
+            return base.model_copy(
+                update={
+                    'run': base.run.model_copy(
+                        update={'source_revision': engine, 'game_source_revision': game}
+                    )
+                }
+            )
+
+        placed, counts = place_rows(
+            rows=[row_with(engine=dirty, game=clean), row_with(engine=clean, game=dirty)],
+            main_commits=self.main_commits(),
+        )
+
+        assert [placed_row.row.measured_uncommitted_changes for placed_row in placed] == [False]
+        assert counts == PlacementCounts(placed=1, dropped_off_main=0, dropped_uncommitted=1)
+
+    def test_every_kind_of_row_is_counted_once(self):
+        """Conservation, with placed, dirty, branch and commit-less rows together."""
+        dirty = ledger_row(commit=NEWER_COMMIT)
+        dirty = dirty.model_copy(update={'run': with_uncommitted_changes(dirty.run)})
+        rows = [
+            ledger_row(commit=NEWER_COMMIT),
+            dirty,
+            ledger_row(commit=OLDER_COMMIT),
+            ledger_row(commit=None),
+        ]
+
+        placed, counts = place_rows(rows=rows, main_commits=self.main_commits())
+
+        assert counts == PlacementCounts(placed=1, dropped_off_main=2, dropped_uncommitted=1)
+        assert counts.placed == len(placed)
+        assert counts.placed + counts.dropped_off_main + counts.dropped_uncommitted == len(rows)
 
 
 class TestFramesPerSecond:

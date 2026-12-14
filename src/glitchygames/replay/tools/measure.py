@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import operator
 import os
 import re
@@ -93,6 +94,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.machine_state import current_machine_state
 from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 from glitchygames.recording_metrics import (
+    UnreadableRowFileError,
     append_ledger_rows,
     describe_processing_fps,
     is_measured,
@@ -102,6 +104,7 @@ from glitchygames.recording_metrics import (
     published_ledger_text,
     read_ledger_file,
     read_row_files,
+    read_row_files_recursively,
     write_ledger_file,
     write_row_files,
 )
@@ -308,6 +311,8 @@ class MeasureSettings(BaseModel):
             commit.
         rows_directory: Write the rows as row files there (``write_row_files``) instead of
             appending them to ``pending_path`` (the hook's quality/replay-ledger/).
+        known_rows_directory: Rows held elsewhere (a synced bucket copy): read recursively, never
+            written, and counted as measured.
         demo_packages: The import packages whose bundled demos are named by their install name
             when outside the project (the game's own).
         game_arguments: More arguments for each rebaselining game, after the rebaseline's.
@@ -324,6 +329,7 @@ class MeasureSettings(BaseModel):
     allow_dirty: bool = False
     code_tree: str | None = None
     rows_directory: Path | None = None
+    known_rows_directory: Path | None = None
     demo_packages: tuple[str, ...] = ()
     game_arguments: tuple[str, ...] = ()
 
@@ -737,27 +743,95 @@ def read_pending_ledger(*, path: Path) -> list[LedgerRow]:
 
 
 def known_rows(
-    *, published_text: str, pending_path: Path, rows_directory: Path | None
+    *,
+    published_text: str,
+    pending_path: Path,
+    rows_directory: Path | None,
+    known_rows_directory: Path | None = None,
 ) -> list[LedgerRow]:
-    """Return every row already held: published, pending and in the rows directory.
+    """Return every row already held: published, pending, in the rows directory and known.
 
     Args:
         published_text: The published ledger's text.
         pending_path: The pending ledger.
         rows_directory: The rows directory, or None.
+        known_rows_directory: A directory of rows held elsewhere (a synced bucket copy), read
+            recursively and never written to, or None.
 
     Returns:
-        The rows, merged (``merge_ledgers``). A pending ledger that exists but can't be read
-        raises ``read_pending_ledger``'s ``UnreadableLedgerError``.
+        The rows, merged (``merge_ledgers``).
+
+    A pending ledger or row file that can't be read, a known rows directory that is not a
+    directory, or a rows directory or pending ledger inside the known one (the tool would write
+    into a directory it promised never to write to), raises ``UnreadableLedgerError`` naming the
+    path.
 
     """
+    _refuse_writes_inside_known_rows(
+        known_rows_directory=known_rows_directory,
+        written_paths=[path for path in (rows_directory, pending_path) if path is not None],
+    )
     return merge_ledgers(
         ledgers=[
             parse_ledger(text=published_text).rows,
             read_pending_ledger(path=pending_path),
-            [] if rows_directory is None else read_row_files(directory=rows_directory),
+            _read_rows_directory(directory=rows_directory, recursive=False),
+            _read_rows_directory(directory=known_rows_directory, recursive=True),
         ]
     )
+
+
+def _refuse_writes_inside_known_rows(
+    *, known_rows_directory: Path | None, written_paths: Sequence[Path]
+) -> None:
+    """Refuse a known rows directory that holds a path the tool writes (it is never written).
+
+    Raises:
+        UnreadableLedgerError: If a written path is the known directory or inside it.
+
+    """
+    if known_rows_directory is None:
+        return
+    known = known_rows_directory.resolve()
+    for written_path in written_paths:
+        resolved = written_path.resolve()
+        if resolved == known or known in resolved.parents:
+            raise UnreadableLedgerError(
+                path=written_path,
+                cause=OSError(
+                    errno.EINVAL, f'inside --known-rows-directory {known_rows_directory}'
+                ),
+            )
+
+
+def _read_rows_directory(*, directory: Path | None, recursive: bool) -> list[LedgerRow]:
+    """Read a rows directory's row files (the known one: at any depth, and it must exist).
+
+    The known directory is never created by the tool, so one that is missing or not a directory
+    is a mistyped path or a failed sync: refused, not read as empty (everything would be
+    measured again).
+
+    Returns:
+        The rows; none for a directory of None, and for a rows directory that is missing.
+
+    Raises:
+        UnreadableLedgerError: If the known directory is not a directory, or a row file can't be
+            read.
+
+    """
+    if directory is None:
+        return []
+    if recursive and not directory.is_dir():
+        raise UnreadableLedgerError(
+            path=directory,
+            cause=NotADirectoryError(errno.ENOTDIR, '--known-rows-directory is not a directory'),
+        )
+    try:
+        if recursive:
+            return read_row_files_recursively(directory=directory)
+        return read_row_files(directory=directory)
+    except UnreadableRowFileError as error:
+        raise UnreadableLedgerError(path=error.path, cause=error.cause) from error
 
 
 def measure(
@@ -789,6 +863,7 @@ def measure(
             published_text=published_text,
             pending_path=settings.pending_path,
             rows_directory=settings.rows_directory,
+            known_rows_directory=settings.known_rows_directory,
         )
     except UnreadableLedgerError as error:
         sys.stderr.write(f'{MEASURE_PREFIX} {error}\n')
@@ -1266,7 +1341,7 @@ def measure_on_the_game(*, options: dict[str, Any], game: type[Scene] | Scene) -
     Args:
         options: The game's parsed options (``measure``: the PATHs given; ``force``,
             ``allow_dirty``, ``skip_dirty``, ``only``, ``code_tree``, ``rows_directory``,
-            ``pending``).
+            ``known_rows_directory``, ``pending``).
         game: The game (its class, or a scene the game passed in).
 
     Returns:
@@ -1334,6 +1409,11 @@ def measure_on_the_game(*, options: dict[str, Any], game: type[Scene] | Scene) -
         code_tree=options.get('code_tree'),
         rows_directory=(
             None if options.get('rows_directory') is None else Path(options['rows_directory'])
+        ),
+        known_rows_directory=(
+            None
+            if options.get('known_rows_directory') is None
+            else Path(options['known_rows_directory'])
         ),
         demo_packages=demo_packages,
         game_arguments=tuple(
@@ -1656,7 +1736,8 @@ def unmeasured_on_the_game(*, options: dict[str, Any], game: type[Scene] | Scene
     Runs in place of the game's run, which never starts.
 
     Args:
-        options: The game's parsed options (``code_tree``, ``rows_directory``, ``pending``).
+        options: The game's parsed options (``code_tree``, ``rows_directory``,
+            ``known_rows_directory``, ``pending``).
         game: The game (its class, or a scene the game passed in).
 
     Returns:
@@ -1682,6 +1763,11 @@ def unmeasured_on_the_game(*, options: dict[str, Any], game: type[Scene] | Scene
             ),
             rows_directory=(
                 None if options.get('rows_directory') is None else Path(options['rows_directory'])
+            ),
+            known_rows_directory=(
+                None
+                if options.get('known_rows_directory') is None
+                else Path(options['known_rows_directory'])
             ),
         )
     except UnreadableLedgerError as error:
@@ -1817,6 +1903,11 @@ def unmeasured_command(
             # A path option's value is the text given (registry.KIND_SETTINGS)
             rows_directory=(
                 None if arguments.rows_directory is None else Path(arguments.rows_directory)
+            ),
+            known_rows_directory=(
+                None
+                if arguments.known_rows_directory is None
+                else Path(arguments.known_rows_directory)
             ),
         )
     except UnreadableLedgerError as error:

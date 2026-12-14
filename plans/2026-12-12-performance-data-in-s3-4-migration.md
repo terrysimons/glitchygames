@@ -105,7 +105,8 @@ sub-plan 3 merged.
   - `test_an_unreadable_row_file_is_skipped_and_named`.
   - `test_the_manifest_places_each_row_where_todays_build_does`: for a repository with a landed
     row, an unlanded branch row and a history row, the manifest's commits equal the commits
-    `merged_ledger(include_uncommitted_changes=False)` shows, and the unlanded row is absent.
+    `merged_ledger(ledger=LedgerInputs(...), include_uncommitted_changes=False)` shows, and the
+    unlanded row is absent.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
