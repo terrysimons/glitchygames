@@ -124,6 +124,25 @@ def test_coverage_measures_every_member_package(member):
         assert paths[package] == [repository_path(package_directory), f'*/site-packages/{package}']
 
 
+def test_coverage_measures_the_browser_pages_with_one_exclusion():
+    """browser/ is under the 100% rule: --cov names it, it is a source, and only boot.py is omitted.
+
+    pytest-cov's ``--cov`` list replaces the configured source, so dropping ``--cov=browser`` from
+    addopts takes browser/ out of the gate with every other check green; the omit is exactly
+    boot.py (PyScript's top-level await, which coverage cannot parse), so any other exclusion
+    fails here.
+    """
+    pyproject = root_pyproject()
+    coverage = pyproject['tool']['coverage']
+    addopts = pyproject['tool']['pytest']['ini_options']['addopts'].split()
+
+    assert '--cov=browser' in addopts
+    assert 'browser' in coverage['run']['source']
+    assert coverage['report']['omit'] == ['*/browser/boot.py']
+    assert not [pattern for pattern in coverage['run'].get('omit', []) if 'browser' in pattern]
+    assert (PROJECT_ROOT / 'browser' / 'boot.py').is_file()
+
+
 @pytest.mark.parametrize('member', MEMBERS, ids=member_name)
 def test_pytest_collects_every_members_tests(member):
     """The testpaths of pytest include every member's tests."""

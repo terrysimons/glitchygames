@@ -1633,14 +1633,13 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Developer environment
 
-- **Measure `browser/` in the 100% coverage gate** (the owner, 2026-12-13; its own branch).
-  `pyproject.toml`'s pytest `addopts` `--cov` list has no `browser/` entry, so the bridge, boot and
-  page modules ran with no coverage requirement, and the JS-null bug
-  (bugs/2026-12-13-browser-page-lookup-misses-js-null.md) shipped through that gap. Needs:
-  tests for every uncovered line (the stand-in page, `tests/browser_page_stand_ins.py`, loads
-  `browser/<module>.py` on the desktop); `browser/boot.py` is PyScript's top-level await, which
-  cannot be parsed outside the page, so it will need an exclusion the owner approves; and the
-  coverage settings change itself is the owner's call.
+- ~~**Measure `browser/` in the 100% coverage gate**~~ **Done** (the owner, 2026-12-13; branch
+  `feature/browser-under-coverage`). `--cov=browser` is in pytest's `addopts` and `"browser"` in
+  `[tool.coverage.run] source`; every browser/ module is at 100% line and branch (the stand-in page,
+  `tests/browser_page_stand_ins.py`, loads `browser/<module>.py` on the desktop). The one omission,
+  approved by the owner, is `browser/boot.py` (PyScript's top-level await, which coverage cannot
+  parse), under `[tool.coverage.report] omit`: `coverage report` ignores a `[tool.coverage.run]`
+  omit for it.
 - **`on_message` in `browser/masterhub_bridge.py` has no origin check** (security, pre-existing;
   found in review 2026-12-13, the owner to decide). It accepts a message from any window whose data
   says `source: 'masterhub-hub'`, so any page that frames Bitmappy can turn the knobs and move the
