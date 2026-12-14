@@ -25,7 +25,7 @@ tests) and imports nothing from them.
 from __future__ import annotations
 
 import ast
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 
 import pytest
 
@@ -150,6 +150,16 @@ def _reads_edges_only_with_the_events_action(
     return all(id(call) in guarded_reads for call in edge_reads)
 
 
+def handler_name(*, relative_path: PurePath, class_name: str, method_name: str) -> str:
+    """Return a handler's name as ``FILE:CLASS.METHOD``, the file with forward slashes.
+
+    Returns:
+        The name, the same on every platform.
+
+    """
+    return f'{relative_path.as_posix()}:{class_name}.{method_name}'
+
+
 def edge_reading_event_handlers(*, project_root: Path) -> tuple[tuple[str, bool], ...]:
     """Find every ``on_*_event`` method that reads an ActionMap frame edge.
 
@@ -180,10 +190,25 @@ def edge_reading_event_handlers(*, project_root: Path) -> tuple[tuple[str, bool]
                         continue
                     if _calls(method, names=FRAME_EDGE_READS):
                         found.append((
-                            f'{relative_path}:{class_definition.name}.{method.name}',
+                            handler_name(
+                                relative_path=relative_path,
+                                class_name=class_definition.name,
+                                method_name=method.name,
+                            ),
                             _reads_edges_only_with_the_events_action(method),
                         ))
     return tuple(found)
+
+
+def test_a_handlers_name_has_forward_slashes_on_windows_too():
+    """CircleCI job 7707: a Windows path named the file with backslashes, matching no name."""
+    name = handler_name(
+        relative_path=PureWindowsPath(r'src\games\paddleslap\src\paddleslap\__init__.py'),
+        class_name='Game',
+        method_name='on_key_up_event',
+    )
+
+    assert name == 'src/games/paddleslap/src/paddleslap/__init__.py:Game.on_key_up_event'
 
 
 # Handlers the rule judges, as their bodies: whether each passes
