@@ -9,9 +9,9 @@ can count rows held elsewhere (a synced bucket copy) without writing there.
 **Architecture:** A frozen `PlacedRow` model and two pure functions in
 `glitchygames/recording_metrics.py`: relabel a placed row as committed code (the existing
 `_landed_run`, generalized), and place rows by their recorded commit. `code_tree.py` gains the
-landed ref's commit list. `build_performance_pages` takes optional placed rows; without them
-nothing changes (the git path stays the default until sub-plan 5's cutover). A new tool option,
-`--known-rows-directory`, feeds `known_rows`.
+landed ref's commit list. `build_performance_pages` takes a `LedgerInputs` that may hold placed
+rows; without them nothing changes (the git path stays the default until sub-plan 5's cutover).
+A new tool option, `--known-rows-directory`, feeds `known_rows`.
 
 **Tech Stack:** Python 3.15, pydantic, git (subprocess through `glitchygames.process`), pytest.
 
@@ -111,8 +111,12 @@ nothing changes (the git path stays the default until sub-plan 5's cutover). A n
 
 **Interfaces:**
 - Consumes: Task 2.
-- Produces: `merged_ledger(..., placed_rows: Sequence[PlacedRow] | None = None)` and
-  `build_performance_pages(..., placed_rows: Sequence[PlacedRow] | None = None)`. With placed rows,
+- Produces: `LedgerInputs` (frozen pydantic, `extra='forbid'`: `project_root`, `settings`,
+  `pending_path`, `placed_rows: tuple[PlacedRow, ...] | None = None`),
+  `merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool)` and
+  `build_performance_pages(*, ledger: LedgerInputs, directory: Path, published: bool)`. Decided
+  2026-12-13 (the Ledger, while building): the ledger's inputs are one model rather than a sixth
+  keyword, which ruff's too-many-arguments rule refused; no suppression. With placed rows,
   the merged ledger is `merge_ledgers([relabelled placed rows, pending rows])` (pending only when
   `include_uncommitted_changes`, i.e. a local build), and neither the row files nor the published
   ledger is read. `LedgerSources` gains `placed_rows: int` (0 on the git path); the module
