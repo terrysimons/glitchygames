@@ -60,6 +60,7 @@ from tests.audio.channel_fade_analysis import (
     record,
     recording_directory,
     recording_kept_on_failure,
+    recording_path,
     shared_recording,
     trial_chunks,
     trial_report_path,
@@ -131,7 +132,7 @@ def test_the_mixer_changes_a_channels_level_only_between_chunks(
     assert find_discontinuities(samples)
     # Names every off-grid position and keeps the recording under test-results/ when one is off
     check_on_the_chunk_grid(
-        samples, case=case, recording=shared_recordings_directory / f'{case}.raw'
+        samples, case=case, recording=recording_path(case, directory=shared_recordings_directory)
     )
 
 
@@ -753,3 +754,28 @@ def test_a_benchmark_that_passes_keeps_nothing(tmp_path):
         pass
 
     assert not kept_directory.exists()
+
+
+def test_a_failure_before_the_recording_is_made_says_there_is_none_to_keep(tmp_path):
+    """A recording that never finished (``record`` failed) leaves nothing to copy, and says so."""
+    recording = tmp_path / f'{STEAL_DELAYED}.raw'
+    kept_directory = tmp_path / 'kept'
+
+    with (
+        pytest.raises(AssertionError, match='lost a trial') as failure,
+        recording_kept_on_failure(recording, case=STEAL_DELAYED, kept_directory=kept_directory),
+    ):
+        raise_recording_failure()
+
+    assert 'no finished recording to keep' in '\n'.join(failure.value.__notes__)
+    assert not kept_directory.exists()
+
+
+def raise_recording_failure() -> None:
+    """Fail as ``record`` does when every attempt lost a trial.
+
+    Raises:
+        AssertionError: Always.
+    """
+    message = '3 recordings of steal-delayed each lost a trial'
+    raise AssertionError(message)

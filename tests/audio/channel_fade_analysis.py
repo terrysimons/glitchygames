@@ -123,6 +123,15 @@ def recording_directory(base_temporary: Path) -> Path:
     return directory
 
 
+def recording_path(case: str, *, directory: Path) -> Path:
+    """Where a case's finished recording is in the run's shared directory (``shared_recording``).
+
+    Returns:
+        ``<directory>/<case>.raw``.
+    """
+    return directory / f'{case}.raw'
+
+
 def shared_recording(case: str, directory: Path) -> np.ndarray:
     """A case's recording, made once for every worker of the run.
 
@@ -132,7 +141,7 @@ def shared_recording(case: str, directory: Path) -> np.ndarray:
     Returns:
         The recording's left channel, -1..1.
     """
-    path = directory / f'{case}.raw'
+    path = recording_path(case, directory=directory)
     failed = directory / f'{case}.failed'
     try:
         os.close(os.open(directory / f'{case}.lock', os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -512,12 +521,15 @@ def keep_failed_recording(
 def recording_kept_on_failure(
     recording: Path, *, case: str, kept_directory: Path = FAILED_RECORDING_DIRECTORY
 ) -> Generator[None]:
-    """Keep the recording (``keep_failed_recording``) when an assertion inside fails.
+    """Keep the recording (``keep_failed_recording``) when anything inside fails.
 
-    The steal benchmarks assert inside it: their recording lives in pytest's temporary folder,
-    which CI discards, so without this a failure leaves only its trial report (CircleCI job
-    7461 kept nothing: bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md).
-    The failure is raised again with a note naming the copy.
+    The steal benchmarks record, report and assert inside it: their recording lives in pytest's
+    temporary folder, which CI discards, so without this a failure leaves only its trial report
+    (CircleCI job 7461 kept nothing:
+    bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md). The failure is
+    raised again with a note naming the copy. A failure before the recording is finished (the
+    child failed, or every attempt lost a trial: ``record``) leaves no file to keep, only its
+    ``<case>.failed`` message; the note says so.
 
     Args:
         recording: The case's recording file.
@@ -525,16 +537,16 @@ def recording_kept_on_failure(
         kept_directory: Where it is kept (``FAILED_RECORDING_DIRECTORY``).
 
     Yields:
-        Nothing; the body runs the assertions.
-
-    Raises:
-        AssertionError: The body's failure, with the kept copy's path noted.
+        Nothing; the body records, reports and asserts.
     """
     try:
         yield
-    except AssertionError as failure:
-        kept = keep_failed_recording(recording, case=case, kept_directory=kept_directory)
-        failure.add_note(f'{case}: the recording is kept at {kept}')
+    except Exception as failure:
+        if recording.is_file():
+            kept = keep_failed_recording(recording, case=case, kept_directory=kept_directory)
+            failure.add_note(f'{case}: the recording is kept at {kept}')
+        else:
+            failure.add_note(f'{case}: no finished recording to keep ({recording} was not made)')
         raise
 
 
