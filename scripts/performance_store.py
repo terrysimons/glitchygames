@@ -55,6 +55,7 @@ from botocore.exceptions import (
     BotoCoreError,
     ClientError,
     CredentialRetrievalError,
+    LoginError,
     NoCredentialsError,
     PartialCredentialsError,
     SSOError,
@@ -81,6 +82,7 @@ PRECONDITION_FAILED_CODES: Final = frozenset({'PreconditionFailed', '412'})
 MISSING_KEY_CODES: Final = frozenset({'NoSuchKey', 'NotFound', '404'})
 # What the credentials' own failures look like (botocore exceptions and STS/S3 error codes)
 CREDENTIAL_ERRORS: Final = (
+    LoginError,
     NoCredentialsError,
     PartialCredentialsError,
     CredentialRetrievalError,
@@ -316,23 +318,70 @@ class MissingTargetSettingError(RuntimeError):
     """A setting naming the store's target is unset, empty or malformed."""
 
 
-class StoreRequestError(RuntimeError):
-    """A request to the bucket (or STS) failed.
-
-    The message names the operation, the key and what happened (the error code, or the kind of
-    error), never the bucket or the account.
+class ResponseDetails(BaseModel):
+    """What S3 sent about a request that helps an AWS support case (no bucket, no account).
 
     Attributes:
-        operation: ``put``, ``get``, ``head``, ``list`` or ``sts get-caller-identity``.
-        reason: The S3 or STS error code, or the name of botocore's error class.
+        http_status: The HTTP status.
+        request_id: S3's request ID.
+        extended_request_id: S3's extended request ID (``HostId``).
 
     """
 
-    def __init__(self, *, operation: str, subject: str, reason: str) -> None:
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    http_status: int | None = None
+    request_id: str | None = None
+    extended_request_id: str | None = None
+
+
+class StoreRequestError(RuntimeError):
+    """A request to the bucket (or STS) failed.
+
+    The message names the operation, the key, what happened (the error code, or the kind of
+    error) and, when S3 sent them, the HTTP status and request IDs (for an AWS support case);
+    never the bucket or the account. A HEAD has no body, so botocore reports its refusals by
+    status as the code (``'403'``, ``'404'``): branch on ``http_status``, not on ``reason``.
+
+    Attributes:
+        operation: ``put``, ``get``, ``head``, ``list``, ``open s3 client`` or
+            ``sts get-caller-identity``.
+        reason: The S3 or STS error code, or the name of botocore's error class.
+        http_status: The HTTP status, None for an error that never reached the service.
+        request_id: S3's request ID, if it sent one.
+        extended_request_id: S3's extended request ID (``HostId``), if it sent one.
+
+    """
+
+    def __init__(
+        self,
+        *,
+        operation: str,
+        subject: str,
+        reason: str,
+        details: ResponseDetails | None = None,
+    ) -> None:
         """Build the message from the operation, its key or prefix, and the reason."""
-        super().__init__(f'{operation} {subject}: {reason}'.rstrip())
+        known = details or ResponseDetails()
+        shown = [
+            detail
+            for detail in (
+                None if known.http_status is None else f'HTTP {known.http_status}',
+                None if known.request_id is None else f'request ID {known.request_id}',
+                None
+                if known.extended_request_id is None
+                else f'extended ID {known.extended_request_id}',
+            )
+            if detail is not None
+        ]
+        suffix = f' ({", ".join(shown)})' if shown else ''
+        where = f'{operation} {subject}' if subject else operation
+        super().__init__(f'{where}: {reason}{suffix}')
         self.operation = operation
         self.reason = reason
+        self.http_status = known.http_status
+        self.request_id = known.request_id
+        self.extended_request_id = known.extended_request_id
 
 
 class WrongAccountError(RuntimeError):
@@ -481,6 +530,27 @@ def reason_for(*, error: BotoCoreError | ClientError) -> str:
     return type(error).__name__
 
 
+def details_of(*, error: BotoCoreError | ClientError) -> ResponseDetails:
+    """Return the status and request IDs S3 sent with an error (none for a botocore error).
+
+    Returns:
+        The details.
+
+    """
+    if not isinstance(error, ClientError):
+        return ResponseDetails()
+    response = cast('Mapping[str, Mapping[str, object]]', error.response)
+    metadata = response.get('ResponseMetadata', {})
+    status = metadata.get('HTTPStatusCode')
+    request_id = metadata.get('RequestId')
+    extended_request_id = metadata.get('HostId')
+    return ResponseDetails(
+        http_status=status if isinstance(status, int) else None,
+        request_id=request_id if isinstance(request_id, str) else None,
+        extended_request_id=extended_request_id if isinstance(extended_request_id, str) else None,
+    )
+
+
 @contextmanager
 def translating_errors(*, operation: str, subject: str) -> Generator[None]:
     """Turn botocore's errors into ``StoreRequestError`` with a message free of the bucket.
@@ -493,7 +563,10 @@ def translating_errors(*, operation: str, subject: str) -> Generator[None]:
         yield
     except (BotoCoreError, ClientError) as error:
         raise StoreRequestError(
-            operation=operation, subject=subject, reason=reason_for(error=error)
+            operation=operation,
+            subject=subject,
+            reason=reason_for(error=error),
+            details=details_of(error=error),
         ) from None
 
 
@@ -513,7 +586,8 @@ class Boto3RowBucket:
 
     def __init__(self, *, session: ClientSession, store_target: StoreTarget) -> None:
         """Make the S3 client and keep the arguments every request carries."""
-        self._client = cast('S3Client', session.client('s3'))
+        with translating_errors(operation='open s3 client', subject=''):
+            self._client = cast('S3Client', session.client('s3'))
         self._request: dict[str, object] = {
             'Bucket': store_target.bucket,
             'ExpectedBucketOwner': store_target.account_id,
@@ -654,6 +728,7 @@ def check_account(*, store_target: StoreTarget, credentials: CredentialSource) -
                 operation='sts get-caller-identity',
                 subject='',
                 reason=reason_for(error=error),
+                details=details_of(error=error),
             ) from None
         advice = f': run {LOGIN_COMMAND}' if credentials is CredentialSource.PROFILE else ''
         message = (

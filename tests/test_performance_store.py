@@ -11,13 +11,14 @@ import io
 import os
 import traceback
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import boto3
 import pytest
 from botocore.exceptions import (
     ClientError,
     EndpointConnectionError,
+    LoginRefreshRequired,
     NoCredentialsError,
     ProfileNotFound,
     UnknownCredentialError,
@@ -256,9 +257,16 @@ def patched_session(*, mocker: MockerFixture, account: str = STORE_ACCOUNT) -> M
     return session_class
 
 
-def client_error(*, code: str) -> ClientError:
-    """Client error."""
-    return ClientError({'Error': {'Code': code, 'Message': 'x'}}, 'Operation')
+def client_error(*, code: str, status: int | None = None) -> ClientError:
+    """Client error, with the response metadata S3 sends when a status is given."""
+    response: dict[str, object] = {'Error': {'Code': code, 'Message': 'x'}}
+    if status is not None:
+        response['ResponseMetadata'] = {
+            'HTTPStatusCode': status,
+            'RequestId': 'REQUESTID123',
+            'HostId': 'EXTENDEDID456',
+        }
+    return ClientError(cast('Any', response), 'Operation')
 
 
 def test_an_upload_under_another_account_is_refused_without_either_number(
@@ -413,9 +421,14 @@ def test_the_boto3_bucket_maps_s3_answers(mocker: MockerFixture) -> None:
     client.head_object.side_effect = client_error(code='404')
     with pytest.raises(MissingRowError):
         bucket.sha256_of(key='k')
-    client.head_object.side_effect = client_error(code='AccessDenied')
-    with pytest.raises(performance_store.StoreRequestError, match='AccessDenied'):
+    # A HEAD has no body: botocore reports S3's 403 as the code '403', not 'AccessDenied'
+    client.head_object.side_effect = client_error(code='403', status=403)
+    with pytest.raises(performance_store.StoreRequestError) as head_refusal:
         bucket.sha256_of(key='k')
+    assert head_refusal.value.http_status == 403
+    assert head_refusal.value.request_id == 'REQUESTID123'
+    assert head_refusal.value.extended_request_id == 'EXTENDEDID456'
+    assert 'REQUESTID123' in str(head_refusal.value)
 
     client.head_object.side_effect = None
     client.head_object.return_value = {'ChecksumSHA256': 'q80='}
@@ -571,12 +584,16 @@ def test_the_fake_reports_the_stored_checksum_and_missing_keys() -> None:
 
 CREDENTIAL_FAILURES = [
     NoCredentialsError(),
+    LoginRefreshRequired(),
     client_error(code='ExpiredToken'),
     client_error(code='InvalidClientTokenId'),
 ]
 OTHER_FAILURES = [
-    EndpointConnectionError(endpoint_url=f'https://{BUCKET_NAME}.s3.amazonaws.com/'),
-    client_error(code='InternalFailure'),
+    (
+        EndpointConnectionError(endpoint_url=f'https://{BUCKET_NAME}.s3.amazonaws.com/'),
+        'EndpointConnectionError',
+    ),
+    (client_error(code='InternalFailure'), 'InternalFailure'),
 ]
 
 
@@ -622,10 +639,10 @@ def test_web_identity_credential_errors_get_no_local_login_advice(
     assert 'web-identity' in str(refusal.value)
 
 
-@pytest.mark.parametrize('failure', OTHER_FAILURES)
+@pytest.mark.parametrize(('failure', 'reason'), OTHER_FAILURES)
 @pytest.mark.parametrize('credentials', list(CredentialSource))
 def test_a_network_or_sts_error_says_what_happened_without_login_advice(
-    mocker: MockerFixture, failure: Exception, credentials: CredentialSource
+    mocker: MockerFixture, failure: Exception, reason: str, credentials: CredentialSource
 ) -> None:
     """Only credential errors get the advice; the others name the operation and the error."""
     mocker.patch.dict(
@@ -639,7 +656,8 @@ def test_a_network_or_sts_error_says_what_happened_without_login_advice(
 
     message = str(refusal.value)
     assert 'sts get-caller-identity' in message
-    assert type(failure).__name__ in message or 'InternalFailure' in message
+    assert refusal.value.reason == reason
+    assert message == f'sts get-caller-identity: {reason}'
     assert 'aws login' not in message
 
 
@@ -682,3 +700,44 @@ def test_no_raised_error_holds_the_bucket_or_the_account(
         assert refusal.value.__suppress_context__
         assert str(refusal.value).startswith(operation)
         assert 'the/' in str(refusal.value)
+
+
+def test_opening_the_s3_client_is_translated_like_every_other_request(
+    mocker: MockerFixture,
+) -> None:
+    """A credential error while the S3 client resolves credentials is a StoreRequestError."""
+    session_class = patched_session(mocker=mocker)
+    session_class.return_value.client.side_effect = NoCredentialsError()
+
+    with pytest.raises(performance_store.StoreRequestError) as refusal:
+        open_bucket(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    assert refusal.value.reason == 'NoCredentialsError'
+    assert refusal.value.__cause__ is None
+    assert BUCKET_NAME not in str(refusal.value)
+
+
+def test_a_client_error_keeps_its_status_and_request_ids(mocker: MockerFixture) -> None:
+    """The status and the request IDs (no bucket, no account) go to an AWS support case."""
+    client = patched_session(mocker=mocker).return_value.client.return_value
+    client.get_object.side_effect = client_error(code='SlowDown', status=503)
+    bucket = open_bucket(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    with pytest.raises(performance_store.StoreRequestError) as refusal:
+        bucket.get(key='k')
+
+    assert refusal.value.http_status == 503
+    assert refusal.value.request_id == 'REQUESTID123'
+    assert refusal.value.extended_request_id == 'EXTENDEDID456'
+    assert (
+        str(refusal.value)
+        == 'get k: SlowDown (HTTP 503, request ID REQUESTID123, extended ID EXTENDEDID456)'
+    )
+
+
+def test_a_botocore_error_has_no_status() -> None:
+    """A connection error never reached S3: no status, no IDs."""
+    error = performance_store.StoreRequestError(operation='get', subject='k', reason='X')
+
+    assert error.http_status is None
+    assert error.request_id is None
