@@ -1254,12 +1254,6 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
     'clipboard.py': {
         '_REGISTRY': "S9: the player's clipboard; the browser page installs its own.",
     },
-    'code_tree.py': {
-        '_LANDED_COMMIT_CODE_TREES': (
-            "R6: a commit's code tree by (repository, commit, paths), which never changes; one "
-            "checkout, a tool's cache, never a game's."
-        ),
-    },
     'color/constants.py': {
         '_default_colors': 'R2: the default palette the colour constants are read from.',
         'YELLOW': DEFAULT_COLOR,

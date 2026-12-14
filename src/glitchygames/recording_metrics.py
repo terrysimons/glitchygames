@@ -60,7 +60,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
-    from glitchygames.code_tree import LandedRowFile
 
 LOG = logging.getLogger('game.recording_metrics')
 LOG.addHandler(logging.NullHandler())
@@ -823,9 +822,9 @@ class LedgerRow(BaseModel):
         code_tree: The code the run measured, as a git tree of what can change the replays
             (glitchygames/code_tree.py), for a run the measuring pre-commit hook made; None for
             every other row (it names its code by commit instead).
-        unlanded: A local build's mark on a row whose code has not landed on main (a branch's:
-            ``landed_rows`` with ``keep_unlanded``), so its graphs show it apart from the commit
-            it was measured on top of (BUGS.md #220.2). Never written (row files, ledgers).
+        unlanded: A local build's mark on a row whose commit is not on main (a branch's:
+            ``placed_row_file_rows`` with ``keep_unlanded``), so its graphs show it apart from the
+            commit it was measured on top of (BUGS.md #220.2). Never written (row files, ledgers).
 
     """
 
@@ -1126,53 +1125,6 @@ def read_row_files_recursively(*, directory: Path) -> list[LedgerRow]:
         first_route.setdefault(path.resolve(), path)
     paths = sorted(first_route.values())
     return [row for rows in _rows_of_row_files(paths=paths).values() for row in rows]
-
-
-def landed_rows(
-    *,
-    row_files: Mapping[str, Iterable[LedgerRow]],
-    landed: Mapping[str, LandedRowFile],
-    keep_unlanded: bool,
-) -> list[LedgerRow]:
-    """Return the rows whose measured code landed, each labelled with the commit it landed in.
-
-    A row lands with the commit that added its file (``code_tree.landed_row_files``) when that
-    commit's code tree is the row's; it takes that commit and its date, as committed code (its
-    game's revision does: ``relabelled_row``). So code that returns to an earlier tree dates its
-    rows by the commit that brought them (BUGS.md #220.3). A row that did not land (its file
-    not on the landed history, or its commit's tree another: an intermediate commit's, a
-    branch's that was behind main) is left out, unless ``keep_unlanded`` (a local build,
-    showing a branch's rows before it merges). A row naming no code tree (the history measured
-    by commit) passes through.
-
-    Args:
-        row_files: File name -> its rows (``read_row_files_by_name``).
-        landed: File name -> where it landed.
-        keep_unlanded: Keep the rows whose code did not land, marked ``unlanded``.
-
-    Returns:
-        The rows, file by file, in their order.
-
-    """
-    kept: list[LedgerRow] = []
-    for file_name, rows in row_files.items():
-        landing = landed.get(file_name)
-        for row in rows:
-            if row.code_tree is None:
-                kept.append(row)
-                continue
-            if landing is None or landing.code_tree != row.code_tree:
-                if keep_unlanded:
-                    kept.append(row.model_copy(update={'unlanded': True}))
-                continue
-            kept.append(
-                relabelled_row(
-                    placed=PlacedRow(
-                        row=row, commit=landing.commit, committed_at=landing.committed_at
-                    )
-                )
-            )
-    return kept
 
 
 class PlacedRow(BaseModel):

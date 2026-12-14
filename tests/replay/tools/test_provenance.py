@@ -26,7 +26,6 @@ from glitchygames.build_info import (
     SourceRevision,
     engine_source_revision,
 )
-from glitchygames.code_tree import LandedRowFile
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.recording_history import MeasurementRun, recorded_measurement_runs
@@ -35,7 +34,6 @@ from glitchygames.recording_metrics import (
     LedgerRow,
     PlacedRow,
     is_measured,
-    landed_rows,
     ledger_rows_from_rebaseline,
     merge_ledgers,
     parse_ledger,
@@ -74,12 +72,9 @@ ROW_FILE_FROM_BEFORE_THE_FIELD = PROVENANCE_FIXTURES / (
 GIT_TIMEOUT_SECONDS = 30.0
 # A commit no checkout here has: what another repository's game names
 ANOTHER_REPOSITORYS_COMMIT = 'a' * 40
-CODE_TREE = 'c' * 40
-# The row file the hand-built rows are in, and the commit that added it (of CODE_TREE)
-ROW_FILE = 'row.json'
-LANDED_COMMIT = LandedRowFile(
-    commit='b' * 40, committed_at='2026-10-26T12:00:00+00:00', code_tree=CODE_TREE
-)
+# The main commit the hand-built rows are placed at (``relabelled_row``), and its date
+PLACED_COMMIT = 'b' * 40
+PLACED_COMMITTED_AT = '2026-10-26T12:00:00+00:00'
 MACHINE = 'a machine'
 # The engine's commit in the hand-built runs
 ENGINE_COMMIT = 'e' * 40
@@ -307,20 +302,15 @@ def test_our_games_rows_are_unchanged(tmp_path):
     ) == is_measured(
         rows=before, recording='golden.jsonl.gz', commit=commit, machine=before[0].machine
     )
-    landing = {ROW_FILE: LANDED_COMMIT}
-    landed_before = landed_rows(
-        row_files={ROW_FILE: [before[0].model_copy(update={'code_tree': CODE_TREE})]},
-        landed=landing,
-        keep_unlanded=False,
+    placed_before = relabelled_row(
+        placed=PlacedRow(row=before[0], commit=PLACED_COMMIT, committed_at=PLACED_COMMITTED_AT)
     )
-    landed_after = landed_rows(
-        row_files={ROW_FILE: [after[0].model_copy(update={'code_tree': CODE_TREE})]},
-        landed=landing,
-        keep_unlanded=False,
+    placed_after = relabelled_row(
+        placed=PlacedRow(row=after[0], commit=PLACED_COMMIT, committed_at=PLACED_COMMITTED_AT)
     )
-    assert landed_after[0].commit == landed_before[0].commit == LANDED_COMMIT.commit
+    assert placed_after.commit == placed_before.commit == PLACED_COMMIT
     # One checkout: the engine's revision is relabelled with the game's, as before
-    assert landed_after[0].run.source_revision == landed_before[0].run.source_revision
+    assert placed_after.run.source_revision == placed_before.run.source_revision
 
 
 def scene_class_in(*, module: str) -> type[Scene]:
@@ -455,52 +445,13 @@ def test_rows_are_ordered_by_the_games_commit_date():
     assert merge_ledgers(ledgers=[[second, first]]) == [first, second]
 
 
-def test_another_repositorys_landed_row_relabels_only_the_games_revision():
-    """The code tree is the game's project's: its landing commit is the game's, not the engine's."""
-    row = a_row(
-        run=a_run(engine_revision=ENGINE_REVISION, game_revision=GAME_REVISION),
-        code_tree=CODE_TREE,
-    )
-
-    (landed,) = landed_rows(
-        row_files={ROW_FILE: [row]}, landed={ROW_FILE: LANDED_COMMIT}, keep_unlanded=False
-    )
-
-    assert landed.commit == LANDED_COMMIT.commit
-    assert landed.run.game_source_revision == GAME_REVISION.model_copy(
-        update={
-            'commit': LANDED_COMMIT.commit,
-            'committed_at': LANDED_COMMIT.committed_at,
-            'uncommitted_changes': False,
-        }
-    )
-    assert landed.run.source_revision == ENGINE_REVISION
-
-
-def test_an_unknown_engine_revision_is_not_labelled_with_the_games_landing():
-    """Two unknown commits are not one checkout: only the game's revision takes the landing."""
-    row = a_row(
-        run=a_run(engine_revision=UNKNOWN_REVISION, game_revision=UNKNOWN_REVISION),
-        code_tree=CODE_TREE,
-    )
-
-    (landed,) = landed_rows(
-        row_files={ROW_FILE: [row]}, landed={ROW_FILE: LANDED_COMMIT}, keep_unlanded=False
-    )
-
-    assert landed.commit == LANDED_COMMIT.commit
-    assert landed.run.source_revision == UNKNOWN_REVISION
-
-
 def test_an_unknown_engine_revision_is_not_labelled_with_the_games_placement():
     """Two unknown commits are not one checkout: only the game's revision takes the commit."""
     row = a_row(run=a_run(engine_revision=UNKNOWN_REVISION, game_revision=UNKNOWN_REVISION))
 
     relabelled = relabelled_row(
-        placed=PlacedRow(
-            row=row, commit=LANDED_COMMIT.commit, committed_at=LANDED_COMMIT.committed_at
-        )
+        placed=PlacedRow(row=row, commit=PLACED_COMMIT, committed_at=PLACED_COMMITTED_AT)
     )
 
-    assert relabelled.commit == LANDED_COMMIT.commit
+    assert relabelled.commit == PLACED_COMMIT
     assert relabelled.run.source_revision == UNKNOWN_REVISION

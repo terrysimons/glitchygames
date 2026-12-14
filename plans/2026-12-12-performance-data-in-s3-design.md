@@ -90,8 +90,10 @@ don't want to use lfs - we'll push them to s3 or something."
   measure-on-raspberry-pi` runs that on a Pi and brings the rows back.
 - The docs build (`scripts/mkdocs_hooks.py` → `scripts/generate_performance_graphs.py` → the
   engine's `performance-pages`) merges the repository's row files (counted once the commit adding
-  the file is on main: `code_tree.landed_row_files`, `recording_metrics.landed_rows`,
-  `performance_pages.merged_ledger`), the merged ledger published on gh-pages, and the local
+  the file is on main: the former `code_tree.landed_row_files` and
+  `recording_metrics.landed_rows`, replaced in sub-plan 2b by `place_rows` with
+  `landed_commits`, in `performance_pages.merged_ledger`), the merged ledger published on gh-pages,
+  and the local
   pending ledger, on every build, pull requests included.
 - `.benchmarks/`: 24 old pytest-benchmark files; saving was removed 2026-11-24 (#291).
 - CircleCI: OIDC to AWS through `glitchy-games-site-deploy` (main jobs only). Self-hosted Pi
@@ -195,13 +197,15 @@ archive/benchmarks-2026/<the old .benchmarks/ path>       (one-time archive)
   checkout of main's tip by hand.
 - Its point on the graphs is that commit.
 - Historical rows (decision 8): each keeps the main commit today's rule gives it (the commit on
-  main that added its row file: `code_tree.landed_row_files`), computed once by the migration
+  main that added its row file: the former `code_tree.landed_row_files`), computed once by the
+  migration
   while the files are still in git and stored in the bucket as `history/v1/placements.jsonl` (one
   line per row: its object key and its main commit). Rows the manifest names are placed by it;
   every other row by its recorded commit. The manifest is written once and never changed.
 - The engine's `performance-pages` is given (row, main commit) pairs by this project's script,
-  from either source; its git-history path (`landed_row_files`) is retired once the migration has
-  run. An engine change, but a small one.
+  from either source; its git-history path (`landed_row_files`) was removed in sub-plan 2b; the
+  migration
+  carries the rule it needs. An engine change, but a small one.
 
 ### Reading: the docs build pulls
 

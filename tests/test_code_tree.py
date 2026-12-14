@@ -20,7 +20,6 @@ from glitchygames.code_tree import (
     commit_has_landed,
     landed_commits,
     landed_ref_exists,
-    landed_row_files,
     staged_code_tree,
     untracked_measured_files,
 )
@@ -222,101 +221,6 @@ def test_a_pathspec_git_refuses_names_the_listing_that_failed(repository):
         commit_code_tree(repository=repository, commit='HEAD', paths=paths)
 
 
-def landed_files(repository: Path) -> dict[str, code_tree.LandedRowFile]:
-    """Return the repository's landed row files with this repository's settings.
-
-    Returns:
-        Row file name -> where it landed.
-
-    """
-    return landed_row_files(repository=repository, ledger_directory=LEDGER_DIRECTORY, paths=PATHS)
-
-
-def commit_row(*, repository: Path, row: str, message: str) -> str:
-    """Add a row file and commit everything staged.
-
-    Returns:
-        The commit's full hash.
-
-    """
-    write(repository=repository, relative_path=f'{LEDGER_DIRECTORY}/{row}', text='{}\n')
-    git(repository=repository, arguments=['commit', '--quiet', '-m', message])
-    return git(repository=repository, arguments=['rev-parse', 'HEAD'])
-
-
-def test_each_row_file_lands_with_the_commit_that_added_it(repository):
-    """A row file lands with its adding commit, and that commit's code tree.
-
-    The fixture's first commit added a row with its code; a code change with a row lands
-    with its own tree; a later docs commit adding a row lands with the unchanged tree.
-    """
-    first_tree = commit_code_tree(repository=repository, commit='HEAD', paths=PATHS)
-    first_commit = git(repository=repository, arguments=['rev-parse', 'HEAD'])
-    write(repository=repository, relative_path='src/glitchygames/game.py', text='speed = 5\n')
-    faster_commit = commit_row(repository=repository, row='fast.json', message='Faster, measured')
-    faster_tree = commit_code_tree(repository=repository, commit='HEAD', paths=PATHS)
-    write(repository=repository, relative_path='README.md', text='# notes\n')
-    docs_commit = commit_row(repository=repository, row='again.json', message='Docs, measured')
-
-    landed = landed_files(repository)
-
-    assert {name: (file.commit, file.code_tree) for name, file in landed.items()} == {
-        'first.json': (first_commit, first_tree),
-        'fast.json': (faster_commit, faster_tree),
-        'again.json': (docs_commit, faster_tree),
-    }
-    assert landed['fast.json'].committed_at
-
-
-def test_code_returning_to_an_earlier_tree_dates_its_rows_by_their_own_commit(repository):
-    """A revert's rows land with the revert, not the tree's first landing (BUGS.md #220.3)."""
-    first_tree = commit_code_tree(repository=repository, commit='HEAD', paths=PATHS)
-    write(repository=repository, relative_path='src/glitchygames/game.py', text='speed = 9\n')
-    commit_row(repository=repository, row='changed.json', message='Changed, measured')
-    write(repository=repository, relative_path='src/glitchygames/game.py', text='speed = 1\n')
-    revert_commit = commit_row(repository=repository, row='reverted.json', message='Reverted')
-
-    landed = landed_files(repository)
-
-    assert landed['reverted.json'].code_tree == first_tree
-    assert landed['reverted.json'].commit == revert_commit
-    assert landed['first.json'].commit != revert_commit
-
-
-def test_a_commits_tree_is_taken_with_its_own_measured_paths(repository):
-    """A measured path added later leaves earlier commits' trees as they were (BUGS.md #220.5).
-
-    The first commit names only src/ as measured; a later commit adds tools/. The first
-    commit's tree is still taken without tools/, so its rows (measured that way) still land.
-    """
-    only_src = CodeTreePaths(measured=('src',))
-    write(
-        repository=repository,
-        relative_path='pyproject.toml',
-        text='[tool.glitchygames]\nmeasured-paths = ["src"]\n',
-    )
-    write(repository=repository, relative_path='tools/measure.py', text='rounds = 1\n')
-    src_commit = commit_row(repository=repository, row='src-only.json', message='src only')
-    src_only_tree = commit_code_tree(repository=repository, commit='HEAD', paths=only_src)
-    write(
-        repository=repository,
-        relative_path='pyproject.toml',
-        text='[tool.glitchygames]\nmeasured-paths = ["src", "tools"]\n',
-    )
-    commit_row(repository=repository, row='with-tools.json', message='tools measured')
-    with_tools = CodeTreePaths(measured=('src', 'tools'))
-
-    landed = landed_row_files(
-        repository=repository, ledger_directory=LEDGER_DIRECTORY, paths=with_tools
-    )
-
-    assert landed['src-only.json'].commit == src_commit
-    assert landed['src-only.json'].code_tree == src_only_tree
-    assert landed['with-tools.json'].code_tree == commit_code_tree(
-        repository=repository, commit='HEAD', paths=with_tools
-    )
-
-
 @pytest.mark.parametrize(
     'pyproject',
     [
@@ -358,21 +262,6 @@ def test_a_commits_own_measured_and_unmeasured_paths_are_read(repository):
     ) == CodeTreePaths(measured=('src', 'uv.lock'), unmeasured=(':(glob)src/*/tests/**',))
 
 
-def test_landed_row_files_refuses_a_shallow_clone(repository, tmp_path_factory):
-    """A shallow clone's log stops at its depth: refused, not read as fewer landed rows (#220.8)."""
-    write(repository=repository, relative_path='src/glitchygames/game.py', text='speed = 6\n')
-    commit_row(repository=repository, row='six.json', message='Measured')
-    shallow = tmp_path_factory.mktemp('clones') / 'shallow'
-    # --depth needs a transport: a plain path clones locally and ignores it
-    git(
-        repository=shallow.parent,
-        arguments=['clone', '--quiet', '--depth', '1', repository.as_uri(), str(shallow)],
-    )
-
-    with pytest.raises(RuntimeError, match='shallow clone'):
-        landed_files(shallow)
-
-
 def test_a_past_commits_code_tree_needs_no_file_contents(repository, tmp_path_factory):
     """A blobless clone (CircleCI's checkout) takes a past commit's tree without fetching a file.
 
@@ -401,30 +290,6 @@ def test_a_past_commits_code_tree_needs_no_file_contents(repository, tmp_path_fa
     )
 
     assert commit_code_tree(repository=blobless, commit=first, paths=PATHS) == expected
-
-
-def test_landed_row_files_reads_each_commits_tree_once(mocker, repository):
-    """A commit's tree never changes: a second build (a mkdocs serve rebuild) reads none again."""
-    write(repository=repository, relative_path='src/glitchygames/game.py', text='speed = 8\n')
-    commit_row(repository=repository, row='eight.json', message='Measured')
-    read_trees = mocker.spy(code_tree, 'commit_code_tree')
-
-    first = landed_files(repository)
-    read_after_first = read_trees.call_count
-    again = landed_files(repository)
-
-    assert again == first
-    assert read_after_first == 2  # the fixture's row-adding commit, then this one
-    assert read_trees.call_count == read_after_first
-
-
-def test_a_tree_measured_but_never_committed_has_not_landed(repository):
-    """An intermediate commit's tree is no row file's landing tree."""
-    write(repository=repository, relative_path='src/glitchygames/game.py', text='speed = 7\n')
-    intermediate_tree = staged_code_tree(repository=repository, paths=PATHS)
-    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Unmeasured'])
-
-    assert intermediate_tree not in {file.code_tree for file in landed_files(repository).values()}
 
 
 def test_a_file_staged_one_way_and_edited_another_does_not_stop_it(repository):

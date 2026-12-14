@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 
 from glitchygames.build_info import RevisionSource, SourceRevision
-from glitchygames.code_tree import LandedRowFile
 from glitchygames.machine_state import MachineState, PowerSource
 from glitchygames.recording_history import (
     CONTENT_HASH_FIELD,
@@ -49,7 +48,6 @@ from glitchygames.recording_metrics import (
     frame_profile,
     frame_spans,
     is_measured,
-    landed_rows,
     ledger_rows_from_rebaseline,
     ledger_text,
     machine_label,
@@ -925,76 +923,6 @@ class TestLedgerWritesAreWholeOrNothing:
         writer(path=path, rows=self.rows(1))
 
         assert synced.call_count == 1
-
-
-class TestLandedRows:
-    """Published rows are those whose measured code landed on main, labelled with its commit."""
-
-    LANDED_TREE = '1111111111111111111111111111111111111111'
-    UNLANDED_TREE = '2222222222222222222222222222222222222222'
-    LANDED_COMMIT = 'abc0000000000000000000000000000000000000'
-    ROW_FILE = 'row.json'
-
-    def landed(self) -> dict[str, LandedRowFile]:
-        """Return one landed row file (added by the squash commit, of LANDED_TREE)."""
-        return {
-            self.ROW_FILE: LandedRowFile(
-                commit=self.LANDED_COMMIT,
-                committed_at='2026-10-25T10:00:00-07:00',
-                code_tree=self.LANDED_TREE,
-            )
-        }
-
-    def test_a_landed_row_is_labelled_with_the_commit_it_landed_in(self):
-        row = ledger_row().model_copy(
-            update={'code_tree': self.LANDED_TREE, 'allowed_uncommitted_changes': True}
-        )
-
-        (published,) = landed_rows(
-            row_files={self.ROW_FILE: [row]}, landed=self.landed(), keep_unlanded=False
-        )
-
-        assert published.commit == self.LANDED_COMMIT
-        assert published.run.source_revision is not None
-        assert published.run.source_revision.committed_at == '2026-10-25T10:00:00-07:00'
-        assert published.run.source_revision.uncommitted_changes is False
-
-    def test_a_row_of_another_tree_than_its_files_commit_is_left_out(self):
-        """An intermediate commit's, or a branch's that was behind main."""
-        row = ledger_row().model_copy(update={'code_tree': self.UNLANDED_TREE})
-
-        assert (
-            landed_rows(row_files={self.ROW_FILE: [row]}, landed=self.landed(), keep_unlanded=False)
-            == []
-        )
-
-    def test_a_row_whose_file_never_landed_is_left_out(self):
-        """A branch's that never merged: its file is on no landed commit, whatever its tree."""
-        row = ledger_row().model_copy(update={'code_tree': self.LANDED_TREE})
-
-        assert (
-            landed_rows(row_files={'branch.json': [row]}, landed=self.landed(), keep_unlanded=False)
-            == []
-        )
-
-    def test_a_local_build_keeps_unlanded_rows_as_they_are(self):
-        """So a branch's measurements show before it merges."""
-        row = ledger_row().model_copy(update={'code_tree': self.UNLANDED_TREE})
-
-        (kept,) = landed_rows(
-            row_files={self.ROW_FILE: [row]}, landed=self.landed(), keep_unlanded=True
-        )
-
-        assert kept.unlanded
-        assert kept.model_copy(update={'unlanded': False}) == row
-
-    def test_rows_without_a_code_tree_pass_through(self):
-        """The history measured before rows named their code tree."""
-        row = ledger_row()
-
-        assert landed_rows(
-            row_files={'history.json': [row]}, landed=self.landed(), keep_unlanded=False
-        ) == [row]
 
 
 class TestPlacedRows:
