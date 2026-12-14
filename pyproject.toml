@@ -211,6 +211,7 @@ dev = [
   "sound-board-demo",
   "text-input-demo",
   "bitmappy",
+  "boto3",
 ]
 
 [tool.hatch.build]

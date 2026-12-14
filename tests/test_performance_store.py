@@ -6,25 +6,47 @@ Plan: plans/2026-12-12-performance-data-in-s3-3-store.md. The key is
 
 from __future__ import annotations
 
+import hashlib
+import io
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+import boto3
 import pytest
+from botocore.exceptions import ClientError, ProfileNotFound
 from scripts import performance_store
 from scripts.performance_store import (
+    ACCOUNT_VARIABLE,
+    BUCKET_VARIABLE,
     HISTORY_TREE,
     ROWS_PREFIX,
+    CredentialSource,
+    CredentialsUnavailableError,
+    MissingRowError,
+    MissingTargetSettingError,
     RowKeyParts,
+    StoreTarget,
     UnkeyableRowError,
+    WrongAccountError,
+    check_account,
     machine_prefix,
+    open_bucket,
     parse_row_key,
     platform_slug,
     row_key,
+    target,
     this_machine_prefix,
 )
 
+from tests.s3_bucket_fake import LIST_PAGE_SIZE, RowBucketFake
 from tests.test_recording_metrics import ledger_row
 
 if TYPE_CHECKING:
+    from unittest.mock import Mock
+
+    from pytest_mock import MockerFixture
+
     from glitchygames.machine_state import MachineState
     from glitchygames.recording_metrics import LedgerRow
 
@@ -198,3 +220,297 @@ def test_a_malformed_row_key_is_refused(key):
     """A key with the wrong prefix, part count, an empty part or a bad tree is refused."""
     with pytest.raises(UnkeyableRowError):
         parse_row_key(key=key)
+
+
+# The target, the credentials and the account check. Numbers are fake: 123456789012 is the
+# store's account, 111122223333 another one.
+STORE_ACCOUNT = '123456789012'
+OTHER_ACCOUNT = '111122223333'
+BUCKET_NAME = 'a-fake-bucket-name'
+FAKE_ENVIRONMENT = {ACCOUNT_VARIABLE: STORE_ACCOUNT, BUCKET_VARIABLE: BUCKET_NAME}
+INFRA_SETTINGS = Path(__file__).parent.parent / 'infra' / 'src' / 'glitchy_site' / 'settings.py'
+LOGIN_ADVICE = 'aws login --region us-east-1 --profile glitchygames'
+
+
+def fake_target() -> StoreTarget:
+    """Fake target."""
+    return target(environment=FAKE_ENVIRONMENT)
+
+
+def patched_session(*, mocker: MockerFixture, account: str = STORE_ACCOUNT) -> Mock:
+    """Patch ``boto3.Session``; return the session whose clients are mocks.
+
+    Returns:
+        The session mock (``session.client.return_value`` is the client).
+    """
+    session_class = mocker.patch('boto3.Session')
+    session = session_class.return_value
+    session.client.return_value.get_caller_identity.return_value = {'Account': account}
+    return session_class
+
+
+def client_error(*, code: str) -> ClientError:
+    """Client error."""
+    return ClientError({'Error': {'Code': code, 'Message': 'x'}}, 'Operation')
+
+
+def test_an_upload_under_another_account_is_refused_without_either_number(
+    mocker: MockerFixture,
+) -> None:
+    """An upload under another account is refused without either number."""
+    patched_session(mocker=mocker, account=OTHER_ACCOUNT)
+
+    with pytest.raises(WrongAccountError) as refusal:
+        check_account(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    message = str(refusal.value)
+    assert 'accounts differ' in message
+    assert 'profile' in message
+    assert STORE_ACCOUNT not in message
+    assert OTHER_ACCOUNT not in message
+
+
+def test_the_matching_account_passes(mocker: MockerFixture) -> None:
+    """The matching account passes."""
+    session_class = patched_session(mocker=mocker)
+
+    check_account(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    session_class.return_value.client.assert_called_once_with('sts')
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [client_error(code='ExpiredToken'), ProfileNotFound(profile='glitchygames')],
+    ids=['expired', 'missing-profile'],
+)
+def test_a_missing_or_expired_profile_says_how_to_log_in(
+    mocker: MockerFixture, failure: Exception
+) -> None:
+    """A missing or expired profile says how to log in."""
+    session_class = patched_session(mocker=mocker)
+    session_class.return_value.client.return_value.get_caller_identity.side_effect = failure
+    if isinstance(failure, ProfileNotFound):
+        session_class.side_effect = failure
+
+    with pytest.raises(CredentialsUnavailableError, match=LOGIN_ADVICE):
+        check_account(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+
+def test_a_missing_target_setting_is_named() -> None:
+    """A missing target setting is named."""
+    with pytest.raises(MissingTargetSettingError, match=BUCKET_VARIABLE) as no_bucket:
+        target(environment={ACCOUNT_VARIABLE: STORE_ACCOUNT})
+    assert '.envrc.local' in str(no_bucket.value)
+
+    with pytest.raises(MissingTargetSettingError, match=ACCOUNT_VARIABLE):
+        target(environment={ACCOUNT_VARIABLE: '', BUCKET_VARIABLE: BUCKET_NAME})
+
+
+@pytest.mark.parametrize('account', ['12345678901', '1234567890123', 'abcdefghijkl'])
+def test_an_account_that_is_not_twelve_digits_is_refused_without_its_value(account: str) -> None:
+    """An account that is not twelve digits is refused without its value."""
+    with pytest.raises(MissingTargetSettingError) as refusal:
+        target(environment={ACCOUNT_VARIABLE: account, BUCKET_VARIABLE: BUCKET_NAME})
+
+    assert ACCOUNT_VARIABLE in str(refusal.value)
+    assert account not in str(refusal.value)
+
+
+def test_the_target_reads_the_process_environment_at_call_time(mocker: MockerFixture) -> None:
+    """The target reads the process environment at call time."""
+    mocker.patch.dict(os.environ, FAKE_ENVIRONMENT)
+
+    assert target().account_id == STORE_ACCOUNT
+
+
+def test_the_target_prints_neither_value() -> None:
+    """The target prints neither value."""
+    store_target = fake_target()
+
+    for printed in (repr(store_target), str(store_target)):
+        assert STORE_ACCOUNT not in printed
+        assert BUCKET_NAME not in printed
+
+
+def test_every_s3_request_names_the_expected_bucket_owner(mocker: MockerFixture) -> None:
+    """Every s3 request names the expected bucket owner."""
+    session_class = patched_session(mocker=mocker)
+    client = session_class.return_value.client.return_value
+    client.get_object.return_value = {'Body': io.BytesIO(b'row')}
+    client.list_objects_v2.return_value = {'Contents': [{'Key': 'k'}], 'IsTruncated': False}
+    client.head_object.return_value = {}
+    bucket = open_bucket(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    assert bucket.put_if_absent(key='k', body=b'row')
+    assert bucket.get(key='k') == b'row'
+    assert bucket.list_keys(prefix='') == ['k']
+    assert bucket.sha256_of(key='k') is None
+
+    for method in (
+        client.put_object,
+        client.get_object,
+        client.list_objects_v2,
+        client.head_object,
+    ):
+        method.assert_called_once()
+        assert method.call_args.kwargs['ExpectedBucketOwner'] == STORE_ACCOUNT
+        assert method.call_args.kwargs['Bucket'] == BUCKET_NAME
+    assert client.put_object.call_args.kwargs['IfNoneMatch'] == '*'
+
+
+def test_the_boto3_bucket_follows_continuation_tokens(mocker: MockerFixture) -> None:
+    """The boto3 bucket follows continuation tokens."""
+    client = patched_session(mocker=mocker).return_value.client.return_value
+    client.list_objects_v2.side_effect = [
+        {'Contents': [{'Key': 'a'}], 'IsTruncated': True, 'NextContinuationToken': 'token'},
+        {'Contents': [{'Key': 'b'}], 'IsTruncated': False},
+    ]
+    bucket = open_bucket(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    assert bucket.list_keys(prefix='p') == ['a', 'b']
+    assert client.list_objects_v2.call_args.kwargs['ContinuationToken'] == 'token'
+
+
+def test_the_boto3_bucket_maps_s3_answers(mocker: MockerFixture) -> None:
+    """The boto3 bucket maps s3 answers."""
+    client = patched_session(mocker=mocker).return_value.client.return_value
+    bucket = open_bucket(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    client.put_object.side_effect = client_error(code='PreconditionFailed')
+    assert bucket.put_if_absent(key='k', body=b'') is False
+    client.put_object.side_effect = client_error(code='AccessDenied')
+    with pytest.raises(ClientError):
+        bucket.put_if_absent(key='k', body=b'')
+
+    client.get_object.side_effect = client_error(code='NoSuchKey')
+    with pytest.raises(MissingRowError):
+        bucket.get(key='k')
+    client.get_object.side_effect = client_error(code='AccessDenied')
+    with pytest.raises(ClientError):
+        bucket.get(key='k')
+
+    client.head_object.side_effect = client_error(code='404')
+    with pytest.raises(MissingRowError):
+        bucket.sha256_of(key='k')
+    client.head_object.side_effect = client_error(code='AccessDenied')
+    with pytest.raises(ClientError):
+        bucket.sha256_of(key='k')
+
+    client.head_object.side_effect = None
+    client.head_object.return_value = {'ChecksumSHA256': 'q80='}
+    assert bucket.sha256_of(key='k') == 'abcd'
+
+
+def test_the_profile_is_named_whatever_keys_the_shell_exports(mocker: MockerFixture) -> None:
+    """The profile is named whatever keys the shell exports."""
+    mocker.patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'stale', 'AWS_SECRET_ACCESS_KEY': 'stale'})
+    session_class = patched_session(mocker=mocker)
+
+    check_account(store_target=fake_target(), credentials=CredentialSource.PROFILE)
+
+    session_class.assert_called_once_with(profile_name='glitchygames', region_name='us-east-1')
+
+
+def test_botocore_ignores_environment_keys_when_a_profile_is_named(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """The module docstring's finding, checked against the installed botocore (no AWS contact)."""
+    config = tmp_path / 'config'
+    config.write_text('[profile glitchygames]\nregion = us-east-1\n')
+    credentials_file = tmp_path / 'credentials'
+    credentials_file.write_text(
+        '[glitchygames]\naws_access_key_id = profilekey\naws_secret_access_key = profilesecret\n'
+    )
+    mocker.patch.dict(
+        os.environ,
+        {
+            'AWS_ACCESS_KEY_ID': 'stalekey',
+            'AWS_SECRET_ACCESS_KEY': 'stalesecret',
+            'AWS_CONFIG_FILE': str(config),
+            'AWS_SHARED_CREDENTIALS_FILE': str(credentials_file),
+        },
+    )
+    mocker.patch.dict(os.environ, clear=False)
+    os.environ.pop('AWS_PROFILE', None)
+
+    session_spy = mocker.spy(boto3, 'Session')
+
+    performance_store.make_session(credentials=CredentialSource.PROFILE)
+
+    resolved = session_spy.spy_return.get_credentials()
+    assert resolved is not None
+    assert resolved.access_key == 'profilekey'
+
+
+def test_web_identity_needs_circlecis_variables(mocker: MockerFixture) -> None:
+    """Web identity needs circlecis variables."""
+    mocker.patch.dict(os.environ, {'AWS_WEB_IDENTITY_TOKEN_FILE': '/token'})
+    os.environ.pop('AWS_ROLE_ARN', None)
+    session_class = patched_session(mocker=mocker)
+
+    with pytest.raises(CredentialsUnavailableError, match='AWS_ROLE_ARN'):
+        open_bucket(store_target=fake_target(), credentials=CredentialSource.WEB_IDENTITY)
+
+    session_class.assert_not_called()
+
+
+def test_web_identity_uses_the_region_and_no_profile(mocker: MockerFixture) -> None:
+    """Web identity uses the region and no profile."""
+    mocker.patch.dict(
+        os.environ, {'AWS_ROLE_ARN': 'arn-placeholder', 'AWS_WEB_IDENTITY_TOKEN_FILE': '/token'}
+    )
+    session_class = patched_session(mocker=mocker)
+
+    check_account(store_target=fake_target(), credentials=CredentialSource.WEB_IDENTITY)
+
+    session_class.assert_called_once_with(region_name='us-east-1')
+
+
+def test_the_store_and_the_stack_read_the_same_variable() -> None:
+    """The store and the stack read the same variable."""
+    settings = INFRA_SETTINGS.read_text()
+
+    assert f"EXPECTED_ACCOUNT_ENVIRONMENT_VARIABLE = '{ACCOUNT_VARIABLE}'" in settings
+
+
+def test_the_fake_refuses_a_second_put_of_a_key() -> None:
+    """The fake refuses a second put of a key."""
+    bucket = RowBucketFake()
+
+    assert bucket.put_if_absent(key='k', body=b'first')
+    assert not bucket.put_if_absent(key='k', body=b'second')
+    assert bucket.get(key='k') == b'first'
+
+
+def test_the_fake_lists_sorted_in_pages_of_one_thousand() -> None:
+    """The fake lists sorted in pages of one thousand."""
+    bucket = RowBucketFake()
+    total = LIST_PAGE_SIZE * 2 + 5
+    for number in range(total):
+        bucket.put_if_absent(key=f'p/{number:05d}', body=b'')
+    bucket.put_if_absent(key='other/key', body=b'')
+
+    keys = bucket.list_keys(prefix='p/')
+
+    assert keys == [f'p/{number:05d}' for number in range(total)]
+    pages = [call for call in bucket.calls if call[0] == 'list_page']
+    assert len(pages) == 3
+
+
+def test_the_fake_reports_the_stored_checksum_and_missing_keys() -> None:
+    """The fake reports the stored checksum and missing keys."""
+    bucket = RowBucketFake()
+    bucket.put_if_absent(key='k', body=b'row')
+
+    assert bucket.sha256_of(key='k') == hashlib.sha256(b'row').hexdigest()
+    with pytest.raises(MissingRowError):
+        bucket.sha256_of(key='missing')
+    with pytest.raises(MissingRowError):
+        bucket.get(key='missing')
+    assert [name for name, _ in bucket.calls] == [
+        'put_if_absent',
+        'sha256_of',
+        'sha256_of',
+        'get',
+    ]
