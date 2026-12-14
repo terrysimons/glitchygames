@@ -1036,30 +1036,96 @@ def append_ledger_rows(*, path: Path, rows: Iterable[LedgerRow]) -> None:
         os.fsync(stream.fileno())
 
 
+class UnreadableRowFileError(ValueError):
+    """A row file that exists but can't be read (no permission, not UTF-8), with its path."""
+
+    def __init__(self, *, path: Path, cause: OSError | UnicodeDecodeError) -> None:
+        """Name the file and why it can't be read.
+
+        Args:
+            path: The row file.
+            cause: What reading it raised.
+
+        """
+        super().__init__(f'{path}: the row file cannot be read ({cause})')
+        self.path = path
+        self.cause = cause
+
+
+def _rows_of_row_files(*, paths: Iterable[Path]) -> dict[Path, tuple[LedgerRow, ...]]:
+    """Read each row file, in the order given (the one reader every row-file read goes through).
+
+    Failing, not skipping, on a file that can't be read: a skipped file would read as "not
+    measured" and be measured again.
+
+    Returns:
+        Path -> its rows (a line ``parse_ledger`` can't parse is skipped).
+
+    Raises:
+        UnreadableRowFileError: If a file can't be read (no permission, not UTF-8, a directory
+            named like a row file).
+
+    """
+    rows_by_path: dict[Path, tuple[LedgerRow, ...]] = {}
+    for path in paths:
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError) as error:
+            raise UnreadableRowFileError(path=path, cause=error) from error
+        rows_by_path[path] = parse_ledger(text=text).rows
+    return rows_by_path
+
+
 def read_row_files_by_name(*, directory: Path) -> dict[str, tuple[LedgerRow, ...]]:
     """Read every row file in ``directory``, by file name, in file-name order.
 
     Returns:
-        File name -> its rows (none when the directory is missing); an unreadable file is
-        skipped as ``parse_ledger`` skips a line.
+        File name -> its rows (none when the directory is missing).
+
+    A row file that can't be read raises ``UnreadableRowFileError`` (see ``_rows_of_row_files``).
 
     """
     if not directory.is_dir():
         return {}
-    return {
-        path.name: parse_ledger(text=path.read_text(encoding='utf-8')).rows
-        for path in sorted(directory.glob(f'*{ROW_FILE_SUFFIX}'))
-    }
+    rows_by_path = _rows_of_row_files(paths=sorted(directory.glob(f'*{ROW_FILE_SUFFIX}')))
+    return {path.name: rows for path, rows in rows_by_path.items()}
 
 
 def read_row_files(*, directory: Path) -> list[LedgerRow]:
     """Read every row file in ``directory``, in file-name order (none when it is missing).
 
     Returns:
-        The rows; an unreadable file is skipped as ``parse_ledger`` skips a line.
+        The rows.
+
+    A row file that can't be read raises ``UnreadableRowFileError`` (see ``_rows_of_row_files``).
 
     """
     return [row for rows in read_row_files_by_name(directory=directory).values() for row in rows]
+
+
+def read_row_files_recursively(*, directory: Path) -> list[LedgerRow]:
+    """Read every row file under ``directory`` at any depth, in path order.
+
+    For rows held elsewhere in a nested layout (a synced bucket copy: ``replay-rows/v1/...``).
+    Symlinked directories are followed (a synced copy may link its prefixes). ``Path.glob`` with
+    ``recurse_symlinks`` lists a file once per route to it (a link back up the tree gives up to 16
+    routes, until the operating system's symlink limit), so the paths are deduplicated by their
+    resolved path and each file is read once. Nothing is written.
+
+    Returns:
+        The rows (none when the directory is missing).
+
+    A row file that can't be read raises ``UnreadableRowFileError`` (see ``_rows_of_row_files``).
+
+    """
+    if not directory.is_dir():
+        return []
+    # One path per real file, the first in path order
+    first_route: dict[Path, Path] = {}
+    for path in sorted(directory.glob(f'**/*{ROW_FILE_SUFFIX}', recurse_symlinks=True)):
+        first_route.setdefault(path.resolve(), path)
+    paths = sorted(first_route.values())
+    return [row for rows in _rows_of_row_files(paths=paths).values() for row in rows]
 
 
 def landed_rows(
@@ -1072,7 +1138,7 @@ def landed_rows(
 
     A row lands with the commit that added its file (``code_tree.landed_row_files``) when that
     commit's code tree is the row's; it takes that commit and its date, as committed code (its
-    game's revision does: ``_landed_run``). So code that returns to an earlier tree dates its
+    game's revision does: ``relabelled_row``). So code that returns to an earlier tree dates its
     rows by the commit that brought them (BUGS.md #220.3). A row that did not land (its file
     not on the landed history, or its commit's tree another: an intermediate commit's, a
     branch's that was behind main) is left out, unless ``keep_unlanded`` (a local build,
@@ -1099,25 +1165,101 @@ def landed_rows(
                 if keep_unlanded:
                     kept.append(row.model_copy(update={'unlanded': True}))
                 continue
-            kept.append(row.model_copy(update={'run': _landed_run(run=row.run, landing=landing)}))
+            kept.append(
+                relabelled_row(
+                    placed=PlacedRow(
+                        row=row, commit=landing.commit, committed_at=landing.committed_at
+                    )
+                )
+            )
     return kept
 
 
-def _landed_run(*, run: MeasurementRun, landing: LandedRowFile) -> MeasurementRun:
-    """Return a run labelled with the commit its code tree landed in, as committed code.
+class PlacedRow(BaseModel):
+    """A row and the main commit it is shown at.
 
-    The code tree is the project's, so the landing commit is the game's: the game's revision
+    Attributes:
+        row: The measured row.
+        commit: The full commit hash it is placed at.
+        committed_at: That commit's date (ISO 8601 with its offset).
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    row: LedgerRow
+    commit: str
+    committed_at: str
+
+
+class PlacementCounts(BaseModel):
+    """How ``place_rows`` sorted its rows.
+
+    Attributes:
+        placed: Rows placed.
+        dropped_off_main: Rows whose commit is not on main (or that name none).
+        dropped_uncommitted: Rows of a main commit measured with uncommitted changes.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    placed: int
+    dropped_off_main: int
+    dropped_uncommitted: int
+
+
+def place_rows(
+    *, rows: Iterable[LedgerRow], main_commits: Mapping[str, str]
+) -> tuple[list[PlacedRow], PlacementCounts]:
+    """Place each row at the main commit it recorded, dropping (and counting) the others.
+
+    A row is shown when its recorded commit is on main and it measured no uncommitted changes;
+    its point is that commit.
+
+    Args:
+        rows: The rows to place.
+        main_commits: Full commit hash -> commit date, for every commit on main
+            (``code_tree.landed_commits``).
+
+    Returns:
+        The placed rows in order, and how many were placed and dropped.
+
+    """
+    placed: list[PlacedRow] = []
+    dropped_off_main = 0
+    dropped_uncommitted = 0
+    for row in rows:
+        commit = row.commit
+        if commit is None or commit not in main_commits:
+            dropped_off_main += 1
+        elif row.measured_uncommitted_changes:
+            dropped_uncommitted += 1
+        else:
+            placed.append(PlacedRow(row=row, commit=commit, committed_at=main_commits[commit]))
+    return placed, PlacementCounts(
+        placed=len(placed),
+        dropped_off_main=dropped_off_main,
+        dropped_uncommitted=dropped_uncommitted,
+    )
+
+
+def relabelled_row(*, placed: PlacedRow) -> LedgerRow:
+    """Return the row with its run labelled as committed at the placed commit.
+
+    The placed commit is the project's, so it is the game's: the game's revision
     takes it when the run names one. The engine's takes it too when it named the same commit
     (one checkout, as in this repository) or the run names no game revision (a run from before
     the field); another repository's engine keeps its own.
 
     Returns:
-        The run, relabelled.
+        The row, relabelled.
 
     """
+    run = placed.row.run
     landed_fields = {
-        'commit': landing.commit,
-        'committed_at': landing.committed_at,
+        'commit': placed.commit,
+        'committed_at': placed.committed_at,
         'uncommitted_changes': False,
     }
     engine_revision = run.source_revision
@@ -1135,7 +1277,7 @@ def _landed_run(*, run: MeasurementRun, landing: LandedRowFile) -> MeasurementRu
             if engine_revision is None
             else engine_revision
         ).model_copy(update=landed_fields)
-    return run.model_copy(update=update)
+    return placed.row.model_copy(update={'run': run.model_copy(update=update)})
 
 
 def ledger_text(*, rows: Iterable[LedgerRow]) -> str:

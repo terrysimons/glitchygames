@@ -9,9 +9,9 @@ can count rows held elsewhere (a synced bucket copy) without writing there.
 **Architecture:** A frozen `PlacedRow` model and two pure functions in
 `glitchygames/recording_metrics.py`: relabel a placed row as committed code (the existing
 `_landed_run`, generalized), and place rows by their recorded commit. `code_tree.py` gains the
-landed ref's commit list. `build_performance_pages` takes optional placed rows; without them
-nothing changes (the git path stays the default until sub-plan 5's cutover). A new tool option,
-`--known-rows-directory`, feeds `known_rows`.
+landed ref's commit list. `build_performance_pages` takes a `LedgerInputs` that may hold placed
+rows; without them nothing changes (the git path stays the default until sub-plan 5's cutover).
+A new tool option, `--known-rows-directory`, feeds `known_rows`.
 
 **Tech Stack:** Python 3.15, pydantic, git (subprocess through `glitchygames.process`), pytest.
 
@@ -39,7 +39,8 @@ nothing changes (the git path stays the default until sub-plan 5's cutover). A n
 2. A row with `uncommitted_changes` true whose commit is on main (a Mac measured main's tip with
    edits): not shown (Task 2).
 3. A shallow clone (CircleCI checkouts are blobless, not shallow, but a local `--depth` clone is):
-   the commit list refuses, naming `git fetch --unshallow`, as `landed_row_files` does (Task 1).
+   the commit list refuses with `LandedHistoryError`, naming `git fetch --unshallow`, as
+   `landed_row_files` does (Task 1).
 4. A known-rows directory that holds the bucket's nested layout (`replay-rows/v1/.../*.json`):
    read recursively, never written to (Task 4).
 5. The same row placed twice (manifest and recorded commit both name it): placed once, the
@@ -56,14 +57,16 @@ nothing changes (the git path stays the default until sub-plan 5's cutover). A n
 **Interfaces:**
 - Produces: `landed_commits(*, repository: Path, landed_ref: str) -> dict[str, str]`: full commit
   hash -> committer date (ISO 8601 with offset, `%cI`), every commit reachable from `landed_ref`;
-  empty when the ref is missing (`landed_ref_exists` false); raises `RuntimeError` naming
-  `git fetch --unshallow` on a shallow clone.
+  raises `LandedHistoryError` (a `RuntimeError`) naming `git fetch` when the ref is missing
+  (`landed_ref_exists` false) and `git fetch --unshallow` on a shallow clone.
+  Decided 2026-12-13: missing ref refused (LandedHistoryError)
 
 - [ ] **Step 1: Write the failing tests** (the existing helpers in `tests/ledger_repositories.py`
   build repositories): `test_landed_commits_lists_every_commit_on_the_landed_ref_with_its_date`
   (three commits on main, one on a branch: the three, each date equal to `git show -s --format=%cI`);
-  `test_landed_commits_is_empty_without_the_landed_ref`;
-  `test_landed_commits_refuses_a_shallow_clone` (`pytest.raises(RuntimeError, match='--unshallow')`).
+  `test_landed_commits_refuses_a_missing_landed_ref_naming_it`;
+  `test_landed_commits_refuses_a_shallow_clone`
+  (`pytest.raises(LandedHistoryError, match='--unshallow')`).
 - [ ] **Step 2: Run** `uv run pytest tests/test_code_tree.py -q --no-cov`. Expected: FAIL.
 - [ ] **Step 3: Implement** with one `git log --format=%H %cI <ref>` through `run_git`.
 - [ ] **Step 4: Run** the same. Expected: PASS.
@@ -111,8 +114,12 @@ nothing changes (the git path stays the default until sub-plan 5's cutover). A n
 
 **Interfaces:**
 - Consumes: Task 2.
-- Produces: `merged_ledger(..., placed_rows: Sequence[PlacedRow] | None = None)` and
-  `build_performance_pages(..., placed_rows: Sequence[PlacedRow] | None = None)`. With placed rows,
+- Produces: `LedgerInputs` (frozen pydantic, `extra='forbid'`: `project_root`, `settings`,
+  `pending_path`, `placed_rows: tuple[PlacedRow, ...] | None = None`),
+  `merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool)` and
+  `build_performance_pages(*, ledger: LedgerInputs, directory: Path, published: bool)`. Decided
+  2026-12-13 (the Ledger, while building): the ledger's inputs are one model rather than a sixth
+  keyword, which ruff's too-many-arguments rule refused; no suppression. With placed rows,
   the merged ledger is `merge_ledgers([relabelled placed rows, pending rows])` (pending only when
   `include_uncommitted_changes`, i.e. a local build), and neither the row files nor the published
   ledger is read. `LedgerSources` gains `placed_rows: int` (0 on the git path); the module

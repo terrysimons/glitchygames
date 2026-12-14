@@ -1026,8 +1026,8 @@ own git repository.
 | `record-golden-trace` | in its harness | `--record-golden-trace PATH --input-script MODULE:NAME --frame-count N [--random-seed N] [--headless]` | `glitchygames record-golden-trace GAME PATH` with the same options |
 | `record-session` | in its recorder | `--record-session PATH --input-script MODULE:NAME --frame-count N [--controls-tail MODULE:NAME] [--polled-input] [--input-only-placements] [--random-seed N] [--headless]` | `glitchygames record-session GAME PATH` with the same options |
 | `verify` | in children | `--verify [PATH ...] [--only TEXT]` (default: the game's own recordings) | `glitchygames verify [PATH ...] [--only TEXT] [--game GAME ...]` (default: `[tool.glitchygames] games`) |
-| `measure` | in children | `--measure [PATH ...] [--force] [--allow-dirty \| --skip-dirty] [--only TEXT] [--code-tree TREE] [--rows-directory DIRECTORY] [--pending PATH]` | `glitchygames measure [PATH ...]` with the same options `[--game GAME ...]` |
-| `unmeasured` | no | `--unmeasured [--code-tree TREE] [--rows-directory DIRECTORY] [--pending PATH]` | `glitchygames unmeasured` with the same options `[--game GAME ...]` |
+| `measure` | in children | `--measure [PATH ...] [--force] [--allow-dirty \| --skip-dirty] [--only TEXT] [--code-tree TREE] [--rows-directory DIRECTORY] [--known-rows-directory DIRECTORY] [--pending PATH]` | `glitchygames measure [PATH ...]` with the same options `[--game GAME ...]` |
+| `unmeasured` | no | `--unmeasured [--code-tree TREE] [--rows-directory DIRECTORY] [--known-rows-directory DIRECTORY] [--pending PATH]` | `glitchygames unmeasured` with the same options `[--game GAME ...]` |
 | `clear-published` | no | `--clear-published [--pending PATH]` | `glitchygames clear-published [--pending PATH]` |
 | `report` | no | `--report PATH [--threshold PERCENT] [--minimum-ms MS] [--spans N]` | `glitchygames report PATH` with the same options |
 | `performance-pages` | no | `--performance-pages DIRECTORY [--published]` | `glitchygames performance-pages DIRECTORY [--published]` |
@@ -1051,6 +1051,20 @@ own git repository.
   a recording rolls a seed (kept in it) and a replay uses the recording's. `verify` and
   `measure` refuse one (exit 64): they always compare, and measure each recording under its own
   seed.
+- **`performance-pages` from placed rows** (a Python option, no flag): a project that keeps its
+  measured rows outside git (a bucket) maps them to `PlacedRow`s (a row and the main commit it is
+  shown at; `recording_metrics.place_rows`) and builds with
+  `performance_pages.build_performance_pages(ledger=LedgerInputs(project_root=..., settings=...,
+  pending_path=..., placed_rows=(...)), directory=..., published=...)` (`merged_ledger` takes the
+  same `LedgerInputs`). The build then uses those rows, relabelled as committed code at their
+  commits (`relabelled_row`), and reads neither the row files nor the published ledger; the pending
+  rows join only a local build (not `--published`). The engine never reads a bucket or a manifest.
+  Without `placed_rows`, nothing changes.
+- **`--known-rows-directory DIRECTORY`** (`measure`, `unmeasured`): row files held elsewhere (a
+  synced bucket copy) count as measured, so the tool does not measure them again. It is read
+  recursively and never written: the directory must exist (a missing or non-directory path is
+  refused, exit 65, as a mistyped path would re-measure everything), a row file that cannot be
+  read stops the tool naming it, and `--rows-directory` or `--pending` may not lie inside it.
 - **Rebaseline and audit are options of `replay-trace`** (`--rebaseline NEW`, `--audit`), since
   they take the same recording and find the game the same way; so is the onion skin
   (`--compare-trace OLD`, above). `--replay-frame-stream PORT:TOKEN` is a hidden option the

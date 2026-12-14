@@ -13,6 +13,7 @@ Design: plans/2026-10-23-recording-metrics-1-frame-performance-history.md.
 from __future__ import annotations
 
 import errno
+import itertools
 import os
 import shutil
 import signal
@@ -1339,6 +1340,249 @@ def test_unmeasured_lists_then_empties(tmp_path, capsys, stand_in_game, stand_in
     assert listed_by_both(arguments=by_tree) == ([], [])
 
 
+def _nested_known_rows_directory(*, tmp_path, stand_in_game, project):
+    """Measure the stand-in golden by TREE; file its row two folders deep in a known directory."""
+    measured_directory = tmp_path / 'measured-elsewhere'
+    status = command.main([
+        'measure',
+        '--allow-dirty',
+        '--code-tree',
+        TREE,
+        '--rows-directory',
+        str(measured_directory),
+        '--project-root',
+        str(project),
+    ])
+    assert status == ExitCode.SUCCESS
+    known_directory = tmp_path / 'known'
+    nested = known_directory / 'replay-rows' / 'v1' / 'machine'
+    nested.mkdir(parents=True)
+    for row_file in measured_directory.glob('*.json'):
+        shutil.copy(row_file, nested / row_file.name)
+    assert list(nested.glob('*.json'))
+    return known_directory
+
+
+def test_a_recording_measured_in_the_known_rows_is_not_unmeasured(
+    tmp_path, capsys, stand_in_game, stand_in_golden
+):
+    """A row two folders deep in --known-rows-directory counts as measured, on both tools."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    golden = stand_in_golden_ledger_name(game=stand_in_game)
+    known_directory = _nested_known_rows_directory(
+        tmp_path=tmp_path, stand_in_game=stand_in_game, project=project
+    )
+    by_tree = ['--code-tree', TREE, '--project-root', str(project)]
+    capsys.readouterr()
+
+    assert command.main(['unmeasured', *by_tree]) == ExitCode.SUCCESS
+    assert golden in capsys.readouterr().out.splitlines()
+    assert (
+        command.main(['unmeasured', *by_tree, '--known-rows-directory', str(known_directory)])
+        == ExitCode.SUCCESS
+    )
+    assert golden not in capsys.readouterr().out.splitlines()
+    status, output = run_game_flag(
+        game=stand_in_game,
+        arguments=[
+            '--unmeasured',
+            '--code-tree',
+            TREE,
+            '--known-rows-directory',
+            str(known_directory),
+        ],
+        working_directory=project,
+    )
+    assert status == ExitCode.SUCCESS, output
+    assert golden not in output.splitlines()
+
+
+def test_measure_skips_a_recording_held_in_the_known_rows(
+    tmp_path, capfd, stand_in_game, stand_in_golden
+):
+    """Measure reads the known directory too: the held recording is skipped, nothing is written."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known_directory = _nested_known_rows_directory(
+        tmp_path=tmp_path, stand_in_game=stand_in_game, project=project
+    )
+    rows_directory = tmp_path / 'fresh-rows'
+    capfd.readouterr()
+
+    status = command.main([
+        'measure',
+        '--allow-dirty',
+        '--code-tree',
+        TREE,
+        '--rows-directory',
+        str(rows_directory),
+        '--known-rows-directory',
+        str(known_directory),
+        '--project-root',
+        str(project),
+    ])
+
+    assert status == ExitCode.SUCCESS
+    assert 'already measured' in capfd.readouterr().out
+    assert read_row_files(directory=rows_directory) == []
+
+
+@pytest.mark.parametrize('front_end', ['command', 'game-flag'])
+@pytest.mark.parametrize('destination', ['rows-directory', 'pending'])
+def test_measure_writes_nothing_into_the_known_rows_directory(
+    tmp_path, stand_in_game, stand_in_golden, front_end, destination
+):
+    """The known directory's files and mtimes are the same after a --force measure."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known_directory = _nested_known_rows_directory(
+        tmp_path=tmp_path, stand_in_game=stand_in_game, project=project
+    )
+
+    def snapshot() -> list[tuple[str, int]]:
+        return sorted(
+            (path.relative_to(known_directory).as_posix(), path.stat().st_mtime_ns)
+            for path in known_directory.rglob('*')
+        )
+
+    destination_arguments = (
+        ['--rows-directory', str(tmp_path / 'fresh-rows')]
+        if destination == 'rows-directory'
+        else ['--pending', str(tmp_path / 'pending.jsonl')]
+    )
+    arguments = [
+        '--allow-dirty',
+        '--force',
+        '--code-tree',
+        TREE,
+        *destination_arguments,
+        '--known-rows-directory',
+        str(known_directory),
+    ]
+    before = snapshot()
+    if front_end == 'command':
+        status = command.main(['measure', *arguments, '--project-root', str(project)])
+        output = ''
+    else:
+        status, output = run_game_flag(
+            game=stand_in_game, arguments=['--measure', *arguments], working_directory=project
+        )
+
+    assert status == ExitCode.SUCCESS, output
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize(
+    'scenario',
+    list(
+        itertools.product(
+            ['measure', 'unmeasured'], ['command', 'game-flag'], ['missing', 'a-file']
+        )
+    ),
+)
+def test_a_known_rows_directory_that_is_not_a_directory_is_refused(
+    tmp_path, capfd, stand_in_game, stand_in_golden, scenario
+):
+    """A mistyped path or a failed sync is UNUSABLE_INPUT naming it, not "nothing is measured"."""
+    tool, front_end, mistake = scenario
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known = tmp_path / 'no-such-directory'
+    if mistake == 'a-file':
+        known = tmp_path / 'a-file'
+        known.write_text('not a directory', encoding='utf-8')
+    arguments = ['--code-tree', TREE, '--known-rows-directory', str(known)]
+    if tool == 'measure':
+        arguments = ['--allow-dirty', *arguments, '--rows-directory', str(tmp_path / 'fresh-rows')]
+    capfd.readouterr()
+    if front_end == 'command':
+        status = command.main([tool, *arguments, '--project-root', str(project)])
+        output = capfd.readouterr().err
+    else:
+        status, output = run_game_flag(
+            game=stand_in_game, arguments=[f'--{tool}', *arguments], working_directory=project
+        )
+
+    assert status == ExitCode.UNUSABLE_INPUT, output
+    assert str(known) in output
+    assert not (tmp_path / 'fresh-rows').exists()
+
+
+@pytest.mark.parametrize(
+    'scenario',
+    list(
+        itertools.product(
+            ['measure', 'unmeasured'], ['command', 'game-flag'], ['rows-directory', 'pending-file']
+        )
+    ),
+)
+def test_a_known_rows_directory_holding_what_the_tool_writes_is_refused(
+    tmp_path, capfd, stand_in_game, stand_in_golden, scenario
+):
+    """The known directory is never written: no rows directory or pending file inside it."""
+    tool, front_end, inside = scenario
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known = tmp_path / 'known'
+    known.mkdir()
+    arguments = ['--code-tree', TREE, '--known-rows-directory', str(known)]
+    written = known / 'nested' / 'rows'
+    if inside == 'rows-directory':
+        arguments += ['--rows-directory', str(written)]
+    else:
+        arguments += ['--pending', str(known / 'pending.jsonl')]
+        if tool == 'measure':
+            arguments += ['--rows-directory', str(tmp_path / 'fresh-rows')]
+    if tool == 'measure':
+        arguments = ['--allow-dirty', *arguments]
+    capfd.readouterr()
+    if front_end == 'command':
+        status = command.main([tool, *arguments, '--project-root', str(project)])
+        output = capfd.readouterr().err
+    else:
+        status, output = run_game_flag(
+            game=stand_in_game, arguments=[f'--{tool}', *arguments], working_directory=project
+        )
+
+    assert status == ExitCode.UNUSABLE_INPUT, output
+    assert 'inside --known-rows-directory' in output
+    assert not written.exists()
+    assert not (known / 'pending.jsonl').exists()
+    assert not (tmp_path / 'fresh-rows').exists()
+
+
+@pytest.mark.parametrize('front_end', ['command', 'game-flag'])
+def test_an_unreadable_row_file_in_the_known_rows_is_refused(
+    tmp_path, capfd, stand_in_game, stand_in_golden, front_end
+):
+    """A corrupt synced file is named, not silently re-measured."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known = tmp_path / 'known'
+    (known / 'v1').mkdir(parents=True)
+    corrupt = known / 'v1' / 'corrupt.json'
+    corrupt.write_bytes(b'\xff\xfe\x00')
+    arguments = ['--code-tree', TREE, '--known-rows-directory', str(known)]
+    capfd.readouterr()
+    if front_end == 'command':
+        status = command.main(['unmeasured', *arguments, '--project-root', str(project)])
+        output = capfd.readouterr().err
+    else:
+        status, output = run_game_flag(
+            game=stand_in_game, arguments=['--unmeasured', *arguments], working_directory=project
+        )
+
+    assert status == ExitCode.UNUSABLE_INPUT, output
+    assert str(corrupt) in output
+
+
 def test_measure_in_a_project_without_settings_creates_the_ledger_directory(
     tmp_path, stand_in_game, stand_in_golden
 ):
@@ -1847,6 +2091,7 @@ def test_the_three_tools_are_each_one_tool_on_both_front_ends():
         '--only',
         '--code-tree',
         '--rows-directory',
+        '--known-rows-directory',
         '--pending',
         '--random-seed',
     ]
@@ -1855,6 +2100,7 @@ def test_the_three_tools_are_each_one_tool_on_both_front_ends():
     assert [option.flag for option in unmeasured.options] == [
         '--code-tree',
         '--rows-directory',
+        '--known-rows-directory',
         '--pending',
     ]
     assert [option.flag for option in clearing.options] == ['--pending']
