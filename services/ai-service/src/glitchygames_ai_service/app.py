@@ -253,39 +253,47 @@ WorkersDependency = Annotated[Workers, Depends(workers_of)]
 
 
 class ClaimedStreamingResponse(StreamingResponse):
-    """A streamed response that gives its request's claim back however the response ends.
+    """A streamed response that owns what it holds: the model's stream and the request's claim.
 
     Starlette sends the response's start before it first pulls from the body, so a client that is
-    gone by then leaves the body's generator never started, and a ``finally`` inside it never runs.
-    The claim is the response's, released when its ASGI call ends, whatever became of the body.
+    gone by then leaves the body's generator never started, and a ``finally`` inside it never runs;
+    one that leaves mid-stream leaves the generator to be finalized whenever it is collected. Both
+    are the response's, closed and released when its ASGI call ends, whatever became of the body:
+    an upstream stream left open is a model generating an answer nobody reads.
     """
 
     def __init__(
         self,
         content: AsyncIterator[bytes],
         *,
+        upstream: httpx2.Response,
         claim: RequestClaim,
         status_code: int,
         media_type: str,
     ) -> None:
-        """Hold the claim for the response's life.
+        """Hold the model's stream and the claim for the response's life.
 
         Args:
             content: The body.
+            upstream: The model server's open response, which feeds the body.
             claim: The request's claim.
             status_code: The response's status.
             media_type: The response's media type.
 
         """
         super().__init__(content, status_code=status_code, media_type=media_type)
+        self.upstream = upstream
         self.claim = claim
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Send the response, then give the claim back."""
+        """Send the response, then close the model's stream and give the claim back."""
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self.claim.release()
+            try:
+                await self.upstream.aclose()
+            finally:
+                self.claim.release()
 
 
 async def stream_chat(
@@ -325,6 +333,7 @@ async def stream_chat(
 
     return ClaimedStreamingResponse(
         forward(),
+        upstream=upstream,
         status_code=upstream.status_code,
         media_type='text/event-stream',
         claim=claim,
