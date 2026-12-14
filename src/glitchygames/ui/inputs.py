@@ -273,19 +273,18 @@ class InputBox(Sprite):
                 on_cancel = getattr(self.parent, 'on_cancel_event', None)
                 if on_cancel:
                     on_cancel(event=event, trigger=self)
-            else:
-                # Handle other key input
-                if event.key == pygame.K_BACKSPACE:
-                    self.text = self.text[:-1]
-                # Handle colon character - check key combination first, then unicode
-                elif event.key == pygame.K_SEMICOLON and (event.mod & pygame.KMOD_SHIFT):
-                    # Shift+; produces colon (:) - handle case where unicode might not be set
-                    self.text += ':'
-                elif event.unicode and event.unicode.isprintable():
-                    # Printable text only: control characters (Tab, Ctrl+letters) would be
-                    # invisible in a file name (BUGS.md #165 item 6)
-                    self.text += event.unicode
-                self.render()
+            # Other keys edit the text; the text setter re-renders, so a key that changes
+            # nothing draws nothing
+            elif event.key == pygame.K_BACKSPACE:
+                self.text = self.text[:-1]
+            # Handle colon character - check key combination first, then unicode
+            elif event.key == pygame.K_SEMICOLON and (event.mod & pygame.KMOD_SHIFT):
+                # Shift+; produces colon (:) - handle case where unicode might not be set
+                self.text += ':'
+            elif event.unicode and event.unicode.isprintable():
+                # Printable text only: control characters (Tab, Ctrl+letters) would be
+                # invisible in a file name (BUGS.md #165 item 6)
+                self.text += event.unicode
 
 
 class InputDialog(BitmappySprite):
