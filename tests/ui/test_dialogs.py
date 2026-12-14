@@ -55,6 +55,11 @@ from glitchygames.ui.dialogs import (
     _get_save_path,
 )
 from glitchygames.user_files import install_user_files, installed_user_files
+from tests.ui.key_repeat_support import (
+    BUSY_GAME,
+    QUIET_GAME,
+    watch_game_input,
+)
 
 # Test constants from test_input_dialog_coverage.py
 TEST_INPUT_DIALOG_X = 100
@@ -2205,3 +2210,86 @@ class TestInputDialogUpdateNestedSprites:
 
         assert dialog.cancel_button.dirty == 2
         assert dialog.confirm_button.dirty == 2
+
+
+# ============================================================================
+# The game's key repeat and text input are what they were after a dialog hands back
+# ============================================================================
+
+# The leak is hidden by this file's autouse restore_key_repeat fixture, which puts the setting back
+# after each test: these tests read it before that.
+KEY_REPEAT_BUG = pytest.mark.xfail(
+    strict=True,
+    reason='bugs/2026-12-13-input-box-leaves-key-repeat-on.md',
+)
+
+
+@pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
+def game_input(request, mocker):
+    """The process in the state a game had before a dialog opened: repeat off, or its own.
+
+    Yields:
+        GameInputWatch: The watch on key repeat and text input.
+    """
+    yield from watch_game_input(mocker=mocker, scenario=request.param)
+
+
+def _delete_animation_dialog(previous_scene):
+    return DeleteAnimationDialogScene(
+        previous_scene=previous_scene,
+        animation_name='idle',
+        on_confirm_callback=lambda: None,
+        groups=pygame.sprite.LayeredDirty(),
+    )
+
+
+def _delete_frame_dialog(previous_scene):
+    return _create_delete_frame_dialog(previous_scene, confirm_callback=lambda: None)
+
+
+@pytest.mark.parametrize(
+    ('make_dialog', 'confirming_text'),
+    [(_delete_animation_dialog, 'idle'), (_delete_frame_dialog, 'YES')],
+    ids=['delete-animation', 'delete-frame'],
+)
+class TestDeleteDialogsHandBackTheGamesInputSettings:
+    """After a delete dialog closes, key repeat and text input are what the game had."""
+
+    @KEY_REPEAT_BUG
+    def test_cancel_after_a_key_was_let_go(
+        self, previous_scene, game_input, make_dialog, confirming_text
+    ):
+        dialog = make_dialog(previous_scene)
+        dialog.setup()
+        dialog.on_key_up_event(_key_up(pygame.K_a))
+
+        dialog.on_cancel_event(event=None)
+
+        assert dialog.scene_manager.active_scene is previous_scene
+        assert game_input.current_scenario() == game_input.scenario
+
+    @KEY_REPEAT_BUG
+    def test_confirm_after_a_key_was_let_go(
+        self, previous_scene, game_input, make_dialog, confirming_text
+    ):
+        dialog = make_dialog(previous_scene)
+        dialog.setup()
+        _type_text(dialog, confirming_text)
+        dialog.on_key_up_event(_key_up(pygame.K_e))
+
+        dialog.on_confirm_event(event=None)
+
+        assert dialog.scene_manager.active_scene is previous_scene
+        assert game_input.current_scenario() == game_input.scenario
+
+    @KEY_REPEAT_BUG
+    def test_escape_in_the_box_cancels(
+        self, previous_scene, game_input, make_dialog, confirming_text
+    ):
+        dialog = make_dialog(previous_scene)
+        dialog.setup()
+        dialog.on_key_down_event(_key_down(pygame.K_ESCAPE))
+        dialog.on_key_up_event(_key_up(pygame.K_ESCAPE))
+
+        assert dialog.scene_manager.active_scene is previous_scene
+        assert game_input.current_scenario() == game_input.scenario
