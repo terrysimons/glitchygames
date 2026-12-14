@@ -162,3 +162,13 @@
 - `glitchygames.ui.input_settings.ledger` is listed in the engine-slot harness exemptions with its
   reason (reset after the leaked-state guard's checks), and `test_the_text_input_script_types_and_submits`
   releases its own box.
+
+## Windows probe (2026-12-14, CircleCI job 7767)
+
+`loaded_sdl_library()` had no Windows route and returned None; the Windows wheel ships
+`pygame/SDL2.dll` beside the extension modules (checked in the cp315 win_amd64 wheel's file list).
+Only `test_the_loaded_library_is_found...` failed because it asks for the loaded route directly: the
+probe itself (`sdl_text_input_is_active`) falls back to searching the wheel's folders, which finds
+`pygame/SDL2.dll`, so the guard was never blind there. The loaded route on Windows now asks kernel32
+(`GetModuleHandleW('SDL2.dll')`, `GetModuleFileNameW`), tested against a stub built from those
+calls' contract on every platform.

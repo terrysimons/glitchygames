@@ -7,6 +7,7 @@ weakly), and checks what the game has after the focus is lost, against real
 """
 
 import gc
+import types
 
 import pygame
 import pytest
@@ -35,6 +36,7 @@ from tests.sdl_text_input_probe import (
     probe_skip_reason,
     sdl_library_in_wheel_folders,
     sdl_text_input_is_active,
+    windows_loaded_sdl_library,
 )
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
 
@@ -406,6 +408,84 @@ class TestTextInputState:
         set_key_repeat(delay=350, interval=20)
 
         assert pygame.key.get_repeat() == (350, 20)
+
+
+STUB_MODULE_HANDLE = 0x7FF8_0000_0000
+
+
+def kernel32_stub(*, loaded: dict[str, str], file_name_call_fails: bool = False):
+    """Return kernel32 as its contract has it, for the Windows lookup (runs on every platform).
+
+    ``GetModuleHandleW(name)`` returns the loaded module's handle, 0 (NULL) when no module of that
+    name is loaded; ``GetModuleFileNameW(handle, buffer, size)`` writes the module's path into the
+    wide-character buffer and returns the length copied, 0 on failure
+    (Microsoft's libloaderapi.h documentation: GetModuleHandleW and GetModuleFileNameW).
+
+    Returns:
+        A namespace with the two calls, and ``names_asked`` (what ``GetModuleHandleW`` was given).
+    """
+    names_asked: list[str] = []
+
+    def get_module_handle(name):
+        names_asked.append(name)
+        return STUB_MODULE_HANDLE if name in loaded else 0
+
+    def get_module_file_name(handle, buffer, size):
+        if file_name_call_fails or handle != STUB_MODULE_HANDLE or size < 1:
+            return 0
+        copied = next(iter(loaded.values()))[: size - 1]
+        buffer.value = copied
+        return len(copied)
+
+    return types.SimpleNamespace(
+        GetModuleHandleW=get_module_handle,
+        GetModuleFileNameW=get_module_file_name,
+        names_asked=names_asked,
+    )
+
+
+class TestTheWindowsLookup:
+    """Windows ships ``pygame/SDL2.dll`` beside the extension modules (the cp315 win_amd64 wheel).
+
+    The loaded one is asked of kernel32, as the Linux and macOS routes ask the loader.
+    """
+
+    def test_the_loaded_module_is_found_by_its_handle(self, tmp_path):
+        dll = tmp_path / 'pygame' / 'SDL2.dll'
+        dll.parent.mkdir()
+        dll.write_bytes(b'')
+        kernel32 = kernel32_stub(loaded={'SDL2.dll': str(dll)})
+
+        assert windows_loaded_sdl_library(kernel32=kernel32) == dll
+        assert kernel32.names_asked == ['SDL2.dll']
+
+    def test_no_loaded_module_is_none(self):
+        assert windows_loaded_sdl_library(kernel32=kernel32_stub(loaded={})) is None
+
+    def test_a_failing_file_name_call_is_none(self, tmp_path):
+        kernel32 = kernel32_stub(
+            loaded={'SDL2.dll': str(tmp_path / 'SDL2.dll')}, file_name_call_fails=True
+        )
+
+        assert windows_loaded_sdl_library(kernel32=kernel32) is None
+
+    def test_kernel32_is_asked_for_only_on_windows(self, mocker):
+        mocker.patch.object(sdl_text_input_probe.sys, 'platform', 'linux')
+
+        with pytest.raises(SdlProbeError, match='Windows only'):
+            sdl_text_input_probe.windows_kernel32()
+
+    def test_loaded_sdl_library_uses_it_on_windows(self, mocker, tmp_path):
+        dll = tmp_path / 'SDL2.dll'
+        dll.write_bytes(b'')
+        mocker.patch.object(sdl_text_input_probe.sys, 'platform', 'win32')
+        mocker.patch.object(
+            sdl_text_input_probe,
+            'windows_kernel32',
+            return_value=kernel32_stub(loaded={'SDL2.dll': str(dll)}),
+        )
+
+        assert loaded_sdl_library() == dll
 
 
 class TestTheProbeFindsSdl:

@@ -7,7 +7,8 @@ and this is the measurement the tracking is checked against, on any driver. Meas
 starts on.
 
 The library is the one already loaded: Linux reads ``/proc/self/maps``, macOS asks dyld for its
-loaded images, and any other case (Windows) searches the wheel's folders: ``pygame/.dylibs``
+loaded images, Windows asks kernel32 for ``SDL2.dll`` (``pygame/SDL2.dll`` in the wheel), and the
+fallback searches the wheel's folders: ``pygame/.dylibs``
 (macOS), ``pygame.libs`` and ``pygame_ce.libs`` (Linux auditwheel folders; the name depends on the
 distribution) and pygame's own folder (Windows). Not finding it FAILS, because a probe that
 quietly skips leaves the leaked-state guard on the tracking it is meant to check. The only skip is
@@ -23,7 +24,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pygame
 
@@ -37,6 +38,9 @@ WHEEL_FOLDER_NAMES = ('.dylibs', 'pygame.libs', 'pygame_ce.libs')
 # A line of /proc/self/maps: address, permissions, offset, device, inode, then the path
 MAPS_FIELDS = 6
 MACOS_SYSTEM_LIBRARY = '/usr/lib/libSystem.B.dylib'
+# The wheel's SDL on Windows is pygame/SDL2.dll; the long-path limit of GetModuleFileNameW's buffer
+WINDOWS_LIBRARY_NAME = 'SDL2.dll'
+WINDOWS_MAXIMUM_PATH = 32768
 
 
 class SdlProbeError(RuntimeError):
@@ -80,6 +84,49 @@ def _macos_loaded_images() -> list[Path]:
     return [Path(name.decode()) for name in names if name]
 
 
+def windows_kernel32() -> object:
+    """Return kernel32 with the argument and result types of the two calls the lookup makes.
+
+    Returns:
+        The ``ctypes.WinDLL`` for kernel32 (Windows only).
+
+    Raises:
+        SdlProbeError: Asked on a platform other than Windows.
+
+    """
+    if sys.platform != 'win32':
+        message = 'kernel32 exists on Windows only'
+        raise SdlProbeError(message)
+    kernel32 = ctypes.WinDLL('kernel32')
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetModuleFileNameW.restype = ctypes.c_uint32
+    kernel32.GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    return kernel32
+
+
+def windows_loaded_sdl_library(*, kernel32: Any) -> Path | None:
+    """Ask kernel32 for the SDL2.dll this process has loaded, and where it was loaded from.
+
+    ``GetModuleHandleW`` returns NULL when no module of that name is loaded and
+    ``GetModuleFileNameW`` returns the length it copied, 0 on failure (Microsoft's libloaderapi.h
+    documentation).
+
+    Args:
+        kernel32: kernel32, or a stand-in with its two calls.
+
+    Returns:
+        The loaded library's path, or None when it is not loaded or the path cannot be read.
+
+    """
+    handle = kernel32.GetModuleHandleW(WINDOWS_LIBRARY_NAME)
+    if not handle:
+        return None
+    buffer = ctypes.create_unicode_buffer(WINDOWS_MAXIMUM_PATH)
+    copied = kernel32.GetModuleFileNameW(handle, buffer, WINDOWS_MAXIMUM_PATH)
+    return Path(buffer.value) if copied else None
+
+
 def loaded_sdl_library() -> Path | None:
     """Find the SDL core library this process has loaded for pygame.
 
@@ -91,6 +138,9 @@ def loaded_sdl_library() -> Path | None:
         images = _linux_loaded_images()
     elif sys.platform == 'darwin':
         images = _macos_loaded_images()
+    elif sys.platform == 'win32':
+        windows_image = windows_loaded_sdl_library(kernel32=windows_kernel32())
+        images = [] if windows_image is None else [windows_image]
     else:
         images = []
     for image in images:
