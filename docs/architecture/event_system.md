@@ -113,7 +113,13 @@ it once as it is handed back, before its next frame
   (`on_left_mouse_button_up_event`, ...), then `on_mouse_button_up_event`, as the mouse manager
   gives it, but the base scene does not hit-test it against its sprites: the pointer's position
   belonged to the takeover's screen. No drop event is made: a drag the scene began and the
-  player ended over the takeover ends as the button's release only.
+  player ended over the takeover ends as the button's release only. The ruling covers the base
+  scene's handlers: a game that overrides a mouse-up handler and hit-tests by itself still does
+  so for a kept release.
+- **Not delivered:** the keyboard chord handlers. A kept key release reaches
+  `on_key_up_event` only, not `on_key_chord_up_event`, which a live release also reaches (with
+  the keys held at that moment, which the game behind a takeover no longer knows). A to-do in
+  plans/future-work.md.
 - **When:** once per hand-back, in `Scene.unpause()`, before `switch_to_scene(self)`, or, for a
   dialog that switches back itself or a transition back, in `SceneManager._unpause_scene`. A
   takeover a delivered event asks for (a game that pauses on a release) registers anew and keeps

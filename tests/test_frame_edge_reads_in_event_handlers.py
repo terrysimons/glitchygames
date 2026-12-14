@@ -10,6 +10,14 @@ only joined by ``and`` to the event itself being that action:
 ``actions.get_action(event) == 'pause' and actions.just_released('pause')`` (or
 ``'pause' in actions.get_actions(event)``, or a local name assigned one of those).
 
+The rule is syntactic, and its limits are known (review round 1, R1-2; none occurs today):
+- a local name counts wherever the handler assigns it, so one reassigned later
+  (``is_key = True`` after the comparison) still passes;
+- the action must be a constant: ``just_pressed(action)`` with a variable always fails;
+- the event is the handler's first positional parameter: a keyword-only event always fails;
+- an edge read in a helper the handler calls, or in a callback not named ``on_*_event``, is not
+  seen.
+
 A test of the repository itself: it reads the source of ``src/`` and ``scripts/`` (not their
 tests) and imports nothing from them.
 """

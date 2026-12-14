@@ -1197,6 +1197,53 @@ def _confirmation_dialog(game: HeldInputGame, *, then: Callable[[], Scene | None
     )
 
 
+def _open_a_dialog_then_one_over_it(
+    scene_manager: GoldenTraceSceneManager, game: HeldInputGame
+) -> None:
+    """Open a confirmation dialog over the game, then an input dialog over that dialog.
+
+    The second dialog's ``previous_scene`` is the first, so dismissing it goes back to the first
+    (review round 1, R1-1); the first's second choice goes back to the game.
+    """
+    first: list[Scene] = []
+
+    def open_the_second() -> Scene:
+        return InputConfirmationDialogScene(first[0], options=game.options)
+
+    first.append(
+        ConfirmationDialogScene(
+            game,
+            title='Leave?',
+            message='',
+            choices=[
+                ConfirmationChoice(label='Save...', on_choose=open_the_second),
+                ConfirmationChoice(label='Back', on_choose=lambda: None),
+            ],
+            cancel_choice=1,
+            options=game.options,
+        )
+    )
+    game.next_scene = first[0]
+    step(scene_manager)
+    first_dialog = scene_manager.active_scene
+    if not isinstance(first_dialog, ConfirmationDialogScene):
+        pytest.fail(f'The first dialog never came up: {first_dialog}')
+    first_dialog.choose(index=0)
+    step(scene_manager)
+
+
+def _back_to_the_first_dialog_then_the_game(
+    scene_manager: GoldenTraceSceneManager, takeover: Scene
+) -> None:
+    """Dismiss the dialog on top (back to the first dialog), then choose the first's Back."""
+    _dismiss(scene_manager, takeover)
+    first_dialog = scene_manager.active_scene
+    if not isinstance(first_dialog, ConfirmationDialogScene):
+        pytest.fail(f'The second dialog did not go back to the first: {first_dialog}')
+    first_dialog.choose(index=1)
+    step(scene_manager)
+
+
 # Each hand-back path: how the takeover opens over the game, and how it hands the game back
 HAND_BACKS = [
     pytest.param(_open_the_pause_screen, _resume_from_the_pause_screen, id='pause-screen'),
@@ -1241,6 +1288,12 @@ HAND_BACKS = [
         ),
         _choose_the_only_choice,
         id='confirmation-dialog-then-input-dialog',
+    ),
+    # A dialog over a dialog that goes back to it, and the first back to the game (R1-1)
+    pytest.param(
+        _open_a_dialog_then_one_over_it,
+        _back_to_the_first_dialog_then_the_game,
+        id='confirmation-dialog-then-input-dialog-then-back',
     ),
 ]
 

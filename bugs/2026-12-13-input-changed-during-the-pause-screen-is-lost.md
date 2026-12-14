@@ -145,7 +145,8 @@
     as it switches or transitions to one (a second call for the same takeover does nothing;
     the owner's ruling, review round 1). It makes the scene the waiting one and the takeover
     its keeper (`_scene_behind`); a takeover opening another (a confirmation dialog opening an
-    input dialog) passes on the scene behind it and the presses it has seen.
+    input dialog) passes on the scene behind it and the presses it has seen. The scene behind
+    always records the latest takeover it waits behind, a dialog gone back to included.
   - While a takeover is active, `SceneManager` shows each input event to
     `Scene.keep_input_for_scene_behind` before the takeover's own handler (key down explicitly,
     before the debug overlay's F3/F4, every other `on_*_event` through `__getattr__`), and
@@ -177,9 +178,12 @@
     "pressed during" test's docstring states the owner's rule.
   - `TestEveryHandBackEndsInTheDevicesRealState`: the class invariant. Every hand-back path
     (the pause screen, resumed or left by a transition back; the input, delete-animation,
-    delete-frame and confirmation dialogs; a confirmation dialog then an input dialog) times
-    every input kind (key, mouse button, joystick and controller buttons, both sticks, the hat)
-    times let go / pushed / unplugged during, 133 cases. Each change is several events (a
+    delete-frame and confirmation dialogs; a confirmation dialog then an input dialog; and a
+    confirmation dialog with an input dialog over it that goes back to it, then back to the
+    game, review round 1's R1-1) times every input kind (key, mouse button, joystick and
+    controller buttons, both sticks, the hat) times let go / pushed / unplugged during, 152
+    cases. The R1-1 path failed 18 tests before `wait_behind_takeover` kept the latest takeover
+    on its early return, and fails them again with the old early return planted. Each change is several events (a
     button let go, pressed and let go; a stick through four values; moves, then the device
     unplugged), and the game's view after the hand-back (held actions, the stick action's
     value, each axis's and hat's raw value, the mouse buttons, the devices) must equal that of

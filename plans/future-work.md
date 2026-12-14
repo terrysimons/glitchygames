@@ -205,6 +205,11 @@ local branches are deleted. The decisions made on the way, for the record:
   tells a handed-back scene of every device added or removed while it waited, so
   `_drop_pads_no_longer_connected` in `RosterScene.unpause` (#215) does what the engine now
   does. It stays until the owner decides to remove it (with its tests).
+- **A kept key release skips the chord-up handler** (2026-12-13, review round 1): a scene handed
+  back after a takeover gets a key let go there through `on_key_up_event` only; live, the
+  keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
+  the keys held at the hand-back as the game saw them (not one line), so it waits until a game
+  listens to chord-ups (none does today). docs/architecture/event_system.md names the gap.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

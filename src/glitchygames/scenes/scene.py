@@ -4976,6 +4976,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         passing_on = self.takes_over_input
         scene_behind = self._scene_behind if passing_on and self._scene_behind else self
         if takeover._scene_behind is scene_behind and scene_behind._waits_for_hand_back:
+            # Already its keeper: still the takeover the scene now waits behind (a dialog the
+            # one over it went back to), so its hand-back is the one that delivers
+            scene_behind._takeover_waited_behind = takeover
             return
         if passing_on:
             presses_seen = set(self._presses_seen_while_taking_over)
@@ -5145,8 +5148,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         The released button's own handler first, then the generic one (MouseEventManager's
         order). The base scene's button handlers do not hit-test it against this scene's
         sprites: where the pointer was belonged to the takeover's screen (the owner,
-        2026-12-13). No drop event either: a drag this scene began and the player ended over
-        the takeover ends here as the button's release only.
+        2026-12-13). That is the ruling's boundary: a scene that overrides a button-up handler
+        and hit-tests by itself still does so for a kept release. No drop event either: a drag
+        this scene began and the player ended over the takeover ends here as the button's
+        release only.
         """
         if event.button == MOUSE_BUTTON_LEFT:
             self.on_left_mouse_button_up_event(event)
