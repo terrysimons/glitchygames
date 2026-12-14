@@ -1072,7 +1072,7 @@ def landed_rows(
 
     A row lands with the commit that added its file (``code_tree.landed_row_files``) when that
     commit's code tree is the row's; it takes that commit and its date, as committed code (its
-    game's revision does: ``_landed_run``). So code that returns to an earlier tree dates its
+    game's revision does: ``relabelled_row``). So code that returns to an earlier tree dates its
     rows by the commit that brought them (BUGS.md #220.3). A row that did not land (its file
     not on the landed history, or its commit's tree another: an intermediate commit's, a
     branch's that was behind main) is left out, unless ``keep_unlanded`` (a local build,
@@ -1099,25 +1099,101 @@ def landed_rows(
                 if keep_unlanded:
                     kept.append(row.model_copy(update={'unlanded': True}))
                 continue
-            kept.append(row.model_copy(update={'run': _landed_run(run=row.run, landing=landing)}))
+            kept.append(
+                relabelled_row(
+                    placed=PlacedRow(
+                        row=row, commit=landing.commit, committed_at=landing.committed_at
+                    )
+                )
+            )
     return kept
 
 
-def _landed_run(*, run: MeasurementRun, landing: LandedRowFile) -> MeasurementRun:
-    """Return a run labelled with the commit its code tree landed in, as committed code.
+class PlacedRow(BaseModel):
+    """A row and the main commit it is shown at.
 
-    The code tree is the project's, so the landing commit is the game's: the game's revision
+    Attributes:
+        row: The measured row.
+        commit: The full commit hash it is placed at.
+        committed_at: That commit's date (ISO 8601 with its offset).
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    row: LedgerRow
+    commit: str
+    committed_at: str
+
+
+class PlacementCounts(BaseModel):
+    """How ``place_rows`` sorted its rows.
+
+    Attributes:
+        placed: Rows placed.
+        dropped_off_main: Rows whose commit is not on main (or that name none).
+        dropped_uncommitted: Rows of a main commit measured with uncommitted changes.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    placed: int
+    dropped_off_main: int
+    dropped_uncommitted: int
+
+
+def place_rows(
+    *, rows: Iterable[LedgerRow], main_commits: Mapping[str, str]
+) -> tuple[list[PlacedRow], PlacementCounts]:
+    """Place each row at the main commit it recorded, dropping (and counting) the others.
+
+    A row is shown when its recorded commit is on main and it measured no uncommitted changes;
+    its point is that commit.
+
+    Args:
+        rows: The rows to place.
+        main_commits: Full commit hash -> commit date, for every commit on main
+            (``code_tree.landed_commits``).
+
+    Returns:
+        The placed rows in order, and how many were placed and dropped.
+
+    """
+    placed: list[PlacedRow] = []
+    dropped_off_main = 0
+    dropped_uncommitted = 0
+    for row in rows:
+        commit = row.commit
+        if commit is None or commit not in main_commits:
+            dropped_off_main += 1
+        elif row.measured_uncommitted_changes:
+            dropped_uncommitted += 1
+        else:
+            placed.append(PlacedRow(row=row, commit=commit, committed_at=main_commits[commit]))
+    return placed, PlacementCounts(
+        placed=len(placed),
+        dropped_off_main=dropped_off_main,
+        dropped_uncommitted=dropped_uncommitted,
+    )
+
+
+def relabelled_row(*, placed: PlacedRow) -> LedgerRow:
+    """Return the row with its run labelled as committed at the placed commit.
+
+    The placed commit is the project's, so it is the game's: the game's revision
     takes it when the run names one. The engine's takes it too when it named the same commit
     (one checkout, as in this repository) or the run names no game revision (a run from before
     the field); another repository's engine keeps its own.
 
     Returns:
-        The run, relabelled.
+        The row, relabelled.
 
     """
+    run = placed.row.run
     landed_fields = {
-        'commit': landing.commit,
-        'committed_at': landing.committed_at,
+        'commit': placed.commit,
+        'committed_at': placed.committed_at,
         'uncommitted_changes': False,
     }
     engine_revision = run.source_revision
@@ -1135,7 +1211,7 @@ def _landed_run(*, run: MeasurementRun, landing: LandedRowFile) -> MeasurementRu
             if engine_revision is None
             else engine_revision
         ).model_copy(update=landed_fields)
-    return run.model_copy(update=update)
+    return placed.row.model_copy(update={'run': run.model_copy(update=update)})
 
 
 def ledger_text(*, rows: Iterable[LedgerRow]) -> str:

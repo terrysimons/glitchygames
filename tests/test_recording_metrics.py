@@ -36,6 +36,8 @@ from glitchygames.recording_metrics import (
     FrameSpan,
     LedgerOrigin,
     LedgerRow,
+    PlacedRow,
+    PlacementCounts,
     SpeedChange,
     append_ledger_rows,
     behaviour_changes,
@@ -53,10 +55,12 @@ from glitchygames.recording_metrics import (
     merge_ledgers,
     parse_ledger,
     performance_series,
+    place_rows,
     processing_comparisons,
     publishable_rows,
     read_ledger_file,
     read_row_files,
+    relabelled_row,
     row_file_name,
     row_label,
     short_commit,
@@ -933,6 +937,107 @@ class TestLandedRows:
         assert landed_rows(
             row_files={'history.json': [row]}, landed=self.landed(), keep_unlanded=False
         ) == [row]
+
+
+class TestPlacedRows:
+    """A measured row is shown at the main commit it was measured on, or not at all."""
+
+    MAIN_DATE = '2026-11-02T09:00:00-08:00'
+
+    def main_commits(self) -> dict[str, str]:
+        """Return the landed history: NEWER_COMMIT is on main."""
+        return {NEWER_COMMIT: self.MAIN_DATE}
+
+    def test_a_row_measured_on_a_main_commit_is_placed_at_that_commit(self):
+        row = ledger_row(commit=NEWER_COMMIT)
+
+        placed, counts = place_rows(rows=[row], main_commits=self.main_commits())
+
+        assert placed == [PlacedRow(row=row, commit=NEWER_COMMIT, committed_at=self.MAIN_DATE)]
+        assert counts == PlacementCounts(placed=1, dropped_off_main=0, dropped_uncommitted=0)
+
+    def test_a_row_of_a_branch_commit_is_not_placed(self):
+        (branch_row, no_commit_row) = (ledger_row(commit=OLDER_COMMIT), ledger_row(commit=None))
+
+        placed, counts = place_rows(
+            rows=[branch_row, no_commit_row], main_commits=self.main_commits()
+        )
+
+        assert placed == []
+        assert counts == PlacementCounts(placed=0, dropped_off_main=2, dropped_uncommitted=0)
+
+    def test_a_row_with_uncommitted_changes_is_not_placed_even_on_main(self):
+        row = ledger_row(commit=NEWER_COMMIT)
+        revision = row.run.source_revision
+        assert revision is not None
+        dirty = row.model_copy(
+            update={
+                'run': row.run.model_copy(
+                    update={
+                        'source_revision': revision.model_copy(update={'uncommitted_changes': True})
+                    }
+                )
+            }
+        )
+
+        placed, counts = place_rows(rows=[dirty], main_commits=self.main_commits())
+
+        assert placed == []
+        assert counts == PlacementCounts(placed=0, dropped_off_main=0, dropped_uncommitted=1)
+
+    def test_every_row_is_placed_or_counted_dropped_once(self):
+        """Conservation: placed plus both drop counts equal the rows given."""
+        rows = [ledger_row(commit=NEWER_COMMIT), ledger_row(commit=OLDER_COMMIT)]
+
+        placed, counts = place_rows(rows=rows, main_commits=self.main_commits())
+
+        assert counts.placed == len(placed)
+        assert counts.placed + counts.dropped_off_main + counts.dropped_uncommitted == len(rows)
+
+    def test_a_relabelled_row_names_the_placed_commit_as_committed_code(self):
+        row = ledger_row(commit=OLDER_COMMIT)
+        row = row.model_copy(update={'allowed_uncommitted_changes': True})
+        placed = PlacedRow(row=row, commit=NEWER_COMMIT, committed_at=self.MAIN_DATE)
+
+        relabelled = relabelled_row(placed=placed)
+
+        assert relabelled.commit == NEWER_COMMIT
+        assert relabelled.run.source_revision is not None
+        assert relabelled.run.source_revision.committed_at == self.MAIN_DATE
+        assert relabelled.run.source_revision.uncommitted_changes is False
+
+    def test_a_relabelled_row_keeps_another_repositorys_engine_revision(self):
+        game_revision = SourceRevision(
+            source=RevisionSource.GIT_CHECKOUT,
+            commit=OLDER_COMMIT,
+            committed_at='2026-10-01T00:00:00+00:00',
+            uncommitted_changes=True,
+        )
+        engine_revision = SourceRevision(
+            source=RevisionSource.GIT_CHECKOUT,
+            commit=NEWER_COMMIT,
+            committed_at='2026-10-02T00:00:00+00:00',
+            uncommitted_changes=False,
+        )
+        row = ledger_row(commit=None)
+        row = row.model_copy(
+            update={
+                'run': row.run.model_copy(
+                    update={
+                        'source_revision': engine_revision,
+                        'game_source_revision': game_revision,
+                    }
+                )
+            }
+        )
+        placed = PlacedRow(row=row, commit='f' * 40, committed_at=self.MAIN_DATE)
+
+        relabelled = relabelled_row(placed=placed)
+
+        assert relabelled.run.game_source_revision is not None
+        assert relabelled.run.game_source_revision.commit == 'f' * 40
+        assert relabelled.run.game_source_revision.uncommitted_changes is False
+        assert relabelled.run.source_revision == engine_revision
 
 
 class TestFramesPerSecond:
