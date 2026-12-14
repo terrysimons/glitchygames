@@ -156,6 +156,52 @@ local branches are deleted. The decisions made on the way, for the record:
   `SDL_DOLLARGESTURE` 0x800, `SDL_DOLLARRECORD` 0x801; each is counted as unhandled if it ever
   arrives. Name and route them (one line each in `SDL_ONLY_EVENT_TYPE_NAMES`) when a hand test
   shows one.
+- ~~**Route the monitor-change, clipboard, locale and keyboard-layout events**~~ **Done**
+  2026-12-13 (`feature/route-display-clipboard-keymap-events`; the 2026-12-13 pygame event
+  audit's gaps 1, 3 and 5). WINDOWDISPLAYCHANGED reaches `on_window_display_changed_event`,
+  CLIPBOARDUPDATE `on_clipboard_update_event`, LOCALECHANGED `on_locale_changed_event` and
+  KEYMAPCHANGED the scene's `on_keymap_changed_event`; `Scene` handles each silently. On a
+  display change the engine re-reads only the desktop the window is checked against
+  (docs/architecture/event_system.md, WindowEvents). Open, each the owner's call if wanted:
+  re-fit a `FitScreen` window on a new display (it would resize the window mid-run); follow a
+  new display's refresh rate in pacing (pacing reads none today; see "Refresh-aware rendering"
+  below); hand KEYMAPCHANGED to sprites too (a key-name label sprite; today the scene must pass
+  it on). Either display reaction needs a recorded display door first: the desktop and refresh
+  reads (`screen_fit.py`) go straight to pygame, which is acceptable only while they drive a log
+  line; a reaction that changes what is drawn would make replays differ by machine. The review
+  round (2026-12-13) also made the three new notifications held during a playback scope, with
+  the APP_* events the held set's comment always named (`PLAYBACK_HELD_EVENT_TYPES`), followed
+  the window's display from live events only, and dropped CLIPBOARDUPDATE and LOCALECHANGED in
+  the golden-trace harness (`ENVIRONMENT_EVENT_TYPES`; no committed recording held either).
+- **ACTIVEEVENT gets a silent `Scene` default** (found 2026-12-13, the review of
+  `feature/route-display-clipboard-keymap-events`): pygame-ce posts it with window focus and
+  mouse-enter changes, whatever the game does, yet a plain `Scene` defines no
+  `on_active_event`, so it raises under `--no-unhandled-events`: the exposure the branch removed
+  for the display, clipboard, locale and keymap events. Give it the same debug-log default (and
+  look at the other types a plain `Scene` leaves to the stubs that arrive regardless: APP_*,
+  JOYDEVICEADDED/REMOVED, DROP*).
+- ~~**A stick or hat let go during a demo or instant replay stays held**~~ Fixed 2026-12-13 on
+  `feature/route-display-clipboard-keymap-events`: a playback scope holds the latest value of
+  each stick axis and hat (`PLAYBACK_LATEST_HELD_EVENT_TYPES`) and delivers it after the scope,
+  so the live game ends in the device's real state. The owner, 2026-12-13: the latest value per
+  axis and hat replaces the first fix (hold only motion back to rest);
+  bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
+- **A transition takes a joystick-layer trigger's half-way point for rest** (found 2026-12-13,
+  the review of the fix above): `is_discarded_during_transition` (`scenes/scene.py`) delivers
+  an axis motion inside `DEFAULT_DEADZONE` as a release, but on the joystick layer a trigger
+  rests at -1.0 and is half pressed at 0.0 (BUGS.md #248). So a trigger pressed during a
+  transition can arrive half pressed (its sample near 0.0 is delivered, which a `trigger=True`
+  binding reads as 0.5, at a 0.5 threshold a press), and one let go can stay held (its -1.0 rest
+  is dropped). Also, the release boundary ActionMap uses is the binding's threshold, not the
+  deadzone: a stick left between the two stays held after a transition. Playback scopes no
+  longer share this (they hold each axis's latest value). Fix options for the owner: the same
+  latest-value rule for transitions, or a trigger-aware check (the joystick layer cannot tell a
+  trigger from a stick without the game's ActionMap).
+- **Input let go while the pause scene is up may stay held in the paused scene** (suspected
+  2026-12-13, by reading, not run; the sibling sweep of the bug above): the paused scene's own
+  ActionMap gets no events while the pause scene is active, so a key, button or stick let go
+  during the pause may stay held after the game resumes. Needs its own triage (a reproduction
+  through the real pause scene) before any fix.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 
@@ -2678,8 +2724,10 @@ or beside it.
 From `bugs/2026-11-24-friction-ignores-dt.md`'s sweep and the deadzone check (the deadzone itself
 replays correctly: recordings save it and it is not replay-local; a test guards that):
 
-- **Transitions filter sticks with the default deadzone:** `scene.py:178` discards stick motion
-  during transitions using `DEFAULT_DEADZONE`, not `--axis-deadzone`.
+- **Transitions filter sticks with the default deadzone:** `is_discarded_during_transition`
+  (`scenes/scene.py`) discards stick motion during transitions using `DEFAULT_DEADZONE`, not
+  `--axis-deadzone` (and not the binding's threshold: see "A transition takes a joystick-layer
+  trigger's half-way point for rest" under Input). Playback scopes no longer filter by value.
 - **`gamepad_choice.py:50` builds a bare `ActionMap()`,** ignoring the options (the deadzone among
   them).
 - **Frame-counting gameplay:** PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES` counts frames, so the

@@ -410,23 +410,29 @@ class TestGameEvents:
         with pytest.raises(UnhandledEventError, match='Unhandled event'):
             _route_through_manager(game, handler_name, HashableEvent(event_type))
 
-    def test_clipboard_update_event_stub(self):
-        """A real Scene leaves clipboard updates to the stub, which raises when strict."""
+    @pytest.mark.parametrize(
+        ('handler_name', 'event_type', 'log_name'),
+        [
+            ('on_clipboard_update_event', pygame.CLIPBOARDUPDATE, 'Clipboard Update Event'),
+            ('on_locale_changed_event', pygame.LOCALECHANGED, 'Locale Changed Event'),
+        ],
+    )
+    def test_scene_handles_clipboard_and_locale_events(
+        self, caplog, handler_name, event_type, log_name
+    ):
+        """A real Scene handles them itself, even when strict: no UnhandledEventError.
+
+        The engine routes them now (they arrive whenever any program copies, or the system's
+        locale changes), so a game that ignores them must not fail; until then the Scene left
+        them to the stub, which raised when strict.
+        """
         scene = Scene(options=dict(STRICT_EVENT_OPTIONS))
+        event = HashableEvent(event_type)
 
-        with pytest.raises(UnhandledEventError, match='Unhandled event'):
-            _route_through_manager(
-                scene, 'on_clipboard_update_event', HashableEvent(pygame.CLIPBOARDUPDATE)
-            )
+        with caplog.at_level('DEBUG', logger='game.scenes'):
+            _route_through_manager(scene, handler_name, event)
 
-    def test_locale_changed_event_stub(self):
-        """A real Scene leaves locale changes to the stub, which raises when strict."""
-        scene = Scene(options=dict(STRICT_EVENT_OPTIONS))
-
-        with pytest.raises(UnhandledEventError, match='Unhandled event'):
-            _route_through_manager(
-                scene, 'on_locale_changed_event', HashableEvent(pygame.LOCALECHANGED)
-            )
+        assert f'{Scene}: {log_name}: {event}' in caplog.messages
 
     def test_scene_handles_quit_event(self, caplog):
         """A real Scene handles QUIT itself: no UnhandledEventError, just a debug log line."""

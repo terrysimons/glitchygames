@@ -55,6 +55,7 @@ from glitchygames.replay.tools.performance_pages import (
     PLOTLY_JS_URL,
     SERIES_COLORS_DARK,
     SERIES_COLORS_LIGHT,
+    LedgerInputs,
     build_performance_pages,
     recording_charts,
     write_if_changed,
@@ -413,10 +414,10 @@ def generate_performance_page(
     """
     # The engine's one build: a deploy's pages are glitchygames performance-pages --published's
     build = build_performance_pages(
-        project_root=project_root,
-        settings=settings,
+        ledger=LedgerInputs(
+            project_root=project_root, settings=settings, pending_path=pending_path
+        ),
         directory=metrics_directory,
-        pending_path=pending_path,
         published=not include_uncommitted_changes,
     )
     sources, pages = build.sources, build.pages

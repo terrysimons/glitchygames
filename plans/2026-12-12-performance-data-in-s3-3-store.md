@@ -222,18 +222,24 @@ layout", "The Mac, by hand", "Tests": row_key, account check, upload). Master pl
   upload: bool, bucket_opener: Callable[[], RowBucket] | None = None) -> int` (None: `open_bucket`
   with `target()` and PROFILE credentials; a missing target setting with `upload` true fails
   before measuring, naming it). Flow: compute the
-  staged code tree; sync this machine's prefix for that tree into the known directory (skipped
-  with a notice when not logged in: it then measures what the outbox lacks); `glitchygames measure
+  staged code tree; create the known directory (`mkdir -p`, so "nothing synced" is an empty one:
+  the engine refuses a missing one, exit 65); sync this machine's prefix for that tree into it
+  (skipped with a notice when not logged in: it then measures what the outbox lacks);
+  `glitchygames measure
   --code-tree T --rows-directory <outbox> --known-rows-directory <known> --allow-dirty`; then,
   when `upload`, `upload_rows`. Command line: `--no-upload` (the Pi clone's run; Task 5).
   The staging code, `_stage`, `_is_partial_commit` and the partial-commit refusal go (nothing is
   staged any more); the untracked-measured-files refusal stays. The docstring is rewritten: no
   "hook", no staging.
+  Decided 2026-12-13: the engine keeps refusing a missing known directory; `measure_staged`
+  creates it.
 - `performance-upload` session: `uv run --locked python -m scripts.performance_store upload`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_measure_staged_uploads_its_rows_and_stages_nothing`: index unchanged after a run
     (`git diff --cached` empty); the fake holds the rows' keys.
+  - `test_a_skipped_or_empty_sync_still_measures` (not logged in, or an empty prefix: the known
+    directory exists and is empty, `measure` runs and measures what the outbox lacks).
   - `test_a_tree_already_in_the_bucket_is_not_measured_again`: fake holds a row for every
     recording of the tree on this machine: `measure` is not called.
   - `test_a_failed_upload_leaves_the_outbox_and_names_performance_upload` (exit non-zero, message

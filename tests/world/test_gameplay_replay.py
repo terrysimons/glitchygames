@@ -1180,6 +1180,58 @@ class TestRoundTrip:
         assert engine.replay_sources.result.end_reason == 'end_of_recording'
 
 
+# The display, clipboard, locale and keymap events, as SDL posts them (pygame-ce's own fields)
+DISPLAY_CLIPBOARD_LOCALE_KEYMAP_EVENTS = (
+    pygame.event.Event(pygame.WINDOWDISPLAYCHANGED, display_index=1, window=None),
+    pygame.event.Event(pygame.CLIPBOARDUPDATE),
+    pygame.event.Event(pygame.LOCALECHANGED),
+    pygame.event.Event(pygame.KEYMAPCHANGED),
+)
+DISPLAY_CLIPBOARD_LOCALE_KEYMAP_TYPES = {
+    event.type for event in DISPLAY_CLIPBOARD_LOCALE_KEYMAP_EVENTS
+}
+
+
+def post_display_clipboard_locale_keymap_events() -> None:
+    """Post the four events into SDL's queue, as the window system would during a frame."""
+    for event in DISPLAY_CLIPBOARD_LOCALE_KEYMAP_EVENTS:
+        pygame.event.post(event)
+
+
+class TestDisplayClipboardLocaleKeymapEvents:
+    """The four routed environment events are recorded, served and handled like their siblings.
+
+    Recording is generic by type (no format change): the replay serves them from the recording
+    and the engine routes them to the game's hooks again, so neither run counts them unhandled.
+    """
+
+    @pytest.mark.draws_frames
+    def test_they_are_recorded_and_replayed_to_the_game(self, mocker, tmp_path):
+        recording_path = record_session(
+            tmp_path=tmp_path,
+            mocker=mocker,
+            action=post_display_clipboard_locale_keymap_events,
+            action_frame=ACTION_FRAME,
+        )
+        recorded_types = set(_recorded_event_types(recording_path=recording_path))
+        assert recorded_types >= DISPLAY_CLIPBOARD_LOCALE_KEYMAP_TYPES
+        pump_spy = mocker.spy(GoldenTraceEngine, '_pump_events')
+
+        engine = replay_session(recording_path=recording_path, mocker=mocker)
+
+        assert engine.replay_sources is not None
+        assert engine.replay_sources.result.divergence is None
+        served = [
+            event
+            for event in delivered_events(pump_spy=pump_spy)
+            if event.type in DISPLAY_CLIPBOARD_LOCALE_KEYMAP_TYPES
+        ]
+        assert [(event.type, event.dict) for event in served] == [
+            (event.type, event.dict) for event in DISPLAY_CLIPBOARD_LOCALE_KEYMAP_EVENTS
+        ]
+        assert not DISPLAY_CLIPBOARD_LOCALE_KEYMAP_TYPES & set(engine.unhandled_events)
+
+
 class TestDivergence:
     """The first difference is found, reported and logged."""
 

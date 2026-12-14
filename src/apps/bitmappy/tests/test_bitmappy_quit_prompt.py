@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pygame
@@ -42,8 +43,7 @@ from glitchygames.user_files import install_user_files
 from tests.input.stand_in_devices import STAND_IN_PAD
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-    from pathlib import Path
+    from collections.abc import Callable, Generator
 
 # The prompt's choices, left to right
 QUIT_PROMPT_LABELS = ('Save...', 'Quit without saving', 'Cancel')
@@ -196,11 +196,14 @@ class TestWithNothingToLose:
             assert editor.manager.quit_requested is True
 
     @pytest.mark.draws_frames
-    def test_a_saved_picture_quits_at_once_and_a_later_change_asks_again(self, tmp_path):
+    def test_a_saved_picture_quits_at_once_and_a_later_change_asks_again(
+        self, tmp_path, monkeypatch
+    ):
         """Saved through the Save dialog: no prompt; a stroke after the save asks again."""
+        monkeypatch.chdir(tmp_path)
         with running_editor_manager() as manager:
             editor = _painted(UndoingEditor(manager))
-            _save_through_the_save_dialog(editor, path=tmp_path / 'face.toml')
+            _save_through_the_save_dialog(editor, file_name='face.toml')
 
             assert (tmp_path / 'face.toml').is_file()
             assert editor.manager.active_scene is editor.scene
@@ -211,13 +214,14 @@ class TestWithNothingToLose:
 
     @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', SAVE_LOGGER, SAVE_FAILED_MESSAGE)
-    def test_a_save_that_failed_still_asks(self, tmp_path):
+    def test_a_save_that_failed_still_asks(self, tmp_path, monkeypatch):
         """A save that could not be written leaves the changes unsaved."""
+        monkeypatch.chdir(tmp_path)
         blocking_file = tmp_path / 'not-a-folder'
         blocking_file.write_text('', encoding='utf-8')
         with running_editor_manager() as manager:
             editor = _painted(UndoingEditor(manager))
-            _save_through_the_save_dialog(editor, path=blocking_file / 'face.toml')
+            _save_through_the_save_dialog(editor, file_name='not-a-folder/face.toml')
 
             _request_quit(editor, 'escape')
 
@@ -279,14 +283,17 @@ class TestASaveInTheBrowserCountsOnlyOnceThePlayerHasIt:
     """
 
     @pytest.mark.draws_frames
-    def test_a_refused_hand_over_leaves_the_changes_unsaved_and_a_quit_asks(self, tmp_path):
+    def test_a_refused_hand_over_leaves_the_changes_unsaved_and_a_quit_asks(
+        self, tmp_path, monkeypatch
+    ):
         """The file was written but not handed over: still unsaved, and the quit prompt shows."""
+        monkeypatch.chdir(tmp_path)
         install_user_files(user_files=_HandingOverUserFiles(refuse=True))
         with running_editor_manager() as manager:
             editor = _painted(UndoingEditor(manager))
             assert editor.scene.has_unsaved_changes()
 
-            _save_through_the_save_dialog(editor, path=tmp_path / 'face.toml')
+            _save_through_the_save_dialog(editor, file_name='face.toml')
 
             assert (tmp_path / 'face.toml').is_file()
             assert editor.scene.has_unsaved_changes()
@@ -295,50 +302,174 @@ class TestASaveInTheBrowserCountsOnlyOnceThePlayerHasIt:
             assert editor.manager.quit_requested is False
 
     @pytest.mark.draws_frames
-    def test_a_handed_over_save_is_saved_and_quits_at_once(self, tmp_path):
+    def test_a_handed_over_save_is_saved_and_quits_at_once(self, tmp_path, monkeypatch):
         """The download was handed over: nothing to lose, the quit asks nothing."""
+        monkeypatch.chdir(tmp_path)
         user_files = _HandingOverUserFiles(refuse=False)
         install_user_files(user_files=user_files)
         with running_editor_manager() as manager:
             editor = _painted(UndoingEditor(manager))
 
-            _save_through_the_save_dialog(editor, path=tmp_path / 'face.toml')
+            _save_through_the_save_dialog(editor, file_name='face.toml')
 
-            assert user_files.handed_over == [tmp_path / 'face.toml']
+            assert user_files.handed_over == [Path('face.toml')]
             assert not editor.scene.has_unsaved_changes()
             _request_quit(editor, 'escape')
             assert _quit_prompt(editor) is None
             assert editor.manager.quit_requested is True
 
     @pytest.mark.draws_frames
-    def test_a_refused_hand_over_from_the_quit_prompt_does_not_quit(self, tmp_path):
+    def test_a_refused_hand_over_from_the_quit_prompt_does_not_quit(self, tmp_path, monkeypatch):
         """Save... from the prompt, the download refused: the run goes on, still unsaved."""
+        monkeypatch.chdir(tmp_path)
         install_user_files(user_files=_HandingOverUserFiles(refuse=True))
         with running_editor_manager() as manager:
             editor = _painted(UndoingEditor(manager))
             _request_quit(editor, 'escape')
             _choose(editor, keys=[pygame.K_RETURN])
 
-            _confirm_the_save_dialog(editor, path=tmp_path / 'face.toml')
+            _confirm_the_save_dialog(editor, file_name='face.toml')
 
             assert editor.manager.quit_requested is False
             assert editor.scene.has_unsaved_changes()
 
 
-def _save_through_the_save_dialog(editor: RunningEditor, *, path: Path) -> None:
-    """Open the Save dialog as the menu does, name the file, and click Save."""
+def _save_through_the_save_dialog(editor: RunningEditor, *, file_name: str) -> None:
+    """Open the Save dialog as the menu does, name the file, and click Save.
+
+    The name is typed as given, so it is relative to the working folder: a test changes into its
+    temporary folder first, as a drawn name must hold nothing of the run (bug 2026-12-13).
+    """
     editor.scene.on_save_dialog_event(pygame.event.Event(pygame.USEREVENT))
     editor.settle()
-    _confirm_the_save_dialog(editor, path=path)
+    _confirm_the_save_dialog(editor, file_name=file_name)
 
 
-def _confirm_the_save_dialog(editor: RunningEditor, *, path: Path) -> None:
+def _type_the_name(dialog: SaveDialogScene | LoadDialogScene, *, file_name: str) -> None:
+    """Type a file name into a dialog's input box; the name must be relative.
+
+    The box draws the end of a long name, so an absolute name (a ``tmp_path``, which holds the
+    xdist worker's number) puts a run-specific value on screen and the frame differs from run
+    to run (bug 2026-12-13). A test changes into its temporary folder and types a relative name.
+
+    Raises:
+        ValueError: When the name is absolute.
+
+    """
+    if Path(file_name).is_absolute():
+        message = f'{file_name!r} is absolute: change into the folder and type a relative name'
+        raise ValueError(message)
+    dialog.dialog.input_box.text = file_name
+
+
+def _confirm_the_save_dialog(editor: RunningEditor, *, file_name: str) -> None:
     """Name the file in the open Save dialog and click its Save button, then settle."""
     save_dialog = editor.manager.active_scene
     assert isinstance(save_dialog, SaveDialogScene)
-    save_dialog.dialog.input_box.text = str(path)
+    _type_the_name(save_dialog, file_name=file_name)
     _click(editor, save_dialog.dialog.confirm_button.rect.center)
     editor.settle(SETTLE_FRAMES)
+
+
+def _the_save_dialogs_input_box_as_drawn(editor: RunningEditor) -> bytes:
+    """The pixels of the open Save dialog's input box, after the frames settle."""
+    save_dialog = editor.manager.active_scene
+    assert isinstance(save_dialog, SaveDialogScene)
+    editor.settle(SETTLE_FRAMES)
+    screen = required(pygame.display.get_surface(), what='the display')
+    box = save_dialog.dialog.input_box.rect
+    return pygame.image.tobytes(screen.subsurface(box).copy(), 'RGB')
+
+
+def _open_the_save_dialog(editor: RunningEditor) -> SaveDialogScene:
+    """Open the Save dialog as the menu does.
+
+    Returns:
+        SaveDialogScene: The open dialog.
+
+    """
+    editor.scene.on_save_dialog_event(pygame.event.Event(pygame.USEREVENT))
+    editor.settle()
+    save_dialog = editor.manager.active_scene
+    assert isinstance(save_dialog, SaveDialogScene)
+    return save_dialog
+
+
+# Folders as xdist makes them: the same test, two workers
+WORKER_FOLDER_NAMES = ('popen-gw12', 'popen-gw13')
+
+
+def _drawn_boxes_per_worker_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, name_for: Callable[[Path], str]
+) -> list[bytes]:
+    """Draw the Save dialog's input box once per worker-named folder, typing name_for(folder).
+
+    The text is set on the box directly, so this can also type an absolute name (the defect).
+
+    Returns:
+        list[bytes]: The box's pixels, one entry per folder.
+
+    """
+    drawn = []
+    for worker in WORKER_FOLDER_NAMES:
+        folder = tmp_path / worker / 'test_a_save_dialog_run'
+        folder.mkdir(parents=True)
+        monkeypatch.chdir(folder)
+        with running_editor_manager() as manager:
+            editor = _painted(UndoingEditor(manager))
+            save_dialog = _open_the_save_dialog(editor)
+            save_dialog.dialog.input_box.text = name_for(folder)
+            drawn.append(_the_save_dialogs_input_box_as_drawn(editor))
+    return drawn
+
+
+class TestADrawnFrameHoldsNothingOfTheRun:
+    """The same scenario draws the same frames on every run (the drawing tests are compared).
+
+    Bug 2026-12-13: a test typed its temporary folder's path into the Save dialog, and that path
+    holds the test worker's number, so frames differed from one run to the next.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='it types an absolute temporary path on purpose, which holds the worker number'
+    )
+    def test_an_absolute_name_draws_differently_in_folders_of_different_workers(
+        self, tmp_path, monkeypatch
+    ):
+        """The mechanism: folders differing only in the worker part draw different boxes."""
+        drawn = _drawn_boxes_per_worker_folder(
+            tmp_path, monkeypatch, name_for=lambda folder: str(folder / 'face.toml')
+        )
+
+        assert drawn[0] != drawn[1]
+
+    @pytest.mark.draws_frames
+    def test_a_relative_name_draws_the_same_box_in_every_worker_folder(self, tmp_path, monkeypatch):
+        """The fix: the same name typed in each folder draws identical boxes."""
+        drawn = _drawn_boxes_per_worker_folder(
+            tmp_path, monkeypatch, name_for=lambda folder: 'face.toml'
+        )
+
+        assert drawn[0] == drawn[1]
+
+    def test_the_typing_helper_refuses_an_absolute_name(self, tmp_path, mocker):
+        """A test that types a temporary path fails at once, not at the next driver comparison."""
+        dialog = mocker.Mock()
+        dialog.dialog.input_box.text = 'untouched'
+
+        with pytest.raises(ValueError, match='is absolute'):
+            _type_the_name(dialog, file_name=str(tmp_path / 'face.toml'))
+
+        assert dialog.dialog.input_box.text == 'untouched'
+
+    def test_the_typing_helper_types_a_relative_name(self, mocker):
+        """A relative name reaches the input box as given."""
+        dialog = mocker.Mock()
+
+        _type_the_name(dialog, file_name='sub/face.toml')
+
+        assert dialog.dialog.input_box.text == 'sub/face.toml'
 
 
 class TestThePromptWithUnsavedChanges:
@@ -401,14 +532,15 @@ class TestThePromptWithUnsavedChanges:
             assert _quit_prompt(editor) is not None
 
     @pytest.mark.draws_frames
-    def test_save_writes_the_file_then_ends_the_run(self, tmp_path):
+    def test_save_writes_the_file_then_ends_the_run(self, tmp_path, monkeypatch):
         """Save... opens the Save dialog; once the file is written, the run ends."""
+        monkeypatch.chdir(tmp_path)
         with running_editor_manager() as manager:
             editor = _painted(UndoingEditor(manager))
             _request_quit(editor, 'escape')
 
             _choose(editor, keys=[pygame.K_RETURN])
-            _confirm_the_save_dialog(editor, path=tmp_path / 'face.toml')
+            _confirm_the_save_dialog(editor, file_name='face.toml')
 
             assert (tmp_path / 'face.toml').is_file()
             assert editor.manager.quit_requested is True
@@ -435,8 +567,9 @@ class TestThePromptWithUnsavedChanges:
 
     @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', SAVE_LOGGER, SAVE_FAILED_MESSAGE)
-    def test_a_save_that_failed_from_the_prompt_does_not_quit(self, tmp_path):
+    def test_a_save_that_failed_from_the_prompt_does_not_quit(self, tmp_path, monkeypatch):
         """Save... with a file that cannot be written: the run goes on, the changes kept."""
+        monkeypatch.chdir(tmp_path)
         blocking_file = tmp_path / 'not-a-folder'
         blocking_file.write_text('', encoding='utf-8')
         with running_editor_manager() as manager:
@@ -444,7 +577,7 @@ class TestThePromptWithUnsavedChanges:
             _request_quit(editor, 'escape')
             _choose(editor, keys=[pygame.K_RETURN])
 
-            _confirm_the_save_dialog(editor, path=blocking_file / 'face.toml')
+            _confirm_the_save_dialog(editor, file_name='not-a-folder/face.toml')
 
             assert editor.manager.quit_requested is False
             assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
@@ -559,15 +692,16 @@ class TestWithAFileOpenedFromTheCommandLine:
 
     @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', SAVE_LOGGER, SAVE_FAILED_MESSAGE)
-    def test_a_failed_save_from_the_prompt_keeps_the_drawing(self, tmp_path):
+    def test_a_failed_save_from_the_prompt_keeps_the_drawing(self, tmp_path, monkeypatch):
         """Esc, Save... to a file that cannot be written: the stroke stays, a quit still asks."""
+        monkeypatch.chdir(tmp_path)
         blocking_file = tmp_path / 'not-a-folder'
         blocking_file.write_text('', encoding='utf-8')
         with _editor_with_a_file_opened(tmp_path) as editor:
             _request_quit(editor, 'escape')
             _choose(editor, keys=[pygame.K_RETURN])
 
-            _confirm_the_save_dialog(editor, path=blocking_file / 'face.toml')
+            _confirm_the_save_dialog(editor, file_name='not-a-folder/face.toml')
 
             _the_drawing_is_kept_and_a_quit_still_asks(editor)
 
@@ -643,8 +777,9 @@ class TestWhereALoadedSpriteCameFrom:
             assert editor.manager.quit_requested is False
 
     @pytest.mark.draws_frames
-    def test_a_sprite_opened_with_the_load_dialog_quits_at_once(self, tmp_path):
+    def test_a_sprite_opened_with_the_load_dialog_quits_at_once(self, tmp_path, monkeypatch):
         """Paint, then Load a file from the menu: the file is what is open, nothing to save."""
+        monkeypatch.chdir(tmp_path)
         sprite_path = tmp_path / 'ball.toml'
         sprite_path.write_text(SMALL_SPRITE_TOML, encoding='utf-8')
         with running_editor_manager() as manager:
@@ -653,7 +788,7 @@ class TestWhereALoadedSpriteCameFrom:
             editor.settle()
             load_dialog = editor.manager.active_scene
             assert isinstance(load_dialog, LoadDialogScene)
-            load_dialog.dialog.input_box.text = str(sprite_path)
+            _type_the_name(load_dialog, file_name='ball.toml')
 
             _click(editor, load_dialog.dialog.confirm_button.rect.center)
             editor.settle(SETTLE_FRAMES)

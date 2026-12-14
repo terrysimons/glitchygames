@@ -9,13 +9,13 @@ for the file (``shared_recording``).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
-import operator
 import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -28,14 +28,23 @@ from glitchygames.audio.diagnostics import (
 )
 from glitchygames.process import OutputCapture, run_command
 from tests.audio import channel_fade_probe
-from tests.audio.channel_fade_probe import TONE_AMPLITUDE, TRIAL_COUNT, own_largest_step
+from tests.audio.channel_fade_probe import (
+    TONE_AMPLITUDE,
+    TRIAL_COUNT,
+    own_largest_step,
+    tones_for,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # Where the steal benchmarks write each run's per-trial reports (test-results/ is untracked, as
 # for every test artifact; the same place as tests/benchmarks/test_logging_cost.py's report)
 TRIAL_REPORT_DIRECTORY = REPOSITORY_ROOT / 'test-results'
-# Where a recording that fails the chunk grid is kept (check_on_the_chunk_grid): CI stores
-# test-results/ as an artifact, so a failure on a CircleCI machine can be analysed afterwards
+# Where a recording that fails a check is kept (keep_failed_recording: the chunk grid's check and
+# the steal benchmarks): CI stores test-results/ as an artifact (the performance job its
+# channel-fade files), so a failure on a CircleCI machine can be analysed afterwards
 FAILED_RECORDING_DIRECTORY = TRIAL_REPORT_DIRECTORY / 'channel-fade-failed'
 # Where a step and a discontinuity spike may fall within a mixer chunk: a step between samples
 # k - 1 and k is at a boundary when k is a multiple of the chunk, and diagnostics' second-difference
@@ -47,9 +56,12 @@ LISTED_OFF_GRID_POSITIONS = 10
 # Feature spec 16.1's metric: no step larger than the tones' own largest (the spec names no
 # number; tests/test_crt_power_on_sound.py uses the same threshold)
 DISCONTINUITY_THRESHOLD = 1.0
-# The silence between trials is 200 ms; a halted fade leaves a few silent chunks inside a trial,
-# and on a loaded machine a late sleep leaves more (104 ms on CircleCI macOS, 2026-11-03). So a
-# silence of 100 ms or more may separate trials, and the TRIAL_COUNT - 1 longest of them do
+# The silence between trials is 200 ms, so a silence of 100 ms or more may separate trials; which
+# of them do is the sound that follows it (trial_chunks). A halted fade leaves a few silent chunks
+# inside a steal-delayed trial, and on a loaded machine a late wake-up leaves more (104 ms on
+# CircleCI macOS, 2026-11-03; about 120 ms in job 7461, 2026-12-13), while a starved disk driver
+# shortens a silence between trials: length alone cannot tell them apart (the bug record
+# bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md)
 TRIAL_SEPARATING_SAMPLES = 4410
 # A recording of six trials takes about six seconds; this is far beyond it
 RECORDING_TIMEOUT_SECONDS = 120.0
@@ -111,6 +123,15 @@ def recording_directory(base_temporary: Path) -> Path:
     return directory
 
 
+def recording_path(case: str, *, directory: Path) -> Path:
+    """Where a case's finished recording is in the run's shared directory (``shared_recording``).
+
+    Returns:
+        ``<directory>/<case>.raw``.
+    """
+    return directory / f'{case}.raw'
+
+
 def shared_recording(case: str, directory: Path) -> np.ndarray:
     """A case's recording, made once for every worker of the run.
 
@@ -120,7 +141,7 @@ def shared_recording(case: str, directory: Path) -> np.ndarray:
     Returns:
         The recording's left channel, -1..1.
     """
-    path = directory / f'{case}.raw'
+    path = recording_path(case, directory=directory)
     failed = directory / f'{case}.failed'
     try:
         os.close(os.open(directory / f'{case}.lock', os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -166,7 +187,7 @@ def record(case: str, *, path: Path, failed: Path, attempt: RecordingAttempt | N
         if child_failure is not None:
             failed.write_text(child_failure, encoding='utf-8')
         assert child_failure is None, child_failure
-        trial_counts.append(len(trial_chunks(read_recording(partial))))
+        trial_counts.append(len(trial_chunks(read_recording(partial), case=case)))
         if trial_counts[-1] == TRIAL_COUNT:
             partial.replace(path)
             return
@@ -216,29 +237,70 @@ def read_recording(path: Path) -> np.ndarray:
     return raw[: raw.size - raw.size % 2].reshape(-1, 2)[:, 0].astype(np.float64) / INT16_SCALE
 
 
-def trial_chunks(samples: np.ndarray) -> list[range]:
-    """The mixer chunks of each trial, split at the silences between the trials.
+def trial_chunks(samples: np.ndarray, *, case: str) -> list[range]:
+    """The mixer chunks of each trial, split where the probe starts a trial.
 
-    The probe plays TRIAL_COUNT trials, so the TRIAL_COUNT - 1 longest silences of at least
-    TRIAL_SEPARATING_SAMPLES separate them; a shorter one (a late sleep inside a trial) stays in
-    its trial. Fewer such silences give fewer trials: ``record`` records such a recording again,
-    and the callers' count check catches one that reaches them.
+    The probe starts every trial, and only a trial, by playing the case's first tone
+    (``channel_fade_probe.tones_for``) on a silent channel; inside a trial a silence is followed
+    by the stealer's tone or by nothing (a halted fade sounds again only at the next trial). So a
+    silence of at least TRIAL_SEPARATING_SAMPLES separates two trials when the case's first tone
+    starts after it (``onset_tone``), whatever its length: a late wake-up can stretch the silence
+    inside a delayed steal past a silence between trials that a starved disk driver shortened
+    (CircleCI job 7461, 2026-12-13), so the longest silences are not the separating ones. A
+    silence between trials shorter than TRIAL_SEPARATING_SAMPLES merges two trials into one:
+    ``record`` records such a recording again, and the callers' count check catches one that
+    reaches them. In a single-tone case (bus-fade, crt-skip) the onset check is vacuous: the one
+    tone always follows, so every silence of at least TRIAL_SEPARATING_SAMPLES separates, and a
+    stall that long inside a trial adds a trial, which the same count checks catch. The 100 ms
+    floor is kept as it was: no real recording has been measured with a lower one.
     The disk driver writes whole chunks from the file's start, so chunk ``i`` is samples
     ``i * 512 .. (i + 1) * 512``.
+
+    Args:
+        samples: The recording's left channel (``read_recording``).
+        case: The probe case the recording plays.
 
     Returns:
         Each trial's chunk indices, from its first sounding chunk to its last.
     """
     sounding = np.flatnonzero(samples)
-    candidates = find_silent_gaps(samples, minimum_samples=TRIAL_SEPARATING_SAMPLES)
-    longest = sorted(candidates, key=operator.itemgetter(1), reverse=True)[: TRIAL_COUNT - 1]
-    gaps = sorted(longest)
+    frequencies = tones_for(case)
+    first_tone = frequencies[0]
+    gaps = [
+        (start, length)
+        for start, length in find_silent_gaps(samples, minimum_samples=TRIAL_SEPARATING_SAMPLES)
+        if onset_tone(samples, onset=start + length, frequencies=frequencies) == first_tone
+    ]
     starts = [int(sounding[0])] + [start + length for start, length in gaps]
     ends = [start for start, _ in gaps] + [int(sounding[-1]) + 1]
     return [
         range(start // DEFAULT_BUFFER_SAMPLES, -(-end // DEFAULT_BUFFER_SAMPLES))
         for start, end in zip(starts, ends, strict=True)
     ]
+
+
+def onset_tone(samples: np.ndarray, *, onset: int, frequencies: tuple[float, ...]) -> float:
+    """Which of the case's tones starts at ``onset``: the strongest in the chunk's length from it.
+
+    The window starts where the sound does, not on the chunk grid, so it holds the tone's attack
+    and nothing before it; past the recording's end it reads as silence.
+
+    Args:
+        samples: The recording's left channel.
+        onset: The first sounding sample after a silence.
+        frequencies: The case's tones (``channel_fade_probe.tones_for``).
+
+    Returns:
+        The frequency of the strongest tone.
+    """
+    window = np.zeros(DEFAULT_BUFFER_SAMPLES)
+    piece = samples[onset : onset + DEFAULT_BUFFER_SAMPLES]
+    window[: piece.size] = piece
+    amplitudes = [
+        float(tone_amplitudes(window[np.newaxis, :], frequency=frequency)[0])
+        for frequency in frequencies
+    ]
+    return frequencies[int(np.argmax(amplitudes))]
 
 
 def worst_step_ratio(samples: np.ndarray, *, case: str) -> float:
@@ -264,13 +326,25 @@ def chunk_levels(samples: np.ndarray, *, frequency: float | None = None) -> np.n
     chunks = whole.reshape(-1, DEFAULT_BUFFER_SAMPLES)
     if frequency is None:
         return np.max(np.abs(chunks), axis=1) / CENTRED_FULL_LEVEL
+    return tone_amplitudes(chunks, frequency=frequency) / CENTRED_FULL_LEVEL
+
+
+def tone_amplitudes(chunks: np.ndarray, *, frequency: float) -> np.ndarray:
+    """One tone's amplitude in each row of ``chunks``: a single-frequency DFT under a Hann window.
+
+    Args:
+        chunks: Rows of DEFAULT_BUFFER_SAMPLES samples.
+        frequency: The tone, in Hz.
+
+    Returns:
+        One amplitude per row, in sample units.
+    """
     window = np.hanning(DEFAULT_BUFFER_SAMPLES)
     oscillator = np.exp(-2j * np.pi * frequency * np.arange(DEFAULT_BUFFER_SAMPLES) / RATE)
     # An elementwise sum, not ``chunks @ ...``: the complex matmul goes through the system BLAS
     # (Accelerate on macOS), which raises a spurious "divide by zero encountered in matmul" on
     # chunks of silence (reproduced on numpy's own zeros, 2026-11-02)
-    amplitudes = 2.0 * np.abs(np.sum(chunks * (window * oscillator), axis=1)) / np.sum(window)
-    return amplitudes / CENTRED_FULL_LEVEL
+    return 2.0 * np.abs(np.sum(chunks * (window * oscillator), axis=1)) / np.sum(window)
 
 
 def action_chunk(levels: np.ndarray, chunks: range) -> int:
@@ -337,8 +411,12 @@ class TrialReportRow:
     stealer_sounds_from_then_on: bool
 
 
-def trial_report_rows(samples: np.ndarray) -> list[TrialReportRow]:
+def trial_report_rows(samples: np.ndarray, *, case: str) -> list[TrialReportRow]:
     """Describe every trial of a steal recording, whether or not its relation held.
+
+    Args:
+        samples: The recording's left channel.
+        case: The steal case the recording plays.
 
     Returns:
         One row per recorded trial.
@@ -346,7 +424,7 @@ def trial_report_rows(samples: np.ndarray) -> list[TrialReportRow]:
     stolen = chunk_levels(samples, frequency=channel_fade_probe.STOLEN_TONE_HZ)
     stealer = chunk_levels(samples, frequency=channel_fade_probe.STEALER_TONE_HZ)
     rows = []
-    for trial, chunks in enumerate(trial_chunks(samples), start=1):
+    for trial, chunks in enumerate(trial_chunks(samples, case=case), start=1):
         first_changed = action_chunk(stolen, chunks)
         rows.append(
             TrialReportRow(
@@ -405,7 +483,7 @@ def write_trial_report(
     Returns:
         The report's path and its text.
     """
-    text = trial_report_text(rows=trial_report_rows(samples), case=case)
+    text = trial_report_text(rows=trial_report_rows(samples, case=case), case=case)
     path = trial_report_path(case=case, directory=directory)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding='utf-8')
@@ -423,6 +501,53 @@ def off_grid(positions: np.ndarray | list[int], *, allowed_offsets: frozenset[in
         for position in positions
         if int(position) % DEFAULT_BUFFER_SAMPLES not in allowed_offsets
     ]
+
+
+def keep_failed_recording(
+    recording: Path, *, case: str, kept_directory: Path = FAILED_RECORDING_DIRECTORY
+) -> Path:
+    """Copy a failing case's recording, byte for byte, to ``channel-fade-<case>.raw`` there.
+
+    Returns:
+        The kept copy.
+    """
+    kept_directory.mkdir(parents=True, exist_ok=True)
+    kept = kept_directory / f'channel-fade-{case}.raw'
+    shutil.copyfile(recording, kept)
+    return kept
+
+
+@contextlib.contextmanager
+def recording_kept_on_failure(
+    recording: Path, *, case: str, kept_directory: Path = FAILED_RECORDING_DIRECTORY
+) -> Generator[None]:
+    """Keep the recording (``keep_failed_recording``) when anything inside fails.
+
+    The steal benchmarks record, report and assert inside it: their recording lives in pytest's
+    temporary folder, which CI discards, so without this a failure leaves only its trial report
+    (CircleCI job 7461 kept nothing:
+    bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md). The failure is
+    raised again with a note naming the copy. A failure before the recording is finished (the
+    child failed, or every attempt lost a trial: ``record``) leaves no file to keep, only its
+    ``<case>.failed`` message; the note says so.
+
+    Args:
+        recording: The case's recording file.
+        case: The probe case.
+        kept_directory: Where it is kept (``FAILED_RECORDING_DIRECTORY``).
+
+    Yields:
+        Nothing; the body records, reports and asserts.
+    """
+    try:
+        yield
+    except Exception as failure:
+        if recording.is_file():
+            kept = keep_failed_recording(recording, case=case, kept_directory=kept_directory)
+            failure.add_note(f'{case}: the recording is kept at {kept}')
+        else:
+            failure.add_note(f'{case}: no finished recording to keep ({recording} was not made)')
+        raise
 
 
 def check_on_the_chunk_grid(
@@ -458,9 +583,7 @@ def check_on_the_chunk_grid(
     off_grid_spikes = off_grid(find_discontinuities(samples), allowed_offsets=SPIKE_OFFSETS)
     if not off_grid_steps and not off_grid_spikes:
         return
-    kept_directory.mkdir(parents=True, exist_ok=True)
-    kept = kept_directory / f'channel-fade-{case}.raw'
-    shutil.copyfile(recording, kept)
+    kept = keep_failed_recording(recording, case=case, kept_directory=kept_directory)
     whole_chunks, remainder = divmod(samples.size, DEFAULT_BUFFER_SAMPLES)
     length = (
         f'{whole_chunks} whole chunks'

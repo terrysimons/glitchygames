@@ -1416,8 +1416,8 @@ class WindowGeometryEvent(WindowEvent):
     y: int
 
 
-class WindowDisplayChangedEvent(WindowGeometryEvent):
-    """WINDOWDISPLAYCHANGED."""
+class WindowDisplayChangedEvent(WindowEvent):
+    """WINDOWDISPLAYCHANGED: the display the window is on now (pygame-ce gives it no x or y)."""
 
     display_index: int
 

@@ -118,6 +118,9 @@ and 3; lands after sub-plan 5's cutover.
 **Interfaces:**
 - Consumes: `performance_store` (`this_machine_prefix`, `sync_down`, `upload_rows`,
   `open_bucket`), sub-plan 2's `--known-rows-directory`, `code_tree.commit_code_tree`.
+  `measure_main` creates the known directory (`mkdir -p`) before `sync_down`, so "nothing synced"
+  is an empty one: the engine refuses a missing known directory (exit 65).
+  Decided 2026-12-13: the engine keeps refusing it; `measure_main` creates it.
 - Produces: `class MeasureMainResult(BaseModel)`: `code_tree: str`, `missing_before: tuple[str,
   ...]`, `uploaded: int`, `failures: tuple[str, ...]`, `rebuild_triggered: bool`;
   `measure_main(*, repository: Path, bucket: RowBucket, measure: Callable[[list[str]], int],
@@ -130,6 +133,8 @@ and 3; lands after sub-plan 5's cutover.
   - `test_every_row_present_ends_at_once`: no measure call, no upload, no rebuild, exit 0.
   - `test_a_partial_set_measures_only_what_is_missing`: measure's arguments name only the missing
     recordings' run (through `unmeasured`'s list).
+  - `test_an_empty_or_skipped_sync_still_measures` (the known directory exists and is empty:
+    measure runs and measures every recording).
   - `test_uploaded_rows_trigger_one_rebuild`.
   - `test_a_failed_recording_still_uploads_the_rest_and_triggers_the_rebuild` (exit non-zero,
     naming it).

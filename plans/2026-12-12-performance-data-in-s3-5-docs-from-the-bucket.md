@@ -10,7 +10,8 @@ placeholder with no AWS; then the cutover removes the row files from the tip for
 (`RowSource.GIT_HISTORY`, today's path; `RowSource.BUCKET`) chosen by one constant. The bucket
 path reads `.cache/performance-rows/` (synced by the nox sessions, never by the mkdocs hook),
 turns it into `PlacedRow`s (manifest first, then sub-plan 2's `place_rows`), and hands them to
-`build_performance_pages(placed_rows=...)`. `docs-deploy` syncs with the read role and runs the
+`build_performance_pages(ledger=LedgerInputs(..., placed_rows=...), ...)` (sub-plan 2, Task 3).
+`docs-deploy` syncs with the read role and runs the
 data-loss check before `mkdocs gh-deploy`. Tasks 1 to 5 merge with `GIT_HISTORY` still chosen;
 Task 6 flips it, deletes the rows and adds the guard, in its own pull request.
 

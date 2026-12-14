@@ -17,7 +17,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
+    UnreadableRowFileError,
     parse_ledger,
     published_ledger_text,
     read_row_files,
@@ -52,14 +54,25 @@ def import_published_ledger(*, project_root: Path, rows_directory: Path) -> list
     )
 
 
-def main() -> None:
-    """Import the published rows into this repository's ledger directory."""
+def main() -> int:
+    """Import the published rows into this repository's ledger directory.
+
+    Returns:
+        ``ExitCode.SUCCESS``; ``ExitCode.UNUSABLE_INPUT`` (nothing written, the file named on
+        standard error) when a row file there can't be read.
+
+    """
     ledger_directory = PROJECT_SETTINGS.ledger_directory
-    written = import_published_ledger(
-        project_root=PROJECT_ROOT, rows_directory=PROJECT_ROOT / ledger_directory
-    )
+    try:
+        written = import_published_ledger(
+            project_root=PROJECT_ROOT, rows_directory=PROJECT_ROOT / ledger_directory
+        )
+    except UnreadableRowFileError as error:
+        sys.stderr.write(f'import_published_ledger: {error}\n')
+        return ExitCode.UNUSABLE_INPUT
     sys.stdout.write(f'Imported {len(written)} published rows into {ledger_directory}/\n')
+    return ExitCode.SUCCESS
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
