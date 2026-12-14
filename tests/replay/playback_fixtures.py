@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 import pygame
+import pytest
 
+from glitchygames import clock
 from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_registry
 from glitchygames.input.state import current_input
+from glitchygames.live_sources import LiveSources
 from glitchygames.randomness import random_stream
 from glitchygames.recording import post_event
 from glitchygames.replay.playback import start_playback_from_recording
@@ -17,6 +19,7 @@ from glitchygames.scenes import SceneManager
 from glitchygames.state import open_saves
 from glitchygames.tracing import FRAMES_FIELD, read_trace_result, write_trace
 from glitchygames.transitions import FadeTransition
+from tests.live_frame_time import pinned_live_door
 from tests.world.test_frame_integration import (
     TEST_FADE_SECONDS,
     CameraFreeScene,
@@ -205,32 +208,50 @@ class DemoLoopScene(KeyReleaseCountingScene):
             start_playback_from_recording(manager=SceneManager(), path=self.demo_path, then=self)
 
 
-def step_finishing(manager: Any, *events: pygame.event.Event, frames: int = 1) -> None:
+def step_finishing(
+    manager: Any,
+    *events: pygame.event.Event,
+    frames: int = 1,
+    live_frame_seconds: float | None = None,
+) -> None:
     """Run frames as SceneManager.start() does, _finish_frame included, without pacing.
 
-    The frame clock advances and FPS events are posted (the frame time comes from the doors:
-    tests patch the live doors' frame_seconds for a fixed dt).
+    The frame clock advances and FPS events are posted from each frame's time, which comes
+    from the doors: a playback scope's frames take the recording's dt, and live frames the
+    live door's answer. The test harness serves every live frame the fixed FRAME_SECONDS
+    (tests/live_frame_time.py), or its measurement in a test marked
+    ``measured_frame_time(reason=...)``, so a slow frame on a busy machine draws what a quick
+    one does (bugs/2026-12-13-live-test-frames-run-on-measured-frame-time.md).
+    ``live_frame_seconds`` pins these frames to another fixed time (a long frame, on purpose):
+    the live door is pinned to it while they run and put back after.
 
     Args:
         manager: The running scene manager.
         *events: Events posted before the first frame.
         frames: How many frames to run.
+        live_frame_seconds: The live frames' frame time in seconds, or None for what the live
+            door serves.
 
     """
-    for frame_index in range(frames):
-        discard_environment_events()
-        if frame_index == 0:
-            for event in events:
-                pygame.event.post(event)
-        frame_start_seconds = time.perf_counter()
-        manager.run_frame()
-        manager._finish_frame(
-            frame_start_seconds=frame_start_seconds,
-            timer=None,
-            period_ns=0,
-            paced_seconds=0.0,
-            processing_seconds=0.0,
-        )
+    with pytest.MonkeyPatch.context() as live_frame_time:
+        if live_frame_seconds is not None:
+            live_frame_time.setattr(
+                LiveSources, 'frame_seconds', pinned_live_door(seconds=live_frame_seconds)
+            )
+        for frame_index in range(frames):
+            discard_environment_events()
+            if frame_index == 0:
+                for event in events:
+                    pygame.event.post(event)
+            frame_start_seconds = clock.raw_counter_seconds()
+            manager.run_frame()
+            manager._finish_frame(
+                frame_start_seconds=frame_start_seconds,
+                timer=None,
+                period_ns=0,
+                paced_seconds=0.0,
+                processing_seconds=0.0,
+            )
 
 
 def record_counting_scene(

@@ -395,13 +395,15 @@ def test_a_font_that_never_fits_falls_back_to_the_smallest_size():
 def test_a_pad_unplugged_while_paused_frees_its_slot_on_resume():
     """The pause screen hears an unplug, not the title; resuming still frees the pad's slot.
 
-    The engine tells only the active scene that a device left (SceneManager
-    .on_input_device_removed), so a pad unplugged on the pause screen would otherwise keep its
-    slot for the rest of the run, and, replugged with a new instance id, could not rejoin a
-    full roster (final review, Important 1).
+    The engine keeps a device change made on the pause screen for the paused scene and tells it
+    at the hand-back (``on_input_device_removed`` in ``Scene.unpause``;
+    bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md). Without it the pad would
+    keep its slot for the rest of the run, and, replugged with a new instance id, could not
+    rejoin a full roster (final review, Important 1). The game's own work-around for this
+    (``RosterScene.unpause``) is gone (the owner, 2026-12-14): this test guards the engine.
     """
-    # The engine's PauseScene leaves the unplug unhandled (Engine wishlist #10), so this path
-    # runs without --no-unhandled-events
+    # The pause screen itself still leaves the raw device event unhandled (Engine wishlist #10,
+    # open), so this path runs without --no-unhandled-events
     with running_title(plugged_in_at_start=False, unhandled_events_raise=False) as (
         engine,
         title,

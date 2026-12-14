@@ -9,6 +9,10 @@ A test of the repository itself, so it reads the source and imports no member: e
 ``src/`` and ``scripts/`` that stands on ``Scene`` (through any chain of the repository's own
 classes, told by their base names) and defines ``unpause``. ``unpause`` also names other things
 (pygame's ``Channel.unpause``), so classes that do not reach ``Scene`` are left out.
+
+The repository has no override today (Zombies' ``RosterScene.unpause``, the last, was removed on
+2026-12-14), so the scan is shown to work on a stand-in source tree: an override that calls
+``super().unpause()`` and one that does not, each found and told apart.
 """
 
 from __future__ import annotations
@@ -16,15 +20,37 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCANNED_FOLDERS = ('src', 'scripts')
 # The base class: its own unpause is the one every override must call
 BASE_SCENE_NAME = 'Scene'
 UNPAUSE_NAME = 'unpause'
-# Overrides known to exist, so the scan is shown to find them (a scan finding none passes vacuously)
-KNOWN_OVERRIDES = frozenset({'RosterScene'})
+# A stand-in source tree for the scan: overrides through a chain of the tree's own classes, one
+# calling super().unpause() and one not, and an unpause on a class that is no scene
+STAND_IN_SOURCE = """
+from glitchygames.scenes import Scene
+from glitchygames import scenes
+
+
+class Level(Scene):
+    pass
+
+
+class CallsSuper(Level):
+    def unpause(self):
+        super().unpause()
+        self.catch_up()
+
+
+class SkipsSuper(scenes.Scene):
+    def unpause(self):
+        self.catch_up()
+
+
+class Channel:
+    def unpause(self):
+        pass
+"""
 
 
 def _base_names(class_definition: ast.ClassDef) -> set[str]:
@@ -88,9 +114,9 @@ def scene_unpause_overrides(*, project_root: Path) -> tuple[tuple[str, bool], ..
                         isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef)
                         and statement.name == UNPAUSE_NAME
                     ):
-                        unpause_by_class[f'{path.relative_to(project_root)}:{node.name}'] = (
-                            _calls_super_unpause(statement)
-                        )
+                        unpause_by_class[
+                            f'{path.relative_to(project_root).as_posix()}:{node.name}'
+                        ] = _calls_super_unpause(statement)
 
     def stands_on_scene(class_name: str, seen: frozenset[str]) -> bool:
         if class_name == BASE_SCENE_NAME:
@@ -110,24 +136,21 @@ def scene_unpause_overrides(*, project_root: Path) -> tuple[tuple[str, bool], ..
     )
 
 
-# Scanned once, at collection
-SCENE_UNPAUSE_OVERRIDES = scene_unpause_overrides(project_root=PROJECT_ROOT)
+def test_the_scan_tells_an_override_without_super_apart(tmp_path):
+    """On a stand-in tree, the scan finds both scene overrides and which one skips super."""
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'stand_in_game.py').write_text(STAND_IN_SOURCE, encoding='utf-8')
+
+    overrides = scene_unpause_overrides(project_root=tmp_path)
+
+    assert overrides == (
+        ('src/stand_in_game.py:CallsSuper', True),
+        ('src/stand_in_game.py:SkipsSuper', False),
+    )
 
 
-def test_the_scan_finds_the_known_overrides():
-    """The scan sees the overrides there are, so a pass below is not a scan that found nothing."""
-    found_classes = {
-        qualified_name.rpartition(':')[2] for qualified_name, _calls in SCENE_UNPAUSE_OVERRIDES
-    }
-
-    assert found_classes >= KNOWN_OVERRIDES
-
-
-@pytest.mark.parametrize(
-    ('qualified_name', 'calls_super'),
-    SCENE_UNPAUSE_OVERRIDES,
-    ids=[qualified_name for qualified_name, _calls in SCENE_UNPAUSE_OVERRIDES],
-)
-def test_every_unpause_override_calls_super(qualified_name, calls_super):
+def test_every_unpause_override_in_the_repository_calls_super():
     """Skipping ``super().unpause()`` would skip what the scene must learn on its hand-back."""
-    assert calls_super, f'{qualified_name} overrides unpause() without super().unpause()'
+    overrides = scene_unpause_overrides(project_root=PROJECT_ROOT)
+
+    assert [name for name, calls_super in overrides if not calls_super] == []

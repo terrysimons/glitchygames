@@ -310,9 +310,11 @@ replay as JSON (`replay_arguments`).
 Pads already plugged in when the game starts are never announced to a scene (the engine
 synchronizes them before any scene exists), so joining reads only the press's instance id.
 
-The engine tells only the active scene that a device left, so a pad unplugged on the pause
-screen is caught when the title or the card plays on: unpausing drops every joined pad the engine no
-longer sees (`RosterScene.unpause`).
+A pad unplugged on the pause screen is caught when the title or the card plays on: the engine
+keeps the device change for the paused scene and tells it as it is handed back
+(`on_input_device_removed`, docs/architecture/event_system.md), and the scene frees the pad's
+slot as for any unplug. (The game's own `RosterScene.unpause` did this before the engine did; it
+was removed on 2026-12-14.)
 
 ## Drawing
 

@@ -79,8 +79,9 @@
     bugs/2026-12-13-input-box-leaves-key-repeat-on.md (not fixed here).
   - Device unplugged or plugged in while paused: covered (the invariant's unplugged cases, the
     plugged-in test and the arrival-order test).
-    Zombies' `RosterScene.unpause` work-around (`_drop_pads_no_longer_connected`, #215) is now
-    redundant; it stays until the owner removes it (plans/future-work.md).
+    Zombies' `RosterScene.unpause` work-around (`_drop_pads_no_longer_connected`, #215) was
+    removed on 2026-12-14 (the owner); its pause-unplug tests pass on the engine alone and fail
+    with the engine's removals at hand-back planted off.
   - Frame-edge flags read in an event handler (the re-pause above): PaddleSlap was the only
     one (Mr. Muncher and Clockwork Keep read edges in `dt_tick`); guarded by
     `tests/test_frame_edge_reads_in_event_handlers.py`.

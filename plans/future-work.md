@@ -201,10 +201,10 @@ local branches are deleted. The decisions made on the way, for the record:
   2026-12-13 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md): a takeover
   scene keeps releases, the latest stick and hat values and device changes for the scene
   behind it, delivered at the hand-back (the owner's option 1; presses stay out).
-- **Zombies' `RosterScene.unpause` work-around is now redundant** (2026-12-13): the engine
-  tells a handed-back scene of every device added or removed while it waited, so
-  `_drop_pads_no_longer_connected` in `RosterScene.unpause` (#215) does what the engine now
-  does. It stays until the owner decides to remove it (with its tests).
+- ~~**Zombies' `RosterScene.unpause` work-around is now redundant**~~ Done 2026-12-14 (the
+  owner): the override and `_drop_pads_no_longer_connected` (#215) are removed; the engine
+  tells a handed-back scene of every device added or removed while it waited, and Zombies'
+  pause-unplug tests now guard the engine.
 - **A kept key release skips the chord-up handler** (2026-12-13, review round 1): a scene handed
   back after a takeover gets a key let go there through `on_key_up_event` only; live, the
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
@@ -570,6 +570,24 @@ Found while fixing that review (2026-10-27):
   handled (one advance, one warning). Remove such calls; consider warning from `update()` itself.
 
 ## Gameplay replay
+
+- [ ] **Stale `frames_vary` marks** (2026-12-13, live frames on a fixed frame time): ten tests
+  carry `frames_vary(reason='the session runs the real frame loop: each frame moves by its
+  measured frame time')`, but the harness now serves their live frames `FRAME_SECONDS`
+  (`tests/live_frame_time.py`), so the reason no longer holds and their frames may now match
+  across drivers. Run the driver comparison on them with the marks dropped; drop each mark whose
+  frames match, and restate the reason of any that still vary.
+  - `tests/replay/tools/test_scripted_sessions.py`: `test_scripted_session_records_and_replays`,
+    `test_a_polled_input_session_shows_the_posted_keys_held`,
+    `test_a_session_drops_events_left_queued_before_it`,
+    `test_a_session_with_a_stand_in_pad_records_and_replays_it`,
+    `test_a_session_with_no_stand_in_devices_has_no_devices_at_all`,
+    `test_a_tail_whose_quit_does_not_quit_fails_the_recording`.
+  - `tests/world/test_gameplay_replay.py`:
+    `TestRecordedAxisDeadzone::test_the_recording_holds_the_raw_stick_position_and_the_deadzone`,
+    `TestRecordedAxisDeadzone::test_a_replay_given_another_deadzone_plays_the_recorded_one`,
+    `TestRecordedAxisDeadzone::test_without_the_recorded_deadzone_another_one_diverges`,
+    `TestRecordedDisplaySize::test_a_recording_on_a_window_of_another_size_replays_at_that_size`.
 
 - [ ] **A replay touches nothing real** (clipboard, the player's files, the sound cache): decided, not
   built: [the plan](2026-11-24-replays-touch-nothing-real.md).
