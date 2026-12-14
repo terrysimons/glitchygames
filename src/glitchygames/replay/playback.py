@@ -326,7 +326,9 @@ PLAYBACK_EXIT_EVENT_TYPES: Final = frozenset({
 # notifications of a change the live game would otherwise never learn of: window, app, clipboard,
 # locale and keyboard layout events. Held, then delivered after the scope (rule 5). Every type the
 # engine routes has one rule during a scope (held, an exit press, the kept QUIT, or dropped:
-# tests/replay/test_playback_scope.py, TestEveryLiveEventHasARuleDuringAScope)
+# tests/replay/test_playback_scope.py, TestEveryLiveEventHasARuleDuringAScope). Not yet held: a
+# stick or hat let go (motion back to rest), which a transition delivers as a release; the bug
+# is recorded in bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md
 PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     pygame.KEYUP,
     pygame.MOUSEBUTTONUP,

@@ -180,6 +180,14 @@ local branches are deleted. The decisions made on the way, for the record:
   for the display, clipboard, locale and keymap events. Give it the same debug-log default (and
   look at the other types a plain `Scene` leaves to the stubs that arrive regardless: APP_*,
   JOYDEVICEADDED/REMOVED, DROP*).
+- **A stick or hat let go during a demo or instant replay stays held** (found 2026-12-13, the
+  round-1 re-review of `feature/route-display-clipboard-keymap-events`; predates it): a playback
+  scope drops motion back to neutral, which a transition delivers as a release, so an
+  `ActionMap` axis action pushed before the scope stays held after it. Pinned by strict xfails
+  (`TestHeldInputLetGoDuringAScope`); fix options and the recommendation in
+  bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md. Suspected sibling, not
+  yet run: input let go while the pause scene is up never reaches the paused scene's own
+  ActionMap.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

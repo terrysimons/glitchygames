@@ -24,6 +24,7 @@ from glitchygames.audio.synth import mixer_sample_rate
 from glitchygames.checks import required
 from glitchygames.events import FPSEVENT, GAMEEVENT, SDL_ONLY_EVENT_TYPE_NAMES
 from glitchygames.exit_codes import BUG_REPORT_HINT
+from glitchygames.input import ActionMap
 from glitchygames.input.devices import (
     JOYSTICK_COUNT_CALL,
     MIDI_INPUT_KIND,
@@ -74,6 +75,7 @@ from glitchygames.supervision import PLAYBACK_KIND
 from glitchygames.tracing import read_trace_result
 from glitchygames.transitions import FadeTransition
 from tests.engine.test_game_engine import DELIBERATELY_IGNORED_EVENT_TYPES, DISPATCH_FIELDS
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 from tests.replay.playback_fixtures import (
     COUNTING_SAVE_NAMESPACE,
     COUNTING_SAVE_SLOT,
@@ -117,7 +119,15 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.events.base import HashableEvent
+    from glitchygames.events.base import (
+        ControllerAxisEvent,
+        ControllerButtonEvent,
+        HashableEvent,
+        JoyAxisEvent,
+        JoyButtonEvent,
+        JoyHatEvent,
+        KeyEvent,
+    )
 
 RECORDED_FRAMES = 10
 SHORT_RECORDED_FRAMES = 6
@@ -1567,6 +1577,287 @@ class TestLiveEventsKeptThroughAPlayback:
             ]
 
 
+# The bug record the strict xfails below cite: a stick or hat let go during a scope stays held
+STICK_CENTERED_DURING_A_SCOPE_BUG = (
+    'bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md: neutral axis and hat '
+    'motion is dropped during a scope (_sort_player_event), so the live game never sees the '
+    'stick or hat return to rest'
+)
+# The actions HeldInputScene binds, one per input path a release can take
+STICK_ACTION = 'move_right'
+KEY_ACTION = 'jump'
+JOYSTICK_BUTTON_ACTION = 'fire'
+CONTROLLER_BUTTON_ACTION = 'block'
+STICK_ACTION_THRESHOLD = 0.3
+STAND_IN_JOYSTICK_BUTTON = 1
+STICK_FULL_RIGHT = 1.0
+STICK_AT_REST = 0.05  # Inside DEFAULT_DEADZONE (0.15): a joystick-layer stick at rest
+CONTROLLER_STICK_FULL_RIGHT = 32767  # A raw SDL controller axis value
+CONTROLLER_STICK_AT_REST = 0
+HAT_PUSHED_RIGHT = (1, 0)
+HAT_CENTERED = (0, 0)
+
+
+def held_input_actions() -> ActionMap:
+    """Build an ActionMap with one action on each input path: stick, key and both buttons.
+
+    Returns:
+        The ActionMap ('auto': both the joystick and controller families).
+
+    """
+    actions = ActionMap(input_mode='auto')
+    actions.bind(
+        STICK_ACTION, controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, STICK_ACTION_THRESHOLD)
+    )
+    actions.bind(KEY_ACTION, keyboard=pygame.K_SPACE)
+    actions.bind(JOYSTICK_BUTTON_ACTION, joystick_button=STAND_IN_JOYSTICK_BUTTON)
+    actions.bind(CONTROLLER_BUTTON_ACTION, controller_layer_button=pygame.CONTROLLER_BUTTON_B)
+    return actions
+
+
+class HeldInputScene(CountingScene):
+    """A live game that keeps held input as a game does: an ActionMap fed from its events.
+
+    It also keeps each hat's position from its events, as a game that reads no ActionMap for
+    the hat does (ActionMap binds no hat).
+    """
+
+    def __init__(
+        self: Self,
+        options: dict[str, Any] | None = None,
+        groups: pygame.sprite.LayeredDirty[Any] | None = None,
+    ) -> None:
+        """Start with nothing held."""
+        super().__init__(options=options, groups=groups)
+        self.actions = held_input_actions()
+        self.hat_positions: dict[int, tuple[int, int]] = {}
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Feed the press to the ActionMap, then to the base Scene."""
+        self.actions.handle_event(event)
+        super().on_key_down_event(event)
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """Feed the release to the ActionMap, then to the base Scene."""
+        self.actions.handle_event(event)
+        super().on_key_up_event(event)
+
+    @override
+    def on_joy_button_down_event(self: Self, event: JoyButtonEvent) -> None:
+        """Feed the press to the ActionMap."""
+        self.actions.handle_event(event)
+
+    @override
+    def on_joy_button_up_event(self: Self, event: JoyButtonEvent) -> None:
+        """Feed the release to the ActionMap."""
+        self.actions.handle_event(event)
+
+    @override
+    def on_controller_button_down_event(self: Self, event: ControllerButtonEvent) -> None:
+        """Feed the press to the ActionMap."""
+        self.actions.handle_event(event)
+
+    @override
+    def on_controller_button_up_event(self: Self, event: ControllerButtonEvent) -> None:
+        """Feed the release to the ActionMap."""
+        self.actions.handle_event(event)
+
+    def on_joy_axis_motion_event(self: Self, event: JoyAxisEvent) -> None:
+        """Feed the stick's motion to the ActionMap."""
+        self.actions.handle_event(event)
+
+    def on_controller_axis_motion_event(self: Self, event: ControllerAxisEvent) -> None:
+        """Feed the stick's motion to the ActionMap."""
+        self.actions.handle_event(event)
+
+    def on_joy_hat_motion_event(self: Self, event: JoyHatEvent) -> None:
+        """Keep the hat's position."""
+        self.hat_positions[event.hat] = tuple(event.value)
+
+
+def run_a_scope_between(
+    *,
+    tmp_path: Path,
+    before: pygame.event.Event,
+    during: pygame.event.Event,
+    is_pushed: Callable[[HeldInputScene], bool],
+) -> HeldInputScene:
+    """Run a live HeldInputScene: ``before`` live, then a real scope with ``during`` in it.
+
+    The scope plays a recording, as a demo or instant replay does; ``during`` arrives live in its
+    second frame. One live frame runs after the scope, so anything held for the live game has
+    been delivered.
+
+    Args:
+        tmp_path: Where the recording goes.
+        before: The live event before the scope (a press, a pushed stick or hat).
+        during: The live event during the scope (its release).
+        is_pushed: Whether the live scene holds the input; checked True after ``before``, so a
+            press that never reached the live game cannot pass for a release that did.
+
+    Returns:
+        The live scene, after the scope.
+
+    """
+    recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+    with running_scene(HeldInputScene) as manager:
+        # Plugged in once the game runs: SDL announces each, as it does a hot plug
+        install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+        step(
+            manager,
+            pygame.event.Event(
+                pygame.JOYDEVICEADDED,
+                device_index=STAND_IN_STICK.device_index,
+                guid=STAND_IN_STICK.guid,
+            ),
+            pygame.event.Event(
+                pygame.CONTROLLERDEVICEADDED,
+                device_index=STAND_IN_PAD.device_index,
+                guid=STAND_IN_PAD.guid,
+            ),
+        )
+        live_scene = manager.active_scene
+        assert isinstance(live_scene, HeldInputScene)
+        step(manager, before)
+        # pytest.fail, not assert: a strict xfail(raises=AssertionError) must not take a broken
+        # set-up for the bug
+        if not is_pushed(live_scene):
+            pytest.fail(f'{before} never reached the live game')
+        if not start_playback_from_recording(manager=manager, path=recording_path, then=live_scene):
+            pytest.fail('The scope never started')
+        step(manager)
+        step(manager, during)
+        step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+        if manager.playback_session is not None or manager.active_scene is not live_scene:
+            pytest.fail('The scope never ended back in the live scene')
+        step(manager)
+    return live_scene
+
+
+def key_event(event_type: int) -> pygame.event.Event:
+    """Build a space key press or release, with the fields SDL gives it.
+
+    Returns:
+        The event.
+
+    """
+    return pygame.event.Event(event_type, key=pygame.K_SPACE, mod=0, unicode='', scancode=0)
+
+
+class TestHeldInputLetGoDuringAScope:
+    """Input held before a demo or instant replay and let go during it is not held after.
+
+    Releases (key up, button up) are held through the scope for the live game. A stick or hat
+    let go is motion back to rest, and the scope drops motion, so the live game never sees it
+    (a bug: STICK_CENTERED_DURING_A_SCOPE_BUG). A transition delivers that motion as a release
+    (scenes/scene.py ``is_discarded_during_transition``); a scope does not.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('action', 'pressed', 'released'),
+        [
+            pytest.param(KEY_ACTION, key_event(pygame.KEYDOWN), key_event(pygame.KEYUP), id='key'),
+            pytest.param(
+                JOYSTICK_BUTTON_ACTION,
+                pygame.event.Event(
+                    pygame.JOYBUTTONDOWN,
+                    instance_id=STAND_IN_STICK.instance_id,
+                    button=STAND_IN_JOYSTICK_BUTTON,
+                ),
+                pygame.event.Event(
+                    pygame.JOYBUTTONUP,
+                    instance_id=STAND_IN_STICK.instance_id,
+                    button=STAND_IN_JOYSTICK_BUTTON,
+                ),
+                id='joystick-button',
+            ),
+            pytest.param(
+                CONTROLLER_BUTTON_ACTION,
+                pygame.event.Event(
+                    pygame.CONTROLLERBUTTONDOWN,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_B,
+                ),
+                pygame.event.Event(
+                    pygame.CONTROLLERBUTTONUP,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_B,
+                ),
+                id='controller-button',
+            ),
+            pytest.param(
+                STICK_ACTION,
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=STAND_IN_STICK.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=STICK_FULL_RIGHT,
+                ),
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=STAND_IN_STICK.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=STICK_AT_REST,
+                ),
+                id='joystick-stick',
+                marks=pytest.mark.xfail(
+                    strict=True, raises=AssertionError, reason=STICK_CENTERED_DURING_A_SCOPE_BUG
+                ),
+            ),
+            pytest.param(
+                STICK_ACTION,
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=CONTROLLER_STICK_FULL_RIGHT,
+                ),
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=CONTROLLER_STICK_AT_REST,
+                ),
+                id='controller-stick',
+                marks=pytest.mark.xfail(
+                    strict=True, raises=AssertionError, reason=STICK_CENTERED_DURING_A_SCOPE_BUG
+                ),
+            ),
+        ],
+    )
+    def test_an_action_held_before_and_let_go_during_is_not_held_after(
+        self, tmp_path, action, pressed, released
+    ):
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=pressed,
+            during=released,
+            is_pushed=lambda scene: scene.actions.is_held(action),
+        )
+
+        assert not live_scene.actions.is_held(action)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason=STICK_CENTERED_DURING_A_SCOPE_BUG)
+    def test_a_hat_pushed_before_and_centered_during_is_centered_after(self, tmp_path):
+        def hat_motion(position: tuple[int, int]) -> pygame.event.Event:
+            return pygame.event.Event(
+                pygame.JOYHATMOTION, instance_id=STAND_IN_STICK.instance_id, hat=0, value=position
+            )
+
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=hat_motion(HAT_PUSHED_RIGHT),
+            during=hat_motion(HAT_CENTERED),
+            is_pushed=lambda scene: scene.hat_positions == {0: HAT_PUSHED_RIGHT},
+        )
+
+        assert live_scene.hat_positions == {0: HAT_CENTERED}
+
+
 # The releases among the held types: the rest of PLAYBACK_HELD_EVENT_TYPES are notifications (a
 # device, the window, the app, the clipboard, the locale or the keyboard layout changed)
 HELD_RELEASE_TYPES = frozenset({
@@ -1579,14 +1870,27 @@ HELD_RELEASE_TYPES = frozenset({
 })
 # The player's actions that reach nothing while a scope plays, with why: a press ends a scope
 # only when it exits on input (PLAYBACK_EXIT_EVENT_TYPES), and the rest act on the moment they
-# happen in. Polled input (where the pointer and sticks are) is read again after the scope
+# happen in. Polled input (InputSnapshot: where the pointer and sticks are) is read again after
+# the scope, but state kept from events is not: a stick or hat let go during a scope stays pushed
+# for an event reader such as ActionMap (STICK_CENTERED_DURING_A_SCOPE_BUG)
 SCOPE_DROPPED_EVENT_TYPES = {
-    pygame.MOUSEMOTION: 'motion: the pointer is polled again after the scope',
+    pygame.MOUSEMOTION: 'motion: the polled pointer is read again after the scope',
     pygame.MOUSEWHEEL: 'a scroll acts when it happens, as a press does',
-    pygame.JOYAXISMOTION: 'motion: the stick is polled again after the scope',
+    pygame.JOYAXISMOTION: (
+        'motion, a return to rest included: polled readers see the stick again after the '
+        'scope, event readers (ActionMap) keep it pushed (a bug: '
+        'STICK_CENTERED_DURING_A_SCOPE_BUG)'
+    ),
     pygame.JOYBALLMOTION: 'motion of a trackball',
-    pygame.JOYHATMOTION: 'motion: the hat is polled again after the scope',
-    pygame.CONTROLLERAXISMOTION: 'motion: the stick is polled again after the scope',
+    pygame.JOYHATMOTION: (
+        'motion, a return to center included: polled readers (InputSnapshot.device_hats) see '
+        'the hat again after the scope, event readers keep it pushed (a bug: '
+        'STICK_CENTERED_DURING_A_SCOPE_BUG)'
+    ),
+    pygame.CONTROLLERAXISMOTION: (
+        'motion, a return to rest included: as JOYAXISMOTION (a bug: '
+        'STICK_CENTERED_DURING_A_SCOPE_BUG)'
+    ),
     pygame.CONTROLLERTOUCHPADDOWN: 'a press on a touchpad',
     pygame.CONTROLLERTOUCHPADMOTION: 'motion on a touchpad',
     pygame.CONTROLLERSENSORUPDATE: 'a stream of sensor readings, like motion',
