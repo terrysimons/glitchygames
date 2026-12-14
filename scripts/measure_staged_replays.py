@@ -12,11 +12,14 @@ run in this process through the command's ``main``.
 
 The flow:
 
-1. The known directory (the mirror, ``.cache/performance-rows``) is created if missing: the
-   engine refuses a missing one, so "nothing synced" is an empty directory.
-2. This machine's rows for the staged code tree are synced from the bucket into it
-   (``performance_store.sync_down``). Not logged in, or offline: the sync is skipped with a
-   notice, and only what the outbox and the mirror already hold counts as measured.
+1. The known directory is this machine's prefix for the staged code tree inside the mirror
+   (``.cache/performance-rows/<this_machine_prefix>``). It is created if missing: the engine
+   refuses a missing one, so "nothing synced" is an empty directory. Only that directory is read,
+   so an unreadable file of another tree or machine in the mirror cannot fail this run.
+2. That prefix is synced from the bucket into the mirror (``performance_store.sync_down``). Not
+   logged in, or offline: the sync is skipped with a notice, and only what the outbox and the
+   directory already hold counts as measured. A bucket key that cannot be mirrored (it would
+   leave the mirror) refuses the run, naming it, before anything is measured.
 3. ``glitchygames measure`` writes the rows the known directory and the outbox lack into the
    outbox (``.cache/performance-outbox``), which is never inside the known directory.
 4. The outbox is uploaded (``performance_store.upload_rows``). A failed upload (offline, logged
@@ -59,6 +62,7 @@ from scripts.performance_store import (
     CredentialsUnavailableError,
     MissingTargetSettingError,
     StoreRequestError,
+    UnkeyableRowError,
     WrongAccountError,
 )
 
@@ -197,25 +201,31 @@ def _sync_known_rows(
     *,
     bucket_opener: Callable[[], RowBucket] | None,
     store_target: StoreTarget,
-    known_rows_directory: Path,
-    code_tree: str,
-) -> None:
-    """Mirror this machine's rows for the code tree into the known directory, if the store answers.
+    mirror: Path,
+    prefix: str,
+) -> int:
+    """Mirror this machine's rows for the code tree into the mirror, if the store answers.
 
     Not logged in or offline: a notice, and measuring goes on without them.
+
+    Returns:
+        ``SUCCESS``, or ``UNUSABLE_INPUT`` when a bucket key would leave the mirror (named).
+
     """
     try:
         bucket = _open_store(bucket_opener=bucket_opener, store_target=store_target)
-        performance_store.sync_down(
-            bucket=bucket,
-            destination=known_rows_directory,
-            prefix=performance_store.this_machine_prefix(code_tree=code_tree),
-        )
+        performance_store.sync_down(bucket=bucket, destination=mirror, prefix=prefix)
     except (CredentialsUnavailableError, StoreRequestError) as error:
         sys.stderr.write(
             f'measure-staged: the store was not synced ({error}); measuring what the outbox '
             'and the mirror lack\n'
         )
+    except UnkeyableRowError as error:
+        sys.stderr.write(
+            f'measure-staged: the store holds a key that cannot be mirrored ({error})\n'
+        )
+        return ExitCode.UNUSABLE_INPUT
+    return ExitCode.SUCCESS
 
 
 def _upload(
@@ -275,8 +285,9 @@ def measure_staged(
     Args:
         repository: The repository (its ``[tool.glitchygames]`` says what a code tree holds).
         outbox: Where the new row files go (never inside the known directory).
-        known_rows_directory: Where the synced rows are; created when missing, as the engine
-            refuses a missing one. The sync writes the bucket's keys under it.
+        known_rows_directory: The mirror's root. This machine's prefix for the staged code tree
+            inside it is what ``measure`` reads as known (created when missing, as the engine
+            refuses a missing one); the sync writes the bucket's keys under the root.
         upload: Sync before and upload after (False: measure into the outbox only, no bucket).
         bucket_opener: Opens the bucket; None opens the store's with PROFILE credentials.
 
@@ -295,35 +306,42 @@ def measure_staged(
             return ExitCode.OPTIONS_REFUSED
     paths = load_project_settings(project_root=repository).code_tree_paths
     code_tree = staged_code_tree(repository=repository, paths=paths)
-    known_rows_directory.mkdir(parents=True, exist_ok=True)
+    try:
+        prefix = performance_store.this_machine_prefix(code_tree=code_tree)
+    except UnkeyableRowError as error:
+        sys.stderr.write(f'measure-staged: this machine has no store prefix ({error})\n')
+        return ExitCode.UNUSABLE_INPUT
+    known = known_rows_directory / prefix.rstrip('/')
+    known.mkdir(parents=True, exist_ok=True)
     if store_target is not None:
-        _sync_known_rows(
+        sync_code = _sync_known_rows(
             bucket_opener=bucket_opener,
             store_target=store_target,
-            known_rows_directory=known_rows_directory,
-            code_tree=code_tree,
+            mirror=known_rows_directory,
+            prefix=prefix,
         )
-    exit_code = _measure_if_needed(
-        repository=repository,
-        outbox=outbox,
-        known_rows_directory=known_rows_directory,
-        code_tree=code_tree,
+        if sync_code != ExitCode.SUCCESS:
+            return sync_code
+    exit_code, refused_for_untracked_files = _measure_if_needed(
+        repository=repository, outbox=outbox, known_rows_directory=known, code_tree=code_tree
     )
-    if exit_code == ExitCode.OPTIONS_REFUSED or store_target is None:
+    if refused_for_untracked_files or store_target is None:
         return exit_code
-    # Rows written before a failed measurement are valid ones: uploaded anyway
+    # Rows written before a failed measurement are valid ones, and so are an earlier run's: all
+    # are uploaded
     upload_code = _upload(bucket_opener=bucket_opener, store_target=store_target, outbox=outbox)
     return exit_code if exit_code != ExitCode.SUCCESS else upload_code
 
 
 def _measure_if_needed(
     *, repository: Path, outbox: Path, known_rows_directory: Path, code_tree: str
-) -> int:
+) -> tuple[int, bool]:
     """Measure the recordings that lack a row for the code tree, unless none do.
 
     Returns:
-        ``SUCCESS`` (also when nothing needed measuring), ``OPTIONS_REFUSED`` for untracked
-        measured files, or the measurement's failure code.
+        The exit status (``SUCCESS`` also when nothing needed measuring, or the measurement's
+        failure code), and whether the run was refused for untracked measured files (nothing
+        was measured, and nothing is uploaded either).
 
     """
     unmeasured = _unmeasured(
@@ -334,7 +352,7 @@ def _measure_if_needed(
     )
     if unmeasured == []:
         sys.stdout.write(f'measure-staged: code tree {code_tree[:12]} already measured here\n')
-        return ExitCode.SUCCESS
+        return ExitCode.SUCCESS, False
     paths = load_project_settings(project_root=repository).code_tree_paths
     # Untracked files under the measured paths, less the unmeasured ones (a member's tests)
     untracked = untracked_measured_files(repository=repository, paths=paths)
@@ -343,7 +361,7 @@ def _measure_if_needed(
             'measure-staged: untracked files would be measured though not committed; add them '
             'or move them away: ' + ', '.join(untracked) + '\n'
         )
-        return ExitCode.OPTIONS_REFUSED
+        return ExitCode.OPTIONS_REFUSED, True
     outbox.mkdir(parents=True, exist_ok=True)
     exit_code = glitchygames(
         arguments=measure_arguments(
@@ -356,9 +374,10 @@ def _measure_if_needed(
     if exit_code != ExitCode.SUCCESS:
         sys.stderr.write(
             'measure-staged: measuring the staged code failed (above); the rows measured so '
-            'far stay in the outbox, and a retry measures the rest\n'
+            'far are kept (uploaded next when an upload is wanted), and a retry measures the '
+            'rest\n'
         )
-    return exit_code
+    return exit_code, False
 
 
 def main(arguments: list[str] | None = None) -> int:

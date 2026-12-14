@@ -24,6 +24,7 @@ from scripts import measure_staged_replays, performance_store
 from scripts.measure_staged_replays import measure_staged
 from scripts.performance_store import CredentialsUnavailableError, StoreRequestError
 
+from glitchygames.code_tree import staged_code_tree
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     read_row_files,
@@ -268,6 +269,19 @@ def run_measuring(*, repository: Path, store: StoreStandIns, upload: bool = True
     )
 
 
+def known_directory(*, repository: Path, store: StoreStandIns) -> Path:
+    """Return the directory ``measure`` is given as known: this machine's prefix in the mirror.
+
+    Returns:
+        ``<mirror root>/<this machine's prefix for the staged code tree>``.
+
+    """
+    paths = load_project_settings(project_root=repository).code_tree_paths
+    code_tree = staged_code_tree(repository=repository, paths=paths)
+    prefix = performance_store.this_machine_prefix(code_tree=code_tree)
+    return store.known / prefix.rstrip('/')
+
+
 def change_code(*, repository: Path, speed: int) -> None:
     """Change the measured code (a new code tree, so recordings need measuring)."""
     write(
@@ -302,12 +316,14 @@ def test_the_measurement_gets_the_outbox_and_a_known_directory_apart_from_it(
 
     arguments = measure.call_args.kwargs['arguments']
     assert arguments[arguments.index('--rows-directory') + 1] == str(store.outbox)
-    assert arguments[arguments.index('--known-rows-directory') + 1] == str(store.known)
+    known = known_directory(repository=repository, store=store)
+    assert arguments[arguments.index('--known-rows-directory') + 1] == str(known)
     assert '--allow-dirty' in arguments
     assert '--pending' not in arguments
-    assert store.known.is_dir()
-    assert store.outbox.resolve() not in store.known.resolve().parents
-    assert store.known.resolve() not in store.outbox.resolve().parents
+    assert known.is_dir()
+    assert store.known in known.parents
+    assert store.outbox.resolve() not in known.resolve().parents
+    assert known.resolve() not in store.outbox.resolve().parents
 
 
 @pytest.mark.parametrize('skipped', [True, False], ids=['not-logged-in', 'empty-prefix'])
@@ -315,23 +331,24 @@ def test_a_skipped_or_empty_sync_still_measures(mocker, repository, store, capsy
     """Not logged in, or nothing stored yet: the known directory is empty and measure runs."""
     measure = stand_in_measurement(mocker, repository=repository)
     change_code(repository=repository, speed=4)
-    opener = mocker.Mock(side_effect=CredentialsUnavailableError('not logged in'))
-    bucket_opener = [opener, store.opener()]
-
-    def open_once() -> RowBucket:
-        return bucket_opener.pop(0)() if skipped and len(bucket_opener) == 2 else store.bucket
+    # The sync's open fails when logged out; the upload then opens the bucket as usual
+    opener = mocker.Mock(
+        side_effect=[CredentialsUnavailableError('not logged in'), store.bucket]
+        if skipped
+        else [store.bucket, store.bucket]
+    )
 
     exit_code = measure_staged(
         repository=repository,
         outbox=store.outbox,
         known_rows_directory=store.known,
         upload=True,
-        bucket_opener=open_once,
+        bucket_opener=opener,
     )
 
     assert exit_code == ExitCode.SUCCESS
     measure.assert_called_once()
-    assert list(store.known.iterdir()) == []
+    assert list(known_directory(repository=repository, store=store).iterdir()) == []
     assert ('the store was not synced' in capsys.readouterr().err) is skipped
     assert len(store.bucket.objects) == MEASURED_RECORDING_COUNT
 
@@ -348,7 +365,8 @@ def test_a_tree_already_in_the_bucket_is_not_measured_again(mocker, repository, 
 
     measure.assert_not_called()
     assert sorted(store.bucket.objects) == held_keys
-    assert len(read_row_files_recursively(directory=store.known)) == MEASURED_RECORDING_COUNT
+    known = known_directory(repository=repository, store=store)
+    assert len(read_row_files_recursively(directory=known)) == MEASURED_RECORDING_COUNT
 
 
 def test_a_failed_upload_leaves_the_outbox_and_names_performance_upload(
@@ -411,12 +429,92 @@ def test_a_refused_row_file_stays_in_the_outbox_and_fails_the_run(
     assert len(store.bucket.objects) == MEASURED_RECORDING_COUNT
 
 
-def test_no_upload_measures_into_the_outbox_only(mocker, repository, store):
+def test_an_unreadable_row_outside_this_machines_prefix_does_not_fail_the_run(
+    mocker, repository, store
+):
+    """The mirror holds other trees and machines: only this prefix is read by ``measure``."""
+    measure = stand_in_measurement(mocker, repository=repository)
+    stray = (
+        store.known / 'replay-rows' / 'v1' / 'linux-arm64' / 'other-machine' / 'a' / 'b' / '1.json'
+    )
+    stray.parent.mkdir(parents=True)
+    stray.write_bytes(b'\xff\xfe not text')
+    change_code(repository=repository, speed=19)
+
+    assert run_measuring(repository=repository, store=store) == ExitCode.SUCCESS
+
+    measure.assert_called_once()
+    assert len(store.bucket.objects) == MEASURED_RECORDING_COUNT
+
+
+def test_rows_an_earlier_run_left_upload_when_measure_refuses_its_options(
+    mocker, repository, store
+):
+    """``glitchygames measure`` itself refusing (65) is not the untracked-files refusal.
+
+    The outbox holds an earlier run's row: it still goes to the store.
+    """
+    stand_in_measurement(
+        mocker, repository=repository, outcome=ExitCode.OPTIONS_REFUSED, fail_after=0
+    )
+    write_row_files(rows=[ledger_row(recording='older/run.jsonl.gz')], directory=store.outbox)
+    change_code(repository=repository, speed=20)
+
+    assert run_measuring(repository=repository, store=store) == ExitCode.OPTIONS_REFUSED
+
+    assert len(store.bucket.objects) == 1
+    assert outbox_files(store=store) == []
+
+
+def test_rows_kept_after_a_failed_measurement_are_not_said_to_stay_when_uploaded(
+    mocker, repository, store, capsys
+):
+    """The failure message is true once the upload then succeeds: the outbox is empty."""
+    stand_in_measurement(
+        mocker, repository=repository, outcome=ExitCode.INTERNAL_ERROR, fail_after=1
+    )
+    change_code(repository=repository, speed=21)
+
+    assert run_measuring(repository=repository, store=store) == ExitCode.INTERNAL_ERROR
+
+    assert outbox_files(store=store) == []
+    assert 'stay in the outbox' not in capsys.readouterr().err
+
+
+def test_a_key_that_cannot_be_mirrored_refuses_the_run_by_name(mocker, repository, store, capsys):
+    """A bucket key leaving the mirror: a named refusal before measuring, not a traceback."""
+    measure = stand_in_measurement(mocker, repository=repository)
+    change_code(repository=repository, speed=22)
+    paths = load_project_settings(project_root=repository).code_tree_paths
+    prefix = performance_store.this_machine_prefix(
+        code_tree=staged_code_tree(repository=repository, paths=paths)
+    )
+    store.bucket.objects[f'{prefix}../../../escape.json'] = b'{}'
+
+    assert run_measuring(repository=repository, store=store) == ExitCode.UNUSABLE_INPUT
+
+    measure.assert_not_called()
+    error = capsys.readouterr().err
+    assert 'would leave the destination' in error
+
+
+def test_a_machine_with_no_store_prefix_refuses_the_run_by_name(mocker, repository, store, capsys):
+    """A platform string naming no architecture: refused before measuring, not a traceback."""
+    measure = stand_in_measurement(mocker, repository=repository)
+    mocker.patch.object(performance_store.processing, 'machine_description', return_value='nowhere')
+    change_code(repository=repository, speed=23)
+
+    assert run_measuring(repository=repository, store=store) == ExitCode.UNUSABLE_INPUT
+
+    measure.assert_not_called()
+    assert 'no store prefix' in capsys.readouterr().err
+
+
+def test_no_upload_measures_into_the_outbox_only(mocker, repository, store, monkeypatch):
     """The Pi clone's run: no bucket opened, no target needed, the rows wait in the outbox."""
     measure = stand_in_measurement(mocker, repository=repository)
     opener = mocker.Mock()
-    mocker.patch.dict(os.environ, clear=False)
-    os.environ.pop(performance_store.ACCOUNT_VARIABLE, None)
+    monkeypatch.delenv(performance_store.ACCOUNT_VARIABLE, raising=False)
     change_code(repository=repository, speed=8)
 
     exit_code = measure_staged(

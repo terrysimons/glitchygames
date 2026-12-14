@@ -58,14 +58,14 @@ basedpyright                # pyrightconfig.json; the gate (enough heap): nox -s
 ```
 
 Nox (`nox -l` lists all; each session's docstring explains it):
-- `format`, `lint` (aggregates), `static-analysis` (basedpyright + ty), `test`
-  (`test-3.15`), `test-random` (shuffled order, the pre-push hook; `-- SEED` repeats one), `performance-test`
-- `compare-drivers` (N-way driver matrix, 4 workers per run, `-- --workers auto` for every
-  core; pre-push runs `-- --drivers native --fail-on-difference --workers auto
+- `format`, `lint` (aggregates), `static-analysis` (basedpyright + ty), `test` (`test-3.15`),
+  `test-random` (shuffled order, the pre-push hook; `-- SEED` repeats one), `performance-test`
+- `compare-drivers` (N-way driver matrix, 4 workers per run, `-- --workers auto` for every core;
+  pre-push runs `-- --drivers native --fail-on-difference --workers auto
   --skip-when-frames-cannot-change`, skipped when every pushed path is docs, plans or CI config;
-  docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI's Linux job
-  in Docker)
-- `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`, `measure-staged`, `performance-upload`
+  docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI Linux job, Docker)
+- `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`,
+  `measure-staged` (measure, upload the rows), `performance-upload` (upload what it left)
 - `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`, grype, license check; commit
   the regenerated SBOM with any `uv.lock` change; exceptions in `.grype.yaml` and
   `scripts/check_licenses.py` are the owner's)
