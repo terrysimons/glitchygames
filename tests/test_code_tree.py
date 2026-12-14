@@ -542,3 +542,58 @@ def test_landed_commits_refuses_a_shallow_clone(repository, tmp_path_factory):
 
     with pytest.raises(RuntimeError, match='--unshallow'):
         landed_commits(repository=shallow, landed_ref='origin/HEAD')
+
+
+def test_landed_commits_lists_the_ref_when_a_file_is_named_like_it(repository):
+    """A working-tree file named like the ref must not make git's argument ambiguous."""
+    commit = git(repository=repository, arguments=['rev-parse', 'HEAD'])
+    git(repository=repository, arguments=['update-ref', 'refs/heads/trunk', commit])
+    write(repository=repository, relative_path='trunk/notes.txt', text='notes\n')
+
+    assert set(landed_commits(repository=repository, landed_ref='trunk')) == {commit}
+
+
+def test_landed_commits_refuses_a_shallow_clone_before_looking_for_the_ref(
+    repository, tmp_path_factory
+):
+    """A shallow clone raises even when it lacks the ref: not read as nothing having landed."""
+    shallow = tmp_path_factory.mktemp('clones') / 'shallow'
+    git(
+        repository=shallow.parent,
+        arguments=['clone', '--quiet', '--depth', '1', repository.as_uri(), str(shallow)],
+    )
+
+    with pytest.raises(RuntimeError, match='--unshallow'):
+        landed_commits(repository=shallow, landed_ref='upstream/missing')
+
+
+def test_landed_commits_lists_the_commits_a_merge_brings_in(repository):
+    """A merged branch's own commits are reachable, so they are listed with the merge."""
+    git(repository=repository, arguments=['checkout', '--quiet', '-b', 'side'])
+    write(repository=repository, relative_path='README.md', text='# side\n')
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Side'])
+    git(repository=repository, arguments=['checkout', '--quiet', '-'])
+    write(repository=repository, relative_path='NOTES.md', text='# main\n')
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Main'])
+    git(repository=repository, arguments=['merge', '--quiet', '--no-ff', '-m', 'Merge', 'side'])
+    git(
+        repository=repository,
+        arguments=['update-ref', 'refs/remotes/origin/main', 'HEAD'],
+    )
+    expected = set(git(repository=repository, arguments=['rev-list', 'HEAD']).splitlines())
+
+    assert set(landed_commits(repository=repository, landed_ref=LANDED_REF)) == expected
+    assert len(expected) == 4  # first, side, main, merge
+
+
+def test_landed_commits_keeps_a_committer_date_offset_exactly(repository, monkeypatch):
+    """A commit made at +05:30 is listed as that local time with its offset, not as UTC."""
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '2026-03-04T05:06:07+05:30')
+    write(repository=repository, relative_path='README.md', text='# offset\n')
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'Offset'])
+    commit = git(repository=repository, arguments=['rev-parse', 'HEAD'])
+    git(repository=repository, arguments=['update-ref', 'refs/remotes/origin/main', commit])
+
+    committed_at = landed_commits(repository=repository, landed_ref=LANDED_REF)[commit]
+
+    assert committed_at == '2026-03-04T05:06:07+05:30'

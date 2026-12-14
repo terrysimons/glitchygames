@@ -362,7 +362,9 @@ def landed_row_files(
         Row file name (in the ledger directory) -> where it landed.
 
     A shallow clone raises ``RuntimeError`` (``_refuse_shallow_clone``): its log stops at the
-    clone's depth, so rows of older commits would silently not land (BUGS.md #220.8).
+    clone's depth, so rows of older commits would silently not land (BUGS.md #220.8). Any other
+    git failure raises ``RuntimeError`` too (``run_git``: the command and its output in the
+    message).
 
     Each commit's tree is cached for the process (``_LANDED_COMMIT_CODE_TREES``): the log is read
     every call, the trees only of commits not seen before.
@@ -465,14 +467,17 @@ def landed_commits(*, repository: Path, landed_ref: str) -> dict[str, str]:
         Full commit hash -> committer date (ISO 8601 with offset, ``%cI``); empty when the
         repository lacks the ref.
 
-    A shallow clone raises ``RuntimeError`` (``_refuse_shallow_clone``): its log stops at the
-    clone's depth, so older commits would silently be missing (``git fetch --unshallow`` fixes it).
+    A shallow clone raises ``RuntimeError`` (``_refuse_shallow_clone``), before the ref is looked
+    up: its log stops at the clone's depth, so older commits would silently be missing
+    (``git fetch --unshallow`` fixes it). Any other git failure raises ``RuntimeError`` too
+    (``run_git``: the command and its output in the message).
 
     """
     _refuse_shallow_clone(repository=repository)
     if not landed_ref_exists(repository=repository, landed_ref=landed_ref):
         return {}
-    output = run_git(repository=repository, arguments=['log', '--format=%H %cI', landed_ref])
+    # The trailing -- ends the revisions: a working-tree file named like the ref is no ambiguity
+    output = run_git(repository=repository, arguments=['log', '--format=%H %cI', landed_ref, '--'])
     commits: dict[str, str] = {}
     for line in output.splitlines():
         commit, committed_at = line.split(' ', maxsplit=1)
