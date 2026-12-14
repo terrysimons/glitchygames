@@ -884,6 +884,8 @@ dev = [
     { name = "ansible-core" },
     { name = "bandit" },
     { name = "basedpyright" },
+    { name = "boto3" },
+    { name = "botocore" },
     { name = "deptry" },
     { name = "filelock" },
     { name = "hypothesis" },
@@ -935,7 +937,6 @@ templates = [
 [package.dev-dependencies]
 dev = [
     { name = "bitmappy" },
-    { name = "boto3" },
     { name = "brave-adventurer" },
     { name = "clockwork-keep" },
     { name = "drawing-fire" },
@@ -958,6 +959,8 @@ requires-dist = [
     { name = "basedpyright", marker = "extra == 'dev'" },
     { name = "bitmappy", marker = "extra == 'apps'", editable = "src/apps/bitmappy" },
     { name = "bokeh" },
+    { name = "boto3", marker = "extra == 'dev'", specifier = ">=1.44.23" },
+    { name = "botocore", marker = "extra == 'dev'", specifier = ">=1.44.23" },
     { name = "brave-adventurer", marker = "extra == 'games'", editable = "src/games/brave-adventurer" },
     { name = "clockwork-keep", marker = "extra == 'games'", editable = "src/games/clockwork-keep" },
     { name = "cookiecutter", marker = "extra == 'templates'" },
@@ -1024,7 +1027,6 @@ provides-extras = ["docs", "dev", "api", "templates", "games", "demos", "apps"]
 [package.metadata.requires-dev]
 dev = [
     { name = "bitmappy", editable = "src/apps/bitmappy" },
-    { name = "boto3" },
     { name = "brave-adventurer", editable = "src/games/brave-adventurer" },
     { name = "clockwork-keep", editable = "src/games/clockwork-keep" },
     { name = "drawing-fire", editable = "src/games/drawing-fire" },

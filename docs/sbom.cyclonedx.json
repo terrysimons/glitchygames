@@ -19184,6 +19184,8 @@
         "pkg:pypi/basedpyright@1.40.2",
         "pkg:pypi/bitmappy@1.0.0",
         "pkg:pypi/bokeh@3.10.2",
+        "pkg:pypi/boto3@1.44.23",
+        "pkg:pypi/botocore@1.44.23",
         "pkg:pypi/brave-adventurer@1.0.0",
         "pkg:pypi/clockwork-keep@1.0.0",
         "pkg:pypi/cookiecutter@2.7.1",

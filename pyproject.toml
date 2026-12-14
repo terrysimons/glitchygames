@@ -129,6 +129,11 @@ dev = [
   # ansible.builtin modules, and 2.22 is the first to run on Python 3.15 (2.21 crashed at startup:
   # dataclasses._is_type is gone), while the bundle still held core at 2.21 (2026-11-17)
   "ansible-core>=2.22.0",
+  # The performance store's S3 client (scripts/performance_store.py), which also imports
+  # botocore's own errors and config, so both are declared: a development tool, never imported
+  # by the engine (plans/2026-12-12-performance-data-in-s3-3-store.md)
+  "boto3>=1.44.23",
+  "botocore>=1.44.23",
 ]
 api = []
 # Building a new game project from a template (glitchygames.templates, scripts/create.py):
@@ -211,7 +216,6 @@ dev = [
   "sound-board-demo",
   "text-input-demo",
   "bitmappy",
-  "boto3",
 ]
 
 [tool.hatch.build]
