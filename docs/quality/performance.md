@@ -89,8 +89,8 @@ changes". They stay in the pending file after a deploy, so they remain visible l
    file per recording to the commit. A pre-push hook (`scripts/measure_on_raspberry_pi.py`) did
    the same on the Raspberry Pis (a Pi 4 and three Pi 5s, `ansible/inventory.yml`'s
    `raspberry_pis`), all at once, one push at a time per Pi, and copied their rows here, staged.
-   Both still run by hand (`nox -s measure-staged`, `nox -s measure-on-raspberry-pi`) and stage
-   their rows; leave those unstaged until the rows have their new home.
+   `nox -s measure-staged` still runs by hand but stages nothing now: it uploads its rows to the
+   performance store (below). `nox -s measure-on-raspberry-pi` still stages the Pis' rows.
 2. **The site shows what landed on `main`.** Every docs build reads the repository's row files
    and keeps each row whose code tree is the code tree of the commit that added its file: on
    `main`, the squash merge, so each is shown under the commit its code landed in (code that
@@ -130,6 +130,30 @@ A recording holds its own last ten runs too; `uv run glitchygames report PATH` (
 work, by their content hash), and where behavior changed (the frames whose content hash
 differs, with both runs' commits). Design:
 `plans/2026-10-23-recording-metrics.md` (Parts 1 and 2).
+
+### Getting a machine onto the page
+
+Measure the machine, then upload its rows to the performance store (S3, one object per row):
+
+```bash
+aws login --region us-east-1 --profile glitchygames   # when the session has expired
+nox -s measure-staged                                  # sync, measure what is lacking, upload
+nox -s measure-staged -- --no-upload                   # measure into the outbox only
+nox -s performance-upload                              # upload what an earlier run left
+```
+
+- The account and the bucket come from `GLITCHYGAMES_AWS_ACCOUNT_ID` and
+  `GLITCHYGAMES_PERFORMANCE_BUCKET` (set them in `.envrc.local`); a missing one fails before
+  anything is measured and names the variable. Neither value is ever printed.
+- `measure-staged` first mirrors this machine's rows for the code tree into
+  `.cache/performance-rows` (skipped with a notice when you are logged out or offline), measures
+  only the recordings that mirror and the outbox lack into `.cache/performance-outbox`, then
+  uploads the outbox. Both folders sit under the already-ignored `.cache`.
+- Offline or logged out at the end of a long measurement loses nothing: the rows stay in the
+  outbox, the message names `nox -s performance-upload`, and the exit status is non-zero. Log in
+  and run that session. A row file leaves the outbox only once every row in it is stored; a row
+  already stored with the same bytes is a no-op, and a different row under the same key is
+  refused (rows are never replaced).
 
 ## What logging costs
 

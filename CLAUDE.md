@@ -65,7 +65,7 @@ Nox (`nox -l` lists all; each session's docstring explains it):
   --skip-when-frames-cannot-change`, skipped when every pushed path is docs, plans or CI config;
   docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI's Linux job
   in Docker)
-- `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`
+- `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`, `measure-staged`, `performance-upload`
 - `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`, grype, license check; commit
   the regenerated SBOM with any `uv.lock` change; exceptions in `.grype.yaml` and
   `scripts/check_licenses.py` are the owner's)

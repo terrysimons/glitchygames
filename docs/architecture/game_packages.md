@@ -306,8 +306,9 @@ The bundle built without serving must list `<package>.zip` in its `pyscript.toml
 
 Stage the whole member and its registration (`git add -A src tests scripts docs`) and commit.
 No commit hook measures the recordings any more (the owner stopped committing replay-ledger rows,
-2026-11-22); `nox -s measure-staged` (`scripts/measure_staged_replays.py`) still measures them by
-hand, if wanted, and stages rows that are left uncommitted until they have their new home.
+2026-11-22); `nox -s measure-staged` (`scripts/measure_staged_replays.py`) measures them by hand,
+if wanted, and uploads the rows to the performance store (nothing is staged; see
+[how a machine gets onto the page](../quality/performance.md)).
 
 ## Special cases
 
