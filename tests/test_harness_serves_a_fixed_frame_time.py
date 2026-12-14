@@ -141,7 +141,8 @@ def test_the_harness_pins_the_live_door_for_the_test():
 
 
 # Inner tests: a module-scoped fixture pins the door during the first test's setup, which the
-# harness would drop at that test's end
+# harness would drop at that test's end; the fixture's own undo then, at the module's end, puts
+# back the first test's harness door over the last test's
 INNER_WIDE_PIN_TESTS = textwrap.dedent(
     """
     import pytest
@@ -161,8 +162,31 @@ INNER_WIDE_PIN_TESTS = textwrap.dedent(
         assert LiveSources.frame_seconds(None, measured=0.25) == 0.5
 
 
-    def test_b_a_function_scoped_pin_is_fine(monkeypatch):
+    def test_b_the_last_test_under_the_module_pin_errors_at_the_modules_end(monkeypatch):
         monkeypatch.setattr(LiveSources, 'frame_seconds', lambda sources, *, measured: 0.5)
+        assert LiveSources.frame_seconds(None, measured=0.25) == 0.5
+    """
+)
+
+# Inner test: a pin in function scope is undone before the harness looks at the door
+INNER_FUNCTION_SCOPED_PIN_TESTS = textwrap.dedent(
+    """
+    import pytest
+
+    from glitchygames.live_sources import LiveSources
+
+
+    @pytest.fixture
+    def function_scoped_door(monkeypatch):
+        monkeypatch.setattr(LiveSources, 'frame_seconds', lambda sources, *, measured: 0.5)
+
+
+    def test_a_fixture_pin_in_function_scope_passes(function_scoped_door):
+        assert LiveSources.frame_seconds(None, measured=0.25) == 0.5
+
+
+    def test_a_pin_inside_the_test_passes(mocker):
+        mocker.patch.object(LiveSources, 'frame_seconds', return_value=0.5)
         assert LiveSources.frame_seconds(None, measured=0.25) == 0.5
     """
 )
@@ -187,8 +211,22 @@ def test_a_wider_scoped_pin_of_the_door_fails_loudly(pytester: pytest.Pytester):
     result.stdout.fnmatch_lines([
         '*ERROR at teardown of test_a_first_test_under_a_module_pin*',
         '*left the live frame-time door pinned past its teardown*pin*only in function scope*',
-        '*ERROR at teardown of test_b_a_function_scoped_pin_is_fine*',
+        '*ERROR at teardown of test_b_the_last_test_under_the_module_pin_errors*',
     ])
+
+
+def test_a_function_scoped_pin_of_the_door_passes(pytester: pytest.Pytester):
+    """A pin undone at the test's own end (a fixture's or the test's) trips no check."""
+    tests = pytester.makepyfile(test_inner_function_pin=INNER_FUNCTION_SCOPED_PIN_TESTS)
+
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=['-rE', str(tests)],
+        plugins=('tests.harness', 'glitchygames.testing.frame_fingerprints'),
+        timeout_seconds=INNER_RUN_TIMEOUT_SECONDS,
+    )
+
+    result.assert_outcomes(passed=2)
 
 
 def test_the_markers_a_measured_frame_time_needs_are_enforced(pytester: pytest.Pytester):

@@ -517,14 +517,23 @@ Found while fixing that review (2026-10-27):
 
 ## Gameplay replay
 
-- Stale `frames_vary` marks (2026-12-13, live frames on a fixed frame time): ten tests carry
-  `frames_vary(reason='the session runs the real frame loop: each frame moves by its measured
-  frame time')`, but the harness now serves their live frames `FRAME_SECONDS`
+- [ ] **Stale `frames_vary` marks** (2026-12-13, live frames on a fixed frame time): ten tests
+  carry `frames_vary(reason='the session runs the real frame loop: each frame moves by its
+  measured frame time')`, but the harness now serves their live frames `FRAME_SECONDS`
   (`tests/live_frame_time.py`), so the reason no longer holds and their frames may now match
-  across drivers: `tests/replay/tools/test_scripted_sessions.py` lines 230, 268, 295, 413, 481
-  and 814, and `tests/world/test_gameplay_replay.py` lines 2496, 2524, 2543 and 2574. Run the
-  driver comparison on them with the marks dropped; drop each mark whose frames match, and
-  restate the reason of any that still vary.
+  across drivers. Run the driver comparison on them with the marks dropped; drop each mark whose
+  frames match, and restate the reason of any that still vary.
+  - `tests/replay/tools/test_scripted_sessions.py`: `test_scripted_session_records_and_replays`,
+    `test_a_polled_input_session_shows_the_posted_keys_held`,
+    `test_a_session_drops_events_left_queued_before_it`,
+    `test_a_session_with_a_stand_in_pad_records_and_replays_it`,
+    `test_a_session_with_no_stand_in_devices_has_no_devices_at_all`,
+    `test_a_tail_whose_quit_does_not_quit_fails_the_recording`.
+  - `tests/world/test_gameplay_replay.py`:
+    `TestRecordedAxisDeadzone::test_the_recording_holds_the_raw_stick_position_and_the_deadzone`,
+    `TestRecordedAxisDeadzone::test_a_replay_given_another_deadzone_plays_the_recorded_one`,
+    `TestRecordedAxisDeadzone::test_without_the_recorded_deadzone_another_one_diverges`,
+    `TestRecordedDisplaySize::test_a_recording_on_a_window_of_another_size_replays_at_that_size`.
 
 - [ ] **A replay touches nothing real** (clipboard, the player's files, the sound cache): decided, not
   built: [the plan](2026-11-24-replays-touch-nothing-real.md).
