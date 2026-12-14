@@ -1077,6 +1077,15 @@ ROWS_DIRECTORY_OPTION = ToolOption(
         'written instead of appended to the pending ledger, and read as measured'
     ),
 )
+KNOWN_ROWS_DIRECTORY_OPTION = ToolOption(
+    flag='--known-rows-directory',
+    kind='path',
+    metavar='DIRECTORY',
+    help=(
+        'with --measure or --unmeasured: rows there (read recursively, never written) count as '
+        'measured'
+    ),
+)
 PENDING_OPTION = ToolOption(
     flag='--pending',
     kind='path',
@@ -1355,6 +1364,7 @@ TOOLS: tuple[Tool, ...] = (
             ONLY_OPTION,
             CODE_TREE_OPTION,
             ROWS_DIRECTORY_OPTION,
+            KNOWN_ROWS_DIRECTORY_OPTION,
             PENDING_OPTION,
             RANDOM_SEED_OPTION,
         ),
@@ -1373,7 +1383,12 @@ TOOLS: tuple[Tool, ...] = (
             'list the recordings --measure would measure, one per line (the summary goes to '
             'standard error); runs no game (default: off)'
         ),
-        options=(CODE_TREE_OPTION, ROWS_DIRECTORY_OPTION, PENDING_OPTION),
+        options=(
+            CODE_TREE_OPTION,
+            ROWS_DIRECTORY_OPTION,
+            KNOWN_ROWS_DIRECTORY_OPTION,
+            PENDING_OPTION,
+        ),
         runs_game=False,
         game_handler=unmeasured_on_the_game,
         command_handler=unmeasured_command,

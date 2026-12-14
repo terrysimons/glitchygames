@@ -1062,6 +1062,28 @@ def read_row_files(*, directory: Path) -> list[LedgerRow]:
     return [row for rows in read_row_files_by_name(directory=directory).values() for row in rows]
 
 
+def read_row_files_recursively(*, directory: Path) -> list[LedgerRow]:
+    """Read every row file under ``directory`` at any depth, in path order.
+
+    For rows held elsewhere in a nested layout (a synced bucket copy: ``replay-rows/v1/...``).
+
+    Returns:
+        The rows (none when the directory is missing); a file that can't be read (no permission,
+        not UTF-8) is skipped as ``parse_ledger`` skips a line.
+
+    """
+    if not directory.is_dir():
+        return []
+    rows: list[LedgerRow] = []
+    for path in sorted(directory.glob(f'**/*{ROW_FILE_SUFFIX}')):
+        try:
+            text = path.read_text(encoding='utf-8')
+        except OSError, UnicodeDecodeError:
+            continue
+        rows.extend(parse_ledger(text=text).rows)
+    return rows
+
+
 def landed_rows(
     *,
     row_files: Mapping[str, Iterable[LedgerRow]],

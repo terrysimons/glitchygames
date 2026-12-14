@@ -102,6 +102,7 @@ from glitchygames.recording_metrics import (
     published_ledger_text,
     read_ledger_file,
     read_row_files,
+    read_row_files_recursively,
     write_ledger_file,
     write_row_files,
 )
@@ -308,6 +309,8 @@ class MeasureSettings(BaseModel):
             commit.
         rows_directory: Write the rows as row files there (``write_row_files``) instead of
             appending them to ``pending_path`` (the hook's quality/replay-ledger/).
+        known_rows_directory: Rows held elsewhere (a synced bucket copy): read recursively, never
+            written, and counted as measured.
         demo_packages: The import packages whose bundled demos are named by their install name
             when outside the project (the game's own).
         game_arguments: More arguments for each rebaselining game, after the rebaseline's.
@@ -324,6 +327,7 @@ class MeasureSettings(BaseModel):
     allow_dirty: bool = False
     code_tree: str | None = None
     rows_directory: Path | None = None
+    known_rows_directory: Path | None = None
     demo_packages: tuple[str, ...] = ()
     game_arguments: tuple[str, ...] = ()
 
@@ -737,14 +741,20 @@ def read_pending_ledger(*, path: Path) -> list[LedgerRow]:
 
 
 def known_rows(
-    *, published_text: str, pending_path: Path, rows_directory: Path | None
+    *,
+    published_text: str,
+    pending_path: Path,
+    rows_directory: Path | None,
+    known_rows_directory: Path | None = None,
 ) -> list[LedgerRow]:
-    """Return every row already held: published, pending and in the rows directory.
+    """Return every row already held: published, pending, in the rows directory and known.
 
     Args:
         published_text: The published ledger's text.
         pending_path: The pending ledger.
         rows_directory: The rows directory, or None.
+        known_rows_directory: A directory of rows held elsewhere (a synced bucket copy), read
+            recursively and never written to, or None.
 
     Returns:
         The rows, merged (``merge_ledgers``). A pending ledger that exists but can't be read
@@ -756,6 +766,11 @@ def known_rows(
             parse_ledger(text=published_text).rows,
             read_pending_ledger(path=pending_path),
             [] if rows_directory is None else read_row_files(directory=rows_directory),
+            (
+                []
+                if known_rows_directory is None
+                else read_row_files_recursively(directory=known_rows_directory)
+            ),
         ]
     )
 
@@ -789,6 +804,7 @@ def measure(
             published_text=published_text,
             pending_path=settings.pending_path,
             rows_directory=settings.rows_directory,
+            known_rows_directory=settings.known_rows_directory,
         )
     except UnreadableLedgerError as error:
         sys.stderr.write(f'{MEASURE_PREFIX} {error}\n')
@@ -1266,7 +1282,7 @@ def measure_on_the_game(*, options: dict[str, Any], game: type[Scene] | Scene) -
     Args:
         options: The game's parsed options (``measure``: the PATHs given; ``force``,
             ``allow_dirty``, ``skip_dirty``, ``only``, ``code_tree``, ``rows_directory``,
-            ``pending``).
+            ``known_rows_directory``, ``pending``).
         game: The game (its class, or a scene the game passed in).
 
     Returns:
@@ -1334,6 +1350,11 @@ def measure_on_the_game(*, options: dict[str, Any], game: type[Scene] | Scene) -
         code_tree=options.get('code_tree'),
         rows_directory=(
             None if options.get('rows_directory') is None else Path(options['rows_directory'])
+        ),
+        known_rows_directory=(
+            None
+            if options.get('known_rows_directory') is None
+            else Path(options['known_rows_directory'])
         ),
         demo_packages=demo_packages,
         game_arguments=tuple(
@@ -1656,7 +1677,8 @@ def unmeasured_on_the_game(*, options: dict[str, Any], game: type[Scene] | Scene
     Runs in place of the game's run, which never starts.
 
     Args:
-        options: The game's parsed options (``code_tree``, ``rows_directory``, ``pending``).
+        options: The game's parsed options (``code_tree``, ``rows_directory``,
+            ``known_rows_directory``, ``pending``).
         game: The game (its class, or a scene the game passed in).
 
     Returns:
@@ -1682,6 +1704,11 @@ def unmeasured_on_the_game(*, options: dict[str, Any], game: type[Scene] | Scene
             ),
             rows_directory=(
                 None if options.get('rows_directory') is None else Path(options['rows_directory'])
+            ),
+            known_rows_directory=(
+                None
+                if options.get('known_rows_directory') is None
+                else Path(options['known_rows_directory'])
             ),
         )
     except UnreadableLedgerError as error:
@@ -1817,6 +1844,11 @@ def unmeasured_command(
             # A path option's value is the text given (registry.KIND_SETTINGS)
             rows_directory=(
                 None if arguments.rows_directory is None else Path(arguments.rows_directory)
+            ),
+            known_rows_directory=(
+                None
+                if arguments.known_rows_directory is None
+                else Path(arguments.known_rows_directory)
             ),
         )
     except UnreadableLedgerError as error:

@@ -60,6 +60,7 @@ from glitchygames.recording_metrics import (
     publishable_rows,
     read_ledger_file,
     read_row_files,
+    read_row_files_recursively,
     relabelled_row,
     row_file_name,
     row_label,
@@ -732,6 +733,24 @@ class TestRowFiles:
 
     def test_a_missing_directory_has_no_rows(self, tmp_path):
         assert read_row_files(directory=tmp_path / 'none') == []
+
+    def test_recursive_reading_finds_rows_at_any_depth_and_skips_unreadable_files(self, tmp_path):
+        top = ledger_row(measured_at='2026-10-23T21:00:00+00:00')
+        deep = ledger_row(measured_at='2026-10-23T22:00:00+00:00')
+        write_row_files(rows=[top], directory=tmp_path)
+        write_row_files(rows=[deep], directory=tmp_path / 'replay-rows' / 'v1' / 'machine')
+        (tmp_path / 'replay-rows' / 'not-utf8.json').write_bytes(b'\xff\xfe\x00')
+        (tmp_path / 'replay-rows' / 'unreadable.json').mkdir()
+
+        rows = read_row_files_recursively(directory=tmp_path)
+
+        assert sorted(row.run.measured_at for row in rows) == [
+            top.run.measured_at,
+            deep.run.measured_at,
+        ]
+
+    def test_recursive_reading_of_a_missing_directory_has_no_rows(self, tmp_path):
+        assert read_row_files_recursively(directory=tmp_path / 'none') == []
 
     def test_a_row_written_before_code_trees_still_reads(self):
         """Published history rows have no code_tree."""

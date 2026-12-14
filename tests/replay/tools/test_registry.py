@@ -1259,3 +1259,14 @@ def test_a_tool_that_runs_no_game_needs_a_game_handler():
             game_handler=None,
             command_handler=command_handler_not_called,
         )
+
+
+def test_the_known_rows_option_is_on_both_tools():
+    """--known-rows-directory is one path option, shared by measure and unmeasured."""
+    measuring = tool_named(name='measure')
+    unmeasured = tool_named(name='unmeasured')
+    option = next(option for option in measuring.options if option.flag == '--known-rows-directory')
+
+    assert option in unmeasured.options
+    assert (option.kind, option.metavar) == ('path', 'DIRECTORY')
+    assert 'never written' in option.help

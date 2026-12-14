@@ -1339,6 +1339,133 @@ def test_unmeasured_lists_then_empties(tmp_path, capsys, stand_in_game, stand_in
     assert listed_by_both(arguments=by_tree) == ([], [])
 
 
+def _nested_known_rows_directory(*, tmp_path, stand_in_game, project):
+    """Measure the stand-in golden by TREE; file its row two folders deep in a known directory."""
+    measured_directory = tmp_path / 'measured-elsewhere'
+    status = command.main([
+        'measure',
+        '--allow-dirty',
+        '--code-tree',
+        TREE,
+        '--rows-directory',
+        str(measured_directory),
+        '--project-root',
+        str(project),
+    ])
+    assert status == ExitCode.SUCCESS
+    known_directory = tmp_path / 'known'
+    nested = known_directory / 'replay-rows' / 'v1' / 'machine'
+    nested.mkdir(parents=True)
+    for row_file in measured_directory.glob('*.json'):
+        shutil.copy(row_file, nested / row_file.name)
+    assert list(nested.glob('*.json'))
+    return known_directory
+
+
+def test_a_recording_measured_in_the_known_rows_is_not_unmeasured(
+    tmp_path, capsys, stand_in_game, stand_in_golden
+):
+    """A row two folders deep in --known-rows-directory counts as measured, on both tools."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    golden = stand_in_golden_ledger_name(game=stand_in_game)
+    known_directory = _nested_known_rows_directory(
+        tmp_path=tmp_path, stand_in_game=stand_in_game, project=project
+    )
+    by_tree = ['--code-tree', TREE, '--project-root', str(project)]
+    capsys.readouterr()
+
+    assert command.main(['unmeasured', *by_tree]) == ExitCode.SUCCESS
+    assert golden in capsys.readouterr().out.splitlines()
+    assert (
+        command.main(['unmeasured', *by_tree, '--known-rows-directory', str(known_directory)])
+        == ExitCode.SUCCESS
+    )
+    assert golden not in capsys.readouterr().out.splitlines()
+    status, output = run_game_flag(
+        game=stand_in_game,
+        arguments=[
+            '--unmeasured',
+            '--code-tree',
+            TREE,
+            '--known-rows-directory',
+            str(known_directory),
+        ],
+        working_directory=project,
+    )
+    assert status == ExitCode.SUCCESS, output
+    assert golden not in output.splitlines()
+
+
+def test_measure_skips_a_recording_held_in_the_known_rows(
+    tmp_path, capfd, stand_in_game, stand_in_golden
+):
+    """Measure reads the known directory too: the held recording is skipped, nothing is written."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known_directory = _nested_known_rows_directory(
+        tmp_path=tmp_path, stand_in_game=stand_in_game, project=project
+    )
+    rows_directory = tmp_path / 'fresh-rows'
+    capfd.readouterr()
+
+    status = command.main([
+        'measure',
+        '--allow-dirty',
+        '--code-tree',
+        TREE,
+        '--rows-directory',
+        str(rows_directory),
+        '--known-rows-directory',
+        str(known_directory),
+        '--project-root',
+        str(project),
+    ])
+
+    assert status == ExitCode.SUCCESS
+    assert 'already measured' in capfd.readouterr().out
+    assert read_row_files(directory=rows_directory) == []
+
+
+def test_measure_writes_nothing_into_the_known_rows_directory(
+    tmp_path, stand_in_game, stand_in_golden
+):
+    """The known directory's files and mtimes are the same after a --force measure."""
+    project = write_stand_in_project(
+        project_root=tmp_path / 'project', game=stand_in_game, goldens=(stand_in_golden,)
+    )
+    known_directory = _nested_known_rows_directory(
+        tmp_path=tmp_path, stand_in_game=stand_in_game, project=project
+    )
+
+    def snapshot() -> list[tuple[str, int]]:
+        return sorted(
+            (path.relative_to(known_directory).as_posix(), path.stat().st_mtime_ns)
+            for path in known_directory.rglob('*')
+        )
+
+    before = snapshot()
+    status = command.main([
+        'measure',
+        '--allow-dirty',
+        '--force',
+        '--code-tree',
+        TREE,
+        '--rows-directory',
+        str(tmp_path / 'fresh-rows'),
+        '--known-rows-directory',
+        str(known_directory),
+        '--project-root',
+        str(project),
+    ])
+
+    assert status == ExitCode.SUCCESS
+    assert read_row_files(directory=tmp_path / 'fresh-rows')
+    assert snapshot() == before
+
+
 def test_measure_in_a_project_without_settings_creates_the_ledger_directory(
     tmp_path, stand_in_game, stand_in_golden
 ):
@@ -1847,6 +1974,7 @@ def test_the_three_tools_are_each_one_tool_on_both_front_ends():
         '--only',
         '--code-tree',
         '--rows-directory',
+        '--known-rows-directory',
         '--pending',
         '--random-seed',
     ]
@@ -1855,6 +1983,7 @@ def test_the_three_tools_are_each_one_tool_on_both_front_ends():
     assert [option.flag for option in unmeasured.options] == [
         '--code-tree',
         '--rows-directory',
+        '--known-rows-directory',
         '--pending',
     ]
     assert [option.flag for option in clearing.options] == ['--pending']
