@@ -11,6 +11,8 @@ import dataclasses
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     import constructs
 
 REGION = 'us-east-1'
@@ -31,6 +33,18 @@ GLITCHYGAMES_AI_HOSTS = ('glitchygames.ai', 'www.glitchygames.ai')
 SITE_STACK_NAME = 'GlitchyGamesSite'
 DEPLOY_ROLE_NAME = 'glitchy-games-site-deploy'
 
+EXPECTED_ACCOUNT_ENVIRONMENT_VARIABLE = 'GLITCHYGAMES_AWS_ACCOUNT_ID'
+"""The AWS account the stacks belong to; the app refuses to build under any other."""
+
+PERFORMANCE_STACK_NAME = 'GlitchyGamesPerformanceData'
+PERFORMANCE_READ_ROLE_NAME = 'glitchygames-performance-read'
+PERFORMANCE_WRITE_ROLE_NAME = 'glitchygames-performance-write'
+PERFORMANCE_ROWS_PREFIX = 'replay-rows/'
+PERFORMANCE_HISTORY_PREFIX = 'history/'
+
+NONCURRENT_VERSION_DAYS = 90
+"""How long the performance bucket keeps the old versions of overwritten objects."""
+
 BUDGET_EMAIL_CONTEXT_KEY = 'budget_alert_email'
 ORGANIZATION_CONTEXT_KEY = 'circleci_organization_id'
 PROJECT_CONTEXT_KEY = 'circleci_project_id'
@@ -48,7 +62,34 @@ BUDGET_EMAIL_ENVIRONMENT_VARIABLE = 'GLITCHY_SITE_BUDGET_EMAIL'
 
 
 class MissingSettingError(ValueError):
-    """A setting the stacks need is absent or empty in the CDK context."""
+    """A setting the stacks need is absent or empty in the CDK context or the environment."""
+
+
+class WrongAccountError(ValueError):
+    """The CLI's AWS account is not the one the stacks belong to."""
+
+
+def expected_account_from_environment(*, environment: Mapping[str, str]) -> str:
+    """Return the AWS account the stacks belong to, from the environment.
+
+    Args:
+        environment: The process environment.
+
+    Returns:
+        The account ID.
+
+    Raises:
+        MissingSettingError: The variable is unset or empty.
+
+    """
+    account = environment.get(EXPECTED_ACCOUNT_ENVIRONMENT_VARIABLE)
+    if not account:
+        message = (
+            f'{EXPECTED_ACCOUNT_ENVIRONMENT_VARIABLE} is not set: export the AWS account ID '
+            'the stacks belong to (never write it in this repository)'
+        )
+        raise MissingSettingError(message)
+    return account
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
