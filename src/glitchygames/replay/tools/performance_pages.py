@@ -13,12 +13,12 @@ site's paths and the snippet its page includes, and calls this module:
    ``git show REF:PATH`` of the local ref; nothing is fetched) and its ``pending-ledger``. Rows
    measured on uncommitted changes (``LedgerRow.from_uncommitted_changes``), and row files whose
    code never landed, are left out of a build that is published (``include_uncommitted_changes``
-   False) and shown, labelled, in a local one. Given ``placed_rows`` (the placed path: a caller
-   that keeps its rows elsewhere, such as a bucket, maps them to ``PlacedRow``s, each a row and
-   the main commit it is shown at; the engine never reads a bucket or a manifest), the rows are
-   those, relabelled as committed code at their placed commits (``relabelled_row``); neither the
-   row files nor the published ledger is read, and the pending rows join only a local build
-   (``include_uncommitted_changes``);
+   False) and shown, labelled, in a local one. Given ``LedgerInputs.placed_rows`` (the placed
+   path: a caller that keeps its rows elsewhere, such as a bucket, maps them to ``PlacedRow``s,
+   each a row and the main commit it is shown at; the engine never reads a bucket or a
+   manifest), the rows are those, relabelled as committed code at their placed commits
+   (``relabelled_row``); neither the row files nor the published ledger is read, and the pending
+   rows join only a local build (``include_uncommitted_changes``);
 2. ``write_performance_pages``: the merged ledger as one file (``ledger_file_name``: the
    published ledger's name, so a deploy publishes it where it is read back), then one graph page
    per recording (``<console-script>-<name>.html``): processing time per frame (p50, p99 and
@@ -101,7 +101,7 @@ from glitchygames.replay.tools.measure import (
     pending_path_of,
     read_settings,
 )
-from glitchygames.replay.tools.settings import ProjectSettingsError
+from glitchygames.replay.tools.settings import ProjectSettings, ProjectSettingsError
 from glitchygames.replay.tools.verify import verify_project_root
 
 if TYPE_CHECKING:
@@ -109,7 +109,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from glitchygames.replay.tools.registry import Tool
-    from glitchygames.replay.tools.settings import ProjectSettings
     from glitchygames.scenes import Scene
 
 LOG = logging.getLogger(__name__)
@@ -153,6 +152,30 @@ REPLAY_DASH = 'dash'
 # How a machine that measured in continuous integration is labelled (its virtual runner's
 # timings are noisy)
 CONTINUOUS_INTEGRATION_LABEL = ' (CI)'
+
+
+class LedgerInputs(BaseModel):
+    """What a build reads its ledger rows from (``merged_ledger``, ``build_performance_pages``).
+
+    Attributes:
+        project_root: The project (a git repository when it has row files; its published ref
+            holds the published ledger).
+        settings: The project's settings (``ledger-directory``, ``measured-paths``,
+            ``published-ledger``, ``recording-renames``).
+        pending_path: The pending rows.
+        placed_rows: Rows already placed at main commits by the caller (``PlacedRow``). Given
+            (even empty), they are the build's rows, relabelled, and neither the row files nor
+            the published ledger is read; the pending rows are added only to a local build.
+            None: the git path.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    project_root: Path
+    settings: ProjectSettings
+    pending_path: Path
+    placed_rows: tuple[PlacedRow, ...] | None = None
 
 
 class LedgerSources(BaseModel):
@@ -862,30 +885,16 @@ def merged_placed_ledger(
     )
 
 
-def merged_ledger(
-    *,
-    project_root: Path,
-    settings: ProjectSettings,
-    pending_path: Path,
-    include_uncommitted_changes: bool,
-    placed_rows: Sequence[PlacedRow] | None = None,
-) -> LedgerSources:
+def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) -> LedgerSources:
     """Merge the project's row files, published ledger and pending rows, each row once.
 
     Args:
-        project_root: The project (a git repository when it has row files; its published ref
-            holds the published ledger).
-        settings: The project's settings (``ledger-directory``, ``measured-paths``,
-            ``published-ledger``).
-        pending_path: The pending rows.
+        ledger: Where the rows come from: the project, its settings, the pending rows and,
+            optionally, rows the caller placed (``LedgerInputs``).
         include_uncommitted_changes: Keep rows that measured other code than their commit
             (``LedgerRow.from_uncommitted_changes``) and row files whose code has not landed,
             labelled: a local build. False for a build that is published: they leave the ledger
             file and every graph.
-        placed_rows: Rows already placed at main commits by the caller (``PlacedRow``). Given
-            (even empty), they are the build's rows, relabelled, and neither the row files nor
-            the published ledger is read; the pending rows are added only when
-            ``include_uncommitted_changes``. None: the git path.
 
     Returns:
         The rows and how many each source gave.
@@ -894,6 +903,8 @@ def merged_ledger(
         UnreadableLedgerError: If the pending ledger exists but can't be read.
 
     """
+    project_root, settings, pending_path = ledger.project_root, ledger.settings, ledger.pending_path
+    placed_rows = ledger.placed_rows
     if placed_rows is not None:
         return merged_placed_ledger(
             pending_path=pending_path,
@@ -998,13 +1009,7 @@ class PerformancePagesBuild(BaseModel):
 
 
 def build_performance_pages(
-    *,
-    project_root: Path,
-    settings: ProjectSettings,
-    directory: Path,
-    pending_path: Path,
-    published: bool,
-    placed_rows: Sequence[PlacedRow] | None = None,
+    *, ledger: LedgerInputs, directory: Path, published: bool
 ) -> PerformancePagesBuild:
     """Merge the project's ledger and write its pages: one build, local or published.
 
@@ -1015,31 +1020,25 @@ def build_performance_pages(
     anything is written.
 
     Args:
-        project_root: The project.
-        settings: Its settings.
+        ledger: Where the rows come from (``LedgerInputs``: the project, its settings, its
+            pending ledger and, optionally, rows the caller placed at main commits, which are
+            the build's rows instead of the row files and the published ledger).
         directory: Where the pages go (created when missing, after the rows are read).
-        pending_path: Its pending ledger (``pending-ledger``, unless a caller says otherwise).
         published: Build what a deploy publishes: leave out rows measured on uncommitted
             changes and row files whose code has not landed (``merged_ledger``'s
             ``include_uncommitted_changes`` False). Otherwise a local build shows them, labelled.
-        placed_rows: Rows the caller placed at main commits (``merged_ledger``'s): the build's
-            rows instead of the row files and the published ledger. None: the git path.
 
     Returns:
         The merged rows and the pages written.
 
     """
-    sources = merged_ledger(
-        project_root=project_root,
-        settings=settings,
-        pending_path=pending_path,
-        include_uncommitted_changes=not published,
-        placed_rows=placed_rows,
-    )
+    sources = merged_ledger(ledger=ledger, include_uncommitted_changes=not published)
     # Made once the rows are read, so a build that can't read them writes nothing; one in the
     # project's local directory (.glitchygames/) gets its .gitignore
-    ensure_directory(directory=directory, project_root=project_root)
-    pages = write_performance_pages(rows=sources.rows, directory=directory, settings=settings)
+    ensure_directory(directory=directory, project_root=ledger.project_root)
+    pages = write_performance_pages(
+        rows=sources.rows, directory=directory, settings=ledger.settings
+    )
     return PerformancePagesBuild(sources=sources, pages=pages)
 
 
@@ -1065,10 +1064,14 @@ def performance_pages_in(
         return ExitCode.UNUSABLE_INPUT
     try:
         build = build_performance_pages(
-            project_root=project_root,
-            settings=settings,
+            ledger=LedgerInputs(
+                project_root=project_root,
+                settings=settings,
+                pending_path=pending_path_of(
+                    given=None, settings=settings, project_root=project_root
+                ),
+            ),
             directory=directory,
-            pending_path=pending_path_of(given=None, settings=settings, project_root=project_root),
             published=published,
         )
     except UnreadableLedgerError as error:

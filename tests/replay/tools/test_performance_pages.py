@@ -46,6 +46,7 @@ from glitchygames.replay.tools.performance_pages import (
     DEFAULT_LEDGER_NAME,
     PLOTLY_JS_URL,
     FpsPoint,
+    LedgerInputs,
     fps_point,
     graph_page_name,
     machine_name,
@@ -207,9 +208,11 @@ def test_the_ledgers_merge_into_the_directory_with_a_page_per_recording(tmp_path
     pages = tmp_path / 'pages'
 
     sources = merged_ledger(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
-        pending_path=pending,
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+        ),
         include_uncommitted_changes=True,
     )
     written = write_performance_pages(
@@ -264,9 +267,11 @@ def test_the_engines_published_build_leaves_out_rows_from_uncommitted_changes(tm
     pages = tmp_path / 'pages'
 
     sources = merged_ledger(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
-        pending_path=pending,
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+        ),
         include_uncommitted_changes=False,
     )
     write_performance_pages(rows=sources.rows, directory=pages, settings=STAND_IN_SETTINGS)
@@ -301,9 +306,11 @@ def test_pages_of_recordings_that_left_the_ledger_are_removed(tmp_path):
     (pages / 'notes.md').write_text('kept', encoding='utf-8')
 
     sources = merged_ledger(
-        project_root=tmp_path,
-        settings=ProjectSettings(),
-        pending_path=tmp_path / 'none.jsonl',
+        ledger=LedgerInputs(
+            project_root=tmp_path,
+            settings=ProjectSettings(),
+            pending_path=tmp_path / 'none.jsonl',
+        ),
         include_uncommitted_changes=False,
     )
     written = write_performance_pages(
@@ -379,11 +386,13 @@ def test_placed_rows_are_the_published_builds_only_rows(tmp_path):
     placed = placed_older_row()
 
     sources = merged_ledger(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
-        pending_path=pending,
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+            placed_rows=(placed,),
+        ),
         include_uncommitted_changes=False,
-        placed_rows=[placed],
     )
 
     assert sources.rows == (relabelled_row(placed=placed),)
@@ -398,11 +407,13 @@ def test_a_local_build_from_placed_rows_adds_the_pending_rows(tmp_path):
     placed = placed_older_row()
 
     sources = merged_ledger(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
-        pending_path=pending,
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+            placed_rows=(placed,),
+        ),
         include_uncommitted_changes=True,
-        placed_rows=[placed],
     )
 
     assert (sources.published_rows, sources.pending_rows, sources.placed_rows) == (0, 3, 1)
@@ -416,11 +427,13 @@ def test_a_published_build_from_placed_rows_ignores_the_pending_file(tmp_path):
     clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
 
     sources = merged_ledger(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
-        pending_path=pending,
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+            placed_rows=(placed_older_row(),),
+        ),
         include_uncommitted_changes=False,
-        placed_rows=[placed_older_row()],
     )
 
     assert (sources.pending_rows, len(sources.rows)) == (0, 1)
@@ -434,11 +447,13 @@ def test_without_placed_rows_the_build_is_unchanged(tmp_path):
     clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
 
     sources = merged_ledger(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
-        pending_path=pending,
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+            placed_rows=None,
+        ),
         include_uncommitted_changes=False,
-        placed_rows=None,
     )
 
     assert (sources.published_rows, sources.pending_rows, sources.placed_rows) == (2, 3, 0)
@@ -453,11 +468,13 @@ def test_unreadable_pending_lines_of_a_local_placed_build_are_counted(tmp_path):
     pending.write_text('not a row\n', encoding='utf-8')
 
     sources = merged_ledger(
-        project_root=tmp_path,
-        settings=STAND_IN_SETTINGS,
-        pending_path=pending,
+        ledger=LedgerInputs(
+            project_root=tmp_path,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+            placed_rows=(placed_older_row(),),
+        ),
         include_uncommitted_changes=True,
-        placed_rows=[placed_older_row()],
     )
 
     assert (sources.unreadable_lines, sources.pending_rows, len(sources.rows)) == (1, 0, 1)
@@ -469,11 +486,13 @@ def test_an_unreadable_pending_ledger_stops_a_local_placed_build(tmp_path):
     pending.write_bytes(b'\xff\xfe not a ledger\n')
     with pytest.raises(performance_pages.UnreadableLedgerError):
         merged_ledger(
-            project_root=tmp_path,
-            settings=STAND_IN_SETTINGS,
-            pending_path=pending,
+            ledger=LedgerInputs(
+                project_root=tmp_path,
+                settings=STAND_IN_SETTINGS,
+                pending_path=pending,
+                placed_rows=(),
+            ),
             include_uncommitted_changes=True,
-            placed_rows=[],
         )
 
 
@@ -482,12 +501,14 @@ def test_a_build_from_placed_rows_writes_pages(tmp_path):
     clone, pending, _rows = published_and_pending(tmp_path=tmp_path)
 
     build = performance_pages.build_performance_pages(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=pending,
+            placed_rows=(placed_older_row(),),
+        ),
         directory=tmp_path / 'pages',
-        pending_path=pending,
         published=True,
-        placed_rows=[placed_older_row()],
     )
 
     assert build.sources.placed_rows == 1
@@ -532,9 +553,11 @@ def test_the_engines_published_build_shows_the_rows_whose_code_landed(tmp_path):
     clone, landed, _unlanded, commit = clone_with_measured_rows(tmp_path=tmp_path)
 
     sources = merged_ledger(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
-        pending_path=tmp_path / 'no-pending.jsonl',
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=tmp_path / 'no-pending.jsonl',
+        ),
         include_uncommitted_changes=False,
     )
 
@@ -548,9 +571,11 @@ def test_the_engines_local_build_also_shows_rows_whose_code_has_not_landed(tmp_p
     clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
 
     sources = merged_ledger(
-        project_root=clone,
-        settings=STAND_IN_SETTINGS,
-        pending_path=tmp_path / 'no-pending.jsonl',
+        ledger=LedgerInputs(
+            project_root=clone,
+            settings=STAND_IN_SETTINGS,
+            pending_path=tmp_path / 'no-pending.jsonl',
+        ),
         include_uncommitted_changes=True,
     )
 
