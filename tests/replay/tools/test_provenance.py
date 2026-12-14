@@ -33,11 +33,13 @@ from glitchygames.recording_history import MeasurementRun, recorded_measurement_
 from glitchygames.recording_metrics import (
     LedgerOrigin,
     LedgerRow,
+    PlacedRow,
     is_measured,
     landed_rows,
     ledger_rows_from_rebaseline,
     merge_ledgers,
     parse_ledger,
+    relabelled_row,
     short_commit,
 )
 from glitchygames.replay.tools.children import rebaseline_recording_headless
@@ -488,3 +490,17 @@ def test_an_unknown_engine_revision_is_not_labelled_with_the_games_landing():
 
     assert landed.commit == LANDED_COMMIT.commit
     assert landed.run.source_revision == UNKNOWN_REVISION
+
+
+def test_an_unknown_engine_revision_is_not_labelled_with_the_games_placement():
+    """Two unknown commits are not one checkout: only the game's revision takes the commit."""
+    row = a_row(run=a_run(engine_revision=UNKNOWN_REVISION, game_revision=UNKNOWN_REVISION))
+
+    relabelled = relabelled_row(
+        placed=PlacedRow(
+            row=row, commit=LANDED_COMMIT.commit, committed_at=LANDED_COMMIT.committed_at
+        )
+    )
+
+    assert relabelled.commit == LANDED_COMMIT.commit
+    assert relabelled.run.source_revision == UNKNOWN_REVISION

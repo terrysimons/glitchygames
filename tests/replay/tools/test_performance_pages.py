@@ -18,6 +18,7 @@ import filecmp
 import json
 import os
 import re
+import shutil
 import sys
 from typing import TYPE_CHECKING
 
@@ -652,6 +653,57 @@ def test_the_tool_places_row_files_by_their_recorded_commit(tmp_path):
     assert revision.committed_at == main_date
 
 
+@pytest.mark.parametrize('include_uncommitted_changes', [False, True], ids=['published', 'local'])
+def test_a_missing_landed_ref_is_refused_naming_it_never_every_row_dropped(
+    tmp_path, include_uncommitted_changes
+):
+    """A fresh clone without ``origin/main``: no row is placed, so say so (any build kind)."""
+    clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
+    settings = STAND_IN_SETTINGS.model_copy(update={'landed_ref': 'origin/no-such-branch'})
+    inputs = LedgerInputs(
+        project_root=clone, settings=settings, pending_path=tmp_path / 'no-pending.jsonl'
+    )
+
+    with pytest.raises(RuntimeError, match='origin/no-such-branch') as refusal:
+        merged_ledger(ledger=inputs, include_uncommitted_changes=include_uncommitted_changes)
+
+    assert 'git fetch' in str(refusal.value)
+
+
+def test_a_missing_landed_ref_is_unusable_input_on_the_command(tmp_path, capsys):
+    """The command prints the refusal and exits UNUSABLE_INPUT, writing no pages."""
+    clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
+    (clone / 'pyproject.toml').write_text(
+        STAND_IN_PYPROJECT + "landed-ref = 'origin/no-such-branch'\n", encoding='utf-8'
+    )
+
+    status = command.main([
+        'performance-pages',
+        str(tmp_path / 'pages'),
+        '--published',
+        '--project-root',
+        str(clone),
+    ])
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert 'origin/no-such-branch' in capsys.readouterr().err
+    assert not (tmp_path / 'pages').exists()
+
+
+def test_a_project_without_row_files_needs_no_landed_ref(tmp_path):
+    """No row files, no git: a missing ref is no refusal."""
+    settings = STAND_IN_SETTINGS.model_copy(update={'landed_ref': 'origin/no-such-branch'})
+
+    sources = merged_ledger(
+        ledger=LedgerInputs(
+            project_root=tmp_path, settings=settings, pending_path=tmp_path / 'no-pending.jsonl'
+        ),
+        include_uncommitted_changes=False,
+    )
+
+    assert sources.rows == ()
+
+
 def test_the_engines_local_build_also_shows_rows_whose_commit_is_not_on_main(tmp_path):
     """A branch's rows show locally before it merges, marked unlanded."""
     clone, landed, unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
@@ -664,6 +716,31 @@ def test_the_engines_local_build_also_shows_rows_whose_commit_is_not_on_main(tmp
         landed.key: False,
         unlanded.key: True,
     }
+    (kept,) = (row for row in sources.rows if row.unlanded)
+    # As recorded: its own commit and label, only the mark added
+    assert kept.model_copy(update={'unlanded': False}) == unlanded
+
+
+def test_rows_without_a_code_tree_are_placed_like_any_other_row(tmp_path):
+    """History rows (no code tree) are placed by their commit, left out when off main."""
+    clone, _landed, _unlanded, main_commit = clone_with_measured_rows(tmp_path=tmp_path)
+    on_main = stand_in_row(measured_at='2026-10-20T10:00:00+00:00', commit=main_commit)
+    off_main = stand_in_row(measured_at='2026-10-20T09:00:00+00:00', commit=OLDER_COMMIT)
+    assert on_main.code_tree is None
+    assert off_main.code_tree is None
+    directory = clone / STAND_IN_LEDGER_DIRECTORY
+    shutil.rmtree(directory)
+    write_row_files(rows=[on_main, off_main], directory=directory)
+    inputs = ledger_inputs_of(project=clone, tmp_path=tmp_path)
+
+    published = merged_ledger(ledger=inputs, include_uncommitted_changes=False)
+    local = merged_ledger(ledger=inputs, include_uncommitted_changes=True)
+
+    assert [row.key for row in published.rows] == [on_main.key]
+    assert {row.key: row.unlanded for row in local.rows} == {
+        on_main.key: False,
+        off_main.key: True,
+    }
 
 
 def test_a_row_file_of_a_main_commit_measured_with_uncommitted_changes_is_not_published(tmp_path):
@@ -675,8 +752,7 @@ def test_a_row_file_of_a_main_commit_measured_with_uncommitted_changes_is_not_pu
         }
     )
     directory = clone / STAND_IN_LEDGER_DIRECTORY
-    for row_file in directory.glob('*.json'):
-        row_file.unlink()
+    shutil.rmtree(directory)
     write_row_files(rows=[trial], directory=directory)
 
     published = merged_ledger(

@@ -77,7 +77,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.code_tree import landed_commits
+from glitchygames.code_tree import landed_commits, landed_ref_exists
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     MILLISECONDS_PER_SECOND,
@@ -912,16 +912,18 @@ def placed_row_file_rows(
         The placed rows relabelled as committed code, then (if kept) the unlanded rows.
 
     """
-    rows = [row for file_rows in repository.values() for row in file_rows]
-    placed, _counts = place_rows(rows=rows, main_commits=main_commits)
-    kept = [relabelled_row(placed=placed_row) for placed_row in placed]
+    kept: list[LedgerRow] = []
+    unlanded: list[LedgerRow] = []
+    for file_rows in repository.values():
+        for row in file_rows:
+            # One row at a time, so each row's own outcome is known (no matching placed to rows)
+            placed, _counts = place_rows(rows=[row], main_commits=main_commits)
+            if placed:
+                kept.append(relabelled_row(placed=placed[0]))
+            else:
+                unlanded.append(row.model_copy(update={'unlanded': True}))
     if keep_unlanded:
-        placed_identities = {id(placed_row.row) for placed_row in placed}
-        kept.extend(
-            row.model_copy(update={'unlanded': True})
-            for row in rows
-            if id(row) not in placed_identities
-        )
+        kept.extend(unlanded)
     return kept
 
 
@@ -941,6 +943,8 @@ def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) ->
 
     Raises:
         UnreadableLedgerError: If the pending ledger exists but can't be read.
+        RuntimeError: If there are row files and the project lacks its ``landed-ref`` (a fresh
+            clone that never fetched it), or its history is shallow (``landed_commits``).
 
     """
     project_root, settings, pending_path = ledger.project_root, ledger.settings, ledger.pending_path
@@ -955,16 +959,27 @@ def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) ->
         repository = read_row_files_by_name(directory=project_root / settings.ledger_directory)
     except UnreadableRowFileError as error:
         raise UnreadableLedgerError(path=error.path, cause=error.cause) from error
-    landed = (
-        # Only when there are rows: a project without any needs no git
-        placed_row_file_rows(
+    landed: list[LedgerRow] = []
+    if repository:
+        # Only when there are rows: a project without any needs no git. A shallow clone or no
+        # repository raises here (landed_commits) before the ref is looked at
+        main_commits = landed_commits(repository=project_root, landed_ref=settings.landed_ref)
+        if not main_commits and not landed_ref_exists(
+            repository=project_root, landed_ref=settings.landed_ref
+        ):
+            # Not an empty history: with no main to place against, every row would be dropped
+            # (or, in a local build, marked unlanded) without a word
+            message = (
+                f'{project_root} has no {settings.landed_ref} (the landed-ref setting), so its '
+                f'row files cannot be placed on main. Fetch it first: git fetch origin main (a '
+                f'stale {settings.landed_ref} leaves out the latest merged commits)'
+            )
+            raise RuntimeError(message)
+        landed = placed_row_file_rows(
             repository=repository,
-            main_commits=landed_commits(repository=project_root, landed_ref=settings.landed_ref),
+            main_commits=main_commits,
             keep_unlanded=include_uncommitted_changes,
         )
-        if repository
-        else []
-    )
     published = parse_ledger(
         text=published_ledger_text(
             project_root=project_root, published_ledger=settings.published_ledger

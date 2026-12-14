@@ -33,7 +33,6 @@ from scripts.generate_performance_graphs import (
     published_ledger_path,
 )
 
-from glitchygames.code_tree import staged_code_tree
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_history import FrameTimeSummary
 from glitchygames.recording_metrics import (
@@ -49,7 +48,7 @@ from glitchygames.replay.tools import command
 from glitchygames.replay.tools.performance_pages import PLOTLY_JS_URL
 from glitchygames.replay.tools.settings import ProjectSettings
 from tests.ledger_repositories import clone_with_published_ledger, git
-from tests.test_code_tree import LEDGER_DIRECTORY, PATHS
+from tests.test_code_tree import LEDGER_DIRECTORY
 from tests.test_recording_metrics import (
     NEWER_COMMIT,
     OLDER_COMMIT,
@@ -359,32 +358,29 @@ def test_the_mkdocs_hook_stops_the_build_when_a_file_cannot_be_written(tmp_path,
 
 
 def clone_with_measured_rows(*, tmp_path: Path) -> tuple[Path, LedgerRow, LedgerRow, str]:
-    """Commit a code change carrying two row files: one of its own code tree, one of another.
+    """Commit a code change carrying two row files: one of a main commit, one of a branch's.
 
-    The first landed (its tree is the commit's code tree); the second names a tree no commit
-    has (an intermediate commit's, or a branch's that was behind main).
+    The first row names the commit origin/main is at; the second names the clone's own new
+    commit, which main does not have.
 
     Returns:
-        The clone, the landed row, the unlanded row and the commit the first landed in.
+        The clone, the row of a main commit, the row of a branch commit and the main commit.
 
     """
     clone = clone_with_published_ledger(tmp_path=tmp_path, ledger='')
+    main_commit = git(repository=clone, arguments=['rev-parse', 'origin/main']).strip()
     code = clone / 'src' / 'glitchygames' / 'world.py'
     code.parent.mkdir(parents=True, exist_ok=True)
     code.write_text('gravity = 9.8\n', encoding='utf-8')
     git(repository=clone, arguments=['add', 'src/glitchygames/world.py'])
-    tree = staged_code_tree(repository=clone, paths=PATHS)
-    landed = ledger_row(measured_at='2026-10-25T10:00:00+00:00').model_copy(
-        update={'code_tree': tree, 'allowed_uncommitted_changes': True}
-    )
-    unlanded = ledger_row(measured_at='2026-10-25T09:00:00+00:00').model_copy(
-        update={'code_tree': '2' * 40, 'allowed_uncommitted_changes': True}
-    )
+    git(repository=clone, arguments=['commit', '--quiet', '-m', 'Gravity'])
+    branch_commit = git(repository=clone, arguments=['rev-parse', 'HEAD']).strip()
+    landed = ledger_row(measured_at='2026-10-25T10:00:00+00:00', commit=main_commit)
+    unlanded = ledger_row(measured_at='2026-10-25T09:00:00+00:00', commit=branch_commit)
     write_row_files(rows=[landed, unlanded], directory=clone / LEDGER_DIRECTORY)
     git(repository=clone, arguments=['add', LEDGER_DIRECTORY])
-    git(repository=clone, arguments=['commit', '--quiet', '-m', 'Gravity, measured'])
-    commit = git(repository=clone, arguments=['rev-parse', 'HEAD']).strip()
-    return clone, landed, unlanded, commit
+    git(repository=clone, arguments=['commit', '--quiet', '-m', 'Measured'])
+    return clone, landed, unlanded, main_commit
 
 
 def test_the_docs_trees_published_build_counts_the_rows_whose_code_landed(tmp_path):
@@ -402,11 +398,29 @@ def test_the_docs_trees_published_build_counts_the_rows_whose_code_landed(tmp_pa
 
     merged = parse_ledger(text=(metrics / LEDGER_NAME).read_text(encoding='utf-8')).rows
     assert page.repository_rows == 2
-    assert [row.code_tree for row in merged] == [landed.code_tree]
+    assert [row.key for row in merged] == [landed.key]
     assert merged[0].commit == commit
     assert 'Generated from 1 ledger rows (2 in the repository, 0 published, 0 pending)' in (
         (metrics / SNIPPET_NAME).read_text(encoding='utf-8')
     )
+
+
+@pytest.mark.parametrize('include_uncommitted_changes', [False, True], ids=['published', 'local'])
+def test_the_docs_tree_refuses_a_missing_landed_ref_naming_it(
+    tmp_path, include_uncommitted_changes
+):
+    """Our deploy path (this script) takes the engine's refusal: no row silently dropped."""
+    clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
+    settings = PROJECT_SETTINGS.model_copy(update={'landed_ref': 'origin/no-such-branch'})
+
+    with pytest.raises(RuntimeError, match='origin/no-such-branch'):
+        generate_performance_page(
+            project_root=clone,
+            settings=settings,
+            metrics_directory=tmp_path / 'metrics',
+            pending_path=tmp_path / 'no-pending.jsonl',
+            include_uncommitted_changes=include_uncommitted_changes,
+        )
 
 
 def test_the_docs_trees_local_build_also_counts_rows_whose_code_has_not_landed(tmp_path):

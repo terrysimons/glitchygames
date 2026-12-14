@@ -467,6 +467,14 @@ class TestTheLedger:
         assert changed.measured_uncommitted_changes
         assert not ledger_row(commit=None).measured_uncommitted_changes
 
+    def test_the_unlanded_mark_is_never_written(self):
+        """A local build's mark: not in a row file or a ledger, and not read back."""
+        row = ledger_row()
+        marked = row.model_copy(update={'unlanded': True})
+
+        assert ledger_text(rows=[marked]) == ledger_text(rows=[row])
+        assert 'unlanded' not in ledger_text(rows=[marked])
+
 
 class TestRowsFromARebaseline:
     """A rebaselined recording gives its measurement's row and one row per run it held."""
@@ -979,14 +987,6 @@ class TestLandedRows:
 
         assert kept.unlanded
         assert kept.model_copy(update={'unlanded': False}) == row
-
-    def test_the_unlanded_mark_is_never_written(self):
-        """A local build's mark: not in a row file or a ledger, and not read back."""
-        row = ledger_row()
-        marked = row.model_copy(update={'unlanded': True})
-
-        assert ledger_text(rows=[marked]) == ledger_text(rows=[row])
-        assert 'unlanded' not in ledger_text(rows=[marked])
 
     def test_rows_without_a_code_tree_pass_through(self):
         """The history measured before rows named their code tree."""
