@@ -197,12 +197,14 @@ local branches are deleted. The decisions made on the way, for the record:
   longer share this (they hold each axis's latest value). Fix options for the owner: the same
   latest-value rule for transitions, or a trigger-aware check (the joystick layer cannot tell a
   trigger from a stick without the game's ActionMap).
-- **Input changed while the pause screen is up is lost to the paused game** (reproduced
-  2026-12-13, triage only; bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md):
-  a key, button, stick or hat let go on the pause screen stays held after the resume, and a
-  stick or hat pushed there reads at rest. Pinned by strict xfails in
-  tests/scenes/builtin_scenes/test_pause_screen.py. The dialog scenes share the path. The fix
-  waits for the owner's choice among the record's options.
+- ~~**Input changed while the pause screen is up is lost to the paused game**~~ Done
+  2026-12-13 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md): a takeover
+  scene keeps releases, the latest stick and hat values and device changes for the scene
+  behind it, delivered at the hand-back (the owner's option 1; presses stay out).
+- **Zombies' `RosterScene.unpause` work-around is now redundant** (2026-12-13): the engine
+  tells a handed-back scene of every device added or removed while it waited, so
+  `_drop_pads_no_longer_connected` in `RosterScene.unpause` (#215) does what the engine now
+  does. It stays until the owner decides to remove it (with its tests).
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

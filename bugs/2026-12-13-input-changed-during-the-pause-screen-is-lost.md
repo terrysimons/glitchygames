@@ -6,8 +6,9 @@
   PaddleSlap the paddle keeps moving after the resume until W is pressed and let go again. The
   reverse also holds: a stick or hat pushed on the pause screen and still pushed at the resume
   reads as at rest until it moves.
-- **Status**: Open. Triaged and pinned by strict xfails (2026-12-13,
-  `triage/pause-scene-held-input`); the fix is the owner's choice (Fix options below).
+- **Status**: Fixed (2026-12-13, `fix/input-changed-while-paused-reaches-the-game`), with the
+  owner's option 1 (presses stay out, mouse-button releases in). Triaged earlier the same day
+  (`triage/pause-scene-held-input`), when the strict xfails below pinned it.
 - **Priority**: Medium. Every example game that reads movement through `ActionMap.is_held`
   (PaddleSlap, Clockwork Keep, Brave Adventurer, Mr. Muncher) keeps a character or paddle moving
   after a pause until the player presses and lets go of the control again. Nothing is lost or
@@ -35,7 +36,8 @@
   | hat 0 | (0, 0) | (1, 0) | (1, 0) | (0, 0) (strict xfail) |
   | key, joystick button, controller button | not pressed | pressed | see open question | not held (passes) |
 
-  The xfails carry `raises=AssertionError`, so a broken set-up (which calls `pytest.fail`)
+  (The table is the triage's; with the fix each row ends as "Expected after", and the xfail
+  marks are gone.) The xfails carried `raises=AssertionError`, so a broken set-up (which calls `pytest.fail`)
   cannot pass for the bug. A real game, run once as a scratch check and not kept (PaddleSlap's
   `Game` under `tests/world/frame_harness.running_scene`): W pressed, paddle 1 moving up (y 190
   to 170 in 3 frames), SPACE pauses, W let go on the pause screen, SPACE resumes. After the
@@ -68,23 +70,26 @@
   what changed meanwhile. As a property: for every hand-back (unpause, end of a playback scope,
   a dialog closing), each release, each control's latest motion and each device change that
   arrived while the scene was away reaches it once, before its first frame back.
-- **Sibling sweep** (scenes that take over and hand back):
-  - Pause screen (`PauseScene`, `PAUSES_PREVIOUS_SCENE`): this bug.
+- **Sibling sweep** (scenes that take over and hand back; status after the fix):
+  - Pause screen (`PauseScene`, `PAUSES_PREVIOUS_SCENE`): this bug; covered (the invariant).
   - Dialog scenes (`ui/dialogs.py`: `InputConfirmationDialogScene` and its New Canvas, Load and
     Save dialogs, `DeleteAnimationDialogScene`, `DeleteFrameDialogScene`,
-    `ConfirmationDialogScene`): uncovered, the same path (`PAUSES_PREVIOUS_SCENE`, returned to
-    through `_unpause_scene`). Their one user, Bitmappy, reads modifier keys from polled input
-    (`current_input().key_pressed`) and starts and ends a canvas drag on the canvas's own mouse
-    down and up, so no stuck state was found there (read, not run).
-  - Device unplugged while paused: uncovered in the engine, the same class
-    (`SceneManager.on_input_device_removed` tells only the active scene). Zombies works around
-    it in its own `RosterScene.unpause` (`_drop_pads_no_longer_connected`); other games do not.
-  - Playback scope (demo, instant replay): covered, `_hold_latest_control`
+    `ConfirmationDialogScene`): covered, both hand-backs (`next_scene` and an immediate
+    `switch_to_scene`), and a dialog opening another. The delete dialogs leave key repeat on:
+    bugs/2026-12-13-input-box-leaves-key-repeat-on.md (not fixed here).
+  - Device unplugged or plugged in while paused: covered (the invariant's unplugged cases and the plugged-in test).
+    Zombies' `RosterScene.unpause` work-around (`_drop_pads_no_longer_connected`, #215) is now
+    redundant; it stays until the owner removes it (plans/future-work.md).
+  - Frame-edge flags read in an event handler (the re-pause above): PaddleSlap was the only
+    one (Mr. Muncher and Clockwork Keep read edges in `dt_tick`); guarded by
+    `tests/test_frame_edge_reads_in_event_handlers.py`.
+  - Playback scope (demo, instant replay): covered, `hold_latest_control`
     (`replay/playback.py`; bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md).
   - Transitions: covered for the arriving scene (`is_discarded_during_transition` delivers
     releases and motion back to rest). The trigger flaw stays a to-do (plans/future-work.md).
-    An unpause through a transition delivers the ride's releases to the paused scene, but not
-    the pause screen's.
+    An unpause through a transition: the kept input is delivered before `switch_to_scene`
+    starts the ride, so it is covered by construction (not in the invariant: no takeover in the
+    repository resumes through a transition today).
   - Game-over screens and every game's scene switches (PaddleSlap, Brave Adventurer, Clockwork
     Keep, Mr. Muncher, Zombies): covered by construction. Each switches to a new scene instance
     with a new `ActionMap`, so nothing held is carried over (grep of `switch_to_scene` and
@@ -127,14 +132,69 @@
   invariant: one parametrized test that runs each hand-back path (pause, each dialog, a
   scope, an unpause through a transition) with each input kind, and checks the scene ends in
   the devices' state.
-- **Open question for the owner**: a key or button pressed on the pause screen and still held
-  at the resume is not held in the game afterwards (it passes today, and option 1 keeps it).
-  That matches transitions and scopes (presses made elsewhere never act), but it differs from
-  sticks and hats, which end in the device's state. The test pins today's behavior as observed.
+- **Open question for the owner** (answered 2026-12-13): a key or button pressed on the pause
+  screen and still held at the resume is not held in the game afterwards. The owner's rule:
+  presses made during a takeover never reach the scene behind (the resume key itself is
+  pressed there), as in transitions and scopes; sticks and hats end in the device's state.
+- **Solution** (option 1, in the base `Scene`, the owner's shape):
+  - `Scene.next_scene` is a property. Setting it to a takeover scene (`PAUSES_PREVIOUS_SCENE`)
+    makes this scene the waiting one and the takeover its keeper (`_scene_behind`); a takeover
+    opening another takeover (a confirmation dialog opening an input dialog) passes on the
+    scene behind it and the presses it has seen. Every takeover in the repository opens this
+    way (`Scene.pause`, Bitmappy's dialogs, the quit prompt).
+  - While a takeover is active, `SceneManager` shows each input event to
+    `Scene.keep_input_for_scene_behind` before the takeover's own handler (key down explicitly,
+    every other `on_*_event` through `__getattr__`), and device changes to
+    `keep_device_change_for_scene_behind`. Kept: the release of a key, mouse button, joystick
+    button or controller button whose press the takeover never saw; the latest value of each
+    stick axis and hat (`replay/playback.py`'s `hold_latest_control`, the playback scope's rule,
+    now public and shared, not copied); each device added or removed. Presses are only noted.
+  - The waiting scene gets them once, in order (device changes first), through
+    `Scene.receive_input_kept_while_away`: `Scene.unpause()` calls it before
+    `switch_to_scene(self)`, and `SceneManager._unpause_scene` calls it for a dialog that
+    switches back itself (a second call finds nothing). A kept mouse release reaches the
+    button's own handler, then the generic one, as `MouseEventManager` gives it. Every
+    `unpause` override must call `super().unpause()` (`tests/test_unpause_overrides_call_super.py`).
+  - Recordings stay deterministic: what is kept is computed from the dispatched events, which
+    a replay serves the same, so nothing new is recorded and every golden and bundled demo
+    replays unchanged (`uv run glitchygames verify`: 19 of 19, 8 goldens and 11 demos).
+  - PaddleSlap paused again at every resume that delivered a key-up: its `on_key_up_event`
+    read `just_released('pause')` alone, an edge that stays set from the pausing release until
+    the next `dt_tick`'s `begin_frame`. It now pauses only when the event is the pause key's
+    own release; the pause tests' stand-in `Game` does the same.
+- **Tests** (each shown failing before the fix):
+  - `TestInputChangedWhileThePauseScreenIsUp`: the 9 strict xfails now pass, marks removed; the
+    "pressed during" test's docstring states the owner's rule.
+  - `TestEveryHandBackEndsInTheDevicesRealState`: the class invariant. Every hand-back path
+    (the pause screen; the input, delete-animation, delete-frame and confirmation dialogs; a
+    confirmation dialog then an input dialog) times every input kind (key, mouse button,
+    joystick and controller buttons, both sticks, the hat) times let go / pushed / unplugged
+    during, 114 cases: the game ends in the devices' state. Plant "skip the delivery": 90 fail
+    (the other 24 are presses made during, which are never delivered), with the 9 triage tests,
+    the 4 mouse tests, the replay test and one of PaddleSlap's.
+  - `test_a_device_plugged_in_during_is_the_games_after`, on every hand-back path: a stick
+    plugged back in during the takeover is the game's after. Plant "drop device additions":
+    all 6 fail.
+  - `TestAMouseReleaseHandedBack`: left, middle, right and an extra button's kept release reach
+    the button's own handler, then the generic one.
+  - `TestAHandBackReplays`: a recording of hold, pause, let go, resume replays without
+    divergence. Plant "deliver only in live runs": it diverges at frame 9.
+  - PaddleSlap (`TestPaddleslapPauseAndResume`): W let go on the pause screen, the paddle stops
+    after the resume; a key-up in the resuming batch does not pause again. Plant PaddleSlap's
+    old check: both fail.
+  - `tests/test_frame_edge_reads_in_event_handlers.py`: no `on_*_event` handler reads
+    `just_pressed`/`just_released` but in a condition that names the event's own action. Plant
+    PaddleSlap's old check: it fails.
+  - `TestAPausedSceneStaysSetUp`: unpausing forgets key presses, checked by its effect (a
+    recorded Q's release does not quit), not by call count. Plant: remove both forgets, it fails.
 - **Reporter**: the round-1 re-review of the route-events branch (suspected by reading, in the
   playback-scope bug's sweep); reproduced by Claude
 - **Date Reported**: 2026-12-13
-- **Files**: `src/glitchygames/scenes/scene.py` (`_unpause_scene`, `_switch_to_scene`
-  path, `PAUSES_PREVIOUS_SCENE`), `src/glitchygames/scenes/builtin_scenes/pause_scene.py`,
-  `src/glitchygames/ui/dialogs.py`, `src/glitchygames/replay/playback.py`
-  (`_hold_latest_control`), `tests/scenes/builtin_scenes/test_pause_screen.py`
+- **Files**: `src/glitchygames/scenes/scene.py` (`Scene.next_scene`,
+  `keep_input_for_scene_behind`, `receive_input_kept_while_away`, `unpause`;
+  `SceneManager.__getattr__`, `on_key_down_event`, the device notifications, `_unpause_scene`),
+  `src/glitchygames/replay/playback.py` (`hold_latest_control`),
+  `src/games/paddleslap/src/paddleslap/__init__.py` (`on_key_up_event`),
+  `tests/scenes/builtin_scenes/test_pause_screen.py`, `tests/test_unpause_overrides_call_super.py`,
+  `tests/test_frame_edge_reads_in_event_handlers.py`,
+  `src/games/paddleslap/tests/test_paddleslap.py`
