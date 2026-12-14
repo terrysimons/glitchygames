@@ -1061,7 +1061,8 @@ own git repository.
   rows join only a local build (not `--published`). The engine never reads a bucket or a manifest.
   Without `placed_rows`, the build reads the `ledger-directory` row files and places each row at
   the commit it recorded when that commit is on `landed-ref` (`place_rows` with
-  `code_tree.landed_commits`; a shallow clone is refused): a row of a branch commit, or measured on
+  `code_tree.landed_commits`; a shallow clone, or a missing `landed-ref`, is refused with
+  `LandedHistoryError`, naming `git fetch`): a row of a branch commit, or measured on
   uncommitted changes, is left out of a `--published` build and shown, marked unlanded, in a local
   one.
 - **Rebaseline and audit are options of `replay-trace`** (`--rebaseline NEW`, `--audit`), since

@@ -84,6 +84,9 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
     `manifest_missing: int`, `counts: PlacementCounts`): every mirrored row file read with its key;
     a key the manifest names is placed at the manifest's commit (dated from `main_commits`; a
     commit not there is dropped and counted); every other row through `place_rows`.
+  - If the build calls `landed_commits`, it catches `LandedHistoryError` (a missing `landed-ref`
+    or a shallow clone) as `scripts/mkdocs_hooks.py` does, ending the docs build with a
+    `PluginError`.
 
 - [ ] **Step 1: Write the failing tests** (mirrors built in `tmp_path` with
   `performance_store.row_key`):
