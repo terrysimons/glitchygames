@@ -181,9 +181,22 @@ local branches are deleted. The decisions made on the way, for the record:
   look at the other types a plain `Scene` leaves to the stubs that arrive regardless: APP_*,
   JOYDEVICEADDED/REMOVED, DROP*).
 - ~~**A stick or hat let go during a demo or instant replay stays held**~~ Fixed 2026-12-13 on
-  `feature/route-display-clipboard-keymap-events`: a playback scope holds motion back to rest
-  as a release, by the check transitions use (`is_motion_back_to_rest`);
+  `feature/route-display-clipboard-keymap-events`: a playback scope holds the latest value of
+  each stick axis and hat (`PLAYBACK_LATEST_HELD_EVENT_TYPES`) and delivers it after the scope,
+  so the live game ends in the device's real state. The owner, 2026-12-13: the latest value per
+  axis and hat replaces the first fix (hold only motion back to rest);
   bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
+- **A transition takes a joystick-layer trigger's half-way point for rest** (found 2026-12-13,
+  the review of the fix above): `is_discarded_during_transition` (`scenes/scene.py`) delivers
+  an axis motion inside `DEFAULT_DEADZONE` as a release, but on the joystick layer a trigger
+  rests at -1.0 and is half pressed at 0.0 (BUGS.md #248). So a trigger pressed during a
+  transition can arrive half pressed (its sample near 0.0 is delivered, which a `trigger=True`
+  binding reads as 0.5, at a 0.5 threshold a press), and one let go can stay held (its -1.0 rest
+  is dropped). Also, the release boundary ActionMap uses is the binding's threshold, not the
+  deadzone: a stick left between the two stays held after a transition. Playback scopes no
+  longer share this (they hold each axis's latest value). Fix options for the owner: the same
+  latest-value rule for transitions, or a trigger-aware check (the joystick layer cannot tell a
+  trigger from a stick without the game's ActionMap).
 - **Input let go while the pause scene is up may stay held in the paused scene** (suspected
   2026-12-13, by reading, not run; the sibling sweep of the bug above): the paused scene's own
   ActionMap gets no events while the pause scene is active, so a key, button or stick let go
@@ -2701,8 +2714,10 @@ or beside it.
 From `bugs/2026-11-24-friction-ignores-dt.md`'s sweep and the deadzone check (the deadzone itself
 replays correctly: recordings save it and it is not replay-local; a test guards that):
 
-- **Transitions filter sticks with the default deadzone:** `scene.py:178` discards stick motion
-  during transitions using `DEFAULT_DEADZONE`, not `--axis-deadzone`.
+- **Transitions filter sticks with the default deadzone:** `is_discarded_during_transition`
+  (`scenes/scene.py`) discards stick motion during transitions using `DEFAULT_DEADZONE`, not
+  `--axis-deadzone` (and not the binding's threshold: see "A transition takes a joystick-layer
+  trigger's half-way point for rest" under Input). Playback scopes no longer filter by value.
 - **`gamepad_choice.py:50` builds a bare `ActionMap()`,** ignoring the options (the deadzone among
   them).
 - **Frame-counting gameplay:** PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES` counts frames, so the

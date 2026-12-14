@@ -52,6 +52,7 @@ from glitchygames.replay.driver import DEFAULT_REPLAY_OPTIONS, ReplaySources
 from glitchygames.replay.playback import (
     PLAYBACK_EXIT_EVENT_TYPES,
     PLAYBACK_HELD_EVENT_TYPES,
+    PLAYBACK_LATEST_HELD_EVENT_TYPES,
     PlaybackOptions,
     PlaybackSources,
     find_scene_class,
@@ -114,7 +115,7 @@ from tests.world.test_gameplay_replay import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -1579,21 +1580,32 @@ class TestLiveEventsKeptThroughAPlayback:
 
 # The actions HeldInputScene binds, one per input path a release can take
 STICK_ACTION = 'move_right'
+TRIGGER_ACTION = 'accelerate'
 KEY_ACTION = 'jump'
 JOYSTICK_BUTTON_ACTION = 'fire'
 CONTROLLER_BUTTON_ACTION = 'block'
 STICK_ACTION_THRESHOLD = 0.3
+TRIGGER_ACTION_THRESHOLD = 0.5
 STAND_IN_JOYSTICK_BUTTON = 1
 STICK_FULL_RIGHT = 1.0
 STICK_AT_REST = 0.05  # Inside DEFAULT_DEADZONE (0.15): a joystick-layer stick at rest
+# Past the deadzone and short of STICK_ACTION_THRESHOLD: a drifting stick let go
+STICK_SETTLED_SHORT_OF_THE_THRESHOLD = 0.2
+STICK_PART_DOWN = 0.8
 CONTROLLER_STICK_FULL_RIGHT = 32767  # A raw SDL controller axis value
 CONTROLLER_STICK_AT_REST = 0
+# On the joystick layer a trigger rests at -1.0 and is fully pressed at 1.0 (0.0 is half way)
+JOYSTICK_TRIGGER_AT_REST = -1.0
+JOYSTICK_TRIGGER_FULLY_PRESSED = 1.0
 HAT_PUSHED_RIGHT = (1, 0)
+HAT_PUSHED_UP = (0, 1)
 HAT_CENTERED = (0, 0)
+JITTER_SAMPLES = 500
+JITTER_AMPLITUDE = 0.02  # A stick at rest wavering, well inside the deadzone
 
 
 def held_input_actions() -> ActionMap:
-    """Build an ActionMap with one action on each input path: stick, key and both buttons.
+    """Build an ActionMap with one action on each input path: stick, trigger, key and buttons.
 
     Returns:
         The ActionMap ('auto': both the joystick and controller families).
@@ -1602,6 +1614,11 @@ def held_input_actions() -> ActionMap:
     actions = ActionMap(input_mode='auto')
     actions.bind(
         STICK_ACTION, controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, STICK_ACTION_THRESHOLD)
+    )
+    actions.bind(
+        TRIGGER_ACTION,
+        controller_axis=(pygame.CONTROLLER_AXIS_TRIGGERRIGHT, TRIGGER_ACTION_THRESHOLD),
+        trigger=True,
     )
     actions.bind(KEY_ACTION, keyboard=pygame.K_SPACE)
     actions.bind(JOYSTICK_BUTTON_ACTION, joystick_button=STAND_IN_JOYSTICK_BUTTON)
@@ -1613,7 +1630,8 @@ class HeldInputScene(CountingScene):
     """A live game that keeps held input as a game does: an ActionMap fed from its events.
 
     It also keeps each hat's position from its events, as a game that reads no ActionMap for
-    the hat does (ActionMap binds no hat).
+    the hat does (ActionMap binds no hat), and every stick and hat motion it receives
+    (``motions``: its type, device, axis or hat, and value).
     """
 
     def __init__(
@@ -1625,6 +1643,7 @@ class HeldInputScene(CountingScene):
         super().__init__(options=options, groups=groups)
         self.actions = held_input_actions()
         self.hat_positions: dict[int, tuple[int, int]] = {}
+        self.motions: list[tuple[int, int, int, Any]] = []
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:
@@ -1660,14 +1679,17 @@ class HeldInputScene(CountingScene):
 
     def on_joy_axis_motion_event(self: Self, event: JoyAxisEvent) -> None:
         """Feed the stick's motion to the ActionMap."""
+        self.motions.append((event.type, event.instance_id, event.axis, event.value))
         self.actions.handle_event(event)
 
     def on_controller_axis_motion_event(self: Self, event: ControllerAxisEvent) -> None:
         """Feed the stick's motion to the ActionMap."""
+        self.motions.append((event.type, event.instance_id, event.axis, event.value))
         self.actions.handle_event(event)
 
     def on_joy_hat_motion_event(self: Self, event: JoyHatEvent) -> None:
         """Keep the hat's position."""
+        self.motions.append((event.type, event.instance_id, event.hat, tuple(event.value)))
         self.hat_positions[event.hat] = tuple(event.value)
 
 
@@ -1675,20 +1697,20 @@ def run_a_scope_between(
     *,
     tmp_path: Path,
     before: pygame.event.Event | None,
-    during: pygame.event.Event,
+    during: Sequence[pygame.event.Event],
     is_pushed: Callable[[HeldInputScene], bool],
 ) -> HeldInputScene:
     """Run a live HeldInputScene: ``before`` live, then a real scope with ``during`` in it.
 
     The scope plays a recording, as a demo or instant replay does; ``during`` arrives live in its
-    second frame. One live frame runs after the scope, so anything held for the live game has
-    been delivered.
+    second frame, in order. One live frame runs after the scope, so anything held for the live
+    game has been delivered; the scene's ``motions`` are then only those delivered in it.
 
     Args:
         tmp_path: Where the recording goes.
         before: The live event before the scope (a press, a pushed stick or hat), or None for
             nothing.
-        during: The live event during the scope (its release, or a press).
+        during: The live events during the scope (a release, a press, motion).
         is_pushed: Whether the live scene holds the input; checked after ``before`` (True after
             an event, False after None), so a press that never reached the live game cannot
             pass for a release that did.
@@ -1723,10 +1745,11 @@ def run_a_scope_between(
         if not start_playback_from_recording(manager=manager, path=recording_path, then=live_scene):
             pytest.fail('The scope never started')
         step(manager)
-        step(manager, during)
+        step(manager, *during)
         step(manager, frames=SHORT_RECORDED_FRAMES - 2)
         if manager.playback_session is not None or manager.active_scene is not live_scene:
             pytest.fail('The scope never ended back in the live scene')
+        live_scene.motions.clear()
         step(manager)
     return live_scene
 
@@ -1741,12 +1764,48 @@ def stand_in_stick_x(value: float) -> pygame.event.Event:
         The JOYAXISMOTION event.
 
     """
+    return stand_in_joystick_axis(axis=pygame.CONTROLLER_AXIS_LEFTX, value=value)
+
+
+def stand_in_joystick_axis(*, axis: int, value: float) -> pygame.event.Event:
+    """Build a motion of one of the stand-in joystick's axes (the joystick layer).
+
+    Args:
+        axis: The axis number (a trigger's too: the joystick layer numbers them alike).
+        value: The normalized position, -1.0 to 1.0.
+
+    Returns:
+        The JOYAXISMOTION event.
+
+    """
     return pygame.event.Event(
-        pygame.JOYAXISMOTION,
-        instance_id=STAND_IN_STICK.instance_id,
-        axis=pygame.CONTROLLER_AXIS_LEFTX,
-        value=value,
+        pygame.JOYAXISMOTION, instance_id=STAND_IN_STICK.instance_id, axis=axis, value=value
     )
+
+
+def stand_in_hat(position: tuple[int, int]) -> pygame.event.Event:
+    """Build a motion of the stand-in joystick's hat 0.
+
+    Returns:
+        The JOYHATMOTION event.
+
+    """
+    return pygame.event.Event(
+        pygame.JOYHATMOTION, instance_id=STAND_IN_STICK.instance_id, hat=0, value=position
+    )
+
+
+def jittering_at_rest() -> list[pygame.event.Event]:
+    """Build JITTER_SAMPLES left-stick x motions of the stand-in joystick wavering at rest.
+
+    Returns:
+        The events, the last at +JITTER_AMPLITUDE.
+
+    """
+    return [
+        stand_in_stick_x(JITTER_AMPLITUDE if sample % 2 else -JITTER_AMPLITUDE)
+        for sample in range(JITTER_SAMPLES)
+    ]
 
 
 def key_event(event_type: int) -> pygame.event.Event:
@@ -1760,12 +1819,13 @@ def key_event(event_type: int) -> pygame.event.Event:
 
 
 class TestHeldInputLetGoDuringAScope:
-    """Input held before a demo or instant replay and let go during it is not held after.
+    """After a demo or instant replay the live game's held input is the devices' real state.
 
-    Releases (key up, button up) are held through the scope for the live game. A stick or hat
-    let go is motion back to rest, a release too: held as one (scenes/scene.py
-    ``is_motion_back_to_rest``, the check a transition delivers it by). Before that it was dropped
-    with all motion, and an ActionMap stick action stayed held after a demo
+    Releases (key up, button up) are held through the scope for the live game; presses are
+    dropped. Each stick axis and hat is held as its latest value during the scope
+    (``PLAYBACK_LATEST_HELD_EVENT_TYPES``), at rest or not, and delivered once after it. Before,
+    all motion was dropped and an ActionMap stick action stayed held after a demo; then only
+    motion back to rest was held, which missed triggers, re-pushes and drifting sticks
     (bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md).
     """
 
@@ -1842,7 +1902,7 @@ class TestHeldInputLetGoDuringAScope:
         live_scene = run_a_scope_between(
             tmp_path=tmp_path,
             before=pressed,
-            during=released,
+            during=[released],
             is_pushed=lambda scene: scene.actions.is_held(action),
         )
 
@@ -1850,19 +1910,135 @@ class TestHeldInputLetGoDuringAScope:
 
     @pytest.mark.draws_frames
     def test_a_hat_pushed_before_and_centered_during_is_centered_after(self, tmp_path):
-        def hat_motion(position: tuple[int, int]) -> pygame.event.Event:
-            return pygame.event.Event(
-                pygame.JOYHATMOTION, instance_id=STAND_IN_STICK.instance_id, hat=0, value=position
-            )
-
         live_scene = run_a_scope_between(
             tmp_path=tmp_path,
-            before=hat_motion(HAT_PUSHED_RIGHT),
-            during=hat_motion(HAT_CENTERED),
+            before=stand_in_hat(HAT_PUSHED_RIGHT),
+            during=[stand_in_hat(HAT_CENTERED)],
             is_pushed=lambda scene: scene.hat_positions == {0: HAT_PUSHED_RIGHT},
         )
 
         assert live_scene.hat_positions == {0: HAT_CENTERED}
+
+    @pytest.mark.draws_frames
+    def test_a_hat_moved_through_center_ends_where_it_was_left(self, tmp_path):
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_hat(HAT_PUSHED_RIGHT),
+            during=[stand_in_hat(HAT_CENTERED), stand_in_hat(HAT_PUSHED_UP)],
+            is_pushed=lambda scene: scene.hat_positions == {0: HAT_PUSHED_RIGHT},
+        )
+
+        assert live_scene.hat_positions == {0: HAT_PUSHED_UP}
+        assert live_scene.motions == [
+            (pygame.JOYHATMOTION, STAND_IN_STICK.instance_id, 0, HAT_PUSHED_UP)
+        ]
+
+    @pytest.mark.draws_frames
+    def test_a_stick_let_go_and_pushed_again_ends_pushed(self, tmp_path):
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_stick_x(STICK_FULL_RIGHT),
+            during=[stand_in_stick_x(STICK_AT_REST), stand_in_stick_x(STICK_FULL_RIGHT)],
+            is_pushed=lambda scene: scene.actions.is_held(STICK_ACTION),
+        )
+
+        assert live_scene.actions.is_held(STICK_ACTION)
+
+    @pytest.mark.draws_frames
+    def test_a_stick_settling_short_of_the_threshold_ends_where_the_action_map_puts_it(
+        self, tmp_path
+    ):
+        """A drifting stick left past the deadzone but short of the binding's threshold.
+
+        The game's own ActionMap decides (released below its threshold): the scope delivers the
+        value the stick was left at, not a judgment of its own on where rest is.
+        """
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_stick_x(STICK_FULL_RIGHT),
+            during=[stand_in_stick_x(0.6), stand_in_stick_x(STICK_SETTLED_SHORT_OF_THE_THRESHOLD)],
+            is_pushed=lambda scene: scene.actions.is_held(STICK_ACTION),
+        )
+
+        assert not live_scene.actions.is_held(STICK_ACTION)
+        assert live_scene.actions.axis_value(STICK_ACTION) == pytest.approx(
+            STICK_SETTLED_SHORT_OF_THE_THRESHOLD
+        )
+
+    @pytest.mark.draws_frames
+    def test_a_joystick_layer_trigger_let_go_during_a_scope_ends_released(self, tmp_path):
+        """A trigger rests at -1.0 on the joystick layer: its half-way 0.1 is not a release."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_joystick_axis(
+                axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT, value=JOYSTICK_TRIGGER_FULLY_PRESSED
+            ),
+            during=[
+                stand_in_joystick_axis(axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT, value=value)
+                for value in (0.6, 0.1, -0.5, JOYSTICK_TRIGGER_AT_REST)
+            ],
+            is_pushed=lambda scene: scene.actions.is_held(TRIGGER_ACTION),
+        )
+
+        assert not live_scene.actions.is_held(TRIGGER_ACTION)
+        assert live_scene.actions.axis_value(TRIGGER_ACTION) == 0.0
+
+    @pytest.mark.draws_frames
+    def test_a_joystick_layer_trigger_pressed_during_a_scope_ends_fully_pressed(self, tmp_path):
+        """Its real state: pressed all the way, not a half-way sample taken for a release."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=None,
+            during=[
+                stand_in_joystick_axis(axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT, value=value)
+                for value in (-0.4, 0.05, 0.7, JOYSTICK_TRIGGER_FULLY_PRESSED)
+            ],
+            is_pushed=lambda scene: scene.actions.is_held(TRIGGER_ACTION),
+        )
+
+        assert live_scene.actions.is_held(TRIGGER_ACTION)
+        assert live_scene.actions.axis_value(TRIGGER_ACTION) == 1.0
+
+    @pytest.mark.draws_frames
+    def test_each_device_and_axis_keeps_its_own_latest_value(self, tmp_path):
+        """Two devices and two axes: each is held apart, in the order of its latest motion."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=None,
+            during=[
+                stand_in_stick_x(STICK_FULL_RIGHT),
+                stand_in_joystick_axis(axis=pygame.CONTROLLER_AXIS_LEFTY, value=STICK_PART_DOWN),
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=CONTROLLER_STICK_FULL_RIGHT,
+                ),
+                stand_in_stick_x(STICK_AT_REST),
+            ],
+            is_pushed=lambda scene: scene.actions.is_held(STICK_ACTION),
+        )
+
+        assert live_scene.motions == [
+            (
+                pygame.JOYAXISMOTION,
+                STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTY,
+                STICK_PART_DOWN,
+            ),
+            (
+                pygame.CONTROLLERAXISMOTION,
+                STAND_IN_PAD.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                CONTROLLER_STICK_FULL_RIGHT,
+            ),
+            (
+                pygame.JOYAXISMOTION,
+                STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                STICK_AT_REST,
+            ),
+        ]
 
     @pytest.mark.draws_frames
     @pytest.mark.expected_log(
@@ -1875,16 +2051,19 @@ class TestHeldInputLetGoDuringAScope:
         'game.input.devices',
         'Device enumeration joystick_count(None) is not in the recording; answering 1',
     )
-    def test_a_stick_let_go_during_a_scope_is_recorded_as_redelivered_and_replays(self, tmp_path):
-        """The held motion back to rest is written as the other held events are, and replays.
+    def test_a_stick_jittering_during_a_scope_is_one_delivered_and_recorded_event(self, tmp_path):
+        """500 samples of a stick let go and wavering at rest become one held event.
 
-        A session recorded across the scope holds it in the frame after the scope's
-        ``redelivered_events``, as the player's (external); a replay of the session serves it
-        there and matches every frame. The session's recording starts after the game did, so its
-        start-up device counts are not in it, and the replay's warns of each once.
+        Only the latest is delivered after the scope, once, and a session recorded across the
+        scope holds it as one record of the frame's ``redelivered_events``, as the player's
+        (external); a replay of the session sorts the scope's recorded batches again and matches
+        every frame. The session's recording starts after the game did, so its start-up device
+        counts are not in it, and the replay's warns of each once.
         """
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         held_after: dict[bool, bool] = {}
+        delivered_after: dict[bool, list[tuple[int, int, int, Any]]] = {}
+        jitter = jittering_at_rest()
 
         def play_in_the_session(manager: Any, *, is_live: bool) -> None:
             def step_with(*events: pygame.event.Event) -> None:
@@ -1905,11 +2084,13 @@ class TestHeldInputLetGoDuringAScope:
                 manager=manager, path=recording_path, then=live_scene
             )
             step(manager)
-            step_with(stand_in_stick_x(STICK_AT_REST))
+            step_with(*jitter)
             step(manager, frames=SHORT_RECORDED_FRAMES - 2)
             assert manager.playback_session is None
+            live_scene.motions.clear()
             step(manager)
             held_after[is_live] = live_scene.actions.is_held(STICK_ACTION)
+            delivered_after[is_live] = list(live_scene.motions)
 
         session_path = record_a_session_then_replay_it(
             tmp_path=tmp_path,
@@ -1919,6 +2100,11 @@ class TestHeldInputLetGoDuringAScope:
         )
 
         assert held_after == {True: False, False: False}
+        latest = jitter[-1]
+        assert delivered_after == {
+            is_live: [(pygame.JOYAXISMOTION, latest.instance_id, latest.axis, latest.value)]
+            for is_live in (True, False)
+        }
         _header, frames = recorded_trace(path=session_path)
         (redelivered,) = [
             frame[REDELIVERED_EVENTS_FIELD] for frame in frames if REDELIVERED_EVENTS_FIELD in frame
@@ -1952,17 +2138,17 @@ class TestHeldInputLetGoDuringAScope:
         ],
         ids=['joystick-stick', 'controller-stick', 'hat'],
     )
-    def test_a_stick_or_hat_pushed_during_a_scope_is_not_pushed_after(self, tmp_path, pushed):
-        """Motion away from rest is still dropped: it acts on the moment it happens in."""
+    def test_a_stick_or_hat_pushed_during_a_scope_ends_pushed(self, tmp_path, pushed):
+        """Its real state: still pushed when the scope ends, so pushed in the live game."""
 
         def is_pushed(scene: HeldInputScene) -> bool:
             return scene.actions.is_held(STICK_ACTION) or bool(scene.hat_positions)
 
         live_scene = run_a_scope_between(
-            tmp_path=tmp_path, before=None, during=pushed, is_pushed=is_pushed
+            tmp_path=tmp_path, before=None, during=[pushed], is_pushed=is_pushed
         )
 
-        assert not is_pushed(live_scene)
+        assert is_pushed(live_scene)
 
 
 # The releases among the held types: the rest of PLAYBACK_HELD_EVENT_TYPES are notifications (a
@@ -1977,8 +2163,9 @@ HELD_RELEASE_TYPES = frozenset({
 })
 # The player's actions that reach nothing while a scope plays, with why: a press ends a scope
 # only when it exits on input (PLAYBACK_EXIT_EVENT_TYPES), and the rest act on the moment they
-# happen in. Polled input (InputSnapshot: where the pointer and sticks are) is read again after
-# the scope; state a game keeps from events is not, so a release must be held, not dropped
+# happen in. Polled input (InputSnapshot: where the pointer is) is read again after the scope;
+# state a game keeps from events is not, so a release is held, never dropped, and so is where
+# each stick and hat was left (SCOPE_LATEST_HELD_EVENT_TYPES)
 SCOPE_DROPPED_EVENT_TYPES = {
     pygame.MOUSEMOTION: 'motion: the polled pointer is read again after the scope',
     pygame.MOUSEWHEEL: 'a scroll acts when it happens, as a press does',
@@ -1998,15 +2185,15 @@ SCOPE_DROPPED_EVENT_TYPES = {
     pygame.MIDIOUT: 'sorted by its message, as MIDIIN',
     pygame.SYSWMEVENT: "the window system's raw messages, a stream the game opted into",
 }
-# The player's stick and hat motion during a scope, sorted by its value
-# (``is_motion_back_to_rest``, the check transitions use), with why
-SCOPE_SORTED_BY_VALUE_EVENT_TYPES = {
+# The player's stick and hat motion during a scope, with why: the latest value of each axis or
+# hat of each device is held (PLAYBACK_LATEST_HELD_EVENT_TYPES; the owner, 2026-12-13: it
+# replaces holding only motion back to rest), so the live game ends in the device's real state
+SCOPE_LATEST_HELD_EVENT_TYPES = {
     pygame.JOYAXISMOTION: (
-        'back to rest (inside DEFAULT_DEADZONE) is a release: held; other motion acts on the '
-        'moment it happens in: dropped'
+        "where each axis was left, a trigger's too: the game's ActionMap judges it, as live"
     ),
     pygame.CONTROLLERAXISMOTION: 'as JOYAXISMOTION',
-    pygame.JOYHATMOTION: 'centered (0, 0) is a release: held; pushed acts on the moment: dropped',
+    pygame.JOYHATMOTION: 'where each hat was left, centered or pushed',
 }
 # What happens to the player's QUIT during a scope: it is kept, and quits the game
 SCOPE_KEPT_EVENT_TYPES = frozenset({pygame.QUIT})
@@ -2053,7 +2240,7 @@ class TestEveryLiveEventHasARuleDuringAScope:
             'exits': PLAYBACK_EXIT_EVENT_TYPES,
             'kept': SCOPE_KEPT_EVENT_TYPES,
             'dropped': frozenset(SCOPE_DROPPED_EVENT_TYPES),
-            'sorted by value': frozenset(SCOPE_SORTED_BY_VALUE_EVENT_TYPES),
+            'latest held': PLAYBACK_LATEST_HELD_EVENT_TYPES,
         }
         routed_types = sdl_event_types() - set(DELIBERATELY_IGNORED_EVENT_TYPES)
 
@@ -2067,6 +2254,10 @@ class TestEveryLiveEventHasARuleDuringAScope:
         assert {
             event_name: names for event_name, names in rules_by_type.items() if len(names) != 1
         } == {}
+
+    def test_the_latest_held_reasons_name_the_engines_latest_held_types(self):
+        """The table's reasons are for exactly the types the scope holds as their latest value."""
+        assert set(SCOPE_LATEST_HELD_EVENT_TYPES) == PLAYBACK_LATEST_HELD_EVENT_TYPES
 
     def test_no_notification_is_among_the_dropped(self):
         """The dropped are the player's actions: no device, window or app notification."""
@@ -2091,7 +2282,7 @@ class TestEveryLiveEventHasARuleDuringAScope:
             sdl_event_types()
             - set(DELIBERATELY_IGNORED_EVENT_TYPES)
             - set(SCOPE_DROPPED_EVENT_TYPES)
-            - set(SCOPE_SORTED_BY_VALUE_EVENT_TYPES)
+            - PLAYBACK_LATEST_HELD_EVENT_TYPES
             - PLAYBACK_EXIT_EVENT_TYPES
             - SCOPE_KEPT_EVENT_TYPES
             - HELD_RELEASE_TYPES
