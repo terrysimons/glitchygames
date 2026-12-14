@@ -107,24 +107,30 @@ it once as it is handed back, before its next frame
   pressed on the pause screen, and the game must never see it held. A key or button pressed on
   the pause screen and still down at the resume is not held in the game; a stick or hat is in
   the device's state.
-- **How it arrives:** device changes first (`on_input_device_added`/`removed`), then the input in
-  order, through the scene's usual handlers (`on_key_up_event`, `on_joy_button_up_event`, ...);
-  a mouse release reaches the button's own handler (`on_left_mouse_button_up_event`, ...), then
-  `on_mouse_button_up_event`, as the mouse manager gives it. No drop event is made.
-- **When:** in `Scene.unpause()`, before `switch_to_scene(self)`, or, for a dialog that switches
-  back itself, in `SceneManager._unpause_scene`. A scene that overrides `unpause` must call
-  `super().unpause()` (`tests/test_unpause_overrides_call_super.py`).
-- **Who opens a takeover:** setting `next_scene` to a takeover scene marks the scene setting it
-  as the one waiting (`Scene.next_scene` is a property). A takeover that opens another passes the
-  waiting scene on.
+- **How it arrives:** in the order it arrived, device changes (`on_input_device_added`/`removed`)
+  in their place among the input, through the scene's usual handlers (`on_key_up_event`,
+  `on_joy_button_up_event`, ...). A mouse release reaches the button's own handler
+  (`on_left_mouse_button_up_event`, ...), then `on_mouse_button_up_event`, as the mouse manager
+  gives it, but the base scene does not hit-test it against its sprites: the pointer's position
+  belonged to the takeover's screen. No drop event is made: a drag the scene began and the
+  player ended over the takeover ends as the button's release only.
+- **When:** once per hand-back, in `Scene.unpause()`, before `switch_to_scene(self)`, or, for a
+  dialog that switches back itself or a transition back, in `SceneManager._unpause_scene`. A
+  takeover a delivered event asks for (a game that pauses on a release) registers anew and keeps
+  its own input. A scene that overrides `unpause` must call `super().unpause()`
+  (`tests/test_unpause_overrides_call_super.py`).
+- **Who opens a takeover:** however it begins (setting `next_scene`, `switch_to_scene` or
+  `transition_to`), one registration path (`Scene.wait_behind_takeover`) marks the scene it
+  covers as the one waiting. A takeover that opens another passes the waiting scene on. A debug
+  key (F3, F4) pressed during the takeover is a press like any other: its release is not kept.
 - **Replays:** what is kept is worked out from the dispatched events, which a replay serves
   the same, so nothing more is recorded and a recording replays the same way.
 
 `ActionMap.just_pressed` and `just_released` stay set until the scene's next `begin_frame()`
 (in `dt_tick`), so a release delivered at a hand-back meets the edges of the frame before the
-pause. An event handler reads an edge only together with the event's own action
-(`get_action(event) == 'pause'`), or reads edges in `dt_tick`
-(`tests/test_frame_edge_reads_in_event_handlers.py`).
+pause. An event handler reads an edge only joined by `and` to the event being that action
+(`actions.get_action(event) == 'pause' and actions.just_released('pause')`), or reads edges in
+`dt_tick` (`tests/test_frame_edge_reads_in_event_handlers.py`).
 
 ### The proxy layers
 

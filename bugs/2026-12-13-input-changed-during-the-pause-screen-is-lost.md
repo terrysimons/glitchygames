@@ -77,7 +77,8 @@
     `ConfirmationDialogScene`): covered, both hand-backs (`next_scene` and an immediate
     `switch_to_scene`), and a dialog opening another. The delete dialogs leave key repeat on:
     bugs/2026-12-13-input-box-leaves-key-repeat-on.md (not fixed here).
-  - Device unplugged or plugged in while paused: covered (the invariant's unplugged cases and the plugged-in test).
+  - Device unplugged or plugged in while paused: covered (the invariant's unplugged cases, the
+    plugged-in test and the arrival-order test).
     Zombies' `RosterScene.unpause` work-around (`_drop_pads_no_longer_connected`, #215) is now
     redundant; it stays until the owner removes it (plans/future-work.md).
   - Frame-edge flags read in an event handler (the re-pause above): PaddleSlap was the only
@@ -87,9 +88,11 @@
     (`replay/playback.py`; bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md).
   - Transitions: covered for the arriving scene (`is_discarded_during_transition` delivers
     releases and motion back to rest). The trigger flaw stays a to-do (plans/future-work.md).
-    An unpause through a transition: the kept input is delivered before `switch_to_scene`
-    starts the ride, so it is covered by construction (not in the invariant: no takeover in the
-    repository resumes through a transition today).
+    A hand-back through a transition (`transition_to` the paused scene) does not call
+    `unpause()`: `_start_transition` hands the scene back through `_unpause_scene`, which
+    delivers. Covered: the invariant's `pause-screen-then-transition-back` path (no takeover in
+    the repository resumes that way today). A takeover begun by a direct `switch_to_scene` or
+    `transition_to` registers through the same path as `next_scene` (covered).
   - Game-over screens and every game's scene switches (PaddleSlap, Brave Adventurer, Clockwork
     Keep, Mr. Muncher, Zombies): covered by construction. Each switches to a new scene instance
     with a new `ActionMap`, so nothing held is carried over (grep of `switch_to_scene` and
@@ -137,24 +140,31 @@
   presses made during a takeover never reach the scene behind (the resume key itself is
   pressed there), as in transitions and scopes; sticks and hats end in the device's state.
 - **Solution** (option 1, in the base `Scene`, the owner's shape):
-  - `Scene.next_scene` is a property. Setting it to a takeover scene (`PAUSES_PREVIOUS_SCENE`)
-    makes this scene the waiting one and the takeover its keeper (`_scene_behind`); a takeover
-    opening another takeover (a confirmation dialog opening an input dialog) passes on the
-    scene behind it and the presses it has seen. Every takeover in the repository opens this
-    way (`Scene.pause`, Bitmappy's dialogs, the quit prompt).
+  - One registration path, `Scene.wait_behind_takeover`: the `next_scene` setter calls it when
+    set to a takeover scene (`PAUSES_PREVIOUS_SCENE`), and `SceneManager._leave_current_scene`
+    as it switches or transitions to one (a second call for the same takeover does nothing;
+    the owner's ruling, review round 1). It makes the scene the waiting one and the takeover
+    its keeper (`_scene_behind`); a takeover opening another (a confirmation dialog opening an
+    input dialog) passes on the scene behind it and the presses it has seen.
   - While a takeover is active, `SceneManager` shows each input event to
     `Scene.keep_input_for_scene_behind` before the takeover's own handler (key down explicitly,
-    every other `on_*_event` through `__getattr__`), and device changes to
-    `keep_device_change_for_scene_behind`. Kept: the release of a key, mouse button, joystick
-    button or controller button whose press the takeover never saw; the latest value of each
-    stick axis and hat (`replay/playback.py`'s `hold_latest_control`, the playback scope's rule,
-    now public and shared, not copied); each device added or removed. Presses are only noted.
-  - The waiting scene gets them once, in order (device changes first), through
-    `Scene.receive_input_kept_while_away`: `Scene.unpause()` calls it before
-    `switch_to_scene(self)`, and `SceneManager._unpause_scene` calls it for a dialog that
-    switches back itself (a second call finds nothing). A kept mouse release reaches the
-    button's own handler, then the generic one, as `MouseEventManager` gives it. Every
-    `unpause` override must call `super().unpause()` (`tests/test_unpause_overrides_call_super.py`).
+    before the debug overlay's F3/F4, every other `on_*_event` through `__getattr__`), and
+    device changes to `keep_device_change_for_scene_behind`. Kept: the release of a key, mouse
+    button, joystick button or controller button whose press the takeover never saw; the latest
+    value of each stick axis and hat (`replay/playback.py`'s `hold_latest_control`, the playback
+    scope's rule, now public and shared, not copied); each device added or removed. Presses are
+    only noted.
+  - The waiting scene gets them once, through `Scene.receive_input_kept_while_away`, which
+    ends the registration and takes what was kept before delivering it, in arrival order
+    (device changes in their place, so nothing of a device comes after its removal).
+    `Scene.unpause()` calls it before `switch_to_scene(self)`; `SceneManager._unpause_scene`
+    calls it for a dialog that switches back itself or a transition back, naming the takeover
+    it leaves, so after `unpause()` it delivers nothing, even when a delivered event asked for
+    a new takeover (which registered anew and keeps its own). A kept mouse release reaches the
+    button's own handler, then the generic one, as `MouseEventManager` gives it, but the base
+    scene does not hit-test it against its sprites (the pointer's position was the takeover's:
+    the owner's ruling, review round 1), and no drop event is made. Every `unpause` override
+    must call `super().unpause()` (`tests/test_unpause_overrides_call_super.py`).
   - Recordings stay deterministic: what is kept is computed from the dispatched events, which
     a replay serves the same, so nothing new is recorded and every golden and bundled demo
     replays unchanged (`uv run glitchygames verify`: 19 of 19, 8 goldens and 11 demos).
@@ -166,12 +176,28 @@
   - `TestInputChangedWhileThePauseScreenIsUp`: the 9 strict xfails now pass, marks removed; the
     "pressed during" test's docstring states the owner's rule.
   - `TestEveryHandBackEndsInTheDevicesRealState`: the class invariant. Every hand-back path
-    (the pause screen; the input, delete-animation, delete-frame and confirmation dialogs; a
-    confirmation dialog then an input dialog) times every input kind (key, mouse button,
-    joystick and controller buttons, both sticks, the hat) times let go / pushed / unplugged
-    during, 114 cases: the game ends in the devices' state. Plant "skip the delivery": 90 fail
-    (the other 24 are presses made during, which are never delivered), with the 9 triage tests,
-    the 4 mouse tests, the replay test and one of PaddleSlap's.
+    (the pause screen, resumed or left by a transition back; the input, delete-animation,
+    delete-frame and confirmation dialogs; a confirmation dialog then an input dialog) times
+    every input kind (key, mouse button, joystick and controller buttons, both sticks, the hat)
+    times let go / pushed / unplugged during, 133 cases. Each change is several events (a
+    button let go, pressed and let go; a stick through four values; moves, then the device
+    unplugged), and the game's view after the hand-back (held actions, the stick action's
+    value, each axis's and hat's raw value, the mouse buttons, the devices) must equal that of
+    a new game run through the same input with no takeover, without the presses made during it
+    and their releases. Plants (review round 1): "first value wins" fails 63, "wrong axis value"
+    (a delivered joystick value halved) fails 21, "devices first" fails the 21 unplugged stick
+    and hat cases; "skip the delivery" fails 144 tests of the file. The first version (114 cases, one event each, a yes/no check) failed 90
+    under "skip the delivery".
+  - `TestTheHandBackDelivery` (review round 1, each failing before its fix): each hand-back
+    path delivers once; a takeover a delivered release asks for (the review's probe) keeps its
+    own input (it fails only with both guards planted off: the takeover named at
+    `_unpause_scene` and the registration at the switch, which also re-registers); a stick
+    moved then its pad unplugged arrive in that order; a direct
+    `switch_to_scene` and a `transition_to` to the pause screen keep input; F3 and F4 pressed on
+    the pause screen have no release delivered; a kept mouse release is not hit-tested against
+    the game's sprites. The F3/F4 test passed before the change: the keyboard manager's chord
+    event (`on_key_chord_down_event`, through `__getattr__`) already noted the press. Its plant
+    (note after the overlay and no chord note) fails it.
   - `test_a_device_plugged_in_during_is_the_games_after`, on every hand-back path: a stick
     plugged back in during the takeover is the game's after. Plant "drop device additions":
     all 6 fail.
@@ -183,8 +209,11 @@
     after the resume; a key-up in the resuming batch does not pause again. Plant PaddleSlap's
     old check: both fail.
   - `tests/test_frame_edge_reads_in_event_handlers.py`: no `on_*_event` handler reads
-    `just_pressed`/`just_released` but in a condition that names the event's own action. Plant
-    PaddleSlap's old check: it fails.
+    `just_pressed(action)`/`just_released(action)` unless joined by `and` to the handler's event
+    being that action (`get_action(event) == action`, `action in get_actions(event)`, or a
+    local name assigned one). Plants: PaddleSlap's old check, and the review's
+    `get_action(event) is None or just_released('pause')`, each fail it; the old, looser rule
+    accepted the `or`, another action and another event's lookup.
   - `TestAPausedSceneStaysSetUp`: unpausing forgets key presses, checked by its effect (a
     recorded Q's release does not quit), not by call count. Plant: remove both forgets, it fails.
 - **Reporter**: the round-1 re-review of the route-events branch (suspected by reading, in the
