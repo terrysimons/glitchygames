@@ -18,12 +18,17 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import functools
 import os
 import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pygame
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The SDL core library's file name in each wheel layout, never SDL2_mixer, SDL2_ttf or SDL2_image
 SDL_LIBRARY_NAME = re.compile(r'^(lib)?SDL2(?![_a-zA-Z])')
@@ -117,18 +122,17 @@ def sdl_library_in_wheel_folders(*, package: Path) -> Path | None:
     return None
 
 
-def sdl_text_input_is_active() -> bool | None:
-    """Ask SDL whether text input is active.
+@functools.cache
+def _text_input_function() -> Callable[[], int]:
+    """Find the library and its ``SDL_IsTextInputActive``, once per process (a failure is not kept).
 
     Returns:
-        True or False as SDL answers, or None only when the explicit skip flag is set.
+        The function, called with no arguments.
 
     Raises:
-        SdlProbeError: The library cannot be found or called, and the skip flag is not set.
+        SdlProbeError: The library cannot be found or called.
 
     """
-    if probe_skip_reason() is not None:
-        return None
     library_path = loaded_sdl_library() or sdl_library_in_wheel_folders(
         package=Path(pygame.__file__).resolve().parent
     )
@@ -145,4 +149,22 @@ def sdl_text_input_is_active() -> bool | None:
         raise SdlProbeError(message) from error
     function.restype = ctypes.c_int
     function.argtypes = []
-    return bool(function())
+    return function
+
+
+def text_input_function_cache_clear() -> None:
+    """Forget the found library (a test that makes it unfindable)."""
+    _text_input_function.cache_clear()
+
+
+def sdl_text_input_is_active() -> bool | None:
+    """Ask SDL whether text input is active.
+
+    Returns:
+        True or False as SDL answers, or None only when the explicit skip flag is set (the
+        library not being found or callable raises ``SdlProbeError`` otherwise).
+
+    """
+    if probe_skip_reason() is not None:
+        return None
+    return bool(_text_input_function()())

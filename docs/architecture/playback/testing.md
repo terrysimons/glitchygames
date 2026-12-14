@@ -339,6 +339,7 @@ drivers, the owner's Mac). Every ordinary run keeps the files' order (`-p no:ran
 - The test session reads `GLITCHYGAMES_TEST_ORDER`: unset or `fixed` keeps the files' order;
   `roll` flips a coin for fixed or shuffled and, for shuffled, draws a seed; a number shuffles
   with that seed. Anything else stops the run (`noxfile.choose_suite_order`).
+- `GLITCHYGAMES_SDL_PROBE_UNAVAILABLE`, set to a reason, makes the text input probe (`tests/sdl_text_input_probe.py`) skip, where SDL's library cannot be found or called. Unset, not finding the library the process loaded (`/proc/self/maps` on Linux, dyld's images on macOS, then the wheel's `pygame.libs`, `pygame_ce.libs` and `.dylibs` folders) fails the tests and the leaked-state guard. Nothing sets it today.
 - CircleCI's test jobs (macOS, Linux, Windows, the Raspberry Pi) set `roll`, so each machine of
   each job rolls for itself. On CircleCI nothing is drawn: SHA-256 of the workflow's workspace
   ID (`CIRCLE_WORKFLOW_WORKSPACE_ID`), the job and the machine index gives the coin and the seed.

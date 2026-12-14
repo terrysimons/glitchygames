@@ -98,7 +98,7 @@ def bitmap_editor() -> BitmapEditorScene:
 
 
 @pytest.fixture
-def widgets_let_go_of_the_focus(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+def widgets_let_go_of_the_focus() -> Generator[None]:
     """A test that ends with a widget holding the focus has it deactivate, like a scene's cleanup.
 
     Asked for by the test classes that open dialogs or text boxes and end with them focused
@@ -109,4 +109,4 @@ def widgets_let_go_of_the_focus(monkeypatch: pytest.MonkeyPatch) -> Generator[No
     Yields:
         None, while the test runs.
     """
-    yield from input_focus.widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+    yield from input_focus.widgets_let_go_of_the_focus()

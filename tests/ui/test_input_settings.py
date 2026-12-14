@@ -63,29 +63,14 @@ class SceneWithABoxParentsRect(Scene):
     boxes: list[InputBox]
 
 
-class LeftScene(Scene):
-    """One side of a diamond of scene classes."""
-
-
-class RightScene(Scene):
-    """The other side of a diamond of scene classes."""
-
-
-class DiamondScene(LeftScene, RightScene):
-    """A scene class both sides list as a subclass (reached twice when classes are listed)."""
+class CarefulScene(SceneWithABoxParentsRect):
+    """A scene whose cleanup deactivates the box it opened."""
 
     cleanups_run = 0
 
     def cleanup(self):
-        """Count the run."""
-        type(self).cleanups_run += 1
-
-
-class CarefulScene(SceneWithABoxParentsRect):
-    """A scene whose cleanup deactivates the box it opened."""
-
-    def cleanup(self):
         """Let go of the box's focus, as a real scene's cleanup does."""
+        self.cleanups_run += 1
         for box in self.boxes:
             box.deactivate()
 
@@ -280,10 +265,10 @@ class TestTheGameChangesItsOwnSettingsWhileAWidgetHoldsTheFocus:
 class TestTheCleanUpHelper:
     """glitchygames.testing.input_focus: what a test class that ends focused asks for."""
 
-    def test_each_holder_is_deactivated_by_its_own_method(self, game_input, monkeypatch):
+    def test_each_holder_is_deactivated_by_its_own_method(self, game_input):
         box = InputBox(x=1, y=1, width=50, height=20, name='cleaned-up')
         box.activate()
-        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
 
         assert list(cleanup) == []
@@ -291,10 +276,10 @@ class TestTheCleanUpHelper:
         assert box.is_active is False
         assert game_input.current_scenario() == game_input.scenario
 
-    def test_a_holder_without_a_deactivate_method_is_released(self, game_input, monkeypatch):
+    def test_a_holder_without_a_deactivate_method_is_released(self, game_input):
         widget = Widget()
         gain_input_focus(holder=widget, delay=200, text_input=True)
-        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
 
         assert list(cleanup) == []
@@ -302,28 +287,24 @@ class TestTheCleanUpHelper:
         assert holds_input_focus(holder=widget) is False
         assert game_input.current_scenario() == game_input.scenario
 
-    def test_a_widget_whose_scene_cleaned_up_properly_is_not_a_failure(
-        self, game_input, monkeypatch
-    ):
+    def test_a_widget_whose_scene_cleans_up_properly_is_let_go_of(self, game_input):
         scene = CarefulScene()
         scene.boxes = [InputBox(x=1, y=1, width=50, height=20, name='kept-in-order', parent=scene)]
         scene.boxes[0].activate()
-        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
-        scene.cleanup()
 
         assert list(cleanup) == []
+
+        assert scene.cleanups_run == 1
         assert game_input.current_scenario() == game_input.scenario
 
-    def test_a_widget_still_held_after_its_scenes_cleanup_fails_naming_it(
-        self, game_input, monkeypatch
-    ):
+    def test_a_widget_still_held_after_its_scenes_cleanup_fails_naming_it(self, game_input):
         scene = ForgetfulScene()
         box = InputBox(x=1, y=1, width=50, height=20, name='forgotten-box', parent=scene)
         box.activate()
-        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
-        scene.cleanup()
 
         with pytest.raises(InputFocusLeftHeldError, match="InputBox 'forgotten-box'"):
             list(cleanup)
@@ -332,49 +313,61 @@ class TestTheCleanUpHelper:
         assert holds_input_focus(holder=box) is False
         assert game_input.current_scenario() == game_input.scenario
 
-    def test_a_widget_whose_scene_never_cleaned_up_is_let_go_of(self, game_input, monkeypatch):
-        scene = ForgetfulScene()
-        box = InputBox(x=1, y=1, width=50, height=20, name='scene-still-running', parent=scene)
+    def test_a_scene_with_two_held_widgets_is_cleaned_up_once(self, game_input):
+        scene = CarefulScene()
+        scene.boxes = [
+            InputBox(x=1, y=1, width=50, height=20, name='first', parent=scene),
+            InputBox(x=1, y=30, width=50, height=20, name='second', parent=scene),
+        ]
+        for box in scene.boxes:
+            box.activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        assert list(cleanup) == []
+
+        assert scene.cleanups_run == 1
+
+    def test_a_widget_without_a_scene_in_its_parent_chain_is_released(self, game_input):
+        box = InputBox(x=1, y=1, width=50, height=20, name='no-scene', parent=Widget())
         box.activate()
-        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
 
         assert list(cleanup) == []
 
         assert box.is_active is False
+        assert game_input.current_scenario() == game_input.scenario
 
-    def test_a_widget_reached_through_another_widget_finds_its_scene(self, game_input, monkeypatch):
+    def test_a_widget_reached_through_another_widget_finds_its_scene(self, game_input):
         scene = ForgetfulScene()
         outer = Widget()
         outer.parent = scene
         box = InputBox(x=1, y=1, width=50, height=20, name='nested', parent=outer)
         box.activate()
-        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+        cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
-        scene.cleanup()
 
         with pytest.raises(InputFocusLeftHeldError, match="InputBox 'nested'"):
             list(cleanup)
 
-    def test_a_scene_class_reached_twice_is_wrapped_once(self, monkeypatch):
-        DiamondScene.cleanups_run = 0
-        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
+    def test_it_patches_nothing_and_leaves_an_earlier_patch_as_it_was(self, monkeypatch):
+        """A cleanup patched before the fixture stays exactly that patch; no wrapper remains."""
+        original = vars(ForgetfulScene)['cleanup']
+
+        def patched_by_the_test(scene):
+            del scene
+
+        monkeypatch.setattr(ForgetfulScene, 'cleanup', patched_by_the_test)
+        cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
-
-        DiamondScene().cleanup()
-
-        assert DiamondScene.cleanups_run == 1
-        assert list(cleanup) == []
-
-    def test_the_patched_cleanups_are_put_back(self, game_input, monkeypatch):
-        before = ForgetfulScene.cleanup
-        cleanup = widgets_let_go_of_the_focus(monkeypatch=monkeypatch)
-        next(cleanup)
-        assert ForgetfulScene.cleanup is not before
+        assert vars(ForgetfulScene)['cleanup'] is patched_by_the_test
 
         list(cleanup)
 
-        assert ForgetfulScene.cleanup is before
+        assert vars(ForgetfulScene)['cleanup'] is patched_by_the_test
+        monkeypatch.undo()
+        assert vars(ForgetfulScene)['cleanup'] is original
 
     def test_held_widgets_are_named_for_a_failure_message(self, game_input):
         box = InputBox(x=1, y=1, width=50, height=20, name='the-box')
@@ -456,9 +449,20 @@ class TestTheProbeFindsSdl:
         mocker.patch.object(sdl_text_input_probe, 'loaded_sdl_library', return_value=None)
         mocker.patch.object(sdl_text_input_probe, 'sdl_library_in_wheel_folders', return_value=None)
         monkeypatch.delenv(SKIP_ENVIRONMENT_VARIABLE, raising=False)
+        sdl_text_input_probe.text_input_function_cache_clear()
 
         with pytest.raises(SdlProbeError, match='SDL library'):
             sdl_text_input_is_active()
+
+    def test_the_library_is_looked_for_once_per_process(self, mocker):
+        sdl_text_input_probe.text_input_function_cache_clear()
+        looked = mocker.spy(sdl_text_input_probe, 'loaded_sdl_library')
+
+        first = sdl_text_input_is_active()
+        second = sdl_text_input_is_active()
+
+        assert first is second is True
+        assert looked.call_count == 1
 
     def test_the_explicit_flag_is_the_only_skip(self, mocker, monkeypatch):
         mocker.patch.object(sdl_text_input_probe, 'loaded_sdl_library', return_value=None)

@@ -2082,6 +2082,8 @@ class TestInputDialogConfirmEvent:
         dialog.on_confirm_event(event=_mouse_up((0, 0)), trigger=dialog.confirm_button)
 
         assert scene.next_scene is previous_scene
+        # The scene owns another dialog; this one is the test's own, so the test lets go of it
+        dialog.input_box.deactivate()
 
     def test_confirm_event_without_parent(self, caplog):
         """With no parent, a confirm is only logged."""
@@ -2104,6 +2106,8 @@ class TestInputDialogCancelEvent:
         dialog.on_cancel_event(event=_mouse_up((0, 0)), trigger=dialog.cancel_button)
 
         assert scene.next_scene is previous_scene
+        # The scene owns another dialog; this one is the test's own, so the test lets go of it
+        dialog.input_box.deactivate()
 
     def test_cancel_event_without_parent(self, caplog):
         """With no parent, a cancel is only logged."""
