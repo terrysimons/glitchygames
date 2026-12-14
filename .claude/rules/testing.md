@@ -28,3 +28,20 @@ counts. The ways out, as the failure message says:
 
 The guard fires only where the module is not yet loaded (a test alone, or first on a worker), so
 check a platform-faking test alone: `uv run pytest -n 0 --dummy-only --no-cov path::test`.
+
+## Live frames take a fixed frame time
+
+The harness pins the live frame-time door (`LiveSources.frame_seconds`) to `FRAME_SECONDS`
+(1/60 s) for every test, from its setup's start to its teardown's end (`tests/live_frame_time.py`):
+every live loop a test runs in process (`start()`, `begin_frames`/`run_frame_step`,
+`GameHost.run_async`, the playback tests' `step_finishing`) takes it, so a slow frame on a busy
+machine draws what a quick one does (bugs/2026-12-13-live-test-frames-run-on-measured-frame-time.md).
+A replay's frames still take the recording's dt, and a test's own pin goes over the harness's.
+
+- A test about real frame timing marks itself `@pytest.mark.measured_frame_time(reason=...)`:
+  its live frames take their measurement. One that also draws (`draws_frames`) must be marked
+  `frames_vary(reason=...)`, or the harness fails it at setup; so must a reason be given.
+- A test that needs other live frame times pins the door itself
+  (`mocker.patch.object(LiveSources, 'frame_seconds', ...)`, or `step_finishing`'s
+  `live_frame_seconds=`); it needs no pin for `FRAME_SECONDS`.
+- Not covered: a game a test runs in a child process measures its own frames.
