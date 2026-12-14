@@ -15,6 +15,7 @@ import pytest
 from glitchygames import code_tree
 from glitchygames.code_tree import (
     CodeTreePaths,
+    LandedHistoryError,
     commit_code_tree,
     commit_has_landed,
     landed_commits,
@@ -525,9 +526,15 @@ def test_landed_commits_lists_every_commit_on_the_landed_ref_with_its_date(repos
         )
 
 
-def test_landed_commits_is_empty_without_the_landed_ref(repository):
-    """A fresh clone may lack the ref: nothing has landed."""
-    assert landed_commits(repository=repository, landed_ref=LANDED_REF) == {}
+def test_landed_commits_refuses_a_missing_landed_ref_naming_it(repository):
+    """A fresh clone may lack the ref: refused, never read as nothing having landed."""
+    with pytest.raises(LandedHistoryError, match=f'{LANDED_REF}.*git fetch'):
+        landed_commits(repository=repository, landed_ref=LANDED_REF)
+
+
+def test_both_landed_history_refusals_are_runtime_errors(repository):
+    """So a caller that catches git failures broadly still catches them."""
+    assert issubclass(LandedHistoryError, RuntimeError)
 
 
 def test_landed_commits_refuses_a_shallow_clone(repository, tmp_path_factory):
@@ -540,7 +547,7 @@ def test_landed_commits_refuses_a_shallow_clone(repository, tmp_path_factory):
         arguments=['clone', '--quiet', '--depth', '1', repository.as_uri(), str(shallow)],
     )
 
-    with pytest.raises(RuntimeError, match='--unshallow'):
+    with pytest.raises(LandedHistoryError, match='--unshallow'):
         landed_commits(repository=shallow, landed_ref='origin/HEAD')
 
 
@@ -563,7 +570,7 @@ def test_landed_commits_refuses_a_shallow_clone_before_looking_for_the_ref(
         arguments=['clone', '--quiet', '--depth', '1', repository.as_uri(), str(shallow)],
     )
 
-    with pytest.raises(RuntimeError, match='--unshallow'):
+    with pytest.raises(LandedHistoryError, match='--unshallow'):
         landed_commits(repository=shallow, landed_ref='upstream/missing')
 
 

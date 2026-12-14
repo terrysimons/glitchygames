@@ -26,6 +26,7 @@ import pygame
 import pytest
 
 from glitchygames.__main__ import PYGAME_BANNER_VARIABLE
+from glitchygames.code_tree import LandedHistoryError
 from glitchygames.exit_codes import ExitCode
 from glitchygames.machine_state import MachineState, PowerSource
 from glitchygames.process import OutputCapture, run_command
@@ -664,7 +665,7 @@ def test_a_missing_landed_ref_is_refused_naming_it_never_every_row_dropped(
         project_root=clone, settings=settings, pending_path=tmp_path / 'no-pending.jsonl'
     )
 
-    with pytest.raises(RuntimeError, match='origin/no-such-branch') as refusal:
+    with pytest.raises(LandedHistoryError, match='origin/no-such-branch') as refusal:
         merged_ledger(ledger=inputs, include_uncommitted_changes=include_uncommitted_changes)
 
     assert 'git fetch' in str(refusal.value)
@@ -687,6 +688,29 @@ def test_a_missing_landed_ref_is_unusable_input_on_the_command(tmp_path, capsys)
 
     assert status == ExitCode.UNUSABLE_INPUT
     assert 'origin/no-such-branch' in capsys.readouterr().err
+    assert not (tmp_path / 'pages').exists()
+
+
+def test_a_shallow_clone_is_unusable_input_naming_the_fix(tmp_path, capsys):
+    """Row files in a shallow clone: the command says how to fetch the history, writes no pages."""
+    clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
+    shallow = tmp_path / 'shallow'
+    git(
+        repository=tmp_path,
+        arguments=['clone', '--quiet', '--depth', '1', clone.as_uri(), str(shallow)],
+    )
+    (shallow / 'pyproject.toml').write_text(STAND_IN_PYPROJECT, encoding='utf-8')
+
+    status = command.main([
+        'performance-pages',
+        str(tmp_path / 'pages'),
+        '--published',
+        '--project-root',
+        str(shallow),
+    ])
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert 'git fetch --unshallow' in capsys.readouterr().err
     assert not (tmp_path / 'pages').exists()
 
 

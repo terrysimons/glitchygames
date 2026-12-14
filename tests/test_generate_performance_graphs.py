@@ -33,6 +33,7 @@ from scripts.generate_performance_graphs import (
     published_ledger_path,
 )
 
+from glitchygames.code_tree import LandedHistoryError
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_history import FrameTimeSummary
 from glitchygames.recording_metrics import (
@@ -357,6 +358,41 @@ def test_the_mkdocs_hook_stops_the_build_when_a_file_cannot_be_written(tmp_path,
         mkdocs_hooks.generate_performance_graphs()
 
 
+def hook_in(*, project: Path, tmp_path: Path, mocker, settings=None) -> None:
+    """Point the docs script the mkdocs hook loads at a project (published, as a deploy)."""
+    performance_script = mkdocs_hooks.load_performance_script()
+    mocker.patch.object(performance_script, 'PROJECT_ROOT', project)
+    mocker.patch.object(performance_script, 'METRICS_DIR', tmp_path / 'metrics')
+    mocker.patch.object(performance_script, 'PENDING_LEDGER_PATH', tmp_path / 'none.jsonl')
+    if settings is not None:
+        mocker.patch.object(performance_script, 'PROJECT_SETTINGS', settings)
+    mocker.patch.object(mkdocs_hooks.BUILD_STATE, 'command', None)
+
+
+def test_the_mkdocs_hook_stops_the_build_without_the_landed_ref(tmp_path, mocker):
+    """No origin/main: a PluginError naming it, not a traceback."""
+    clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
+    settings = PROJECT_SETTINGS.model_copy(update={'landed_ref': 'origin/no-such-branch'})
+    hook_in(project=clone, tmp_path=tmp_path, mocker=mocker, settings=settings)
+
+    with pytest.raises(PluginError, match='origin/no-such-branch'):
+        mkdocs_hooks.generate_performance_graphs()
+
+
+def test_the_mkdocs_hook_stops_the_build_on_a_shallow_clone(tmp_path, mocker):
+    """A shallow checkout: a PluginError naming git fetch --unshallow, not a traceback."""
+    clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
+    shallow = tmp_path / 'shallow'
+    git(
+        repository=tmp_path,
+        arguments=['clone', '--quiet', '--depth', '1', clone.as_uri(), str(shallow)],
+    )
+    hook_in(project=shallow, tmp_path=tmp_path, mocker=mocker)
+
+    with pytest.raises(PluginError, match='--unshallow'):
+        mkdocs_hooks.generate_performance_graphs()
+
+
 def clone_with_measured_rows(*, tmp_path: Path) -> tuple[Path, LedgerRow, LedgerRow, str]:
     """Commit a code change carrying two row files: one of a main commit, one of a branch's.
 
@@ -413,7 +449,7 @@ def test_the_docs_tree_refuses_a_missing_landed_ref_naming_it(
     clone, _landed, _unlanded, _commit = clone_with_measured_rows(tmp_path=tmp_path)
     settings = PROJECT_SETTINGS.model_copy(update={'landed_ref': 'origin/no-such-branch'})
 
-    with pytest.raises(RuntimeError, match='origin/no-such-branch'):
+    with pytest.raises(LandedHistoryError, match='origin/no-such-branch'):
         generate_performance_page(
             project_root=clone,
             settings=settings,

@@ -77,7 +77,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.code_tree import landed_commits, landed_ref_exists
+from glitchygames.code_tree import landed_commits
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     MILLISECONDS_PER_SECOND,
@@ -943,8 +943,9 @@ def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) ->
 
     Raises:
         UnreadableLedgerError: If the pending ledger exists but can't be read.
-        RuntimeError: If there are row files and the project lacks its ``landed-ref`` (a fresh
-            clone that never fetched it), or its history is shallow (``landed_commits``).
+
+    With row files, a project lacking its ``landed-ref`` (a fresh clone that never fetched it) or
+    with a shallow history raises ``LandedHistoryError`` (``landed_commits``).
 
     """
     project_root, settings, pending_path = ledger.project_root, ledger.settings, ledger.pending_path
@@ -961,20 +962,9 @@ def merged_ledger(*, ledger: LedgerInputs, include_uncommitted_changes: bool) ->
         raise UnreadableLedgerError(path=error.path, cause=error.cause) from error
     landed: list[LedgerRow] = []
     if repository:
-        # Only when there are rows: a project without any needs no git. A shallow clone or no
-        # repository raises here (landed_commits) before the ref is looked at
+        # Only when there are rows: a project without any needs no git. A shallow clone, or no
+        # landed ref, raises LandedHistoryError here
         main_commits = landed_commits(repository=project_root, landed_ref=settings.landed_ref)
-        if not main_commits and not landed_ref_exists(
-            repository=project_root, landed_ref=settings.landed_ref
-        ):
-            # Not an empty history: with no main to place against, every row would be dropped
-            # (or, in a local build, marked unlanded) without a word
-            message = (
-                f'{project_root} has no {settings.landed_ref} (the landed-ref setting), so its '
-                f'row files cannot be placed on main. Fetch it first: git fetch origin main (a '
-                f'stale {settings.landed_ref} leaves out the latest merged commits)'
-            )
-            raise RuntimeError(message)
         landed = placed_row_file_rows(
             repository=repository,
             main_commits=main_commits,
