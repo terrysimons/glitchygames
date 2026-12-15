@@ -1107,6 +1107,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-widget-restores-what-it-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A widget restores what it changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#controller-state-machine" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3910,6 +3921,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-widget-restores-what-it-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A widget restores what it changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#controller-state-machine" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5402,6 +5424,48 @@ chord events, enabling multi-key shortcut detection.</p>
     KM-&gt;&gt;KM: keys[LCTRL] = event (no longer down)
     KM-&gt;&gt;SCENE: on_key_up_event(event)
     KM-&gt;&gt;SCENE: on_key_chord_up_event(event, ())</code></pre>
+<h2 id="a-widget-restores-what-it-changes">A widget restores what it changes<a class="headerlink" href="#a-widget-restores-what-it-changes" title="Permanent link">#</a></h2>
+<p><abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s key repeat and text input are one setting per process, and a game may set its own
+(<code>set_key_repeat(delay=350)</code>, <code>set_text_input(active=True)</code>). A widget that takes the focus needs
+its own while it has it, and the game must have exactly what it had when the widget loses it. The
+rule for every widget and scene: <strong>what it changes in the process it puts back</strong>, on every path
+that ends its use of it (a click outside, Escape, a submit, <code>deactivate()</code>, a scene's <code>cleanup()</code>
+or hand-back, a quit).</p>
+<p><code>src/glitchygames/ui/input_settings.py</code> is the one place for it, modeled on <code>EventTypeBlock</code>
+(<code>replay/input_blocking.py</code>):</p>
+<ul>
+<li><code>gain_input_focus(holder=self, delay=..., text_input=...)</code> records the game's key repeat and
+  text input when the first widget takes the focus, then applies the widget's. Gaining twice
+  records once.</li>
+<li><code>release_input_focus(holder=self)</code> restores what was recorded when the last holder releases
+  (a click that moves the focus from one box to another reaches the two in either order); a
+  release without a gain changes nothing. A holder that is garbage collected while holding is
+  dropped and the game's settings restored at the next call.</li>
+<li>pygame-ce 2.5.8 has no text input getter, so the state is tracked: every start and stop goes
+  through <code>set_text_input</code>, and the engine calls <code>set_text_input(active=True)</code> as it sets up the
+  display, because SDL2 starts with text input <strong>on</strong> (measured with <code>SDL_IsTextInputActive</code> on
+  <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> 2.32.10, the dummy and cocoa drivers). That call follows <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s own default; a platform with an on-screen keyboard (a phone or tablet
+  build) needs a look before it is targeted, because text input on is what raises the keyboard. A game that calls <code>pygame.key.start_text_input</code>
+  itself is invisible to the tracking; it calls <code>set_text_input</code> instead
+  (<code>tests/test_key_repeat_source_guard.py</code> fails a direct call in <code>src/</code>).</li>
+<li>While several widgets hold the focus, <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> has the settings of the one that gained last (the
+  earlier one's again when it releases); a game's own <code>set_key_repeat</code> or <code>set_text_input</code> while
+  one holds changes what the game gets back, not what the widget has. A widget collected while
+  holding is dropped at the next call (a finalizer would call pygame from the garbage collector).</li>
+<li>An inner context (an Arcade tile) does not own <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s keyboard settings: every call does
+  nothing there, as <code>set_event_types_allowed</code> does for <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s blocked event types.</li>
+<li>A scene that opens a widget with a box releases the focus in <code>cleanup()</code> and when it hands
+  back (<code>ui/dialogs.py</code>). <code>Scene.on_takeover_begins()</code> tells a scene, once, as it starts to wait
+  behind a takeover, however that began (Bitmappy shows the mouse cursor its canvas hid).</li>
+</ul>
+<p>The harness's leaked-state guard (<code>tests/leaked_state_guard.py</code>) fails a test that leaves key
+repeat or text input changed (text input read from <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> itself where the library can be asked) or
+a widget still holding the focus, naming it. A test class that opens such widgets and ends with
+them focused asks for the <code>widgets_let_go_of_the_focus</code> fixture (<code>src/glitchygames/testing/input_focus.py</code>),
+which has each deactivate as a scene's cleanup would, and fails a widget still held after its own
+scene's <code>cleanup()</code> ran. The text input probe (<code>tests/sdl_text_input_probe.py</code>) finds the <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> library
+the process loaded (<code>/proc/self/maps</code> on Linux, dyld's images on macOS, the wheel's folders
+otherwise) and fails when it cannot; only <code>GLITCHYGAMES_SDL_PROBE_UNAVAILABLE</code>, set to a reason, skips. Record: <code>bugs/2026-12-13-input-box-leaves-key-repeat-on.md</code>.</p>
 <h2 id="controller-state-machine">Controller State Machine<a class="headerlink" href="#controller-state-machine" title="Permanent link">#</a></h2>
 <p>The <code>ControllerEventManager</code> maintains per-controller state via inner proxy
 objects. Each physical controller gets its own proxy identified by <code>instance_id</code>.</p>
@@ -7122,7 +7186,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 15, 2026 04:39:13 UTC">December 15, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 15, 2026 05:36:47 UTC">December 15, 2026</span>
   </span>
 
     
