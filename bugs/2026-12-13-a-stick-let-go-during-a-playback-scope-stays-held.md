@@ -52,9 +52,9 @@
     never drives that run, so no live state is kept.
   - A scene's own blocked types (`events/base.py`, `set_blocked`): the scene's choice.
   - MIDI controls during a scope are held as their latest message (rule 5), so they are covered.
-  - Suspected, read only and not run: a scene switch away and back (the pause scene) stops
-    feeding the paused scene's own ActionMap. A key or stick let go during the pause may then
-    stay held, and that would cover releases too, not only motion.
+  - A scene switch away and back (the pause scene) stops feeding the paused scene's own
+    ActionMap: suspected here by reading, then reproduced for releases and motion alike
+    (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md).
 - **Solution**: the owner, 2026-12-13: the latest value per axis and hat replaces
   hold-at-rest. During a scope, `_hold_latest_control` (`replay/playback.py`) holds only the
   latest motion of each device's stick axis and hat (`PLAYBACK_LATEST_HELD_EVENT_TYPES`: keyed by

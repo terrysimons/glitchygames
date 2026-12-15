@@ -1273,7 +1273,12 @@ class Game(Scene):
         for action_map in (self.p1_actions, self.p2_actions, self.pause_actions):
             action_map.handle_event(event)
 
-        if self.pause_actions.just_released('pause'):
+        # Only this event's release pauses: just_released('pause') stays set from the release
+        # that paused until the next dt_tick's begin_frame, and a key-up reaching the game
+        # before then (the keys let go on the pause screen, delivered at the resume) would pause
+        # it again (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md)
+        is_the_pause_key = self.pause_actions.get_action(event) == 'pause'
+        if is_the_pause_key and self.pause_actions.just_released('pause'):
             self.pause()
         elif self.pause_actions.get_action(event) is None:
             # Let base Scene handle ESC/q to quit

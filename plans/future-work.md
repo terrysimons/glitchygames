@@ -197,11 +197,19 @@ local branches are deleted. The decisions made on the way, for the record:
   longer share this (they hold each axis's latest value). Fix options for the owner: the same
   latest-value rule for transitions, or a trigger-aware check (the joystick layer cannot tell a
   trigger from a stick without the game's ActionMap).
-- **Input let go while the pause scene is up may stay held in the paused scene** (suspected
-  2026-12-13, by reading, not run; the sibling sweep of the bug above): the paused scene's own
-  ActionMap gets no events while the pause scene is active, so a key, button or stick let go
-  during the pause may stay held after the game resumes. Needs its own triage (a reproduction
-  through the real pause scene) before any fix.
+- ~~**Input changed while the pause screen is up is lost to the paused game**~~ Done
+  2026-12-13 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md): a takeover
+  scene keeps releases, the latest stick and hat values and device changes for the scene
+  behind it, delivered at the hand-back (the owner's option 1; presses stay out).
+- ~~**Zombies' `RosterScene.unpause` work-around is now redundant**~~ Done 2026-12-14 (the
+  owner): the override and `_drop_pads_no_longer_connected` (#215) are removed; the engine
+  tells a handed-back scene of every device added or removed while it waited, and Zombies'
+  pause-unplug tests now guard the engine.
+- **A kept key release skips the chord-up handler** (2026-12-13, review round 1): a scene handed
+  back after a takeover gets a key let go there through `on_key_up_event` only; live, the
+  keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
+  the keys held at the hand-back as the game saw them (not one line), so it waits until a game
+  listens to chord-ups (none does today). docs/architecture/event_system.md names the gap.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

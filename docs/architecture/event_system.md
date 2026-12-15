@@ -91,6 +91,53 @@ flowchart TB
 | `APP_*` | `process_app_event()` | `AppEventManager` |
 | `TEXTEDITING`, `TEXTINPUT` | `process_text_event()` | none: passed to the scene manager (the active scene's `on_text_*_event`) |
 
+### What a scene handed back after a takeover receives
+
+Events go to the active scene only. A takeover scene (one with `PAUSES_PREVIOUS_SCENE = True`:
+the pause screen, the dialog scenes in `ui/dialogs.py`) is the active scene while it is up, so
+the scene it paused gets nothing then. What changed meanwhile is kept for it instead, and it gets
+it once as it is handed back, before its next frame
+(bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md):
+
+- **Kept:** the release of each key, mouse button, joystick button and controller button whose
+  press the takeover never saw (the scene behind held it); the latest value of each stick axis
+  and hat (the playback scope's rule, `hold_latest_control` in `replay/playback.py`); each input
+  device added or removed.
+- **Never kept:** presses made while the takeover is up, and their releases. The resume key is
+  pressed on the pause screen, and the game must never see it held. A key or button pressed on
+  the pause screen and still down at the resume is not held in the game; a stick or hat is in
+  the device's state.
+- **How it arrives:** in the order it arrived, device changes (`on_input_device_added`/`removed`)
+  in their place among the input, through the scene's usual handlers (`on_key_up_event`,
+  `on_joy_button_up_event`, ...). A mouse release reaches the button's own handler
+  (`on_left_mouse_button_up_event`, ...), then `on_mouse_button_up_event`, as the mouse manager
+  gives it, but the base scene does not hit-test it against its sprites: the pointer's position
+  belonged to the takeover's screen. No drop event is made: a drag the scene began and the
+  player ended over the takeover ends as the button's release only. The ruling covers the base
+  scene's handlers: a game that overrides a mouse-up handler and hit-tests by itself still does
+  so for a kept release.
+- **Not delivered:** the keyboard chord handlers. A kept key release reaches
+  `on_key_up_event` only, not `on_key_chord_up_event`, which a live release also reaches (with
+  the keys held at that moment, which the game behind a takeover no longer knows). A to-do in
+  plans/future-work.md.
+- **When:** once per hand-back, in `Scene.unpause()`, before `switch_to_scene(self)`, or, for a
+  dialog that switches back itself or a transition back, in `SceneManager._unpause_scene`. A
+  takeover a delivered event asks for (a game that pauses on a release) registers anew and keeps
+  its own input. A scene that overrides `unpause` must call `super().unpause()`
+  (`tests/test_unpause_overrides_call_super.py`).
+- **Who opens a takeover:** however it begins (setting `next_scene`, `switch_to_scene` or
+  `transition_to`), one registration path (`Scene.wait_behind_takeover`) marks the scene it
+  covers as the one waiting. A takeover that opens another passes the waiting scene on. A debug
+  key (F3, F4) pressed during the takeover is a press like any other: its release is not kept.
+- **Replays:** what is kept is worked out from the dispatched events, which a replay serves
+  the same, so nothing more is recorded and a recording replays the same way.
+
+`ActionMap.just_pressed` and `just_released` stay set until the scene's next `begin_frame()`
+(in `dt_tick`), so a release delivered at a hand-back meets the edges of the frame before the
+pause. An event handler reads an edge only joined by `and` to the event being that action
+(`actions.get_action(event) == 'pause' and actions.just_released('pause')`), or reads edges in
+`dt_tick` (`tests/test_frame_edge_reads_in_event_handlers.py`).
+
 ### The proxy layers
 
 Every manager is a `ResourceManager` that passes calls on to a proxy. The proxy implements the
