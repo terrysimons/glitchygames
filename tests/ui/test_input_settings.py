@@ -16,6 +16,7 @@ from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.scenes import Scene
+from glitchygames.sprites import Sprite
 from glitchygames.testing.input_focus import InputFocusLeftHeldError, widgets_let_go_of_the_focus
 from glitchygames.ui import InputBox
 from glitchygames.ui.input_settings import (
@@ -45,27 +46,25 @@ PRESENTED_COLOR = (10, 20, 30)
 
 
 class Widget:
-    """A stand-in for a widget that takes the focus (or a parent of one: it has a rect)."""
-
-    parent: object | None = None
-    rect: pygame.Rect
-    x: int = 0
-    y: int = 0
-
-    def __init__(self):
-        """Give it the rect a box's parent exposes."""
-        self.rect = pygame.Rect(0, 0, 1, 1)
+    """A stand-in for a widget that takes the focus."""
 
 
-class SceneWithABoxParentsRect(Scene):
-    """A scene as the parent of a box, which wants a rect and a position of it."""
+def _sprite():
+    """Build a real sprite, as the parent of a box.
 
-    x: int = 0
-    y: int = 0
+    Returns:
+        Sprite: The sprite.
+    """
+    return Sprite(x=0, y=0, width=1, height=1)
+
+
+class SceneWithBoxes(Scene):
+    """A scene as the parent of its boxes."""
+
     boxes: list[InputBox]
 
 
-class CarefulScene(SceneWithABoxParentsRect):
+class CarefulScene(SceneWithBoxes):
     """A scene whose cleanup deactivates the box it opened."""
 
     cleanups_run = 0
@@ -77,7 +76,7 @@ class CarefulScene(SceneWithABoxParentsRect):
             box.deactivate()
 
 
-class ForgetfulScene(SceneWithABoxParentsRect):
+class ForgetfulScene(SceneWithBoxes):
     """A scene whose cleanup forgets the box it opened (the editor's debug box, once)."""
 
     def cleanup(self):
@@ -331,7 +330,7 @@ class TestTheCleanUpHelper:
         assert scene.cleanups_run == 1
 
     def test_a_widget_without_a_scene_in_its_parent_chain_is_released(self, game_input):
-        box = InputBox(x=1, y=1, width=50, height=20, name='no-scene', parent=Widget())
+        box = InputBox(x=1, y=1, width=50, height=20, name='no-scene', parent=_sprite())
         box.activate()
         cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
@@ -343,7 +342,7 @@ class TestTheCleanUpHelper:
 
     def test_a_widget_reached_through_another_widget_finds_its_scene(self, game_input):
         scene = ForgetfulScene()
-        outer = Widget()
+        outer = _sprite()
         outer.parent = scene
         box = InputBox(x=1, y=1, width=50, height=20, name='nested', parent=outer)
         box.activate()

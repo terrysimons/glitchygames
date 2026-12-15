@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from typing import Protocol
 
     from glitchygames.events.base import HashableEvent, KeyEvent, MouseButtonEvent
+    from glitchygames.scenes import Scene
 
     class RectProtocol(Protocol):
         """Parent that exposes a rect for positioning."""
@@ -40,11 +41,11 @@ if TYPE_CHECKING:
     class DialogProtocol(Protocol):
         """Parent that handles confirm/cancel events."""
 
-        def on_confirm_event(self, event: HashableEvent, trigger: HashableEvent) -> None:
+        def on_confirm_event(self, event: HashableEvent, trigger: object) -> None:
             """Handle dialog confirmation events."""
             ...
 
-        def on_cancel_event(self, event: HashableEvent, trigger: HashableEvent) -> None:
+        def on_cancel_event(self, event: HashableEvent, trigger: object) -> None:
             """Handle dialog cancellation events."""
             ...
 
@@ -69,6 +70,18 @@ class InputBox(Sprite):
     wider than the box scrolls horizontally so its end, where typing happens and the cursor sits,
     stays visible: the box shows the last part of the text, clipped at the text margin on the left
     and never drawn over the border. Text that fits is drawn from the left margin, unscrolled.
+
+    The box tells its owner what happened through the callbacks it is given, never through
+    handlers looked up on its parent:
+
+    - ``on_confirm(event, input_box)``: Return was pressed while the box has the focus.
+    - ``on_cancel(event, input_box)``: Escape was pressed while the box has the focus.
+    - ``on_submit(input_box)``: the owner submitted the box (``on_input_box_submit_event``). No
+      key submits by itself.
+
+    Without its callback, Return and Escape going down change nothing, and a submit is only
+    logged. The box does nothing after a callback returns, so a callback may remove the box or
+    replace it.
     """
 
     def __init__(
@@ -81,8 +94,11 @@ class InputBox(Sprite):
         color: tuple[int, ...] = (233, 248, 215),
         text: str = '',
         name: str | None = None,
-        parent: object | None = None,
+        parent: Scene | Sprite | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        on_submit: Callable[[InputBox], None] | None = None,
+        on_confirm: Callable[[KeyEvent, InputBox], None] | None = None,
+        on_cancel: Callable[[KeyEvent, InputBox], None] | None = None,
     ) -> None:
         """Initialize an InputBox.
 
@@ -94,10 +110,15 @@ class InputBox(Sprite):
             color (tuple): The color of the input box.
             text (str): The text to display in the input box.
             name (str): The name of the input box.
-            parent (object | None): The owner, typed ``object`` because the box only looks up
-                its ``on_input_box_submit_event``, ``on_confirm_event`` and ``on_cancel_event``
-                handlers by name (plans/future-work.md: explicit callbacks would replace that).
+            parent (Scene | Sprite | None): The scene or widget the box belongs to. The box calls
+                nothing on it: following ``parent`` finds the scene whose cleanup must let go of
+                the focus (glitchygames/testing/input_focus.py).
             groups (pygame.sprite.LayeredDirty[Any] | None): The sprite groups to add the sprite to.
+            on_submit (Callable | None): Called with the box when it is submitted.
+            on_confirm (Callable | None): Called with the key event and the box when Return is
+                pressed.
+            on_cancel (Callable | None): Called with the key event and the box when Escape is
+                pressed.
 
         """
         if groups is None:
@@ -105,9 +126,9 @@ class InputBox(Sprite):
 
         super().__init__(x=x, y=y, width=width, height=height, name=name, groups=groups)
         pygame.font.init()
-        # The box sits at (x, y) on its own; a parent only receives its submit, confirm and
-        # cancel (an offset from the parent, computed here before the parent was even set and
-        # then overwritten, is gone: BUGS.md #165)
+        # The box sits at (x, y) on its own, wherever its parent is (an offset from the parent,
+        # computed here before the parent was even set and then overwritten, is gone:
+        # BUGS.md #165)
         self.rect = pygame.Rect(x, y, width, height)
         self.color = color
         # The engine's font, loaded from the bundled file through FontManager (cached): never a
@@ -122,6 +143,9 @@ class InputBox(Sprite):
         # Keep convert()'s result: the converted copy is the one in the display's format (#143)
         self.image = pygame.Surface((self.width, self.height)).convert()
         self.parent = parent
+        self.on_submit = on_submit
+        self.on_confirm = on_confirm
+        self.on_cancel = on_cancel
         self.cursor_rect = self.text_image.get_rect()
 
         self.cursor = pygame.Rect(self.cursor_rect.topright, (3, self.cursor_rect.height))
@@ -161,22 +185,16 @@ class InputBox(Sprite):
         release_input_focus(holder=self)
 
     def on_input_box_submit_event(self: Self, _event: HashableEvent) -> None:
-        """Handle input box submit events.
+        """Submit the box: call ``on_submit`` with it.
 
         Args:
             _event (pygame.event.Event): The event to handle.
 
         """
-        if self.parent:
-            callback = getattr(self.parent, 'on_input_box_submit_event', None)
-            if callback:
-                # The parent gets the box as `control`, the name its handlers take: `event=`
-                # raised TypeError in the dialog scene and text input demo (BUGS.md #178 item 12)
-                callback(control=self)
-            else:
-                self.log.info(
-                    '%s: Submitted "%s" but no parent is configured.', self.name, self.text
-                )
+        if self.on_submit is None:
+            self.log.info('%s: Submitted "%s" but it has no on_submit.', self.name, self.text)
+        else:
+            self.on_submit(self)
 
     def _text_topleft(self: Self) -> tuple[int, int]:
         """Return where the text is drawn: its font's line centered vertically in the box.
@@ -273,14 +291,12 @@ class InputBox(Sprite):
         if self.is_active:
             if event.key == pygame.K_RETURN:
                 # Trigger confirm button instead of adding newline
-                on_confirm = getattr(self.parent, 'on_confirm_event', None)
-                if on_confirm:
-                    on_confirm(event=event, trigger=self)
+                if self.on_confirm is not None:
+                    self.on_confirm(event, self)
             elif event.key == pygame.K_ESCAPE:
                 # Escape cancels, as the Cancel button does (BUGS.md #165 item 6)
-                on_cancel = getattr(self.parent, 'on_cancel_event', None)
-                if on_cancel:
-                    on_cancel(event=event, trigger=self)
+                if self.on_cancel is not None:
+                    self.on_cancel(event, self)
             # Other keys edit the text; the text setter re-renders, so a key that changes
             # nothing draws nothing
             elif event.key == pygame.K_BACKSPACE:
@@ -373,6 +389,9 @@ class InputDialog(BitmappySprite):
             text='',
             parent=self,
             groups=groups,
+            on_submit=self.on_input_box_submit_event,
+            on_confirm=self.on_confirm_event,
+            on_cancel=self.on_cancel_event,
         )
 
         # Position buttons at bottom
@@ -449,7 +468,7 @@ class InputDialog(BitmappySprite):
             (self.input_box.rect.x - self.rect.x, self.input_box.rect.y - self.rect.y),
         )
 
-    def on_confirm_event(self: Self, event: HashableEvent, trigger: HashableEvent) -> None:
+    def on_confirm_event(self: Self, event: HashableEvent, trigger: object) -> None:
         """Handle confirm events.
 
         Args:
@@ -461,7 +480,7 @@ class InputDialog(BitmappySprite):
             self.parent.on_confirm_event(event=event, trigger=trigger)
         self.log.info('%s: Got confirm event!', self.name)
 
-    def on_cancel_event(self: Self, event: HashableEvent, trigger: HashableEvent) -> None:
+    def on_cancel_event(self: Self, event: HashableEvent, trigger: object) -> None:
         """Handle cancel events.
 
         Args:
