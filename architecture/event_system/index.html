@@ -5144,6 +5144,28 @@ doesn't override <code>on_joy_axis_motion_event</code>, the stub catches the eve
 of silently dropping it and calls <code>unhandled_event()</code> (<code>src/glitchygames/events/base.py</code>).
 This is powerful for debugging — you can see exactly which events your game
 isn't handling.</p>
+<p><code>Scene</code> itself handles the events that arrive whatever the game does, so a game that ignores
+them never fails, even under <code>--no-unhandled-events</code>: the audio devices, the display, clipboard,
+locale and keymap events, and the raw device hot-plugs (<code>JOYDEVICEADDED</code>, <code>JOYDEVICEREMOVED</code>,
+<code>CONTROLLERDEVICEADDED</code>, <code>CONTROLLERDEVICEREMOVED</code>, <code>CONTROLLERDEVICEREMAPPED</code>), each with a
+debug log. A game learns of devices from <code>on_input_device_added</code> and <code>on_input_device_removed</code>
+(<code>Scene.input_devices</code>); one that overrides a raw handler still receives the event.</p>
+<p><strong>Built-in scenes.</strong> The engine's own scenes (<code>PauseScene</code>, <code>GameOverScene</code> and the dialog
+scenes in <code>ui/dialogs.py</code>) are scenes a game cannot add handlers to, so the stubs' safety net
+would only make them fail on events they have no use for (the pad's sticks, the mouse wheel, a
+dropped file). Each stands on <code>BuiltInScene</code> (<code>src/glitchygames/scenes/builtin_scene.py</code>), a
+<code>Scene</code> that declares a silent handler for every event type no built-in scene uses, each with
+its reason as its docstring; a scene that uses one overrides it (an input dialog's mouse
+release). A guard (<code>tests/scenes/test_builtin_scene.py</code>) holds each of them to a stub <code>Scene</code>
+falls through to, so a real handler <code>Scene</code> gains later is never hidden. A game's own scenes
+keep the stubs, but a game's own subclass of a built-in scene inherits the silent handlers, so
+the flag no longer reports those events in it: PaddleSlap's <code>PaddleSlapGameOverScene</code>, Clockwork
+Keep's <code>ClockworkKeepVictoryScene</code> and Mr. Muncher's <code>MrMuncherGameOverScene</code> (subclasses of
+<code>GameOverScene</code>). The invariant
+<code>tests/scenes/builtin_scenes/test_builtin_scenes_handle_every_event.py</code> finds every engine
+<code>Scene</code> subclass, opens it over a running game with the flag on, and sends one real event of
+every type in the engine's <code>event_handlers</code> through the frame loop: no allowlist
+(bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).</p>
 <p>But stubs run on <em>every</em> occurrence of their event. A joystick thumbstick
 drifting slightly generates <code>JOYAXISMOTION</code> events continuously, even when
 nothing is listening, so <code>unhandled_event()</code> must be cheap and quiet after the
@@ -5189,8 +5211,8 @@ real handler.</p>
 <h3 id="one-warning-per-type-then-silence">One warning per type, then silence<a class="headerlink" href="#one-warning-per-type-then-silence" title="Permanent link">#</a></h3>
 <p><code>unhandled_event()</code> reads the game's options and:</p>
 <ul>
-<li>with <code>no_unhandled_events</code> (<code>--no-unhandled-events</code>, and every test) raises
-  <code>UnhandledEventError</code>;</li>
+<li>with <code>no_unhandled_events</code> (<code>--no-unhandled-events</code>, which <code>tests/harness.py</code>'s <code>mock_game</code>
+  and the tests that pass it set; the harness engine does not) raises <code>UnhandledEventError</code>;</li>
 <li>with <code>debug_events</code> (<code>--debug-events</code>), logs <code>Unhandled Event: &lt;name&gt; &lt;event&gt;</code> at WARNING the first
   time it sees each event type (the set of seen types belongs to the engine context, so a
   second game in the process logs its own), and nothing after;</li>
@@ -6790,7 +6812,11 @@ the cached <code>_name</code> only when that fails; the others return the cached
    the controller there and keys it by the instance id it opens with, so a
    replugged controller (a new instance id at the same index) is found by its
    events. <code>CONTROLLERDEVICEREMAPPED</code> and <code>CONTROLLERDEVICEREMOVED</code> carry the
-   instance id.</li>
+   instance id. A removed device's proxy is dropped, and <code>input_devices</code> follows the managers
+   (<code>GameEngine._synchronizing_input_devices</code>), even when the scene's raw handler raises.
+   A remap changes nothing in <code>input_devices</code> (the pad keeps its instance id and both layers),
+   so a scene behind a takeover is not told of one at the hand-back, unlike an added or
+   removed device.</li>
 </ol>
 <h4 id="event-routing_1">Event routing<a class="headerlink" href="#event-routing_1" title="Permanent link">#</a></h4>
 <pre class="mermaid"><code>flowchart TD
@@ -7186,7 +7212,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 15, 2026 05:36:47 UTC">December 15, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 15, 2026 18:33:23 UTC">December 15, 2026</span>
   </span>
 
     
