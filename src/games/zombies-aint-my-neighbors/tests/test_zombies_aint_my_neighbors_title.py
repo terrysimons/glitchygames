@@ -402,9 +402,7 @@ def test_a_pad_unplugged_while_paused_frees_its_slot_on_resume():
     rejoin a full roster (final review, Important 1). The game's own work-around for this
     (``RosterScene.unpause``) is gone (the owner, 2026-12-14): this test guards the engine.
     """
-    # The pause screen itself still leaves the raw device event unhandled (Engine wishlist #10,
-    # open), so this path runs without --no-unhandled-events
-    with running_title(plugged_in_at_start=False, unhandled_events_raise=False) as (
+    with running_title(plugged_in_at_start=False) as (
         engine,
         title,
     ):
@@ -428,7 +426,7 @@ def test_a_pad_unplugged_while_paused_frees_its_slot_on_resume():
 @pytest.mark.draws_frames
 def test_pausing_and_resuming_keeps_every_connected_player():
     """A pause and a resume, with nothing unplugged, changes nobody's slot."""
-    with running_title(plugged_in_at_start=False, unhandled_events_raise=False) as (
+    with running_title(plugged_in_at_start=False) as (
         engine,
         title,
     ):

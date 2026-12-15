@@ -4088,6 +4088,74 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # AUDIODEVICEREMOVED which, iscapture
         self.log.debug('%s: On Audio Device Removed Event %s', type(self), event)
 
+    # A pad plugged in, unplugged or remapped arrives whatever the game does, as an audio device
+    # does, so a game that ignores it never fails, even under --no-unhandled-events. A game learns
+    # of devices through on_input_device_added / on_input_device_removed, which follow the
+    # engine's registry (input_devices), also across a pause (bugs/2026-12-14-built-in-scenes-
+    # raise-on-events-they-do-not-use.md). A game that wants the raw event overrides these.
+
+    @override
+    def on_joy_device_added_event(self: Self, event: events.JoyDeviceAddedEvent) -> None:
+        """Handle a joystick plugged in: the default does nothing (``on_input_device_added``).
+
+        Args:
+            event (JoyDeviceAddedEvent): The event to handle.
+
+        """
+        # JOYDEVICEADDED   device_index, guid
+        self.log.debug('%s: Joy Device Added Event: %s', type(self), event)
+
+    @override
+    def on_joy_device_removed_event(self: Self, event: events.JoyDeviceRemovedEvent) -> None:
+        """Handle a joystick unplugged: the default does nothing (``on_input_device_removed``).
+
+        Args:
+            event (JoyDeviceRemovedEvent): The event to handle.
+
+        """
+        # JOYDEVICEREMOVED instance_id
+        self.log.debug('%s: Joy Device Removed Event: %s', type(self), event)
+
+    @override
+    def on_controller_device_added_event(
+        self: Self, event: events.ControllerDeviceAddedEvent
+    ) -> None:
+        """Handle a game controller plugged in: nothing by default (``on_input_device_added``).
+
+        Args:
+            event (ControllerDeviceAddedEvent): The event to handle.
+
+        """
+        # CONTROLLERDEVICEADDED device_index, guid
+        self.log.debug('%s: Controller Device Added Event: %s', type(self), event)
+
+    @override
+    def on_controller_device_removed_event(self: Self, event: events.ControllerDeviceEvent) -> None:
+        """Handle a game controller unplugged: nothing by default (``on_input_device_removed``).
+
+        Args:
+            event (ControllerDeviceEvent): The event to handle.
+
+        """
+        # CONTROLLERDEVICEREMOVED instance_id
+        self.log.debug('%s: Controller Device Removed Event: %s', type(self), event)
+
+    @override
+    def on_controller_device_remapped_event(
+        self: Self, event: events.ControllerDeviceEvent
+    ) -> None:
+        """Handle a game controller's mapping changing: the default does nothing.
+
+        The pad keeps its instance id and its layers, and its controller layer reads the
+        ``CONTROLLER_*`` ids through the new mapping, so nothing a game sees changes.
+
+        Args:
+            event (ControllerDeviceEvent): The event to handle.
+
+        """
+        # CONTROLLERDEVICEREMAPPED instance_id
+        self.log.debug('%s: Controller Device Remapped Event: %s', type(self), event)
+
     @override
     def on_controller_button_down_event(self: Self, event: events.ControllerButtonEvent) -> None:
         """Handle controller button down events.

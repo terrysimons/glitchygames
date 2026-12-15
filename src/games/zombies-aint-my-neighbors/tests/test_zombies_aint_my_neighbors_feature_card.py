@@ -279,11 +279,7 @@ def test_the_card_returns_to_the_title_when_its_last_pad_left_during_a_pause():
     The engine tells the card of the unplug at the hand-back (``Scene.unpause``;
     bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md).
     """
-    # The pause screen itself still leaves the raw device event unhandled (Engine wishlist #10,
-    # open)
-    with support.running_game(
-        scene_class=FeatureCardScene, plugged_in_at_start=False, unhandled_events_raise=False
-    ) as (
+    with support.running_game(scene_class=FeatureCardScene, plugged_in_at_start=False) as (
         engine,
         card,
     ):

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         WindowEvent,
     )
 from glitchygames.scenes.builtin_scenes.gamepad_choice import GamepadChoice, GamepadChoiceButtons
+from glitchygames.scenes.unused_events import ignores_unused_events
 from glitchygames.sprites import Sprite
 from glitchygames.ui.message_screen import MessageScreen
 
@@ -48,6 +49,7 @@ class PauseOverlay(Sprite):
         self.dirty = 1
 
 
+@ignores_unused_events
 class PauseScene(Scene):
     """Pause scene that shows a semi-transparent overlay over the game."""
 

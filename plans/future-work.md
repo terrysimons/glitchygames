@@ -210,6 +210,19 @@ local branches are deleted. The decisions made on the way, for the record:
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
   the keys held at the hand-back as the game saw them (not one line), so it waits until a game
   listens to chord-ups (none does today). docs/architecture/event_system.md names the gap.
+- **The pause screen's resume key sends its release chord to the resumed game** (2026-12-14):
+  `PauseScene.on_key_up_event` switches back to the game, and `KeyboardEventManager` then calls
+  `on_key_chord_up_event` on the scene now active, so the game gets the chord-up of a SPACE it
+  never saw pressed. Pinned by the strict xfail
+  `test_the_resume_keys_release_never_reaches_the_games_chords`
+  (`tests/scenes/builtin_scenes/test_pause_screen.py`;
+  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md). Harmless until a game
+  listens to chord-ups (none does today); fix with the kept-release item above.
+- **Measure `--no-unhandled-events` for every real-engine test** (2026-12-14, its own item): the
+  flag is on only in `tests/harness.py`'s `mock_game` and where a test passes it, so the harness
+  engine (`GoldenTraceEngine`) runs without it, which hid
+  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md. Turn it on in the harness's
+  engine arguments, count what then raises across the suite, and decide per finding.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

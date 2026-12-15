@@ -15,11 +15,13 @@ if TYPE_CHECKING:
     from glitchygames.events.base import ControllerButtonEvent, JoyButtonEvent, KeyEvent
     from glitchygames.fonts.font_manager import TextFont
 from glitchygames.scenes.builtin_scenes.gamepad_choice import GamepadChoice, GamepadChoiceButtons
+from glitchygames.scenes.unused_events import ignores_unused_events
 from glitchygames.sprites import Sprite
 
 log = logging.getLogger('game')
 
 
+@ignores_unused_events
 class GameOverScene(Scene):
     """Game Over scene with final score and high score display.
 

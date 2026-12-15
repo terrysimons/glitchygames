@@ -4866,7 +4866,7 @@ def test_the_search_for_groups_passes_over_a_dead_weak_proxy():
 def test_every_input_handler_of_an_animated_sprite_is_silent():
     """Each mouse and keyboard handler accepts its event and does nothing.
 
-    None raises, even where unhandled events raise (``--no-unhandled-events``, on in every test).
+    None raises, even where unhandled events raise (``--no-unhandled-events``).
     """
     sprite = AnimatedSprite(groups=pygame.sprite.LayeredDirty())
     event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0), buttons=(0, 0, 0))

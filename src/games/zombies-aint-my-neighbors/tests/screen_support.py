@@ -148,14 +148,13 @@ def running_game(
     scene_class: type[Scene],
     input_mode: str = 'auto',
     plugged_in_at_start: bool = True,
-    unhandled_events_raise: bool = True,
 ) -> Generator[tuple[GoldenTraceEngine, Scene]]:
     """Start a screen on the real engine (without its frame loop) with a stand-in pad.
 
     Modelled on the joystick demo's ``running_demo``
-    (src/demos/joystick-demo/tests/test_joystick_demo.py). Unhandled events raise unless a
-    test passes ``unhandled_events_raise=False``: only for a path through the engine's own
-    PauseScene, which leaves raw device events unhandled (master plan, Engine wishlist #10).
+    (src/demos/joystick-demo/tests/test_joystick_demo.py). Unhandled events always raise
+    (``--no-unhandled-events``), through the engine's own PauseScene too: it handles or ignores
+    every event type (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
 
     Yields:
         The engine and the running scene.
@@ -175,7 +174,7 @@ def running_game(
             '--input-mode',
             input_mode,
             # Unhandled events raise (events/base.py unhandled_event), as every test should
-            *(['--no-unhandled-events'] if unhandled_events_raise else []),
+            '--no-unhandled-events',
         ]):
             engine = GoldenTraceEngine(game=scene_class)
         install_stand_in_devices(

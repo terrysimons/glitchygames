@@ -38,6 +38,7 @@ from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts.font_manager import relative_font, render_label
 from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
+from glitchygames.scenes.unused_events import ignores_unused_events
 from glitchygames.sprites import BitmappySprite
 from glitchygames.ui import InputDialog
 from glitchygames.user_files import installed_user_files
@@ -180,6 +181,7 @@ def _get_load_path(filename: str) -> Path:
     return load_path
 
 
+@ignores_unused_events
 class InputConfirmationDialogScene(Scene):
     """Input Confirmation Dialog Scene."""
 
@@ -557,6 +559,7 @@ class SaveDialogScene(InputConfirmationDialogScene):
             debug_text.text = message
 
 
+@ignores_unused_events
 class DeleteAnimationDialogScene(Scene):
     """Delete Animation Confirmation Dialog - requires typing exact name."""
 
@@ -700,6 +703,7 @@ class DeleteAnimationDialogScene(Scene):
             super().on_key_up_event(event)
 
 
+@ignores_unused_events
 class DeleteFrameDialogScene(Scene):
     """Delete Frame Confirmation Dialog - requires typing 'YES'."""
 
@@ -1016,6 +1020,7 @@ class ConfirmationDialogPanel(BitmappySprite):
         mark_dirty_for_redraw(self)
 
 
+@ignores_unused_events
 class ConfirmationDialogScene(Scene):
     """A question with a row of choices, shown over the scene that asks it.
 
