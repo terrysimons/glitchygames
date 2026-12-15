@@ -1,11 +1,12 @@
-"""A scene that accepts every gamepad event it doesn't use, so pads never trip it up.
+"""A scene that accepts every gamepad movement it doesn't use, so pads never trip it up.
 
-The engine sends a scene every device event (a pad plugged in, remapped or unplugged) and every
-stick, hat, trackball, touchpad and sensor movement. Those it leaves unhandled raise under
-``--no-unhandled-events``, which every test runs with (src/glitchygames/events/
-input_event_interfaces.py). This game's screens learn about devices from the engine's
-``on_input_device_added`` and ``on_input_device_removed`` hooks instead, and use only buttons,
-so each of these is deliberately ignored. A screen that uses one overrides it.
+The engine sends a scene every stick, hat, trackball, touchpad and sensor movement. Those it
+leaves unhandled raise under ``--no-unhandled-events``, which this game's screen tests run with
+(src/glitchygames/events/input_event_interfaces.py). This game's screens use only buttons, so
+each of these is deliberately ignored. A screen that uses one overrides it. The raw device
+events (a pad plugged in, remapped or unplugged) need nothing here: the engine's ``Scene``
+handles them, and the screens learn about devices from ``on_input_device_added`` and
+``on_input_device_removed`` (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
 """
 
 from __future__ import annotations
@@ -17,40 +18,16 @@ from glitchygames.scenes import Scene
 if TYPE_CHECKING:
     from glitchygames.events.base import (
         ControllerAxisEvent,
-        ControllerDeviceAddedEvent,
-        ControllerDeviceEvent,
         ControllerTouchpadEvent,
         HashableEvent,
         JoyAxisEvent,
         JoyBallEvent,
-        JoyDeviceAddedEvent,
-        JoyDeviceRemovedEvent,
         JoyHatEvent,
     )
 
 
 class PadTolerantScene(Scene):
-    """A scene that ignores the pad events this game's screens don't use."""
-
-    @override
-    def on_joy_device_added_event(self, event: JoyDeviceAddedEvent) -> None:
-        """Ignore it: devices arrive through ``on_input_device_added``."""
-
-    @override
-    def on_joy_device_removed_event(self, event: JoyDeviceRemovedEvent) -> None:
-        """Ignore it: devices leave through ``on_input_device_removed``."""
-
-    @override
-    def on_controller_device_added_event(self, event: ControllerDeviceAddedEvent) -> None:
-        """Ignore it: devices arrive through ``on_input_device_added``."""
-
-    @override
-    def on_controller_device_removed_event(self, event: ControllerDeviceEvent) -> None:
-        """Ignore it: devices leave through ``on_input_device_removed``."""
-
-    @override
-    def on_controller_device_remapped_event(self, event: ControllerDeviceEvent) -> None:
-        """Ignore it: a remapped pad keeps its instance id, so its slot is unchanged."""
+    """A scene that ignores the pad movements this game's screens don't use."""
 
     @override
     def on_joy_axis_motion_event(self, event: JoyAxisEvent) -> None:

@@ -9,7 +9,7 @@ import pygame
 
 from glitchygames.checks import required
 from glitchygames.color import BLACK
-from glitchygames.scenes import Scene
+from glitchygames.scenes.builtin_scene import BuiltInScene
 
 if TYPE_CHECKING:
     from glitchygames.events.base import (
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
         KeyEvent,
         WindowEvent,
     )
+    from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.gamepad_choice import GamepadChoice, GamepadChoiceButtons
 from glitchygames.sprites import Sprite
 from glitchygames.ui.message_screen import MessageScreen
@@ -48,7 +49,7 @@ class PauseOverlay(Sprite):
         self.dirty = 1
 
 
-class PauseScene(Scene):
+class PauseScene(BuiltInScene):
     """Pause scene that shows a semi-transparent overlay over the game."""
 
     # It presents the paused scene, so it cannot be rebuilt on its own (glitchygames/scene_start.py)

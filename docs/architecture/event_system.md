@@ -751,6 +751,30 @@ of silently dropping it and calls `unhandled_event()` (`src/glitchygames/events/
 This is powerful for debugging — you can see exactly which events your game
 isn't handling.
 
+`Scene` itself handles the events that arrive whatever the game does, so a game that ignores
+them never fails, even under `--no-unhandled-events`: the audio devices, the display, clipboard,
+locale and keymap events, and the raw device hot-plugs (`JOYDEVICEADDED`, `JOYDEVICEREMOVED`,
+`CONTROLLERDEVICEADDED`, `CONTROLLERDEVICEREMOVED`, `CONTROLLERDEVICEREMAPPED`), each with a
+debug log. A game learns of devices from `on_input_device_added` and `on_input_device_removed`
+(`Scene.input_devices`); one that overrides a raw handler still receives the event.
+
+**Built-in scenes.** The engine's own scenes (`PauseScene`, `GameOverScene` and the dialog
+scenes in `ui/dialogs.py`) are scenes a game cannot add handlers to, so the stubs' safety net
+would only make them fail on events they have no use for (the pad's sticks, the mouse wheel, a
+dropped file). Each stands on `BuiltInScene` (`src/glitchygames/scenes/builtin_scene.py`), a
+`Scene` that declares a silent handler for every event type no built-in scene uses, each with
+its reason as its docstring; a scene that uses one overrides it (an input dialog's mouse
+release). A guard (`tests/scenes/test_builtin_scene.py`) holds each of them to a stub `Scene`
+falls through to, so a real handler `Scene` gains later is never hidden. A game's own scenes
+keep the stubs, but a game's own subclass of a built-in scene inherits the silent handlers, so
+the flag no longer reports those events in it: PaddleSlap's `PaddleSlapGameOverScene`, Clockwork
+Keep's `ClockworkKeepVictoryScene` and Mr. Muncher's `MrMuncherGameOverScene` (subclasses of
+`GameOverScene`). The invariant
+`tests/scenes/builtin_scenes/test_builtin_scenes_handle_every_event.py` finds every engine
+`Scene` subclass, opens it over a running game with the flag on, and sends one real event of
+every type in the engine's `event_handlers` through the frame loop: no allowlist
+(bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+
 But stubs run on *every* occurrence of their event. A joystick thumbstick
 drifting slightly generates `JOYAXISMOTION` events continuously, even when
 nothing is listening, so `unhandled_event()` must be cheap and quiet after the
@@ -778,8 +802,8 @@ But the three `JOYAXISMOTION` events hit the **stub**, which calls
 
 `unhandled_event()` reads the game's options and:
 
-- with `no_unhandled_events` (`--no-unhandled-events`, and every test) raises
-  `UnhandledEventError`;
+- with `no_unhandled_events` (`--no-unhandled-events`, which `tests/harness.py`'s `mock_game`
+  and the tests that pass it set; the harness engine does not) raises `UnhandledEventError`;
 - with `debug_events` (`--debug-events`), logs `Unhandled Event: <name> <event>` at WARNING the first
   time it sees each event type (the set of seen types belongs to the engine context, so a
   second game in the process logs its own), and nothing after;
@@ -2713,7 +2737,11 @@ flowchart TD
    the controller there and keys it by the instance id it opens with, so a
    replugged controller (a new instance id at the same index) is found by its
    events. `CONTROLLERDEVICEREMAPPED` and `CONTROLLERDEVICEREMOVED` carry the
-   instance id.
+   instance id. A removed device's proxy is dropped, and `input_devices` follows the managers
+   (`GameEngine._synchronizing_input_devices`), even when the scene's raw handler raises.
+   A remap changes nothing in `input_devices` (the pad keeps its instance id and both layers),
+   so a scene behind a takeover is not told of one at the hand-back, unlike an added or
+   removed device.
 
 #### Event routing
 

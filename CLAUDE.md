@@ -255,7 +255,7 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
 `active_sources().pump_events()` → `GameEngine.process_events()` → `SceneManager.on_*_event()` →
 `Scene.on_*_event()` → `Sprite.on_*_event()`. Handlers get immutable `HashableEvent`s
 (`events/base.py`; change one with `event.with_fields(...)`). Unhandled events raise under
-`--no-unhandled-events` (on in every test). Docs: docs/architecture/event_system.md.
+`--no-unhandled-events` (only where a test sets it). Docs: docs/architecture/event_system.md.
 
 ### Sprites, animation and collision
 

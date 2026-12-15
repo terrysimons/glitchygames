@@ -14,6 +14,7 @@ import pygame
 import pytest
 
 from glitchygames import events
+from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import EngineContext
 from glitchygames.events import HashableEvent, KeyEvent
@@ -29,7 +30,7 @@ from glitchygames.render_target import set_render_target
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import active_sources
-from tests.input.stand_in_devices import install_stand_in_devices
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -182,6 +183,107 @@ class QuietScene(Scene):
 
     NAME = 'QuietScene'
     VERSION = '1.0'
+
+
+class DeviceRecordingScene(RecordingScene):
+    """A game that also records the raw device events (a pad plugged in, unplugged, remapped)."""
+
+    NAME = 'DeviceRecordingScene'
+
+    def on_joy_device_added_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_joy_device_added_event', event))
+
+    def on_joy_device_removed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_joy_device_removed_event', event))
+
+    def on_controller_device_added_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_controller_device_added_event', event))
+
+    def on_controller_device_removed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_controller_device_removed_event', event))
+
+    def on_controller_device_remapped_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_controller_device_remapped_event', event))
+
+
+class DeviceHandlerError(RuntimeError):
+    """A game's raw device handler failing (the test's own error)."""
+
+
+class RaisingDeviceScene(Scene):
+    """A game whose raw device handlers raise."""
+
+    NAME = 'RaisingDeviceScene'
+    VERSION = '1.0'
+
+    def on_joy_device_removed_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+    def on_controller_device_removed_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+    def on_joy_device_added_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+    def on_controller_device_added_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+
+def _hot_plug_removals() -> list[pygame.event.Event]:
+    """Return what SDL posts as the stand-in stick and pad are unplugged (the pad: both layers)."""
+    return [
+        pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id),
+        pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_PAD.instance_id),
+        pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=STAND_IN_PAD.instance_id),
+    ]
+
+
+def _hot_plug_additions() -> list[pygame.event.Event]:
+    """Return what SDL posts as the stand-in stick and pad are plugged in (the pad: both layers)."""
+    return [
+        pygame.event.Event(
+            pygame.JOYDEVICEADDED,
+            device_index=STAND_IN_STICK.device_index,
+            guid=STAND_IN_STICK.guid,
+        ),
+        pygame.event.Event(
+            pygame.JOYDEVICEADDED, device_index=STAND_IN_PAD.device_index, guid=STAND_IN_PAD.guid
+        ),
+        pygame.event.Event(
+            pygame.CONTROLLERDEVICEADDED,
+            device_index=STAND_IN_PAD.device_index,
+            guid=STAND_IN_PAD.guid,
+        ),
+    ]
 
 
 class MidiRecordingScene(RecordingScene):
@@ -666,6 +768,176 @@ class TestEngineEventSystem:
 
 KEYBOARD_PORT = MidiPortInfo(interface='CoreMIDI', name='Keys', is_input=True, is_output=False)
 NOTE_ON = [0x90, 60, 100, 0]
+
+
+class TestRawDeviceEvents:
+    """Raw device hot-plugs: Scene's defaults, a game's overrides, and the registry on a raise."""
+
+    def test_a_game_without_device_handlers_takes_hot_plugs_silently(self, quiet_engine):
+        """A pad unplugged, remapped and plugged in again reaches Scene's defaults: none raises.
+
+        A hot-plug arrives whatever the game does, as an audio device does, so under
+        ``--no-unhandled-events`` a game that ignores the raw device events must not fail; it
+        learns of the devices through ``on_input_device_added`` / ``_removed``, which follow the
+        registry (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+        """
+        assert quiet_engine.options['no_unhandled_events'] is True
+        install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+        quiet_engine.install_game(scene_class=QuietScene)
+        pygame.event.clear()
+        devices_at_the_start = {device.instance_id for device in quiet_engine.input_devices}
+        if devices_at_the_start != {STAND_IN_STICK.instance_id, STAND_IN_PAD.instance_id}:
+            pytest.fail(f'The stand-ins were not both opened: {devices_at_the_start}')
+
+        handled = process_posted(
+            quiet_engine,
+            [
+                *_hot_plug_removals(),
+                pygame.event.Event(
+                    pygame.CONTROLLERDEVICEREMAPPED, instance_id=STAND_IN_PAD.instance_id
+                ),
+            ],
+        )
+        devices_after_the_removals = {device.instance_id for device in quiet_engine.input_devices}
+        handled_again = process_posted(quiet_engine, _hot_plug_additions())
+
+        assert handled is True
+        assert handled_again is True
+        assert devices_after_the_removals == set()
+        assert {device.instance_id for device in quiet_engine.input_devices} == (
+            devices_at_the_start
+        )
+
+    def test_a_game_that_overrides_the_device_handlers_still_receives_them(self, mocker):
+        """Scene's defaults stand in only where a game defines nothing: an override gets each."""
+        for device_engine in constructed_engine(
+            mocker=mocker, game=DeviceRecordingScene, arguments=('--no-unhandled-events',)
+        ):
+            install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+            device_engine.install_game(scene_class=DeviceRecordingScene)
+            pygame.event.clear()
+            scene = device_engine.scene_manager.active_scene
+            assert isinstance(scene, DeviceRecordingScene)
+
+            process_posted(
+                device_engine,
+                [
+                    pygame.event.Event(
+                        pygame.CONTROLLERDEVICEREMAPPED, instance_id=STAND_IN_PAD.instance_id
+                    ),
+                    *_hot_plug_removals(),
+                ],
+            )
+            process_posted(device_engine, _hot_plug_additions())
+
+            assert scene.received_handler_names() == [
+                'on_controller_device_remapped_event',
+                'on_joy_device_removed_event',
+                'on_joy_device_removed_event',
+                'on_controller_device_removed_event',
+                'on_joy_device_added_event',
+                'on_joy_device_added_event',
+                'on_controller_device_added_event',
+            ]
+
+    @pytest.mark.parametrize(
+        'device_event',
+        [
+            pytest.param(
+                pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id),
+                id='joystick-removed',
+            ),
+            pytest.param(
+                pygame.event.Event(
+                    pygame.CONTROLLERDEVICEREMOVED, instance_id=STAND_IN_PAD.instance_id
+                ),
+                id='controller-removed',
+            ),
+        ],
+    )
+    def test_the_registry_follows_a_device_event_whose_scene_handler_raises(
+        self, mocker, device_event
+    ):
+        """The managers and ``input_devices`` forget an unplugged device however its handler ends.
+
+        The devices door forgets it before the scene's raw handler runs, so a raising handler
+        must not leave the managers or the registry holding a device the door has dropped
+        (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+        """
+        for device_engine in constructed_engine(mocker=mocker, game=RaisingDeviceScene):
+            install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+            device_engine.install_game(scene_class=RaisingDeviceScene)
+            pygame.event.clear()
+            scene = device_engine.scene_manager.active_scene
+            assert isinstance(scene, RaisingDeviceScene)
+            gone = device_event.instance_id
+
+            with pytest.raises(DeviceHandlerError):
+                process_posted(device_engine, [device_event])
+
+            joysticks_held = set(device_engine.joystick_manager.joysticks)
+            controllers_held = set(
+                required(
+                    device_engine.controller_manager, what='the controller manager'
+                ).controllers
+            )
+            in_the_registry = {device.instance_id for device in device_engine.input_devices}
+            if device_event.type == pygame.JOYDEVICEREMOVED:
+                assert gone not in joysticks_held
+                assert gone not in in_the_registry
+            else:
+                # A mapped pad stays on its joystick layer until that layer's own removal
+                # (input_devices rule 3)
+                assert gone not in controllers_held
+            assert in_the_registry == joysticks_held | controllers_held
+
+    @pytest.mark.parametrize(
+        ('plugged_in', 'expected_joysticks', 'expected_controllers'),
+        [
+            pytest.param(
+                _hot_plug_additions()[:1],
+                {STAND_IN_STICK.instance_id},
+                set(),
+                id='joystick-added',
+            ),
+            pytest.param(
+                _hot_plug_additions()[1:],
+                {STAND_IN_PAD.instance_id},
+                {STAND_IN_PAD.instance_id},
+                id='controller-added',
+            ),
+        ],
+    )
+    def test_the_registry_follows_a_device_added_whose_scene_handler_raises(
+        self, mocker, plugged_in, expected_joysticks, expected_controllers
+    ):
+        """``input_devices`` holds a plugged-in device however the scene's raw handler ends.
+
+        The managers open the device before the scene's raw handler runs, so a raising handler
+        must not leave the registry missing a device the managers hold
+        (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+        """
+        for device_engine in constructed_engine(mocker=mocker, game=RaisingDeviceScene):
+            install_stand_in_devices(
+                descriptors=[STAND_IN_STICK, STAND_IN_PAD], plugged_in_at_start=False
+            )
+            device_engine.install_game(scene_class=RaisingDeviceScene)
+            pygame.event.clear()
+            assert not list(device_engine.input_devices)
+
+            for added in plugged_in:
+                with pytest.raises(DeviceHandlerError):
+                    process_posted(device_engine, [added])
+
+            joysticks_held = set(device_engine.joystick_manager.joysticks)
+            controllers_held = set(
+                required(
+                    device_engine.controller_manager, what='the controller manager'
+                ).controllers
+            )
+            in_the_registry = {device.instance_id for device in device_engine.input_devices}
+            assert (joysticks_held, controllers_held) == (expected_joysticks, expected_controllers)
+            assert in_the_registry == joysticks_held | controllers_held
 
 
 class TestMidiInputInTheFrame:

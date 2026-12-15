@@ -28,6 +28,7 @@ from glitchygames.replay.tools.golden_traces import (
     replay_golden_recording,
 )
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
 from glitchygames.testing.keys import qwerty_scancode
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
         MouseButtonEvent,
     )
     from glitchygames.input.input_devices import InputDevice
+    from glitchygames.ui.inputs import ButtonSprite, InputDialog
 
 LOG = logging.getLogger(__name__)
 
@@ -873,16 +875,24 @@ def _space(event_type: int) -> pygame.event.Event:
 
 
 def _start_held_input_game(
-    scene_manager: GoldenTraceSceneManager, *, game_class: type[HeldInputGame] = HeldInputGame
+    scene_manager: GoldenTraceSceneManager,
+    *,
+    game_class: type[HeldInputGame] = HeldInputGame,
+    engine_arguments: Sequence[str] = DIALOG_SIZED_ENGINE_ARGUMENTS,
 ) -> HeldInputGame:
     """Start HeldInputGame on the harness engine with the stand-in stick and pad plugged in.
+
+    Args:
+        scene_manager: The test's scene manager.
+        game_class: The game's scene class (HeldInputGame, or a subclass).
+        engine_arguments: The engine's command line.
 
     Returns:
         The game, active, told of both devices.
 
     """
     _engine, game = _start_game(
-        scene_manager, game_class=game_class, engine_arguments=DIALOG_SIZED_ENGINE_ARGUMENTS
+        scene_manager, game_class=game_class, engine_arguments=engine_arguments
     )
     assert isinstance(game, HeldInputGame)
     # Plugged in once the game runs: SDL announces each, as it does a hot plug
@@ -2031,6 +2041,403 @@ class TestAHandBackReplays:
 
         assert result.divergence is None
         assert result.frames_replayed == RECORDED_SESSION_FRAMES
+
+
+# Engine wishlist #10 (plans/2026-11-14-zombies-aint-my-neighbors.md): the pause screen left raw
+# device events, pad motion and key chords unhandled, so under --no-unhandled-events a pad
+# plugged, unplugged or remapped while a game was paused raised, and so did the resume key
+# (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md). The tests above run
+# without the flag (the harness engine's command line never sets it); these run with it, as a
+# game run with the flag does
+UNHANDLED_EVENTS_RAISE_ARGUMENTS = [*DIALOG_SIZED_ENGINE_ARGUMENTS, '--no-unhandled-events']
+
+
+class DeviceTolerantGame(HeldInputGame):
+    """HeldInputGame handling every pad and key event it gets, so only the pause screen can raise.
+
+    The raw device events need nothing here: ``Scene`` handles them (the game learns of devices
+    through ``on_input_device_added`` and ``on_input_device_removed``). A trackball, a touchpad
+    and a sensor are deliberately ignored, and each key chord is noted (``chords``), so a test
+    can tell which chords reached the game, with --no-unhandled-events on.
+    """
+
+    def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
+        """Start with no chord received."""
+        super().__init__(options=options)
+        self.chords: list[tuple[str, int]] = []
+
+    @override
+    def on_key_chord_down_event(self: Self, event: KeyEvent, keys: Sequence[KeyEvent] = ()) -> None:
+        """Note the chord's key."""
+        self.chords.append(('down', event.key))
+
+    @override
+    def on_key_chord_up_event(self: Self, event: KeyEvent, keys: Sequence[KeyEvent] = ()) -> None:
+        """Note the chord's key."""
+        self.chords.append(('up', event.key))
+
+    @override
+    def on_joy_ball_motion_event(self: Self, event: events.JoyBallEvent) -> None:
+        """Ignore it: the game uses no trackball."""
+
+    @override
+    def on_controller_touchpad_down_event(
+        self: Self, event: events.ControllerTouchpadEvent
+    ) -> None:
+        """Ignore it: the game uses no touchpad."""
+
+    @override
+    def on_controller_touchpad_motion_event(
+        self: Self, event: events.ControllerTouchpadEvent
+    ) -> None:
+        """Ignore it: the game uses no touchpad."""
+
+    @override
+    def on_controller_touchpad_up_event(self: Self, event: events.ControllerTouchpadEvent) -> None:
+        """Ignore it: the game uses no touchpad."""
+
+    @override
+    def on_controller_sensor_update_event(self: Self, event: events.HashableEvent) -> None:
+        """Ignore it: the game uses no sensor."""
+
+
+def _added(*, descriptor: DeviceDescriptor, event_type: int) -> pygame.event.Event:
+    """Return what SDL posts on one layer when the device is plugged in."""
+    return pygame.event.Event(
+        event_type, device_index=descriptor.device_index, guid=descriptor.guid
+    )
+
+
+def _pad_event(event_type: int, **fields: object) -> pygame.event.Event:
+    """Return an event of the stand-in pad (a mapped pad: the controller layer)."""
+    return pygame.event.Event(event_type, instance_id=STAND_IN_PAD.instance_id, **fields)
+
+
+def _stick_event(event_type: int, **fields: object) -> pygame.event.Event:
+    """Return an event of the stand-in stick (no mapping: the joystick layer)."""
+    return pygame.event.Event(event_type, instance_id=STAND_IN_STICK.instance_id, **fields)
+
+
+def _audio_device(event_type: int) -> pygame.event.Event:
+    """Return an audio output device plugged in or unplugged (SDL's which and iscapture)."""
+    return pygame.event.Event(event_type, which=1, iscapture=0)
+
+
+# Each device event the engine knows, while the pause screen is up: (before the pause, during it)
+DEVICE_EVENTS_WHILE_PAUSED = [
+    pytest.param(
+        [],
+        [_stick_event(pygame.JOYDEVICEREMOVED)],
+        id='joy-device-removed',
+    ),
+    pytest.param(
+        _removal_of(descriptor=STAND_IN_STICK),
+        [_added(descriptor=STAND_IN_STICK, event_type=pygame.JOYDEVICEADDED)],
+        id='joy-device-added',
+    ),
+    pytest.param(
+        [],
+        [_pad_event(pygame.CONTROLLERDEVICEREMOVED)],
+        id='controller-device-removed',
+    ),
+    pytest.param(
+        _removal_of(descriptor=STAND_IN_PAD),
+        [_added(descriptor=STAND_IN_PAD, event_type=pygame.CONTROLLERDEVICEADDED)],
+        id='controller-device-added',
+    ),
+    pytest.param(
+        [],
+        [_pad_event(pygame.CONTROLLERDEVICEREMAPPED)],
+        id='controller-device-remapped',
+    ),
+    # The brief's example, as SDL posts it: a mapped pad unplugged sends both layers' removals
+    pytest.param(
+        [],
+        _removal_of(descriptor=STAND_IN_PAD),
+        id='mapped-pad-unplugged',
+    ),
+    pytest.param(
+        _removal_of(descriptor=STAND_IN_PAD),
+        [
+            _added(descriptor=STAND_IN_PAD, event_type=pygame.JOYDEVICEADDED),
+            _added(descriptor=STAND_IN_PAD, event_type=pygame.CONTROLLERDEVICEADDED),
+        ],
+        id='mapped-pad-plugged-in',
+    ),
+    # Handled already: Scene logs an audio device's arrival and departure, and the engine
+    # consumes a battery update itself (GameEngine.process_joystick_event)
+    pytest.param([], [_audio_device(pygame.AUDIODEVICEADDED)], id='audio-device-added'),
+    pytest.param([], [_audio_device(pygame.AUDIODEVICEREMOVED)], id='audio-device-removed'),
+    pytest.param([], [_stick_event(events.JOYBATTERYUPDATED)], id='joy-battery-updated'),
+]
+
+# The same defect class's other pad events: motion on a control the pause screen does not use
+PAD_MOTION_WHILE_PAUSED = [
+    pytest.param(_stick_event(pygame.JOYAXISMOTION, axis=0, value=0.5), id='joy-axis-motion'),
+    pytest.param(_stick_event(pygame.JOYHATMOTION, hat=0, value=(1, 0)), id='joy-hat-motion'),
+    pytest.param(_stick_event(pygame.JOYBALLMOTION, ball=0, rel=(1, 0)), id='joy-ball-motion'),
+    pytest.param(
+        _pad_event(pygame.CONTROLLERAXISMOTION, axis=0, value=16000), id='controller-axis-motion'
+    ),
+    *(
+        pytest.param(
+            _pad_event(event_type, touchpad=0, finger=0, x=0.5, y=0.5, pressure=1.0),
+            id=pygame.event.event_name(event_type).lower(),
+        )
+        for event_type in (
+            pygame.CONTROLLERTOUCHPADDOWN,
+            pygame.CONTROLLERTOUCHPADMOTION,
+            pygame.CONTROLLERTOUCHPADUP,
+        )
+    ),
+    pytest.param(
+        _pad_event(pygame.CONTROLLERSENSORUPDATE, sensor=0, data=(0.0, 0.0, 0.0)),
+        id='controller-sensor-update',
+    ),
+]
+
+
+def _paused_tolerant_game(
+    scene_manager: GoldenTraceSceneManager, *, before: Sequence[pygame.event.Event]
+) -> DeviceTolerantGame:
+    """Start DeviceTolerantGame with unhandled events raising, run ``before``, then pause it.
+
+    The game pauses through ``Scene.pause()``, so the only events the pause screen gets are the
+    test's own (``test_the_resume_key_raises_nothing`` covers the keys).
+
+    Returns:
+        The game, paused behind the active pause screen.
+
+    """
+    game = _start_held_input_game(
+        scene_manager,
+        game_class=DeviceTolerantGame,
+        engine_arguments=UNHANDLED_EVENTS_RAISE_ARGUMENTS,
+    )
+    assert isinstance(game, DeviceTolerantGame)
+    if game.options.get('no_unhandled_events') is not True:
+        pytest.fail('The game runs without --no-unhandled-events: nothing here could raise')
+    step(scene_manager, *before)
+    game.pause()
+    step(scene_manager)
+    pause_scene = scene_manager.active_scene
+    if not isinstance(pause_scene, PauseScene):
+        pytest.fail(f'pause() never brought up the pause screen: {pause_scene}')
+    if pause_scene.options.get('no_unhandled_events') is not True:
+        pytest.fail('The pause screen runs without --no-unhandled-events')
+    return game
+
+
+def _resume_without_a_key(scene_manager: GoldenTraceSceneManager, game: DeviceTolerantGame) -> None:
+    """Resume as the pause screen does (``Scene.unpause``), then run a frame in the game."""
+    game.unpause()
+    step(scene_manager)
+    if scene_manager.active_scene is not game:
+        pytest.fail(f'unpause() never handed the game back: {scene_manager.active_scene}')
+
+
+class TestThePauseScreenHandlesDeviceEvents:
+    """Under --no-unhandled-events, a device event while a game is paused raises nothing.
+
+    A pad plugged in, unplugged or remapped (or an audio device) while the pause screen is up
+    reaches the engine's device registry (``input_devices``), and the paused game learns of it
+    at the hand-back (``on_input_device_added`` / ``_removed``), as #383 made it. Engine wishlist
+    #10 (plans/2026-11-14-zombies-aint-my-neighbors.md;
+    bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('before', 'during'), DEVICE_EVENTS_WHILE_PAUSED)
+    def test_a_device_event_while_paused_raises_nothing_and_reaches_the_game(
+        self, isolated_scene_manager, before, during
+    ):
+        game = _paused_tolerant_game(isolated_scene_manager, before=before)
+
+        step(isolated_scene_manager, *during)
+        _resume_without_a_key(isolated_scene_manager, game)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert game.device_ids == {device.instance_id for device in game.input_devices}
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('during', PAD_MOTION_WHILE_PAUSED)
+    def test_pad_motion_while_paused_raises_nothing(self, isolated_scene_manager, during):
+        game = _paused_tolerant_game(isolated_scene_manager, before=[])
+
+        step(isolated_scene_manager, during)
+        _resume_without_a_key(isolated_scene_manager, game)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is game
+
+    @pytest.mark.draws_frames
+    def test_the_resume_key_raises_nothing(self, isolated_scene_manager):
+        """SPACE, pressed and let go on the pause screen, resumes the game and raises nothing."""
+        game = _paused_tolerant_game(isolated_scene_manager, before=[])
+
+        _resume_from_the_pause_screen(
+            isolated_scene_manager,
+            required(isolated_scene_manager.active_scene, what='the pause screen'),
+        )
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is game
+
+    @pytest.mark.draws_frames
+    def test_a_remap_while_paused_changes_nothing_the_game_sees(self, isolated_scene_manager):
+        """A remapped pad keeps its instance id and its layers: the game is handed back nothing.
+
+        The registry follows only arrivals and departures (a late mapping arrives as
+        CONTROLLERDEVICEADDED, which is kept), and the controller layer reads the
+        ``CONTROLLER_*`` ids through whatever mapping SDL holds, so there is nothing to deliver.
+        """
+        game = _paused_tolerant_game(isolated_scene_manager, before=[])
+        devices_before = {
+            device.instance_id: device.controller is not None for device in game.input_devices
+        }
+        arrivals_before = len(game.arrivals)
+
+        step(isolated_scene_manager, _pad_event(pygame.CONTROLLERDEVICEREMAPPED))
+        _resume_without_a_key(isolated_scene_manager, game)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert game.arrivals[arrivals_before:] == []
+        assert {
+            device.instance_id: device.controller is not None for device in game.input_devices
+        } == devices_before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            "The resume key's release reaches the resumed game's on_key_chord_up_event: the pause "
+            'screen switches back inside on_key_up_event, and KeyboardEventManager then sends the '
+            "same release's chord to the scene now active (found 2026-12-14, not fixed: "
+            'bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md)'
+        ),
+    )
+    def test_the_resume_keys_release_never_reaches_the_games_chords(self, isolated_scene_manager):
+        """SPACE pressed and let go on the pause screen is that screen's alone (#383's rule)."""
+        game = _paused_tolerant_game(isolated_scene_manager, before=[])
+        chords_before = len(game.chords)
+
+        _resume_from_the_pause_screen(
+            isolated_scene_manager,
+            required(isolated_scene_manager.active_scene, what='the pause screen'),
+        )
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert game.chords[chords_before:] == []
+
+
+# The defect class behind the chord-up leak above: a manager sends one event to several scene
+# handlers, looking the active scene up again before each, so a built-in scene that switches away
+# inside the first (switch_to_scene, not next_scene) sends the rest to the scene it switched to.
+# Found 2026-12-14 (review round 1, M6), not fixed: one item with the chord-up leak
+# (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md, plans/future-work.md)
+_SWITCHED_AWAY_MID_EVENT = (
+    'found 2026-12-14, not fixed: bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-'
+    'use.md'
+)
+
+
+def _cancel_button(dialog: InputDialog) -> ButtonSprite:
+    return dialog.cancel_button
+
+
+def _confirm_button(dialog: InputDialog) -> ButtonSprite:
+    return dialog.confirm_button
+
+
+def _delete_animation_dialog(game: HeldInputGame) -> Scene:
+    return DeleteAnimationDialogScene(game, 'walk', lambda: None, options=game.options)
+
+
+def _delete_frame_dialog(game: HeldInputGame) -> Scene:
+    return DeleteFrameDialogScene(game, 'walk', 0, lambda: None, options=game.options)
+
+
+class TestABuiltInSceneSwitchingAwayMidEvent:
+    """What one event sends after a built-in scene switches away inside its first handler."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            "A delete dialog's button click sends its generic release to the game: the button's "
+            'left release switches back at once (switch_to_scene), and MouseEventManager then '
+            'sends on_mouse_button_up_event to the scene now active ('
+            + _SWITCHED_AWAY_MID_EVENT
+            + ')'
+        ),
+    )
+    @pytest.mark.parametrize(
+        'button',
+        [
+            pytest.param(_cancel_button, id='cancel_button'),
+            pytest.param(_confirm_button, id='confirm_button'),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ('dialog', 'confirming_text'),
+        [
+            pytest.param(_delete_animation_dialog, 'walk', id='delete-animation-dialog'),
+            pytest.param(_delete_frame_dialog, 'YES', id='delete-frame-dialog'),
+        ],
+    )
+    def test_a_delete_dialogs_button_click_never_reaches_the_game(
+        self, isolated_scene_manager, dialog, confirming_text, button
+    ):
+        """A click pressed and let go on the dialog's button is the dialog's alone (#383's rule)."""
+        game = _start_held_input_game(isolated_scene_manager)
+        _opening(dialog)(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        if not isinstance(takeover, DeleteAnimationDialogScene | DeleteFrameDialogScene):
+            pytest.fail(f'The delete dialog never came up: {takeover}')
+        takeover.dialog.input_box.text = confirming_text
+        center = button(takeover.dialog).rect.center
+        releases_before = len(game.mouse_releases_by_handler)
+
+        step(
+            isolated_scene_manager,
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=center),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=center),
+        )
+        step(isolated_scene_manager)
+
+        if isolated_scene_manager.active_scene is not game:
+            pytest.fail(f'The click did not hand the game back: {takeover}')
+        assert game.mouse_releases_by_handler[releases_before:] == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            "The game-over screen's restart key sends its release chord to the new game: "
+            'GameOverScene.play_again switches at once inside on_key_up_event, and '
+            "KeyboardEventManager then sends the release's chord to the scene now active ("
+            + _SWITCHED_AWAY_MID_EVENT
+            + ')'
+        ),
+    )
+    def test_the_restart_keys_release_never_reaches_the_new_games_chords(
+        self, isolated_scene_manager
+    ):
+        """SPACE pressed and let go on the game-over screen is that screen's alone."""
+        game = _start_held_input_game(isolated_scene_manager, game_class=DeviceTolerantGame)
+        isolated_scene_manager.switch_to_scene(GameOverScene(options=game.options))
+        step(isolated_scene_manager)
+
+        step(isolated_scene_manager, _space(pygame.KEYDOWN))
+        step(isolated_scene_manager, _space(pygame.KEYUP))
+
+        new_game = isolated_scene_manager.active_scene
+        if not isinstance(new_game, DeviceTolerantGame) or new_game is game:
+            pytest.fail(f'SPACE did not start a new game: {new_game}')
+        assert new_game.chords == []
 
 
 if __name__ == '__main__':

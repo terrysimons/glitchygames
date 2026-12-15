@@ -9,7 +9,7 @@ import pygame
 
 from glitchygames.color import BLACK
 from glitchygames.fonts.font_manager import render_line, screen_font
-from glitchygames.scenes import Scene
+from glitchygames.scenes.builtin_scene import BuiltInScene
 
 if TYPE_CHECKING:
     from glitchygames.events.base import ControllerButtonEvent, JoyButtonEvent, KeyEvent
@@ -20,7 +20,7 @@ from glitchygames.sprites import Sprite
 log = logging.getLogger('game')
 
 
-class GameOverScene(Scene):
+class GameOverScene(BuiltInScene):
     """Game Over scene with final score and high score display.
 
     Accepts an optional final_score to show the player's result and

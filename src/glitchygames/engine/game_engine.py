@@ -2549,6 +2549,26 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         for device in changes.added:
             self.scene_manager.on_input_device_added(device=device)
 
+    @contextlib.contextmanager
+    def _synchronizing_input_devices(self: Self) -> Generator[None]:
+        """Synchronize ``input_devices`` after a device event's handling, however it ends.
+
+        The managers open or forget the device before the active scene's raw handler runs (the
+        door already has), so the registry follows them even when that handler raises: it never
+        holds a device the managers dropped, nor misses one they opened
+        (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+
+        Yields:
+            Nothing: the device event is handled inside.
+
+        """
+        try:
+            yield
+        finally:
+            # The sync runs scene code (on_input_device_added/_removed): if that raises too, its
+            # error propagates and the handler's original error is kept as its __context__
+            self._synchronize_input_devices()
+
     def _follow_the_managers_devices(
         self: Self, *, controllers_complete: bool = False
     ) -> InputDeviceChanges:
@@ -5121,11 +5141,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """
         match event:
             case events.ControllerDeviceEvent(type=pygame.CONTROLLERDEVICEREMOVED):
-                manager.on_controller_device_removed_event(event)
-                self._synchronize_input_devices()
+                with self._synchronizing_input_devices():
+                    manager.on_controller_device_removed_event(event)
             case events.ControllerDeviceAddedEvent():
-                manager.on_controller_device_added_event(event)
-                self._synchronize_input_devices()
+                with self._synchronizing_input_devices():
+                    manager.on_controller_device_added_event(event)
             case events.ControllerDeviceEvent(type=pygame.CONTROLLERDEVICEREMAPPED):
                 manager.on_controller_device_remapped_event(event)
             case _:
@@ -5316,11 +5336,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 # JOYBUTTONDOWN    instance_id, button
                 self.joystick_manager.on_joy_button_down_event(event)
             case events.JoyDeviceAddedEvent():
-                self.joystick_manager.on_joy_device_added_event(event)
-                self._synchronize_input_devices()
+                with self._synchronizing_input_devices():
+                    self.joystick_manager.on_joy_device_added_event(event)
             case events.JoyDeviceRemovedEvent():
-                self.joystick_manager.on_joy_device_removed_event(event)
-                self._synchronize_input_devices()
+                with self._synchronizing_input_devices():
+                    self.joystick_manager.on_joy_device_removed_event(event)
             case _:
                 return False
         return True

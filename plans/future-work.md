@@ -210,6 +210,24 @@ local branches are deleted. The decisions made on the way, for the record:
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
   the keys held at the hand-back as the game saw them (not one line), so it waits until a game
   listens to chord-ups (none does today). docs/architecture/event_system.md names the gap.
+- **A scene switching away at once mid-event sends the rest of that event to the next scene**
+  (2026-12-14, one item): a manager sends one event to several scene handlers through the scene
+  manager, which looks the active scene up again before each, so a scene that calls
+  `switch_to_scene` inside the first sends the rest to the scene it switched to. Found so far:
+  the pause screen's resume SPACE and the game-over screen's restart SPACE send their chord-up to
+  the game (`keyboard.py` `on_key_up_event`), and a delete dialog's Cancel or Confirm click sends
+  its generic release (and, after a drag, its drop) to the game (`mouse.py`
+  `on_mouse_button_up_event`). Pinned by strict xfails in
+  `tests/scenes/builtin_scenes/test_pause_screen.py`; the sweep table is in
+  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md. Fix in the managers (take
+  the scene once per event) or have the scenes hand back through `next_scene`; decide with the
+  kept-release item above. No workspace game listens to chord-ups; what Bitmappy (the delete
+  dialogs' user) does with the stray release is not checked.
+- **Measure `--no-unhandled-events` for every real-engine test** (2026-12-14, its own item): the
+  flag is on only in `tests/harness.py`'s `mock_game` and where a test passes it, so the harness
+  engine (`GoldenTraceEngine`) runs without it, which hid
+  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md. Turn it on in the harness's
+  engine arguments, count what then raises across the suite, and decide per finding.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 
