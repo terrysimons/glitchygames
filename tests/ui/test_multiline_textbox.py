@@ -12,6 +12,7 @@ import pygame.freetype
 import pytest
 
 from glitchygames import clock
+from glitchygames.events import MouseButtonEvent
 from glitchygames.fonts import FontManager
 from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts.font_manager import ink_extent
@@ -24,6 +25,7 @@ from tests.fonts.font_fixtures import (
     patch_shaping_capabilities,
     surface_pixels,
 )
+from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
 
 # Test constants
 # The cursor's height before it followed the font's line height
@@ -53,19 +55,6 @@ def _install_frame_input(*, modifiers=0, mouse_position=(0, 0)):
             mouse_focused=True,
         )
     )
-
-
-@pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """Put pygame's key repeat setting back after a test that activates a text box.
-
-    Yields:
-        None
-    """
-    delay, interval = pygame.key.get_repeat()
-    yield
-    pygame.key.set_repeat(delay, interval)
-    pygame.key.stop_text_input()
 
 
 def _create_multiline_textbox(text='', parent=None):
@@ -177,32 +166,35 @@ class TestMultiLineTextBoxKeyDownCtrlEnter:
         assert textbox._original_text == 'hello'
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxActivateDeactivate:
     """Test activate() and deactivate() methods."""
 
-    def test_activate_sets_active_and_starts_text_input(self, mocker):
-        """Test activate() sets active=True, starts text input and turns on key repeat."""
+    def test_activate_sets_active_and_starts_text_input(self, busy_game_input):
+        """Test activate() sets active=True, starts text input and turns on key repeat.
+
+        The game had stopped text input (SDL starts with it on, so a start would be no change).
+        """
         textbox = _create_multiline_textbox()
-        # Whether SDL's text input is on cannot be read back: spy on the real call
-        start_text_input = mocker.spy(pygame.key, 'start_text_input')
+        assert busy_game_input.text_input_on is False
 
         textbox.activate()
 
         assert textbox.is_active is True
-        start_text_input.assert_called_once_with()
+        assert busy_game_input.text_input_on is True
         assert pygame.key.get_repeat() == (200, 200)
+        textbox.deactivate()
 
-    def test_deactivate_clears_active_and_stops_text_input(self, mocker):
-        """Test deactivate() sets active=False, stops text input and turns off key repeat."""
+    def test_deactivate_clears_active_and_stops_text_input(self, busy_game_input):
+        """Test deactivate() sets active=False and gives the game its text input and repeat."""
         textbox = _create_multiline_textbox()
         textbox.activate()
-        stop_text_input = mocker.spy(pygame.key, 'stop_text_input')
 
         textbox.deactivate()
 
         assert textbox.is_active is False
-        stop_text_input.assert_called_once_with()
-        assert pygame.key.get_repeat() == (0, 0)
+        assert busy_game_input.text_input_on is False
+        assert pygame.key.get_repeat() == BUSY_GAME.repeat
 
 
 class TestMultiLineTextBoxMouseWheel:
@@ -408,6 +400,7 @@ class TestMultiLineTextBoxClipboardOperations:
         assert textbox.cursor_pos == 3
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxMouseUpEvent:
     """Test on_mouse_up_event() activate/deactivate."""
 
@@ -914,3 +907,154 @@ class TestMultiLineTextBoxStacksMarksWithoutTouching:
         text_box.update()
 
         assert text_box._get_line_height() == 17
+
+
+class _SubmitParent:
+    """A parent that takes the text a Ctrl+Enter submits (what the box's parent protocol asks)."""
+
+    def __init__(self):
+        self.submitted = []
+
+    def on_text_submit_event(self, text):
+        self.submitted.append(text)
+
+
+def _mouse_down(position):
+    return MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
+
+
+def _mouse_up(position):
+    return MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1)
+
+
+def _focus_by_click(textbox):
+    textbox.on_left_mouse_button_down_event(_mouse_down((TEST_TEXTBOX_X + 10, TEST_TEXTBOX_Y + 10)))
+    assert textbox.is_active is True
+
+
+def _lose_focus_by_click_outside(textbox):
+    textbox.on_left_mouse_button_down_event(_mouse_down(OUTSIDE_POSITION))
+
+
+def _lose_focus_by_mouse_up_outside(textbox):
+    textbox.on_mouse_up_event(_mouse_up(OUTSIDE_POSITION))
+
+
+def _lose_focus_by_escape(textbox):
+    _install_frame_input(modifiers=0)
+    textbox.on_key_down_event(_make_key_event(pygame.K_ESCAPE))
+
+
+def _lose_focus_by_deactivate(textbox):
+    textbox.deactivate()
+
+
+def _lose_focus_by_ctrl_enter(textbox):
+    _install_frame_input(modifiers=pygame.KMOD_CTRL)
+    textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+
+
+LOSE_FOCUS_PATHS = pytest.mark.parametrize(
+    'lose_focus',
+    [
+        _lose_focus_by_click_outside,
+        _lose_focus_by_mouse_up_outside,
+        _lose_focus_by_escape,
+        _lose_focus_by_deactivate,
+        _lose_focus_by_ctrl_enter,
+    ],
+    ids=['click-outside', 'mouse-up-outside', 'escape', 'deactivate', 'ctrl-enter'],
+)
+
+CLICK_OUTSIDE_PATHS = pytest.mark.parametrize(
+    'click_outside',
+    [_lose_focus_by_click_outside, _lose_focus_by_mouse_up_outside],
+    ids=['mouse-down', 'mouse-up'],
+)
+
+
+@pytest.fixture
+def quiet_game_input(mocker):
+    """The process as a game that set neither key repeat nor text input leaves it.
+
+    Yields:
+        GameInputWatch: The watch on key repeat and text input.
+    """
+    yield from watch_game_input(mocker=mocker, scenario=QUIET_GAME)
+
+
+@pytest.fixture
+def busy_game_input(mocker):
+    """The process as a game with its own key repeat and text input on leaves it.
+
+    Yields:
+        GameInputWatch: The watch on key repeat and text input.
+    """
+    yield from watch_game_input(mocker=mocker, scenario=BUSY_GAME)
+
+
+class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
+    """After the box loses the focus, key repeat and text input are what the game had."""
+
+    @LOSE_FOCUS_PATHS
+    def test_a_game_with_repeat_and_text_input_off_gets_them_back(
+        self, quiet_game_input, lose_focus
+    ):
+        textbox = _create_multiline_textbox(text='hello', parent=_SubmitParent())
+        _focus_by_click(textbox)
+
+        lose_focus(textbox)
+
+        assert textbox.is_active is False
+        assert quiet_game_input.current_scenario() == QUIET_GAME
+
+    @LOSE_FOCUS_PATHS
+    def test_a_game_with_its_own_repeat_and_text_input_gets_them_back(
+        self, busy_game_input, lose_focus
+    ):
+        textbox = _create_multiline_textbox(text='hello', parent=_SubmitParent())
+        _focus_by_click(textbox)
+
+        lose_focus(textbox)
+
+        assert textbox.is_active is False
+        assert busy_game_input.current_scenario() == BUSY_GAME
+
+    def test_activate_then_deactivate_gives_the_game_its_settings_back(self, busy_game_input):
+        textbox = _create_multiline_textbox()
+
+        textbox.activate()
+        textbox.deactivate()
+
+        assert busy_game_input.current_scenario() == BUSY_GAME
+
+    @CLICK_OUTSIDE_PATHS
+    def test_a_click_outside_a_box_that_never_had_focus_changes_nothing_for_a_quiet_game(
+        self, quiet_game_input, click_outside
+    ):
+        textbox = _create_multiline_textbox(text='hello')
+
+        click_outside(textbox)
+
+        assert quiet_game_input.current_scenario() == QUIET_GAME
+
+    @CLICK_OUTSIDE_PATHS
+    def test_a_click_outside_a_box_that_never_had_focus_changes_nothing(
+        self, busy_game_input, click_outside
+    ):
+        textbox = _create_multiline_textbox(text='hello')
+
+        click_outside(textbox)
+
+        assert textbox.is_active is False
+        assert busy_game_input.current_scenario() == BUSY_GAME
+
+    def test_the_scene_unfocusing_the_box_gives_the_game_its_settings_back(self, busy_game_input):
+        textbox = _create_multiline_textbox(text='hello')
+        _focus_by_click(textbox)
+
+        # What Scene._unfocus_sprites does: is_active first, then on_focus_lost
+        textbox.is_active = False
+        textbox.on_focus_lost()
+
+        assert busy_game_input.current_scenario() == BUSY_GAME

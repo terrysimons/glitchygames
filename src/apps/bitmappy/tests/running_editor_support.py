@@ -356,7 +356,14 @@ def running_editor_manager(
         input_mode=input_mode,
         stand_in_devices=stand_in_devices,
     ) as manager:
-        yield manager
+        try:
+            yield manager
+        finally:
+            # The run ends as the editor's cleanup() would: the canvas shows the mouse cursor it
+            # hid while hovered (tests/leaked_state_guard.py fails a test that ends with it hidden)
+            scene = manager.active_scene
+            if isinstance(scene, BitmapEditorScene):
+                scene.canvas.end_hover()
 
 
 class DeviceDrivenEditor(RunningEditor):

@@ -251,10 +251,13 @@ class InputConfirmationDialogScene(Scene):
         }
 
         self.dialog.add(self.all_sprites)
+        # The scene is active now: the box takes the focus, so the user can type at once
+        self.dialog.input_box.activate()
 
     @override
     def cleanup(self: Self) -> None:
-        """Cleanup the scene."""
+        """Cleanup the scene: the box gives up the focus, so the game gets its key repeat back."""
+        self.dialog.input_box.deactivate()
         self.next_scene = None
 
     @override
@@ -268,7 +271,8 @@ class InputConfirmationDialogScene(Scene):
         return self.previous_scene.agrees_to_quit(event)
 
     def dismiss(self: Self) -> None:
-        """Dismiss the dialog."""
+        """Dismiss the dialog: the box gives up the focus, so the game gets its key repeat back."""
+        self.dialog.input_box.deactivate()
         # Set next scene before cleanup
         self.previous_scene.next_scene = None
         self.next_scene = self.previous_scene
@@ -320,7 +324,10 @@ class InputConfirmationDialogScene(Scene):
 
 
         """
-        self.dialog.input_box.activate()
+        # The click that hands back (Cancel, Confirm) ends here after the hand-back: the box must
+        # not take the focus again with no scene left to give it up
+        if self.scene_manager.active_scene is self:
+            self.dialog.input_box.activate()
 
     @override
     def on_key_up_event(self: Self, event: KeyEvent) -> None:
@@ -627,6 +634,11 @@ class DeleteAnimationDialogScene(Scene):
         self.dialog.input_box.activate()
 
     @override
+    def cleanup(self) -> None:
+        """Clean up the scene: the box gives up the focus, so the game gets its key repeat back."""
+        self.dialog.input_box.deactivate()
+
+    @override
     def agrees_to_quit(self: Self, event: HashableEvent) -> bool:
         """Pass a quit request on to the scene this dialog belongs to.
 
@@ -647,6 +659,7 @@ class DeleteAnimationDialogScene(Scene):
             # Call the callback if provided
             self.on_confirm_callback()
             # Return to previous scene
+            self.dialog.input_box.deactivate()
             self.scene_manager.switch_to_scene(self.previous_scene)
         else:
             LOG.warning(
@@ -665,6 +678,7 @@ class DeleteAnimationDialogScene(Scene):
         if self.on_cancel_callback:
             self.on_cancel_callback()
         # Return to previous scene
+        self.dialog.input_box.deactivate()
         self.scene_manager.switch_to_scene(self.previous_scene)
 
     @override
@@ -782,6 +796,11 @@ class DeleteFrameDialogScene(Scene):
         self.dialog.input_box.activate()
 
     @override
+    def cleanup(self) -> None:
+        """Clean up the scene: the box gives up the focus, so the game gets its key repeat back."""
+        self.dialog.input_box.deactivate()
+
+    @override
     def agrees_to_quit(self: Self, event: HashableEvent) -> bool:
         """Pass a quit request on to the scene this dialog belongs to.
 
@@ -806,6 +825,7 @@ class DeleteFrameDialogScene(Scene):
             # Call the callback if provided
             self.on_confirm_callback()
             # Return to previous scene
+            self.dialog.input_box.deactivate()
             self.scene_manager.switch_to_scene(self.previous_scene)
         else:
             LOG.warning("DeleteFrameDialog: Typed text '%s' does not match 'YES'", typed_text)
@@ -819,6 +839,7 @@ class DeleteFrameDialogScene(Scene):
         if self.on_cancel_callback:
             self.on_cancel_callback()
         # Return to previous scene
+        self.dialog.input_box.deactivate()
         self.scene_manager.switch_to_scene(self.previous_scene)
 
     @override

@@ -17,6 +17,7 @@ from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.scenes import Scene
 from glitchygames.ui import InputBox
+from glitchygames.ui.input_settings import set_key_repeat
 
 # Its level is the engine's (--log-level): set here, at import, it reached every game.* logger in
 # any process that imported the demo (the whole serial test suite logged at DEBUG; BUGS.md #235)
@@ -54,6 +55,7 @@ class Game(Scene):
             width=200,
             height=20,
             text='Test',
+            parent=self,
             groups=groups,
         )
 
@@ -66,7 +68,15 @@ class Game(Scene):
     @override
     def setup(self: Self) -> None:
         """Set up the game."""
-        pygame.key.set_repeat(350)
+        # Through the engine's call, which does nothing in an Arcade tile (SDL's key repeat is the
+        # outer game's: glitchygames/ui/input_settings.py)
+        set_key_repeat(delay=350)
+
+    @override
+    def cleanup(self: Self) -> None:
+        """Clean up the game: the box gives up the focus, so key repeat is the game's again."""
+        self.input_box.deactivate()
+        super().cleanup()
 
     @override
     def update(self: Self) -> None:
@@ -117,7 +127,8 @@ class Game(Scene):
 
         """
         if self.input_box.is_active:
-            # Return submits the text (the box itself has no parent to tell)
+            # Return submits the text: the box's key handling does not call its own submit event
+            # (which would forward to its parent, this scene), so the scene calls its handler
             if event.key == pygame.K_RETURN:
                 self.on_input_box_submit_event(control=self.input_box)
             self.input_box.on_key_down_event(event)

@@ -4957,6 +4957,20 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         if scene is not None:
             self.wait_behind_takeover(takeover=scene)
 
+    def on_takeover_begins(self: Self) -> None:
+        """A takeover (a dialog, the pause screen) was asked for over this scene: it now waits.
+
+        Called once, as the scene starts to wait behind the takeover, however it began (the
+        ``next_scene`` setter, ``switch_to_scene``, ``transition_to``): when the takeover is
+        asked for, which can be before the frame's remaining events reach this scene, not when it
+        becomes active. Never for an ordinary switch, nor again when the takeover hands back or
+        a dialog goes back to the one under it. Nothing is called at the hand-back: a scene puts
+        back what it changed for its own screen on its next input (the Bitmappy canvas hides the
+        mouse cursor again at the next motion over it). Give back what the scene changed in the
+        process that another scene on screen must not inherit (the mouse cursor hidden over a
+        canvas): a widget restores what it changes. Nothing by default.
+        """
+
     def wait_behind_takeover(self: Self, *, takeover: Scene) -> None:
         """Make this scene wait behind a takeover: the one registration path.
 
@@ -4989,6 +5003,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             self._device_changes_kept_while_away = []
             self._kept_arrival_order = {}
             presses_seen: set[tuple[str, int | None, int]] = set()
+            self.on_takeover_begins()
         scene_behind._takeover_waited_behind = takeover
         takeover._scene_behind = scene_behind
         takeover._presses_seen_while_taking_over = presses_seen

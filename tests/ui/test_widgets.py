@@ -112,14 +112,6 @@ PLACEHOLDER_FILL = (9, 9, 9)
 
 
 @pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """Put pygame's key repeat back after each test: the text widgets set it for real."""
-    key_repeat = pygame.key.get_repeat()
-    yield
-    pygame.key.set_repeat(*key_repeat)
-
-
-@pytest.fixture(autouse=True)
 def drop_posted_menu_events():
     """Drop the MENUEVENTs a menu click posted to the real event queue, so none leak on."""
     yield
@@ -1628,6 +1620,7 @@ class TestCheckboxSpriteCoverage:
         assert checkbox.dirty == 0
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxCoverage:
     """Coverage tests for InputBox."""
 
@@ -1673,8 +1666,8 @@ class TestInputBoxCoverage:
         inputbox.activate()
         inputbox.on_key_up_event(_key_up(key=pygame.K_TAB))
         assert inputbox.is_active is False
-        # Keys held in an active input box repeat after 200 ms
-        assert pygame.key.get_repeat()[0] == 200
+        # The box's 200 ms repeat ended with its focus: the game's (here off) is back
+        assert pygame.key.get_repeat() == (0, 0)
 
     def test_inputbox_key_up_escape_deactivates(self):
         """Test InputBox on_key_up_event with Escape key deactivates."""
@@ -1897,6 +1890,7 @@ def _input_dialog(**keyword_arguments):
     )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogCoverage:
     """Coverage tests for InputDialog widget."""
 
@@ -1908,7 +1902,8 @@ class TestInputDialogCoverage:
         assert dialog.input_box.rect == pygame.Rect(120, 190, 360, 20)
         assert dialog.cancel_button.rect.topleft == (405, 260)
         assert dialog.confirm_button.rect.topleft == (320, 260)
-        assert dialog.input_box.is_active is True
+        # The owning scene's setup() gives it the focus, not the constructor
+        assert dialog.input_box.is_active is False
         for child in [
             dialog.dialog_text_sprite,
             dialog.input_box,
@@ -2337,6 +2332,7 @@ class TestMultiLineTextBoxClipboardKeys:
         assert result is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxDeactivation:
     """Test MultiLineTextBox activation and deactivation."""
 
@@ -2590,6 +2586,7 @@ class TestMultiLineTextBoxKeyHandling:
         assert text_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxMouseUpActivation:
     """Test MultiLineTextBox on_mouse_up_event activation."""
 
@@ -2951,6 +2948,7 @@ def _input_box(*, text='', parent=None):
     )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxKeyHandling:
     """Test InputBox key handling methods."""
 
@@ -3937,6 +3935,7 @@ def _small_multiline_text_box(*, text, height=100):
     return textbox
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxCursorNavigation:
     """Test MultiLineTextBox cursor navigation edge cases."""
 
@@ -4123,6 +4122,7 @@ class TestMultiLineTextBoxScrolling:
         assert _pixel_count_of(textbox.image, textbox.cursor_color) == 0
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxMouseEvents:
     """Test MultiLineTextBox mouse event handlers."""
 
@@ -4673,6 +4673,7 @@ def test_a_pinned_widget_stays_pinned(make_widget, change):
     assert clean.dirty == 1
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 def test_an_input_dialogs_update_keeps_its_pinned_parts_pinned():
     """The dialog marks its text and buttons each update; a part pinned at 2 stays at 2."""
     dialog = _input_dialog()

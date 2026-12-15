@@ -956,9 +956,21 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self.log.exception('Error stopping voice recognition')
 
     @override
+    def on_takeover_begins(self) -> None:
+        """A dialog or the pause screen opens over the editor: show the mouse cursor again.
+
+        The canvas hides it while the mouse is over it, and its motion events stop reaching it
+        now (bugs/2026-12-13-input-box-leaves-key-repeat-on.md).
+        """
+        self.canvas.end_hover()
+
+    @override
     def cleanup(self) -> None:
         """Clean up resources."""
         self.log.info('Starting cleanup...')
+        self.canvas.end_hover()
+        # A focused debug text box holds SDL's key repeat and text input
+        self.debug_text.deactivate()
 
         self._ai_integration.cleanup()
 

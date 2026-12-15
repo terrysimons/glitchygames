@@ -32,6 +32,7 @@ def _screen_pixels() -> np.ndarray:
 SHORT_FILE_NAME = 'cat.toml'
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestTheSaveDialogsFileNameBox:
     """The Save dialog's file name box, read from the display."""
 

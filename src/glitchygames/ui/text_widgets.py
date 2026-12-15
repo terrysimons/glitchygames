@@ -30,6 +30,7 @@ from glitchygames.input.state import current_input
 from glitchygames.sprites import (
     BitmappySprite,
 )
+from glitchygames.ui.input_settings import gain_input_focus, release_input_focus
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,6 +56,11 @@ LOG = logging.getLogger('game.ui')
 LOG.addHandler(logging.NullHandler())
 
 CURSOR_BLINK_FRAME_INTERVAL = 30
+# Key repeat while a box has the focus: a click inside, and activate() (the game gets its own
+# back when the box loses the focus: ui/input_settings.py)
+CLICK_KEY_REPEAT_DELAY_MILLISECONDS = 500
+CLICK_KEY_REPEAT_INTERVAL_MILLISECONDS = 50
+ACTIVATE_KEY_REPEAT_MILLISECONDS = 200
 CURSOR_BLINK_HALF_SECOND = 0.5
 PYGAME_MOUSE_SCROLL_UP_BUTTON = 4
 PYGAME_MOUSE_SCROLL_DOWN_BUTTON = 5
@@ -1360,9 +1366,14 @@ class MultiLineTextBox(BitmappySprite):
             self.is_active = True
             self.cursor_visible = True
             self.cursor_blink_time = clock.frame_clock_milliseconds()
-            pygame.key.start_text_input()
-            # Enable key repeat for backspace
-            pygame.key.set_repeat(500, 50)  # 500ms delay, 50ms interval
+            # Text input on, and key repeat for backspace (500ms delay, 50ms interval), until the
+            # box loses the focus and the game gets back what it had
+            gain_input_focus(
+                holder=self,
+                delay=CLICK_KEY_REPEAT_DELAY_MILLISECONDS,
+                interval=CLICK_KEY_REPEAT_INTERVAL_MILLISECONDS,
+                text_input=True,
+            )
 
             # Calculate cursor position based on wrapped text, then map to original
             x_rel = int(event.pos[0] - self.rect.x) - 5
@@ -1402,9 +1413,8 @@ class MultiLineTextBox(BitmappySprite):
             self.dirty = 2
         else:
             self.is_active = False
-            pygame.key.stop_text_input()
-            # Disable key repeat when inactive
-            pygame.key.set_repeat()  # Calling with no args disables repeat
+            # A click outside a box that never had the focus changes nothing
+            release_input_focus(holder=self)
             self.log.debug('Deactivated, text input stopped')
 
     @override
@@ -1416,8 +1426,7 @@ class MultiLineTextBox(BitmappySprite):
         # Handle Escape key to deactivate
         if event.key == pygame.K_ESCAPE:
             self.is_active = False
-            pygame.key.stop_text_input()
-            pygame.key.set_repeat()  # Disable key repeat
+            release_input_focus(holder=self)
             self.log.debug('Deactivated by Escape key')
             self.dirty = 2
             return
@@ -1470,8 +1479,7 @@ class MultiLineTextBox(BitmappySprite):
         if self.parent and hasattr(self.parent, 'on_text_submit_event'):
             self.parent.on_text_submit_event(self._text)
             self.is_active = False
-            pygame.key.stop_text_input()
-            pygame.key.set_repeat()  # Disable key repeat
+            release_input_focus(holder=self)
             self.log.debug('Deactivated after submission')
 
     def _handle_shift_arrow(self, event: KeyEvent) -> None:
@@ -1645,16 +1653,22 @@ class MultiLineTextBox(BitmappySprite):
     def activate(self) -> None:
         """Activate the text box for input."""
         self.is_active = True
-        pygame.key.start_text_input()
-        pygame.key.set_repeat(200)  # Enable key repeat
+        gain_input_focus(
+            holder=self,
+            delay=ACTIVATE_KEY_REPEAT_MILLISECONDS,
+            text_input=True,
+        )
         self.log.debug('MultiLineTextBox activated')
 
     def deactivate(self) -> None:
         """Deactivate the text box."""
         self.is_active = False
-        pygame.key.stop_text_input()
-        pygame.key.set_repeat()  # Disable key repeat
+        release_input_focus(holder=self)
         self.log.debug('MultiLineTextBox deactivated')
+
+    def on_focus_lost(self) -> None:
+        """Release the focus when the scene unfocuses the box (it has set ``is_active``)."""
+        release_input_focus(holder=self)
 
     @override
     def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:

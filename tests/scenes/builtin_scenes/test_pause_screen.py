@@ -1547,13 +1547,6 @@ class TestEveryHandBackEndsInTheDevicesRealState:
     in the game). Bug record: bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md.
     """
 
-    @pytest.fixture(autouse=True)
-    def restore_key_repeat(self):
-        """A delete dialog's input box turns key repeat on for a key let go there; put it back."""
-        delay, interval = pygame.key.get_repeat()
-        yield
-        pygame.key.set_repeat(delay, interval)
-
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)
     @pytest.mark.parametrize(('kind_name', 'change'), INPUT_CHANGES)
@@ -1675,18 +1668,99 @@ DIRECT_TAKEOVERS = [
 ]
 
 
+class TakeoverCountingGame(HeldInputGame):
+    """A held-input game that counts how often it is told a takeover began over it."""
+
+    def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
+        """Start with no takeover told."""
+        super().__init__(options=options)
+        self.takeovers_begun = 0
+
+    @override
+    def on_takeover_begins(self: Self) -> None:
+        """Count the call."""
+        self.takeovers_begun += 1
+
+
+class TestOnTakeoverBegins:
+    """``Scene.on_takeover_begins()``: once as a scene starts to wait behind a takeover.
+
+    Whichever way the takeover begins (the ``next_scene`` setter, ``switch_to_scene``,
+    ``transition_to``), once for it, never for an ordinary switch, and not again at the hand-back
+    or when a dialog goes back to the dialog under it. Record:
+    bugs/2026-12-13-input-box-leaves-key-repeat-on.md.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)
+    def test_a_takeover_begun_by_next_scene_or_a_pause_fires_once_and_not_at_the_hand_back(
+        self, isolated_scene_manager, open_takeover, hand_back
+    ):
+        game = _start_held_input_game(isolated_scene_manager, game_class=TakeoverCountingGame)
+        assert isinstance(game, TakeoverCountingGame)
+        assert game.takeovers_begun == 0
+
+        open_takeover(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        assert game.takeovers_begun == 1
+
+        hand_back(isolated_scene_manager, takeover)
+        step(isolated_scene_manager)
+
+        assert game.takeovers_begun == 1
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('open_takeover', DIRECT_TAKEOVERS)
+    def test_a_takeover_begun_by_switch_to_scene_or_transition_to_fires_once(
+        self, isolated_scene_manager, open_takeover
+    ):
+        game = _start_held_input_game(isolated_scene_manager, game_class=TakeoverCountingGame)
+        assert isinstance(game, TakeoverCountingGame)
+
+        open_takeover(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        step(isolated_scene_manager, _key_right(pygame.KEYUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, takeover)
+        step(isolated_scene_manager)
+
+        assert game.takeovers_begun == 1
+
+    @pytest.mark.draws_frames
+    def test_registering_the_same_takeover_again_does_not_fire_again(self, isolated_scene_manager):
+        game = _start_held_input_game(isolated_scene_manager, game_class=TakeoverCountingGame)
+        assert isinstance(game, TakeoverCountingGame)
+        _switch_to_pause_screen(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        assert isinstance(takeover, PauseScene)
+
+        game.wait_behind_takeover(takeover=takeover)
+
+        assert game.takeovers_begun == 1
+
+    @pytest.mark.draws_frames
+    def test_an_ordinary_switch_never_fires(self, isolated_scene_manager):
+        game = _start_held_input_game(isolated_scene_manager, game_class=TakeoverCountingGame)
+        assert isinstance(game, TakeoverCountingGame)
+        assert Scene.PAUSES_PREVIOUS_SCENE is False
+
+        game.next_scene = Scene(options=game.options)
+        step(isolated_scene_manager)
+        isolated_scene_manager.switch_to_scene(game)
+        step(isolated_scene_manager)
+        isolated_scene_manager.switch_to_scene(Scene(options=game.options))
+        step(isolated_scene_manager)
+
+        assert game.takeovers_begun == 0
+
+    def test_the_default_does_nothing(self):
+        assert Scene().on_takeover_begins() is None
+
+
 class TestTheHandBackDelivery:
     """How what was kept reaches the game: once, in arrival order, however the takeover began.
 
     bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md (the review's round).
     """
-
-    @pytest.fixture(autouse=True)
-    def restore_key_repeat(self):
-        """A delete dialog's input box turns key repeat on for a key let go there; put it back."""
-        delay, interval = pygame.key.get_repeat()
-        yield
-        pygame.key.set_repeat(delay, interval)
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(('open_takeover', 'hand_back'), HAND_BACKS)

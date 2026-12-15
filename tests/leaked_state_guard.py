@@ -8,12 +8,13 @@ checks it after all of its teardown (a fixture is too early: pytest undoes ``moc
 leak). Each kind of state (``watch_process_state``) is put back where it can be, so one leak fails
 one test.
 
-What it judges: the environment (names only are told, never values), key repeat, live threads (one
-in ``WAITED_FOR_THREAD_NAMES`` is waited for until it ends, failing only as hung), the global random
-states, the interpreter's settings and pygame.freetype's default resolution (``SETTINGS``), logging
-and signal handlers. It does not judge what pytest or the harness puts back itself (warnings
-filters, sys.stdout, the SDL driver variables, faulthandler, child processes), nor what running an
-engine changes, which is reset (tests/engine_written_state.py).
+What it judges: the environment (names only are told, never values), key repeat, text input, the
+input focus (a widget still holding it), live threads (one in ``WAITED_FOR_THREAD_NAMES`` is waited
+for until it ends, failing only as hung), the global random states, the interpreter's settings and
+pygame.freetype's default resolution (``SETTINGS``), logging and signal handlers. It does not judge
+what pytest or the harness puts back itself (warnings filters, sys.stdout, the SDL driver variables,
+faulthandler, child processes), nor what running an engine changes, which is reset
+(tests/engine_written_state.py).
 
 Limits: a fixture wider than one test must not hold a change of these states between its tests (its
 first test would be failed, and the state put back under it). The umask is not read (reading it
@@ -43,6 +44,14 @@ import pygame
 import pygame.freetype
 
 from glitchygames import ai_link, clock
+from glitchygames.ui.input_settings import (
+    held_input_focus_names,
+    release_every_input_focus,
+    set_text_input,
+    text_input_is_on,
+)
+from tests.engine_written_state import reset_input_settings, show_mouse_cursor
+from tests.sdl_text_input_probe import sdl_text_input_is_active
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -154,6 +163,85 @@ def watch_key_repeat() -> LeakCheck:
             return []
         pygame.key.set_repeat(*before)
         return [f'key repeat was {before} and is {after}']
+
+    return check
+
+
+def watch_mouse_cursor_visibility() -> LeakCheck:
+    """Watch SDL's one mouse cursor: a test ends with it shown (a canvas hides it while hovered).
+
+    A test that hovers a canvas ends the hover as a real run does (``end_hover()``, or the
+    scene's ``cleanup()``). The harness shows the cursor again after the checks, so the next test
+    starts with it shown.
+
+    Returns:
+        The check.
+
+    """
+
+    def check() -> list[str]:
+        # Safe to skip with the display down: quitting the display (or pygame) brings the cursor
+        # back shown (measured on the dummy and cocoa drivers), so there is nothing to leak
+        if not pygame.display.get_init() or pygame.mouse.get_visible():
+            return []
+        return ['the mouse cursor was shown and is hidden']
+
+    return check
+
+
+def text_input_now() -> bool:
+    """Return SDL's text input state: SDL's own answer where it can be asked, else the tracking.
+
+    Returns:
+        True when text input is on.
+
+    """
+    real = sdl_text_input_is_active() if pygame.display.get_init() else None
+    return text_input_is_on() if real is None else real
+
+
+def watch_text_input() -> LeakCheck:
+    """Watch SDL's text input (a text box turns it on when it gets the focus).
+
+    Read from SDL itself (tests/sdl_text_input_probe.py) where the library can be asked, so a
+    direct ``pygame.key.start_text_input`` is seen too; else from the engine's tracking
+    (glitchygames/ui/input_settings.py, which every start and stop goes through).
+
+    Returns:
+        The check.
+
+    """
+    before = text_input_now()
+
+    def check() -> list[str]:
+        after = text_input_now()
+        if after == before:
+            return []
+        if pygame.display.get_init():
+            set_text_input(active=before)
+        return [f'text input was {"on" if before else "off"} and is {"on" if after else "off"}']
+
+    return check
+
+
+def watch_input_focus() -> LeakCheck:
+    """Watch the input focus (a text box holds it from its gain to its release).
+
+    A test that ends with a widget still holding it fails, naming the widget: the game's key
+    repeat and text input are the widget's until it lets go, and its ledger entry would carry to
+    the next test (glitchygames/ui/input_settings.py).
+
+    Returns:
+        The check.
+
+    """
+
+    def check() -> list[str]:
+        held = held_input_focus_names()
+        if not held:
+            return []
+        release_every_input_focus()
+        return [f'the input focus is still held by {", ".join(held)} (it was never released)']
 
     return check
 
@@ -492,7 +580,11 @@ def watch_process_state(
     check_threads = watch_threads()
     checks = [
         watch_environment(),
+        # First: it gives back what a holder changed, so the two after it see only a bypass
+        watch_input_focus(),
         watch_key_repeat(),
+        watch_text_input(),
+        watch_mouse_cursor_visibility(),
         watch_global_random(reseeded_for_each_test=random_reseeded_for_each_test),
         watch_settings(),
         watch_list(name='path'),
@@ -504,7 +596,11 @@ def watch_process_state(
     def check() -> list[str]:
         thread_leaks = check_threads()
         reset()
-        return thread_leaks + [leak for check_kind in checks for leak in check_kind()]
+        leaks = thread_leaks + [leak for check_kind in checks for leak in check_kind()]
+        # After the checks: a widget left holding the focus was failed by name above
+        reset_input_settings()
+        show_mouse_cursor()
+        return leaks
 
     return check
 

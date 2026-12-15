@@ -54,7 +54,13 @@ from glitchygames.ui.dialogs import (
     _get_load_path,
     _get_save_path,
 )
+from glitchygames.ui.input_settings import held_input_focus_names
 from glitchygames.user_files import install_user_files, installed_user_files
+from tests.ui.key_repeat_support import (
+    BUSY_GAME,
+    QUIET_GAME,
+    watch_game_input,
+)
 
 # Test constants from test_input_dialog_coverage.py
 TEST_INPUT_DIALOG_X = 100
@@ -130,14 +136,6 @@ class _PreviousScene(Scene):
 
     def on_new_file_event(self, dimensions):
         self.new_file_dimensions.append(dimensions)
-
-
-@pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """InputBox.on_key_up_event calls pygame.key.set_repeat; put the real setting back."""
-    delay, interval = pygame.key.get_repeat()
-    yield
-    pygame.key.set_repeat(delay, interval)
 
 
 @pytest.fixture
@@ -232,6 +230,7 @@ def _text_pixel_count(surface, area):
 # ============================================================================
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputConfirmationDialogScene:
     """Test InputConfirmationDialogScene functionality."""
 
@@ -262,6 +261,7 @@ class TestInputConfirmationDialogScene:
     def test_input_confirmation_dialog_cancellation(self, previous_scene):
         """Releasing Escape in the active input box deactivates it; the dialog stays open."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)
+        scene.setup()
         assert scene.dialog.input_box.is_active is True
 
         scene.on_key_up_event(_key_up(pygame.K_ESCAPE))
@@ -272,6 +272,7 @@ class TestInputConfirmationDialogScene:
     def test_escape_key_down_cancels_the_dialog_and_types_nothing(self, previous_scene):
         """Pressing Escape in the input box cancels the dialog without typing (BUGS.md #165.6)."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)
+        scene.setup()
 
         # pygame delivers Escape's key-down with unicode '\x1b'
         scene.on_key_down_event(_key_down(pygame.K_ESCAPE, unicode='\x1b'))
@@ -311,6 +312,7 @@ class TestInputConfirmationDialogScene:
         assert _rgb_at(screen, (dialog_rect.right, dialog_rect.bottom)) == MARKER_COLOR
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogScenesUseTheirGroups:
     """The New, Load and Save dialog scenes keep the sprite group they are given (BUGS.md #135)."""
 
@@ -327,6 +329,7 @@ class TestDialogScenesUseTheirGroups:
         assert scene.dialog in groups
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestLoadDialogScene:
     """Test LoadDialogScene functionality."""
 
@@ -358,6 +361,7 @@ class TestLoadDialogScene:
         assert previous_scene.canvas.loaded_paths == []
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestSaveDialogScene:
     """Test SaveDialogScene functionality."""
 
@@ -372,6 +376,7 @@ class TestSaveDialogScene:
     def test_save_dialog_filename_input(self, previous_scene):
         """A file name typed as key-downs lands in the input box."""
         scene = SaveDialogScene(previous_scene=previous_scene)
+        scene.setup()
 
         _type_text(scene, 'new_file')
 
@@ -397,6 +402,7 @@ class TestSaveDialogScene:
         assert scene.next_scene is previous_scene
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestNewCanvasDialogScene:
     """Test NewCanvasDialogScene functionality."""
 
@@ -411,6 +417,7 @@ class TestNewCanvasDialogScene:
     def test_new_canvas_dialog_dimension_input(self, previous_scene):
         """Dimensions typed as key-downs land in the input box."""
         scene = NewCanvasDialogScene(previous_scene=previous_scene)
+        scene.setup()
 
         _type_text(scene, '1024')
 
@@ -547,6 +554,7 @@ class TestFileNameProblem:
         )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogSceneSetupCleanupDismiss:
     """Test dialog scene lifecycle methods."""
 
@@ -640,10 +648,27 @@ class TestDialogSceneSetupCleanupDismiss:
             previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
         )
         scene.dialog.input_box.deactivate()
+        scene.scene_manager.active_scene = scene
 
         scene.on_mouse_button_up_event(_mouse_up((0, 0)))
 
         assert scene.dialog.input_box.is_active is True
+
+    def test_the_mouse_up_after_the_hand_back_does_not_focus_the_box_again(
+        self, previous_scene, game_input
+    ):
+        """The click on Cancel ends in the dialog after it handed back: no focus, no leak."""
+        scene = InputConfirmationDialogScene(
+            previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
+        )
+        scene.scene_manager.switch_to_scene(scene)
+        scene.on_cancel_event(event=_mouse_up((0, 0)), trigger=scene)
+        scene.scene_manager.switch_to_scene(previous_scene)
+
+        scene.on_mouse_button_up_event(_mouse_up((0, 0)))
+
+        assert scene.dialog.input_box.is_active is False
+        assert game_input.current_scenario() == game_input.scenario
 
     def test_input_confirmation_dialog_key_up_tab_activates(self, previous_scene):
         """Test InputConfirmationDialogScene on_key_up_event with Tab activates input."""
@@ -697,6 +722,7 @@ class TestDialogSceneSetupCleanupDismiss:
         assert not scene.dialog.input_box.text
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteAnimationDialogScene:
     """Test DeleteAnimationDialogScene."""
 
@@ -857,6 +883,7 @@ def _create_delete_frame_dialog(previous_scene, *, confirm_callback, cancel_call
     )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteFrameDialogScene:
     """Test DeleteFrameDialogScene."""
 
@@ -1012,6 +1039,7 @@ class TestLoadDialogConfirm:
         assert previous_scene.canvas.loaded_paths == ['examples:heart.toml']
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestSaveDialogConfirm:
     """Test SaveDialogScene.on_confirm_event."""
 
@@ -1168,6 +1196,7 @@ class TestSaveDialogConfirm:
         assert saved_notices == []
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteAnimationDialogSetup:
     """Test DeleteAnimationDialogScene.setup method."""
 
@@ -1229,6 +1258,7 @@ class TestDeleteAnimationDialogSetup:
         assert dialog.dialog.input_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteFrameDialogSetup:
     """Test DeleteFrameDialogScene.setup method."""
 
@@ -1280,6 +1310,7 @@ class TestDeleteFrameDialogSetup:
         assert dialog.dialog.input_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputConfirmationDialogGroupsNone:
     """Test InputConfirmationDialogScene with groups=None (line 156)."""
 
@@ -1340,6 +1371,7 @@ class TestBaseOnConfirmEventIsinstance:
         assert previous_scene.new_file_dimensions == []
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogKeyUpElseBranch:
     """Test InputConfirmationDialogScene.on_key_up_event else branch (line 289)."""
 
@@ -1357,6 +1389,7 @@ class TestDialogKeyUpElseBranch:
         assert dialog.dialog.input_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogSubclassGroupsNone:
     """Test groups=None branches in dialog subclasses (lines 331, 380, 431, 482, 600)."""
 
@@ -1480,6 +1513,7 @@ def _button_fill_at(screen, rect):
     return _rgb_at(screen, (rect.x + 3, rect.y + 3))
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestConfirmationDialogScene:
     """The confirmation dialog: drawn over the previous scene, answered by key, pad or mouse."""
 
@@ -1823,6 +1857,7 @@ DIALOG_KINDS_AND_THEIR_CANCEL = {
 }
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestADialogLeavesTheSceneBelowAsItWas:
     """Opening and cancelling any dialog leaves the scene below as it was (bugs/2026-12-07).
 
@@ -1888,6 +1923,7 @@ class TestADialogLeavesTheSceneBelowAsItWas:
             assert _rgb_at(screen, screen.get_rect().center) == GAME_BACKGROUND_COLOR
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDialogScenesPassQuitRequestsOn:
     """Every dialog scene shown over another passes a quit request to the scene below."""
 
@@ -1919,6 +1955,7 @@ class TestDialogScenesPassQuitRequestsOn:
         assert dialog.agrees_to_quit(quit_event) is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestSaveDialogOnSaved:
     """SaveDialogScene's on_saved runs after a save that worked, and only then."""
 
@@ -2007,6 +2044,7 @@ def _local_center(dialog, component):
     return (component.rect.centerx - dialog.rect.x, component.rect.centery - dialog.rect.y)
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogUpdate:
     """Test InputDialog.update() rendering, on its real image."""
 
@@ -2071,6 +2109,7 @@ class TestInputDialogUpdate:
         assert dialog.confirm_button.dirty == 1
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogConfirmEvent:
     """Test InputDialog.on_confirm_event()."""
 
@@ -2081,6 +2120,8 @@ class TestInputDialogConfirmEvent:
         dialog.on_confirm_event(event=_mouse_up((0, 0)), trigger=dialog.confirm_button)
 
         assert scene.next_scene is previous_scene
+        # The scene owns another dialog; this one is the test's own, so the test lets go of it
+        dialog.input_box.deactivate()
 
     def test_confirm_event_without_parent(self, caplog):
         """With no parent, a confirm is only logged."""
@@ -2092,6 +2133,7 @@ class TestInputDialogConfirmEvent:
         assert 'test_input_dialog: Got confirm event!' in caplog.text
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogCancelEvent:
     """Test InputDialog.on_cancel_event()."""
 
@@ -2102,6 +2144,8 @@ class TestInputDialogCancelEvent:
         dialog.on_cancel_event(event=_mouse_up((0, 0)), trigger=dialog.cancel_button)
 
         assert scene.next_scene is previous_scene
+        # The scene owns another dialog; this one is the test's own, so the test lets go of it
+        dialog.input_box.deactivate()
 
     def test_cancel_event_without_parent(self, caplog):
         """With no parent, a cancel is only logged."""
@@ -2145,6 +2189,7 @@ class TestInputDialogInputBoxCancelEvent:
         assert scene.next_scene is previous_scene
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogMouseButtonUpEvent:
     """Test InputDialog.on_mouse_button_up_event()."""
 
@@ -2170,6 +2215,7 @@ class TestInputDialogMouseButtonUpEvent:
         assert dialog.input_box.is_active is False
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogKeyUpEvent:
     """Test InputDialog.on_key_up_event()."""
 
@@ -2202,6 +2248,7 @@ class TestInputDialogKeyUpEvent:
         assert not dialog.input_box.text
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogKeyDownEvent:
     """Test InputDialog.on_key_down_event()."""
 
@@ -2218,6 +2265,7 @@ class TestInputDialogKeyDownEvent:
     def test_key_down_routes_to_input_box(self):
         """A non-Tab key-down types into the input box, which redraws its text."""
         dialog = _create_input_dialog()
+        dialog.input_box.activate()
         empty_text_width = dialog.input_box.text_image.get_width()
 
         dialog.on_key_down_event(_key_down(pygame.K_a, unicode='a'))
@@ -2226,6 +2274,7 @@ class TestInputDialogKeyDownEvent:
         assert dialog.input_box.text_image.get_width() > empty_text_width
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputDialogUpdateNestedSprites:
     """Test InputDialog.update_nested_sprites()."""
 
@@ -2238,3 +2287,142 @@ class TestInputDialogUpdateNestedSprites:
 
         assert dialog.cancel_button.dirty == 2
         assert dialog.confirm_button.dirty == 2
+
+
+# ============================================================================
+# The game's key repeat and text input are what they were after a dialog hands back
+# ============================================================================
+
+
+@pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
+def game_input(request, mocker):
+    """The process in the state a game had before a dialog opened: repeat off, or its own.
+
+    Yields:
+        GameInputWatch: The watch on key repeat and text input.
+    """
+    yield from watch_game_input(mocker=mocker, scenario=request.param)
+
+
+def _delete_animation_dialog(previous_scene):
+    return DeleteAnimationDialogScene(
+        previous_scene=previous_scene,
+        animation_name='idle',
+        on_confirm_callback=lambda: None,
+        groups=pygame.sprite.LayeredDirty(),
+    )
+
+
+def _delete_frame_dialog(previous_scene):
+    return _create_delete_frame_dialog(previous_scene, confirm_callback=lambda: None)
+
+
+@pytest.mark.parametrize(
+    ('make_dialog', 'confirming_text'),
+    [(_delete_animation_dialog, 'idle'), (_delete_frame_dialog, 'YES')],
+    ids=['delete-animation', 'delete-frame'],
+)
+class TestDeleteDialogsHandBackTheGamesInputSettings:
+    """After a delete dialog closes, key repeat and text input are what the game had."""
+
+    def test_cancel_after_a_key_was_let_go(
+        self, previous_scene, game_input, make_dialog, confirming_text
+    ):
+        dialog = make_dialog(previous_scene)
+        dialog.setup()
+        dialog.on_key_up_event(_key_up(pygame.K_a))
+
+        dialog.on_cancel_event(event=None)
+
+        assert dialog.scene_manager.active_scene is previous_scene
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_confirm_after_a_key_was_let_go(
+        self, previous_scene, game_input, make_dialog, confirming_text
+    ):
+        dialog = make_dialog(previous_scene)
+        dialog.setup()
+        _type_text(dialog, confirming_text)
+        dialog.on_key_up_event(_key_up(pygame.K_e))
+
+        dialog.on_confirm_event(event=None)
+
+        assert dialog.scene_manager.active_scene is previous_scene
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_escape_in_the_box_cancels(
+        self, previous_scene, game_input, make_dialog, confirming_text
+    ):
+        dialog = make_dialog(previous_scene)
+        dialog.setup()
+        dialog.on_key_down_event(_key_down(pygame.K_ESCAPE))
+        dialog.on_key_up_event(_key_up(pygame.K_ESCAPE))
+
+        assert dialog.scene_manager.active_scene is previous_scene
+        assert game_input.current_scenario() == game_input.scenario
+
+
+def _dialog_scenes_over(previous_scene):
+    """Build one of each scene that holds an InputDialog, without setting any up.
+
+    Returns:
+        list: The input, delete animation and delete frame dialog scenes.
+    """
+    return [
+        InputConfirmationDialogScene(
+            previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
+        ),
+        DeleteAnimationDialogScene(
+            previous_scene=previous_scene,
+            animation_name='idle',
+            on_confirm_callback=lambda: None,
+            on_cancel_callback=lambda: None,
+            groups=pygame.sprite.LayeredDirty(),
+        ),
+        DeleteFrameDialogScene(
+            previous_scene=previous_scene,
+            animation_name='idle',
+            frame_index=0,
+            on_confirm_callback=lambda: None,
+            on_cancel_callback=lambda: None,
+            groups=pygame.sprite.LayeredDirty(),
+        ),
+    ]
+
+
+class TestTheFocusComesWhenTheSceneSetsUpNotWhenItIsBuilt:
+    """A scene asked for (``next_scene = Dialog(...)``) is built while the game still runs.
+
+    Its box takes SDL's key repeat and text input when the scene becomes active (``setup()``), so
+    a dialog built and never shown, or whose ``__init__`` fails, holds nothing
+    (bugs/2026-12-13-input-box-leaves-key-repeat-on.md).
+    """
+
+    def test_building_a_dialog_scene_holds_nothing(self, previous_scene, game_input):
+        scenes = _dialog_scenes_over(previous_scene)
+
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+        assert len(scenes) == 3
+
+    def test_building_an_input_dialog_holds_nothing(self, previous_scene, game_input):
+        scene = InputConfirmationDialogScene(
+            previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
+        )
+
+        assert scene.dialog.input_box.is_active is False
+        assert held_input_focus_names() == []
+
+    def test_setting_up_gives_the_box_the_focus_and_cleanup_gives_it_back(
+        self, previous_scene, game_input
+    ):
+        for scene in _dialog_scenes_over(previous_scene):
+            scene.setup()
+
+            assert scene.dialog.input_box.is_active is True
+            assert len(held_input_focus_names()) == 1
+
+            scene.cleanup()
+
+            assert held_input_focus_names() == []
+            assert game_input.current_scenario() == game_input.scenario

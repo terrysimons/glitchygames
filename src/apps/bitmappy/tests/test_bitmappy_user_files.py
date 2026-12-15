@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import shutil
 
+import pytest
+
 from bitmappy import SPRITE_CONFIG_DIR
 from glitchygames.user_files import install_user_files
 
@@ -26,6 +28,7 @@ class RecordingUserFiles:
         raise AssertionError(path)
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestLoadThroughUserFiles:
     """Load asks the player for one of their own files instead of a typed name."""
 

@@ -32,14 +32,6 @@ TEST_MULTILINE_TEXT = 'Line 1\nLine 2\nLine 3'
 TEST_EMPTY_LINES_TEXT = 'Line 1\n\n\nLine 4'
 
 
-@pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """A click activates the text box, which calls pygame.key.set_repeat; put the setting back."""
-    delay, interval = pygame.key.get_repeat()
-    yield
-    pygame.key.set_repeat(delay, interval)
-
-
 def _key_down_event(key, unicode_char=''):
     """Build a real KEYDOWN event.
 
@@ -74,6 +66,7 @@ def _install_frame_modifiers(modifiers):
     )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxCursorBoundaries:
     """Test MultiLineTextBox cursor behavior at boundaries."""
 
@@ -903,6 +896,7 @@ class TestMultiLineTextBoxCursorEditing:
         )
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxWithThePygameFontSystem:
     """The same cursor rules with FontManager's pygame.font font (it has get_linesize/size)."""
 

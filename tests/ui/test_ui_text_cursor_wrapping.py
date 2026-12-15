@@ -24,14 +24,6 @@ LONG_TEXT = (
 )
 
 
-@pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """A click activates the text box, which calls pygame.key.set_repeat; put the setting back."""
-    delay, interval = pygame.key.get_repeat()
-    yield
-    pygame.key.set_repeat(delay, interval)
-
-
 def _make_textbox(*, width=150, height=120):
     """Create a MultiLineTextBox at (10, 10).
 
@@ -114,6 +106,7 @@ def _mouse_down(position):
     return pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxCursorWrapping:
     """Test MultiLineTextBox cursor behavior with text wrapping."""
 

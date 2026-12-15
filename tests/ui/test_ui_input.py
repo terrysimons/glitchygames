@@ -10,6 +10,11 @@ import pytest
 
 from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.ui import InputBox
+from tests.ui.key_repeat_support import (
+    BUSY_GAME,
+    QUIET_GAME,
+    watch_game_input,
+)
 
 # Test constants to avoid magic values
 TEST_INPUT_X_POS = 10
@@ -29,13 +34,14 @@ def input_box():
         InputBox: The input box.
 
     """
-    return InputBox(
+    box = InputBox(
         x=TEST_INPUT_X_POS,
         y=TEST_INPUT_Y_POS,
         width=TEST_INPUT_WIDTH,
         height=TEST_INPUT_HEIGHT,
         name='TestInputBox',
     )
+    return box
 
 
 def _surface_in_cocoa_format(size):
@@ -113,6 +119,7 @@ def _interior_text_pixel_count(box):
     return int((interior != BACKGROUND_COLOR).any(axis=2).sum())
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxFunctionality:
     """Test InputBox functionality."""
 
@@ -257,6 +264,7 @@ class TestInputBoxFunctionality:
         assert _interior_text_pixel_count(input_box) == 0
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxDrawing:
     """InputBox.update() on its real image."""
 
@@ -340,6 +348,7 @@ LONG_TEXT = 'a_very_long_sprite_file_name_' * 4 + 'END.toml'
 TEXT_MARGIN = 4
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxLongText:
     """Text wider than the box scrolls so its end (and the cursor) stay inside the box."""
 
@@ -457,6 +466,7 @@ def _drawn_as_before_scrolling(box):
     return pygame.surfarray.array3d(reference)
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxFitBoundary:
     """Text that fits the box is drawn pixel-identically to before scrolling existed."""
 
@@ -513,6 +523,7 @@ class TestInputBoxTextChanges:
         assert (pygame.surfarray.array3d(input_box.image) != short_drawing).any()
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxKeyHandling:
     """InputBox key events while active and inactive."""
 
@@ -549,3 +560,64 @@ class TestInputBoxKeyHandling:
 
         assert input_box.text == 'sprite.toml'
         assert input_box.is_active is True
+
+
+@pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
+def game_input(request, mocker):
+    """The process in the state a game had before the box took the focus.
+
+    Yields:
+        GameInputWatch: The watch on key repeat and text input.
+
+    """
+    yield from watch_game_input(mocker=mocker, scenario=request.param)
+
+
+class TestInputBoxHandsBackTheGamesInputSettings:
+    """After the box loses the focus, key repeat and text input are what the game had."""
+
+    def test_deactivate_after_a_key_was_let_go(self, input_box, game_input):
+        input_box.activate()
+        input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_a))
+
+        input_box.deactivate()
+
+        assert input_box.is_active is False
+        assert game_input.current_scenario() == game_input.scenario
+
+    @pytest.mark.parametrize('key', [pygame.K_TAB, pygame.K_ESCAPE], ids=['tab', 'escape'])
+    def test_key_up_that_deactivates_the_box(self, input_box, game_input, key):
+        input_box.activate()
+
+        input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=key))
+
+        assert input_box.is_active is False
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_gaining_the_focus_twice_still_gives_back_the_games_settings(
+        self, input_box, game_input
+    ):
+        input_box.activate()
+        input_box.activate()
+
+        assert pygame.key.get_repeat() == (KEY_REPEAT_DELAY_MILLISECONDS,) * 2
+        input_box.deactivate()
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_the_scene_unfocusing_the_box_gives_back_the_games_settings(
+        self, input_box, game_input
+    ):
+        input_box.activate()
+        # What Scene._unfocus_sprites does: is_active first, then on_focus_lost
+        input_box.is_active = False
+        input_box.on_focus_lost()
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_deactivating_a_box_that_never_had_the_focus_changes_nothing(
+        self, input_box, game_input
+    ):
+        input_box.deactivate()
+
+        assert game_input.current_scenario() == game_input.scenario

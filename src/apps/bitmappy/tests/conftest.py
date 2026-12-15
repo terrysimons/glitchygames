@@ -9,7 +9,7 @@ from bitmappy import onion_skinning, training_library
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
 from glitchygames.engine_context import default_context
-from glitchygames.testing import expected_logs
+from glitchygames.testing import expected_logs, input_focus
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -95,3 +95,18 @@ def bitmap_editor() -> BitmapEditorScene:
     """
     # The autouse conftest fixture already opened the real 800x600 display
     return BitmapEditorScene(options={})
+
+
+@pytest.fixture
+def widgets_let_go_of_the_focus() -> Generator[None]:
+    """A test that ends with a widget holding the focus has it deactivate, like a scene's cleanup.
+
+    Asked for by the test classes that open dialogs or text boxes and end with them focused
+    (glitchygames/testing/input_focus.py): the harness fails a test that ends with a widget still
+    holding the focus (tests/leaked_state_guard.py). Not autouse: a test of the hand-back asserts
+    before it ends, and any test that forgets to ask fails by name.
+
+    Yields:
+        None, while the test runs.
+    """
+    yield from input_focus.widgets_let_go_of_the_focus()
