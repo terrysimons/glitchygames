@@ -58,6 +58,7 @@ from glitchygames.events import GAMEEVENT
 from glitchygames.events.base import GameEvent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.randomness import reset_streams
+from tests.input.stand_in_devices import STAND_IN_PAD, install_stand_in_devices
 from tests.replay.playback_fixtures import step_finishing
 from tests.world.frame_harness import running_scene
 
@@ -1029,3 +1030,31 @@ def test_the_mouses_events_are_ignored_on_purpose():
         assert scene is not None
         assert scene.options['no_unhandled_events'] is True
         assert manager.active_scene is scene
+
+
+@pytest.mark.draws_frames
+def test_a_controllers_axis_events_are_ignored_on_purpose():
+    """A moved stick raises nothing with unhandled events raising.
+
+    Like the mouse: the scene reads the pad's axes from the frame's input snapshot.
+    """
+    with running_scene(
+        DrawingFireScene, extra_arguments=('--resolution', '800x480', '--no-unhandled-events')
+    ) as manager:
+        engine = manager.game_engine
+        assert engine is not None
+        # Hardware: one mapped pad attached (a stand-in, through the devices door), opened by
+        # managers built as GameEngine.start() builds them
+        install_stand_in_devices(descriptors=[STAND_IN_PAD])
+        engine._initialize_event_managers()
+        pygame.event.clear()
+        pygame.event.post(
+            pygame.event.Event(
+                pygame.CONTROLLERAXISMOTION,
+                instance_id=STAND_IN_PAD.instance_id,
+                axis=pygame.CONTROLLER_AXIS_LEFTX,
+                value=9000,
+            )
+        )
+
+        assert engine.process_events() is True

@@ -6,6 +6,7 @@ its real event managers and the real SceneManager to the active scene, which rec
 receives. Only the joystick hardware is stood in for (no test machine has one attached).
 """
 
+import contextlib
 import os
 import sys
 from typing import TYPE_CHECKING, Any
@@ -830,9 +831,12 @@ class TestAPlainSceneWithUnhandledEventsRaising:
         # GameEngine._shutdown quits pygame; later tests on this worker still need it
         mocker.patch.object(pygame, 'quit')
         mocker.patch.object(pygame.display, 'quit')
-        for engine in constructed_engine(
-            mocker=mocker, game=QuietRunScene, arguments=('--no-unhandled-events',)
-        ):
+        with contextlib.closing(
+            constructed_engine(
+                mocker=mocker, game=QuietRunScene, arguments=('--no-unhandled-events',)
+            )
+        ) as engine_construction:
+            engine = next(engine_construction)
             assert engine.options['no_unhandled_events'] is True
 
             engine.start()
@@ -875,9 +879,12 @@ class TestAPlainSceneWithUnhandledEventsRaising:
         self, mocker
     ):
         """Scene's defaults stand in only where a game defines nothing."""
-        for engine in constructed_engine(
-            mocker=mocker, game=ChordRecordingScene, arguments=('--no-unhandled-events',)
-        ):
+        with contextlib.closing(
+            constructed_engine(
+                mocker=mocker, game=ChordRecordingScene, arguments=('--no-unhandled-events',)
+            )
+        ) as engine_construction:
+            engine = next(engine_construction)
             engine.install_game(scene_class=ChordRecordingScene)
             pygame.event.clear()
             scene = engine.scene_manager.active_scene

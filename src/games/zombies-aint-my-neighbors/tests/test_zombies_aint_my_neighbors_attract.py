@@ -467,3 +467,20 @@ def test_setting_the_scene_up_again_builds_no_second_demo(mocker):
 def test_the_attract_scene_replays_as_it_began():
     """A recording rebuilds it with no arguments: it always plays the shipped demo."""
     assert AttractScene(options=dict(OPTIONS)).replay_arguments() == {}
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('short_demo')
+@pytest.mark.parametrize('mouse_events', support.MOUSE_INPUTS.values(), ids=support.MOUSE_INPUTS)
+def test_the_attract_screen_ignores_the_mouse(mouse_events):
+    """The mouse neither raises (with unhandled events raising) nor ends the demo.
+
+    The other screens' test is test_every_screen_ignores_the_mouse (the title's test file).
+    """
+    with support.running_game(scene_class=AttractScene) as (engine, scene):
+        pygame.event.clear()
+        for event in mouse_events:
+            pygame.event.post(event)
+
+        assert engine.process_events() is True
+        assert scene.next_scene is None

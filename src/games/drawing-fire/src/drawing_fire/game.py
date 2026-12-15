@@ -70,7 +70,13 @@ if TYPE_CHECKING:
     from drawing_fire.seats import PlayerSeat
     from drawing_fire.terrain import Terrain
     from glitchygames.camera import Camera2D
-    from glitchygames.events.base import GameEvent, KeyEvent, MouseButtonEvent, MouseMotionEvent
+    from glitchygames.events.base import (
+        ControllerAxisEvent,
+        GameEvent,
+        KeyEvent,
+        MouseButtonEvent,
+        MouseMotionEvent,
+    )
     from glitchygames.input.state import InputSnapshot
 
 PAPER_COLOR = (251, 248, 239)
@@ -474,9 +480,9 @@ class DrawingFireScene(Scene):
             return
         super().on_key_up_event(event)
 
-    # The mouse aims and fires through the frame's input snapshot (device_intent), so its events
-    # have nothing to do here. Said outright: a scene that leaves them unhandled raises under
-    # --no-unhandled-events
+    # The mouse and a pad's sticks and triggers are read from the frame's input snapshot
+    # (device_intent), so their events have nothing to do here. Said outright: a scene that leaves
+    # them unhandled raises under --no-unhandled-events
 
     @override
     def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:
@@ -485,6 +491,10 @@ class DrawingFireScene(Scene):
     @override
     def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
         """Ignore it: the trigger is read from the snapshot's held buttons."""
+
+    @override
+    def on_controller_axis_motion_event(self: Self, event: ControllerAxisEvent) -> None:
+        """Ignore it: the sticks and triggers are read from the snapshot's axes."""
 
 
 def _take_marker(event: GameEvent) -> None:

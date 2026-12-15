@@ -223,7 +223,12 @@ local branches are deleted. The decisions made on the way, for the record:
 - **Turn `--no-unhandled-events` on for every real-engine test** (2026-12-14; measured and
   mostly cleared 2026-12-15): the flag is on only in `tests/harness.py`'s `mock_game` and where a
   test passes it. Measured: 999 real-engine tests would have raised, 974 of them on key chords
-  or ACTIVEEVENT, which `Scene` now takes, and the rest are stated where they are ignored
+  or ACTIVEEVENT, which `Scene` now takes, and the rest are stated where they are ignored. That
+  covers only the events a test sends: mouse, MIDI, stick and hat events are strict by design, so
+  most workspace scenes still raise on the mouse, and a person running almost any game with the
+  flag on loses it at the first mouse movement. Of 16 workspace scenes probed 2026-12-15
+  (not Bitmappy, nor Brave Adventurer's play scenes), 9 raise on mouse motion, 8 on a click and
+  10 on the wheel; only Zombies' six screens take all three
   (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). What is left is the
   switch itself, which waits for the owner: a recording stores the flag (off in every committed
   golden and demo) and a replay takes the recorded value over its own command line, so a switch in

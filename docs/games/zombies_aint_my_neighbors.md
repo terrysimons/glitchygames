@@ -111,8 +111,8 @@ The title, the feature card, the neighborhood and the game over are `RosterScene
 (`roster_scene.py`): they keep the **join roster** and read the same controls (one `ActionMap`, `RosterScene._create_action_map`). Each says what a start press
 means (`_press_start`) and what an unplugged pad means (`_device_left`). `RosterScene` is a
 `PadTolerantScene` (`pad_tolerant.py`), which deliberately ignores the pad movements the screens
-don't use (sticks, hats, trackballs, touchpads, sensors), so `--no-unhandled-events` never trips
-on a pad. The raw device events need nothing: the engine's `Scene` handles them.
+don't use (sticks, hats, trackballs, touchpads, sensors) and the mouse (motion, clicks and the
+wheel: the game has no mouse control), so `--no-unhandled-events` never trips on either. The raw device events need nothing: the engine's `Scene` handles them.
 
 While the card shows, it builds the coming stage's sprites (kids, TVs, zombies, zaps, neighbors,
 the gate) into a **sprite kit** (`sprite_kit.py`), one sprite a frame, and hands the kit to the

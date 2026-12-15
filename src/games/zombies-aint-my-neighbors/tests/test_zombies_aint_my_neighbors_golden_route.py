@@ -142,7 +142,7 @@ def test_moving_the_mouse_over_a_kid_does_not_crash():
 
     The engine's mouse manager tells the topmost sprite under the pointer it has the focus
     (``on_mouse_focus_event``); a kid is an ``AnimatedSprite``, which has no mouse handlers. The
-    neighborhood itself says it ignores the mouse, so nothing raises with the flag on.
+    screens' base (``PadTolerantScene``) ignores the mouse, so nothing raises with the flag on.
     """
     with running_scene(
         NeighborhoodScene, extra_arguments=('--resolution', '800x480', '--no-unhandled-events')

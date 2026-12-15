@@ -759,9 +759,10 @@ locale and keymap events, the raw device hot-plugs (`JOYDEVICEADDED`, `JOYDEVICE
 manager sends every key press and release a second time as a chord), each with a debug log
 (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Mouse, MIDI, stick and
 hat events stay strict: a game that ignores those may have a real gap, so it says so with a
-no-op handler (Drawing Fire reads the mouse from the input snapshot and ignores its motion and
-release events that way). A game learns of devices from `on_input_device_added` and
-`on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still receives the event.
+no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
+ignores their events that way). A game learns of devices from `on_input_device_added` and
+`on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
+receives the event.
 
 **Built-in scenes.** The engine's own scenes (`PauseScene`, `GameOverScene` and the dialog
 scenes in `ui/dialogs.py`) are scenes a game cannot add handlers to, so the stubs' safety net

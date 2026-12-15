@@ -33,9 +33,9 @@
   | 1 | MOUSEMOTION | Zombies' `NeighborhoodScene` |
   | 1 | JOYAXISMOTION | `tests/stand_in_harness_games.py` `PadReadoutScene` |
 
-  Four tests had both of the first two; the last three rows are the 25 with neither. Behind the chords, the same
-  tests also left MOUSEMOTION and MOUSEBUTTONUP unhandled in `DrawingFireScene` (23 tests) and in
-  a few test scenes.
+  Four tests had both of the first two; the last three rows are the 25 with neither. Behind the
+  chords, the same tests also left MOUSEMOTION and MOUSEBUTTONUP unhandled in `DrawingFireScene`
+  (23 tests) and in a few test scenes.
 - **Fix**:
   - `Scene` takes `on_key_chord_down_event`, `on_key_chord_up_event` and `on_active_event` with a
     debug log, as it does audio devices and raw hot-plugs. A game that overrides one still gets
@@ -45,9 +45,12 @@
   - Mouse, MIDI, stick and hat events stay strict. Each scene the sweep found ignoring one says
     so with a no-op handler, after checking that it is meant to: Drawing Fire reads the mouse
     from the input snapshot (`players.device_intent`), Zombies is played with the keyboard and
-    pads, and the test scenes read polled input or the engine's pump.
+    pads, and the test scenes read polled input or the engine's pump. Two more were found by
+    reading, where no test sends the event: Drawing Fire reads a pad's axes from the snapshot too,
+    and every Zombies screen ignores the mouse's motion, clicks and wheel (`PadTolerantScene`).
+    Most other games and demos still raise on the mouse: the strict design (plans/future-work.md).
 - **Not done**: the flag on for every real-engine test. A recording's header stores
-  `no_unhandled_events` (False in all 20 committed recordings that hold options), and
+  `no_unhandled_events` (False in all 22 committed recordings that hold options), and
   `apply_recorded_options` (`src/glitchygames/replay/driver.py`) puts it over the replay's own
   command line: PaddleSlap's golden replayed with `--no-unhandled-events` runs with it off. So a
   switch in the test harness would not reach any replay, and the place that would
