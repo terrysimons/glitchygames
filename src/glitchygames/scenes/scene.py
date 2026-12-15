@@ -3144,7 +3144,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
     @staticmethod
     def _clean_up(*, scene: Scene) -> None:
-        """Run a scene's cleanup() and record on the scene that it ran, even if it raises.
+        """Run a scene's cleanup() and record on the scene that it ended, even if it raised.
 
         Args:
             scene: The scene being left.
@@ -3153,7 +3153,6 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # Not at module level: glitchygames.ui imports the scenes
         from glitchygames.ui.input_settings import input_focus_holds_begun
 
-        scene.is_cleaned_up = True
         try:
             scene.cleanup()
         finally:
@@ -3188,7 +3187,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self._paused_scene = self.active_scene
             # It is cleaned up when it is left for good, whatever cleaned it up before (it was
             # still active after a switch to a scene whose setup() raised)
-            self._paused_scene.is_cleaned_up = False
+            self._paused_scene.input_focus_holds_at_cleanup = None
             return
         try:
             self._cleanup_current_scene()
@@ -3229,7 +3228,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         if next_scene:
             self.log.info('Setting up new scene %s.', next_scene)
-            next_scene.is_cleaned_up = False
+            next_scene.input_focus_holds_at_cleanup = None
             # A press recorded before the scene was left must not let a later release quit
             next_scene.forget_key_presses()
             # Complete the scene's start before its first setup() (a later setup, of a scene
@@ -3469,16 +3468,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # GameEngine; declared like FONTS (made ready, pinned, credited). None, the default, keeps
     # the engine's current font (Vera Bold, or --font-name), so a game naming none draws as before
     SCREEN_FONT: ClassVar[str | None] = None
-    # The next two are the scene manager's records of its cleanup() of this scene, on the scene;
-    # only it writes them (public for that reason) and glitchygames/testing/input_focus.py reads
-    # them. The defaults are the class's, so a scene built without __init__ has them too.
-    # True from that cleanup() (from before the call) until the manager sets the scene up again or
-    # pauses it. The active scene is cleaned up again when it is left: one whose cleanup() ran and
-    # that stayed active, as the next scene's setup() raised, is not gone
-    is_cleaned_up: bool = False
-    # How many times a widget had taken the input focus when that cleanup() ended
-    # (glitchygames/ui/input_settings.py): a widget that took it later took it too late
-    input_focus_holds_at_cleanup: int = 0
+    # The scene manager's record of its cleanup() of this scene: how many times a widget had taken
+    # the input focus when that cleanup() ended (glitchygames/ui/input_settings.py), so one that
+    # took it later took it too late. None: not cleaned up since the manager last set it up or
+    # paused it. The active scene is cleaned up again when it is left: one that stayed active after
+    # its cleanup(), as the next scene's setup() raised, is not gone. Only the scene manager writes
+    # it (public for that reason); glitchygames/testing/input_focus.py reads it
+    input_focus_holds_at_cleanup: int | None = None
     # The top-level package whose fonts/catalog.toml is this game's catalog, on the class it
     # hands GameEngine. None, the default, is that class's own top-level package (a game in one
     # package needs nothing). A game spread over packages (a launcher, editions, shared core)

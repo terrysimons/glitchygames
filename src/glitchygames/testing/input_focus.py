@@ -17,15 +17,16 @@ game's settings before the test ends.
 A widget holding the focus although the scene manager already cleaned its scene up fails too. That
 scene is gone: no cleanup of it follows in a game, so none is run here, and key repeat and text
 input would stay on in the next scene. Its widget either took the focus after that cleanup or was
-never let go of by it; which one is what the engine recorded (``Scene.is_cleaned_up``,
-``Scene.input_focus_holds_at_cleanup`` and the number of the widget's hold), not a guess. A scene
+never let go of by it; which one is what the engine recorded
+(``Scene.input_focus_holds_at_cleanup`` and the number of the widget's hold), not a guess. A scene
 set up again by the scene manager (a dialog reopened, a scene returned to), the active one (even
 if it was cleaned up and the next scene's ``setup()`` raised: the next switch cleans it up again)
 and one waiting behind a pause screen may hold the focus.
 
-Every hold is let go of before a failure is raised, so the next test starts clean. A cleanup that
-raises as the test ends fails the test with its own error; if a widget was left holding the focus
-too, the report is raised over it and the test shows both.
+Every hold is released by the time a failure leaves the fixture, so the next test starts clean. A
+cleanup or a ``deactivate()`` that raises as the test ends fails the test with its own error; if a
+widget was left holding the focus too, the report is raised over it and the test shows both.
+Ctrl-C (and ``SystemExit``) is never replaced: the holds are released and it goes on.
 
 Only the scene manager's own calls are recorded: a ``cleanup()`` or a ``setup()`` that a test calls
 itself is not seen, so a test of a scene's end switches scenes as a game does.
@@ -33,6 +34,7 @@ itself is not seen, so a test of a scene's end switches scenes as a game does.
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING
 
 from glitchygames.scenes.scene import Scene
@@ -40,11 +42,12 @@ from glitchygames.ui.input_settings import (
     held_input_focus_widgets,
     input_focus_name,
     input_focus_taken_since,
+    release_every_input_focus,
     release_input_focus,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
 
 class InputFocusLeftHeldError(AssertionError):
@@ -68,18 +71,22 @@ def _scene_of(*, widget: object) -> Scene | None:
     return None
 
 
-def _is_gone(*, scene: Scene) -> bool:
-    """Tell whether the scene manager cleaned the scene up and will not do so again.
+def _holds_when_it_went(*, scene: Scene) -> int | None:
+    """Tell whether the scene is gone: cleaned up by the scene manager, which won't do so again.
 
     Args:
         scene: The scene.
 
     Returns:
-        True for a scene that was left and neither set up again nor paused since.
+        For a scene that was left and neither set up again nor paused since, how many holds of the
+        focus had begun when its cleanup ended. None for any other.
 
     """
-    # "is True": a stand-in made from the class (Mock(spec=Scene)) answers with a mock
-    return scene.is_cleaned_up is True and scene.scene_manager.active_scene is not scene
+    holds = scene.input_focus_holds_at_cleanup
+    # isinstance: a stand-in made from the class (Mock(spec=Scene)) answers with a mock
+    if isinstance(holds, int) and scene.scene_manager.active_scene is not scene:
+        return holds
+    return None
 
 
 def widgets_let_go_of_the_focus() -> Generator[None]:
@@ -88,44 +95,69 @@ def widgets_let_go_of_the_focus() -> Generator[None]:
     Yields:
         None, while the test runs.
 
+    """
+    yield
+    scenes: list[Scene] = []
+    steps: list[Callable[[], object]] = []
+    for widget in held_input_focus_widgets():
+        scene = _scene_of(widget=widget)
+        if scene is None:
+            steps.append(functools.partial(_let_go, widget=widget))
+        elif _holds_when_it_went(scene=scene) is None and not any(
+            scene is known for known in scenes
+        ):
+            scenes.append(scene)
+            steps.append(scene.cleanup)
+    try:
+        try:
+            _run_each(steps=steps)
+        except Exception:
+            # The report, if there is one, is raised over the error and the test shows both
+            _fail_for_held_widgets()
+            raise
+        _fail_for_held_widgets()
+    finally:
+        # Whatever was raised, Ctrl-C too, which nothing above catches: no widget's code runs here
+        release_every_input_focus()
+
+
+def _run_each(*, steps: list[Callable[[], object]]) -> None:
+    """Run each step, the later ones too when one raises (Python chains the errors).
+
+    What must end the run (``KeyboardInterrupt``, ``SystemExit``) ends it: no later step runs.
+
+    Args:
+        steps: The calls.
+
+    """
+    if not steps:
+        return
+    try:
+        steps[0]()
+    except Exception:
+        _run_each(steps=steps[1:])
+        raise
+    _run_each(steps=steps[1:])
+
+
+def _fail_for_held_widgets() -> None:
+    """Deactivate the widgets holding the focus and fail the test, naming them (none: nothing).
+
     Raises:
         InputFocusLeftHeldError: A widget holds the focus after its scene's cleanup.
 
     """
-    yield
-    scenes: list[Scene] = []
-    for widget in held_input_focus_widgets():
-        scene = _scene_of(widget=widget)
-        if scene is None:
-            _let_go(widget=widget)
-        elif not _is_gone(scene=scene) and not any(scene is known for known in scenes):
-            scenes.append(scene)
+    report = _report_of_held_widgets()
     try:
-        _clean_up(scenes=scenes)
-    finally:
-        # Also when a cleanup raised: its error is then shown as what came before this one
-        report = _report_of_held_widgets()
-        for widget in held_input_focus_widgets():
-            _let_go(widget=widget)
-            # Its own method may not release it (nothing if it did)
-            release_input_focus(holder=widget)
-        if report:
-            raise InputFocusLeftHeldError(report)
-
-
-def _clean_up(*, scenes: list[Scene]) -> None:
-    """Run each scene's cleanup, the others' too when one raises (Python chains the errors).
-
-    Args:
-        scenes: The scenes.
-
-    """
-    if not scenes:
-        return
-    try:
-        scenes[0].cleanup()
-    finally:
-        _clean_up(scenes=scenes[1:])
+        _run_each(
+            steps=[
+                functools.partial(_let_go, widget=widget) for widget in held_input_focus_widgets()
+            ]
+        )
+    except Exception as error:
+        raise InputFocusLeftHeldError(report) from error
+    if report:
+        raise InputFocusLeftHeldError(report)
 
 
 def _report_of_held_widgets() -> str:
@@ -144,9 +176,8 @@ def _report_of_held_widgets() -> str:
         if scene is None:
             forgotten.append(name)
             continue
-        is_late = scene.is_cleaned_up is True and input_focus_taken_since(
-            holder=widget, holds_begun=scene.input_focus_holds_at_cleanup
-        )
+        holds = _holds_when_it_went(scene=scene)
+        is_late = holds is not None and input_focus_taken_since(holder=widget, holds_begun=holds)
         (taken_late if is_late else forgotten).append(f'{name} of {type(scene).__name__}')
     faults: list[str] = []
     if forgotten:

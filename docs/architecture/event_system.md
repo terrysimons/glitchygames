@@ -1034,8 +1034,8 @@ a widget still holding the focus, naming it. A test class that opens such widget
 them focused asks for the `widgets_let_go_of_the_focus` fixture (`src/glitchygames/testing/input_focus.py`),
 which has each deactivate as a scene's cleanup would, and fails a widget still held after its own
 scene's `cleanup()` ran. It also fails a widget that took the focus after the scene manager had
-cleaned its scene up (`Scene.is_cleaned_up`; False again once the manager sets the scene up or
-pauses it): a game does not clean that scene up again, so the next scene would keep the widget's
+cleaned its scene up (recorded in `Scene.input_focus_holds_at_cleanup`; None again once the manager
+sets the scene up or pauses it): a game does not clean that scene up again, so the next scene would keep the widget's
 settings. The text input probe (`tests/sdl_text_input_probe.py`) finds the SDL library the process
 loaded (`/proc/self/maps` on Linux, dyld's images on macOS, the wheel's folders
 otherwise) and fails when it cannot; only `GLITCHYGAMES_SDL_PROBE_UNAVAILABLE`, set to a reason, skips. Record: `bugs/2026-12-13-input-box-leaves-key-repeat-on.md`.
