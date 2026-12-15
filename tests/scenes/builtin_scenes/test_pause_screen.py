@@ -57,6 +57,7 @@ if TYPE_CHECKING:
         MouseButtonEvent,
     )
     from glitchygames.input.input_devices import InputDevice
+    from glitchygames.ui.inputs import ButtonSprite, InputDialog
 
 LOG = logging.getLogger(__name__)
 
@@ -2341,6 +2342,14 @@ _SWITCHED_AWAY_MID_EVENT = (
 )
 
 
+def _cancel_button(dialog: InputDialog) -> ButtonSprite:
+    return dialog.cancel_button
+
+
+def _confirm_button(dialog: InputDialog) -> ButtonSprite:
+    return dialog.confirm_button
+
+
 def _delete_animation_dialog(game: HeldInputGame) -> Scene:
     return DeleteAnimationDialogScene(game, 'walk', lambda: None, options=game.options)
 
@@ -2364,7 +2373,13 @@ class TestABuiltInSceneSwitchingAwayMidEvent:
             + ')'
         ),
     )
-    @pytest.mark.parametrize('button_name', ['cancel_button', 'confirm_button'])
+    @pytest.mark.parametrize(
+        'button',
+        [
+            pytest.param(_cancel_button, id='cancel_button'),
+            pytest.param(_confirm_button, id='confirm_button'),
+        ],
+    )
     @pytest.mark.parametrize(
         ('dialog', 'confirming_text'),
         [
@@ -2373,15 +2388,16 @@ class TestABuiltInSceneSwitchingAwayMidEvent:
         ],
     )
     def test_a_delete_dialogs_button_click_never_reaches_the_game(
-        self, isolated_scene_manager, dialog, confirming_text, button_name
+        self, isolated_scene_manager, dialog, confirming_text, button
     ):
         """A click pressed and let go on the dialog's button is the dialog's alone (#383's rule)."""
         game = _start_held_input_game(isolated_scene_manager)
         _opening(dialog)(isolated_scene_manager, game)
         takeover = isolated_scene_manager.active_scene
-        assert isinstance(takeover, DeleteAnimationDialogScene | DeleteFrameDialogScene)
+        if not isinstance(takeover, DeleteAnimationDialogScene | DeleteFrameDialogScene):
+            pytest.fail(f'The delete dialog never came up: {takeover}')
         takeover.dialog.input_box.text = confirming_text
-        center = getattr(takeover.dialog, button_name).rect.center
+        center = button(takeover.dialog).rect.center
         releases_before = len(game.mouse_releases_by_handler)
 
         step(
