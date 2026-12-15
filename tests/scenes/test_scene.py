@@ -2913,7 +2913,7 @@ class TestSceneManagerCleanupAndSetup:
         assert seen == [False, False, False, False, True, False, False, True]
 
     def test_a_scene_whose_cleanup_fails_counts_as_cleaned_up(self, mocker):
-        """Nothing cleans it up again, so it is gone all the same."""
+        """Its cleanup ran, whatever came of it."""
         manager = SceneManager()
         scene = Scene()
         scene.cleanup = mocker.Mock(side_effect=RuntimeError('planted'))
@@ -2923,6 +2923,29 @@ class TestSceneManagerCleanupAndSetup:
             manager._cleanup_current_scene()
 
         assert scene.is_cleaned_up is True
+
+    @pytest.mark.parametrize('paused', [False, True], ids=['active', 'paused'])
+    def test_a_scene_counts_as_cleaned_up_while_its_cleanup_runs(self, paused):
+        """The active scene's and the paused one's are recorded alike: before the call."""
+
+        class PauseLikeScene(Scene):
+            PAUSES_PREVIOUS_SCENE = True
+
+        seen = []
+
+        class WatchingScene(Scene):
+            def cleanup(self):
+                seen.append(self.is_cleaned_up)
+
+        manager = SceneManager()
+        manager.switch_to_scene(WatchingScene())
+        if paused:
+            manager.switch_to_scene(PauseLikeScene())
+            assert seen == []
+
+        manager.switch_to_scene(Scene())
+
+        assert seen == [True]
 
     def test_setup_new_scene_calls_setup(self, mocker):
         """Test _setup_new_scene calls new scene setup."""

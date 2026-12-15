@@ -170,8 +170,9 @@
   that took the focus back in between was released there and the test passed, though a game never
   runs that second cleanup.
 - **Change**: the scene manager records on each scene whether it cleaned it up
-  (`Scene.is_cleaned_up`, False again at the next setup), and the fixture fails such a widget,
-  naming it and its scene. Tests: `tests/ui/test_input_settings.py`,
+  (`Scene.is_cleaned_up`, False again at the next setup or pause) and how many holds of the focus
+  had begun by then, so the fixture tells a widget that took the focus late from one the cleanup
+  forgot, and fails either, naming it and its scene. Tests: `tests/ui/test_input_settings.py`,
   `TestAWidgetOfASceneThatIsGone`.
 
 ## Windows probe (2026-12-14, CircleCI job 7767)

@@ -56,6 +56,8 @@ class FocusHolder:
         delay: Its key repeat delay in milliseconds.
         interval: Its key repeat interval in milliseconds.
         text_input: True or False for the text input it needs; None leaves the game's.
+        number: Which hold of the focus this is, counted from 1; gaining again without a release
+            in between keeps it.
 
     """
 
@@ -63,6 +65,7 @@ class FocusHolder:
     delay: int
     interval: int
     text_input: bool | None
+    number: int
 
 
 @dataclasses.dataclass
@@ -75,6 +78,7 @@ class InputSettingsLedger:
         holders: Each widget holding the focus by ``id()``, the one that gained last at the end.
         game_key_repeat: The game's key repeat when the first holder gained; None with no holder.
         game_text_input_is_on: The game's text input then.
+        holds_begun: How many times a widget without the focus has gained it.
 
     """
 
@@ -82,6 +86,7 @@ class InputSettingsLedger:
     holders: dict[int, FocusHolder] = dataclasses.field(default_factory=dict)
     game_key_repeat: tuple[int, int] | None = None
     game_text_input_is_on: bool = True
+    holds_begun: int = 0
 
 
 # Each engine context's ledger (glitchygames.engine_context): SDL's settings belong to the
@@ -237,12 +242,15 @@ def gain_input_focus(
         ledger.game_key_repeat = pygame.key.get_repeat()
         ledger.game_text_input_is_on = ledger.text_input_is_on
     # Last in the order: its settings are what SDL has now, and what is left if others release
-    ledger.holders.pop(id(holder), None)
+    earlier = ledger.holders.pop(id(holder), None)
+    if earlier is None:
+        ledger.holds_begun += 1
     entry = FocusHolder(
         reference=weakref.ref(holder),
         delay=delay,
         interval=delay if interval is None else interval,
         text_input=text_input,
+        number=ledger.holds_begun if earlier is None else earlier.number,
     )
     ledger.holders[id(holder)] = entry
     _apply_holder(ledger=ledger, holder=entry)
@@ -281,6 +289,34 @@ def holds_input_focus(*, holder: object) -> bool:
     return id(holder) in holders and holders[id(holder)].reference() is holder
 
 
+def input_focus_holds_begun() -> int:
+    """Count how many times a widget without the focus has gained it.
+
+    The scene manager notes it as a scene's cleanup ends, so that a widget's hold can be told to
+    have begun before or after (``input_focus_taken_since``).
+
+    Returns:
+        The count so far.
+
+    """
+    return current_context().value(slot=INPUT_SETTINGS_SLOT).holds_begun
+
+
+def input_focus_taken_since(*, holder: object, holds_begun: int) -> bool:
+    """Tell whether a widget's hold of the focus began after a count was taken.
+
+    Args:
+        holder: The widget.
+        holds_begun: What ``input_focus_holds_begun`` returned then.
+
+    Returns:
+        True when it holds the focus and took it since; False for one that held it all along.
+
+    """
+    entry = current_context().value(slot=INPUT_SETTINGS_SLOT).holders.get(id(holder))
+    return entry is not None and entry.reference() is holder and entry.number > holds_begun
+
+
 def held_input_focus_widgets() -> list[object]:
     """Return the widgets holding the focus, the one that gained last at the end.
 
@@ -299,10 +335,20 @@ def held_input_focus_names() -> list[str]:
         One entry per live holder, such as ``MultiLineTextBox 'test_textbox'``.
 
     """
-    return [
-        f'{type(widget).__name__} {getattr(widget, "name", "")!r}'
-        for widget in held_input_focus_widgets()
-    ]
+    return [input_focus_name(widget=widget) for widget in held_input_focus_widgets()]
+
+
+def input_focus_name(*, widget: object) -> str:
+    """Name a widget by its type and ``name`` attribute (for a failure message).
+
+    Args:
+        widget: The widget.
+
+    Returns:
+        Such as ``MultiLineTextBox 'test_textbox'``.
+
+    """
+    return f'{type(widget).__name__} {getattr(widget, "name", "")!r}'
 
 
 def release_every_input_focus() -> None:

@@ -332,6 +332,18 @@ def test_plumbing_fonts_and_sounds_only_when_asked():
     }
 
 
+def test_a_scene_left_behind_shows_none_of_the_managers_records():
+    """Whether the manager cleaned it up is how the engine runs it, not the game's state."""
+    scene = Scene()
+    scene.scene_manager.switch_to_scene(scene)
+    scene.scene_manager.switch_to_scene(Scene())
+    assert scene.is_cleaned_up is True
+
+    description = as_json(read_object(value=scene))
+
+    assert not [name for name in description if 'clean' in name or 'focus' in name]
+
+
 def test_a_real_ball_with_properties_has_its_position_and_no_plumbing():
     """What the tools on the clone read: position from properties, none of the engine's wiring."""
     ball = BallSprite()
