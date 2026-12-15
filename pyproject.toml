@@ -129,6 +129,11 @@ dev = [
   # ansible.builtin modules, and 2.22 is the first to run on Python 3.15 (2.21 crashed at startup:
   # dataclasses._is_type is gone), while the bundle still held core at 2.21 (2026-11-17)
   "ansible-core>=2.22.0",
+  # The performance store's S3 client (scripts/performance_store.py), which also imports
+  # botocore's own errors and config, so both are declared: a development tool, never imported
+  # by the engine (plans/2026-12-12-performance-data-in-s3-3-store.md)
+  "boto3>=1.44.23",
+  "botocore>=1.44.23",
 ]
 api = []
 # Building a new game project from a template (glitchygames.templates, scripts/create.py):
@@ -335,7 +340,7 @@ norecursedirs = [
 # one worker busy 525 s and another 7 s. Locally (2026-11-23, -n 4, four files including the 42
 # inner-game replays) load put all 42 on one worker: 266 s for 94 s of work a worker; worksteal
 # spread them 21/5/6/10: 114 s for 107 s. One definition for every run (tests/test_ci_config.py)
-addopts = "--import-mode=importlib -p no:randomly -p tests.results_location -n auto --dist worksteal --cov=glitchygames --cov=mr_muncher --cov=brave_adventurer_core --cov=brave_adventurer --cov=brave_adventurer_papyrus --cov=brave_adventurer_modes --cov=clockwork_keep --cov=paddleslap --cov=drawing_fire --cov=zombies_aint_my_neighbors --cov=dt_demo --cov=joystick_demo --cov=mascot_demo --cov=mascot_demo_art --cov=sound_board_demo --cov=text_input_demo --cov=bitmappy --cov-fail-under=100 --log-cli-level=DEBUG --junitxml=test-results/junit.xml"
+addopts = "--import-mode=importlib -p no:randomly -p tests.results_location -n auto --dist worksteal --cov=glitchygames --cov=mr_muncher --cov=brave_adventurer_core --cov=brave_adventurer --cov=brave_adventurer_papyrus --cov=brave_adventurer_modes --cov=clockwork_keep --cov=paddleslap --cov=drawing_fire --cov=zombies_aint_my_neighbors --cov=dt_demo --cov=joystick_demo --cov=mascot_demo --cov=mascot_demo_art --cov=sound_board_demo --cov=text_input_demo --cov=bitmappy --cov=browser --cov-fail-under=100 --log-cli-level=DEBUG --junitxml=test-results/junit.xml"
 # A test still running after this many seconds (its fixtures included) gets every thread's
 # traceback printed, once, so a hang names its test and where it waits; the test is not stopped.
 # Far past any test's own time. A crash is reported at once instead (tests/harness.py,
@@ -369,6 +374,8 @@ source = [
   "sound_board_demo",
   "text_input_demo",
   "bitmappy",
+  # browser/ is not a package: the page's modules, loaded by file path (tests/browser_page_stand_ins.py)
+  "browser",
 ]
 branch = true
 parallel = true
@@ -448,6 +455,10 @@ bitmappy = ["src/apps/bitmappy/src/bitmappy", "*/site-packages/bitmappy"]
 
 [tool.coverage.report]
 show_missing = true
+# browser/boot.py is PyScript's entry: it ends in a top-level ``await browser_boot.main()``, which
+# coverage cannot parse ("'await' outside function"). All it does is that one call, and main() is
+# tested (tests/test_browser_boot.py). Measured: omit must be here, not under [tool.coverage.run].
+omit = ["*/browser/boot.py"]
 # fail_under compares the total rounded to this many digits: at 0 (the default) a 98.71% total
 # passed the 99% gate (2026-10-22)
 precision = 2

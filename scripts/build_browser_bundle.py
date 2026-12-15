@@ -12,6 +12,7 @@ It writes, into the output directory:
                       game with GameEngine.start_async
   browser_*.py        the page's services for the engine (browser/): the bootstrap
                       (browser_boot.py), the page's element lookups (browser_page.py),
+                      background work whose failures are logged (browser_tasks.py),
                       IndexedDB-backed saves,
                       the clipboard, the player's own files (a file picker, downloads), and
                       the font download client's installer
@@ -119,6 +120,9 @@ BROWSER_MODULES = (
     # The page's element lookups (JS null as None), which browser_boot.py and a game's own page
     # modules (masterhub_bridge.py) import
     'browser_page.py',
+    # Work started without waiting for it, kept and its failure logged: browser_storage.py and
+    # browser_user_files.py import it
+    'browser_tasks.py',
     'browser_storage.py',
     'browser_clipboard.py',
     'browser_user_files.py',

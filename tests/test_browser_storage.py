@@ -14,14 +14,22 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import gc
 import hashlib
 import importlib.util
+import logging
 import os
 import types
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.browser_page_stand_ins import (
+    StandInDocument,
+    StandInJsNull,
+    StandInWindow,
+    page_log_records,
+)
 from tests.harness import PROJECT_ROOT
 
 if TYPE_CHECKING:
@@ -33,6 +41,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 BROWSER_STORAGE_PATH = PROJECT_ROOT / 'browser' / 'browser_storage.py'
+BROWSER_TASKS_PATH = PROJECT_ROOT / 'browser' / 'browser_tasks.py'
 # Event-loop turns a test may take to settle; past it the test fails loudly instead of hanging
 TURN_LIMIT = 1000
 
@@ -124,9 +133,11 @@ class StandInPyodideJs(types.ModuleType):
 
 
 class StandInJs(types.ModuleType):
-    """``js`` as far as browser_storage uses it: ``js.Object.new()`` for a mount's options."""
+    """``js`` as far as browser_storage uses it: a mount's options, ``window`` and ``document``."""
 
     Object: types.SimpleNamespace
+    window: StandInWindow
+    document: StandInDocument
 
 
 def stand_in_js() -> StandInJs:
@@ -137,6 +148,8 @@ def stand_in_js() -> StandInJs:
     """
     module = StandInJs('js')
     module.Object = types.SimpleNamespace(new=object)
+    module.window = StandInWindow(framed=False)
+    module.document = StandInDocument(jsnull=StandInJsNull(), elements=[])
     return module
 
 
@@ -158,20 +171,28 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
     pyodide.ffi = pyodide_ffi
     pyodide_js = StandInPyodideJs('pyodide_js')
     pyodide_js.FS = file_system
+    js_module = stand_in_js()
     mocker.patch.dict(
         'sys.modules',
         {
-            'js': stand_in_js(),
+            'js': js_module,
             'pyodide': pyodide,
             'pyodide.ffi': pyodide_ffi,
             'pyodide_js': pyodide_js,
         },
     )
-    specification = importlib.util.spec_from_file_location('browser_storage', BROWSER_STORAGE_PATH)
-    assert specification is not None
-    assert specification.loader is not None
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
+    # The bundle ships browser_tasks.py beside it, imported by its own name
+    module = types.ModuleType('browser_storage')
+    for name, path in (
+        ('browser_tasks', BROWSER_TASKS_PATH),
+        ('browser_storage', BROWSER_STORAGE_PATH),
+    ):
+        specification = importlib.util.spec_from_file_location(name, path)
+        assert specification is not None
+        assert specification.loader is not None
+        module = importlib.util.module_from_spec(specification)
+        mocker.patch.dict('sys.modules', {name: module})
+        specification.loader.exec_module(module)
     return module, file_system
 
 
@@ -598,6 +619,9 @@ def test_a_load_whose_callback_gets_a_file_system_error_names_its_errno(
     )
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.browser', 'Writing the stored files back to IndexedDB failed', count=1
+)
 def test_a_syncfs_that_throws_at_once_returns_its_text_instead_of_raising(
     mocker: MockerFixture,
 ) -> None:
@@ -615,3 +639,124 @@ def test_an_error_syncfs_never_throws_is_not_hidden(mocker: MockerFixture) -> No
 
     with pytest.raises(KeyError, match='a defect'):
         asyncio.run(storage.flush())
+
+
+def test_a_sync_callback_called_twice_settles_the_flush_once(mocker: MockerFixture) -> None:
+    """Emscripten calls the callback once; a repeat (even an error) cannot change the result."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+
+    def syncfs_calling_back_twice(populate: object, callback: Callable[[object], None]) -> None:
+        del populate
+        callback(file_system._jsnull)
+        callback(StandInErrnoError(errno.EIO))
+
+    mocker.patch.object(file_system, 'syncfs', syncfs_calling_back_twice)
+
+    assert asyncio.run(storage.flush()) is None
+
+
+@pytest.mark.expected_log(
+    'WARNING', 'game.browser', 'Writing the stored files back to IndexedDB failed', count=1
+)
+def test_a_failed_flush_is_logged_and_still_returns_its_text(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A write-back IDBFS refuses is a warning on game.browser, whoever started it.
+
+    Background flushes (after a save, a cached sound or font, the page hidden) and the final flush
+    when the game ends dropped the returned text, so a save that never reached IndexedDB was silent
+    (bugs/2026-12-13-browser-failed-file-open-is-silent.md, sibling sweep).
+    """
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.syncfs_error = StandInJsExceptionError('ErrnoError: FS error')
+
+    with caplog.at_level(logging.INFO):
+        result = asyncio.run(storage.flush())
+
+    assert result == 'ErrnoError: FS error'
+    assert page_log_records(caplog=caplog) == [
+        (
+            'game.browser',
+            logging.WARNING,
+            'Writing the stored files back to IndexedDB failed: ErrnoError: FS error',
+        )
+    ]
+
+
+@pytest.mark.expected_log('ERROR', 'game.browser', 'to IndexedDB', count=1)
+@pytest.mark.parametrize(
+    ('start_name', 'description'),
+    [
+        ('flush_in_background', 'A background write-back to IndexedDB'),
+        ('flush_soon', 'A write-back to IndexedDB after cache writes'),
+    ],
+)
+def test_a_flush_started_without_waiting_that_raises_is_logged_not_lost(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture, start_name: str, description: str
+) -> None:
+    """A defect inside a flush nobody awaits is an error on game.browser, with its traceback.
+
+    It used to reach only asyncio's "Task exception was never retrieved", at collection.
+    """
+    storage, file_system = load_browser_storage(mocker=mocker)
+    defect = KeyError('a defect, not a failed sync')
+    file_system.syncfs_error = defect
+
+    async def start_and_settle() -> None:
+        getattr(storage, start_name)()
+        await settle(storage=storage, file_system=file_system)
+
+    with caplog.at_level(logging.INFO):
+        asyncio.run(start_and_settle())
+        gc.collect()
+
+    assert page_log_records(caplog=caplog) == [
+        ('game.browser', logging.ERROR, f'{description} failed')
+    ]
+    exception_info = caplog.records[-1].exc_info
+    assert isinstance(exception_info, tuple)
+    assert exception_info[1] is defect
+
+
+def test_a_background_flush_writes_back_and_is_not_kept_after_it_ends(
+    mocker: MockerFixture,
+) -> None:
+    """flush_in_background starts a write-back at once, and holds nothing once it is done."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+
+    async def flush_without_waiting() -> tuple[int, int]:
+        storage.flush_in_background()
+        await run_until(lambda: len(file_system.pending_callbacks) == 1)
+        held_while_running = len(storage._pending_flushes)
+        await settle(storage=storage, file_system=file_system)
+        return held_while_running, len(storage._pending_flushes)
+
+    held_while_running, held_after = asyncio.run(flush_without_waiting())
+
+    assert file_system.write_backs == 1
+    assert held_while_running == 1
+    assert held_after == 0
+
+
+@pytest.mark.parametrize(
+    ('target_name', 'event_type'), [('window', 'pagehide'), ('document', 'visibilitychange')]
+)
+def test_hiding_the_page_starts_a_flush(
+    mocker: MockerFixture, *, target_name: str, event_type: str
+) -> None:
+    """The page's pagehide and visibilitychange events each start a write-back to IndexedDB."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    target: StandInWindow | StandInDocument = getattr(storage.js, target_name)
+    storage.flush_on_page_hide()
+
+    async def hide_the_page() -> None:
+        target.dispatch(event_type=event_type, event=object())
+        await settle(storage=storage, file_system=file_system)
+
+    asyncio.run(hide_the_page())
+
+    assert file_system.write_backs == 1
+    assert sorted(
+        listened_type
+        for listened_type, _ in (*storage.js.window.listeners, *storage.js.document.listeners)
+    ) == ['pagehide', 'visibilitychange']

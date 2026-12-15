@@ -109,11 +109,19 @@ class _RecordingUserFiles:
     def __init__(self):
         self.saved_files = []
 
-    def open_file(self, *, accepted_extensions, on_opened):
-        raise AssertionError((accepted_extensions, on_opened))
+    def open_file(self, *, accepted_extensions, on_opened, on_failed):
+        raise AssertionError((accepted_extensions, on_opened, on_failed))
 
     def save_file(self, *, path):
         self.saved_files.append(path)
+
+
+class _RefusingUserFiles(_RecordingUserFiles):
+    """A browser's user files whose hand-over fails, as UserFiles.save_file says: OSError."""
+
+    def save_file(self, *, path):
+        message = f'the browser could not start the download of {path}'
+        raise OSError(message)
 
 
 class _PreviousScene(Scene):
@@ -1161,6 +1169,31 @@ class TestSaveDialogConfirm:
         # Dismissed: the dialog switches back to the scene it came from
         assert dialog.next_scene is previous_scene
         assert not user_files.saved_files
+
+    def test_a_failed_hand_over_is_shown_like_a_failed_save_not_a_crash(self, previous_scene):
+        """The browser could not hand the saved file over: the error is shown, the dialog closes.
+
+        It used to run after the save's try, so it reached the engine's crash boundary instead
+        (bugs/2026-12-13-browser-failed-file-open-is-silent.md, review M-1). Not reported as
+        saved: the player has no copy.
+        """
+        install_user_files(user_files=_RefusingUserFiles())
+        previous_scene.debug_text = _RecordingDebugText()
+        saved_notices = []
+        dialog = SaveDialogScene(
+            previous_scene=previous_scene,
+            groups=pygame.sprite.LayeredDirty(),
+            on_saved=lambda: saved_notices.append(True),
+        )
+        dialog.dialog.input_box.text = 'output.toml'
+
+        dialog.on_confirm_event(_mouse_up((0, 0)), dialog.dialog.confirm_button)
+
+        assert previous_scene.debug_text.text == (
+            'Error saving output.toml: the browser could not start the download of output.toml'
+        )
+        assert dialog.next_scene is previous_scene
+        assert saved_notices == []
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')

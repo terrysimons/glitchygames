@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
@@ -189,6 +190,7 @@ class StandInCanvas:
         self.dirty = 0
         self.redraw_count = 0
         self.border_updates = 0
+        self.reported_failures: list[tuple[str, Exception]] = []
 
     def on_load_file_event(self, event: events.HashableEvent | str) -> None:
         """Load the configured sprite, remembering the requested file."""
@@ -198,6 +200,10 @@ class StandInCanvas:
     def _update_border_thickness(self) -> None:
         """Count border updates."""
         self.border_updates += 1
+
+    def report_load_failure(self, *, file_name: str, error: Exception) -> None:
+        """Record a failed load the canvas would show the player."""
+        self.reported_failures.append((file_name, error))
 
     def request_redraw(self) -> None:
         """Count repaint requests and mark the canvas, as the real canvas's request does."""
@@ -366,6 +372,24 @@ class TestOnDropFileEvent:
 
         assert canvas_sprite.loaded_paths == []
         assert not (tmp_path / 'broken.toml').exists()
+        # The player is told, not only the log (it used to be logged only)
+        ((file_name, error),) = canvas_sprite.reported_failures
+        assert file_name == str(broken_png)
+        assert str(error) == 'Failed to convert PNG to bitmappy format'
+
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy.file_io', 'Could not get file size')
+    def test_a_dropped_file_that_cannot_be_read_is_reported_to_the_player(self, tmp_path):
+        """A file gone before it could be read: the canvas reports it, nothing is loaded."""
+        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
+        editor = StandInEditor(canvas=canvas_sprite)
+        _set_mouse_position(position=(1, 1))
+
+        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=tmp_path / 'gone.toml'))
+
+        assert canvas_sprite.loaded_paths == []
+        ((file_name, error),) = canvas_sprite.reported_failures
+        assert file_name == str(tmp_path / 'gone.toml')
+        assert isinstance(error, FileNotFoundError)
 
     def test_unsupported_file_type_is_ignored(self, tmp_path):
         """A dropped .txt file over the canvas loads nothing."""
@@ -585,7 +609,7 @@ class TestLoadConvertedSprite:
         )
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml')
+        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
 
         # The transparent pixel stays the key, magenta at alpha 0, on the canvas
         expected_pixels = [TRANSPARENCY_KEY_COLOR, (255, 0, 0, 255)]
@@ -607,7 +631,7 @@ class TestLoadConvertedSprite:
         """An editor still being built, with no canvas, loads nothing."""
         editor = StandInEditor()
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml')
+        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
 
     def test_sprite_without_animations_leaves_canvas_pixels_alone(self):
         """A loaded sprite with no animations transfers no pixels."""
@@ -615,7 +639,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml')
+        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
@@ -626,7 +650,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml')
+        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
 
@@ -636,7 +660,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml')
+        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
@@ -652,12 +676,20 @@ class TestLoadConvertedSprite:
                 msg = 'cannot read'
                 raise OSError(msg)
 
-        editor = StandInEditor(canvas=BrokenCanvas())
+        canvas_sprite = BrokenCanvas()
+        editor = StandInEditor(canvas=canvas_sprite)
 
         with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.file_io'):
-            FileIOManager(editor)._load_converted_sprite('sprite.toml')
+            FileIOManager(editor)._load_converted_sprite(
+                'converted.toml', dropped_file='picture.png'
+            )
 
         assert any('Error loading converted sprite' in message for message in caplog.messages)
+        # Shown to the player too, under the file they dropped (review sibling sweep of
+        # bugs/2026-12-13-browser-failed-file-open-is-silent.md)
+        ((file_name, error),) = canvas_sprite.reported_failures
+        assert file_name == 'picture.png'
+        assert str(error) == 'cannot read'
 
 
 class TestPngConversionSaveIsWholeOrNothing:
@@ -681,3 +713,34 @@ class TestPngConversionSaveIsWholeOrNothing:
 
         assert toml_path.read_text(encoding='utf-8') == 'the earlier file, whole\n'
         assert sorted(path.name for path in tmp_path.iterdir()) == ['two.png', 'two.toml']
+
+
+class TestAFailedDropIsShownInTheRealEditor:
+    """A dropped file that cannot be loaded is shown to the player in the debug text.
+
+    It used to be logged only: the player dropped a file and saw nothing happen (sibling sweep of
+    bugs/2026-12-13-browser-failed-file-open-is-silent.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Failed to convert PNG to bitmappy format'
+    )
+    def test_a_png_that_is_not_an_image_is_shown_and_the_drawing_kept(self, tmp_path):
+        """The debug text names the error and the file; the canvas keeps its sprite."""
+        broken_png = tmp_path / 'broken.png'
+        broken_png.write_text('not a png', encoding='utf-8')
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            sprite_before = editor.scene.canvas.animated_sprite
+
+            editor.drop_file_at(broken_png, position=editor.scene.canvas.rect.center)
+
+            # The text box wraps long lines: compare the words
+            assert ' '.join(editor.scene.debug_text.text.split()) == (
+                f'Error loading sprite: Failed to convert PNG to bitmappy format ({broken_png})'
+            )
+            assert editor.scene.canvas.animated_sprite is sprite_before

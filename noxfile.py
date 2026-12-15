@@ -759,14 +759,17 @@ def replay_metrics(session: nox.Session) -> None:
 
 @nox.session(venv_backend='none', name='measure-on-raspberry-pi', default=False)
 def measure_on_raspberry_pi(session: nox.Session) -> None:
-    """Measure HEAD's replays on the Raspberry Pi too, and stage the rows it sends back here.
+    """Measure HEAD's replays on the Raspberry Pis too, and upload the rows they send back.
 
-    The pre-push hook ``raspberry-pi-replay-metrics`` runs this, on what is being pushed. The rows
-    land in quality/replay-ledger/ (scripts/measure_on_raspberry_pi.py has the rules).
+    By hand only (no hook runs it). Each Pi measures with ``measure-staged -- --no-upload`` (a Pi
+    holds no credential and never uploads); the rows of HEAD's code tree come back into this
+    machine's ``.cache/performance-outbox``, which is uploaded once after every Pi. Needs the
+    store target (``GLITCHYGAMES_AWS_ACCOUNT_ID``, ``GLITCHYGAMES_PERFORMANCE_BUCKET``) and a login
+    (``aws login --region us-east-1 --profile glitchygames``); a failed upload leaves the rows in
+    the outbox for ``nox -s performance-upload``. scripts/measure_on_raspberry_pi.py has the rules.
 
     Usage:
-        nox -s measure-on-raspberry-pi   # Measure there, unless the Pi already has
-        git commit                       # The rows it staged
+        nox -s measure-on-raspberry-pi   # Measure there, unless the Pi already has; upload
     """
     session.run(
         'uv', 'run', '--locked', 'python', '-m', 'scripts.measure_on_raspberry_pi', external=True
@@ -775,27 +778,59 @@ def measure_on_raspberry_pi(session: nox.Session) -> None:
 
 @nox.session(venv_backend='none', name='measure-staged', default=False)
 def measure_staged(session: nox.Session) -> None:
-    """Measure the replays on the staged code, and stage the rows for the commit to carry.
+    """Measure the replays on the staged code and upload the rows to the performance store.
 
-    The pre-commit hook ``replay-metrics`` runs this; run it by hand after updating a branch, or on
-    a machine without the hook, then commit. This, not ``replay-metrics`` (the local pending file),
-    is what puts a machine on the Performance page: the page shows quality/replay-ledger/ rows that
-    landed on main (scripts/measure_staged_replays.py has the rules). ``--locked``: a stale uv.lock
-    fails saying so, where a plain uv run would rewrite the lock, and pre-commit would then fail
-    the hook for modifying files.
+    Run it by hand after updating a branch, or on a machine that should be on the Performance
+    page; no hook runs it and nothing is staged (scripts/measure_staged_replays.py has the flow).
+    It syncs this machine's rows for the code tree from the bucket, measures what is lacking into
+    ``.cache/performance-outbox`` and uploads that. Not logged in (``aws login --region
+    us-east-1 --profile glitchygames``) or offline: the rows stay in the outbox, it exits
+    non-zero, and ``nox -s performance-upload`` uploads them later. ``-- --no-upload`` measures
+    into the outbox only. ``--locked``: a stale uv.lock fails saying so, where a plain uv run
+    would rewrite the lock.
 
     First ``glitchygames font-cache-fill``, into the root the measurement reads, as
-    ``replay-metrics`` does (the Raspberry Pi's measurement, ``measure-on-raspberry-pi``, runs this
-    session there, so it fills there too).
+    ``replay-metrics`` does (the Raspberry Pis' measurement, ``measure-on-raspberry-pi``, runs this
+    session there with ``--no-upload``, so it fills there too).
 
     Usage:
-        git add ...                  # What the commit will hold
-        nox -s measure-staged        # Measure it, unless this machine already has
-        git commit
+        nox -s measure-staged                  # Measure, unless this machine already has; upload
+        nox -s measure-staged -- --no-upload   # Measure into the outbox only
     """
     _glitchygames(session, *_FONT_CACHE_FILL[1:])
     session.run(
-        'uv', 'run', '--locked', 'python', '-m', 'scripts.measure_staged_replays', external=True
+        'uv',
+        'run',
+        '--locked',
+        'python',
+        '-m',
+        'scripts.measure_staged_replays',
+        *session.posargs,
+        external=True,
+    )
+
+
+@nox.session(venv_backend='none', name='performance-upload', default=False)
+def performance_upload(session: nox.Session) -> None:
+    """Upload the rows waiting in ``.cache/performance-outbox`` to the performance store.
+
+    What ``measure-staged`` leaves behind when it could not upload (offline, logged out). Log in
+    first: ``aws login --region us-east-1 --profile glitchygames``. The account and the bucket
+    come from ``GLITCHYGAMES_AWS_ACCOUNT_ID`` and ``GLITCHYGAMES_PERFORMANCE_BUCKET``
+    (``.envrc.local``). A row file is deleted only once every row in it is stored.
+
+    Usage:
+        nox -s performance-upload
+    """
+    session.run(
+        'uv',
+        'run',
+        '--locked',
+        'python',
+        '-m',
+        'scripts.performance_store',
+        'upload',
+        external=True,
     )
 
 

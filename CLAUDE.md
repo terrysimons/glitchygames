@@ -58,14 +58,14 @@ basedpyright                # pyrightconfig.json; the gate (enough heap): nox -s
 ```
 
 Nox (`nox -l` lists all; each session's docstring explains it):
-- `format`, `lint` (aggregates), `static-analysis` (basedpyright + ty), `test`
-  (`test-3.15`), `test-random` (shuffled order, the pre-push hook; `-- SEED` repeats one), `performance-test`
-- `compare-drivers` (N-way driver matrix, 4 workers per run, `-- --workers auto` for every
-  core; pre-push runs `-- --drivers native --fail-on-difference --workers auto
+- `format`, `lint` (aggregates), `static-analysis` (basedpyright + ty), `test` (`test-3.15`),
+  `test-random` (shuffled order, the pre-push hook; `-- SEED` repeats one), `performance-test`
+- `compare-drivers` (N-way driver matrix, 4 workers per run, `-- --workers auto` for every core;
+  pre-push runs `-- --drivers native --fail-on-difference --workers auto
   --skip-when-frames-cannot-change`, skipped when every pushed path is docs, plans or CI config;
-  docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI's Linux job
-  in Docker)
-- `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`
+  docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI Linux job, Docker)
+- `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`,
+  `measure-staged` (measure, upload the rows), `performance-upload` (upload what it left)
 - `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`, grype, license check; commit
   the regenerated SBOM with any `uv.lock` change; exceptions in `.grype.yaml` and
   `scripts/check_licenses.py` are the owner's)
@@ -335,8 +335,8 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
 - `GLITCHYGAMES_TEST_SPLIT=circleci` (split CI jobs only: it needs `circleci tests split` and
   `CIRCLE_NODE_*`) runs one machine's share: whole files by timings, the `heavy_replay` files'
   tests dealt out, coverage off (`tests/circleci_test_split.py`; a new marked file joins its list).
-- Coverage is 100% with no configured exclusions; a deliberate defensive line carries
-  `# pragma: no cover` with its reason.
+- Coverage is 100% (browser/ too) with one configured exclusion, browser/boot.py (pyproject.toml
+  says why); a deliberate defensive line carries `# pragma: no cover` with its reason.
 - Run the linters after modifying files.
 - A new autouse fixture that resets engine state must join a group in `tests/harness.py` (see
   `tests/test_engine_context.py`).

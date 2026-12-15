@@ -135,7 +135,8 @@ performance data, apart from the website. Its parts:
   and `history/*`. Output: `PerformanceReadRoleArn`.
 - **The write role, `glitchygames-performance-write`.** Lists the bucket and writes
   `replay-rows/*`, and only with the `If-None-Match` header, so a row is written once and never
-  replaced. It cannot delete anything. Output: `PerformanceWriteRoleArn`.
+  replaced. It also reads `replay-rows/*` (and nothing else), so a retried upload can compare the
+  stored row with its own. It cannot delete anything. Output: `PerformanceWriteRoleArn`.
 - Both roles trust only this project's CircleCI jobs on `main`, through the same OIDC provider
   and trust rule as the site's deploy role.
 
@@ -186,6 +187,25 @@ in your own terminal, not through an agent.
    never appear in `.circleci/`'s configuration.
 
 Never write an account ID, bucket name or role ARN in a tracked file.
+
+**Redeploying after a change to the stack.** Once the stack is deployed, a change to it (such as
+the write role's read of `replay-rows/*`, decided 2026-12-13) reaches AWS only through another
+diff and deploy. Run both in your own terminal, from the repository root, because the deploy
+stops for a `y` when the change widens IAM permissions:
+
+```bash
+env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION \
+  GLITCHY_SITE_BUDGET_EMAIL=<address> direnv exec . \
+  uv run nox -s infra-diff -- GlitchyGamesPerformanceData --profile glitchygames
+env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION \
+  GLITCHY_SITE_BUDGET_EMAIL=<address> direnv exec . \
+  uv run nox -s infra-deploy -- GlitchyGamesPerformanceData --profile glitchygames
+```
+
+The diff should show only the change you expect (for the 2026-12-13 change: one `s3:GetObject`
+statement on `replay-rows/*` in the write role's policy). Approve it when the CDK asks. Until it
+is deployed, CircleCI's write role still gets a 403 when it compares a stored row; the Mac's
+profile is not affected.
 
 ## Publishing
 

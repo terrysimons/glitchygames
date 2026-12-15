@@ -1455,7 +1455,10 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/measure_golden_trace_draw_order.py',
     ),
     'tests/test_measure_on_raspberry_pi.py': ('scripts/measure_on_raspberry_pi.py',),
-    'tests/test_measure_staged_replays.py': ('scripts/measure_staged_replays.py',),
+    'tests/test_measure_staged_replays.py': (
+        'scripts/measure_staged_replays.py',
+        'scripts/performance_store.py',
+    ),
     'tests/test_mirror_measurements.py': ('scripts/mirror_measurements/common.py',),
     'tests/test_microphone_capture_check.py': ('scripts/microphone_capture_check.py',),
     'tests/test_mkdocs_hooks_browser_games.py': ('scripts/mkdocs_hooks.py',),
@@ -1464,6 +1467,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/native_audio_health.py',
     ),
     'tests/test_patch_pre_push_hook.py': ('scripts/patch_pre_push_hook.py',),
+    'tests/test_performance_store.py': ('scripts/performance_store.py',),
     'tests/test_record_bundled_demos.py': (
         'scripts/record_bundled_demos.py',
         'scripts/demo_inputs.py',

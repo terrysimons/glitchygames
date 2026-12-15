@@ -659,6 +659,11 @@ def performance_role_statements(*, template: Template, role_name: str) -> tuple[
     return role_id, policy['Properties']['PolicyDocument']['Statement']
 
 
+def as_list(value: str | list[str]) -> list[str]:
+    """Return an IAM Action or Resource value as a list."""
+    return [value] if isinstance(value, str) else value
+
+
 def test_both_performance_roles_trust_only_this_projects_main_branch():
     """Both roles trust the same main-branch jobs of this project as the deploy role.
 
@@ -718,8 +723,28 @@ def test_the_read_role_reads_only_rows_and_history():
     assert sorted(get_statement['Resource'], key=repr) == sorted([rows_arn, history_arn], key=repr)
 
 
+def test_the_write_role_reads_only_the_rows_so_a_retried_upload_can_compare():
+    """The write role allows s3:GetObject on exactly the rows prefix (HeadObject needs it too).
+
+    After a 412 the upload compares the stored row's checksum with the local body; without
+    GetObject that comparison is a 403 and the row stays in the outbox.
+    """
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+    _, (rows_arn, history_arn) = bucket_resources(template=template)
+
+    _, statements = performance_role_statements(
+        template=template, role_name='glitchygames-performance-write'
+    )
+
+    read_statements = [
+        statement for statement in statements if 's3:GetObject' in as_list(statement['Action'])
+    ]
+    assert read_statements == [{'Action': 's3:GetObject', 'Effect': 'Allow', 'Resource': rows_arn}]
+    assert str(history_arn) not in str(read_statements)
+
+
 def test_the_write_role_writes_rows_once_and_never_deletes():
-    """The write role lists the bucket and puts rows only with If-None-Match: no delete."""
+    """The write role lists, reads rows, and puts rows only with If-None-Match: no delete."""
     template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
     bucket_arn, (rows_arn, _) = bucket_resources(template=template)
 
@@ -735,7 +760,12 @@ def test_the_write_role_writes_rows_once_and_never_deletes():
             'Resource': rows_arn,
             'Condition': {'Null': {'s3:if-none-match': 'false'}},
         },
+        {'Action': 's3:GetObject', 'Effect': 'Allow', 'Resource': rows_arn},
     ]
+    allowed_actions = {
+        action for statement in statements for action in as_list(statement['Action'])
+    }
+    assert allowed_actions == {'s3:ListBucket', 's3:PutObject', 's3:GetObject'}
 
 
 def test_the_performance_roles_reuse_an_existing_circleci_provider():

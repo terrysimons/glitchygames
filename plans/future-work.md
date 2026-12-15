@@ -287,6 +287,7 @@ local branches are deleted. The decisions made on the way, for the record:
 | The pending replay ledger is rewritten in place, its only copy of unpublished rows, so a crash or a full disk mid-write loses them | `src/glitchygames/replay/tools/measure.py` (`pending_path.write_text`) | Found 2026-11-17 sweeping for siblings of bugs/2026-11-17-ai-console-history-seen-part-written.md. Write it aside then into place (`output_files.write_aside_then_replace`). |
 | Zombies' neighborhood golden does not follow its planned route exactly: the route planner plans open-loop at exactly 1/60 s with no input lag, while the recorder keeps real frame times and input reaches the kids a frame after it is posted | `scripts/plan_neighborhood_route.py`, `src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_golden_route.py` (`test_the_committed_route_is_still_the_plan`) | Found 2026-11-19 by feature 13's Task 3 (plans/2026-11-19-zombies-aint-my-neighbors-13-attract-demo.md), where the same flaw made the demo's first recording rescue one neighbor and never clear (the demo now steers live). The golden still reaches stage 2 (tested), but the route test checks only the plan, not the recording. Steer it live as the demo does, or model the lag and frame times, then re-record (a reviewed step). |
 | `test_the_trimmer_hands_freed_heap_back_to_the_system` released too little heap twice on CircleCI's Linux machine 1, fixed order: 13.8 MB and 11.7 MB against the 32 MB it requires, at an RSS of about 470-480 MB (jobs 4720 and 4726, #269 and #270, 2026-11-22). It passed in the 37 Linux runs before it and on #269 once main was merged in (1386fcb2) | `tests/test_garbage_collection.py` | Not reproduced. Machine 1's whole file sequence (with the extra `tests/sprites/test_compiled_sprites.py`) replayed serially in a fresh `cimg/python:3.15.2` container (arm64, 2 GB, coverage on), with the test instrumented to record RSS, `mallinfo2`, the brk and the 16k blocks' addresses at four steps (start, allocated, freed, trimmed): 16302 of 16384 blocks sat back to back and the trim released 64.4 MB, so heap holes left by earlier tests did not scatter them (the fragmentation hypothesis). Not measured: CI's amd64 heap layout, its host's transparent huge pages and its kernel. If it fails again: replay under amd64 emulation, or print the same four-step record from CI's machine itself. |
+| `clear-published` deletes the pending ledger's unreadable lines when it rewrites the file (found 2026-12-13 in the sweep of the performance store's Task 3; reproduced by a probe) | `src/glitchygames/replay/tools/measure.py` (`clear_published`) | bugs/2026-12-13-clear-published-drops-unreadable-pending-lines.md. Its own branch: keep the lines (filter the file's lines, or refuse and name them), regression test first. |
 
 ## Engine roadmap (already in `plans/engine-audit.md`)
 
@@ -950,6 +951,12 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   was loaded with, or `sprite.toml`. The desktop keeps its dialog. Check in Chrome, Safari and
   on a phone. The phone keyboard for other text input is in
   `plans/2026-11-20-window-owner-events.md` (question 8).
+- **Tell the player when a save may not survive a reload in the browser** (2026-12-13, from
+  bugs/2026-12-13-browser-failed-file-open-is-silent.md). `browser/browser_storage.py` `flush()`
+  now logs a write-back IndexedDB refuses (a warning on `game.browser`), but the player is not
+  told: the save is in the page's memory and is lost on reload. Telling them needs a hook from the
+  page's storage to the game (no such hook exists; the flushes run after the save returned), and a
+  message where the game shows such things (Bitmappy's debug text). Owner's call on the design.
 - **AI sprite generation failed with "Mixed static and animated format (invalid)"** (the owner's
   screenshot, 2026-11-28; set aside on the owner's word, not triaged). The retry reached attempt
   2/3 with the same error. The message is `src/glitchygames/ai/sprite_generator.py`'s line scan
@@ -1392,6 +1399,18 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Performance and pacing
 
+- **The performance store's waiting items** (sub-plan 3's final review, 2026-12-13;
+  `plans/2026-12-12-performance-data-in-s3-3-store.md`):
+  - `measure-on-raspberry-pi` sends each Pi's `history-*` rows again on every run. The store
+    answers "already there", so the cost is bandwidth only; sending only the code tree's rows
+    would remove it.
+  - Check the account (`performance_store.check_account`) at the start of `measure-staged` and
+    `measure-on-raspberry-pi`, not only at upload, so a logged-out owner learns it before a long
+    measurement, not after it. The rows are safe either way (they wait in the outbox).
+  - The outbox is per checkout (`.cache/performance-outbox`), so `git worktree remove` deletes a
+    worktree's leftovers (docs/quality/performance.md says to upload first). Anchoring it at the
+    git common directory would share one outbox between worktrees.
+
 - **Sprites that still redraw every frame** (2026-11-21, after `fix/static-sprites-full-screen-update`
   stopped every scene marking every sprite dirty each frame; the rule is in
   docs/architecture/playback/how-a-frame-runs.md, "What is drawn again"). Dirty sprites at draw,
@@ -1417,7 +1436,8 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   something"). By then `quality/replay-ledger/` held 7,368 row files (17.6 MB, about 2.4 KB each)
   and grew by about 19 per commit plus each Pi push's, so the `replay-metrics` pre-commit and
   `raspberry-pi-replay-metrics` pre-push hooks were removed; `nox -s measure-staged` and
-  `measure-on-raspberry-pi` still measure by hand and stage rows, which stay uncommitted.
+  `measure-on-raspberry-pi` still measure by hand and, since sub-plan 3, upload their rows to the
+  store (the Pis measure with `--no-upload`; the rows come back through this machine's outbox).
   - Design first (brainstorm): an S3 bucket beside the site's (infra/, CDK), uploaded by whom
     (a session by hand, the Pis, or a CircleCI job; CI never measures, its machines vary),
     keyed by code tree and machine as the row files are now; the docs build
@@ -1642,14 +1662,13 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Developer environment
 
-- **Measure `browser/` in the 100% coverage gate** (the owner, 2026-12-13; its own branch).
-  `pyproject.toml`'s pytest `addopts` `--cov` list has no `browser/` entry, so the bridge, boot and
-  page modules ran with no coverage requirement, and the JS-null bug
-  (bugs/2026-12-13-browser-page-lookup-misses-js-null.md) shipped through that gap. Needs:
-  tests for every uncovered line (the stand-in page, `tests/browser_page_stand_ins.py`, loads
-  `browser/<module>.py` on the desktop); `browser/boot.py` is PyScript's top-level await, which
-  cannot be parsed outside the page, so it will need an exclusion the owner approves; and the
-  coverage settings change itself is the owner's call.
+- ~~**Measure `browser/` in the 100% coverage gate**~~ **Done** (the owner, 2026-12-13; branch
+  `feature/browser-under-coverage`). `--cov=browser` is in pytest's `addopts` and `"browser"` in
+  `[tool.coverage.run] source`; every browser/ module is at 100% line and branch (the stand-in page,
+  `tests/browser_page_stand_ins.py`, loads `browser/<module>.py` on the desktop). The one omission,
+  approved by the owner, is `browser/boot.py` (PyScript's top-level await, which coverage cannot
+  parse), under `[tool.coverage.report] omit`: `coverage report` ignores a `[tool.coverage.run]`
+  omit for it.
 - **`on_message` in `browser/masterhub_bridge.py` has no origin check** (security, pre-existing;
   found in review 2026-12-13, the owner to decide). It accepts a message from any window whose data
   says `source: 'masterhub-hub'`, so any page that frames Bitmappy can turn the knobs and move the

@@ -79,9 +79,9 @@ changes". They stay in the pending file after a deploy, so they remain visible l
 ## Where the numbers come from
 
 1. **New rows are no longer committed** (the owner, 2026-11-22: about 19 more files per commit,
-   7,368 of them by then, were too many for git; they move to S3, a to-do in
-   `plans/future-work.md`). The rows already in `quality/replay-ledger/` stay, and the site
-   still shows them. Until then a commit carried the measurements of its code: a pre-commit hook
+   7,368 of them by then, were too many for git). They go to the performance store in S3 instead
+   (`plans/2026-12-12-performance-data-in-s3.md`). The rows already in `quality/replay-ledger/`
+   stay, and the site still shows them. Until then a commit carried the measurements of its code: a pre-commit hook
    (`scripts/measure_staged_replays.py`) worked out the *code tree* of what was being committed
    (`src/glitchygames/code_tree.py`: only what can change how the replays run, the engine, games,
    demos, apps, recordings, `uv.lock` and `pyproject.toml`) and, when this machine had not
@@ -89,8 +89,10 @@ changes". They stay in the pending file after a deploy, so they remain visible l
    file per recording to the commit. A pre-push hook (`scripts/measure_on_raspberry_pi.py`) did
    the same on the Raspberry Pis (a Pi 4 and three Pi 5s, `ansible/inventory.yml`'s
    `raspberry_pis`), all at once, one push at a time per Pi, and copied their rows here, staged.
-   Both still run by hand (`nox -s measure-staged`, `nox -s measure-on-raspberry-pi`) and stage
-   their rows; leave those unstaged until the rows have their new home.
+   `nox -s measure-staged` still runs by hand but stages nothing now: it uploads its rows to the
+   performance store (below). `nox -s measure-on-raspberry-pi` runs by hand too: each Pi measures
+   with `--no-upload` (a Pi never holds a credential), the rows come back into this machine's
+   outbox, and one upload follows after every Pi.
 2. **The site shows what landed on `main`.** Every docs build reads the repository's row files
    and keeps each row whose code tree is the code tree of the commit that added its file: on
    `main`, the squash merge, so each is shown under the commit its code landed in (code that
@@ -130,6 +132,41 @@ A recording holds its own last ten runs too; `uv run glitchygames report PATH` (
 work, by their content hash), and where behavior changed (the frames whose content hash
 differs, with both runs' commits). Design:
 `plans/2026-10-23-recording-metrics.md` (Parts 1 and 2).
+
+### Getting a machine onto the page
+
+Measure the machine, then upload its rows to the performance store (S3, one object per row).
+
+!!! note "Uploaded rows are not on the pages yet"
+    An upload reaches the bucket now, but the pages show it only after the docs build starts
+    reading the bucket (sub-plan 5 of `plans/2026-12-12-performance-data-in-s3.md`). Until that
+    cutover the pages are built from git: they show the rows already in
+    `quality/replay-ledger/`, and nothing measured since.
+
+
+```bash
+aws login --region us-east-1 --profile glitchygames   # when the session has expired
+nox -s measure-staged                                  # sync, measure what is lacking, upload
+nox -s measure-staged -- --no-upload                   # measure into the outbox only
+nox -s performance-upload                              # upload what an earlier run left
+```
+
+- The account and the bucket come from `GLITCHYGAMES_AWS_ACCOUNT_ID` and
+  `GLITCHYGAMES_PERFORMANCE_BUCKET` (set them in `.envrc.local`); a missing one fails before
+  anything is measured and names the variable. Neither value is ever printed.
+- `measure-staged` first mirrors this machine's rows for the code tree into
+  `.cache/performance-rows` (skipped with a notice when you are logged out or offline), measures
+  only the recordings that mirror and the outbox lack into `.cache/performance-outbox`, then
+  uploads the outbox. Both folders sit under the already-ignored `.cache`.
+- Offline or logged out at the end of a long measurement loses nothing: the rows stay in the
+  outbox, the message names `nox -s performance-upload`, and the exit status is non-zero. Log in
+  and run that session. A row file leaves the outbox only once every row in it is stored; a row
+  already stored with the same bytes is a no-op, and a different row under the same key is
+  refused (rows are never replaced).
+- The outbox belongs to the checkout (each worktree has its own `.cache`). `git worktree
+  remove` deletes ignored files without asking, so a worktree's outbox goes with it: run
+  `nox -s performance-upload` in the worktree, and see it report nothing refused, before you
+  remove it.
 
 ## What logging costs
 

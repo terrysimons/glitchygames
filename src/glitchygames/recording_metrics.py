@@ -918,6 +918,24 @@ class LedgerParse(BaseModel):
     unreadable_lines: int
 
 
+def parse_ledger_line(*, line: str) -> LedgerRow | None:
+    """Read one non-blank ledger line (the one reader ``parse_ledger`` and rewrites share).
+
+    Args:
+        line: The line, without its line break.
+
+    Returns:
+        Its row, or None when the line is not JSON or not a row.
+
+    """
+    try:
+        return LedgerRow.model_validate(json.loads(line))
+    # Not JSON (json.JSONDecodeError) or not a row (pydantic's ValidationError): both are
+    # ValueErrors
+    except ValueError:
+        return None
+
+
 def parse_ledger(*, text: str) -> LedgerParse:
     """Read a ledger's JSON Lines leniently: an unreadable line is skipped and counted.
 
@@ -933,12 +951,11 @@ def parse_ledger(*, text: str) -> LedgerParse:
     for line in text.splitlines():
         if not line.strip():
             continue
-        try:
-            rows.append(LedgerRow.model_validate(json.loads(line)))
-        # Not JSON (json.JSONDecodeError) or not a row (pydantic's ValidationError): both are
-        # ValueErrors
-        except ValueError:
+        row = parse_ledger_line(line=line)
+        if row is None:
             unreadable += 1
+        else:
+            rows.append(row)
     return LedgerParse(rows=tuple(rows), unreadable_lines=unreadable)
 
 
@@ -949,7 +966,7 @@ ROW_FILE_HISTORY_PREFIX = 'history'
 ROW_FILE_SUFFIX = '.json'
 
 
-def _file_name_part(text: str) -> str:
+def file_name_part(text: str) -> str:
     """Return ``text`` as a file-name part: letters and digits, runs of anything else as ``-``.
 
     Returns:
@@ -974,9 +991,9 @@ def row_file_name(*, row: LedgerRow) -> str:
         if row.code_tree is None
         else row.code_tree[:ROW_FILE_TREE_CHARACTERS]
     )
-    recording = _file_name_part(row.recording.removesuffix('.jsonl.gz'))
+    recording = file_name_part(row.recording.removesuffix('.jsonl.gz'))
     measured_at = re.sub(r'[^0-9]', '', row.run.measured_at)
-    return f'{tree}-{_file_name_part(row.machine)}-{measured_at}-{recording}{ROW_FILE_SUFFIX}'
+    return f'{tree}-{file_name_part(row.machine)}-{measured_at}-{recording}{ROW_FILE_SUFFIX}'
 
 
 def write_row_files(*, rows: Iterable[LedgerRow], directory: Path) -> list[Path]:

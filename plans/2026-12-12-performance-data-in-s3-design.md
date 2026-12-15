@@ -222,9 +222,12 @@ archive/benchmarks-2026/<the old .benchmarks/ path>       (one-time archive)
 
 - `glitchygames-performance-read`: CircleCI OIDC, main jobs only; `s3:ListBucket` on the bucket,
   `s3:GetObject` on `replay-rows/*`. Assumed by `deploy-docs` and the rebuild.
-- `glitchygames-performance-write`: CircleCI OIDC, main jobs only; `s3:ListBucket`, and
-  `s3:PutObject` on `replay-rows/*` with a condition requiring `If-None-Match` (no overwrite); no
-  `DeleteObject`. Assumed by the measure jobs.
+- `glitchygames-performance-write`: CircleCI OIDC, main jobs only; `s3:ListBucket`,
+  `s3:PutObject` on `replay-rows/*` with a condition requiring `If-None-Match` (no overwrite), and
+  `s3:GetObject` on `replay-rows/*` (not `history/*`). No `DeleteObject`. Assumed by the measure
+  jobs. Decided 2026-12-13 (owner): the write role reads `replay-rows/*` so a retried upload can
+  compare the stored row: after S3 refuses it with 412, `upload_rows` compares the stored row's
+  SHA-256 (HeadObject, then GetObject; both need `s3:GetObject`) with the local body.
 - Both separate from the site deploy role. ARNs set in CircleCI by the owner
   (`PERFORMANCE_READ_ROLE_ARN`, `PERFORMANCE_WRITE_ROLE_ARN`).
 - The Mac writes with the `glitchygames` profile (root today, per CLAUDE.local.md; a non-root
@@ -267,7 +270,8 @@ archive/benchmarks-2026/<the old .benchmarks/ path>       (one-time archive)
 - The migration's verification fails on a planted missing object and a planted checksum mismatch;
   the guard test fails on a planted row file.
 - CDK (`infra-test`): bucket private and versioned; the read role reads only `replay-rows/`; the
-  write role cannot delete or overwrite; both trust main-branch tokens only.
+  write role reads only `replay-rows/` and cannot delete or overwrite; both trust main-branch
+  tokens only.
 
 ## Open questions (defaults the plan uses unless the owner says otherwise)
 

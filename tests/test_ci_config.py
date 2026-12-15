@@ -5721,6 +5721,38 @@ def test_the_sessions_that_measure_goldens_fill_the_font_cache_first(
     assert 'GLITCHYGAMES_FONT_CACHE_ROOT' not in environment
 
 
+def test_measure_staged_hands_its_arguments_to_the_script():
+    """``nox -s measure-staged -- --no-upload`` (the Pi clone's run) reaches the script."""
+    import noxfile
+
+    session = RecordingSession(posargs=['--no-upload'])
+
+    noxfile.measure_staged(session)
+
+    assert session.commands[-1] == (
+        'uv',
+        'run',
+        '--locked',
+        'python',
+        '-m',
+        'scripts.measure_staged_replays',
+        '--no-upload',
+    )
+
+
+def test_performance_upload_runs_the_stores_upload():
+    """``nox -s performance-upload`` is the store's upload command, with the lock checked."""
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+
+    noxfile.performance_upload(session)
+
+    assert session.commands == [
+        ('uv', 'run', '--locked', 'python', '-m', 'scripts.performance_store', 'upload')
+    ]
+
+
 def test_a_docs_deploy_that_measures_nothing_fills_nothing(mocker, tmp_path):
     """CircleCI's deploy (``--no-measure``) replays nothing."""
     pending_ledger(mocker=mocker, tmp_path=tmp_path, text=None)

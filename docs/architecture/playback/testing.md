@@ -105,7 +105,8 @@ refusal, every exit code.
   child, and turns the result into ledger rows (`src/glitchygames/replay/tools/measure.py`).
   - `nox -s measure-staged` (`scripts/measure_staged_replays.py`) runs it by hand whenever this
     machine has not measured the staged code tree. It was the `replay-metrics` pre-commit hook
-    until the owner stopped committing replay-ledger rows (2026-11-22; they move to S3).
+    until the owner stopped committing replay-ledger rows (2026-11-22); it now uploads the rows
+    to the performance store (S3) and stages nothing.
 
 ```mermaid
 flowchart LR

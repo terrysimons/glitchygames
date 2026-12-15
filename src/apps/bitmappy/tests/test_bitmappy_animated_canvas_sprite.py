@@ -2025,8 +2025,14 @@ class TestSaving:
         with pytest.raises(OSError, match='missing'):
             canvas.on_save_file_event(str(tmp_path / 'missing' / 'sprite.toml'))
 
-    def test_a_save_that_worked_tells_the_editor_the_sprite_is_saved(self, tmp_path):
-        """After the file is written, the editor notes the sprite as saved, once."""
+    def test_a_written_file_is_not_yet_noted_as_saved_by_the_canvas(self, tmp_path):
+        """The canvas writes the file; noting the sprite as saved is the Save dialog's on_saved.
+
+        In a browser the file still has to be handed to the player after it is written; a
+        refused hand-over must leave the changes unsaved (review N-1 of
+        bugs/2026-12-13-browser-failed-file-open-is-silent.md; the editor-level behavior is in
+        test_bitmappy_quit_prompt.py).
+        """
         canvas, _ = _make_real_canvas(frame_count=2)
         parent_scene = ParentSceneStandIn()
         canvas.parent_scene = parent_scene
@@ -2034,7 +2040,7 @@ class TestSaving:
         canvas.on_save_file_event(str(tmp_path / 'multi.toml'))
 
         assert (tmp_path / 'multi.toml').is_file()
-        assert parent_scene.contents_remembered_as_saved == 1
+        assert parent_scene.contents_remembered_as_saved == 0
 
     @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Error saving file')
     def test_a_failed_save_does_not_tell_the_editor(self, tmp_path):

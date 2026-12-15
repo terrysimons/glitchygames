@@ -27,8 +27,12 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
 
 - The mirror: `.cache/performance-rows/` holding `replay-rows/v1/...` and
   `history/v1/placements.jsonl` as their keys name them.
-- Only `nox -s docs-deploy` and `nox -s docs-serve` sync. The mkdocs hook never calls AWS; a pull
-  request's builds (`nox -s lint`'s strict build, `markdown-checks`) never sync.
+- Only `nox -s docs-deploy` and `nox -s docs-serve` sync, and both pass `--include-placements`
+  (`sync_down(..., include_placements=True)`): only the docs build's sync, under the read role,
+  fetches `history/v1/placements.jsonl`; a measuring sync never does, because the write role
+  cannot read `history/*` (decided 2026-12-13, sub-plan 3's final review). The mkdocs hook never
+  calls AWS; a pull request's builds (`nox -s lint`'s strict build, `markdown-checks`) never
+  sync.
 - Data-loss check (decision 7), comparing by `LedgerRow.key`, never bytes: stop when the synced
   rows are fewer than the published ledger's rows, or when a (machine, recording) the published
   ledger holds has no synced row. `--allow-fewer-rows` (a hand-run deploy only) passes it.
@@ -144,7 +148,8 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
 **Files:**
 - Modify: `scripts/generate_performance_graphs.py` (source dispatch; placeholder; notes),
   `scripts/mkdocs_hooks.py` (docstring; the explorer check accepts the placeholder),
-  `noxfile.py` (`docs-serve`: try `performance_store sync`, never fail on it)
+  `noxfile.py` (`docs-serve`: try `performance_store sync --include-placements`, never fail on
+  it)
 - Test: `tests/test_generate_performance_graphs.py`, `tests/test_mkdocs_hooks_browser_games.py`
   (the explorer check's tests, with `tests/explorer_site.py`), `tests/test_ci_config.py`
 
@@ -183,7 +188,7 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
 
 **Files:**
 - Modify: `noxfile.py` (`docs-deploy`: when `ROW_SOURCE` is `BUCKET`, `performance_store sync
-  --credentials <web-identity on CI, profile locally>` then `check-published` before `mkdocs
+  --include-placements --credentials <web-identity on CI, profile locally>` then `check-published` before `mkdocs
   gh-deploy`; `--allow-fewer-rows` passed through; the local measurement and the publishing of
   pending rows removed: `--no-measure` and `clear-published` go, design decision 10; then
   `performance_store check-no-account --site site/` before the push),
