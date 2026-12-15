@@ -1440,7 +1440,7 @@ class TestSdlOnlyEvents:
         declined and not listed, which fails here; a listed type that a handler now takes is a
         stale entry, which fails too.
         """
-        engine, _scene = _engine_with_devices(mocker)
+        engine, _scene = _engine_with_devices(mocker, game_class=EveryTypeGame)
 
         declined = named_types_the_engine_does_not_handle(engine)
 
@@ -1452,7 +1452,7 @@ class TestSdlOnlyEvents:
     )
     def test_a_newly_named_type_nothing_handles_fails_the_invariant(self, mocker):
         """Planted: pygame-ce names an unused id after the engine built its table."""
-        engine, _scene = _engine_with_devices(mocker)
+        engine, _scene = _engine_with_devices(mocker, game_class=EveryTypeGame)
         real_event_name = pygame.event.event_name
         mocker.patch(
             'pygame.event.event_name',
@@ -1470,7 +1470,7 @@ class TestSdlOnlyEvents:
         'WARNING', 'game.input.devices', 'Device 77 is not in the recording; using a named stand-in'
     )
     def test_a_handler_taking_a_listed_type_makes_its_entry_stale(self, mocker):
-        engine, _scene = _engine_with_devices(mocker)
+        engine, _scene = _engine_with_devices(mocker, game_class=EveryTypeGame)
         mocker.patch.dict(engine.event_handlers, {pygame.MULTIGESTURE: lambda _event: True})
 
         declined = named_types_the_engine_does_not_handle(engine)
@@ -2616,6 +2616,55 @@ class DeviceRecordingGame(EngineTestGame):
         self.received.append(('on_controller_device_remapped_event', event))
 
 
+class EveryTypeGame(DeviceRecordingGame):
+    """The game of the sweep over every event type: it ignores the types Scene leaves to games."""
+
+    def on_mouse_motion_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_mouse_button_up_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_mouse_wheel_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_drop_begin_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_drop_file_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_drop_text_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_drop_complete_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_terminating_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_low_memory_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_will_enter_background_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_did_enter_background_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_will_enter_foreground_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_did_enter_foreground_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_midi_in_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_midi_out_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+
 def received_handler_names(scene: DeviceRecordingGame) -> list[str]:
     """Return the handlers a DeviceRecordingGame had called so far, in order.
 
@@ -2645,8 +2694,10 @@ def event_blocking_restored():
             pygame.event.set_allowed(event_type)
 
 
-def _engine_with_devices(mocker, *, input_mode='auto', plugged_in_at_start=True):
-    """Build the engine's real managers on stand-in devices, with DeviceRecordingGame active.
+def _engine_with_devices(
+    mocker, *, input_mode='auto', plugged_in_at_start=True, game_class=DeviceRecordingGame
+):
+    """Build the engine's real managers on stand-in devices, with ``game_class`` active.
 
     The devices are STAND_IN_STICK (unmapped) and STAND_IN_PAD (a mapped game pad), through
     the devices door (tests/input/stand_in_devices.py).
@@ -2662,7 +2713,7 @@ def _engine_with_devices(mocker, *, input_mode='auto', plugged_in_at_start=True)
         descriptors=[STAND_IN_STICK, STAND_IN_PAD], plugged_in_at_start=plugged_in_at_start
     )
     engine._initialize_event_managers()
-    scene = DeviceRecordingGame(options=engine.options)
+    scene = game_class(options=engine.options)
     engine.scene_manager.switch_to_scene(scene)
     return engine, scene
 

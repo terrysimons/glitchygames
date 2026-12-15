@@ -112,7 +112,12 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
     from glitchygames.audio import PlayingSound, Sound
-    from glitchygames.events.base import ControllerButtonEvent, JoyButtonEvent, KeyEvent
+    from glitchygames.events.base import (
+        ControllerButtonEvent,
+        JoyButtonEvent,
+        KeyEvent,
+        MouseMotionEvent,
+    )
     from glitchygames.input.action_map import ActionMap
     from zombies_aint_my_neighbors.roster import DeviceIdentity
 
@@ -458,6 +463,10 @@ class NeighborhoodScene(RosterScene):
             self._switch_weapon(device=gamepad_identity(instance_id=event.instance_id))
         else:
             super().on_joy_button_down_event(event)
+
+    @override
+    def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
+        """Ignore it: the game is played with the keyboard and pads, never the mouse."""
 
     def _switch_weapon(self, *, device: DeviceIdentity) -> None:
         """Switch the weapon of the kid whose player is on a device (nobody's: nothing)."""

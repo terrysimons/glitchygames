@@ -173,13 +173,10 @@ local branches are deleted. The decisions made on the way, for the record:
   the APP_* events the held set's comment always named (`PLAYBACK_HELD_EVENT_TYPES`), followed
   the window's display from live events only, and dropped CLIPBOARDUPDATE and LOCALECHANGED in
   the golden-trace harness (`ENVIRONMENT_EVENT_TYPES`; no committed recording held either).
-- **ACTIVEEVENT gets a silent `Scene` default** (found 2026-12-13, the review of
-  `feature/route-display-clipboard-keymap-events`): pygame-ce posts it with window focus and
-  mouse-enter changes, whatever the game does, yet a plain `Scene` defines no
-  `on_active_event`, so it raises under `--no-unhandled-events`: the exposure the branch removed
-  for the display, clipboard, locale and keymap events. Give it the same debug-log default (and
-  look at the other types a plain `Scene` leaves to the stubs that arrive regardless: APP_*,
-  JOYDEVICEADDED/REMOVED, DROP*).
+- ~~**ACTIVEEVENT gets a silent `Scene` default**~~ Done 2026-12-15, with the key chords
+  (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md); the raw device events
+  got theirs 2026-12-14. Still left to the stubs though they arrive whatever the game does:
+  APP_* and DROP* (the owner's call; mouse, MIDI, stick and hat events stay strict on purpose).
 - ~~**A stick or hat let go during a demo or instant replay stays held**~~ Fixed 2026-12-13 on
   `feature/route-display-clipboard-keymap-events`: a playback scope holds the latest value of
   each stick axis and hat (`PLAYBACK_LATEST_HELD_EVENT_TYPES`) and delivers it after the scope,
@@ -223,11 +220,15 @@ local branches are deleted. The decisions made on the way, for the record:
   the scene once per event) or have the scenes hand back through `next_scene`; decide with the
   kept-release item above. No workspace game listens to chord-ups; what Bitmappy (the delete
   dialogs' user) does with the stray release is not checked.
-- **Measure `--no-unhandled-events` for every real-engine test** (2026-12-14, its own item): the
-  flag is on only in `tests/harness.py`'s `mock_game` and where a test passes it, so the harness
-  engine (`GoldenTraceEngine`) runs without it, which hid
-  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md. Turn it on in the harness's
-  engine arguments, count what then raises across the suite, and decide per finding.
+- **Turn `--no-unhandled-events` on for every real-engine test** (2026-12-14; measured and
+  mostly cleared 2026-12-15): the flag is on only in `tests/harness.py`'s `mock_game` and where a
+  test passes it. Measured: 999 real-engine tests would have raised, 974 of them on key chords
+  or ACTIVEEVENT, which `Scene` now takes, and the rest are stated where they are ignored
+  (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). What is left is the
+  switch itself, which waits for the owner: a recording stores the flag (off in every committed
+  golden and demo) and a replay takes the recorded value over its own command line, so a switch in
+  the test harness never reaches a replay. `REPLAY_LOCAL_OPTIONS` (`replay/driver.py`) already
+  keeps `debug_events` local to the run for this reason; adding this flag changes `src/`.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

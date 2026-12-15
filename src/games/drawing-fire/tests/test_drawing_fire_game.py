@@ -58,6 +58,8 @@ from glitchygames.events import GAMEEVENT
 from glitchygames.events.base import GameEvent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.randomness import reset_streams
+from tests.replay.playback_fixtures import step_finishing
+from tests.world.frame_harness import running_scene
 
 SCREEN_SIZE = (800, 480)
 TEST_SEED = 20261025
@@ -1003,3 +1005,27 @@ def test_setup_registers_the_scenes_own_game_events(scene, mocker):
     assert set(registered) == {SOLDIER_KILLED_SUBTYPE, SEAT_CHANGED_SUBTYPE}
     for subtype, callback in registered.items():
         assert callback(GameEvent(GAMEEVENT, subtype=subtype)) is None
+
+
+@pytest.mark.draws_frames
+def test_the_mouses_events_are_ignored_on_purpose():
+    """A moved pointer and a released button raise nothing with unhandled events raising.
+
+    The scene aims and fires from the frame's input snapshot, so it says it ignores the events
+    (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md).
+    """
+    with running_scene(
+        DrawingFireScene, extra_arguments=('--resolution', '800x480', '--no-unhandled-events')
+    ) as manager:
+        scene = manager.active_scene
+
+        step_finishing(
+            manager,
+            pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 5), rel=(1, 1), buttons=(0, 0, 0)),
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(5, 5), button=1),
+        )
+
+        assert scene is not None
+        assert scene.options['no_unhandled_events'] is True
+        assert manager.active_scene is scene

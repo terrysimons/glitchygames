@@ -753,10 +753,15 @@ isn't handling.
 
 `Scene` itself handles the events that arrive whatever the game does, so a game that ignores
 them never fails, even under `--no-unhandled-events`: the audio devices, the display, clipboard,
-locale and keymap events, and the raw device hot-plugs (`JOYDEVICEADDED`, `JOYDEVICEREMOVED`,
-`CONTROLLERDEVICEADDED`, `CONTROLLERDEVICEREMOVED`, `CONTROLLERDEVICEREMAPPED`), each with a
-debug log. A game learns of devices from `on_input_device_added` and `on_input_device_removed`
-(`Scene.input_devices`); one that overrides a raw handler still receives the event.
+locale and keymap events, the raw device hot-plugs (`JOYDEVICEADDED`, `JOYDEVICEREMOVED`,
+`CONTROLLERDEVICEADDED`, `CONTROLLERDEVICEREMOVED`, `CONTROLLERDEVICEREMAPPED`), `ACTIVEEVENT`
+(pygame posts it with every focus change, at startup too) and the key chords (the keyboard
+manager sends every key press and release a second time as a chord), each with a debug log
+(bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Mouse, MIDI, stick and
+hat events stay strict: a game that ignores those may have a real gap, so it says so with a
+no-op handler (Drawing Fire reads the mouse from the input snapshot and ignores its motion and
+release events that way). A game learns of devices from `on_input_device_added` and
+`on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still receives the event.
 
 **Built-in scenes.** The engine's own scenes (`PauseScene`, `GameOverScene` and the dialog
 scenes in `ui/dialogs.py`) are scenes a game cannot add handlers to, so the stubs' safety net
