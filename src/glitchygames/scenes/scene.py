@@ -4156,6 +4156,23 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # CONTROLLERDEVICEREMAPPED instance_id
         self.log.debug('%s: Controller Device Remapped Event: %s', type(self), event)
 
+    # pygame posts ACTIVEEVENT by itself, as the window takes or loses the focus or the pointer (at
+    # startup too), so a game that ignores it never fails, even under --no-unhandled-events. A game
+    # learns of the focus through on_window_focus_gained_event / on_window_focus_lost_event
+    # (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). A game that wants
+    # the raw event overrides this.
+
+    @override
+    def on_active_event(self: Self, event: events.ActiveEvent) -> None:
+        """Handle SDL 1's focus event: the default does nothing (the window events replace it).
+
+        Args:
+            event (ActiveEvent): The event to handle.
+
+        """
+        # ACTIVEEVENT      gain, state
+        self.log.debug('%s: Active Event: %s', type(self), event)
+
     @override
     def on_controller_button_down_event(self: Self, event: events.ControllerButtonEvent) -> None:
         """Handle controller button down events.
@@ -4228,6 +4245,42 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             and event_key in {pygame.K_q, pygame.K_ESCAPE}
         ):
             self._handle_quit_key_press()
+
+    # The keyboard manager sends every key press and release twice: to on_key_down_event /
+    # on_key_up_event, then as a chord with the keys held. The second arrives whatever keys the
+    # game uses, so a game that ignores chords never fails, even under --no-unhandled-events
+    # (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). A game that uses
+    # chords overrides these.
+
+    @override
+    def on_key_chord_down_event(
+        self: Self, event: events.KeyEvent, keys: tuple[events.KeyEvent, ...]
+    ) -> None:
+        """Handle a key pressed, with the keys held: the default does nothing.
+
+        Args:
+            event (KeyEvent): The event to handle.
+            keys (tuple[KeyEvent, ...]): The KEYDOWN events of the keys held, in the order
+                they were pressed.
+
+        """
+        # Synthesized event.
+        self.log.debug('%s: Key Chord Down Event: %s, keys held: %s', type(self), event, keys)
+
+    @override
+    def on_key_chord_up_event(
+        self: Self, event: events.KeyEvent, keys: tuple[events.KeyEvent, ...]
+    ) -> None:
+        """Handle a key released, with the keys still held: the default does nothing.
+
+        Args:
+            event (KeyEvent): The event to handle.
+            keys (tuple[KeyEvent, ...]): The KEYDOWN events of the keys held, in the order
+                they were pressed.
+
+        """
+        # Synthesized event.
+        self.log.debug('%s: Key Chord Up Event: %s, keys held: %s', type(self), event, keys)
 
     @override
     def on_menu_item_event(self: Self, event: events.HashableEvent) -> None:

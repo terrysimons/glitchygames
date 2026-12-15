@@ -185,6 +185,58 @@ class QuietScene(Scene):
     VERSION = '1.0'
 
 
+# A key pressed and released, then the window losing and regaining the focus (pygame posts an
+# ACTIVEEVENT with each change, whatever the game does)
+KEY_AND_FOCUS_EVENTS = (
+    pygame.event.Event(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=4),
+    pygame.event.Event(pygame.KEYUP, key=pygame.K_a, mod=0, unicode='a', scancode=4),
+    pygame.event.Event(pygame.ACTIVEEVENT, gain=0, state=1),
+    pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None),
+    pygame.event.Event(pygame.ACTIVEEVENT, gain=1, state=1),
+    pygame.event.Event(pygame.WINDOWFOCUSGAINED, window=None),
+)
+
+
+class QuietRunScene(QuietScene):
+    """A game with no event handler: one event of KEY_AND_FOCUS_EVENTS a frame, then it ends."""
+
+    NAME = 'QuietRunScene'
+
+    def __init__(self, options: dict[str, Any] | None = None, groups: Any = None) -> None:
+        """Start before the first event."""
+        super().__init__(options=options, groups=groups)
+        self.events_posted = 0
+
+    def dt_tick(self, dt: float) -> None:
+        """Post the next event; in the frame after the last one, end the run."""
+        super().dt_tick(dt)
+        if self.events_posted == len(KEY_AND_FOCUS_EVENTS):
+            self.scene_manager.quit()
+            return
+        pygame.event.post(KEY_AND_FOCUS_EVENTS[self.events_posted])
+        self.events_posted += 1
+
+
+class ChordRecordingScene(Scene):
+    """A game that acts on key chords: it notes each one's key and the keys held with it."""
+
+    NAME = 'ChordRecordingScene'
+    VERSION = '1.0'
+
+    def __init__(self, options: dict[str, Any] | None = None, groups: Any = None) -> None:
+        """Start with no chord received."""
+        super().__init__(options=options, groups=groups)
+        self.chords: list[tuple[str, int, list[int]]] = []
+
+    def on_key_chord_down_event(self, event: KeyEvent, keys: tuple[KeyEvent, ...]) -> None:
+        """Note the key pressed and the keys held."""
+        self.chords.append(('down', event.key, [held.key for held in keys]))
+
+    def on_key_chord_up_event(self, event: KeyEvent, keys: tuple[KeyEvent, ...]) -> None:
+        """Note the key released and the keys still held."""
+        self.chords.append(('up', event.key, [held.key for held in keys]))
+
+
 class DeviceRecordingScene(RecordingScene):
     """A game that also records the raw device events (a pad plugged in, unplugged, remapped)."""
 
@@ -764,6 +816,92 @@ class TestEngineEventSystem:
         assert scene.received_handler_names() == ['on_sys_wm_event']
         assert scene.received[0][1].msg == 'test_message'
         assert type(scene.received[0][1]) is HashableEvent
+
+
+class TestAPlainSceneWithUnhandledEventsRaising:
+    """Scene's defaults under ``--no-unhandled-events``: what a game may ignore, and what not.
+
+    bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md.
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_run_survives_its_start_a_key_and_the_focus_changing(self, mocker):
+        """A game with no handler runs from start() to its own end through every one of them."""
+        # GameEngine._shutdown quits pygame; later tests on this worker still need it
+        mocker.patch.object(pygame, 'quit')
+        mocker.patch.object(pygame.display, 'quit')
+        for engine in constructed_engine(
+            mocker=mocker, game=QuietRunScene, arguments=('--no-unhandled-events',)
+        ):
+            assert engine.options['no_unhandled_events'] is True
+
+            engine.start()
+
+            game = engine.running_game.instance
+            assert isinstance(game, QuietRunScene)
+            assert game.events_posted == len(KEY_AND_FOCUS_EVENTS)
+
+    @pytest.mark.parametrize(
+        'posted_event',
+        KEY_AND_FOCUS_EVENTS,
+        ids=[
+            f'{index}-{pygame.event.event_name(event.type)}'
+            for index, event in enumerate(KEY_AND_FOCUS_EVENTS)
+        ],
+    )
+    def test_a_key_or_focus_event_it_does_not_handle_is_taken_silently(
+        self, quiet_engine, posted_event
+    ):
+        """Each of them alone: handled by Scene's default, none raises."""
+        quiet_engine.install_game(scene_class=QuietScene)
+        pygame.event.clear()
+
+        assert process_posted(quiet_engine, [posted_event]) is True
+
+    def test_mouse_motion_it_does_not_handle_still_raises(self, quiet_engine, mocker):
+        """The safety net stays for the mouse: a game that ignores it may have a real gap."""
+        quiet_engine.install_game(scene_class=QuietScene)
+        pygame.event.clear()
+        # Silence the expected error log
+        mocker.patch('glitchygames.events.base.LOG.error')
+
+        with pytest.raises(events.UnhandledEventError, match='MouseMotion'):
+            process_posted(
+                quiet_engine,
+                [pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 5), rel=(1, 1), buttons=(0, 0, 0))],
+            )
+
+    def test_a_game_that_defines_the_chord_handlers_receives_the_key_and_the_held_keys(
+        self, mocker
+    ):
+        """Scene's defaults stand in only where a game defines nothing."""
+        for engine in constructed_engine(
+            mocker=mocker, game=ChordRecordingScene, arguments=('--no-unhandled-events',)
+        ):
+            engine.install_game(scene_class=ChordRecordingScene)
+            pygame.event.clear()
+            scene = engine.scene_manager.active_scene
+            assert isinstance(scene, ChordRecordingScene)
+
+            process_posted(
+                engine,
+                [
+                    pygame.event.Event(event_type, key=key, mod=0, unicode='', scancode=0)
+                    for event_type, key in (
+                        (pygame.KEYDOWN, pygame.K_LCTRL),
+                        (pygame.KEYDOWN, pygame.K_z),
+                        (pygame.KEYUP, pygame.K_z),
+                        (pygame.KEYUP, pygame.K_LCTRL),
+                    )
+                ],
+            )
+
+            assert scene.chords == [
+                ('down', pygame.K_LCTRL, [pygame.K_LCTRL]),
+                ('down', pygame.K_z, [pygame.K_LCTRL, pygame.K_z]),
+                ('up', pygame.K_z, [pygame.K_LCTRL]),
+                ('up', pygame.K_LCTRL, []),
+            ]
 
 
 KEYBOARD_PORT = MidiPortInfo(interface='CoreMIDI', name='Keys', is_input=True, is_output=False)
