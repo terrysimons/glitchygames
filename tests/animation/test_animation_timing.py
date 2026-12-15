@@ -4,7 +4,7 @@ This module tests that animated sprites properly utilize per-frame timing
 and that the animation system respects individual frame intervals.
 """
 
-import time
+import tomllib
 from pathlib import Path
 
 import pygame
@@ -35,7 +35,6 @@ TIMING_PRECISION = 0.001
 MIN_INTERVAL = 0.01
 MAX_INTERVAL = 10.0
 MAX_ANIMATION_TIME = 60
-PERFORMANCE_THRESHOLD = 0.1
 
 # The solid color of each frame of colors.toml, in order (from its [colors] table)
 COLORS_TOML_FRAME_COLORS = [
@@ -209,31 +208,30 @@ class TestAnimationTiming:
         assert len(fast_frames) > 0, 'Should have fast frames'
         assert len(slow_frames) > 0, 'Should have slow frames'
 
-    def test_animation_timing_performance(self):
-        """Test that animation timing doesn't cause performance issues."""
+    def test_frame_durations_match_the_file(self):
+        """Each loaded frame lasts as long as its own ``frame_interval`` in the file says."""
+        document = tomllib.loads(Path(self.animation_file).read_text(encoding='utf-8'))
+        (animation,) = document['animation']
+        intervals_in_the_file = [frame['frame_interval'] for frame in animation['frame']]
+
         sprite = SpriteFactory.load_sprite(filename=self.animation_file)
 
-        if not hasattr(sprite, 'animations') or not sprite.animations:
-            pytest.skip('No animations found')
+        frames = sprite.animations[animation['namespace']]
+        assert [frame.duration for frame in frames] == intervals_in_the_file
 
-        animation_name = next(iter(sprite.animations.keys()))
-        frames = sprite.animations[animation_name]
+    def test_a_frame_without_an_interval_lasts_as_long_as_its_animation_says(self, tmp_path):
+        """A frame with no ``frame_interval`` of its own takes the animation's."""
+        text = Path(self.animation_file).read_text(encoding='utf-8')
+        second_frames_interval = 'frame_interval = 0.75\n'
+        sprite_file = tmp_path / 'one_frame_without_an_interval.toml'
+        sprite_file.write_text(text.replace(second_frames_interval, '', 1), encoding='utf-8')
+        (animation,) = tomllib.loads(sprite_file.read_text(encoding='utf-8'))['animation']
+        assert 'frame_interval' not in animation['frame'][1]
 
-        # Test timing calculation performance
-        start_time = time.time()
+        sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
 
-        # Simulate timing calculations
-        total_time = 0
-        for frame in frames:
-            total_time += frame.duration
-
-        end_time = time.time()
-        calculation_time = end_time - start_time
-
-        # Verify timing calculations are fast
-        assert calculation_time < PERFORMANCE_THRESHOLD, (
-            f'Timing calculations should be fast: {calculation_time:.3f}s'
-        )
+        durations = [frame.duration for frame in sprite.animations[animation['namespace']]]
+        assert durations[:MAX_FRAME_COUNT] == [0.25, animation['frame_interval'], 0.66]
 
     def test_animation_frame_content_consistency(self):
         """Test that animation frames have consistent content structure."""
