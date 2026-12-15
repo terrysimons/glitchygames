@@ -2059,6 +2059,44 @@ class TestReturnAndEscapeInARunningGame:
             assert manager.quit_requested is False
 
 
+class TestSubmittingADialogsBoxInARunningGame:
+    """A submit of the dialog's own box, wired as the dialog wired it, confirms the dialog."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', INPUT_DIALOGS_AND_THEIR_OUTCOMES)
+    def test_a_submit_confirms_the_dialog_once(self, kind, mocker):
+        """One confirm, with the box as event and trigger; one outcome; the game is back."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+
+        make_dialog, text, confirmed, _ = INPUT_DIALOGS_AND_THEIR_OUTCOMES[kind]
+        with golden_game(scene_class=_GameWithACanvas, random_seed=1) as manager:
+            game = manager.active_scene
+            assert isinstance(game, _GameWithACanvas)
+
+            def run_two_frames():
+                for _ in range(2):
+                    manager.dt = FRAME_SECONDS
+                    manager.run_frame()
+
+            scene = make_dialog(game)
+            game.next_scene = scene
+            run_two_frames()
+            assert manager.active_scene is scene
+            input_box = scene.dialog.input_box
+            input_box.text = text
+            confirm = mocker.spy(scene, 'on_confirm_event')
+            cancel = mocker.spy(scene, 'on_cancel_event')
+
+            input_box.on_input_box_submit_event(_key_down(pygame.K_RETURN, unicode='\r'))
+            run_two_frames()
+
+            confirm.assert_called_once_with(event=input_box, trigger=input_box)
+            cancel.assert_not_called()
+            assert game.all_outcomes() == confirmed
+            assert manager.active_scene is game
+            assert held_input_focus_names() == []
+
+
 class TestInputDialogScenesAreFreed:
     """The box's callbacks are its dialog's methods: a cycle, which keeps nothing alive."""
 

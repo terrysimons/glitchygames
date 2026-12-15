@@ -82,6 +82,12 @@ class InputBox(Sprite):
     Without its callback, Return and Escape going down change nothing, and a submit is only
     logged. The box does nothing after a callback returns, so a callback may remove the box or
     replace it.
+
+    Moving a game to the callbacks: the box once looked up ``on_input_box_submit_event``,
+    ``on_confirm_event`` and ``on_cancel_event`` on its parent, and no longer does, with no error
+    for a parent that still defines them. Pass them to the box instead:
+    ``on_submit=self.on_input_box_submit_event``, ``on_confirm=self.on_confirm_event`` and
+    ``on_cancel=self.on_cancel_event``. They are called with positional arguments.
     """
 
     def __init__(
