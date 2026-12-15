@@ -28,6 +28,7 @@ from glitchygames.replay.tools.golden_traces import (
     replay_golden_recording,
 )
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
 from glitchygames.testing.keys import qwerty_scancode
@@ -2307,6 +2308,7 @@ class TestThePauseScreenHandlesDeviceEvents:
     @pytest.mark.draws_frames
     @pytest.mark.xfail(
         strict=True,
+        raises=AssertionError,
         reason=(
             "The resume key's release reaches the resumed game's on_key_chord_up_event: the pause "
             'screen switches back inside on_key_up_event, and KeyboardEventManager then sends the '
@@ -2326,6 +2328,100 @@ class TestThePauseScreenHandlesDeviceEvents:
         _draw_the_active_scene(isolated_scene_manager)
 
         assert game.chords[chords_before:] == []
+
+
+# The defect class behind the chord-up leak above: a manager sends one event to several scene
+# handlers, looking the active scene up again before each, so a built-in scene that switches away
+# inside the first (switch_to_scene, not next_scene) sends the rest to the scene it switched to.
+# Found 2026-12-14 (review round 1, M6), not fixed: one item with the chord-up leak
+# (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md, plans/future-work.md)
+_SWITCHED_AWAY_MID_EVENT = (
+    'found 2026-12-14, not fixed: bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-'
+    'use.md'
+)
+
+
+def _delete_animation_dialog(game: HeldInputGame) -> Scene:
+    return DeleteAnimationDialogScene(game, 'walk', lambda: None, options=game.options)
+
+
+def _delete_frame_dialog(game: HeldInputGame) -> Scene:
+    return DeleteFrameDialogScene(game, 'walk', 0, lambda: None, options=game.options)
+
+
+class TestABuiltInSceneSwitchingAwayMidEvent:
+    """What one event sends after a built-in scene switches away inside its first handler."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            "A delete dialog's button click sends its generic release to the game: the button's "
+            'left release switches back at once (switch_to_scene), and MouseEventManager then '
+            'sends on_mouse_button_up_event to the scene now active ('
+            + _SWITCHED_AWAY_MID_EVENT
+            + ')'
+        ),
+    )
+    @pytest.mark.parametrize('button_name', ['cancel_button', 'confirm_button'])
+    @pytest.mark.parametrize(
+        ('dialog', 'confirming_text'),
+        [
+            pytest.param(_delete_animation_dialog, 'walk', id='delete-animation-dialog'),
+            pytest.param(_delete_frame_dialog, 'YES', id='delete-frame-dialog'),
+        ],
+    )
+    def test_a_delete_dialogs_button_click_never_reaches_the_game(
+        self, isolated_scene_manager, dialog, confirming_text, button_name
+    ):
+        """A click pressed and let go on the dialog's button is the dialog's alone (#383's rule)."""
+        game = _start_held_input_game(isolated_scene_manager)
+        _opening(dialog)(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        assert isinstance(takeover, DeleteAnimationDialogScene | DeleteFrameDialogScene)
+        takeover.dialog.input_box.text = confirming_text
+        center = getattr(takeover.dialog, button_name).rect.center
+        releases_before = len(game.mouse_releases_by_handler)
+
+        step(
+            isolated_scene_manager,
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=center),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=center),
+        )
+        step(isolated_scene_manager)
+
+        if isolated_scene_manager.active_scene is not game:
+            pytest.fail(f'The click did not hand the game back: {takeover}')
+        assert game.mouse_releases_by_handler[releases_before:] == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            "The game-over screen's restart key sends its release chord to the new game: "
+            'GameOverScene.play_again switches at once inside on_key_up_event, and '
+            "KeyboardEventManager then sends the release's chord to the scene now active ("
+            + _SWITCHED_AWAY_MID_EVENT
+            + ')'
+        ),
+    )
+    def test_the_restart_keys_release_never_reaches_the_new_games_chords(
+        self, isolated_scene_manager
+    ):
+        """SPACE pressed and let go on the game-over screen is that screen's alone."""
+        game = _start_held_input_game(isolated_scene_manager, game_class=DeviceTolerantGame)
+        isolated_scene_manager.switch_to_scene(GameOverScene(options=game.options))
+        step(isolated_scene_manager)
+
+        step(isolated_scene_manager, _space(pygame.KEYDOWN))
+        step(isolated_scene_manager, _space(pygame.KEYUP))
+
+        new_game = isolated_scene_manager.active_scene
+        if not isinstance(new_game, DeviceTolerantGame) or new_game is game:
+            pytest.fail(f'SPACE did not start a new game: {new_game}')
+        assert new_game.chords == []
 
 
 if __name__ == '__main__':

@@ -216,7 +216,7 @@ class DeviceHandlerError(RuntimeError):
 
 
 class RaisingDeviceScene(Scene):
-    """A game whose raw device-removed handlers raise."""
+    """A game whose raw device handlers raise."""
 
     NAME = 'RaisingDeviceScene'
     VERSION = '1.0'
@@ -231,6 +231,24 @@ class RaisingDeviceScene(Scene):
         raise DeviceHandlerError(event)
 
     def on_controller_device_removed_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+    def on_joy_device_added_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+    def on_controller_device_added_event(self, event: HashableEvent) -> None:
         """Fail.
 
         Raises:
@@ -664,6 +682,97 @@ class TestEngineEventSystem:
 
         assert handled is True
 
+    def test_midi_events_reach_the_scenes_midi_handlers(self, midi_engine):
+        """MIDIIN and MIDIOUT reach on_midi_in/out_event through the MIDI manager.
+
+        They went to SceneManager.handle_event, which ignores them, and counted as handled
+        (bugs/2026-11-22-midi-events-skip-the-midi-manager.md).
+        """
+        midi_engine.install_game(scene_class=MidiRecordingScene)
+        pygame.event.clear()
+        scene = midi_engine.scene_manager.active_scene
+
+        handled = process_posted(
+            midi_engine,
+            [
+                pygame.event.Event(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127),
+                pygame.event.Event(pygame.MIDIOUT, device_id=2, status=128, data1=60, data2=0),
+            ],
+        )
+
+        assert handled is True
+        assert scene.received_handler_names() == ['on_midi_in_event', 'on_midi_out_event']
+        assert [(event.device_id, event.status, event.data1) for _, event in scene.received] == [
+            (1, 144, 60),
+            (2, 128, 60),
+        ]
+
+    def test_every_event_manager_the_engine_builds_is_the_one_its_events_go_through(
+        self, engine, scene, mocker
+    ):
+        """Each family's event reaches the manager the engine built for it, and counts handled.
+
+        The class of bugs/2026-11-22-midi-events-skip-the-midi-manager.md: the MIDI manager was
+        built but its events went around it, so its handlers never ran. Each manager is stood in
+        for by a recording double after it is built: the engine's handler for the family must
+        read the manager it built, and hand it the event.
+        """
+        assert built_event_manager_names(engine) == set(MANAGER_FAMILY_EVENTS)
+        for manager_name, pygame_event in MANAGER_FAMILY_EVENTS.items():
+            recording_manager = mocker.Mock()
+            mocker.patch.object(engine, manager_name, recording_manager)
+            event = HashableEvent.from_pygame(pygame_event)
+
+            handled = engine.event_handlers[event.type](event)
+
+            assert handled is True, manager_name
+            received = [call.args for call in recording_manager.method_calls]
+            assert received == [(event,)], manager_name
+
+    def test_game_engine_user_event_handling(self, engine, scene):
+        """FPSEVENT, a registered GAMEEVENT and MENUEVENT reach their handlers."""
+        game_events_received: list[HashableEvent] = []
+        engine.register_game_event(
+            event_type=TEST_GAME_EVENT_SUBTYPE, callback=game_events_received.append
+        )
+
+        process_posted(
+            engine,
+            [
+                pygame.event.Event(events.FPSEVENT, fps=60.0),
+                pygame.event.Event(events.GAMEEVENT, subtype=TEST_GAME_EVENT_SUBTYPE),
+                pygame.event.Event(events.MENUEVENT, menu='File'),
+            ],
+        )
+
+        assert scene.received_handler_names() == ['on_fps_event', 'on_menu_item_event']
+        assert scene.received[0][1].fps == pytest.approx(60.0)
+        assert scene.received[1][1].menu == 'File'
+        assert [event.subtype for event in game_events_received] == [TEST_GAME_EVENT_SUBTYPE]
+
+    def test_game_engine_sys_wm_event_handling(self, native_window_messages_engine):
+        """A game that opts in gets SYSWMEVENT in on_sys_wm_event, a plain HashableEvent."""
+        native_window_messages_engine.install_game(scene_class=NativeWindowMessagesScene)
+        pygame.event.clear()
+        scene = native_window_messages_engine.scene_manager.active_scene
+
+        process_posted(
+            native_window_messages_engine,
+            [pygame.event.Event(pygame.SYSWMEVENT, msg='test_message')],
+        )
+
+        assert scene.received_handler_names() == ['on_sys_wm_event']
+        assert scene.received[0][1].msg == 'test_message'
+        assert type(scene.received[0][1]) is HashableEvent
+
+
+KEYBOARD_PORT = MidiPortInfo(interface='CoreMIDI', name='Keys', is_input=True, is_output=False)
+NOTE_ON = [0x90, 60, 100, 0]
+
+
+class TestRawDeviceEvents:
+    """Raw device hot-plugs: Scene's defaults, a game's overrides, and the registry on a raise."""
+
     def test_a_game_without_device_handlers_takes_hot_plugs_silently(self, quiet_engine):
         """A pad unplugged, remapped and plugged in again reaches Scene's defaults: none raises.
 
@@ -782,92 +891,53 @@ class TestEngineEventSystem:
                 assert gone not in controllers_held
             assert in_the_registry == joysticks_held | controllers_held
 
-    def test_midi_events_reach_the_scenes_midi_handlers(self, midi_engine):
-        """MIDIIN and MIDIOUT reach on_midi_in/out_event through the MIDI manager.
-
-        They went to SceneManager.handle_event, which ignores them, and counted as handled
-        (bugs/2026-11-22-midi-events-skip-the-midi-manager.md).
-        """
-        midi_engine.install_game(scene_class=MidiRecordingScene)
-        pygame.event.clear()
-        scene = midi_engine.scene_manager.active_scene
-
-        handled = process_posted(
-            midi_engine,
-            [
-                pygame.event.Event(pygame.MIDIIN, device_id=1, status=144, data1=60, data2=127),
-                pygame.event.Event(pygame.MIDIOUT, device_id=2, status=128, data1=60, data2=0),
-            ],
-        )
-
-        assert handled is True
-        assert scene.received_handler_names() == ['on_midi_in_event', 'on_midi_out_event']
-        assert [(event.device_id, event.status, event.data1) for _, event in scene.received] == [
-            (1, 144, 60),
-            (2, 128, 60),
-        ]
-
-    def test_every_event_manager_the_engine_builds_is_the_one_its_events_go_through(
-        self, engine, scene, mocker
+    @pytest.mark.parametrize(
+        ('plugged_in', 'expected_joysticks', 'expected_controllers'),
+        [
+            pytest.param(
+                _hot_plug_additions()[:1],
+                {STAND_IN_STICK.instance_id},
+                set(),
+                id='joystick-added',
+            ),
+            pytest.param(
+                _hot_plug_additions()[1:],
+                {STAND_IN_PAD.instance_id},
+                {STAND_IN_PAD.instance_id},
+                id='controller-added',
+            ),
+        ],
+    )
+    def test_the_registry_follows_a_device_added_whose_scene_handler_raises(
+        self, mocker, plugged_in, expected_joysticks, expected_controllers
     ):
-        """Each family's event reaches the manager the engine built for it, and counts handled.
+        """``input_devices`` holds a plugged-in device however the scene's raw handler ends.
 
-        The class of bugs/2026-11-22-midi-events-skip-the-midi-manager.md: the MIDI manager was
-        built but its events went around it, so its handlers never ran. Each manager is stood in
-        for by a recording double after it is built: the engine's handler for the family must
-        read the manager it built, and hand it the event.
+        The managers open the device before the scene's raw handler runs, so a raising handler
+        must not leave the registry missing a device the managers hold
+        (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
         """
-        assert built_event_manager_names(engine) == set(MANAGER_FAMILY_EVENTS)
-        for manager_name, pygame_event in MANAGER_FAMILY_EVENTS.items():
-            recording_manager = mocker.Mock()
-            mocker.patch.object(engine, manager_name, recording_manager)
-            event = HashableEvent.from_pygame(pygame_event)
+        for device_engine in constructed_engine(mocker=mocker, game=RaisingDeviceScene):
+            install_stand_in_devices(
+                descriptors=[STAND_IN_STICK, STAND_IN_PAD], plugged_in_at_start=False
+            )
+            device_engine.install_game(scene_class=RaisingDeviceScene)
+            pygame.event.clear()
+            assert not list(device_engine.input_devices)
 
-            handled = engine.event_handlers[event.type](event)
+            for added in plugged_in:
+                with pytest.raises(DeviceHandlerError):
+                    process_posted(device_engine, [added])
 
-            assert handled is True, manager_name
-            received = [call.args for call in recording_manager.method_calls]
-            assert received == [(event,)], manager_name
-
-    def test_game_engine_user_event_handling(self, engine, scene):
-        """FPSEVENT, a registered GAMEEVENT and MENUEVENT reach their handlers."""
-        game_events_received: list[HashableEvent] = []
-        engine.register_game_event(
-            event_type=TEST_GAME_EVENT_SUBTYPE, callback=game_events_received.append
-        )
-
-        process_posted(
-            engine,
-            [
-                pygame.event.Event(events.FPSEVENT, fps=60.0),
-                pygame.event.Event(events.GAMEEVENT, subtype=TEST_GAME_EVENT_SUBTYPE),
-                pygame.event.Event(events.MENUEVENT, menu='File'),
-            ],
-        )
-
-        assert scene.received_handler_names() == ['on_fps_event', 'on_menu_item_event']
-        assert scene.received[0][1].fps == pytest.approx(60.0)
-        assert scene.received[1][1].menu == 'File'
-        assert [event.subtype for event in game_events_received] == [TEST_GAME_EVENT_SUBTYPE]
-
-    def test_game_engine_sys_wm_event_handling(self, native_window_messages_engine):
-        """A game that opts in gets SYSWMEVENT in on_sys_wm_event, a plain HashableEvent."""
-        native_window_messages_engine.install_game(scene_class=NativeWindowMessagesScene)
-        pygame.event.clear()
-        scene = native_window_messages_engine.scene_manager.active_scene
-
-        process_posted(
-            native_window_messages_engine,
-            [pygame.event.Event(pygame.SYSWMEVENT, msg='test_message')],
-        )
-
-        assert scene.received_handler_names() == ['on_sys_wm_event']
-        assert scene.received[0][1].msg == 'test_message'
-        assert type(scene.received[0][1]) is HashableEvent
-
-
-KEYBOARD_PORT = MidiPortInfo(interface='CoreMIDI', name='Keys', is_input=True, is_output=False)
-NOTE_ON = [0x90, 60, 100, 0]
+            joysticks_held = set(device_engine.joystick_manager.joysticks)
+            controllers_held = set(
+                required(
+                    device_engine.controller_manager, what='the controller manager'
+                ).controllers
+            )
+            in_the_registry = {device.instance_id for device in device_engine.input_devices}
+            assert (joysticks_held, controllers_held) == (expected_joysticks, expected_controllers)
+            assert in_the_registry == joysticks_held | controllers_held
 
 
 class TestMidiInputInTheFrame:

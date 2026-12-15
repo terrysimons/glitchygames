@@ -761,11 +761,15 @@ debug log. A game learns of devices from `on_input_device_added` and `on_input_d
 **Built-in scenes.** The engine's own scenes (`PauseScene`, `GameOverScene` and the dialog
 scenes in `ui/dialogs.py`) are scenes a game cannot add handlers to, so the stubs' safety net
 would only make them fail on events they have no use for (the pad's sticks, the mouse wheel, a
-dropped file). Each is decorated with `ignores_unused_events`
-(`src/glitchygames/scenes/unused_events.py`), which gives it a silent no-op for every handler
-named in `IGNORED_BY_BUILT_IN_SCENES`, each entry with its reason, but only where the class
-would otherwise answer with a base stub: a scene's own handler (an input dialog's mouse release)
-is never replaced. A game's own scenes keep the stubs. The invariant
+dropped file). Each stands on `BuiltInScene` (`src/glitchygames/scenes/builtin_scene.py`), a
+`Scene` that declares a silent handler for every event type no built-in scene uses, each with
+its reason as its docstring; a scene that uses one overrides it (an input dialog's mouse
+release). A guard (`tests/scenes/test_builtin_scene.py`) holds each of them to a stub `Scene`
+falls through to, so a real handler `Scene` gains later is never hidden. A game's own scenes
+keep the stubs, but a game's own subclass of a built-in scene inherits the silent handlers, so
+the flag no longer reports those events in it: PaddleSlap's `PaddleSlapGameOverScene`, Clockwork
+Keep's `ClockworkKeepVictoryScene` and Mr. Muncher's `MrMuncherGameOverScene` (subclasses of
+`GameOverScene`). The invariant
 `tests/scenes/builtin_scenes/test_builtin_scenes_handle_every_event.py` finds every engine
 `Scene` subclass, opens it over a running game with the flag on, and sends one real event of
 every type in the engine's `event_handlers` through the frame loop: no allowlist

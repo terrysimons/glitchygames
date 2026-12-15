@@ -2565,6 +2565,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         try:
             yield
         finally:
+            # The sync runs scene code (on_input_device_added/_removed): if that raises too, its
+            # error propagates and the handler's original error is kept as its __context__
             self._synchronize_input_devices()
 
     def _follow_the_managers_devices(

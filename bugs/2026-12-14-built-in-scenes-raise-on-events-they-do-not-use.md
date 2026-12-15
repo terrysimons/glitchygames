@@ -67,28 +67,40 @@
     `on_input_device_added` / `on_input_device_removed`. A game that overrides a raw handler
     still gets the event
     (`tests/engine/test_engine_event_system.py::test_a_game_that_overrides_the_device_handlers_still_receives_them`).
-  - **A**: `glitchygames/scenes/unused_events.py` declares `IGNORED_BY_BUILT_IN_SCENES`, each
-    ignored handler with its reason. The decorator `ignores_unused_events` gives a built-in scene
-    class a no-op only where the class still answers with a base stub, so a real handler (a
-    dialog's mouse release) is never replaced. It decorates PauseScene, GameOverScene and the
-    four dialog base classes.
+  - **A**: `BuiltInScene` (`glitchygames/scenes/builtin_scene.py`), a `Scene` declaring a silent
+    handler, with the stub's signature and its reason as its docstring, for each of the 28 event
+    handlers no built-in scene uses. PauseScene, GameOverScene and the four dialog base classes
+    stand on it; a scene that uses one overrides it (the input dialogs' mouse release). The first
+    version set no-ops onto the classes with a decorator and `setattr`, which the type checkers
+    could not see (review round 1, I1). `tests/scenes/test_builtin_scene.py` holds each handler
+    to a stub `Scene` falls through to, so a real handler `Scene` gains later is never hidden
+    (planted: a real `Scene.on_mouse_wheel_event` fails it).
+  - **A game's own subclass of a built-in scene** inherits the silent handlers, so the flag no
+    longer reports those events in it: PaddleSlap's `PaddleSlapGameOverScene`, Clockwork Keep's
+    `ClockworkKeepVictoryScene` and Mr. Muncher's `MrMuncherGameOverScene` (each a
+    `GameOverScene`). The owner's call (review round 1, M4).
   - **Registry sync**: the joystick and controller managers drop a removed device's proxy in a
     `finally`. `GameEngine._synchronizing_input_devices` synchronizes `input_devices` after a
-    device event however its handling ends.
+    device event however its handling ends: added and removed, joystick and controller, each
+    pinned by a test whose scene handler raises (each wrapper planted out fails its test). If the
+    sync itself raises, the handler's error survives as its `__context__`.
   - **Remap during a pause**: deliberately not delivered at the hand-back. A remap changes
     nothing in `input_devices`: the pad keeps its instance id and both layers, and the
     controller layer reads the `CONTROLLER_*` ids through whatever mapping SDL holds. A late
     mapping arrives as CONTROLLERDEVICEADDED, which is kept.
     `test_a_remap_while_paused_changes_nothing_the_game_sees` holds that.
 - **The invariant**: `tests/scenes/builtin_scenes/test_builtin_scenes_handle_every_event.py`.
-  - It finds every engine `Scene` subclass by walking the installed package, opens each over a
-    running stand-in game with the flag on, and sends one real event of every type in the engine's
-    `event_handlers` (and each mouse button) through the frame loop. Any `UnhandledEventError`
-    fails it, naming the pair. There is no allowlist.
+  - It imports every module of the installed package (`pkgutil.walk_packages`), takes every
+    engine `Scene` subclass by module and qualified name, opens each over a running stand-in
+    game with the flag on, and sends one real event of every type in the engine's
+    `event_handlers` through the frame loop, plus each mouse button, a drag and its drop with
+    each of the three buttons, and a hat let back to the center. Any `UnhandledEventError` fails
+    it, naming the pair. There is no allowlist.
   - A new built-in scene fails `test_every_built_in_scene_has_an_opener` until it gets an opener,
     and the event types are held to the engine's own handler map.
-  - Each of the table's 28 entries was removed in turn: each removal failed the invariant, naming
-    the pairs.
+  - Each of the 28 ignored handlers was removed in turn: each removal failed the invariant,
+    naming the pairs (rerun for `BuiltInScene`'s `on_mouse_wheel_event`: 10 failed, every engine
+    scene and `BuiltInScene` itself).
 - **Found and not fixed**: the resume key's release reaches the resumed game's
   `on_key_chord_up_event`. `PauseScene.on_key_up_event` switches back to the game, and
   `KeyboardEventManager` then sends the same release's chord to the scene now active. The game
@@ -96,3 +108,22 @@
   handles chords. It is pinned by the strict xfail
   `test_the_resume_keys_release_never_reaches_the_games_chords`, and a to-do is in
   plans/future-work.md.
+- **Its defect class, swept** (review round 1, M6): a manager sends one event to several scene
+  handlers through the scene manager, which looks the active scene up again before each, so a
+  scene that switches away at once (`switch_to_scene`, not `next_scene`) inside the first sends
+  the rest to the scene it switched to. Every such site (an AST walk of `glitchygames/events/`
+  for handlers calling `self.game.*` with another handler), and each built-in scene that
+  switches at once:
+
+  | Site | Handlers, in order | A built-in scene switching at once in the first | Status |
+  | --- | --- | --- | --- |
+  | `keyboard.py` `on_key_up_event` | key up, then chord up | PauseScene (SPACE resumes); GameOverScene (SPACE, `play_again`) | **Bug**: strict xfails `test_the_resume_keys_release_never_reaches_the_games_chords`, `test_the_restart_keys_release_never_reaches_the_new_games_chords` (`assert [('up', 32)] == []`) |
+  | `mouse.py` `on_mouse_button_up_event` | button's own up, then generic up, then the drop after a drag | DeleteAnimationDialogScene, DeleteFrameDialogScene (Cancel and Confirm switch back inside the left release) | **Bug**: strict xfail `test_a_delete_dialogs_button_click_never_reaches_the_game`, 4 cases (`assert [('generic', 1)] == []`); the drop after a drag follows the same path, read not run |
+  | `mouse.py` `on_mouse_button_up_event`, the other dialogs | as above | none: InputConfirmationDialogScene (`dismiss`) and ConfirmationDialogScene (`choose`) hand back through `next_scene`, at the frame's end | Covered (probed: the game got no release) |
+  | `keyboard.py` `on_key_down_event` | key down, then chord down | none: no built-in scene switches on a press (GameOverScene's Esc and Q quit) | Not reached by an engine scene; a game switching at once on a press would leak its chord |
+  | `mouse.py` `on_mouse_button_down_event` | generic down, then the button's own (or scroll) | none | Not reached by an engine scene |
+  | `mouse.py` `on_mouse_motion_event`, `on_mouse_drag_event`, `on_mouse_drop_event` | motion, focus, drag; generic drag or drop, then the button's own | none: no built-in scene switches on motion, drag or drop | Not reached by an engine scene |
+  | Engine device add and remove (`_synchronizing_input_devices`) | raw device handler, then `on_input_device_added`/`_removed` | none: `Scene`'s raw handlers only log | Not reached by an engine scene |
+  | Joystick, controller, touch, text, window, drop, app, MIDI and audio managers | one scene handler per event | n/a | Not in the class |
+
+  Not fixed on this branch: one item with the chord-up leak (plans/future-work.md).

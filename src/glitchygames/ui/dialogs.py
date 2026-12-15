@@ -38,7 +38,7 @@ from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts.font_manager import relative_font, render_label
 from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
-from glitchygames.scenes.unused_events import ignores_unused_events
+from glitchygames.scenes.builtin_scene import BuiltInScene
 from glitchygames.sprites import BitmappySprite
 from glitchygames.ui import InputDialog
 from glitchygames.user_files import installed_user_files
@@ -181,8 +181,7 @@ def _get_load_path(filename: str) -> Path:
     return load_path
 
 
-@ignores_unused_events
-class InputConfirmationDialogScene(Scene):
+class InputConfirmationDialogScene(BuiltInScene):
     """Input Confirmation Dialog Scene."""
 
     log = LOG
@@ -559,8 +558,7 @@ class SaveDialogScene(InputConfirmationDialogScene):
             debug_text.text = message
 
 
-@ignores_unused_events
-class DeleteAnimationDialogScene(Scene):
+class DeleteAnimationDialogScene(BuiltInScene):
     """Delete Animation Confirmation Dialog - requires typing exact name."""
 
     log = LOG
@@ -703,8 +701,7 @@ class DeleteAnimationDialogScene(Scene):
             super().on_key_up_event(event)
 
 
-@ignores_unused_events
-class DeleteFrameDialogScene(Scene):
+class DeleteFrameDialogScene(BuiltInScene):
     """Delete Frame Confirmation Dialog - requires typing 'YES'."""
 
     log = LOG
@@ -1020,8 +1017,7 @@ class ConfirmationDialogPanel(BitmappySprite):
         mark_dirty_for_redraw(self)
 
 
-@ignores_unused_events
-class ConfirmationDialogScene(Scene):
+class ConfirmationDialogScene(BuiltInScene):
     """A question with a row of choices, shown over the scene that asks it.
 
     The scene below is paused, not cleaned up (``PAUSES_PREVIOUS_SCENE``), so it comes back as

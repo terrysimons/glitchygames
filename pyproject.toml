@@ -353,7 +353,8 @@ filterwarnings = [
   # pytest-benchmark warns when xdist is active (benchmarks auto-disabled)
   "ignore:Benchmarks are automatically disabled:pytest_benchmark.logger.PytestBenchmarkWarning",
 ]
-# Note: All tests run with no_unhandled_events=True to catch unhandled events as bugs
+# Note: unhandled events raise (no_unhandled_events) only where a test sets it: mock_game and the
+# tests passing --no-unhandled-events (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md)
 
 [tool.coverage.run]
 source = [

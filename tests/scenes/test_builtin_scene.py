@@ -1,0 +1,113 @@
+"""Tests for BuiltInScene, the engine scenes' base (glitchygames/scenes/builtin_scene.py)."""
+
+import inspect
+from typing import TYPE_CHECKING
+
+import pygame
+import pytest
+
+from glitchygames import events
+from glitchygames.scenes import Scene
+from glitchygames.scenes.builtin_scene import BuiltInScene
+from glitchygames.ui.dialogs import InputConfirmationDialogScene, SaveDialogScene
+from tests.scenes.builtin_scenes.test_builtin_scenes_handle_every_event import (
+    ENGINE_SCENE_CLASSES,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+# Every event handler BuiltInScene declares: each one ignores its event on purpose
+IGNORED_HANDLER_NAMES = sorted(
+    name for name in vars(BuiltInScene) if name.startswith('on_') and name.endswith('_event')
+)
+
+
+def _what_scene_falls_through_to(handler_name: str) -> type:
+    """Return the class ``Scene`` answers the handler from, nearest first.
+
+    Returns:
+        The class.
+
+    Raises:
+        AssertionError: If ``Scene`` has no such handler (BuiltInScene overrides nothing).
+
+    """
+    for defining_class in Scene.__mro__:
+        if handler_name in vars(defining_class):
+            return defining_class
+    message = f'Scene has no {handler_name} for BuiltInScene to override'
+    raise AssertionError(message)
+
+
+def _parameters(handler: Callable[..., object]) -> list[tuple[str, object, object]]:
+    """Return a handler's parameters as names, kinds and defaults (annotations aside).
+
+    Returns:
+        The parameters, in order.
+
+    """
+    return [
+        (parameter.name, parameter.kind, parameter.default)
+        for parameter in inspect.signature(handler).parameters.values()
+    ]
+
+
+def test_built_in_scene_ignores_some_events():
+    """The base declares its ignored handlers as methods, so the list is its own methods."""
+    assert IGNORED_HANDLER_NAMES
+
+
+@pytest.mark.parametrize('handler_name', IGNORED_HANDLER_NAMES)
+def test_each_ignored_handler_replaces_a_stub_scene_falls_through_to(handler_name):
+    """Each one stands over a base stub, never over a handler Scene has (or gains later)."""
+    stub_class = _what_scene_falls_through_to(handler_name)
+
+    assert stub_class.__module__.startswith('glitchygames.events.'), stub_class
+    assert stub_class.__name__.endswith('EventStubs'), stub_class
+    assert _parameters(getattr(BuiltInScene, handler_name)) == _parameters(
+        getattr(stub_class, handler_name)
+    )
+
+
+@pytest.mark.parametrize('handler_name', IGNORED_HANDLER_NAMES)
+def test_each_ignored_handler_says_why_in_one_line(handler_name):
+    """The reason an event is ignored is the handler's one-line docstring."""
+    docstring = inspect.getdoc(getattr(BuiltInScene, handler_name))
+
+    assert docstring
+    assert '\n' not in docstring
+
+
+@pytest.mark.parametrize('scene_name', sorted(ENGINE_SCENE_CLASSES))
+def test_every_engine_scene_stands_on_built_in_scene(scene_name):
+    """Each scene the engine defines is a BuiltInScene: none falls back on the stubs."""
+    assert issubclass(ENGINE_SCENE_CLASSES[scene_name], BuiltInScene)
+
+
+@pytest.mark.parametrize('dialog_class', [InputConfirmationDialogScene, SaveDialogScene])
+def test_a_dialogs_own_mouse_release_is_kept(dialog_class):
+    """The input dialogs act on a mouse release: theirs overrides the base's no-op."""
+    handler = dialog_class.on_mouse_button_up_event
+
+    assert handler is vars(InputConfirmationDialogScene)['on_mouse_button_up_event']
+    assert handler is not BuiltInScene.on_mouse_button_up_event
+
+
+def test_a_game_scene_still_reports_what_it_leaves_unhandled():
+    """The safety net is untouched for a game's own scenes, which stand on Scene."""
+    scene = Scene(options={'debug_events': False, 'no_unhandled_events': True})
+
+    with pytest.raises(events.UnhandledEventError):
+        scene.on_joy_axis_motion_event(
+            events.JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=0, axis=0, value=0.5)
+        )
+
+
+def test_a_built_in_scene_takes_an_ignored_event_silently():
+    """With the flag on, the base's no-op raises nothing where Scene's stub would."""
+    scene = BuiltInScene(options={'debug_events': False, 'no_unhandled_events': True})
+
+    scene.on_joy_axis_motion_event(
+        events.JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=0, axis=0, value=0.5)
+    )
