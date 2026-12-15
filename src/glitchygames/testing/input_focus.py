@@ -13,6 +13,14 @@ it finds each held widget's scene through the ``parent`` chain and runs that sce
 that fails, naming it (everything is put back first, so the next test starts clean). A widget with
 no scene in its ``parent`` chain is let go of with its own ``deactivate()``. A test of the
 hand-back itself does not use it: it asserts the game's settings before the test ends.
+
+A widget that takes the focus back after its scene handed over fails too, naming the widget and
+the scene. The scene manager cleaned that scene up during the test, and in a game it does so only
+once: key repeat and text input would stay on in the next scene. The scene says so itself
+(``Scene.is_cleaned_up``, which the scene manager keeps). A scene set up again by the scene manager
+(a dialog reopened, a scene returned to), one that is active, and one waiting behind a pause screen
+may hold the focus. Only the scene manager's own calls count: a ``cleanup()`` or a ``setup()``
+that a test calls itself is not seen, so a test of a scene's end switches scenes as a game does.
 """
 
 from __future__ import annotations
@@ -23,6 +31,7 @@ from glitchygames.scenes.scene import Scene
 from glitchygames.ui.input_settings import (
     held_input_focus_names,
     held_input_focus_widgets,
+    holds_input_focus,
     release_input_focus,
 )
 
@@ -31,7 +40,7 @@ if TYPE_CHECKING:
 
 
 class InputFocusLeftHeldError(AssertionError):
-    """A scene's cleanup ran and a widget of it still holds the input focus."""
+    """A scene's cleanup ran and a widget of it still holds the input focus, or took it back."""
 
 
 def _scene_of(*, widget: object) -> Scene | None:
@@ -51,6 +60,27 @@ def _scene_of(*, widget: object) -> Scene | None:
     return None
 
 
+def _held_widgets_of_gone_scenes() -> list[tuple[object, str]]:
+    """Find the widgets holding the focus whose scene no cleanup would follow for in a game.
+
+    Returns:
+        Each widget whose scene the scene manager cleaned up and has not brought back, with a
+        name for it and its scene.
+
+    """
+    found: list[tuple[object, str]] = []
+    widgets = held_input_focus_widgets()
+    for widget, name in zip(widgets, held_input_focus_names(), strict=True):
+        scene = _scene_of(widget=widget)
+        if (
+            scene is not None
+            and scene.is_cleaned_up
+            and scene.scene_manager.active_scene is not scene
+        ):
+            found.append((widget, f'{name} of {scene.name}'))
+    return found
+
+
 def widgets_let_go_of_the_focus() -> Generator[None]:
     """Run a test, then clean up the scenes of the widgets still holding the focus.
 
@@ -58,12 +88,14 @@ def widgets_let_go_of_the_focus() -> Generator[None]:
         None, while the test runs.
 
     Raises:
-        InputFocusLeftHeldError: A widget still holds the focus after its scene's cleanup.
+        InputFocusLeftHeldError: A widget still holds the focus after its scene's cleanup, or
+            took it back after the scene manager had cleaned its scene up.
 
     """
     yield
     scenes: list[Scene] = []
     without_a_scene: list[object] = []
+    of_gone_scenes = _held_widgets_of_gone_scenes()
     for widget in held_input_focus_widgets():
         scene = _scene_of(widget=widget)
         if scene is None:
@@ -75,14 +107,40 @@ def widgets_let_go_of_the_focus() -> Generator[None]:
     for widget in without_a_scene:
         _let_go(widget=widget)
     forgotten = held_input_focus_names()
+    # One its scene's cleanup lets go of was let go of when that scene was left: it came back.
+    # One it does not let go of was forgotten then, as now
+    taken_back = [name for widget, name in of_gone_scenes if not holds_input_focus(holder=widget)]
     for widget in held_input_focus_widgets():
         _let_go(widget=widget)
+    faults = _faults(forgotten=forgotten, taken_back=taken_back)
+    if faults:
+        raise InputFocusLeftHeldError('; '.join(faults))
+
+
+def _faults(*, forgotten: list[str], taken_back: list[str]) -> list[str]:
+    """Say what is wrong: widgets a scene's cleanup forgot, and those that took the focus back.
+
+    Args:
+        forgotten: The widgets still holding the focus after their scene's cleanup.
+        taken_back: The widgets, with their scenes, that took it after their scene was gone.
+
+    Returns:
+        One sentence for each of the two that has an entry.
+
+    """
+    faults: list[str] = []
     if forgotten:
-        message = (
+        faults.append(
             f'the input focus was still held after its scene cleaned up: {", ".join(forgotten)} '
             "(the scene's cleanup() must deactivate it)"
         )
-        raise InputFocusLeftHeldError(message)
+    if taken_back:
+        faults.append(
+            f'the input focus was taken back after its scene was cleaned up: '
+            f'{", ".join(taken_back)} (nothing cleans that scene up again: a widget must not take '
+            'the focus once its scene has handed over)'
+        )
+    return faults
 
 
 def _let_go(*, widget: object) -> None:

@@ -2894,6 +2894,36 @@ class TestSceneManagerCleanupAndSetup:
         manager.active_scene = None
         manager._cleanup_current_scene()  # Should not raise
 
+    def test_a_scene_knows_whether_the_manager_cleaned_it_up(self):
+        """False until it is left, not while it waits behind a takeover, False once set up again."""
+
+        class PauseLikeScene(Scene):
+            PAUSES_PREVIOUS_SCENE = True
+
+        manager = SceneManager()
+        scene = Scene()
+        seen = [scene.is_cleaned_up]
+        for next_scene in (scene, PauseLikeScene(), scene, Scene(), scene, PauseLikeScene()):
+            manager.switch_to_scene(next_scene)
+            seen.append(scene.is_cleaned_up)
+        manager.switch_to_scene(None)
+        seen.append(scene.is_cleaned_up)
+
+        #        built, active, paused, unpaused, left, set up again, paused, left while paused
+        assert seen == [False, False, False, False, True, False, False, True]
+
+    def test_a_scene_whose_cleanup_fails_counts_as_cleaned_up(self, mocker):
+        """Nothing cleans it up again, so it is gone all the same."""
+        manager = SceneManager()
+        scene = Scene()
+        scene.cleanup = mocker.Mock(side_effect=RuntimeError('planted'))
+        manager.active_scene = scene
+
+        with pytest.raises(RuntimeError, match='planted'):
+            manager._cleanup_current_scene()
+
+        assert scene.is_cleaned_up is True
+
     def test_setup_new_scene_calls_setup(self, mocker):
         """Test _setup_new_scene calls new scene setup."""
         manager = SceneManager()

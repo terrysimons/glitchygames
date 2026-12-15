@@ -3147,6 +3147,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if self.active_scene:
             self._keep_screenshot(scene=self.active_scene)
             self.log.info('Cleaning up active scene %s.', self.active_scene)
+            # Before the call: a scene whose cleanup() raises is gone too, as none follows
+            self.active_scene.is_cleaned_up = True
             self.active_scene.cleanup()
 
     def _leave_current_scene(self: Self, *, next_scene: Scene | None) -> None:
@@ -3181,6 +3183,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         paused_scene, self._paused_scene = self._paused_scene, None
         if paused_scene is not None:
             self.log.info('Cleaning up paused scene %s.', paused_scene)
+            # Before the call, as in _cleanup_current_scene
+            paused_scene.is_cleaned_up = True
             paused_scene.cleanup()
 
     def _unpause_scene(self: Self, *, scene: Scene | None) -> None:
@@ -3209,6 +3213,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         if next_scene:
             self.log.info('Setting up new scene %s.', next_scene)
+            next_scene.is_cleaned_up = False
             # A press recorded before the scene was left must not let a later release quit
             next_scene.forget_key_presses()
             # Complete the scene's start before its first setup() (a later setup, of a scene
@@ -3509,6 +3514,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._background_pattern: BackgroundPattern | None = None
         self._last_fps_log_time: float = 0.0
         self._screenshot: pygame.Surface | None = None
+        # True from the scene manager's cleanup() of this scene until it sets the scene up again;
+        # False before the first setup and while it waits behind a takeover. Only the scene
+        # manager writes it (public for that reason); glitchygames/testing/input_focus.py reads it
+        self.is_cleaned_up: bool = False
         # Keys whose key-down reached this scene and are not yet released (record_key_press)
         self._keys_pressed_in_scene: set[int] = set()
         self._world_shake_warning_logged: bool = False

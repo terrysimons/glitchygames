@@ -8,6 +8,7 @@ weakly), and checks what the game has after the focus is lost, against real
 
 import gc
 import types
+from typing import ClassVar
 
 import pygame
 import pytest
@@ -18,6 +19,7 @@ from glitchygames.render_target import set_render_target
 from glitchygames.scenes import Scene
 from glitchygames.testing.input_focus import InputFocusLeftHeldError, widgets_let_go_of_the_focus
 from glitchygames.ui import InputBox
+from glitchygames.ui.dialogs import InputConfirmationDialogScene
 from glitchygames.ui.input_settings import (
     gain_input_focus,
     held_input_focus_names,
@@ -82,6 +84,40 @@ class ForgetfulScene(SceneWithABoxParentsRect):
 
     def cleanup(self):
         """Do nothing about the box."""
+
+
+class TakeoverScene(Scene):
+    """A pause screen: the scene it takes over from waits behind it, still set up."""
+
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+
+
+def switched_away_from(*, scene):
+    """Leave the scene for another one."""
+    scene.scene_manager.switch_to_scene(Scene())
+
+
+def left_from_behind_a_pause_screen(*, scene):
+    """Pause the scene, then leave the pause screen for another scene, not for it."""
+    scene.scene_manager.switch_to_scene(TakeoverScene())
+    scene.scene_manager.switch_to_scene(Scene())
+
+
+def ended_with_the_run(*, scene):
+    """End the run, as the last scene's quit does."""
+    scene.scene_manager.switch_to_scene(None)
+
+
+def scene_with_a_box(*, scene_class, name):
+    """Build a scene that is the active one and owns one box.
+
+    Returns:
+        The scene; its box is ``scene.boxes[0]``.
+    """
+    scene = scene_class()
+    scene.boxes = [InputBox(x=1, y=1, width=50, height=20, name=name, parent=scene)]
+    scene.scene_manager.switch_to_scene(scene)
+    return scene
 
 
 @pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
@@ -377,6 +413,146 @@ class TestTheCleanUpHelper:
 
         assert held_input_focus_names() == ["InputBox 'the-box'"]
         box.deactivate()
+
+
+class TestAWidgetOfASceneThatIsGone:
+    """The fixture fails a widget holding the focus after the manager cleaned its scene up.
+
+    In a game nothing cleans that scene up a second time, so the next scene would keep the
+    widget's key repeat and text input.
+    """
+
+    @pytest.mark.parametrize(
+        'leave',
+        [switched_away_from, left_from_behind_a_pause_screen, ended_with_the_run],
+    )
+    def test_taking_the_focus_back_fails_naming_the_widget_and_the_scene(self, game_input, leave):
+        scene = scene_with_a_box(scene_class=CarefulScene, name='late-box')
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        leave(scene=scene)
+        assert held_input_focus_names() == []
+        scene.boxes[0].activate()
+
+        with pytest.raises(
+            InputFocusLeftHeldError, match=r"taken back .*: InputBox 'late-box' of CarefulScene"
+        ):
+            list(cleanup)
+
+        # Put back anyway, so the next test starts clean
+        assert held_input_focus_names() == []
+        assert scene.boxes[0].is_active is False
+        assert game_input.current_scenario() == game_input.scenario
+        next_test = widgets_let_go_of_the_focus()
+        next(next_test)
+        assert list(next_test) == []
+
+    def test_a_cleanup_that_forgot_during_the_test_fails_as_one_at_its_end(self, game_input):
+        """The box never let go, so the message says the cleanup forgot, not that it came back."""
+        scene = scene_with_a_box(scene_class=ForgetfulScene, name='forgotten-box')
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert str(raised.value) == (
+            "the input focus was still held after its scene cleaned up: InputBox 'forgotten-box' "
+            "(the scene's cleanup() must deactivate it)"
+        )
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_both_faults_in_one_test_are_both_told(self, game_input):
+        late = scene_with_a_box(scene_class=CarefulScene, name='late-box')
+        forgetful = scene_with_a_box(scene_class=ForgetfulScene, name='forgotten-box')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        late.boxes[0].activate()
+        forgetful.boxes[0].activate()
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert "still held after its scene cleaned up: InputBox 'forgotten-box' (" in str(
+            raised.value
+        )
+        assert "InputBox 'late-box' of CarefulScene" in str(raised.value)
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_scene_set_up_again_may_hold_the_focus(self, game_input):
+        """A dialog reopened, a scene returned to: its own cleanup lets go, as before."""
+        scene = scene_with_a_box(scene_class=CarefulScene, name='reopened')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        scene.scene_manager.switch_to_scene(scene)
+        scene.boxes[0].activate()
+
+        assert list(cleanup) == []
+
+        assert scene.cleanups_run == 2
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_scene_set_up_again_then_paused_may_hold_the_focus(self, game_input):
+        """Its earlier cleanup no longer counts, although it is not the active scene now."""
+        scene = scene_with_a_box(scene_class=CarefulScene, name='reopened-then-paused')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        scene.scene_manager.switch_to_scene(scene)
+        scene.boxes[0].activate()
+        scene.scene_manager.switch_to_scene(TakeoverScene())
+
+        assert list(cleanup) == []
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_real_dialogs_box_taking_the_focus_back_after_the_hand_back_fails(self, game_input):
+        """What the click on Cancel once did: its mouse-up focused the box of the dialog it left."""
+        game = Scene()
+        game.scene_manager.switch_to_scene(game)
+        dialog_scene = InputConfirmationDialogScene(previous_scene=game)
+        game.scene_manager.switch_to_scene(dialog_scene)
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        dialog_scene.dismiss()
+        game.scene_manager.switch_to_scene(game)
+        dialog_scene.dialog.input_box.activate()
+
+        with pytest.raises(
+            InputFocusLeftHeldError, match=r'taken back .*: InputBox .* of InputConfirmationDialog'
+        ):
+            list(cleanup)
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_scene_made_active_again_by_the_test_may_hold_the_focus(self, game_input):
+        scene = scene_with_a_box(scene_class=CarefulScene, name='made-active')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        scene.scene_manager.active_scene = scene
+        scene.boxes[0].activate()
+
+        assert list(cleanup) == []
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_scene_waiting_behind_a_pause_screen_may_hold_the_focus(self, game_input):
+        """It is not active, but it was never cleaned up and comes back with no setup."""
+        scene = scene_with_a_box(scene_class=CarefulScene, name='waiting')
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        scene.scene_manager.switch_to_scene(TakeoverScene())
+
+        assert list(cleanup) == []
+
+        assert scene.cleanups_run == 1
+        assert game_input.current_scenario() == game_input.scenario
 
 
 class TestTextInputState:
