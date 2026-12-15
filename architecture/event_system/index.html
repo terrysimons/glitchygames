@@ -809,6 +809,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#what-a-scene-handed-back-after-a-takeover-receives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a scene handed back after a takeover receives
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-proxy-layers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3601,6 +3612,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#what-a-scene-handed-back-after-a-takeover-receives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a scene handed back after a takeover receives
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-proxy-layers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4433,6 +4455,51 @@ flowchart TB
 </tr>
 </tbody>
 </table>
+<h3 id="what-a-scene-handed-back-after-a-takeover-receives">What a scene handed back after a takeover receives<a class="headerlink" href="#what-a-scene-handed-back-after-a-takeover-receives" title="Permanent link">#</a></h3>
+<p>Events go to the active scene only. A takeover scene (one with <code>PAUSES_PREVIOUS_SCENE = True</code>:
+the pause screen, the dialog scenes in <code>ui/dialogs.py</code>) is the active scene while it is up, so
+the scene it paused gets nothing then. What changed meanwhile is kept for it instead, and it gets
+it once as it is handed back, before its next frame
+(bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md):</p>
+<ul>
+<li><strong>Kept:</strong> the release of each key, mouse button, joystick button and controller button whose
+  press the takeover never saw (the scene behind held it); the latest value of each stick axis
+  and hat (the playback scope's rule, <code>hold_latest_control</code> in <code>replay/playback.py</code>); each input
+  device added or removed.</li>
+<li><strong>Never kept:</strong> presses made while the takeover is up, and their releases. The resume key is
+  pressed on the pause screen, and the game must never see it held. A key or button pressed on
+  the pause screen and still down at the resume is not held in the game; a stick or hat is in
+  the device's state.</li>
+<li><strong>How it arrives:</strong> in the order it arrived, device changes (<code>on_input_device_added</code>/<code>removed</code>)
+  in their place among the input, through the scene's usual handlers (<code>on_key_up_event</code>,
+  <code>on_joy_button_up_event</code>, ...). A mouse release reaches the button's own handler
+  (<code>on_left_mouse_button_up_event</code>, ...), then <code>on_mouse_button_up_event</code>, as the mouse manager
+  gives it, but the base scene does not hit-test it against its sprites: the pointer's position
+  belonged to the takeover's screen. No drop event is made: a drag the scene began and the
+  player ended over the takeover ends as the button's release only. The ruling covers the base
+  scene's handlers: a game that overrides a mouse-up handler and hit-tests by itself still does
+  so for a kept release.</li>
+<li><strong>Not delivered:</strong> the keyboard chord handlers. A kept key release reaches
+  <code>on_key_up_event</code> only, not <code>on_key_chord_up_event</code>, which a live release also reaches (with
+  the keys held at that moment, which the game behind a takeover no longer knows). A to-do in
+  plans/future-work.md.</li>
+<li><strong>When:</strong> once per hand-back, in <code>Scene.unpause()</code>, before <code>switch_to_scene(self)</code>, or, for a
+  dialog that switches back itself or a transition back, in <code>SceneManager._unpause_scene</code>. A
+  takeover a delivered event asks for (a game that pauses on a release) registers anew and keeps
+  its own input. A scene that overrides <code>unpause</code> must call <code>super().unpause()</code>
+  (<code>tests/test_unpause_overrides_call_super.py</code>).</li>
+<li><strong>Who opens a takeover:</strong> however it begins (setting <code>next_scene</code>, <code>switch_to_scene</code> or
+  <code>transition_to</code>), one registration path (<code>Scene.wait_behind_takeover</code>) marks the scene it
+  covers as the one waiting. A takeover that opens another passes the waiting scene on. A debug
+  key (F3, F4) pressed during the takeover is a press like any other: its release is not kept.</li>
+<li><strong>Replays:</strong> what is kept is worked out from the dispatched events, which a replay serves
+  the same, so nothing more is recorded and a recording replays the same way.</li>
+</ul>
+<p><code>ActionMap.just_pressed</code> and <code>just_released</code> stay set until the scene's next <code>begin_frame()</code>
+(in <code>dt_tick</code>), so a release delivered at a hand-back meets the edges of the frame before the
+pause. An event handler reads an edge only joined by <code>and</code> to the event being that action
+(<code>actions.get_action(event) == 'pause' and actions.just_released('pause')</code>), or reads edges in
+<code>dt_tick</code> (<code>tests/test_frame_edge_reads_in_event_handlers.py</code>).</p>
 <h3 id="the-proxy-layers">The proxy layers<a class="headerlink" href="#the-proxy-layers" title="Permanent link">#</a></h3>
 <p>Every manager is a <code>ResourceManager</code> that passes calls on to a proxy. The proxy implements the
 family's interface (<code>MouseEvents</code> for the mouse), keeps the family's state, synthesizes
@@ -7055,7 +7122,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 14, 2026 05:41:50 UTC">December 14, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 15, 2026 04:39:13 UTC">December 15, 2026</span>
   </span>
 
     
