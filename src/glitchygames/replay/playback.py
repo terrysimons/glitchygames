@@ -224,7 +224,9 @@ rebuild's silence: the end of its fast-forward may resume music during the rebui
 pauses it again after the next frame). A scene must be rebuildable from its start
 (``Scene.replay_arguments``). Of a scene
 that arrived by a transition, the arrival step is repeated, but the events the ride delivered
-to it (releases, window and device events) are not: a scene they change diverges. The
+to it (releases, window and device events, and the latest value of each stick axis, trigger and
+hat moved during the ride) are not: a scene they change diverges. So an instant replay of a
+scene entered with a stick still pushed diverges and ends early; the live game is untouched. The
 first logic frame's earlier posts are counted from the internal-post tracker, so they are
 exact while posts are tracked (while recording or replaying, and from the first setup of a
 scene that keeps an instant-replay journal: glitchygames/instant_replay.py, whose
@@ -357,7 +359,8 @@ PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
 # The owner, 2026-12-13: the latest value per axis and hat replaces holding only motion back to
 # rest; the bug record is bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
 # The same rule keeps a scene's input while another scene takes over (``Scene.next_scene``,
-# bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md)
+# bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md), and what moves while a
+# transition plays (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md)
 PLAYBACK_LATEST_HELD_EVENT_TYPES: Final = frozenset({
     pygame.JOYAXISMOTION,
     pygame.CONTROLLERAXISMOTION,
@@ -584,8 +587,9 @@ def hold_latest_control[HeldEventT: EventWithFields](
 
     One rule for every scene that gets the player's input back after another had it: a playback
     scope's held events (``held_live_events``, each with its origin) and the input a scene keeps
-    while another scene takes over (``Scene.keep_input_for_scene_behind``, every entry the
-    player's, ``EXTERNAL_ORIGIN``).
+    while another scene takes over (``Scene.keep_input_for_scene_behind``) or a transition plays
+    (``SceneManager._process_transition_events``), where every entry is the player's
+    (``EXTERNAL_ORIGIN``).
 
     Args:
         event: The player's event.
@@ -619,6 +623,33 @@ def hold_latest_control[HeldEventT: EventWithFields](
     ]
     held_events.append((event, EXTERNAL_ORIGIN))
     return True
+
+
+def take_held_controls_of_device[HeldEventT: EventWithFields](
+    *, instance_id: int | None, held_events: list[tuple[HeldEventT, str]]
+) -> list[HeldEventT]:
+    """Take one device's held stick axes and hats out of ``held_events`` (``hold_latest_control``).
+
+    For a device about to go, whose motion must arrive before its removal does.
+
+    Args:
+        instance_id: The device's instance id.
+        held_events: The held events, each with its origin (changed in place).
+
+    Returns:
+        The device's held motions, in the order they were held.
+
+    """
+    taken: list[HeldEventT] = []
+    left: list[tuple[HeldEventT, str]] = []
+    for held_event, origin in held_events:
+        control = _device_control(event=held_event)
+        if control is not None and control[1] == instance_id:
+            taken.append(held_event)
+        else:
+            left.append((held_event, origin))
+    held_events[:] = left
+    return taken
 
 
 def _is_served_live_input_post(*, event: pygame.event.Event, origin: str) -> bool:

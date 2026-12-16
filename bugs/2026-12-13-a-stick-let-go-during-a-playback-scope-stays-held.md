@@ -46,7 +46,8 @@
   is a release. Held state kept from events then sticks.
 - **Sibling sweep** (event filters in src/glitchygames):
   - Transitions (`is_discarded_during_transition`): covered. Neutral motion is delivered, tested
-    in `tests/world/test_transition_input.py`.
+    in `tests/world/test_transition_input.py`. (Not so for a trigger or a partly released stick:
+    fixed 2026-12-15, bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md.)
   - Playback scope (`_sort_player_event`): this bug.
   - A `--replay-trace` run (`REAL_INPUT_EVENT_TYPES` blocked at SDL): not affected. Live input
     never drives that run, so no live state is kept.
@@ -72,7 +73,8 @@
     - A stick let go then pushed again, or settling short of the binding's threshold, ended in
       a state other than the device's.
   - Scopes no longer use the rest check, so it is back in `is_discarded_during_transition`'s
-    own code. Transitions keep it, trigger flaw included (a to-do in plans/future-work.md).
+    own code. Transitions kept it, trigger flaw included, until 2026-12-15, when they took this
+    rule too (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).
   - Recordings: no committed recording changes; the golden and demo replays pass. Of the 26
     committed recordings, one (`scripts/ai_behaviour/recordings/paddleslap-no-input.jsonl.gz`)
     holds a demo scope, but it has no stick or hat motion. A session recorded before this fix

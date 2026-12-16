@@ -183,17 +183,27 @@ local branches are deleted. The decisions made on the way, for the record:
   so the live game ends in the device's real state. The owner, 2026-12-13: the latest value per
   axis and hat replaces the first fix (hold only motion back to rest);
   bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
-- **A transition takes a joystick-layer trigger's half-way point for rest** (found 2026-12-13,
-  the review of the fix above): `is_discarded_during_transition` (`scenes/scene.py`) delivers
-  an axis motion inside `DEFAULT_DEADZONE` as a release, but on the joystick layer a trigger
-  rests at -1.0 and is half pressed at 0.0 (BUGS.md #248). So a trigger pressed during a
-  transition can arrive half pressed (its sample near 0.0 is delivered, which a `trigger=True`
-  binding reads as 0.5, at a 0.5 threshold a press), and one let go can stay held (its -1.0 rest
-  is dropped). Also, the release boundary ActionMap uses is the binding's threshold, not the
-  deadzone: a stick left between the two stays held after a transition. Playback scopes no
-  longer share this (they hold each axis's latest value). Fix options for the owner: the same
-  latest-value rule for transitions, or a trigger-aware check (the joystick layer cannot tell a
-  trigger from a stick without the game's ActionMap).
+- ~~**A transition takes a joystick-layer trigger's half-way point for rest**~~ Fixed 2026-12-15
+  (the owner's option A): a transition holds each axis's and hat's latest value and delivers it as
+  the transition ends (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).
+- **`is_discarded_during_transition` still has the rest check nothing uses** (2026-12-15, the fix
+  above): the engine no longer asks it about stick, trigger or hat motion, but
+  `test_neutral_motion_is_delivered_and_other_presses_discarded`
+  (`tests/world/test_transition_input.py`) pins its old answers. If the owner agrees to change that
+  test, the function becomes `event.type in TRANSITION_DISCARDED_EVENT_TYPES`, and
+  `_AXIS_MOTION_EVENT_TYPES`, `_HAT_CENTERED` and two imports go.
+- **A control held since before a transition or a scene switch is unknown to the new scene** (found
+  2026-12-15): with no event during the transition or at the switch, a scene with its own
+  `ActionMap` reads a stick or trigger that is still pushed as at rest until it moves. (A shared
+  `ActionMap` already knows.) Reading the devices again as the scene arrives is not enough by
+  itself: an untouched trigger may poll 0.0 on the joystick layer, half pressed, and would fire on
+  arrival. Reproduced with stand-ins for transitions; the plain switch is by reading.
+- **Stand-in pads' triggers start half pressed in scripted sessions** (found 2026-12-15):
+  `PostedPolledInput` (`replay/tools/scripted_sessions.py`) starts every joystick-layer axis at 0.0,
+  a stick's rest, but a trigger rests at -1.0 there (BUGS.md #248). A game that polls such a trigger
+  in a scripted session sees it half pulled until it moves. Tools and tests only. A
+  `DeviceDescriptor` does not say which axes are triggers, so the fix needs each axis's rest value,
+  and changing it can change recorded snapshots.
 - ~~**Input changed while the pause screen is up is lost to the paused game**~~ Done
   2026-12-13 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md): a takeover
   scene keeps releases, the latest stick and hat values and device changes for the scene
@@ -2852,10 +2862,9 @@ or beside it.
 From `bugs/2026-11-24-friction-ignores-dt.md`'s sweep and the deadzone check (the deadzone itself
 replays correctly: recordings save it and it is not replay-local; a test guards that):
 
-- **Transitions filter sticks with the default deadzone:** `is_discarded_during_transition`
-  (`scenes/scene.py`) discards stick motion during transitions using `DEFAULT_DEADZONE`, not
-  `--axis-deadzone` (and not the binding's threshold: see "A transition takes a joystick-layer
-  trigger's half-way point for rest" under Input). Playback scopes no longer filter by value.
+- ~~**Transitions filter sticks with the default deadzone**~~ Fixed 2026-12-15: transitions no
+  longer filter by value (see "A transition takes a joystick-layer trigger's half-way point for
+  rest" under Input).
 - **`gamepad_choice.py:50` builds a bare `ActionMap()`,** ignoring the options (the deadzone among
   them).
 - **Frame-counting gameplay:** PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES` counts frames, so the

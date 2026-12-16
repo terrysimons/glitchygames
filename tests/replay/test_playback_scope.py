@@ -4090,6 +4090,61 @@ class PlaybackEndingSupervisor:
             self.manager.end_playback()
 
 
+class TestAScopeEndsDuringItsOwnRide:
+    """A playback that ends while its scene fades leaves nothing of that ride behind."""
+
+    @pytest.mark.draws_frames
+    def test_the_rides_stick_never_reaches_the_live_game(self, tmp_path):
+        """The played ride's stick motion belongs to the playback, not to the live game's ride."""
+        recording_path = tmp_path / 'cut-off-in-a-ride.jsonl.gz'
+        with running_scene(CameraFreeScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            engine.start_trace_recording(path=recording_path)
+            manager.switch_to_scene(TransitioningCountingScene(options=engine.OPTIONS))
+            step(manager, frames=SWITCHING_TICK)
+            step(manager, stand_in_stick_x(STICK_FULL_RIGHT))
+            step(manager)
+            if manager._active_transition is None:
+                pytest.fail('The recording does not end inside the ride')
+            engine.stop_trace_recording()
+
+        with running_scene(HeldInputScene) as manager:
+            live_scene = manager.active_scene
+            assert isinstance(live_scene, HeldInputScene)
+            install_stand_in_devices(descriptors=[STAND_IN_STICK])
+            step(
+                manager,
+                pygame.event.Event(
+                    pygame.JOYDEVICEADDED,
+                    device_index=STAND_IN_STICK.device_index,
+                    guid=STAND_IN_STICK.guid,
+                ),
+            )
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene
+            )
+            step(manager, frames=SWITCHING_TICK + 1)
+            is_riding_in_the_scope = (
+                manager.in_playback_scope and manager._active_transition is not None
+            )
+            if not is_riding_in_the_scope:
+                pytest.fail('The playback never rode')
+            step(manager)
+            if manager.in_playback_scope or manager.active_scene is not live_scene:
+                pytest.fail('The scope never ended back in the live scene')
+
+            arriving_scene = HeldInputScene(options=live_scene.options)
+            live_scene.transition_to(arriving_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+            # The frame that asks for the ride, and one for the fade's rounded length
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 2)
+
+            assert manager._active_transition is None
+            assert manager.active_scene is arriving_scene
+            assert arriving_scene.motions == []
+            assert not arriving_scene.actions.is_held(STICK_ACTION)
+
+
 class TestScopeHousekeeping:
     """The requesting scene is forgotten, teardown drops held posts, events keep their order."""
 

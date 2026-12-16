@@ -152,6 +152,44 @@ One call still reaches the old scene after a switch: the mouse manager remembers
 the pointer, so the next motion calls that old sprite's `on_mouse_unfocus_event`. A to-do in
 plans/future-work.md.
 
+### What an arriving scene receives after a transition
+
+A transition (`transition_to` with a fade, a slide, an elevator ride) makes the new scene the active
+one as it begins, and the old scene is cleaned up. While it plays, input goes three ways
+(`SceneManager._takes_event_during_transition`):
+
+- **Delivered at once, to the new scene:** releases (a key, mouse button, gamepad button or finger let
+  go), device changes, quit, window, focus and drop events, and MIDI messages. So nothing stays held
+  that was let go during the ride.
+- **Held until the ride ends:** stick, trigger and hat motion. The new scene gets the latest value of
+  each axis and hat, once, as the ride ends and before its first frame. It is the rule playback scopes
+  and takeovers use (`hold_latest_control` in `replay/playback.py`). The held values of a device
+  unplugged during the ride arrive just before its removal.
+- **Dropped:** presses (keys, buttons, clicks, touches, text), mouse motion and the wheel. A jump
+  pressed in an elevator does nothing on arrival.
+
+So **a stick, trigger or hat still pushed as the ride ends acts in the new scene**, though a button
+held the same way does not: a button's press was dropped, while a stick's position is simply where it
+is (the owner, 2026-12-15). For example, a player who pulls the trigger during a fade and keeps it
+pulled fires on arrival. One who lets it go before the fade ends does not fire at all. The engine
+never judges what a value means: a stick rests at 0.0, but a trigger on the joystick layer rests at
+-1.0 and is half pressed at 0.0, and only the game's `ActionMap` knows which is which
+(bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).
+
+A ride to or from a pause screen follows both this rule and the next section's. Motion during a ride
+*to* a takeover reaches the takeover as the ride ends, which keeps it for the game behind. On a ride
+*back*, the game first gets what the takeover kept, as the ride begins, then the ride's motion as it
+ends. Each value arrives once.
+
+Two limits:
+
+- A control held since before the ride, with no event during it, is not told to the new scene. If that
+  scene has its own `ActionMap`, it reads the control as at rest until it moves. A to-do in
+  plans/future-work.md.
+- What a ride delivers is not in the new scene's recorded start. A whole run replays exactly, but an
+  instant replay or demo that begins at that scene starts without it: if the scene was entered with a
+  stick pushed, the playback diverges and ends early, and the live game goes on untouched.
+
 ### What a scene handed back after a takeover receives
 
 Events go to the active scene only. A takeover scene (one with `PAUSES_PREVIOUS_SCENE = True`:

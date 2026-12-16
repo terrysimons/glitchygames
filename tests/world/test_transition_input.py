@@ -1,5 +1,10 @@
 """Input during a scene transition: presses are discarded, releases and system events delivered.
 
+Stick, trigger and hat motion is neither: the latest value of each axis and hat is held, and
+delivered as the ride ends (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).
+The invariant over every kind of input, and rides into and out of the pause screen, are
+``TestEveryRideEndsInTheDevicesRealState`` in tests/scenes/builtin_scenes/test_pause_screen.py.
+
 Runs real games and scenes headless through the golden-trace harness
 (``glitchygames/replay/tools/golden_traces.py``), which steps frames exactly as
 ``SceneManager.start()`` does, without pacing.
@@ -62,6 +67,13 @@ TEST_FADE_SECONDS = 0.25
 STICK_ACTION_THRESHOLD = 0.3
 STICK_FULL_RIGHT = 1.0
 STICK_CENTRED = 0.05  # Inside DEFAULT_DEADZONE (0.15): a stick at rest
+# The right trigger, bound as one at its half-way point. On the joystick layer it rests at -1.0,
+# and 0.0 is half pressed (BUGS.md #248)
+TRIGGER_AXIS = pygame.CONTROLLER_AXIS_TRIGGERRIGHT
+TRIGGER_ACTION_THRESHOLD = 0.5
+TRIGGER_AT_REST = -1.0
+TRIGGER_HALF_PRESSED = 0.0
+TRIGGER_FULLY_PRESSED = 1.0
 TEST_JOYSTICK_INSTANCE_ID = 3
 # The stand-in joystick the stick and hat tests connect (unmapped: its joystick events dispatch)
 TEST_JOYSTICK = DeviceDescriptor(
@@ -70,7 +82,7 @@ TEST_JOYSTICK = DeviceDescriptor(
     instance_id=TEST_JOYSTICK_INSTANCE_ID,
     name='Transition Test Stick',
     guid=None,
-    axis_count=2,
+    axis_count=6,
     button_count=2,
     hat_count=1,
     ball_count=0,
@@ -81,7 +93,8 @@ def new_shared_actions() -> ActionMap:
     """Build the game-level ActionMap both scenes of the generic transition tests share.
 
     Returns:
-        An ActionMap with 'move_right' bound to the right arrow key and 'jump' to the up arrow.
+        An ActionMap with 'move_right' bound to the right arrow key and the left stick, 'jump'
+        to the up arrow and 'fire' to the right trigger.
 
     """
     actions = ActionMap(input_mode='joystick')
@@ -91,6 +104,7 @@ def new_shared_actions() -> ActionMap:
         controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, STICK_ACTION_THRESHOLD),
     )
     actions.bind('jump', keyboard=pygame.K_UP)
+    actions.bind('fire', controller_axis=(TRIGGER_AXIS, TRIGGER_ACTION_THRESHOLD), trigger=True)
     return actions
 
 
@@ -104,6 +118,9 @@ class ArrivalScene(Scene):
     shared_actions: ClassVar[ActionMap] = new_shared_actions()
     hat_values: ClassVar[dict[int, tuple[int, int]]] = {}
     dropped_files: ClassVar[list[tuple[str, str]]] = []
+    # Each stick, trigger and hat motion and MIDI message delivered, in order: its axis (or
+    # 'hat', or 'midi') and its value
+    motions: ClassVar[list[tuple[int | str, object]]] = []
 
     @override
     def on_key_down_event(self: Self, event: Any) -> None:
@@ -119,7 +136,8 @@ class ArrivalScene(Scene):
 
     @override
     def on_joy_axis_motion_event(self: Self, event: Any) -> None:
-        """Feed stick motion to the shared ActionMap."""
+        """Feed stick and trigger motion to the shared ActionMap."""
+        ArrivalScene.motions.append((event.axis, event.value))
         ArrivalScene.shared_actions.handle_event(event)
 
     @override
@@ -130,7 +148,13 @@ class ArrivalScene(Scene):
     @override
     def on_joy_hat_motion_event(self: Self, event: Any) -> None:
         """Remember each hat's position (the game-level controller state)."""
+        ArrivalScene.motions.append(('hat', tuple(event.value)))
         ArrivalScene.hat_values[event.hat] = tuple(event.value)
+
+    @override
+    def on_midi_in_event(self: Self, event: Any) -> None:
+        """Remember each MIDI message's value."""
+        ArrivalScene.motions.append(('midi', event.data2))
 
 
 class DepartureScene(ArrivalScene):
@@ -232,6 +256,7 @@ def running_game(
     ArrivalScene.shared_actions = new_shared_actions()
     ArrivalScene.hat_values = {}
     ArrivalScene.dropped_files = []
+    ArrivalScene.motions = []
     with (
         tempfile.TemporaryDirectory(prefix='transition-input-saves-') as save_directory,
         deterministic_environment(save_root=Path(save_directory)),
@@ -307,6 +332,21 @@ def stick_x(value: float) -> pygame.event.Event:
         instance_id=TEST_JOYSTICK_INSTANCE_ID,
         axis=pygame.CONTROLLER_AXIS_LEFTX,
         value=value,
+    )
+
+
+def trigger(value: float) -> pygame.event.Event:
+    """Build a right-trigger motion from the test joystick.
+
+    Args:
+        value: The raw joystick-layer position (-1.0 at rest, 1.0 fully pressed).
+
+    Returns:
+        The JOYAXISMOTION event.
+
+    """
+    return pygame.event.Event(
+        pygame.JOYAXISMOTION, instance_id=TEST_JOYSTICK_INSTANCE_ID, axis=TRIGGER_AXIS, value=value
     )
 
 
@@ -473,32 +513,172 @@ def test_stick_pushed_before_transition_and_centred_during_it_is_not_held_after(
 
 
 @pytest.mark.draws_frames
-def test_stick_pushed_during_transition_is_discarded():
-    """A stick pushed outside the deadzone mid-transition is a press: it is discarded."""
+def test_stick_pushed_during_transition_acts_on_arrival():
+    """A stick still pushed as the fade ends is held in the new scene, and not before.
+
+    The owner's rule (2026-12-15): a stick or trigger still held as a fade ends acts there.
+    """
     with running_game(DepartureScene, with_joystick=True) as manager:
         start_departure(manager)
         step(manager, stick_x(STICK_FULL_RIGHT))
-        step_until_transition_ends(manager)
-        step(manager)
-
         assert not ArrivalScene.shared_actions.is_held('move_right')
+
+        step_until_transition_ends(manager)
+        assert ArrivalScene.shared_actions.is_held('move_right')
 
 
 @pytest.mark.draws_frames
-def test_hat_centred_during_transition_is_delivered_and_pushed_hat_discarded():
-    """A hat back at (0, 0) mid-transition is delivered; a pushed hat is not."""
+def test_hat_moved_during_transition_ends_where_it_was_left():
+    """A hat centered and then pushed mid-transition is pushed once the ride is over."""
     with running_game(DepartureScene, with_joystick=True) as manager:
         step(manager, hat((1, 0)))
         assert ArrivalScene.hat_values == {0: (1, 0)}
 
         start_departure(manager)
         step(manager, hat((0, 0)))
-        assert ArrivalScene.hat_values == {0: (0, 0)}
-
         step(manager, hat((0, 1)))
         step_until_transition_ends(manager)
+        assert ArrivalScene.hat_values == {0: (0, 1)}
+
+
+@pytest.mark.draws_frames
+def test_trigger_pulled_and_let_go_during_transition_never_fires():
+    """A trigger pulled and let go mid-transition is neither held nor pressed on arrival.
+
+    Its samples near 0.0, a stick's rest, are a trigger's half-way point.
+    """
+    with running_game(DepartureScene, with_joystick=True) as manager:
+        start_departure(manager)
+        for value in (-0.5, TRIGGER_HALF_PRESSED, 0.5, TRIGGER_FULLY_PRESSED, 0.5):
+            step(manager, trigger(value))
+        for value in (TRIGGER_HALF_PRESSED, -0.5, TRIGGER_AT_REST):
+            step(manager, trigger(value))
+        step_until_transition_ends(manager)
+
+        assert not ArrivalScene.shared_actions.is_held('fire')
+        assert not ArrivalScene.shared_actions.just_pressed('fire')
+        assert ArrivalScene.shared_actions.axis_value('fire') == pytest.approx(0.0)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(
+    'samples',
+    [
+        pytest.param((0.5, TRIGGER_HALF_PRESSED, -0.5, TRIGGER_AT_REST), id='through-half-way'),
+        pytest.param((0.4, -0.4, TRIGGER_AT_REST), id='past-half-way-between-samples'),
+    ],
+)
+def test_trigger_held_before_transition_and_let_go_during_it_is_not_held_after(samples):
+    """A trigger let go mid-transition is released, whichever samples the pad sent."""
+    with running_game(DepartureScene, with_joystick=True) as manager:
+        step(manager, trigger(TRIGGER_FULLY_PRESSED))
+        assert ArrivalScene.shared_actions.is_held('fire')
+
+        start_departure(manager)
+        for value in samples:
+            step(manager, trigger(value))
+        step_until_transition_ends(manager)
+
+        assert not ArrivalScene.shared_actions.is_held('fire')
+
+
+@pytest.mark.draws_frames
+def test_trigger_still_pulled_as_the_transition_ends_is_fully_pressed():
+    """A trigger pulled mid-transition and kept pulled fires on arrival, at its real value."""
+    with running_game(DepartureScene, with_joystick=True) as manager:
+        start_departure(manager)
+        for value in (-0.5, TRIGGER_HALF_PRESSED, TRIGGER_FULLY_PRESSED):
+            step(manager, trigger(value))
+        step_until_transition_ends(manager)
+
+        assert ArrivalScene.shared_actions.is_held('fire')
+        assert ArrivalScene.shared_actions.axis_value('fire') == pytest.approx(1.0)
+
+
+@pytest.mark.draws_frames
+def test_each_control_moved_during_transition_arrives_once_with_its_latest_value():
+    """Every sample of a ride becomes one motion per axis and hat, in the order last moved."""
+    with running_game(DepartureScene, with_joystick=True) as manager:
+        start_departure(manager)
+        step(manager, hat((1, 0)), stick_x(0.5), trigger(TRIGGER_HALF_PRESSED))
+        step(manager, trigger(0.5), stick_x(0.25), hat((0, 1)))
+        assert ArrivalScene.motions == []
+
+        step_until_transition_ends(manager)
+        arrived = [(TRIGGER_AXIS, 0.5), (pygame.CONTROLLER_AXIS_LEFTX, 0.25), ('hat', (0, 1))]
+        assert ArrivalScene.motions == arrived
+
         step(manager)
-        assert ArrivalScene.hat_values == {0: (0, 0)}
+        assert ArrivalScene.motions == arrived
+
+
+@pytest.mark.draws_frames
+def test_midi_controls_are_delivered_during_a_transition():
+    """Only sticks, triggers and hats wait for the ride's end: a MIDI wheel arrives at once."""
+    modulation_wheel = {'status': 0xB0, 'data1': 1, 'data3': 0, 'timestamp': 7, 'vice_id': 0}
+    with running_game(DepartureScene) as manager:
+        start_departure(manager)
+        step(manager, pygame.event.Event(pygame.MIDIIN, data2=30, **modulation_wheel))
+        assert manager._active_transition is not None
+        assert ArrivalScene.motions == [('midi', 30)]
+
+        step(manager, pygame.event.Event(pygame.MIDIIN, data2=40, **modulation_wheel))
+        step_until_transition_ends(manager)
+        assert ArrivalScene.motions == [('midi', 30), ('midi', 40)]
+
+
+@pytest.mark.draws_frames
+def test_a_second_transition_does_not_repeat_the_first_ones_motion():
+    """What one ride held is gone once delivered: the next ride delivers nothing of it."""
+    with running_game(DepartureScene, with_joystick=True) as manager:
+        start_departure(manager)
+        step(manager, stick_x(0.5))
+        step_until_transition_ends(manager)
+        assert ArrivalScene.motions == [(pygame.CONTROLLER_AXIS_LEFTX, 0.5)]
+
+        arrival_scene = manager.active_scene
+        assert isinstance(arrival_scene, ArrivalScene)
+        arrival_scene.transition_to(
+            ArrivalScene(options=arrival_scene.options), FadeTransition(duration=TEST_FADE_SECONDS)
+        )
+        step_until_transition_starts(manager)
+        step_until_transition_ends(manager)
+
+        assert ArrivalScene.motions == [(pygame.CONTROLLER_AXIS_LEFTX, 0.5)]
+
+
+class RunEndingArrivalScene(ArrivalScene):
+    """An arriving scene that ends the run at the first hat motion it gets."""
+
+    NAME = 'Run Ending Arrival'
+
+    @override
+    def on_joy_hat_motion_event(self: Self, event: Any) -> None:
+        """Keep the hat's position, then end the run."""
+        super().on_joy_hat_motion_event(event)
+        assert self.scene_manager is not None
+        self.scene_manager.switch_to_scene(None)
+
+
+@pytest.mark.draws_frames
+def test_a_run_ended_by_a_held_motion_delivers_no_more():
+    """The stick, held after the hat, has no scene left to go to: nothing is raised."""
+    with running_game(DepartureScene, with_joystick=True) as manager:
+        departure = manager.active_scene
+        assert isinstance(departure, DepartureScene)
+        departure.transition_to(
+            RunEndingArrivalScene(options=departure.options),
+            FadeTransition(duration=TEST_FADE_SECONDS),
+        )
+        step_until_transition_starts(manager)
+        step(manager, hat((0, 1)), stick_x(0.5))
+        for _ in range(TRANSITION_END_FRAME_LIMIT):
+            if manager.active_scene is None:
+                break
+            step(manager)
+
+        assert manager.active_scene is None
+        assert ArrivalScene.motions == [('hat', (0, 1))]
 
 
 @pytest.mark.parametrize(
