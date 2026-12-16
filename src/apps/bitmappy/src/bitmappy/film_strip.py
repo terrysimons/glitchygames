@@ -274,13 +274,12 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
             new_name: The animation's name after it.
 
         """
-        for timing in (
-            self.preview_animation_times,
-            self.preview_animation_speeds,
-            self.preview_frame_durations,
-        ):
-            if old_name in timing:
-                timing[new_name] = timing.pop(old_name)
+        if old_name in self.preview_animation_times:
+            self.preview_animation_times[new_name] = self.preview_animation_times.pop(old_name)
+        if old_name in self.preview_animation_speeds:
+            self.preview_animation_speeds[new_name] = self.preview_animation_speeds.pop(old_name)
+        if old_name in self.preview_frame_durations:
+            self.preview_frame_durations[new_name] = self.preview_frame_durations.pop(old_name)
         if self.hovered_animation == old_name:
             self.hovered_animation = new_name
         if self.hovered_preview == old_name:
