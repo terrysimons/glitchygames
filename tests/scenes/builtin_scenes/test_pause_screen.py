@@ -1730,6 +1730,34 @@ class TestEveryRideEndsInTheDevicesRealState:
 
         assert _view_without_devices(view_after_the_ride) == _view_without_devices(expected)
 
+    @pytest.mark.draws_frames
+    def test_unplugging_one_device_leaves_anothers_motion_for_the_rides_end(
+        self, isolated_scene_manager
+    ):
+        """The stick's motion arrives before its removal; the pad's waits for the ride's end."""
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = HeldInputGame(options=game.options)
+        game.transition_to(arriving, FadeTransition(duration=RIDE_SECONDS))
+        step(isolated_scene_manager)
+        step(
+            isolated_scene_manager,
+            _controller_stick_x(CONTROLLER_STICK_FULL_RIGHT),
+            _joystick_stick_x(0.5),
+        )
+        step(isolated_scene_manager, *_removal_of(descriptor=STAND_IN_STICK))
+        assert isolated_scene_manager._active_transition is not None
+        arrived_at_the_removal = [
+            ('JoyAxisMotion', 0.5),
+            ('device removed', STAND_IN_STICK.instance_id),
+        ]
+        assert arriving.arrivals == arrived_at_the_removal
+
+        step_until_transition_ends(isolated_scene_manager)
+        assert arriving.arrivals == [
+            *arrived_at_the_removal,
+            ('ControllerAxisMotion', CONTROLLER_STICK_FULL_RIGHT),
+        ]
+
 
 class TestARideAroundAPause:
     """A ride and a takeover each hand input on: each value arrives once, the latest last."""
