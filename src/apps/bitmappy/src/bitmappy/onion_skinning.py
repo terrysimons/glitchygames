@@ -152,6 +152,25 @@ class OnionSkinningManager:
         if frames is not None:
             self._frames_seen[animation] = list(frames)
 
+    def rename_animation(self, *, old_name: str, new_name: str) -> None:
+        """Move an animation's marks, and the frames they were set on, to its new name.
+
+        Called by the one place that moves the editor's name-keyed state when an animation is
+        renamed (``FilmStripCoordinator._move_name_keyed_state``), for the rename, its undo and its
+        redo.
+
+        Args:
+            old_name: The name the marks are under.
+            new_name: The name the animation has now.
+
+        """
+        if old_name in self.onion_skinning_enabled:
+            self.onion_skinning_enabled[new_name] = self.onion_skinning_enabled.pop(old_name)
+        if old_name in self._hand_marked:
+            self._hand_marked[new_name] = self._hand_marked.pop(old_name)
+        if old_name in self._frames_seen:
+            self._frames_seen[new_name] = self._frames_seen.pop(old_name)
+
     def toggle_frame_onion_skinning(self, animation: str, frame: int) -> bool:
         """Toggle onion skinning for a specific frame, by hand (a Shift+click, a controller's Y).
 

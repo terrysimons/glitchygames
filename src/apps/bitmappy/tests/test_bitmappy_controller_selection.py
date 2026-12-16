@@ -391,3 +391,31 @@ class TestReturningToAnAnimationFindsTheFrameLeft:
         frames()['walk'].insert(0, object())
 
         assert selection.preserve_frame_for_animation('walk', available_frames=5) == 2
+
+
+class TestControllerSelectionRename:
+    """A renamed animation: the selection and the history entries on it take the new name."""
+
+    def test_the_selection_and_the_history_entries_on_the_animation_take_its_new_name(self):
+        selection = ControllerSelection(controller_id=0, instance_id=0)
+        selection.set_selection('walk', 1)
+        selection.set_animation('run')
+        selection.set_animation('walk')
+
+        selection.rename_animation(old_name='walk', new_name='stroll')
+
+        assert selection.get_selection() == ('stroll', 1)
+        assert [entry['animation'] for entry in selection.get_navigation_history()] == [
+            'stroll',
+            'run',
+        ]
+
+    def test_another_animations_selection_and_entries_are_left_alone(self):
+        selection = ControllerSelection(controller_id=0, instance_id=0)
+        selection.set_selection('walk', 1)
+        selection.set_animation('run')
+
+        selection.rename_animation(old_name='jump', new_name='hop')
+
+        assert selection.get_selection() == ('run', 1)
+        assert selection.get_navigation_history()[0]['animation'] == 'walk'

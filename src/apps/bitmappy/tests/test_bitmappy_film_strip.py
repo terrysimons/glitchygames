@@ -3961,3 +3961,48 @@ class TestFilmStripRenderAnimationLabel:
         assert isinstance(result, pygame.Surface)
         # The edit-mode border, not the hover border
         assert rgb_at(result, (0, 0)) == (100, 180, 220)
+
+
+class TestFilmStripRenameAnimationState:
+    """What the strip keeps under an animation's name moves to its new name, as it is."""
+
+    def test_the_previews_timing_moves_and_the_old_name_is_left_empty(self):
+        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
+        widget.preview_animation_times['walk'] = 0.25
+        widget.preview_animation_speeds['walk'] = 2.0
+        widget.preview_frame_durations['walk'] = [0.5, 0.5]
+        widget.preview_animation_times['run'] = 0.75
+
+        widget.rename_animation_state(old_name='walk', new_name='stroll')
+
+        assert widget.preview_animation_times == {'stroll': 0.25, 'run': 0.75}
+        assert widget.preview_animation_speeds == {'stroll': 2.0}
+        assert widget.preview_frame_durations == {'stroll': [0.5, 0.5]}
+
+    def test_what_the_mouse_is_over_follows_the_name(self):
+        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
+        widget.hovered_animation = 'walk'
+        widget.hovered_preview = 'walk'
+        widget.hovered_frame = ('walk', 1)
+        widget.hovered_removal_button = ('walk', 0)
+
+        widget.rename_animation_state(old_name='walk', new_name='stroll')
+
+        assert widget.hovered_animation == 'stroll'
+        assert widget.hovered_preview == 'stroll'
+        assert widget.hovered_frame == ('stroll', 1)
+        assert widget.hovered_removal_button == ('stroll', 0)
+
+    def test_what_the_mouse_is_over_on_another_animation_is_left_alone(self):
+        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
+        widget.hovered_animation = 'run'
+        widget.hovered_preview = 'run'
+        widget.hovered_frame = ('run', 1)
+        widget.hovered_removal_button = ('run', 0)
+
+        widget.rename_animation_state(old_name='walk', new_name='stroll')
+
+        assert widget.hovered_animation == 'run'
+        assert widget.hovered_preview == 'run'
+        assert widget.hovered_frame == ('run', 1)
+        assert widget.hovered_removal_button == ('run', 0)
