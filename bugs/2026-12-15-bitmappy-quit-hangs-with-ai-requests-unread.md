@@ -27,6 +27,8 @@
     answer (`AI_TIMEOUT`), and the editor lets them ask again meanwhile.
   - Read in CPython 3.15.1, not run: the pipe's buffer is 64 KB on Windows too (`BUFSIZE` in
     `multiprocessing/connection.py`), so it should take about as many unread requests there.
+    With the fix, a quit with three requests unread ended there in PR #394's CI run; the hang
+    itself was not tried on Windows.
 - **Solution**: `cancel_join_thread()` on the request queue as `AIManager.setup` makes it. It only
   stops Python's exit from waiting for the writing thread, which goes on writing while cleanup waits
   for the worker, so a worker that answers still reads every request and the shutdown message. What

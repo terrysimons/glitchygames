@@ -106,6 +106,8 @@ CHILD_TIMEOUT_SECONDS = 120.0
 QUIT_TIMEOUT_SECONDS = 60.0
 # What a multiprocessing pipe holds on each platform: more than this unread, and a write waits
 PIPE_BYTES = 64 * 1024
+# The longest command line Windows starts a process with
+WINDOWS_COMMAND_LINE_CHARACTERS = 32_767
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 
 DEFAULT_PROMPT_TEXT = 'Enter a description of the sprite you want to create:'
@@ -2873,9 +2875,10 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
     import multiprocessing
     import sys
     import threading
+    from pathlib import Path
     from types import SimpleNamespace
 
-    arguments = json.loads(sys.argv[1])
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     sys.argv = ['bitmappy', *arguments['command_line']]
 
     if __name__ == '__main__':
@@ -2914,8 +2917,9 @@ WHOLE_COMMAND_PROGRAM = textwrap.dedent("""
     import json
     import multiprocessing
     import sys
+    from pathlib import Path
 
-    sys.argv = ['bitmappy', *json.loads(sys.argv[1])]
+    sys.argv = ['bitmappy', *json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))]
 
     if __name__ == '__main__':
         import bitmappy
@@ -2940,8 +2944,9 @@ ASKING_RUN_PROGRAM = textwrap.dedent("""
     import json
     import multiprocessing
     import sys
+    from pathlib import Path
 
-    sys.argv = ['bitmappy', *json.loads(sys.argv[1])]
+    sys.argv = ['bitmappy', *json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))]
 
     if __name__ == '__main__':
         from bitmappy.ai_manager import shut_down_running_ai_workers
@@ -2980,9 +2985,10 @@ ASK_AND_QUIT_PROGRAM = textwrap.dedent("""
     import signal
     import sys
     from multiprocessing.reduction import ForkingPickler
+    from pathlib import Path
     from types import SimpleNamespace
 
-    arguments = json.loads(sys.argv[1])
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     sys.argv = ['bitmappy', *arguments['command_line']]
 
     if __name__ == '__main__':
@@ -3098,6 +3104,9 @@ def run_in_a_child(
     when the test fails. It is a file until then, so a child that hangs, which fails the test at
     the time limit, has its log shown too: ``run_command``'s pipes lose it on Windows.
 
+    The program's argument is JSON in a file, whose path is its command line's only argument: a long
+    prompt does not fit a Windows command line.
+
     Returns:
         Its exit code, and the JSON its last line of output is.
 
@@ -3110,11 +3119,17 @@ def run_in_a_child(
         ai_link.INSTALL_ROOT_ENVIRONMENT_VARIABLE: NOWHERE,
     }
     with (
+        tempfile.TemporaryDirectory() as argument_folder,
         tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as output_file,
         tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as error_file,
     ):
+        argument_path = Path(argument_folder) / 'argument.json'
+        argument_path.write_text(json.dumps(argument), encoding='utf-8')
+        command = [sys.executable, '-c', program, str(argument_path)]
+        # On every platform. Quoting at most doubles a part, and adds two quotes and a space
+        assert sum(2 * len(part) + 3 for part in command) < WINDOWS_COMMAND_LINE_CHARACTERS
         child = start_command(
-            command=[sys.executable, '-c', program, json.dumps(argument)],
+            command=command,
             environment=environment,
             output=output_file,
             errors=ErrorOutput.TO_FILE,
@@ -3178,6 +3193,19 @@ class TestRealWorker:
 
     The worker that would start reports the AI service not installed: it is nowhere here.
     """
+
+    def test_a_child_gets_an_argument_longer_than_a_windows_command_line(self):
+        """Whole, whatever characters it holds (PR #394's Windows run could not start one)."""
+        argument = '"█\\ é"' * WINDOWS_COMMAND_LINE_CHARACTERS
+        program = (
+            'import json, sys; from pathlib import Path; '
+            "print(json.dumps(json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))))"
+        )
+
+        exit_code, received = run_in_a_child(program=program, argument=argument)
+
+        assert exit_code == ExitCode.SUCCESS
+        assert received == argument
 
     def test_the_childs_log_is_shown_when_a_test_fails(self, capsys):
         """Its standard error is this test's: a failure on CI left no word of the shutdown."""
