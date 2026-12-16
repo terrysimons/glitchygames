@@ -3320,7 +3320,9 @@ asked to exit.</p>
 <li>Begin the game-frame clock (<code>src/glitchygames/game_frames.py</code>), which pairs onion-skin frames.</li>
 <li>Run the frame's contents (<code>_run_frame_contents</code>, inside the playback scope when one is in
    progress): a transition frame (the transition's update and render, its events, the
-   supervisor slot and frame services), or a scene frame (<code>_run_scene_frame</code>, below).</li>
+   supervisor slot and frame services; the last one ends by delivering the stick, trigger and hat
+   motion held during the transition, <code>_finalize_transition</code>), or a scene frame
+   (<code>_run_scene_frame</code>, below).</li>
 <li>The processing time the doors get is the work since step 1, less the time spent presenting
    (<code>_frame_present_seconds</code>); the audio engine's account of the frame is taken with it.</li>
 <li>End the frame at the doors (<code>_end_frame_at_doors</code> -&gt; <code>end_frame</code>): a recorder samples the
@@ -3536,7 +3538,7 @@ scope pushes <code>PlaybackSources</code> on top of the live doors for its frame
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 06:40:03 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 10:34:15 UTC">December 16, 2026</span>
   </span>
 
     

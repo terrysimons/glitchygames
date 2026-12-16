@@ -820,6 +820,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#what-an-arriving-scene-receives-after-a-transition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What an arriving scene receives after a transition
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-a-scene-handed-back-after-a-takeover-receives" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3645,6 +3656,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#what-an-arriving-scene-receives-after-a-transition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What an arriving scene receives after a transition
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-a-scene-handed-back-after-a-takeover-receives" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4556,6 +4578,43 @@ a typed space. A scene that takes text should ignore it unless one of its text b
 <p>One call still reaches the old scene after a switch: the mouse manager remembers the sprite under
 the pointer, so the next motion calls that old sprite's <code>on_mouse_unfocus_event</code>. A to-do in
 plans/future-work.md.</p>
+<h3 id="what-an-arriving-scene-receives-after-a-transition">What an arriving scene receives after a transition<a class="headerlink" href="#what-an-arriving-scene-receives-after-a-transition" title="Permanent link">#</a></h3>
+<p>A transition (<code>transition_to</code> with a fade, a slide, an elevator ride) makes the new scene the active
+one as it begins, and the old scene is cleaned up. While it plays, input goes three ways
+(<code>SceneManager._takes_event_during_transition</code>):</p>
+<ul>
+<li><strong>Delivered at once, to the new scene:</strong> releases (a key, mouse button, gamepad button or finger let
+  go), device changes, quit, window, focus and drop events, and <abbr title="Musical Instrument Digital Interface">MIDI</abbr> messages. So nothing stays held
+  that was let go during the ride.</li>
+<li><strong>Held until the ride ends:</strong> stick, trigger and hat motion. The new scene gets the latest value of
+  each axis and hat, once, as the ride ends and before its first frame. It is the rule playback scopes
+  and takeovers use (<code>hold_latest_control</code> in <code>replay/playback.py</code>). The held values of a device
+  unplugged during the ride arrive just before its removal.</li>
+<li><strong>Dropped:</strong> presses (keys, buttons, clicks, touches, text), mouse motion and the wheel. A jump
+  pressed in an elevator does nothing on arrival. Its release is still delivered, so what acts on a
+  release alone does act: a click during a fade ticks a checkbox in the new scene. An open bug
+  (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).</li>
+</ul>
+<p>So <strong>a stick, trigger or hat still pushed as the ride ends acts in the new scene</strong>, though a button
+held the same way does not: a button's press was dropped, while a stick's position is simply where it
+is (the owner, 2026-12-15). For example, a player who pulls the trigger during a fade and keeps it
+pulled fires on arrival. One who lets it go before the fade ends does not fire at all. The engine
+never judges what a value means: a stick rests at 0.0, but a trigger on the joystick layer rests at
+-1.0 and is half pressed at 0.0, and only the game's <code>ActionMap</code> knows which is which
+(bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).</p>
+<p>A ride to or from a pause screen follows both this rule and the next section's. Motion during a ride
+<em>to</em> a takeover reaches the takeover as the ride ends, which keeps it for the game behind. On a ride
+<em>back</em>, the game first gets what the takeover kept, as the ride begins, then the ride's motion as it
+ends. Each value arrives once.</p>
+<p>Two limits:</p>
+<ul>
+<li>A control held since before the ride, with no event during it, is not told to the new scene. If that
+  scene has its own <code>ActionMap</code>, it reads the control as at rest until it moves. A to-do in
+  plans/future-work.md.</li>
+<li>What a ride delivers is not in the new scene's recorded start. A whole run replays exactly, but an
+  instant replay or demo that begins at that scene starts without it: if the scene was entered with a
+  stick pushed, the playback diverges and ends early, and the live game goes on untouched.</li>
+</ul>
 <h3 id="what-a-scene-handed-back-after-a-takeover-receives">What a scene handed back after a takeover receives<a class="headerlink" href="#what-a-scene-handed-back-after-a-takeover-receives" title="Permanent link">#</a></h3>
 <p>Events go to the active scene only. A takeover scene (one with <code>PAUSES_PREVIOUS_SCENE = True</code>:
 the pause screen, the dialog scenes in <code>ui/dialogs.py</code>) is the active scene while it is up, so
@@ -4570,7 +4629,9 @@ it once as it is handed back, before its next frame
 <li><strong>Never kept:</strong> presses made while the takeover is up, and their releases. The resume key is
   pressed on the pause screen, and the game must never see it held. A key or button pressed on
   the pause screen and still down at the resume is not held in the game; a stick or hat is in
-  the device's state.</li>
+  the device's state. One exception, an open bug: a press made while a transition <em>to</em> the
+  takeover plays is dropped before the takeover sees it, so its release is kept, and the game gets
+  a release with no press (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).</li>
 <li><strong>How it arrives:</strong> in the order it arrived, device changes (<code>on_input_device_added</code>/<code>removed</code>)
   in their place among the input, through the scene's usual handlers (<code>on_key_up_event</code>,
   <code>on_joy_button_up_event</code>, ...). A mouse release reaches the button's own handler
@@ -7311,7 +7372,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 10:05:15 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 10:34:15 UTC">December 16, 2026</span>
   </span>
 
     
