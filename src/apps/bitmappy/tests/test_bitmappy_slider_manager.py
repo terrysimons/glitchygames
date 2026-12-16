@@ -13,11 +13,15 @@ from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
     editor_sees_stand_in_pads,
     running_editor_manager,
+    running_editor_with_devices,
+    stand_in_pad,
 )
 
-from glitchygames import events
+from bitmappy.controllers.modes import ControllerMode
+from glitchygames import clock, events
 from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
+from glitchygames.ui.dialogs import ConfirmationDialogScene
 
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
@@ -433,113 +437,6 @@ class TestTheSlidersCallbacksInTheRunningEditor:
             assert slider.text_sprite.text == '16'
 
 
-class TestCommitSliderTextBoxes:
-    """Test committing typed text when a slider's text box loses focus (a click elsewhere)."""
-
-    @staticmethod
-    def _activate_with_text(slider, text):
-        """Put the slider's text box in editing mode holding the given text."""
-        slider.original_value = slider.value
-        slider.text_sprite.is_active = True
-        slider.text_sprite.text = text
-
-    def test_decimal_text_commits_value_and_color(self, editor):
-        """Decimal text sets the slider value, the colors follow, and the box deactivates."""
-        slider = editor.red_slider
-        self._activate_with_text(slider, '120')
-
-        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
-
-        assert slider.value == 120
-        assert slider.original_value == 120
-        assert slider.text_sprite.text == '120'
-        assert slider.text_sprite.is_active is False
-        assert editor.color_well.active_color == (120, 255, 255, 255)
-        assert editor.canvas.active_color == (120, 255, 255, 255)
-
-    def test_hex_text_commits_value_shown_in_hex_format(self, editor):
-        """Text with hex letters is parsed as hex and shown in hex in hex format."""
-        editor.slider_input_format = '%X'
-        slider = editor.green_slider
-        self._activate_with_text(slider, 'ff')
-
-        editor._slider_manager.commit_slider_text_boxes(clicked_slider=editor.red_slider)
-
-        assert slider.value == 255
-        assert slider.text_sprite.text == 'FF'
-        assert slider.text_sprite.is_active is False
-
-    def test_digits_typed_on_the_hex_tab_are_hex(self, editor):
-        """On the hex tab "10" is 16, not 10 (BUGS.md #110 item 3)."""
-        editor.slider_input_format = '%X'
-        slider = editor.green_slider
-        self._activate_with_text(slider, '10')
-
-        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
-
-        assert slider.value == 16
-        assert slider.text_sprite.text == '10'
-
-    def test_digits_typed_on_the_decimal_tab_are_decimal(self, editor):
-        """On the decimal tab "10" is 10."""
-        slider = editor.green_slider
-        self._activate_with_text(slider, '10')
-
-        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
-
-        assert slider.value == 10
-        assert slider.text_sprite.text == '10'
-
-    def test_alpha_text_is_committed_too(self, editor):
-        """The alpha text box is committed like the color channels."""
-        slider = editor.alpha_slider
-        self._activate_with_text(slider, '64')
-
-        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
-
-        assert slider.value == 64
-        assert slider.text_sprite.is_active is False
-        assert editor.color_well.active_color == (255, 255, 255, 64)
-
-    @pytest.mark.parametrize('typed_text', ['', '   ', '999', 'zz'])
-    def test_empty_out_of_range_or_invalid_text_restores_original(self, editor, typed_text):
-        """Empty, out-of-range or unparsable text restores the original value."""
-        slider = editor.blue_slider
-        slider.value = 42
-        self._activate_with_text(slider, typed_text)
-
-        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
-
-        assert slider.value == 42
-        assert slider.text_sprite.text == '42'
-        assert slider.text_sprite.is_active is False
-
-    @pytest.mark.parametrize('typed_text', ['', '999', 'zz'])
-    def test_restoring_on_the_hex_tab_writes_hex(self, editor, typed_text):
-        """On the hex tab a restored original value is written in hex ('2A', not '42')."""
-        editor.slider_input_format = '%X'
-        slider = editor.blue_slider
-        slider.value = 42
-        self._activate_with_text(slider, typed_text)
-
-        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
-
-        assert slider.value == 42
-        assert slider.text_sprite.text == '2A'
-        assert slider.text_sprite.is_active is False
-
-    def test_clicking_the_same_slider_keeps_editing(self, editor):
-        """Clicking the slider being edited leaves its text box active and untouched."""
-        slider = editor.red_slider
-        self._activate_with_text(slider, '7')
-
-        editor._slider_manager.commit_slider_text_boxes(clicked_slider=slider)
-
-        assert slider.text_sprite.is_active is True
-        assert slider.text_sprite.text == '7'
-        assert slider.value == 255
-
-
 class TestInteraction:
     """Test click detection and keyboard routing to slider text boxes."""
 
@@ -753,61 +650,461 @@ def real_editor(screen, mocker):
     return BitmapEditorScene(options={})
 
 
-def _click(editor, position: tuple[int, int]) -> None:
-    """Press the left mouse button on the editor at a screen position."""
-    editor.on_left_mouse_button_down_event(
-        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
-    )
-
-
-def _type_into_text_box(editor, slider, text: str) -> None:
-    """Click a slider's text box, then type the text into it through the editor's keys."""
-    _click(editor, _center_of(slider.text_sprite.rect))
-    assert slider.text_sprite.is_active is True
-    for character in text:
-        editor.on_key_down_event(
-            events.KeyEvent(
-                pygame.KEYDOWN,
-                key=pygame.key.key_code(character),
-                unicode=character,
-                mod=0,
-                scancode=0,
-            ),
-        )
-
-
 class TestClickAwayCommitInTheRealEditor:
-    """Typed slider text committed by clicking elsewhere, in the real editor."""
+    """Typed slider text committed by clicking elsewhere, in the running editor."""
 
-    def test_click_away_commit_changes_the_color_too(self, real_editor):
+    @pytest.mark.draws_frames
+    def test_click_away_commit_changes_the_color_too(self):
         """Clicking away from typed red text sets the color well and canvas color, as Enter does.
 
         The click-away commit used to set only the slider value, so the color well and the
         canvas kept painting the old color.
         """
-        _type_into_text_box(real_editor, real_editor.red_slider, '200')
+        with running_editor_manager() as manager:
+            editor = TypingEditor(manager)
+            editor.type_into(editor.scene.red_slider, '200')
 
-        _click(real_editor, _center_of(real_editor.green_slider.text_sprite.rect))
+            editor.click(_center_of(editor.scene.green_slider.text_sprite.rect))
 
-        assert real_editor.red_slider.value == 200
-        assert real_editor.red_slider.text_sprite.is_active is False
-        assert real_editor.color_well.active_color == (200, 255, 255, 255)
-        assert real_editor.canvas.active_color == (200, 255, 255, 255)
+            assert editor.scene.red_slider.value == 200
+            assert editor.scene.red_slider.text_sprite.is_active is False
+            assert editor.scene.color_well.active_color == (200, 255, 255, 255)
+            assert editor.scene.canvas.active_color == (200, 255, 255, 255)
 
-    def test_click_away_commits_the_alpha_text_box(self, real_editor):
+    @pytest.mark.draws_frames
+    def test_click_away_commits_the_alpha_text_box(self):
         """Clicking away from typed alpha text commits it and stops the box taking keys.
 
         The click-away loop covered only R, G and B, so the alpha box stayed active.
         """
-        _type_into_text_box(real_editor, real_editor.alpha_slider, '128')
+        with running_editor_manager() as manager:
+            editor = TypingEditor(manager)
+            editor.type_into(editor.scene.alpha_slider, '128')
 
-        _click(real_editor, _center_of(real_editor.red_slider.text_sprite.rect))
+            editor.click(_center_of(editor.scene.red_slider.text_sprite.rect))
 
-        assert real_editor.alpha_slider.text_sprite.is_active is False
-        assert real_editor.alpha_slider.value == 128
-        assert real_editor.color_well.active_color == (255, 255, 255, 128)
-        assert real_editor.canvas.active_color == (255, 255, 255, 128)
-        assert real_editor.red_slider.text_sprite.is_active is True
+            assert editor.scene.alpha_slider.text_sprite.is_active is False
+            assert editor.scene.alpha_slider.value == 128
+            assert editor.scene.color_well.active_color == (255, 255, 255, 128)
+            assert editor.scene.canvas.active_color == (255, 255, 255, 128)
+            assert editor.scene.red_slider.text_sprite.is_active is True
+
+
+class TypingEditor(UndoingEditor):
+    """The running editor with slider text boxes to type in, and what each change reported."""
+
+    def __init__(self, manager) -> None:
+        """Let the editor settle, then note every value the red slider reports."""
+        super().__init__(manager)
+        self.settle()
+        self.changes: list[int] = []
+        report_to_the_editor = self.scene.red_slider.on_change
+
+        def note_the_change(slider) -> None:
+            self.changes.append(slider.value)
+            report_to_the_editor(slider)
+
+        self.scene.red_slider.on_change = note_the_change
+
+    def type_into(self, slider, text: str) -> None:
+        """Click the slider's text box, then press the keys of the text."""
+        self.click(_center_of(slider.text_sprite.rect))
+        assert slider.text_sprite.is_active is True
+        for character in text:
+            self.press_key(pygame.key.key_code(character))
+
+    def press_button(self, position: tuple[int, int], *, button: int) -> None:
+        """Press and release a mouse button at a screen position, then settle."""
+        for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+            self.run_frame(pygame.event.Event(event_type, pos=position, button=button))
+        self.settle()
+
+    def press_and_settle(self, key: int) -> None:
+        """Press and release a key, then settle (a quit is asked for on the next frame)."""
+        self.press_key(key)
+        self.settle()
+
+    def empty_place(self) -> tuple[int, int]:
+        """A screen position with no sprite under it.
+
+        Returns:
+            tuple[int, int]: The position.
+
+        """
+        width, height = self.scene.screen_width, self.scene.screen_height
+        return next(
+            (x, y)
+            for y in range(height - 2, 0, -7)
+            for x in range(width - 2, 0, -7)
+            if not self.scene.sprites_at_position(pos=(x, y))
+        )
+
+    def format_tab(self, label: str) -> tuple[int, int]:
+        """The screen position of a format tab, '%d' or '%X'.
+
+        Returns:
+            tuple[int, int]: The middle of the tab.
+
+        """
+        tabs = self.scene.tab_control
+        index = tabs.tabs.index(label)
+        return (tabs.rect.x + (2 * index + 1) * tabs.tab_width // 2, tabs.rect.centery)
+
+    def animation(self) -> str:
+        """The name of the first animation on the canvas."""
+        return next(iter(self.scene.canvas.animated_sprite.animations))
+
+    def open_menu_dialog_and_cancel(self, name: str) -> None:
+        """Click a menu item, then close the dialog it opens with Escape."""
+        (item,) = [item for item in self.scene.menu_bar.menu_items.values() if item.name == name]
+        self.click(item.rect.center)
+        assert self.manager.active_scene is not self.scene
+        self.press_and_settle(pygame.K_ESCAPE)
+        assert self.manager.active_scene is self.scene
+
+    def pause_and_resume(self) -> None:
+        """Open the pause screen over the editor, then resume with Space."""
+        self.scene.pause()
+        self.settle()
+        assert self.manager.active_scene is not self.scene
+        self.press_and_settle(pygame.K_SPACE)
+        assert self.manager.active_scene is self.scene
+
+    def ask_to_quit_and_cancel(self) -> None:
+        """Close the window with unsaved changes, then cancel the quit prompt."""
+        self.scene.canvas.canvas_interface.set_pixel_at(3, 3, (9, 8, 7, 255))
+        self.run_frame(pygame.event.Event(pygame.QUIT))
+        self.settle()
+        assert isinstance(self.manager.active_scene, ConfirmationDialogScene)
+        self.press_and_settle(pygame.K_ESCAPE)
+        assert self.manager.active_scene is self.scene
+
+    def window_event(self, event_type: int) -> None:
+        """Post a window event, then settle."""
+        self.run_frame(pygame.event.Event(event_type))
+        self.settle()
+
+    def box_on_screen(self, slider) -> bytes:
+        """The screen's pixels over a slider's text box: what the player reads.
+
+        Without its top and bottom rows, which it shares with the next sliders' boxes.
+        """
+        screen = required(pygame.display.get_surface(), what='the display surface')
+        own_rows = slider.text_sprite.rect.inflate(0, -6)
+        return pygame.image.tobytes(screen.subsurface(own_rows), 'RGB')
+
+    def assert_each_box_shows_its_value(self) -> None:
+        """Every slider box not being edited shows its value, on the screen, and one has the keys.
+
+        The value is set again from code, which writes it in the box: the screen must not change.
+        """
+        self.settle()
+        assert len([sprite for sprite in self.scene.all_sprites if _has_the_keys(sprite)]) <= 1
+        for slider in self.scene.slider_manager.channel_sliders():
+            if slider.text_sprite.is_active:
+                continue
+            shown = self.box_on_screen(slider)
+            slider.value = slider.value
+            self.settle()
+            assert shown == self.box_on_screen(slider), (
+                f'slider {slider.name} is {slider.value}, and its box shows something else'
+            )
+
+
+def _has_the_keys(sprite) -> bool:
+    """Whether the sprite has the keyboard focus."""
+    return bool(getattr(sprite, 'is_active', False))
+
+
+# Every way out of the box that commits: the value red ends with, and all it reported
+WAYS_THAT_COMMIT = {
+    'click the canvas': lambda editor: editor.click(editor.canvas_point(x=5, y=5)),
+    'click the color well': lambda editor: editor.click(editor.scene.color_well.rect.center),
+    'click an empty place': lambda editor: editor.click(editor.empty_place()),
+    'click a frame of the film strip': lambda editor: editor.click_frame(
+        animation=editor.animation(), frame=0
+    ),
+    'click the film strip off its frames': lambda editor: editor.click(
+        editor.strip_position_off_the_frames(editor.animation())
+    ),
+    'click the hex tab': lambda editor: editor.click(editor.format_tab('%X')),
+    'click the decimal tab, already on': lambda editor: editor.click(editor.format_tab('%d')),
+    'click the green slider': lambda editor: editor.click(editor.scene.green_slider.rect.center),
+    'click the green box': lambda editor: editor.click(
+        editor.scene.green_slider.text_sprite.rect.center
+    ),
+    'click the menu bar': lambda editor: editor.click((
+        editor.scene.menu_bar.rect.right - 5,
+        editor.scene.menu_bar.rect.centery,
+    )),
+    'click the AI box': lambda editor: editor.click(editor.scene.debug_text.rect.center),
+    'middle-click the canvas': lambda editor: editor.press_button(
+        editor.canvas_point(x=5, y=5), button=2
+    ),
+    'Enter': lambda editor: editor.press_and_settle(pygame.K_RETURN),
+    'keypad Enter': lambda editor: editor.press_and_settle(pygame.K_KP_ENTER),
+    'Tab': lambda editor: editor.press_and_settle(pygame.K_TAB),
+    'menu New, then Escape': lambda editor: editor.open_menu_dialog_and_cancel('New'),
+    'menu Save, then Escape': lambda editor: editor.open_menu_dialog_and_cancel('Save'),
+    'menu Load, then Escape': lambda editor: editor.open_menu_dialog_and_cancel('Load'),
+}
+# What happens without the box being left: the text is kept, and can be committed afterwards
+WAYS_THAT_KEEP_EDITING = {
+    'pause and resume': TypingEditor.pause_and_resume,
+    'close the window, then cancel': TypingEditor.ask_to_quit_and_cancel,
+    'the window loses the focus': lambda editor: editor.window_event(pygame.WINDOWFOCUSLOST),
+    'the window is minimized': lambda editor: editor.window_event(pygame.WINDOWMINIMIZED),
+    'Ctrl+Z': lambda editor: editor.press_with_control(pygame.K_z),
+    'O, the onion skin key': lambda editor: editor.press_and_settle(pygame.K_o),
+    'Q, the quit key': lambda editor: editor.press_and_settle(pygame.K_q),
+    'the right arrow': lambda editor: editor.press_and_settle(pygame.K_RIGHT),
+}
+# The typed text, whether the hex tab is on, and the value it commits (None: the old value stays)
+TYPED_TEXTS = [
+    pytest.param('', False, None, id='nothing'),
+    pytest.param('999', False, None, id='999'),
+    pytest.param('255', False, None, id='the-old-value'),
+    pytest.param('2', False, 2, id='2'),
+    pytest.param('0', False, 0, id='0'),
+    pytest.param('c8', False, 200, id='c8-on-the-decimal-tab'),
+    pytest.param('c8', True, 200, id='C8-hex'),
+    pytest.param('10', True, 16, id='10-hex'),
+    pytest.param('999', True, None, id='999-hex'),
+    pytest.param('g', True, None, id='G-hex'),
+]
+
+
+@pytest.fixture
+def typing_editor():
+    """The running editor, ready to type in a slider's box.
+
+    Yields:
+        TypingEditor: The editor.
+
+    """
+    with running_editor_manager() as manager:
+        editor = TypingEditor(manager)
+        yield editor
+        # As the editor's cleanup does: the AI box may have taken the focus
+        editor.scene.debug_text.deactivate()
+
+
+@pytest.mark.draws_frames
+class TestATypedValueSurvivesEveryWayOutOfTheBox:
+    """However a slider's box is left, it shows the slider's value, and what was typed is it.
+
+    bugs/2026-12-15-clicking-the-canvas-drops-a-typed-slider-value.md. The input is posted to the
+    running editor, and the boxes are read off the screen.
+    """
+
+    @pytest.mark.parametrize('way', WAYS_THAT_COMMIT)
+    def test_leaving_commits_the_typed_value_once(self, typing_editor, way):
+        """200 typed in red is red's value after leaving, reported once, and the box shows it."""
+        editor = typing_editor
+        editor.type_into(editor.scene.red_slider, '200')
+
+        WAYS_THAT_COMMIT[way](editor)
+
+        editor.assert_each_box_shows_its_value()
+        assert editor.scene.red_slider.text_sprite.is_active is False
+        assert editor.scene.red_slider.value == 200
+        assert editor.scene.red_slider.text_sprite.text == (
+            'C8' if way.endswith('hex tab') else '200'
+        )
+        assert editor.changes == [200]
+        assert editor.scene.canvas.active_color[0] == 200
+        assert editor.scene.color_well.active_color == editor.scene.canvas.active_color
+
+    @pytest.mark.parametrize('way', WAYS_THAT_KEEP_EDITING)
+    def test_what_does_not_leave_the_box_keeps_the_text(self, typing_editor, way):
+        """The box still holds 200, not yet the value, and Enter commits it afterwards."""
+        editor = typing_editor
+        box = editor.scene.red_slider.text_sprite
+        editor.type_into(editor.scene.red_slider, '200')
+
+        WAYS_THAT_KEEP_EDITING[way](editor)
+
+        assert (box.is_active, box.text, editor.changes) == (True, '200', [])
+        editor.assert_each_box_shows_its_value()
+        editor.press_and_settle(pygame.K_RETURN)
+        assert editor.changes == [200]
+        editor.assert_each_box_shows_its_value()
+
+    @pytest.mark.parametrize('way', ['click the canvas', 'click the green box', 'Enter', 'Tab'])
+    @pytest.mark.parametrize(('text', 'is_hex', 'committed'), TYPED_TEXTS)
+    def test_invalid_or_unchanged_text_shows_the_old_value_again(
+        self, typing_editor, way, text, is_hex, committed
+    ):
+        """Valid text is committed; empty, invalid or unchanged text reports no change."""
+        editor = typing_editor
+        if is_hex:
+            editor.click(editor.format_tab('%X'))
+        editor.type_into(editor.scene.red_slider, text)
+
+        WAYS_THAT_COMMIT[way](editor)
+
+        editor.assert_each_box_shows_its_value()
+        assert editor.scene.red_slider.text_sprite.is_active is False
+        assert editor.scene.red_slider.value == (255 if committed is None else committed)
+        assert editor.changes == ([] if committed is None else [committed])
+
+    def test_a_press_on_its_own_slider_commits_then_takes_the_sliders_place(self, typing_editor):
+        """The typed value is reported, then the value where the slider was pressed."""
+        editor = typing_editor
+        slider = editor.scene.red_slider
+        editor.type_into(slider, '200')
+
+        editor.click(slider.rect.center)
+
+        editor.assert_each_box_shows_its_value()
+        assert editor.changes == [200, slider.value]
+        assert slider.value != 200
+
+    @pytest.mark.parametrize('place', ['canvas', 'empty place'])
+    def test_a_right_click_samples_over_the_typed_value(self, typing_editor, place):
+        """The sampled color is the player's last word, and every box shows it."""
+        editor = typing_editor
+        editor.type_into(editor.scene.red_slider, '200')
+        position = editor.canvas_point(x=5, y=5) if place == 'canvas' else editor.empty_place()
+
+        editor.press_button(position, button=3)
+
+        editor.assert_each_box_shows_its_value()
+        assert editor.scene.red_slider.text_sprite.is_active is False
+        assert editor.scene.red_slider.value == (255 if place == 'canvas' else 0)
+
+    def test_escape_shows_the_old_value_again(self, typing_editor):
+        """Escape cancels: the value the box had is back, and nothing is reported."""
+        editor = typing_editor
+        editor.type_into(editor.scene.red_slider, '200')
+
+        editor.press_and_settle(pygame.K_ESCAPE)
+
+        editor.assert_each_box_shows_its_value()
+        assert editor.scene.red_slider.text_sprite.is_active is False
+        assert editor.scene.red_slider.value == 255
+        assert editor.changes == []
+
+    def test_the_click_on_the_canvas_paints_the_typed_color_as_one_undo_step(self, typing_editor):
+        """The same click paints with the typed color; undo takes the pixel, not the color."""
+        editor = typing_editor
+        pixel_before = editor.pixel_at(x=5, y=5)
+        steps_before = editor.undo_steps()
+        editor.type_into(editor.scene.red_slider, '200')
+
+        editor.click(editor.canvas_point(x=5, y=5))
+
+        assert editor.pixel_at(x=5, y=5) == (200, 255, 255)
+        assert editor.undo_steps() == steps_before + 1
+        editor.press_with_control(pygame.K_z)
+        assert editor.pixel_at(x=5, y=5) == pixel_before
+        assert editor.undo_steps() == steps_before
+        assert editor.scene.red_slider.value == 200
+
+    def test_a_press_on_a_slider_box_takes_the_keys_from_the_ai_box(self, typing_editor):
+        """The digit typed after the press goes to the slider's box alone."""
+        editor = typing_editor
+        editor.click(editor.scene.debug_text.rect.center)
+        editor.press_key(pygame.K_a)
+
+        editor.type_into(editor.scene.green_slider, '7')
+
+        assert editor.scene.debug_text.text == 'a'
+        assert editor.scene.green_slider.text_sprite.text == '7'
+        editor.assert_each_box_shows_its_value()
+
+
+@pytest.mark.draws_frames
+def test_a_controller_turning_another_slider_leaves_the_typed_text_alone():
+    """The D-pad turns green; 200 typed in red is still being typed, and Enter commits it.
+
+    The change set all four sliders, which ended the typing in red and dropped its text.
+    """
+    pad = stand_in_pad(instance_id=9)
+    with running_editor_with_devices(descriptors=[pad]) as running:
+        editor = TypingEditor(running.manager)
+        running.controller_press(instance_id=9, button=pygame.CONTROLLER_BUTTON_START)
+        slot = editor.scene.multi_controller_manager.get_controller_id(9)
+        editor.scene.mode_switcher.controller_modes[slot].switch_to_mode(
+            ControllerMode.G_SLIDER, clock.elapsed_seconds()
+        )
+        editor.type_into(editor.scene.red_slider, '200')
+
+        running.controller_press(instance_id=9, button=pygame.CONTROLLER_BUTTON_DPAD_LEFT)
+        editor.settle()
+
+        assert editor.scene.green_slider.value == 254
+        assert editor.scene.canvas.active_color == (255, 254, 255, 255)
+        assert editor.scene.red_slider.text_sprite.text == '200'
+        editor.press_and_settle(pygame.K_RETURN)
+        editor.assert_each_box_shows_its_value()
+        assert editor.scene.canvas.active_color == (200, 254, 255, 255)
+
+
+def _edit_a_slider_box(editor: TypingEditor) -> None:
+    """Type in red's box."""
+    editor.type_into(editor.scene.red_slider, '20')
+
+
+def _edit_the_ai_box(editor: TypingEditor) -> None:
+    """Type in the AI box."""
+    editor.click(editor.scene.debug_text.rect.center)
+    editor.press_key(pygame.K_a)
+
+
+def _edit_an_animation_name(editor: TypingEditor) -> None:
+    """Click the film strip's label, which opens its rename box, and type in it."""
+    strip = editor.strip_sprite(editor.animation())
+    label = next(iter(strip.film_strip_widget.animation_layouts.values()))
+    editor.click((strip.rect.x + label.centerx, strip.rect.y + label.centery))
+    assert strip.film_strip_widget.editing_animation is not None
+    editor.press_key(pygame.K_a)
+
+
+TEXT_BOXES = {
+    'slider box': _edit_a_slider_box,
+    'AI box': _edit_the_ai_box,
+    'rename box': _edit_an_animation_name,
+}
+
+
+@pytest.mark.draws_frames
+class TestEscapeInATextBoxOnlyCancelsTheEdit:
+    """bugs/2026-12-16-escape-in-a-text-box-quits-the-game.md."""
+
+    @staticmethod
+    def _is_quitting(editor: TypingEditor) -> bool:
+        """Whether the editor is ending, or asks if it should."""
+        return editor.manager.quit_requested or editor.manager.active_scene is not editor.scene
+
+    @pytest.mark.parametrize('has_unsaved_changes', [False, True], ids=['saved', 'unsaved'])
+    @pytest.mark.parametrize('text_box', TEXT_BOXES)
+    def test_escape_does_not_quit_and_the_next_one_does(
+        self, typing_editor, text_box, has_unsaved_changes
+    ):
+        """The first Escape ends the typing; with no box being edited, Escape quits as before."""
+        editor = typing_editor
+        if has_unsaved_changes:
+            editor.scene.canvas.canvas_interface.set_pixel_at(3, 3, (9, 8, 7, 255))
+        TEXT_BOXES[text_box](editor)
+
+        editor.press_and_settle(pygame.K_ESCAPE)
+
+        assert not self._is_quitting(editor)
+
+        editor.press_and_settle(pygame.K_ESCAPE)
+
+        assert self._is_quitting(editor)
+        assert editor.manager.quit_requested is not has_unsaved_changes
+
+    @pytest.mark.parametrize('text_box', TEXT_BOXES)
+    def test_q_typed_in_a_text_box_does_not_quit(self, typing_editor, text_box):
+        """Q is a letter while typing, not the quit key."""
+        TEXT_BOXES[text_box](typing_editor)
+
+        typing_editor.press_and_settle(pygame.K_q)
+
+        assert not self._is_quitting(typing_editor)
 
 
 class TestSliderModeIndicatorsInTheRealEditor:

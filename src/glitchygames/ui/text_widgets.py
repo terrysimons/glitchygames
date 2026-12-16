@@ -68,7 +68,18 @@ SELECTION_HIGHLIGHT_COLOR = FOCUSED_BORDER_COLOR
 
 
 class TextSprite(BitmappySprite):
-    """A text sprite class."""
+    """A text sprite class.
+
+    It tells its owner what happened through the callback it is given:
+
+    - ``on_leave(text_sprite)``: a press elsewhere took the keyboard focus from the text
+      (``Scene`` calls ``on_focus_lost``). An owner with typed text commits it here, as a slider
+      does with its value box. Without it, losing the focus does nothing more.
+
+    It is a callback, and not a method of a subclass, because a recording knows each sprite by its
+    class's name (glitchygames/tracing.py): a subclass for the slider's value box would make every
+    recording of a game with a slider diverge.
+    """
 
     log = LOG
 
@@ -87,6 +98,7 @@ class TextSprite(BitmappySprite):
         font_size: int | None = None,
         parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        on_leave: Callable[[TextSprite], None] | None = None,
     ) -> None:
         """Initialize the text sprite.
 
@@ -104,6 +116,7 @@ class TextSprite(BitmappySprite):
                 --font-size and --font-dpi scale it
             parent: Parent object
             groups: Sprite groups
+            on_leave: Called with the sprite when a press elsewhere takes its keyboard focus
 
         """
         if groups is None:
@@ -118,6 +131,7 @@ class TextSprite(BitmappySprite):
             focusable=True,
             groups=groups,
         )
+        self.on_leave = on_leave
 
         # Store coordinates
         self._x = x
@@ -145,6 +159,11 @@ class TextSprite(BitmappySprite):
         self._cursor_visible = True
 
         self.update_text(text)
+
+    def on_focus_lost(self) -> None:
+        """Tell the owner: the scene took the keyboard focus from the text."""
+        if self.on_leave is not None:
+            self.on_leave(self)
 
     @property
     def x(self) -> int | float:

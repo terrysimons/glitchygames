@@ -24,6 +24,7 @@ from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
+    UndoingEditor,
     running_editor_manager,
 )
 
@@ -2797,7 +2798,6 @@ class TestOnLeftMouseButtonDownEvent:
             'detect_clicked_slider',
             return_value=mock_editor.green_slider,
         )
-        mocker.patch.object(mock_editor._slider_manager, 'commit_slider_text_boxes')
         mocker.patch.object(
             mock_editor.film_strip_coordinator,
             'is_mouse_in_film_strip_area',
@@ -2816,27 +2816,26 @@ class TestOnLeftMouseButtonDownEvent:
         assert mock_editor.film_strip_drag_start_y == 562
         assert mock_editor.film_strip_drag_start_offset == 3
 
-    def test_only_the_editing_text_boxes_are_committed(self, mock_editor, mocker):
-        """Text boxes not being edited are not committed; the editing alpha text box is."""
-        mock_editor.red_slider.text_sprite.is_active = False
-        mock_editor.blue_slider.text_sprite.is_active = False
-        mock_editor.green_slider.text_sprite.is_active = True
-        mock_editor.alpha_slider.text_sprite.is_active = True
-        mocker.patch.object(mock_editor._slider_manager, 'detect_clicked_slider', return_value=None)
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            'is_mouse_in_film_strip_area',
-            return_value=False,
-        )
-        event = _make_event(pos=(15, 552))
+    @pytest.mark.draws_frames
+    def test_only_the_editing_text_boxes_are_committed(self):
+        """A press commits the alpha text box being edited, and no other."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            scene = editor.scene
+            sliders = (scene.red_slider, scene.green_slider, scene.blue_slider, scene.alpha_slider)
+            changes: list[str] = []
+            for slider in sliders:
+                slider.on_change = lambda changed: changes.append(changed.name)
+            editor.click(scene.alpha_slider.text_sprite.rect.center)
+            for key in (pygame.K_6, pygame.K_4):
+                editor.press_key(key)
 
-        mock_editor.on_left_mouse_button_down_event(event)
+            editor.click(editor.canvas_point(x=5, y=5))
 
-        mock_editor.green_slider.commit_text.assert_called_once_with()
-        mock_editor.alpha_slider.commit_text.assert_called_once_with()
-        mock_editor.red_slider.commit_text.assert_not_called()
-        mock_editor.blue_slider.commit_text.assert_not_called()
-        assert mock_editor.is_dragging_film_strips is False
+            assert changes == ['A']
+            assert [slider.value for slider in sliders] == [255, 255, 255, 64]
+            assert scene.is_dragging_film_strips is False
 
 
 # ===========================================================================

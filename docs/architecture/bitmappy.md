@@ -338,7 +338,8 @@ flowchart TD
 
 Every quit reaches the editor through the engine's hook: `SceneManager.on_quit_event` asks the
 active scene's `agrees_to_quit` before it ends the run (docs/architecture/event_system.md). The
-quits are Esc's or Q's release with no text box active, the window's close button, Cmd+Q on macOS
+quits are Esc's or Q's release (pressed with no text box active: in one, Esc only cancels the
+edit), the window's close button, Cmd+Q on macOS
 (SDL sends the last two as QUIT), and a controller's Back (`on_controller_button_down_event` calls
 `scene_manager.quit()`).
 

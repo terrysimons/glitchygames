@@ -3820,6 +3820,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._screenshot: pygame.Surface | None = None
         # Keys whose key-down reached this scene and are not yet released (record_key_press)
         self._keys_pressed_in_scene: set[int] = set()
+        # The mouse press whose focus change is done (_settle_focus_once)
+        self._press_with_settled_focus: events.MouseButtonEvent | None = None
         self._world_shake_warning_logged: bool = False
         # Logic seconds since this scene started (game_time); the scene manager adds each
         # frame's scene dt before dt_tick
@@ -4304,18 +4306,6 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             if hasattr(sprite, 'is_active') and sprite.is_active
         ]
 
-    def _has_focusable_sprites(self, collided_sprites: list[Any]) -> bool:
-        """Check if any of the collided sprites are focusable.
-
-        Args:
-            collided_sprites: List of sprites that were collided with
-
-        Returns:
-            True if any sprite is focusable, False otherwise
-
-        """
-        return any(hasattr(sprite, 'focusable') and sprite.focusable for sprite in collided_sprites)
-
     def _unfocus_sprites(self, focused_sprites: list[Any]) -> None:
         """Unfocus the given sprites.
 
@@ -4331,32 +4321,70 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
                 sprite.on_focus_lost()
 
     def _handle_focus_management(self, collided_sprites: list[Any]) -> None:
-        """Handle focus management for mouse clicks.
+        """Take the focus from every focused sprite that is not under a mouse press.
+
+        One thing has the keyboard focus: what the player pressed last. A sprite under the press
+        takes the focus itself, in its own press handler.
 
         Args:
             collided_sprites: List of sprites that were collided with
 
         """
-        focused_sprites = self._get_focused_sprites()
+        self._unfocus_sprites([
+            sprite for sprite in self._get_focused_sprites() if sprite not in collided_sprites
+        ])
 
-        # If we clicked outside all sprites that can be focused, unfocus them
-        if not self._has_focusable_sprites(collided_sprites):
-            self.log.debug('Click outside focusable sprites - unfocusing')
-            self._unfocus_sprites(focused_sprites)
+    def _settle_focus_once(
+        self, *, event: events.MouseButtonEvent, collided_sprites: list[Any]
+    ) -> None:
+        """Do a press's focus change in the first of its handlers, and never again for it.
+
+        The mouse manager calls on_mouse_button_down_event, then the button's own handler, with
+        the same event. A sprite that gave another one the focus in the first (a button that opens
+        a text box) must not see it taken away in the second. A scene that overrides the first
+        without calling it gets the change in the second.
+
+        Args:
+            event: The press.
+            collided_sprites: The sprites under it.
+
+        """
+        if event is self._press_with_settled_focus:
+            return
+        self._press_with_settled_focus = event
+        self._handle_focus_management(collided_sprites)
+
+    def has_keyboard_focus(self: Self) -> bool:
+        """Whether something in this scene has the keyboard focus.
+
+        A key pressed then belongs to what has the focus: its release never quits. It is a sprite
+        in ``all_sprites`` whose ``is_active`` is true: a text box being edited, and also a menu
+        item while the mouse button is held on it. A scene that takes keys in something else (a
+        box it keeps out of ``all_sprites``) overrides this.
+
+        Returns:
+            bool: True while a sprite of the scene has the keyboard focus.
+
+        """
+        return bool(self._get_focused_sprites())
 
     def record_key_press(self: Self, *, key: int) -> None:
         """Note that a key-down reached this scene.
 
         SceneManager calls this for every key-down it routes to the active scene, before the
         scene's own on_key_down_event, so subclasses that override that handler are covered.
-        on_key_up_event quits only on the release of a key recorded here. Games never call it;
-        it is public only because the scene manager, another class, calls it.
+        on_key_up_event quits only on the release of a key recorded here. A key pressed while a
+        sprite has the focus is the sprite's and is not recorded: in a text box, Escape's press
+        ends the typing, so by the release nothing is focused and it would quit
+        (bugs/2026-12-16-escape-in-a-text-box-quits-the-game.md). Games never call it; it is public
+        only because the scene manager, another class, calls it.
 
         Args:
             key: The pygame key code.
 
         """
-        self._keys_pressed_in_scene.add(key)
+        if not self.has_keyboard_focus():
+            self._keys_pressed_in_scene.add(key)
 
     def forget_key_presses(self: Self) -> None:
         """Forget every key press recorded by record_key_press.
@@ -4635,7 +4663,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('Currently focused sprites: %s', [type(s).__name__ for s in focused_sprites])
 
         # Handle focus management
-        self._handle_focus_management(collided_sprites)
+        self._settle_focus_once(event=event, collided_sprites=collided_sprites)
 
         # Process the click for collided sprites
         for sprite in collided_sprites:
@@ -4862,7 +4890,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('Currently focused sprites: %s', [type(s).__name__ for s in focused_sprites])
 
         # Handle focus management
-        self._handle_focus_management(collided_sprites)
+        self._settle_focus_once(event=event, collided_sprites=collided_sprites)
 
         # Process the click for collided sprites
         for sprite in collided_sprites:

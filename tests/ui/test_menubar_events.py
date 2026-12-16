@@ -10,6 +10,8 @@ import pygame
 import pytest
 
 from glitchygames import events
+from glitchygames.replay.tools.golden_traces import golden_game
+from glitchygames.scenes import Scene
 from glitchygames.ui import MenuBar, MenuItem
 
 # Test constants
@@ -546,3 +548,53 @@ class TestMenuItemWithoutGroups:
         assert isinstance(first_item.all_sprites, pygame.sprite.LayeredDirty)
         assert first_item.all_sprites is not second_item.all_sprites
         assert first_item.text in first_item.all_sprites
+
+
+class _MenuGame(Scene):
+    """A plain scene with one menu item."""
+
+    NAME = 'Menu'
+
+    def setup(self):
+        """Make the menu item."""
+        super().setup()
+        self.item = MenuItem(
+            x=0, y=0, width=100, height=30, name='FileMenu', groups=self.all_sprites
+        )
+
+    def on_mouse_button_up_event(self, event):
+        """Ignore the generic release: the menu item takes the left button's own."""
+
+
+def _post(manager, event_type, **attributes):
+    """Post an event in a frame of its own, then run one more (a quit is asked for there)."""
+    pygame.event.post(pygame.event.Event(event_type, **attributes))
+    manager.run_frame()
+    manager.run_frame()
+
+
+@pytest.mark.draws_frames
+def test_escape_pressed_while_a_menu_item_is_held_does_not_quit():
+    """The held item has the keyboard focus, so that Escape never quits; the next one does.
+
+    Escape is let go after the item is, when nothing has the focus.
+    bugs/2026-12-16-escape-in-a-text-box-quits-the-game.md.
+    """
+    escape = {'key': pygame.K_ESCAPE, 'mod': 0, 'unicode': '', 'scancode': 0}
+    with golden_game(scene_class=_MenuGame, random_seed=1) as manager:
+        scene = manager.active_scene
+        assert isinstance(scene, _MenuGame)
+        _post(manager, pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=1)
+        assert scene.has_keyboard_focus() is True
+
+        _post(manager, pygame.KEYDOWN, **escape)
+        _post(manager, pygame.MOUSEBUTTONUP, pos=(10, 10), button=1)
+        assert scene.has_keyboard_focus() is False
+        _post(manager, pygame.KEYUP, **escape)
+
+        assert manager.quit_requested is False
+
+        _post(manager, pygame.KEYDOWN, **escape)
+        _post(manager, pygame.KEYUP, **escape)
+
+        assert manager.quit_requested is True

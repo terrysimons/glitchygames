@@ -46,6 +46,8 @@ TAB_FONT_SIZE = 10
 # The value boxes' text size (the default font's 14 filled the 13 pixel rows of the sliders)
 SLIDER_VALUE_FONT_SIZE = 11
 HEX_DIGIT_LETTERS = 'abcdef'
+# The keys that commit the typed value and leave the text box
+COMMIT_KEYS = frozenset({pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_TAB})
 
 
 class ColorChannel(StrEnum):
@@ -114,10 +116,14 @@ class SliderSprite(BitmappySprite):
 
     - ``on_change(slider)``: the player changed the value, by a press or drag on the
       slider, or by typing it. The slider has its new ``value`` already. Setting ``value`` from
-      code calls nothing.
+      code calls nothing, and neither does typing the value the slider has.
     - ``get_input_format()``: returns the text box's format, ``HEX_INPUT_FORMAT`` or
       ``DECIMAL_INPUT_FORMAT``. It is asked each time the value is shown or the typed text is
       read, first while the slider is being built.
+
+    A typed value is committed by Enter (the keypad's too), by Tab, and by a press anywhere else,
+    which takes the focus from the text box (its ``on_leave``). Escape shows the old value again,
+    and so does leaving with text that is no value from 0 to 255.
 
     Without ``on_change`` a change is only logged; without ``get_input_format`` the text box is
     decimal. The slider does nothing after ``on_change`` returns, so it may remove the slider or
@@ -291,6 +297,7 @@ class SliderSprite(BitmappySprite):
             text='0',
             font_size=SLIDER_VALUE_FONT_SIZE,
             background_color=(0, 0, 0),  # Solid black background like color well
+            on_leave=lambda _text_sprite: self.commit_text(),
             groups=groups,
         )
         # Make text sprite interactive for editing
@@ -304,7 +311,7 @@ class SliderSprite(BitmappySprite):
         def handle_text_input(event: HashableEvent) -> None:
             if not self.text_sprite.is_active:
                 return
-            if event.key == pygame.K_RETURN:
+            if event.key in COMMIT_KEYS:
                 self.commit_text()
             elif event.key == pygame.K_ESCAPE:
                 self._restore_original_value()
@@ -342,21 +349,24 @@ class SliderSprite(BitmappySprite):
         self.text_sprite.update_text(self.text_sprite.text)
 
     def commit_text(self) -> None:
-        """Commit the text typed into the text box: the one path for Enter and click-away.
+        """Commit the text typed into the text box: the one path for its keys and for leaving it.
 
-        Valid text sets the value and calls on_change, so the color well and the canvas
-        color follow; empty, unparsable or out-of-range text restores the value the box held
-        when editing began. Either way the text box stops editing.
+        Text that changes the value sets it and calls on_change, so the color well and the canvas
+        color follow. The value the slider already has is only shown again; empty, unparsable or
+        out-of-range text restores the value the box held when editing began. In every
+        case the text box stops editing.
         """
         new_value = parse_channel(self.text_sprite.text, self.input_format)
         if new_value is None:
             self._restore_original_value()
             return
 
+        is_changed = new_value != self._value
         self.value = new_value
         # Update original value for future restorations
         self.original_value = new_value
-        self._report_change()
+        if is_changed:
+            self._report_change()
 
     def _report_change(self) -> None:
         """Call on_change, so the owner can update its color: the last thing a change does."""

@@ -5,7 +5,7 @@
   uses a color the slider's text does not show. The color well, the film strip, the hex and decimal
   tabs and an empty place lose the value too. Enter commits it as it should, and so does a click
   on a slider, another slider's text box, the menu bar or the AI text box.
-- **Status**: Open
+- **Status**: Fixed 2026-12-16
 - **Priority**: Medium. Typing a color and clicking the canvas to paint with it is a natural step.
 - **Reproduction** (2026-12-15, macOS, dummy drivers, real mouse events in the running editor):
   click the red slider's text box (255), type 200, then click one of these:
@@ -33,10 +33,28 @@
 
   Sliders, their text boxes, the menu bar and the AI text box are focusable, so a click on one skips
   step 1, and the commit works. Nothing else in the table is.
+- **Fix** (the owner chose the engine's rule over a fix in the editor or the widget alone):
+  - A press takes the keyboard focus from every sprite not under it, once, before any sprite gets
+    the press (`Scene._handle_focus_management`). It used to spare them all when anything focusable
+    was under it, so two text boxes could take the same key.
+  - `TextSprite.on_focus_lost` calls the sprite's `on_leave`, where the slider commits the typed
+    value. Any scene gets this, not only the editor, whose own commit in its press handler is gone.
+    It is a callback and no subclass (`TextSprite`'s docstring says why).
+  - The keypad's Enter and Tab commit as Enter does. Text that is the value already reports no
+    change, so a value is reported once.
+  - `SliderManager.apply_color` sets only the sliders whose channel changes: a controller or a fader
+    turning one slider used to drop what was being typed in another.
+- **Tests**: `TestATypedValueSurvivesEveryWayOutOfTheBox` in
+  `src/apps/bitmappy/tests/test_bitmappy_slider_manager.py` (the running editor, posted input, the
+  boxes read off the screen) and `TestATypedValueInAnyScene` in `tests/ui/test_ui_sliders.py` (a
+  plain scene). The invariant: however the box is left, it shows the slider's value, and that is
+  what was typed, or the old value after Escape or text that is no value.
 - **Test gap**: `TestClickAwayCommitInTheRealEditor` (BUGS.md #148) clicks only other sliders'
   text boxes, and calls the editor's `on_left_mouse_button_down_event` directly, which skips
   step 1.
-- **Defect class**: two handlers for one event, where the first clears state the second reads.
+- **Defect class**: two handlers for one event, where the first clears state the second reads. The
+  film strip's rename box is left: it is no sprite with the focus, so a click elsewhere neither
+  commits nor ends it (plans/future-work.md).
 - **Reporter**: Found by the review of the widget callbacks work
 - **Date Reported**: 2026-12-15
 - **Files**: `src/glitchygames/scenes/scene.py` (`_handle_focus_management`, `_unfocus_sprites`),

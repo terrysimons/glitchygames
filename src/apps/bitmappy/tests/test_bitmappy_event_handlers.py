@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pygame
 import pytest
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
@@ -453,27 +454,25 @@ class TestOnTabChangeEvent:
 class TestOnLeftMouseButtonDownEvent:
     """Tests for on_left_mouse_button_down_event."""
 
-    def test_deactivates_slider_text_boxes(self, mock_editor, mocker):
-        """Clicking outside sliders deactivates slider text boxes."""
-        mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[])
-        mocker.patch.object(mock_editor._slider_manager, 'detect_clicked_slider', return_value=None)
-        mocker.patch.object(mock_editor._slider_manager, 'commit_slider_text_boxes')
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            'is_mouse_in_film_strip_area',
-            return_value=False,
-        )
-        event = _make_event(pos=(400, 300))
-        mock_editor.on_left_mouse_button_down_event(event)
-        mock_editor._slider_manager.commit_slider_text_boxes.assert_called_once_with(
-            clicked_slider=None
-        )
+    @pytest.mark.draws_frames
+    def test_deactivates_slider_text_boxes(self):
+        """A press on the canvas ends the editing in a slider's text box."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            box = editor.scene.red_slider.text_sprite
+            editor.click(box.rect.center)
+            assert box.is_active is True
+
+            editor.click(editor.canvas_point(x=5, y=5))
+
+            assert box.is_active is False
+            assert box.text == '255'
 
     def test_starts_film_strip_drag(self, mock_editor, mocker):
         """Clicking in film strip area starts drag scrolling."""
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[])
         mocker.patch.object(mock_editor._slider_manager, 'detect_clicked_slider', return_value=None)
-        mocker.patch.object(mock_editor._slider_manager, 'commit_slider_text_boxes')
         mocker.patch.object(
             mock_editor.film_strip_coordinator,
             'is_mouse_in_film_strip_area',
