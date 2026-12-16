@@ -50,7 +50,8 @@ class SceneInterface:
         call still sees the old active scene. Anywhere else it happens at once.
 
         Args:
-            next_scene (SceneInterface | None): The next scene, or None to clear.
+            next_scene (SceneInterface | None): The next scene, or None to end the run (after
+                the frame in progress, if any).
 
         Returns:
             None
@@ -58,7 +59,7 @@ class SceneInterface:
         """
 
     def terminate(self: Self) -> None:
-        """Terminate the scene.
+        """End the run: after the frame in progress, or at once between frames.
 
         Returns:
             None

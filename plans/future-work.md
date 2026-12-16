@@ -239,10 +239,25 @@ local branches are deleted. The decisions made on the way, for the record:
     twice, and the other scene is set up and never cleaned up, while the game is active. Whatever
     its `setup()` started goes on.
   A handler that sets `next_scene` instead works in all three. No workspace game does it. One way
-  out: make the change the release asked for once the hand-back is done. A `stop()` a kept release
-  asks for is honored when `unpause()` in an event resumes the game. As a dialog closes
-  (`switch_to_scene` or `next_scene`) it is overwritten in the same way (run in review): the dialog
-  is cleaned up twice, the voices are released, and the game goes on.
+  out: make the change the release asked for once the hand-back is done. `switch_to_scene(None)`
+  asked for during an `unpause()` in an event is lost the same way; a `stop()` is not, however the
+  takeover closes (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
+- **A transition asked for in the `setup()` of a scene a transition leads to is lost** (found
+  2026-12-15, older than that): a title screen fades to an intro whose `setup()` fades on to the
+  level (a player who turned intros off), and the intro stays (run). `_run_scene_frame`
+  (`scenes/scene.py`) clears `_pending_transition` after `_start_transition` ran that `setup()`, so
+  it clears the new request. One way out: clear it before starting the transition. No workspace game
+  does it.
+- **`sys.exit()` in a game skips its scenes' `cleanup()`** (found 2026-12-15, older than that): the
+  `SystemExit` leaves the frame loop, and `GameEngine.start` shuts pygame down without
+  `end_frames`, so no scene is cleaned up (run from 17 places; none was cleaned up). BUGS.md #52
+  worked around it for Bitmappy's signal handler. What to decide: clean the scenes up on the way out
+  (a `cleanup()` that saves or blocks would then run on a signal's exit too), or only say in the docs
+  that a game ends with `scene_manager.quit()`.
+- **A recording of a run that ended before its first frame replays as diverged** (found 2026-12-15):
+  a game that ends its run in its first `setup()` writes a recording with no frames, and replaying it
+  reports "diverged at frame 0: length recording frames expected 0, got 0", exit status 1, though
+  nothing differs (run). Replaying no frames should match, or such a recording be refused by name.
 - **A delete dialog whose handler raises after Confirm can delete twice** (found 2026-12-15 in
   review): the Delete Frame and Delete Animation dialogs (`ui/dialogs.py`, `on_confirm_event`) run
   the delete callback, then ask for the switch, which a later handler of the same click that raises
@@ -250,14 +265,13 @@ local branches are deleted. The decisions made on the way, for the record:
   callback again (reproduced in both dialogs). Before 2026-12-15 the dialog was already gone, so its
   later handler never ran. It needs a subclass whose handler raises and a caller that survives the
   error; the engine's own dialogs do not raise there.
-- **A `stop()` is lost in an instant replay when its handler then raises** (found 2026-12-15 in
-  review): the error drops what the event asked for, and the playback swallows the error, so the live
+- ~~**A `stop()` is lost in an instant replay when its handler then raises**~~ Settled 2026-12-15: a
+  played scene's `stop()` now ends only the replay, which the error ends too, so nothing is lost
+  (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md). As found in review: the error drops what the event asked for, and the playback swallows the error, so the live
   game goes on. Before 2026-12-15 the run ended. Outside a playback the error itself gets out.
-- **`stop()` in an event handler ends a real frame with `MissingValueError`** (found 2026-12-15 in
-  review, older than that): the scene manager then has no scene, but the frame goes on to draw one
-  ("the scene manager's active scene is missing"). In an instant replay it is logged as "Playback
-  failed" and the run still ends. So `stop()` is not a clean quit from a handler;
-  `scene_manager.quit()` is.
+- ~~**`stop()` in an event handler ends a real frame with `MissingValueError`**~~ Fixed 2026-12-15:
+  `stop()`, `terminate()` and `switch_to_scene(None)` end the run after the frame in progress, from
+  any place (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
 - **The game-over screen guesses which game to restart** (found 2026-12-15 in review, older than
   that): `GameOverScene.play_again` (`scenes/builtin_scenes/game_over_scene.py`) makes a new
   instance of `previous_scene`'s class. A pause screen that calls `game.game_over()` without

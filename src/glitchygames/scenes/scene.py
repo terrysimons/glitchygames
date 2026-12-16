@@ -517,6 +517,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._unpause_asked_for_in_event: Scene | None = None
         self._switch_asked_for_in_event: tuple[Scene | None] | None = None
         self._stop_asked_for_in_event: bool = False
+        # True while switch_to_scene leaves one scene and sets up the next, and while a playback
+        # scope's scenes are cleaned up at its end: a stop asked for then (in a setup() or
+        # cleanup()) tears nothing down, or the rest of the change would undo it
+        self._switch_in_progress: bool = False
 
     def _initialize_supervision(self: Self) -> None:
         """Make the supervision state (``__init__``): supervisors, handlers, control events."""
@@ -1801,12 +1805,16 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         ``active_scene``, and the next event goes to the new one. Asked for twice in one event,
         the last wins, and the earlier scene is never set up (asking for the active scene last
         stays on it). Asked for after ``Scene.unpause``, it is made from the resumed scene, as
-        outside an event. It never replaces a ``stop`` asked for in the event. None is a plain
-        switch, so a later one in the event replaces it: to end the run, call ``quit``. A handler
+        outside an event. It never replaces a ``stop`` asked for in the event. A handler
         that raises after asking drops the switch. What the switch itself raises (the new scene's
         ``setup``) comes out of the engine's event loop, not of this call.
 
         Anywhere else (``dt_tick``, code outside the frame) it switches before it returns.
+
+        None ends the run, as ``stop`` does: after the frame in progress, with the scene active
+        until then. In an event handler it is asked for like any switch, so a later one in the
+        same event replaces it; elsewhere in a frame nothing undoes it. To end the run, a game
+        calls ``quit``.
 
         The parameter keeps SceneInterface's signature, but the active scene must be a Scene
         (or None, which ends the run): the engine reads the attributes Scene declares.
@@ -1825,6 +1833,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                 )
             self._switch_asked_for_in_event = (scene,)
             return
+        if scene is None and (self._frame_in_progress or self._switch_in_progress):
+            self._end_run_after_this_frame()
+            return
         if scene != self.active_scene:
             self.screen_shake.clear()  # Pause, game over and direct switches never inherit a shake
             self.rumble.clear_sustained()  # ...nor leave a controller buzzing
@@ -1833,8 +1844,12 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self._clear_outgoing_scene_pending_switch()
             self._reset_scene_timers()
             self._log_scene_switch(scene)
-            self._leave_current_scene(next_scene=scene)
-            self._activate_new_scene(scene)
+            was_in_progress, self._switch_in_progress = self._switch_in_progress, True
+            try:
+                self._leave_current_scene(next_scene=scene)
+                self._activate_new_scene(scene)
+            finally:
+                self._switch_in_progress = was_in_progress
 
     def unpause_scene(self: Self, *, scene: Scene) -> None:
         """Hand a paused scene back (``Scene.unpause`` calls it; games call that).
@@ -2795,11 +2810,15 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                 own scene was: never cleaned up here.
 
         """
+        was_in_progress, self._switch_in_progress = self._switch_in_progress, True
         try:
             if self.active_scene is not None and self.active_scene is not live_scene:
                 self._cleanup_current_scene()
         finally:
-            self._cleanup_paused_scene()
+            try:
+                self._cleanup_paused_scene()
+            finally:
+                self._switch_in_progress = was_in_progress
 
     def _restore_live_paused_scene(self: Self) -> None:
         """Put the live game's paused scene back behind its pause screen (a scope's end)."""
@@ -2961,25 +2980,39 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         )
 
     def stop(self: Self) -> None:
-        """Stop the game."""
+        """End the run after the frame in progress, without asking the scene (``terminate``).
+
+        A game ends its run with ``quit``, which asks the active scene first
+        (``Scene.agrees_to_quit``). This one no scene can refuse.
+        """
         return self.terminate()
 
     @override
     def terminate(self: Self) -> None:
-        """Terminate the scene manager.
+        """End the run: after the frame in progress, or at once when no frame is running.
 
-        A playback scope in progress ends first (the live game comes back, so its scene is
-        the one torn down) and a requested one is dropped. The live voices are released last,
-        persisting ones too: nothing updates them once the game has ended, and one left playing
-        would play on into whatever the process runs next
+        During a frame, wherever it is called, the frame is finished first: its scene stays
+        active, gets the frame's remaining events, is drawn and recorded. Then the frame loop
+        stops and ``end_frames`` tears the run down. Between frames, and as ``end_frames`` calls
+        it, the run is torn down before this returns; a ``setup()`` or ``cleanup()`` that calls it
+        has its switch finished first. A scene played in a demo or an instant replay ends
+        only that playback (``_end_run_after_this_frame``).
+
+        The teardown: a playback scope in progress ends first (the live game comes back, so its
+        scene is the one torn down) and a requested one is dropped. The live voices are released
+        last, persisting ones too: nothing updates them once the game has ended, and one left
+        playing would play on into whatever the process runs next
         (bugs/2026-11-24-pygame-mixer-frees-a-queued-sound-twice.md).
 
-        Inside an event handler all of it waits until the event is over (``switch_to_scene``). A
+        Inside an event handler it waits until the event is over (``switch_to_scene``). A
         stop once asked for is never lost to another scene: no switch or unpause asked for in the
         same event, by this handler or a later one, replaces it.
         """
         if self._delivering_event:
             self._stop_asked_for_in_event = True
+            return
+        if self._frame_in_progress or self._switch_in_progress:
+            self._end_run_after_this_frame()
             return
         self._requested_playback = None
         self._playback_requesting_scene = None
@@ -2987,6 +3020,23 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._end_instant_replay_journal()
         self.switch_to_scene(None)
         self.release_live_voices()
+
+    def _end_run_after_this_frame(self: Self) -> None:
+        """Have the frame loop stop once the frame in progress is over, asking no scene.
+
+        The rest of the frame needs its scene, so nothing is torn down here
+        (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md). Asked by a playback
+        scope's own scene it ends the playback, not the player's game, as that scene's ``quit``
+        does (glitchygames/replay/playback.py, rule 4); a supervisor or handler of the live game
+        that asks while a scope plays ends the run.
+        """
+        if not self._added_by_scope_code():
+            self.quit_requested = True
+            return
+        session = self._playback_session
+        # No session: the scope is already ending (its scene's cleanup asked)
+        if session is not None and session.sources.end_reason is None:
+            session.sources.end_reason = 'recording_quit'
 
     def quit(self: Self) -> None:
         """Quit the game."""
