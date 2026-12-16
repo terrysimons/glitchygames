@@ -237,8 +237,20 @@ local branches are deleted. The decisions made on the way, for the record:
 - **Key repeat on a pause screen or dialog leaves the game's key held** (found 2026-12-16, reproduced): a
   takeover takes the repeat of a key the game held for a press of its own, so it never keeps the
   release, and the game walks on after the resume. It needs `pygame.key.set_repeat` on, which a focused
-  text input turns on. `SceneManager` knows which presses a scene got (`PressesAroundTransitions`), so
-  `Scene.keep_input_for_scene_behind` could ask it.
+  text input turns on.
+  - One record of who was given each press (nobody, a takeover, a scene), in place of
+    `PressesAroundTransitions` and the takeover's own set, fixes it. Tried 2026-12-16: 32 cases of
+    `TestEveryHandBackEndsInTheDevicesRealState` (`pushed-during`) then fail. They press a button that
+    is already down, which is key repeat or no real input, and expect the press to be the takeover's.
+    The owner decides whether those cases change.
+  - The same record would stop a lone release: pressed on one pause screen and let go on the next one,
+    a button's release is kept for the game, which never had the press.
+- **A key that repeats in a ride ends a demo early** (found 2026-12-16 in review, reproduced; new with the
+  fix above): held since before the scene the playback starts at, it repeats in a ride that scene
+  starts. The playback does not know it was held, so it drops the release the live scene got, and
+  diverges. The scene's start would have to hold the keys held then too.
+- **A pause screen over a pause screen never resumes the game** (found 2026-12-16, reproduced, a strict
+  xfail): bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md.
 - **A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run on
   the same scene manager** (found 2026-12-16 in review): `SceneManager.begin_run` does not clear
   `_motion_held_during_transition`, so the next run's first transition would deliver it. By reading,

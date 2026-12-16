@@ -33,8 +33,11 @@
   - A scene's recorded start (`FirstLogicFrame.presses_dropped_before`) holds the controls still down whose
     press was dropped. Without it, an instant replay of a scene entered with a key pressed in the ride
     got the release the live scene did not, and diverged.
-- **Tests**: the 9 cases above, `TestAReleaseGoesWhereItsPressWent` (same file), one in
-  `TestAScopeEndsDuringItsOwnRide` and one in `TestInstantReplay`. The invariant
+  - That field is written only when there are such controls: an engine from before it refuses a start that
+    has it, so it starts no demo or instant replay there.
+- **Tests**: the 9 cases above, `TestAReleaseGoesWhereItsPressWent` and
+  `TestARideReplays::test_a_press_let_go_after_the_ride_replays_without_divergence` (same file), one in
+  `TestAScopeEndsDuringItsOwnRide`, one in `TestInstantReplay` and `TestThePressesDroppedBeforeAScene`. The invariant
   (`test_random_input_around_rides_never_splits_a_press_from_its_release`): over random presses,
   repeats and releases with rides in between, the games get exactly the presses no ride dropped and
   their releases.

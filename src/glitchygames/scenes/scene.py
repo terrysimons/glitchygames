@@ -111,7 +111,7 @@ if TYPE_CHECKING:
         PlaybackRequest,
         PlaybackSession,
     )
-    from glitchygames.scene_start import SceneStart
+    from glitchygames.scene_start import PressedControl, SceneStart
     from glitchygames.screen_fit import FitScreen
     from glitchygames.sources import RedeliveredEvent
     from glitchygames.supervision import Supervisor
@@ -223,9 +223,7 @@ _TAKEOVER_INPUT_EVENT_CLASSES: tuple[type[TakeoverInputEvent], ...] = (
 )
 
 
-def _pressed_control(
-    *, event: TakeoverInputEvent | pygame.event.Event
-) -> tuple[str, int | None, int]:
+def _pressed_control(*, event: TakeoverInputEvent | pygame.event.Event) -> PressedControl:
     """Return which key or button a press or release is: its layer, its device and its number.
 
     A press and its release give the same answer, so a takeover tells the releases of presses it
@@ -254,27 +252,32 @@ class PressesAroundTransitions:
     or the control would stay held (BUGS.md #55). Bug record:
     bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md.
 
-    Every key, mouse button and gamepad button event of a run goes through ``drops``, in order.
-    A control whose device is unplugged may stay noted: SDL never gives an instance id twice.
+    Every key, mouse button and gamepad button event of a run goes through ``drops_release``, in
+    order. A control whose device is unplugged may stay noted: SDL never gives an instance id
+    twice.
     """
 
-    def __init__(self: Self, *, dropped: Sequence[tuple[str, int | None, int]] = ()) -> None:
+    def __init__(self: Self, *, dropped: Sequence[PressedControl] = ()) -> None:
         """Start with nothing down but what a transition dropped the press of.
 
         Args:
             dropped: Those controls (a playback starts at a scene that began with them down).
 
         """
-        self._given_to_a_scene: set[tuple[str, int | None, int]] = set()
-        self._dropped: set[tuple[str, int | None, int]] = set(dropped)
+        self._given_to_a_scene: set[PressedControl] = set()
+        self._dropped: set[PressedControl] = set(dropped)
 
     @property
-    def dropped(self: Self) -> tuple[tuple[str, int | None, int], ...]:
+    def dropped(self: Self) -> tuple[PressedControl, ...]:
         """The controls still down whose press a transition dropped, in a fixed order."""
         return tuple(sorted(self._dropped, key=str))
 
-    def drops(self: Self, *, event: pygame.event.Event, is_transition_playing: bool) -> bool:
-        """Note a press or release, and report whether the scene must not get it.
+    def drops_release(
+        self: Self, *, event: pygame.event.Event, is_transition_playing: bool
+    ) -> bool:
+        """Note a press or release, and report whether it is the release of a dropped press.
+
+        Which presses a transition drops is ``is_discarded_during_transition``'s to say.
 
         A press of a control a scene holds is key repeat, not a new press: its release is still
         the scene's. A key pressed during a transition that repeats after it is pressed in the
@@ -285,8 +288,7 @@ class PressesAroundTransitions:
             is_transition_playing: Whether the frame is a transition's.
 
         Returns:
-            True for a press during a transition and for the release of one, False for anything
-            else (an event that is no press or release included).
+            True for the release of a press a transition dropped, False for anything else.
 
         """
         if event.type in TAKEOVER_PRESS_EVENT_TYPES:
@@ -296,7 +298,7 @@ class PressesAroundTransitions:
                 self._given_to_a_scene.add(control)
             elif control not in self._given_to_a_scene:
                 self._dropped.add(control)
-            return is_transition_playing
+            return False
         if event.type not in TAKEOVER_RELEASE_EVENT_TYPES:
             return False
         control = _pressed_control(event=event)
@@ -3347,7 +3349,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             True only for the release of a press a transition dropped.
 
         """
-        return self._presses_around_transitions.drops(event=event, is_transition_playing=False)
+        return self._presses_around_transitions.drops_release(
+            event=event, is_transition_playing=False
+        )
 
     def _process_transition_events(self) -> None:
         """Drain the event queue during a transition frame.
@@ -3398,10 +3402,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                     held_events=self._motion_held_during_transition,
                 )
             )
-        is_dropped_release_or_press = self._presses_around_transitions.drops(
+        is_dropped_release = self._presses_around_transitions.drops_release(
             event=event, is_transition_playing=True
         )
-        return is_dropped_release_or_press or is_discarded_during_transition(event)
+        return is_dropped_release or is_discarded_during_transition(event)
 
     def _render_scene(self) -> None:
         """Render the active scene."""
@@ -5374,7 +5378,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # the input this scene is handed is kept, and the presses this scene saw meanwhile, whose
         # releases are its own (next_scene, keep_input_for_scene_behind)
         self._scene_behind: Scene | None = None
-        self._presses_seen_while_taking_over: set[tuple[str, int | None, int]] = set()
+        self._presses_seen_while_taking_over: set[PressedControl] = set()
         # The event last looked at: one mouse release reaches a scene through several handlers
         # (the button's own and the generic one), and is kept once
         self._input_last_seen_while_taking_over: object = None
@@ -5461,7 +5465,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             self._input_kept_while_away = []
             self._device_changes_kept_while_away = []
             self._kept_arrival_order = {}
-            presses_seen: set[tuple[str, int | None, int]] = set()
+            presses_seen: set[PressedControl] = set()
             self.on_takeover_begins()
         scene_behind._takeover_waited_behind = takeover
         takeover._scene_behind = scene_behind

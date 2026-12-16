@@ -11,7 +11,8 @@ Usage:
 
 Input while a transition plays: keys and buttons pressed then do nothing, nor does letting them
 go, then or later. Ones held since before are released in the new scene at once. A stick, trigger
-or hat still pushed as it ends acts in the new scene from its first frame
+or hat still pushed as it ends acts in the new scene from its first frame. Polled input
+(``current_input()``) is the device's own state throughout: a key pressed then reads as down
 (docs/architecture/event_system.md, "What an arriving scene receives after a transition").
 """
 

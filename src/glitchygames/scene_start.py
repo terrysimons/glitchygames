@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import copy
 import json
+import operator
 from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
@@ -101,6 +102,11 @@ if TYPE_CHECKING:
     from glitchygames.state.manager import SaveManager
 
 
+# A key or button: its layer ('key', 'mouse', 'joystick', 'controller'), its device's instance id
+# (None for the keyboard and mouse) and its number
+type PressedControl = tuple[str, int | None, int]
+
+
 class FirstLogicFrame(BaseModel):
     """The state a scene's first logic frame began in (read-only; rule 7).
 
@@ -114,9 +120,9 @@ class FirstLogicFrame(BaseModel):
         arrived_by_transition: True when the scene arrived by a transition (its arrival step
             ran a ``dt_tick`` on it and snapped its camera).
         presses_dropped_before: The keys and buttons still down whose press a transition dropped
-            (each as its layer, device and number: ``PressesAroundTransitions``,
-            glitchygames/scenes/scene.py): the scene does not get their releases, so a playback
-            that starts here does not give them to it either. None in an older recording.
+            (``PressesAroundTransitions``, glitchygames/scenes/scene.py): the scene does not get
+            their releases, so a playback that starts here does not give them to it either.
+            Written only when there are some; empty for a recording without it.
 
     """
 
@@ -127,11 +133,12 @@ class FirstLogicFrame(BaseModel):
     fps_event_seconds: float
     earlier_internal_event_count: int = Field(ge=0)
     arrived_by_transition: bool
-    presses_dropped_before: tuple[tuple[str, int | None, int], ...] = ()
+    # Written only when not empty, so an engine from before the field reads every other start
+    presses_dropped_before: tuple[PressedControl, ...] = Field(default=(), exclude_if=operator.not_)
 
     @field_serializer('presses_dropped_before')
     def _presses_as_json_lists(
-        self: Self, presses: tuple[tuple[str, int | None, int], ...]
+        self: Self, presses: tuple[PressedControl, ...]
     ) -> list[list[str | int | None]]:
         """Write the presses as JSON holds them, so a start equals itself read back.
 
@@ -352,7 +359,7 @@ class SceneStartCapture:
         *,
         fps_event_seconds: float,
         earlier_internal_event_count: int,
-        presses_dropped_before: tuple[tuple[str, int | None, int], ...],
+        presses_dropped_before: tuple[PressedControl, ...],
     ) -> None:
         """Complete the start with the state its first logic frame begins in (rule 7).
 

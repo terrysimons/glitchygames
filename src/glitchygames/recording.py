@@ -74,7 +74,9 @@ built by the same functions (``event_batch_records``, ``recorded_frame``).
   ``arguments``,
   ``construction_random_states``, ``construction_frame_clock_seconds``,
   ``setup_random_states``, ``setup_frame_clock_seconds``, ``saves`` and
-  ``first_logic_frame``; glitchygames/scene_start.py), written on the scene's first logic frame
+  ``first_logic_frame``, whose ``presses_dropped_before`` is written only when not empty: an
+  engine from before it starts no in-game playback at a scene start that has it;
+  glitchygames/scene_start.py), written on the scene's first logic frame
   (the first frame whose ``dt_tick`` runs on it: frame 0 for the scene set up before the first
   frame, the frame after a ``next_scene`` switch, the first frame after a transition's ride;
   scene_start.py rule 7), once per scene: resuming it from the pause screen does not write it

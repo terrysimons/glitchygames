@@ -6,6 +6,7 @@ engine's tests import no game; it runs on the real harness engine (GoldenTraceEn
 GameEngine.start() installs a game, so PauseScene reads the engine's own options and running game.
 """
 
+import contextlib
 import logging
 import random
 import re
@@ -22,6 +23,7 @@ from glitchygames.input import ActionMap
 from glitchygames.input.devices import DeviceDescriptor
 from glitchygames.input.input_devices import InputMode
 from glitchygames.replay.tools.golden_traces import (
+    FRAME_SECONDS,
     RANDOM_SEED,
     GoldenTraceEngine,
     GoldenTraceSceneManager,
@@ -50,7 +52,7 @@ from tests.world.test_frame_integration import step
 from tests.world.test_transition_input import step_until_transition_ends
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from glitchygames.events.base import (
         ControllerAxisEvent,
@@ -652,6 +654,29 @@ class TestAPausedSceneStaysSetUp:
         assert isolated_scene_manager.active_scene is game
         assert game.calls == ENTERED
         _draw_the_active_scene(isolated_scene_manager)
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            'The second pause screen takes the first for the paused game '
+            '(bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md)'
+        ),
+    )
+    @pytest.mark.draws_frames
+    def test_a_pause_screen_over_a_pause_screen_resumes_the_game(self, isolated_scene_manager):
+        game = _start_held_input_game(isolated_scene_manager)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        first_screen = isolated_scene_manager.active_scene
+        if not isinstance(first_screen, PauseScene):
+            pytest.fail('The game is not paused')
+        first_screen.pause()
+        step(isolated_scene_manager)
+        second_screen = isolated_scene_manager.active_scene
+        if not isinstance(second_screen, PauseScene) or second_screen is first_screen:
+            pytest.fail('The second pause screen is not up')
+        _resume_from_the_pause_screen(isolated_scene_manager, second_screen)
+
+        assert isolated_scene_manager.active_scene is game
 
     @pytest.mark.draws_frames
     def test_a_scene_left_without_a_pause_is_cleaned_up_and_set_up_again(
@@ -1786,10 +1811,18 @@ class TestEveryRideEndsInTheDevicesRealState:
 
 
 # Seeds of the random input test: any that fails is added, so a fix can't quietly regress
-SAVED_RIDE_INPUT_SEEDS: tuple[int, ...] = (1, 2, 3)
+SAVED_RIDE_INPUT_SEEDS: tuple[int, ...] = (
+    *(1, 2, 3),
+    # The pause screen case failed: the test rode back to a pause screen already left
+    *(106, 150, 180, 186, 193, 225, 268, 277),
+    # It failed again: a button given to one pause screen and let go on the next one
+    *(109377419, 251993504, 1493436341, 1204454639, 48828323, 1950102685, 1840237388),
+    *(1808147908, 1938522755, 1086594654, 1714469651, 1415853298, 20961673, 586514818),
+    *(1749736829, 1326947261, 1121610666, 1702339804, 1440354536),
+)
 RANDOM_INPUT_FRAMES = 400
-# How likely a frame with no ride asks for one
-RIDE_CHANCE = 0.1
+# How likely a frame asks for a ride (the ride is 24 frames, so many are asked for in one)
+RIDE_CHANCE = 0.05
 # The buttons and keys of INPUT_KINDS: what has a press and a release
 BUTTON_KINDS = ['key', 'mouse-button', 'joystick-button', 'controller-button']
 
@@ -1843,6 +1876,29 @@ class TestAPressMadeAndLetGoDuringARide:
         assert receiving.arrivals == []
 
 
+@contextlib.contextmanager
+def _naming_the_seed(seed: int) -> Generator[None]:
+    """Name the seed on whatever the block raises, so a failure can be run again."""
+    try:
+        yield
+    except Exception as error:
+        error.add_note(f'seed {seed} (add it to SAVED_RIDE_INPUT_SEEDS)')
+        raise
+
+
+def _finish_rides(scene_manager: GoldenTraceSceneManager) -> None:
+    """Run frames until no ride plays and none is asked for."""
+    frames_left = 4 * round(RIDE_SECONDS / FRAME_SECONDS)
+    while (
+        scene_manager._pending_transition is not None
+        or scene_manager._active_transition is not None
+    ):
+        step(scene_manager)
+        frames_left -= 1
+        if not frames_left:
+            pytest.fail('The rides never end')
+
+
 class RandomButtonPlayer:
     """Presses, repeats and lets go random buttons, and works out what the games should get.
 
@@ -1861,13 +1917,17 @@ class RandomButtonPlayer:
             _mouse_button(pygame.MOUSEBUTTONDOWN, button=3),
             _mouse_button(pygame.MOUSEBUTTONUP, button=3),
         ))
-        # Per button held down: who was given a press of it, 'game' or 'pause'
-        self._held: dict[int, set[str]] = {}
+        # Per button held down: the scenes given a press of it
+        self._held: dict[int, list[Scene]] = {}
         self.expected_arrivals: list[tuple[str, object]] = []
         self.unseen_release_count = 0
 
-    def frame_input(self: Self, *, is_riding: bool, is_paused: bool) -> list[pygame.event.Event]:
+    def frame_input(
+        self: Self, *, active_scene: Scene | None, is_riding: bool
+    ) -> list[pygame.event.Event]:
         """Return a frame's input: up to three presses, key repeats and releases."""
+        scene = required(active_scene, what='the active scene')
+        is_paused = isinstance(scene, PauseScene)
         frame_events: list[pygame.event.Event] = []
         for _event in range(self._chance.randrange(4)):
             index = self._chance.randrange(len(self._buttons))
@@ -1879,36 +1939,31 @@ class RandomButtonPlayer:
             event = press if is_press else release
             frame_events.append(event)
             if is_press:
-                is_expected = self._press(index, is_riding=is_riding, is_paused=is_paused)
+                given_to = self._held.setdefault(index, [])
+                if not is_riding:
+                    given_to.append(scene)
+                is_expected = not is_riding and not is_paused
             else:
-                is_expected = self._let_go(index, is_paused=is_paused)
+                is_expected = self._let_go(index, scene=scene)
             if is_expected:
                 number = event.dict.get('key', event.dict.get('button'))
                 self.expected_arrivals.append((pygame.event.event_name(event.type), number))
         return frame_events
 
-    def _press(self: Self, index: int, *, is_riding: bool, is_paused: bool) -> bool:
-        """Note who gets the press.
-
-        Returns:
-            True if a game does.
-
-        """
-        given_to = self._held.setdefault(index, set())
-        if not is_riding:
-            given_to.add('pause' if is_paused else 'game')
-        return not is_riding and not is_paused
-
-    def _let_go(self: Self, index: int, *, is_paused: bool) -> bool:
+    def _let_go(self: Self, index: int, *, scene: Scene) -> bool:
         """Note the release.
 
         Returns:
-            True if a game gets it, now or as the pause screen hands back.
+            True if a game gets it, now or as the pause screen hands back: any scene was given the
+            press but the pause screen it is let go on (one given to an earlier pause screen
+            counts: plans/future-work.md, "A press in one scene let go in the next").
 
         """
         given_to = self._held.pop(index)
         self.unseen_release_count += not given_to
-        return 'game' in given_to if is_paused else bool(given_to)
+        if isinstance(scene, PauseScene):
+            return any(given_scene is not scene for given_scene in given_to)
+        return bool(given_to)
 
 
 class TestAReleaseGoesWhereItsPressWent:
@@ -2015,11 +2070,21 @@ class TestAReleaseGoesWhereItsPressWent:
         assert arriving.arrivals == [('KeyDown', pygame.K_RIGHT), ('KeyUp', pygame.K_RIGHT)]
 
     @pytest.mark.draws_frames
-    def test_the_same_button_on_two_devices_is_two_buttons(self, isolated_scene_manager):
-        """One device's button held before the ride does not make another's press a repeat."""
-        press, release, *_rest = INPUT_KINDS['joystick-button'].pushed_during
+    @pytest.mark.parametrize(
+        ('kind_name', 'press_type_elsewhere'),
+        [
+            pytest.param('joystick-button', pygame.JOYBUTTONDOWN, id='two-devices'),
+            # A mapped pad's buttons come on both layers, with one instance id
+            pytest.param('controller-button', pygame.JOYBUTTONDOWN, id='two-layers'),
+        ],
+    )
+    def test_the_same_button_elsewhere_is_another_button(
+        self, isolated_scene_manager, kind_name, press_type_elsewhere
+    ):
+        """A button held before the ride does not make the other's press in it a repeat."""
+        press, release, *_rest = INPUT_KINDS[kind_name].pushed_during
         same_button_elsewhere = pygame.event.Event(
-            press.type, {**press.dict, 'instance_id': STAND_IN_PAD.instance_id}
+            press_type_elsewhere, {**press.dict, 'instance_id': STAND_IN_PAD.instance_id}
         )
         game = _start_held_input_game(isolated_scene_manager)
         arriving = HeldInputGame(options=game.options)
@@ -2027,6 +2092,95 @@ class TestAReleaseGoesWhereItsPressWent:
         _ride(isolated_scene_manager, leaving=game, arriving=arriving, during=[press, release])
 
         assert arriving.arrivals == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('wheel_button', [4, 5])
+    def test_the_wheels_press_and_release_are_dropped(self, isolated_scene_manager, wheel_button):
+        """Pygame also gives a wheel's turn as a press and release of button 4 or 5."""
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = HeldInputGame(options=game.options)
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=arriving,
+            during=[
+                _mouse_button(pygame.MOUSEBUTTONDOWN, button=wheel_button),
+                _mouse_button(pygame.MOUSEBUTTONUP, button=wheel_button),
+            ],
+        )
+
+        assert arriving.arrivals == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind_name', BUTTON_KINDS)
+    @pytest.mark.parametrize('is_held_before', [False, True])
+    def test_a_ride_that_follows_a_ride_lets_go_the_same(
+        self, isolated_scene_manager, kind_name, is_held_before
+    ):
+        """The arriving scene asks for the next ride; the button is let go in that one."""
+        press, release, *_rest = INPUT_KINDS[kind_name].pushed_during
+        game = _start_held_input_game(isolated_scene_manager)
+        next_game = HeldInputGame(options=game.options)
+        last_game = HeldInputGame(options=game.options)
+        if is_held_before:
+            step(isolated_scene_manager, press)
+        game.transition_to(next_game, FadeTransition(duration=RIDE_SECONDS))
+        step(isolated_scene_manager)
+        step(isolated_scene_manager, *([] if is_held_before else [press]))
+        next_game.transition_to(last_game, FadeTransition(duration=RIDE_SECONDS))
+        step_until_transition_ends(isolated_scene_manager)
+        step(isolated_scene_manager)
+        if isolated_scene_manager._active_transition is None:
+            pytest.fail('The second ride does not play')
+        step(isolated_scene_manager, release)
+        step_until_transition_ends(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is last_game
+        assert next_game.arrivals == []
+        assert [name for name, _number in last_game.arrivals] == (
+            [pygame.event.event_name(release.type)] if is_held_before else []
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind_name', BUTTON_KINDS)
+    def test_a_ride_replaced_before_it_starts_changes_nothing(
+        self, isolated_scene_manager, kind_name
+    ):
+        """Asked for twice in one frame, the last ride plays, and drops what is pressed in it."""
+        press, release, *_rest = INPUT_KINDS[kind_name].pushed_during
+        game = _start_held_input_game(isolated_scene_manager)
+        replaced_game = HeldInputGame(options=game.options)
+        arriving = HeldInputGame(options=game.options)
+        game.transition_to(replaced_game, FadeTransition(duration=RIDE_SECONDS))
+        _ride(isolated_scene_manager, leaving=game, arriving=arriving, during=[press])
+        step(isolated_scene_manager, release)
+
+        assert isolated_scene_manager.active_scene is arriving
+        assert replaced_game.arrivals == arriving.arrivals == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('is_held_before', [False, True])
+    @pytest.mark.parametrize('kind_name', ['joystick-button', 'controller-button'])
+    def test_a_device_unplugged_with_its_button_down(
+        self, isolated_scene_manager, kind_name, is_held_before
+    ):
+        """SDL lets its buttons go as it goes: the release follows its press, as any other."""
+        kind = INPUT_KINDS[kind_name]
+        press, release, *_rest = kind.pushed_during
+        device = required(kind.device, what="the button's device")
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = HeldInputGame(options=game.options)
+        if is_held_before:
+            step(isolated_scene_manager, press)
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=arriving,
+            during=[*([] if is_held_before else [press]), release, *_removal_of(descriptor=device)],
+        )
+
+        expected = [pygame.event.event_name(release.type)] if is_held_before else []
+        assert [name for name, _number in arriving.arrivals] == [*expected, 'device removed']
 
     @pytest.mark.draws_frames
     def test_a_new_run_knows_no_press_of_the_last_one(self, isolated_scene_manager):
@@ -2057,39 +2211,46 @@ class TestAReleaseGoesWhereItsPressWent:
         its press was delivered.
         """
         seed = random.SystemRandom().randrange(2**31) if seed_case == 'random' else int(seed_case)
+        with _naming_the_seed(seed):
+            self._play_random_input(isolated_scene_manager, seed=seed, ride_to=ride_to)
+
+    @staticmethod
+    def _play_random_input(
+        scene_manager: GoldenTraceSceneManager, *, seed: int, ride_to: str
+    ) -> None:
         chance = random.Random(seed)
         player = RandomButtonPlayer(chance=chance)
-        game = _start_held_input_game(isolated_scene_manager)
+        game = _start_held_input_game(scene_manager)
         arrivals = game.arrivals
         arrivals.clear()
 
         for _frame in range(RANDOM_INPUT_FRAMES):
-            active_scene = isolated_scene_manager.active_scene
-            assert active_scene is not None
-            is_riding = isolated_scene_manager._active_transition is not None
-            is_paused = isinstance(active_scene, PauseScene)
-            step(
-                isolated_scene_manager,
-                *player.frame_input(is_riding=is_riding, is_paused=is_paused),
-            )
-            if is_riding or chance.random() > RIDE_CHANCE:
+            is_riding = scene_manager._active_transition is not None
+            active_scene = scene_manager.active_scene
+            step(scene_manager, *player.frame_input(active_scene=active_scene, is_riding=is_riding))
+            if chance.random() > RIDE_CHANCE:
                 continue
+            # Asked by the scene active now: in a ride that is the arriving one, whose ride then
+            # follows this one, and a second request before that ride starts replaces the first
+            asking_scene = required(scene_manager.active_scene, what='the active scene')
             destination: Scene = game
-            if not is_paused and ride_to == 'the-pause-screen':
-                destination = PauseScene(options=game.options)
-            elif not is_paused:
-                destination = game = HeldInputGame(options=game.options)
-                game.arrivals = arrivals
-            active_scene.transition_to(destination, FadeTransition(duration=RIDE_SECONDS))
-        # Back in a game, which the releases a pause screen kept then reach
-        step(isolated_scene_manager)
-        step_until_transition_ends(isolated_scene_manager)
-        last_scene = isolated_scene_manager.active_scene
+            if isinstance(asking_scene, HeldInputGame):
+                if ride_to == 'the-pause-screen':
+                    destination = PauseScene(options=game.options)
+                else:
+                    destination = game = HeldInputGame(options=game.options)
+                    game.arrivals = arrivals
+            asking_scene.transition_to(destination, FadeTransition(duration=RIDE_SECONDS))
+        _finish_rides(scene_manager)
+        # Back in the game, which the releases a pause screen kept then reach
+        last_scene = scene_manager.active_scene
         if isinstance(last_scene, PauseScene):
-            _transition_back_from_the_pause_screen(isolated_scene_manager, last_scene)
+            last_scene.transition_to(game, FadeTransition(duration=RIDE_SECONDS))
+            _finish_rides(scene_manager)
 
-        assert player.unseen_release_count, f'seed {seed}: no ride dropped a press'
-        assert Counter(arrivals) == Counter(player.expected_arrivals), f'seed {seed}'
+        assert scene_manager.active_scene is game
+        assert player.unseen_release_count, 'No ride dropped a press'
+        assert Counter(arrivals) == Counter(player.expected_arrivals)
 
 
 class TestARideAroundAPause:

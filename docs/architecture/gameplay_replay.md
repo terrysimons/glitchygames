@@ -277,7 +277,8 @@ rebuild a scene from its start: the scene's first logic frame (the first frame w
 runs on it) carries its `scene_start` (its class's module and qualified name, so two loaded
 scenes of the same name are told apart, `replay_arguments()`, every random stream's
 state and the frame clock as its `__init__` began and again as its first `setup()` began, the
-saves as they were before its `__init__` ran, and the state its first logic frame began in;
+saves as they were before its `__init__` ran, and the state its first logic frame began in, with
+the keys and buttons still down whose press a transition dropped, when there are any;
 `src/glitchygames/scene_start.py`). A playback starts there. Frame 0 holds the first scene's start when the run was started
 with `--record-trace` (or `--rebaseline`). Starts are captured only while they can be used
 (recording, playback, or a scene that opts into instant replay), so live play pays nothing. A
