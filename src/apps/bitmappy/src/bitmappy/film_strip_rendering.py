@@ -169,7 +169,9 @@ class FilmStripRendering:
             )
 
         # Draw frame number at the bottom center
-        self._draw_frame_number(frame_surface, animation_name, frame_index)
+        self._draw_frame_number(
+            surface=frame_surface, animation_name=animation_name, frame_index=frame_index
+        )
 
         # Draw onion skinning indicator
         self._draw_onion_skinning_indicator(frame_surface, animation_name, frame_index)
@@ -192,7 +194,9 @@ class FilmStripRendering:
         """Draw the frame number at the bottom center of the frame."""
         # Thumbnail text is decoration: a font failure must never stop the film strip drawing
         try:
-            self._render_frame_number(surface, animation_name, frame_index)
+            self._render_frame_number(
+                surface=surface, animation_name=animation_name, frame_index=frame_index
+            )
         except Exception:
             # Log font rendering failures
             LOG.exception('Font rendering failed')

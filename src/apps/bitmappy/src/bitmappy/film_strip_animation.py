@@ -33,6 +33,18 @@ class FilmStripAnimation:
         """
         self.widget = widget
 
+    def refresh_preview_frame_durations(self) -> None:
+        """Read every animation's frame durations again, for the previews to play them.
+
+        The one place the previews' durations are set: initializing the previews calls it, and so
+        does anything that changes a frame's duration (a paste, its undo and its redo), without
+        restarting the previews.
+        """
+        if not self.widget.animated_sprite:
+            return
+        for anim_name, frames in self.widget.animated_sprite.animations.items():
+            self.widget.preview_frame_durations[anim_name] = [frame.duration for frame in frames]
+
     def initialize_preview_animations(self) -> None:
         """Initialize animation timing for all previews."""
         LOG.debug('FilmStripWidget: _initialize_preview_animations called')
@@ -76,18 +88,8 @@ class FilmStripAnimation:
                 anim_name,
             )
 
-            # Extract frame durations
-            frame_durations: list[float] = []
-            for i, frame in enumerate(frames):
-                # Every SpriteFrame has its duration
-                frame_durations.append(frame.duration)
-                LOG.debug('FilmStripWidget: Frame %s duration: %s', i, frame.duration)
-            self.widget.preview_frame_durations[anim_name] = frame_durations
-            LOG.debug(
-                "FilmStripWidget: Animation '%s' frame durations: %s",
-                anim_name,
-                frame_durations,
-            )
+        # The durations the previews play each frame for
+        self.refresh_preview_frame_durations()
 
         LOG.debug('FilmStripWidget: Preview animation initialization complete')
         LOG.debug(

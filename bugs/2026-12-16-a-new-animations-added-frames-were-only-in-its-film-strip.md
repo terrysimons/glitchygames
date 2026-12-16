@@ -19,22 +19,25 @@
   the frame in hand; nothing in that change or since needs a copy.
 - **Test gap**: The undo tests added frames only to loaded animations, or checked one add's state
   (the strip's count) rather than the sprite, the saved file and the undo history.
-- **Fix**: `_add_single_film_strip(anim_name)` reads the sprite's own list itself: it is no longer
-  handed one, so a second list cannot be passed. Swept: building strips on load, undo and redo
-  (`on_sprite_loaded`), drop, rename, paste and the AI prompt sprite all use the sprite's lists
-  (`TestEveryFilmStripSharesItsSpritesFrames`).
-- **Tests**: `TestANewAnimationsStripSharesTheSpritesFrames` and
-  `TestEveryFilmStripSharesItsSpritesFrames` (`test_bitmappy_film_strip_undo_redo.py`, real
-  editor), and the invariant `TestSeededRandomWalks`
-  (`test_bitmappy_undo_redo_expected_behavior.py`): after random steps, every undo and redo gives
-  back the sprite, each strip's frames (and that they are the sprite's list), the saved file, the
-  canvas and the thumbnails on the screen. The first failed before the fix (frame count 1 against
-  2, the saved file, the undo), and the walk fails with the fix taken out (seeds 0 and 2, 3, 5).
-- **Defect class**: one thing kept in two places. Swept for siblings: the strips' `current_animation`
-  doing two jobs (name and selection flag) is the same class
-  (bugs/2026-12-16-a-strip-after-a-delete-counted-its-frames-as-one.md, and to-dos in
-  plans/future-work.md for the tabs); `_animation_order` against `animation_data` is another
-  (to-do). The walk compares the first two classes' visible effects.
+- **Fix**: `_create_single_film_strip` no longer takes the frame list: it reads the sprite's own list
+  for the animation by name, so no caller can hand a strip a second list. (A strip still has its own
+  small `AnimatedSprite` and dict, holding the sprite's list objects; assigning a new list into one
+  of those dicts would bring the bug back, which the walk and the sweep test below would catch.)
+  The copy came from #87 (2026-03-28), which passed a literal `[frame]`; nothing recorded a reason.
+- **Tests** (the first three failed before the fix):
+  - `TestANewAnimationsStripSharesTheSpritesFrames` (`test_bitmappy_film_strip_undo_redo.py`, real
+    editor): a frame added to a created or renamed animation is in the sprite, the strip's list is
+    the sprite's, and the saved file has it; the undo takes it out and every older step is still
+    reachable.
+  - `TestSeededRandomWalks`: with a new animation's strip given a copy (planted), it fails on
+    seeds 0, 1, 2, 5, 6, 7, 8, 10, 11, 15 and more of 0 to 59.
+  - `TestEveryFilmStripSharesItsSpritesFrames`: after a load, a dropped picture, an added or a renamed
+    animation, and the undo and redo, each strip holds the sprite's own list.
+  Load, Load dialog, AI results and controllers are not in the walk; the sweep test covers the
+  load and a dropped picture, and a code search found no other place that builds a strip.
+- **Defect class**: one thing kept in two places. Related, not fixed here (to-dos in
+  plans/future-work.md): the strips' `current_animation` doing two jobs (name and selection flag),
+  and `_animation_order` kept apart from `animation_data`.
 - **Not changed**: a step that fails stays the latest, blocking the history behind it. Only a
   defect makes a step fail today; whether a failed step should be dropped is the owner's call
   (to-do in plans/future-work.md).

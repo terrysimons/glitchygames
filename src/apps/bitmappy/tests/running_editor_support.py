@@ -85,19 +85,22 @@ class RunningEditor:
             self.run_frame()
 
     def strip_sprite(self, animation: str):
-        """The film strip sprite showing an animation.
+        """The film strip sprite kept under an animation's name.
+
+        It is found by the name it is kept under, not by the widget's current animation: a strip
+        the editor is not on can have no current animation of its own.
 
         Returns:
             The film strip sprite.
 
         Raises:
-            LookupError: No film strip shows the animation.
+            LookupError: No film strip is kept under the animation's name.
 
         """
-        for sprite in self.scene.film_strip_sprites.values():
-            if sprite.film_strip_widget.current_animation == animation:
-                return sprite
-        raise LookupError(animation)
+        try:
+            return self.scene.film_strip_sprites[animation]
+        except KeyError:
+            raise LookupError(animation) from None
 
     def frame_position(self, *, animation: str, frame: int) -> tuple[int, int]:
         """The screen position of a frame's thumbnail in its film strip.

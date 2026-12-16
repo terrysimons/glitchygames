@@ -50,18 +50,6 @@ class _UndoingEditor(UndoingEditor):
     # Where a dropped picture is written (the test's temporary directory)
     files_directory: Path
 
-    def strip_sprite(self, animation: str):
-        """The film strip sprite kept under the animation's name.
-
-        A strip the editor is not on can have no current animation of its own (the base class
-        finds strips by it).
-
-        Returns:
-            The film strip sprite.
-
-        """
-        return self.scene.film_strip_sprites[animation]
-
     def drop_picture(self, position: tuple[int, int]) -> None:
         """Drop a PNG the canvas's size, of one color, at a screen position, then settle."""
         picture = self.write_picture(
@@ -611,6 +599,55 @@ class TestPastingAFrameRefreshesItsFilmStripPicture:
             editor.click_frame(animation='strip_1', frame=0)
             editor.click_frame(animation='strip_1', frame=1)
             assert pasted == self._thumbnail_digest(editor, animation='strip_1', frame=1)
+
+    @pytest.mark.draws_frames
+    def test_the_previews_frame_durations_follow_a_paste_and_its_undo_and_redo(self):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+            strip_1 = editor.strip_sprite('strip_1').film_strip_widget
+            copied_duration = editor.scene.canvas.animated_sprite.animation_data['strip_2'][
+                0
+            ].duration
+            replaced_duration = strip_1.preview_frame_durations['strip_1'][0]
+            assert copied_duration != replaced_duration
+            editor.click_frame(animation='strip_2', frame=0)
+            editor.press_with_control(pygame.K_c)
+            editor.click_frame(animation='strip_1', frame=0)
+
+            editor.press_with_control(pygame.K_v)
+            assert strip_1.preview_frame_durations['strip_1'] == [copied_duration]
+
+            editor.press_with_control(pygame.K_z)
+            assert strip_1.preview_frame_durations['strip_1'] == [replaced_duration]
+
+            editor.press_with_control(pygame.K_y)
+            assert strip_1.preview_frame_durations['strip_1'] == [copied_duration]
+
+
+class TestARenamedAnimationsPreviewKeepsPlaying:
+    """The preview's timing is kept by animation name: a rename moves it to the new name."""
+
+    @pytest.mark.draws_frames
+    def test_the_renamed_animation_has_its_preview_timing_under_the_new_name(self):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'renamed')
+            editor.settle()
+
+            widget = editor.strip_sprite('renamed').film_strip_widget
+            assert widget.preview_frame_durations['renamed'] == [0.5, 0.5]
+            assert widget.preview_animation_times['renamed'] == 0.0
+            assert widget.preview_animation_speeds['renamed'] == 1.0
+
+            editor.press_with_control(pygame.K_z)
+            widget = editor.strip_sprite('strip_1').film_strip_widget
+            assert widget.preview_frame_durations['strip_1'] == [0.5, 0.5]
+            assert widget.preview_animation_times['strip_1'] == 0.0
 
 
 # A film strip's frame counters ("1/2") count its own animation's frames, selected or not
