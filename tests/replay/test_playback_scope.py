@@ -826,6 +826,49 @@ class TestPlaybackErrors:
         assert old_start.scene is None
 
 
+class TestThePressesDroppedBeforeAScene:
+    """A scene's start holds the keys still down whose press a ride dropped, if there are any."""
+
+    @pytest.mark.draws_frames
+    def test_a_start_with_no_dropped_press_does_not_write_the_field(self, tmp_path):
+        """An engine from before the field refuses a start that has it, so it is seldom written.
+
+        A recording made before the field is the same, and reads as one with no press dropped.
+        """
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        _header, frames = recorded_trace(path=recording_path)
+        start_record = frames[0][SCENE_START_FIELD]
+        assert 'presses_dropped_before' not in start_record['first_logic_frame']
+        start = SceneStart.from_json(start_record)
+        assert start.first_logic_frame is not None
+        assert start.first_logic_frame.presses_dropped_before == ()
+
+    @pytest.mark.draws_frames
+    def test_a_start_with_a_dropped_press_round_trips_through_the_file(self, tmp_path):
+        recording_path = tmp_path / 'key-pressed-in-the-ride.jsonl.gz'
+        with running_scene(CameraFreeScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            engine.start_trace_recording(path=recording_path)
+            manager.switch_to_scene(TransitioningCountingScene(options=engine.OPTIONS))
+            step(manager, frames=SWITCHING_TICK)
+            step(manager, press(pygame.K_RIGHT))
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 1)
+            live_start = manager.active_scene_start
+            engine.stop_trace_recording()
+        _header, frames = recorded_trace(path=recording_path)
+        start_record = [frame[SCENE_START_FIELD] for frame in frames if SCENE_START_FIELD in frame][
+            -1
+        ]
+        assert start_record['first_logic_frame']['presses_dropped_before'] == [
+            ['key', None, pygame.K_RIGHT]
+        ]
+        start = SceneStart.from_json(start_record)
+        assert start.first_logic_frame is not None
+        assert start.first_logic_frame.presses_dropped_before == (('key', None, pygame.K_RIGHT),)
+        assert start == live_start
+
+
 class TestPlaybackSourcesDefersToTheInstalledDoors:
     """The scope's doors leave holds, stops, the overlay and the frame's end to the base."""
 
@@ -4375,6 +4418,60 @@ class TestAScopeEndsDuringItsOwnRide:
             assert manager.active_scene is arriving_scene
             assert arriving_scene.motions == []
             assert not arriving_scene.actions.is_held(STICK_ACTION)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('is_pressed_in_a_live_ride', [False, True])
+    def test_a_live_keys_release_goes_where_its_live_press_went(
+        self, tmp_path, is_pressed_in_a_live_ride
+    ):
+        """A playback drops a press of the same key in its own ride: the live key is another's.
+
+        Pressed in the live scene, its release after the playback arrives; pressed in a live
+        ride, which dropped it, it does not.
+        """
+        recording_path = tmp_path / 'key-in-a-ride.jsonl.gz'
+        with running_scene(CameraFreeScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            engine.start_trace_recording(path=recording_path)
+            manager.switch_to_scene(TransitioningCountingScene(options=engine.OPTIONS))
+            step(manager, press(pygame.K_RIGHT))
+            step(manager, release(pygame.K_RIGHT))
+            step(manager, frames=SWITCHING_TICK - 2)
+            step(manager, press(pygame.K_RIGHT))
+            step(manager)
+            if manager._active_transition is None:
+                pytest.fail('The recording does not end inside the ride')
+            engine.stop_trace_recording()
+
+        with running_scene(KeyReleaseCountingScene) as manager:
+            live_scene = manager.active_scene
+            assert isinstance(live_scene, KeyReleaseCountingScene)
+            if is_pressed_in_a_live_ride:
+                arriving_scene = KeyReleaseCountingScene(options=live_scene.options)
+                live_scene.transition_to(arriving_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+                step(manager)
+                step(manager, press(pygame.K_RIGHT))
+                step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS))
+                live_scene = arriving_scene
+            else:
+                step(manager, press(pygame.K_RIGHT))
+            if manager.active_scene is not live_scene or manager._active_transition is not None:
+                pytest.fail('The live game is not ready for the playback')
+            rows_before = live_scene.marker.rect.y
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene
+            )
+            step(manager, frames=SWITCHING_TICK + 1)
+            if not manager.in_playback_scope or manager._active_transition is None:
+                pytest.fail('The playback never rode')
+            step(manager, frames=2)
+            if manager.in_playback_scope or manager.active_scene is not live_scene:
+                pytest.fail('The scope never ended back in the live scene')
+            step(manager, release(pygame.K_RIGHT))
+
+            releases = live_scene.marker.rect.y - rows_before
+            assert releases == (0 if is_pressed_in_a_live_ride else 1)
 
 
 class TestScopeHousekeeping:

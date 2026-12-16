@@ -224,17 +224,28 @@ A transition (`transition_to` with a fade, a slide, an elevator ride) makes the 
 one as it begins, and the old scene is cleaned up. While it plays, input goes three ways
 (`SceneManager._takes_event_during_transition`):
 
-- **Delivered at once, to the new scene:** releases (a key, mouse button, gamepad button or finger let
-  go), device changes, quit, window, focus and drop events, and MIDI messages. So nothing stays held
+- **Delivered at once, to the new scene:** releases (a key, mouse button or gamepad button held since
+  before the ride, or a finger, let go), device changes, quit, window, focus and drop events, and MIDI messages. So nothing stays held
   that was let go during the ride.
 - **Held until the ride ends:** stick, trigger and hat motion. The new scene gets the latest value of
   each axis and hat, once, as the ride ends and before its first frame. It is the rule playback scopes
   and takeovers use (`hold_latest_control` in `replay/playback.py`). The held values of a device
   unplugged during the ride arrive just before its removal.
 - **Dropped:** presses (keys, buttons, clicks, touches, text), mouse motion and the wheel. A jump
-  pressed in an elevator does nothing on arrival. Its release is still delivered, so what acts on a
-  release alone does act: a click during a fade ticks a checkbox in the new scene. An open bug
-  (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
+  pressed in an elevator does nothing on arrival. The release of a key, mouse button or gamepad button
+  pressed during the ride is dropped too, however long after the ride it comes: a click during a fade
+  never ticks a checkbox in the new scene (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
+
+A key or button release goes where its press went (`PressesAroundTransitions` in `scenes/scene.py`):
+
+- Held before the ride, let go in it: the new scene gets the release. Pressed again in the ride: that
+  press and its release are dropped.
+- Pressed in the ride and still down after it: the new scene is told nothing until the button is pressed
+  anew. Its `ActionMap` says not held. Polled input (`current_input()`) says down, since it is always the
+  device's own state, whatever the scene was told.
+- Key repeat (`pygame.key.set_repeat`) presses a held key again and again. During the ride a repeat of a
+  key held before is dropped, and the key's release still arrives. After the ride a repeat of a key
+  pressed in it reaches the new scene as a press, and then so does the release.
 
 So **a stick, trigger or hat still pushed as the ride ends acts in the new scene**, though a button
 held the same way does not: a button's press was dropped, while a stick's position is simply where it
@@ -256,7 +267,8 @@ Two limits:
   plans/future-work.md.
 - What a ride delivers is not in the new scene's recorded start. A whole run replays exactly, but an
   instant replay or demo that begins at that scene starts without it: if the scene was entered with a
-  stick pushed, the playback diverges and ends early, and the live game goes on untouched.
+  stick pushed, the playback diverges and ends early, and the live game goes on untouched. (The keys and
+  buttons whose press the ride dropped are in the start, so their releases are dropped there too.)
 
 ### What a scene handed back after a takeover receives
 
@@ -273,9 +285,8 @@ it once as it is handed back, before its next frame
 - **Never kept:** presses made while the takeover is up, and their releases. The resume key is
   pressed on the pause screen, and the game must never see it held. A key or button pressed on
   the pause screen and still down at the resume is not held in the game; a stick or hat is in
-  the device's state. One exception, an open bug: a press made while a transition *to* the
-  takeover plays is dropped before the takeover sees it, so its release is kept, and the game gets
-  a release with no press (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
+  the device's state. A press made while a transition *to* the takeover plays, and its release,
+  are dropped before the takeover sees them, so the game gets neither.
 - **How it arrives:** in the order it arrived, device changes (`on_input_device_added`/`removed`)
   in their place among the input, through the scene's usual handlers (`on_key_up_event`,
   `on_joy_button_up_event`, ...). A mouse release reaches the button's own handler
