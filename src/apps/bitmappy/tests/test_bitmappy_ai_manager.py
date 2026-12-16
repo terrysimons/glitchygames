@@ -102,6 +102,11 @@ NO_ENGINE_REASON = 'no game engine is running'
 NOWHERE = '/nonexistent/glitchygames-ai-service'
 # A child process's run: a cold interpreter, one real worker and its shutdown
 CHILD_TIMEOUT_SECONDS = 120.0
+# A run whose quit would hang if it regressed: far past the few seconds it takes
+QUIT_TIMEOUT_SECONDS = 60.0
+# What a multiprocessing pipe holds on each platform: more than this unread, and a write waits
+PIPE_BYTES = 64 * 1024
+REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 
 DEFAULT_PROMPT_TEXT = 'Enter a description of the sprite you want to create:'
 
@@ -116,6 +121,7 @@ class FakeQueue[ItemT]:
         """Start empty and open."""
         self.items: deque[ItemT] = deque()
         self.closed = False
+        self.exit_waits_for_it = True
         self.put_error: BaseException | None = None
         self.get_error: BaseException | None = None
         self.close_error: BaseException | None = None
@@ -147,6 +153,10 @@ class FakeQueue[ItemT]:
         if self.close_error is not None:
             raise self.close_error
         self.closed = True
+
+    def cancel_join_thread(self) -> None:
+        """Let the exit go on without the queue's writing."""
+        self.exit_waits_for_it = False
 
 
 class FakeProcess:
@@ -609,6 +619,31 @@ class TestCleanup:
         assert process.calls == [f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})']
         assert request_queue.closed is True
         assert response_queue.closed is True
+        assert (manager.ai_process, manager.ai_request_queue, manager.ai_response_queue) == (
+            None,
+            None,
+            None,
+        )
+
+    def test_the_exit_does_not_wait_for_unread_requests_to_be_written(self):
+        """Nor does a second cleanup find anything to do."""
+        manager = _manager_with_queues(_editor())
+        request_queue = _fake_requests(manager)
+        process = FakeProcess()
+        manager.ai_process = process
+
+        manager.cleanup()
+        manager.cleanup()
+
+        assert not request_queue.exit_waits_for_it
+        assert list(request_queue.items) == [None]
+        assert process.calls == [f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})']
+
+    def test_a_manager_that_never_started_a_worker_cleans_up_nothing(self):
+        manager = AIManager(_editor())
+
+        manager.cleanup()
+
         assert (manager.ai_process, manager.ai_request_queue, manager.ai_response_queue) == (
             None,
             None,
@@ -2931,6 +2966,112 @@ ASKING_RUN_PROGRAM = textwrap.dedent("""
 """)
 
 
+# A live run that asks the AI, with the training library its real requests hold, and quits
+ASK_AND_QUIT_PROGRAM = textwrap.dedent("""
+    import json
+    import multiprocessing
+    import signal
+    import sys
+    from multiprocessing.reduction import ForkingPickler
+    from types import SimpleNamespace
+
+    arguments = json.loads(sys.argv[1])
+    sys.argv = ['bitmappy', *arguments['command_line']]
+
+    if __name__ == '__main__':
+        from bitmappy import ai_manager
+        from bitmappy.editor import BitmapEditorScene
+        from bitmappy.sprite_inspection import load_ai_training_data
+        from glitchygames.engine import GameEngine
+        from glitchygames.engine.game_engine import exit_on_signal
+        from src.apps.bitmappy.tests.ai_worker_stand_ins import read_nothing
+
+        multiprocessing.set_start_method('spawn')
+        if not arguments['worker_reads']:
+            ai_manager.run_ai_worker_process = read_nothing
+        GameEngine(game=BitmapEditorScene)
+        load_ai_training_data()
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
+        manager = ai_manager.AIManager(editor)
+        manager.setup()
+        worker = manager.ai_process
+        requests = manager.ai_request_queue
+        responses = manager.ai_response_queue
+
+        request_bytes = []
+        real_put = requests.put
+
+        def counted_put(item, **options):
+            request_bytes.append(len(ForkingPickler.dumps(item)))
+            real_put(item, **options)
+
+        requests.put = counted_put
+        for prompt in arguments['prompts']:
+            manager.on_text_submit_event(prompt)
+        if arguments['quits_once_written_to']:
+            requests._reader.poll(None)
+        if arguments['worker_reads']:
+            # Read below, after the shutdown: cleanup closes the queue it has
+            manager.ai_response_queue = None
+        if arguments['interrupted']:
+            signal.signal(signal.SIGTERM, exit_on_signal)
+            real_join = worker.join
+
+            def interrupted_join(timeout=None):
+                worker.join = real_join
+                signal.raise_signal(signal.SIGTERM)
+
+            worker.join = interrupted_join
+
+        result = {}
+        try:
+            manager.cleanup()
+            result['answers'] = [
+                responses.get(timeout=30)[1].content
+                for _ in arguments['prompts']
+                if arguments['worker_reads']
+            ]
+        finally:
+            result['request_bytes'] = sum(request_bytes)
+            result['worker_exit_code'] = worker.exitcode
+            print(json.dumps(result))
+""")
+
+
+def ask_and_quit(
+    *,
+    prompts: Sequence[str],
+    worker_reads: bool = False,
+    quits_once_written_to: bool = True,
+    interrupted: bool = False,
+) -> tuple[int, dict]:
+    """Ask the AI and quit, in a process of its own that is stopped if the quit hangs.
+
+    Args:
+        prompts: What is asked.
+        worker_reads: The real worker runs, which answers at once that there is no service; False
+            is one that reads no request.
+        quits_once_written_to: The first request is being written to the worker's pipe as the run
+            quits; False quits at once, with all of them perhaps still to be written.
+        interrupted: A SIGTERM arrives in the shutdown's first wait for the worker.
+
+    Returns:
+        The run's exit code, and what it saw.
+
+    """
+    return run_in_a_child(
+        program=ASK_AND_QUIT_PROGRAM,
+        argument={
+            'command_line': WINDOWED_ARGUMENTS,
+            'prompts': prompts,
+            'worker_reads': worker_reads,
+            'quits_once_written_to': quits_once_written_to,
+            'interrupted': interrupted,
+        },
+        timeout_seconds=QUIT_TIMEOUT_SECONDS,
+    )
+
+
 def run_in_a_child(
     *, program: str, argument: object, timeout_seconds: float = CHILD_TIMEOUT_SECONDS
 ) -> tuple[int, dict]:
@@ -2960,7 +3101,8 @@ def run_in_a_child(
             environment=environment,
             output=output_file,
             errors=ErrorOutput.TO_FILE,
-            options=StartOptions(error_file=error_file),
+            # The root, which the child's workers import these tests' stand-ins from
+            options=StartOptions(error_file=error_file, working_directory=REPOSITORY_ROOT),
         )
         try:
             exit_code = wait_for_exit(child=child, seconds=timeout_seconds)
@@ -3079,6 +3221,46 @@ class TestRealWorker:
         assert result['queues'] is True
         assert str(result['shown']).startswith('Processing AI request')
         assert result['children_after_cleanup'] == 0
+
+    @pytest.mark.parametrize(
+        ('prompts', 'quits_once_written_to'),
+        [
+            pytest.param(['a ball'] * 3, True, id='three-requests'),
+            pytest.param(['a ball' + ' of wool' * 10_000], True, id='one-large-request'),
+            pytest.param(['a ball'] * 3, False, id='right-after-asking'),
+        ],
+    )
+    def test_a_quit_with_requests_unread_ends(self, prompts, quits_once_written_to):
+        """More is unread than the pipe holds, so a part can never be written.
+
+        bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md.
+        """
+        exit_code, result = ask_and_quit(
+            prompts=prompts, quits_once_written_to=quits_once_written_to
+        )
+
+        assert result['request_bytes'] > PIPE_BYTES
+        assert exit_code == ExitCode.SUCCESS
+
+    def test_an_interrupted_quit_with_requests_unread_ends(self):
+        """A signal ends cleanup in its wait for the worker, and the process still exits."""
+        exit_code, result = ask_and_quit(prompts=['a ball'] * 3, interrupted=True)
+
+        assert result['request_bytes'] > PIPE_BYTES
+        assert 'answers' not in result
+        assert exit_code == ExitCode.TERMINATED
+
+    def test_a_worker_that_answers_gets_every_request_and_the_shutdown_message(self):
+        """An exit that does not wait for the queue's writing loses nothing the worker reads."""
+        exit_code, result = ask_and_quit(
+            prompts=['a ball'] * 3, worker_reads=True, quits_once_written_to=False
+        )
+
+        assert result['request_bytes'] > PIPE_BYTES
+        assert result['answers'] == ['AI features not available'] * 3
+        # It ended by itself: stopped, it would have a signal's code
+        assert result['worker_exit_code'] == 0
+        assert exit_code == ExitCode.SUCCESS
 
     @pytest.mark.parametrize(('arguments', 'reason'), OFF_RUNS)
     def test_a_run_it_is_off_in_starts_no_process(self, arguments, reason):

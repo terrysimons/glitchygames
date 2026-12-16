@@ -349,6 +349,10 @@ class WorkerQueue[ItemT](Protocol):
         """Close the queue: nothing more is put on it from this process."""
         ...
 
+    def cancel_join_thread(self) -> None:
+        """Let this process exit without waiting until everything put on the queue is written."""
+        ...
+
 
 class FrameCanvas(Protocol):
     """What a film strip sprite needs of its canvas: its size, and showing a frame.

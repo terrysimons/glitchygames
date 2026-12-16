@@ -947,7 +947,8 @@ class TestAiWorkerShutdown:
 
         manager.cleanup()
 
-        assert shutdown_steps.mock_calls[:2] == [
+        assert shutdown_steps.mock_calls[:3] == [
+            mocker.call.request_queue.cancel_join_thread(),
             mocker.call.request_queue.put(None, timeout=1.0),
             mocker.call.process.join(timeout=AI_WORKER_JOIN_TIMEOUT_SECONDS),
         ]

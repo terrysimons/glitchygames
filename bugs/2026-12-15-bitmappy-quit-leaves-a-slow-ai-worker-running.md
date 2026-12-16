@@ -47,9 +47,10 @@
   reported after a bounded wait, as is one whose wait a signal interrupts. Time is only the timeouts
   given to `join`. `run_in_a_child` now passes its child's standard error on, also when the child
   hangs, so a failing `TestRealWorker` test shows the shutdown's steps and their times.
-- **Found beside it, open**: [quitting can hang for good with AI requests
-  unread](2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md), and [a killed editor leaves its
-  AI worker running](2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md).
+- **Found beside it**: [quitting could hang for good with AI requests
+  unread](2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md), fixed on the same branch, and [a
+  killed editor leaves its AI worker
+  running](2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md), open.
 - **Sweep**: every place in `src/`, `scripts/` and `tests/` that stops a process or thread.
   Confirms the end: `glitchygames/process.py` (`run_command`, `stop_and_reap`, `stop_command`) and
   its callers, `audio/diagnostics.py`. Bounded, and reports a thread that is still running:

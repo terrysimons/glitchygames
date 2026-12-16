@@ -248,8 +248,15 @@ class AIManager:
         Sends the worker its shutdown message, joins it for AI_WORKER_JOIN_TIMEOUT_SECONDS,
         terminates (then kills) it only if it is still alive, waits for a killed worker to end
         for at most AI_WORKER_KILL_TIMEOUT_SECONDS, and closes the queues. Safe to call more than
-        once: later calls find nothing to shut down.
+        once: later calls find nothing to shut down. Requests the worker has not read are dropped.
         """
+        # Python's exit waits, with no limit, until all that was put on a queue is written, which
+        # never happens once the worker is gone and the pipe is full: the quit hung. Not waiting
+        # loses nothing the worker would read, as the writing goes on while cleanup waits for it.
+        # First, not in _cleanup_queues: a signal's SystemExit in that wait ends cleanup before it
+        # (bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md)
+        if self.ai_request_queue:
+            self.ai_request_queue.cancel_join_thread()
         _RUNNING_AI_MANAGERS.discard(self)
         self._shutdown_ai_worker()
         self._cleanup_ai_process()
