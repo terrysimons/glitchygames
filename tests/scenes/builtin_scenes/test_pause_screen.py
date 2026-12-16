@@ -2307,16 +2307,6 @@ class TestThePauseScreenHandlesDeviceEvents:
         } == devices_before
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            "The resume key's release reaches the resumed game's on_key_chord_up_event: the pause "
-            'screen switches back inside on_key_up_event, and KeyboardEventManager then sends the '
-            "same release's chord to the scene now active (found 2026-12-14, not fixed: "
-            'bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md)'
-        ),
-    )
     def test_the_resume_keys_release_never_reaches_the_games_chords(self, isolated_scene_manager):
         """SPACE pressed and let go on the pause screen is that screen's alone (#383's rule)."""
         game = _paused_tolerant_game(isolated_scene_manager, before=[])
@@ -2329,17 +2319,6 @@ class TestThePauseScreenHandlesDeviceEvents:
         _draw_the_active_scene(isolated_scene_manager)
 
         assert game.chords[chords_before:] == []
-
-
-# The defect class behind the chord-up leak above: a manager sends one event to several scene
-# handlers, looking the active scene up again before each, so a built-in scene that switches away
-# inside the first (switch_to_scene, not next_scene) sends the rest to the scene it switched to.
-# Found 2026-12-14 (review round 1, M6), not fixed: one item with the chord-up leak
-# (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md, plans/future-work.md)
-_SWITCHED_AWAY_MID_EVENT = (
-    'found 2026-12-14, not fixed: bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-'
-    'use.md'
-)
 
 
 def _cancel_button(dialog: InputDialog) -> ButtonSprite:
@@ -2359,20 +2338,15 @@ def _delete_frame_dialog(game: HeldInputGame) -> Scene:
 
 
 class TestABuiltInSceneSwitchingAwayMidEvent:
-    """What one event sends after a built-in scene switches away inside its first handler."""
+    """A built-in scene that switches away inside an event's first handler keeps the rest of it.
+
+    The scenes change once the event is over (``SceneManager.deliver_event``); before, the rest of
+    the event's handlers ran on the scene switched to
+    (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+    tests/scenes/test_one_event_one_scene.py holds every event type to it.
+    """
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            "A delete dialog's button click sends its generic release to the game: the button's "
-            'left release switches back at once (switch_to_scene), and MouseEventManager then '
-            'sends on_mouse_button_up_event to the scene now active ('
-            + _SWITCHED_AWAY_MID_EVENT
-            + ')'
-        ),
-    )
     @pytest.mark.parametrize(
         'button',
         [
@@ -2412,17 +2386,6 @@ class TestABuiltInSceneSwitchingAwayMidEvent:
         assert game.mouse_releases_by_handler[releases_before:] == []
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            "The game-over screen's restart key sends its release chord to the new game: "
-            'GameOverScene.play_again switches at once inside on_key_up_event, and '
-            "KeyboardEventManager then sends the release's chord to the scene now active ("
-            + _SWITCHED_AWAY_MID_EVENT
-            + ')'
-        ),
-    )
     def test_the_restart_keys_release_never_reaches_the_new_games_chords(
         self, isolated_scene_manager
     ):

@@ -9,6 +9,7 @@ import pygame
 import pytest
 
 from glitchygames.events import KeyEvent, MouseButtonEvent
+from glitchygames.sprites import Sprite
 from glitchygames.ui import InputBox
 from tests.ui.key_repeat_support import (
     BUSY_GAME,
@@ -69,26 +70,6 @@ def key_repeat_off():
     pygame.key.set_repeat()
     yield
     pygame.key.set_repeat(previous_delay, previous_interval)
-
-
-class ParentElsewhere:
-    """A parent widget elsewhere on screen: what InputBox's parent protocol asks for."""
-
-    def __init__(self) -> None:
-        """Place the parent at (300, 200), 400 by 300."""
-        self.rect = pygame.Rect(300, 200, 400, 300)
-        self.x = self.rect.x
-        self.y = self.rect.y
-
-
-class _ConfirmingParent:
-    """A dialog-like parent that records the confirmations an input box asks for."""
-
-    def __init__(self):
-        self.confirmations = []
-
-    def on_confirm_event(self, event, trigger):
-        self.confirmations.append((event, trigger))
 
 
 def _key_down(key, *, unicode='', mod=pygame.KMOD_NONE):
@@ -155,16 +136,16 @@ class TestInputBoxFunctionality:
         assert not input_box.text
 
     def test_inputbox_enter_key_submission(self, input_box):
-        """Return asks the parent to confirm, with the box as the trigger, and adds no text."""
-        parent = _ConfirmingParent()
-        input_box.parent = parent
+        """Return calls on_confirm with the key event and the box, and adds no text."""
+        confirmations = []
+        input_box.on_confirm = lambda event, box: confirmations.append((event, box))
         input_box.activate()
         input_box.text = 'sprite.toml'
         return_event = _key_down(pygame.K_RETURN, unicode='\r')
 
         input_box.on_key_down_event(return_event)
 
-        assert parent.confirmations == [(return_event, input_box)]
+        assert confirmations == [(return_event, input_box)]
         assert input_box.text == 'sprite.toml'
 
     def test_inputbox_escape_key_cancellation(self, input_box, key_repeat_off):
@@ -223,7 +204,7 @@ class TestInputBoxFunctionality:
 
     def test_inputbox_with_a_parent_sits_at_its_own_position(self):
         """A parent elsewhere on screen moves the box nowhere (BUGS.md #165: no parent offset)."""
-        parent = ParentElsewhere()
+        parent = Sprite(x=300, y=200, width=400, height=300)
 
         box = InputBox(
             x=TEST_INPUT_X_POS,
@@ -548,11 +529,10 @@ class TestInputBoxKeyHandling:
 
         assert input_box.is_active is False
 
-    def test_return_without_a_confirming_parent_does_nothing(self, input_box):
-        """Return asks the parent to confirm; a box without one keeps its text."""
+    def test_return_without_on_confirm_does_nothing(self, input_box):
+        """Return calls on_confirm; a box without one keeps its text."""
         input_box.activate()
         input_box.text = 'sprite.toml'
-        input_box.parent = object()
 
         input_box.on_key_down_event(
             KeyEvent(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode='\r')

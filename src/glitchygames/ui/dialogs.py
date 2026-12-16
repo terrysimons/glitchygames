@@ -325,8 +325,9 @@ class InputConfirmationDialogScene(BuiltInScene):
 
 
         """
-        # The click that hands back (Cancel, Confirm) ends here after the hand-back: the box must
-        # not take the focus again with no scene left to give it up
+        # A release handed to a dialog already left must not give its box the focus: no scene is
+        # left to give it up. The click that closes the dialog (Cancel, Confirm) ends here with
+        # the dialog still active (scenes change between events), and cleanup() gives it up
         if self.scene_manager.active_scene is self:
             self.dialog.input_box.activate()
 

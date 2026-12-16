@@ -207,19 +207,62 @@ local branches are deleted. The decisions made on the way, for the record:
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
   the keys held at the hand-back as the game saw them (not one line), so it waits until a game
   listens to chord-ups (none does today). docs/architecture/event_system.md names the gap.
-- **A scene switching away at once mid-event sends the rest of that event to the next scene**
-  (2026-12-14, one item): a manager sends one event to several scene handlers through the scene
-  manager, which looks the active scene up again before each, so a scene that calls
-  `switch_to_scene` inside the first sends the rest to the scene it switched to. Found so far:
-  the pause screen's resume SPACE and the game-over screen's restart SPACE send their chord-up to
-  the game (`keyboard.py` `on_key_up_event`), and a delete dialog's Cancel or Confirm click sends
-  its generic release (and, after a drag, its drop) to the game (`mouse.py`
-  `on_mouse_button_up_event`). Pinned by strict xfails in
-  `tests/scenes/builtin_scenes/test_pause_screen.py`; the sweep table is in
-  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md. Fix in the managers (take
-  the scene once per event) or have the scenes hand back through `next_scene`; decide with the
-  kept-release item above. No workspace game listens to chord-ups; what Bitmappy (the delete
-  dialogs' user) does with the stray release is not checked.
+- ~~**A scene switching away at once mid-event sends the rest of that event to the next scene**~~
+  Fixed 2026-12-15 (the owner): scenes change between events, never during one
+  (`SceneManager.deliver_event`), and a closing takeover hands back as its event ends. The kept-key
+  item above stays open.
+- **Mouse focus outlives a scene switch** (found 2026-12-15): the mouse manager keeps the sprite
+  under the pointer (`current_focus`, `events/mouse.py`) when the scene changes, so the next motion
+  calls `on_mouse_unfocus_event` on the old scene's sprite. Clearing it at a switch also removes the
+  named exception in `tests/scenes/test_one_event_one_scene.py` (`OLD_SPRITE_LOSES_FOCUS`).
+- **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
+  also outlives a switch, so a scene switched to with a button held gets the drag, the release and
+  the drop of a press it never saw. Decide whether a new scene should get only the release, as a
+  transition delivers it, or nothing.
+- **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
+  that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
+  in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
+  to the scene waiting behind it was fixed
+  (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
+  Measured: an input dialog opened over another dialog quits this way when Escape takes it back to
+  the first one (no workspace app opens one so). The games' own `next_scene` switches on a press are
+  not swept.
+- **A scene change asked for by a kept release is lost** (found 2026-12-15 in review; older than
+  `SceneManager.deliver_event`): a key is held, a takeover opens, the key is let go there, and the
+  takeover closes. The release is delivered during the hand-back, and if the game's release handler
+  calls `switch_to_scene` for another scene, the hand-back overwrites it. Reproduced with RIGHT held:
+  - the pause screen, resumed in an event (`unpause()`): the game resumes (or the switch asked for
+    after the `unpause()` is made) and the other scene is never set up (pinned by
+    `test_a_switch_a_kept_release_asks_for_is_not_made`). Outside an event, and before 2026-12-15
+    always: the game is cleaned up, the other scene set up and cleaned up, and the game set up again;
+  - a delete dialog (`switch_to_scene`) and an input dialog (`next_scene`): the dialog is cleaned up
+    twice, and the other scene is set up and never cleaned up, while the game is active. Whatever
+    its `setup()` started goes on.
+  A handler that sets `next_scene` instead works in all three. No workspace game does it. One way
+  out: make the change the release asked for once the hand-back is done. A `stop()` a kept release
+  asks for is honored when `unpause()` in an event resumes the game. As a dialog closes
+  (`switch_to_scene` or `next_scene`) it is overwritten in the same way (run in review): the dialog
+  is cleaned up twice, the voices are released, and the game goes on.
+- **A delete dialog whose handler raises after Confirm can delete twice** (found 2026-12-15 in
+  review): the Delete Frame and Delete Animation dialogs (`ui/dialogs.py`, `on_confirm_event`) run
+  the delete callback, then ask for the switch, which a later handler of the same click that raises
+  drops. The dialog stays open with its text still typed, so a second click on Confirm runs the
+  callback again (reproduced in both dialogs). Before 2026-12-15 the dialog was already gone, so its
+  later handler never ran. It needs a subclass whose handler raises and a caller that survives the
+  error; the engine's own dialogs do not raise there.
+- **A `stop()` is lost in an instant replay when its handler then raises** (found 2026-12-15 in
+  review): the error drops what the event asked for, and the playback swallows the error, so the live
+  game goes on. Before 2026-12-15 the run ended. Outside a playback the error itself gets out.
+- **`stop()` in an event handler ends a real frame with `MissingValueError`** (found 2026-12-15 in
+  review, older than that): the scene manager then has no scene, but the frame goes on to draw one
+  ("the scene manager's active scene is missing"). In an instant replay it is logged as "Playback
+  failed" and the run still ends. So `stop()` is not a clean quit from a handler;
+  `scene_manager.quit()` is.
+- **The game-over screen guesses which game to restart** (found 2026-12-15 in review, older than
+  that): `GameOverScene.play_again` (`scenes/builtin_scenes/game_over_scene.py`) makes a new
+  instance of `previous_scene`'s class. A pause screen that calls `game.game_over()` without
+  `game.unpause()` first is that scene, so SPACE opens the pause screen instead of the game (run).
+  One way out: give the game-over scene the game it ends.
 - ~~**Turn `--no-unhandled-events` on for every real-engine test**~~ Done 2026-12-15 (the owner's
   yes the same day): the harness sets it for every game a test starts
   (`tests/unhandled_events_raise.py`), and a replay follows its own flag, never the recording's
@@ -329,7 +372,7 @@ local branches are deleted. The decisions made on the way, for the record:
 | The joystick demo would raise if a device connected while another scene was active | `src/demos/joystick-demo/src/joystick_demo/__init__.py` | Found in Arcade sub-plan 2. Matters once the Arcade hosts the demo beside other scenes. |
 | ~~Bitmappy's Arcade tile diverges at frame 0: it sizes its film strip from `pygame.display.get_surface()`, which inside a tile is the Arcade's window, not the tile's 800x480 render target (`FilmStripSprite#0` rect expected `[350, 24, 450, 124]`, got width 6914 or 930)~~ | `src/apps/bitmappy/src/bitmappy/film_strip_coordinator.py:348` (also `animated_canvas.py:1628`, `controllers/visual_indicators.py:326`) | Found 2026-11-12 by the ten-tile check of the full-Arcade spike ported to main (Arcade sub-plan 3); the other nine tiles match their solo replays exactly. Left failing for now (the owner, 2026-11-12). The two fixes on the table each bend a rule: an engine answer for `get_surface` while a tile's context is active (no pygame shims), or Bitmappy reading its scene's screen (no game changes). Held by a strict xfail in `tests/test_every_recording_replays_inside_an_inner_game.py` (Arcade sub-plan 3, Task 4), which runs the tiles inside a 1280x720 outer window: the test display (800x600) is as wide as the demo and hid it (width 930 there). **Fixed** 2026-11-20 (`fix/bitmappy-reads-its-own-screen`; bugs/2026-11-20-bitmappy-tile-read-the-hosts-window.md): the owner chose Bitmappy reading its own screen through the engine's `display_surface()` ("this particular situation warrants fixing bitmappy not to use pygame calls directly"); no pygame function is replaced. The strict xfail is removed, and a guard keeps every game, demo and app off `pygame.display.get_surface()`. |
 | **Key repeat and text input fixed 2026-12-14** (`ui/input_settings.py`: every call does nothing in an inner context; bugs/2026-12-13-input-box-leaves-key-repeat-on.md). Still open: text input is on at the display setup as SDL starts it, which a platform with an on-screen keyboard (a phone or tablet build) must be checked for before it is targeted; a tile game has no key repeat of its own (the text-input demo's 350 ms and a box's 200 ms do nothing in a tile, so a held Backspace deletes once: the outer game owns SDL's settings; a per-context repeat emulated from held keys would give it back), the mouse cursor's visibility, which Bitmappy's canvas hides in a tile too (`animated_canvas.py` `hide_mouse_cursor`), and `SDL_MOUSE_FOCUS_CLICKTHROUGH`. Original entry: A tile changes the outer game's key repeat (and other window and process settings): the text-input demo's tile leaves SDL's key repeat at `(200, 200)` where the outer game had `(0, 0)` (`pygame.key.get_repeat()`, one per process). The demo's `setup()` calls `pygame.key.set_repeat(350)` and the engine's `InputBox.on_key_up_event` calls `pygame.key.set_repeat(200)` on every key release while the box is active; the outer game (the Arcade) would then get repeated KEYDOWNs for its own held keys. A replay is unaffected (it serves recorded events). The same holds, unmeasured, for SDL's other one-per-process settings an inner game can still reach (found by the branch's final review, 2026-11-12): text input start and stop (the engine's text widgets, `src/glitchygames/ui/text_widgets.py:1218, 1260, 1274, 1328, 1503, 1509`: a tile's active text box would turn the outer game's IME text input on or off), the mouse cursor's visibility (Bitmappy's canvas, `src/apps/bitmappy/src/bitmappy/animated_canvas.py:1153, 1175`) and `os.environ.setdefault('SDL_MOUSE_FOCUS_CLICKTHROUGH', '1')` (`src/glitchygames/engine/game_engine.py:1571`, harmless once the outer engine set it) | `src/glitchygames/ui/inputs.py:195` (the engine's), `src/demos/text-input-demo/src/text_input_demo/__init__.py:69` (the demo's; no game changes), also `src/glitchygames/ui/text_widgets.py` (1220, 1262, 1275, 1329, 1504, 1511) | Found 2026-11-12 by Arcade sub-plan 3's Task 4 (the plan's Review Focus 4): `test_a_tile_leaves_the_outer_key_repeat_as_it_was[text-input-demo/typing.jsonl.gz]`, a strict xfail naming this entry; every other recording leaves it. The repeat belongs to the context that owns the window: an inner context should keep its own (a slot) and never call SDL's, the way it keeps no caption and never changes SDL's blocked event types (`events.set_event_types_allowed`); the same for text input, the cursor's visibility (a Bitmappy call: the engine would need a door for it, since no game file changes). pygame's default font resolution, once on this list, is no longer set by the engine (#346). The engine's own widgets setting the repeat on every key release is worth a look on its own. |
-| `InputBox` looks up `on_input_box_submit_event`, `on_confirm_event` and `on_cancel_event` by name on an untyped `parent` | `src/glitchygames/ui/inputs.py` (`parent` is typed `object` for that reason) | Give it explicit `on_submit`, `on_confirm` and `on_cancel` callbacks, so a parent is no longer needed for them (the text-input demo's scene would pass its handler). Found 2026-12-14 in the key repeat review. |
+| ~~`InputBox` looks up `on_input_box_submit_event`, `on_confirm_event` and `on_cancel_event` by name on an untyped `parent`~~ | `src/glitchygames/ui/inputs.py` (`parent` is typed `object` for that reason) | Give it explicit `on_submit`, `on_confirm` and `on_cancel` callbacks, so a parent is no longer needed for them (the text-input demo's scene would pass its handler). Found 2026-12-14 in the key repeat review. **Done** 2026-12-15 (`feature/input-box-explicit-callbacks`): the by-name lookup is gone; `InputDialog` and the text-input demo pass their handlers, and `parent` is typed as a scene, a sprite or None, used only to find the scene whose cleanup lets go of the focus. |
 | The pending replay ledger is rewritten in place, its only copy of unpublished rows, so a crash or a full disk mid-write loses them | `src/glitchygames/replay/tools/measure.py` (`pending_path.write_text`) | Found 2026-11-17 sweeping for siblings of bugs/2026-11-17-ai-console-history-seen-part-written.md. Write it aside then into place (`output_files.write_aside_then_replace`). |
 | Zombies' neighborhood golden does not follow its planned route exactly: the route planner plans open-loop at exactly 1/60 s with no input lag, while the recorder keeps real frame times and input reaches the kids a frame after it is posted | `scripts/plan_neighborhood_route.py`, `src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_golden_route.py` (`test_the_committed_route_is_still_the_plan`) | Found 2026-11-19 by feature 13's Task 3 (plans/2026-11-19-zombies-aint-my-neighbors-13-attract-demo.md), where the same flaw made the demo's first recording rescue one neighbor and never clear (the demo now steers live). The golden still reaches stage 2 (tested), but the route test checks only the plan, not the recording. Steer it live as the demo does, or model the lag and frame times, then re-record (a reviewed step). |
 | `test_the_trimmer_hands_freed_heap_back_to_the_system` released too little heap twice on CircleCI's Linux machine 1, fixed order: 13.8 MB and 11.7 MB against the 32 MB it requires, at an RSS of about 470-480 MB (jobs 4720 and 4726, #269 and #270, 2026-11-22). It passed in the 37 Linux runs before it and on #269 once main was merged in (1386fcb2) | `tests/test_garbage_collection.py` | Not reproduced. Machine 1's whole file sequence (with the extra `tests/sprites/test_compiled_sprites.py`) replayed serially in a fresh `cimg/python:3.15.2` container (arm64, 2 GB, coverage on), with the test instrumented to record RSS, `mallinfo2`, the brk and the 16k blocks' addresses at four steps (start, allocated, freed, trimmed): 16302 of 16384 blocks sat back to back and the trim released 64.4 MB, so heap holes left by earlier tests did not scatter them (the fragmentation hypothesis). Not measured: CI's amd64 heap layout, its host's transparent huge pages and its kernel. If it fails again: replay under amd64 emulation, or print the same four-step record from CI's machine itself. |

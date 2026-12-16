@@ -431,9 +431,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self.active_scene: Scene | None = None
         self.next_scene: Scene | None = self.active_scene
         self.previous_scene: Scene | None = self.active_scene
-        # The scene behind the pause screen (Scene.PAUSES_PREVIOUS_SCENE): still set up, never
-        # cleaned up while it waits; cleaned up once if it is left without being unpaused
-        self._paused_scene: Scene | None = None
+        self._initialize_scene_switching()
         self.quit_requested: bool = False
         # Frames finished this run; the doors' end_frame receives each frame's number
         self.frame_number: int = 0
@@ -506,6 +504,19 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         # Mark as initialized to prevent re-initialization
         self._initialized = True
+
+    def _initialize_scene_switching(self: Self) -> None:
+        """Make the scene switching state (``__init__``): what waits, and what an event asked."""
+        # The scene behind the pause screen (Scene.PAUSES_PREVIOUS_SCENE): still set up, never
+        # cleaned up while it waits; cleaned up once if it is left without being unpaused
+        self._paused_scene: Scene | None = None
+        # Whether an event is being delivered (deliver_event), and what was asked for during it:
+        # a scene to unpause; then the last switch, its scene in a tuple (None is a scene to
+        # switch to: it ends the run); and a stop, which nothing asked for later undoes
+        self._delivering_event: bool = False
+        self._unpause_asked_for_in_event: Scene | None = None
+        self._switch_asked_for_in_event: tuple[Scene | None] | None = None
+        self._stop_asked_for_in_event: bool = False
 
     def _initialize_supervision(self: Self) -> None:
         """Make the supervision state (``__init__``): supervisors, handlers, control events."""
@@ -1782,7 +1793,20 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
     @override
     def switch_to_scene(self: Self, next_scene: SceneInterface | None) -> None:
-        """Switch to the next scene.
+        """Switch to the next scene: at once, or, inside an event handler, once the event is over.
+
+        Scenes change between events, never during one, so all of an event's handlers run on the
+        scene it began on (``deliver_event``). In an event handler this only asks for the switch:
+        the code after the call, and the event's other handlers, still see the old scene as
+        ``active_scene``, and the next event goes to the new one. Asked for twice in one event,
+        the last wins, and the earlier scene is never set up (asking for the active scene last
+        stays on it). Asked for after ``Scene.unpause``, it is made from the resumed scene, as
+        outside an event. It never replaces a ``stop`` asked for in the event. None is a plain
+        switch, so a later one in the event replaces it: to end the run, call ``quit``. A handler
+        that raises after asking drops the switch. What the switch itself raises (the new scene's
+        ``setup``) comes out of the engine's event loop, not of this call.
+
+        Anywhere else (``dt_tick``, code outside the frame) it switches before it returns.
 
         The parameter keeps SceneInterface's signature, but the active scene must be a Scene
         (or None, which ends the run): the engine reads the attributes Scene declares.
@@ -1792,6 +1816,15 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         scene = required_scene(next_scene=next_scene)
+        if self._delivering_event:
+            if self._switch_asked_for_in_event is not None:
+                self.log.debug(
+                    'Switching to scene "%s" replaces "%s", asked for in the same event',
+                    scene,
+                    *self._switch_asked_for_in_event,
+                )
+            self._switch_asked_for_in_event = (scene,)
+            return
         if scene != self.active_scene:
             self.screen_shake.clear()  # Pause, game over and direct switches never inherit a shake
             self.rumble.clear_sustained()  # ...nor leave a controller buzzing
@@ -1802,6 +1835,64 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self._log_scene_switch(scene)
             self._leave_current_scene(next_scene=scene)
             self._activate_new_scene(scene)
+
+    def unpause_scene(self: Self, *, scene: Scene) -> None:
+        """Hand a paused scene back (``Scene.unpause`` calls it; games call that).
+
+        The scene first gets what was kept for it while the takeover was up, then the switch is
+        made. Both wait, inside an event handler, for the event's end: until then the takeover
+        keeps for the scene, so the rest of this event is not lost, and a handler that raises
+        leaves the scene waiting as it was. A switch asked for earlier in the event is dropped;
+        one asked for later is made too, after this.
+
+        Args:
+            scene: The paused scene.
+
+        """
+        if self._delivering_event:
+            self._unpause_asked_for_in_event = scene
+            self._switch_asked_for_in_event = None
+            return
+        scene.receive_input_kept_while_away()
+        self.switch_to_scene(scene)
+
+    def _deliver_input_kept_for_unpausing_scene(self: Self) -> None:
+        """Give the scene an event unpaused what was kept for it, as that event ends.
+
+        Still part of the event, so before the switch, as outside an event. The unpause and the
+        switch asked for after it go on whatever scene a kept release's handler asks for
+        (plans/future-work.md, "A scene change asked for by a kept release is lost"); a stop it
+        asks for is kept.
+        """
+        unpausing_scene = self._unpause_asked_for_in_event
+        if unpausing_scene is None:
+            return
+        switch_asked_for = self._switch_asked_for_in_event
+        unpausing_scene.receive_input_kept_while_away()
+        self._unpause_asked_for_in_event = unpausing_scene
+        self._switch_asked_for_in_event = switch_asked_for
+
+    def _make_changes_asked_for_in_event(
+        self: Self,
+        *,
+        unpausing_scene: Scene | None,
+        switch_asked_for: tuple[Scene | None] | None,
+        is_stopping: bool,
+    ) -> None:
+        """Make the scene changes an event asked for, now that it is over.
+
+        Args:
+            unpausing_scene: The scene to resume first (it has what was kept for it), or None.
+            switch_asked_for: The scene to switch to then, in a tuple, or None for no switch.
+            is_stopping: Whether the run ends instead of that switch.
+
+        """
+        if unpausing_scene is not None:
+            self.switch_to_scene(unpausing_scene)
+        if is_stopping:
+            self.terminate()
+        elif switch_asked_for is not None:
+            self.switch_to_scene(*switch_asked_for)
 
     def _activate_new_scene(self: Self, scene: Scene | None) -> None:
         """Make a scene active (a switch, and a playback scope's rebuilt scene).
@@ -2882,7 +2973,14 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         persisting ones too: nothing updates them once the game has ended, and one left playing
         would play on into whatever the process runs next
         (bugs/2026-11-24-pygame-mixer-frees-a-queued-sound-twice.md).
+
+        Inside an event handler all of it waits until the event is over (``switch_to_scene``). A
+        stop once asked for is never lost to another scene: no switch or unpause asked for in the
+        same event, by this handler or a later one, replaces it.
         """
+        if self._delivering_event:
+            self._stop_asked_for_in_event = True
+            return
         self._requested_playback = None
         self._playback_requesting_scene = None
         self._exit_playback(reason='quit', switches_to_then=False)
@@ -3067,6 +3165,75 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # Engine-owned, so a dt_tick override that skips super() still has game time
         active_scene.advance_game_time(seconds=scene_dt)
         active_scene.dt_tick(scene_dt)
+
+    def deliver_event[EventType](
+        self: Self, *, deliver: Callable[[EventType], bool], event: EventType
+    ) -> bool:
+        """Deliver one event to the active scene, then change scenes if it asked to.
+
+        ``GameEngine.process_events`` delivers every event of the frame through here. A manager
+        sends one event to several scene handlers (a release, then its chord), each looked up on
+        the active scene, so two rules hold (docs/architecture/event_system.md):
+
+        - Scenes change between events, never during one: a ``switch_to_scene``,
+          ``Scene.unpause`` or ``stop`` call in a handler is kept until the event is over, and
+          made here, all of it: none does a part at once.
+        - A takeover that asked (``next_scene``) to hand back to the scene waiting behind it does
+          so here, not at the frame's end, so the frame's later events reach that scene. Every
+          other ``next_scene`` waits for the frame's end: a pause screen needs its picture.
+
+        When delivering raises, the error goes on unchanged, with no switch made and none left for
+        the next event. An event delivered while another still is (a handler that has the engine
+        process events) belongs to the outer one, whose end makes the switch.
+
+        Args:
+            deliver: Runs the event's handlers; returns whether the event was handled.
+            event: The event.
+
+        Returns:
+            What ``deliver`` returned.
+
+        """
+        if self._delivering_event:
+            return deliver(event)
+        self._delivering_event = True
+        try:
+            was_handled = deliver(event)
+            self._deliver_input_kept_for_unpausing_scene()
+        finally:
+            # Before any switch: one that raises must not leave the next event a switch to make
+            self._delivering_event = False
+            unpausing_scene, self._unpause_asked_for_in_event = (
+                self._unpause_asked_for_in_event,
+                None,
+            )
+            switch_asked_for, self._switch_asked_for_in_event = (
+                self._switch_asked_for_in_event,
+                None,
+            )
+            is_stopping, self._stop_asked_for_in_event = self._stop_asked_for_in_event, False
+        self._make_changes_asked_for_in_event(
+            unpausing_scene=unpausing_scene,
+            switch_asked_for=switch_asked_for,
+            is_stopping=is_stopping,
+        )
+        self._hand_back_to_paused_scene()
+        return was_handled
+
+    def _hand_back_to_paused_scene(self: Self) -> None:
+        """Switch to the scene waiting behind the active takeover, if the takeover asked to.
+
+        A transition goes first, as it does at the frame's end: one asked for replaces the plain
+        switch, and one running is not cut off.
+        """
+        if (
+            self._paused_scene is not None
+            and self.active_scene is not None
+            and self.active_scene.next_scene is self._paused_scene
+            and self._pending_transition is None
+            and self._active_transition is None
+        ):
+            self.switch_to_scene(self._paused_scene)
 
     def _process_events(self) -> None:
         """Process game engine events."""
@@ -5092,6 +5259,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def next_scene(self: Self) -> Scene | None:
         """The scene to switch to at the end of this frame; None: stay (never self).
 
+        One switch comes sooner: a takeover handing back to the scene waiting behind it does so
+        as the current event ends (or the frame's next one), so the frame's later events reach
+        that scene (``SceneManager.deliver_event``).
+
         Set to a scene that takes over and hands this one back (``PAUSES_PREVIOUS_SCENE``: the
         pause screen ``pause()`` asks for, a dialog scene), it makes this scene wait behind it:
         from then on the input that scene is handed is kept for this one
@@ -5239,7 +5410,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def receive_input_kept_while_away(self: Self, *, takeover: Scene | None = None) -> None:
         """Take, once, what was kept for this scene while another took over (the hand-back).
 
-        ``unpause()`` calls it before switching back, and SceneManager calls it as it hands any
+        SceneManager calls it for ``unpause()`` before switching back, and as it hands any
         paused scene back (a dialog switches back itself), naming the takeover it leaves: only
         what that takeover kept is delivered, so after ``unpause()`` the second call finds
         nothing, even when a delivered event asked for a new takeover (which registered anew and
@@ -5348,15 +5519,18 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def unpause(self: Self) -> None:
         """Make this paused scene active again, as it was: it is not set up again.
 
-        The pause screen calls it on the scene it paused. It first gives this scene what was kept
-        for it while the pause screen was up (``receive_input_kept_while_away``): releases, the
+        The pause screen calls it on the scene it paused. This scene first gets what was kept for
+        it while the pause screen was up (``receive_input_kept_while_away``): releases, the
         latest stick and hat values and device changes, never a press made there. A scene that
         must catch up with more overrides it and calls ``super().unpause()``
         (tests/test_unpause_overrides_call_super.py holds every override to that).
 
+        Called in an event handler, as the pause screen does, it only asks: the kept input and the
+        switch both come once the event is over (``SceneManager.unpause_scene``), so the code
+        after this call sees neither yet. Outside an event both are done when it returns.
+
         """
-        self.receive_input_kept_while_away()
-        self.scene_manager.switch_to_scene(self)
+        self.scene_manager.unpause_scene(scene=self)
         self.log.info('Scene unpaused')
 
     def game_over(self: Self) -> None:

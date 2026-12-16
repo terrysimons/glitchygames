@@ -37,6 +37,7 @@ from glitchygames.input.state import (
     set_current_input,
 )
 from glitchygames.sources import advance_frame_clock
+from glitchygames.sprites import Sprite
 from glitchygames.ui import (
     ButtonSprite,
     CheckboxSprite,
@@ -50,6 +51,7 @@ from glitchygames.ui import (
     TextLine,
     TextSprite,
 )
+from glitchygames.ui.input_settings import held_input_focus_widgets
 from glitchygames.ui.inputs import InputBox
 from glitchygames.ui.sliders import (
     DECIMAL_INPUT_FORMAT,
@@ -1324,23 +1326,50 @@ class TestMenuItemAddMenu:
         assert parent_item.menu_down_image.get_size() == (width_before, height_before)
 
 
-class _InputBoxParent:
-    """An InputBox's parent (its protocol's rect, x and y) recording the box's calls to it."""
+class _InputBoxOwner:
+    """An InputBox's owner: its callbacks record the box's calls, with their typed arguments."""
+
+    def __init__(self) -> None:
+        """Nothing recorded."""
+        self.submits: list[InputBox] = []
+        self.confirms: list[tuple[KeyEvent, InputBox]] = []
+        self.cancels: list[tuple[KeyEvent, InputBox]] = []
+
+    def submitted(self, input_box: InputBox) -> None:
+        """Record a submit."""
+        self.submits.append(input_box)
+
+    def confirmed(self, event: KeyEvent, input_box: InputBox) -> None:
+        """Record a confirm."""
+        self.confirms.append((event, input_box))
+
+    def canceled(self, event: KeyEvent, input_box: InputBox) -> None:
+        """Record a cancel."""
+        self.cancels.append((event, input_box))
+
+
+class _ParentWithTheOldHandlers(Sprite):
+    """A parent with the handlers the box once looked up by name: none may be called."""
 
     def __init__(self) -> None:
         """At the origin, nothing recorded."""
-        self.rect = pygame.Rect(0, 0, 0, 0)
-        self.x = 0
-        self.y = 0
-        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+        super().__init__(x=0, y=0, width=1, height=1)
+        self.calls: list[str] = []
 
-    def on_confirm_event(self, *, event: object, trigger: object) -> None:
+    def on_confirm_event(self, event: object, trigger: object) -> None:
         """Record a confirm."""
-        self.calls.append(('on_confirm_event', (), {'event': event, 'trigger': trigger}))
+        del event, trigger
+        self.calls.append('on_confirm_event')
 
-    def on_input_box_submit_event(self, *, control: object) -> None:
+    def on_cancel_event(self, event: object, trigger: object) -> None:
+        """Record a cancel."""
+        del event, trigger
+        self.calls.append('on_cancel_event')
+
+    def on_input_box_submit_event(self, control: object) -> None:
         """Record a submit."""
-        self.calls.append(('on_input_box_submit_event', (), {'control': control}))
+        del control
+        self.calls.append('on_input_box_submit_event')
 
 
 class _TabChangeParent:
@@ -1382,35 +1411,6 @@ class _RecordingMenuItem(MenuItem):
     def on_mouse_exit_event(self, event: HashableEvent) -> None:
         """Record the pointer leaving."""
         self.calls.append(('on_mouse_exit_event', (event,), {}))
-
-
-class _RecordingParent:
-    """A parent widget that records each call its children make to the handlers it is given."""
-
-    def __init__(self, *handler_names, **attributes):
-        """Give the parent the named handlers and the attributes.
-
-        Args:
-            *handler_names: The handlers to record calls to (e.g. 'on_confirm_event').
-            **attributes: Other attributes a child reads (e.g. its rect).
-        """
-        self.calls = []
-        for handler_name in handler_names:
-            setattr(self, handler_name, self._recorder(handler_name))
-        for attribute_name, value in attributes.items():
-            setattr(self, attribute_name, value)
-
-    def _recorder(self, handler_name):
-        """Return a handler that records its calls under its name.
-
-        Returns:
-            Callable: The recording handler.
-        """
-
-        def record(*args, **kwargs):
-            self.calls.append((handler_name, args, kwargs))
-
-        return record
 
 
 def _text_sprite(*, text='Hello', **keyword_arguments):
@@ -1693,13 +1693,15 @@ class TestInputBoxCoverage:
         assert inputbox.text_image.get_width() == inputbox.font.size('a')[0]
 
     def test_inputbox_key_down_return_triggers_confirm(self):
-        """Test InputBox on_key_down_event with Return triggers parent confirm."""
-        parent = _InputBoxParent()
-        inputbox = InputBox(x=10, y=20, width=200, height=30, text='test', parent=parent)
+        """Test InputBox on_key_down_event with Return calls on_confirm."""
+        owner = _InputBoxOwner()
+        inputbox = InputBox(
+            x=10, y=20, width=200, height=30, text='test', on_confirm=owner.confirmed
+        )
         inputbox.activate()
         event = _key_down(key=pygame.K_RETURN, unicode='\r')
         inputbox.on_key_down_event(event)
-        assert parent.calls == [('on_confirm_event', (), {'event': event, 'trigger': inputbox})]
+        assert owner.confirms == [(event, inputbox)]
         assert inputbox.text == 'test'
 
     def test_inputbox_key_down_colon_via_shift_semicolon(self):
@@ -1711,19 +1713,20 @@ class TestInputBoxCoverage:
         )
         assert inputbox.text == ':'
 
-    def test_inputbox_on_input_box_submit_no_parent(self):
-        """Test InputBox submit event with no parent changes nothing."""
+    def test_inputbox_on_input_box_submit_no_callback(self):
+        """Test InputBox submit event with no on_submit changes nothing."""
         inputbox = InputBox(x=10, y=20, width=200, height=30, text='test')
-        inputbox.parent = None
         inputbox.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
         assert inputbox.text == 'test'
 
-    def test_inputbox_on_input_box_submit_with_parent(self):
-        """Test InputBox submit event passes the input box to its parent."""
-        parent = _InputBoxParent()
-        inputbox = InputBox(x=10, y=20, width=200, height=30, text='test', parent=parent)
+    def test_inputbox_on_input_box_submit_with_a_callback(self):
+        """Test InputBox submit event passes the input box to on_submit."""
+        owner = _InputBoxOwner()
+        inputbox = InputBox(
+            x=10, y=20, width=200, height=30, text='test', on_submit=owner.submitted
+        )
         inputbox.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
-        assert parent.calls == [('on_input_box_submit_event', (), {'control': inputbox})]
+        assert owner.submits == [inputbox]
 
     def test_inputbox_update(self):
         """Test InputBox update draws its text inside a border in its colour."""
@@ -2925,7 +2928,7 @@ class TestCheckboxSpriteToggle:
         assert checkbox.checked is False
 
 
-def _input_box(*, text='', parent=None):
+def _input_box(*, text='', parent=None, on_submit=None, on_confirm=None, on_cancel=None):
     """Build an InputBox at the shared test position and size.
 
     Returns:
@@ -2939,7 +2942,127 @@ def _input_box(*, text='', parent=None):
         text=text,
         parent=parent,
         groups=pygame.sprite.LayeredDirty(),
+        on_submit=on_submit,
+        on_confirm=on_confirm,
+        on_cancel=on_cancel,
     )
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestInputBoxCallbacks:
+    """The box calls its owner through on_submit, on_confirm and on_cancel, and only those."""
+
+    @staticmethod
+    def _box_of(owner):
+        return _input_box(
+            text='typed',
+            on_submit=owner.submitted,
+            on_confirm=owner.confirmed,
+            on_cancel=owner.canceled,
+        )
+
+    def test_return_confirms_once_and_calls_nothing_else(self):
+        """Return calls on_confirm once, with the key event and the box."""
+        owner = _InputBoxOwner()
+        input_box = self._box_of(owner)
+        input_box.activate()
+        event = _key_down(key=pygame.K_RETURN, unicode='\r')
+
+        input_box.on_key_down_event(event)
+        input_box.on_key_up_event(_key_up(key=pygame.K_RETURN))
+
+        assert owner.confirms == [(event, input_box)]
+        assert owner.cancels == []
+        assert owner.submits == []
+        assert input_box.text == 'typed'
+        assert input_box.is_active is True
+
+    def test_escape_cancels_once_and_calls_nothing_else(self):
+        """Escape calls on_cancel once, as it goes down; its release only drops the focus."""
+        owner = _InputBoxOwner()
+        input_box = self._box_of(owner)
+        input_box.activate()
+        event = _key_down(key=pygame.K_ESCAPE, unicode='\x1b')
+
+        input_box.on_key_down_event(event)
+        input_box.on_key_up_event(_key_up(key=pygame.K_ESCAPE))
+
+        assert owner.cancels == [(event, input_box)]
+        assert owner.confirms == []
+        assert owner.submits == []
+        assert input_box.text == 'typed'
+        assert input_box.is_active is False
+
+    def test_a_submit_calls_on_submit_once_and_nothing_else(self):
+        """A submit calls on_submit once, with the box."""
+        owner = _InputBoxOwner()
+        input_box = self._box_of(owner)
+
+        input_box.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
+
+        assert owner.submits == [input_box]
+        assert owner.confirms == []
+        assert owner.cancels == []
+
+    @pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_ESCAPE])
+    def test_a_box_without_the_focus_calls_nothing(self, key):
+        """Return and Escape reach no callback while the box is inactive."""
+        owner = _InputBoxOwner()
+        input_box = self._box_of(owner)
+
+        input_box.on_key_down_event(_key_down(key=key))
+
+        assert (owner.submits, owner.confirms, owner.cancels) == ([], [], [])
+
+    @pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_ESCAPE])
+    def test_without_callbacks_the_parents_handlers_are_never_looked_up(self, key, caplog):
+        """The keys change nothing and a submit is logged, whatever handlers the parent has."""
+        parent = _ParentWithTheOldHandlers()
+        input_box = _input_box(text='typed', parent=parent)
+        input_box.activate()
+        event = _key_down(key=key)
+
+        input_box.on_key_down_event(event)
+        with caplog.at_level('INFO', logger='game'):
+            input_box.on_input_box_submit_event(event)
+
+        assert parent.calls == []
+        assert input_box.text == 'typed'
+        assert input_box.is_active is True
+        assert 'Submitted "typed" but it has no on_submit.' in caplog.text
+
+    @pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_ESCAPE], ids=['confirm', 'cancel'])
+    def test_a_callback_may_remove_the_box_and_put_another_in_its_place(self, key):
+        """The box does nothing after its callback: the replacement keeps the focus and text."""
+        group: pygame.sprite.LayeredDirty[Any] = pygame.sprite.LayeredDirty()
+        replacements: list[InputBox] = []
+
+        def replace(event: KeyEvent, input_box: InputBox) -> None:
+            del event
+            input_box.deactivate()
+            input_box.kill()
+            replacement = InputBox(x=0, y=0, width=50, height=20, text='new', groups=group)
+            replacement.activate()
+            replacements.append(replacement)
+
+        input_box = InputBox(
+            x=0,
+            y=0,
+            width=50,
+            height=20,
+            text='old',
+            groups=group,
+            on_confirm=replace,
+            on_cancel=replace,
+        )
+        input_box.activate()
+
+        input_box.on_key_down_event(_key_down(key=key))
+
+        assert group.sprites() == replacements
+        assert replacements[0].text == 'new'
+        assert held_input_focus_widgets() == replacements
+        assert input_box.is_active is False
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -2947,31 +3070,31 @@ class TestInputBoxKeyHandling:
     """Test InputBox key handling methods."""
 
     def test_on_key_down_return_triggers_confirm(self):
-        """Test Return key triggers parent on_confirm_event."""
-        parent = _InputBoxParent()
-        input_box = _input_box(parent=parent)
+        """Test Return key calls on_confirm."""
+        owner = _InputBoxOwner()
+        input_box = _input_box(on_confirm=owner.confirmed)
         input_box.is_active = True
         event = _key_down(key=pygame.K_RETURN, unicode='\r')
         input_box.on_key_down_event(event)
-        assert parent.calls == [('on_confirm_event', (), {'event': event, 'trigger': input_box})]
+        assert owner.confirms == [(event, input_box)]
 
-    def test_on_key_down_return_without_a_confirm_handler_changes_nothing(self):
-        """Return with a parent that has no on_confirm_event leaves the text as it is."""
-        input_box = _input_box(text='keep', parent=_RecordingParent(x=0, y=0))
+    def test_on_key_down_return_without_on_confirm_changes_nothing(self):
+        """Return in a box with no on_confirm leaves the text as it is."""
+        input_box = _input_box(text='keep')
         input_box.is_active = True
         input_box.on_key_down_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
         assert input_box.text == 'keep'
 
     def test_on_key_down_backspace_removes_last_char(self):
         """Test Backspace removes last character."""
-        input_box = _input_box(text='hello', parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box(text='hello')
         input_box.is_active = True
         input_box.on_key_down_event(_key_down(key=pygame.K_BACKSPACE))
         assert input_box.text == 'hell'
 
     def test_on_key_down_unicode_appends_char(self):
         """Test unicode input appends character."""
-        input_box = _input_box(text='hi', parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box(text='hi')
         input_box.is_active = True
         input_box.on_key_down_event(_key_down(key=pygame.K_a, unicode='a'))
         assert input_box.text == 'hia'
@@ -2985,7 +3108,7 @@ class TestInputBoxKeyHandling:
 
     def test_on_key_down_shift_semicolon_adds_colon(self):
         """Test Shift+semicolon adds colon character."""
-        input_box = _input_box(text='example', parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box(text='example')
         input_box.is_active = True
         input_box.on_key_down_event(
             _key_down(key=pygame.K_SEMICOLON, unicode=':', mod=pygame.KMOD_SHIFT)
@@ -2994,21 +3117,21 @@ class TestInputBoxKeyHandling:
 
     def test_on_key_down_inactive_does_nothing(self):
         """Test key down when inactive does nothing."""
-        input_box = _input_box(text='test', parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box(text='test')
         input_box.is_active = False
         input_box.on_key_down_event(_key_down(key=pygame.K_a, unicode='a'))
         assert input_box.text == 'test'
 
     def test_on_key_up_tab_deactivates(self):
         """Test Tab key deactivates input box."""
-        input_box = _input_box(parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box()
         input_box.is_active = True
         input_box.on_key_up_event(_key_up(key=pygame.K_TAB))
         assert input_box.is_active is False
 
     def test_on_key_up_escape_deactivates(self):
         """Test Escape key deactivates input box."""
-        input_box = _input_box(parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box()
         input_box.is_active = True
         input_box.on_key_up_event(_key_up(key=pygame.K_ESCAPE))
         assert input_box.is_active is False
@@ -3022,7 +3145,7 @@ class TestInputBoxKeyHandling:
 
     def test_activate_and_deactivate(self):
         """Test activate and deactivate methods."""
-        input_box = _input_box(parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box()
         input_box.activate()
         assert input_box.is_active is True
         assert input_box.dirty == 2
@@ -3030,38 +3153,38 @@ class TestInputBoxKeyHandling:
         assert input_box.is_active is False
         assert input_box.dirty == 0
 
-    def test_on_input_box_submit_event_with_parent(self):
-        """Test submit event delegates to parent."""
-        parent = _InputBoxParent()
-        input_box = _input_box(text='submitted', parent=parent)
+    def test_on_input_box_submit_event_with_a_callback(self):
+        """Test submit event calls on_submit."""
+        owner = _InputBoxOwner()
+        input_box = _input_box(text='submitted', on_submit=owner.submitted)
         input_box.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
-        assert parent.calls == [('on_input_box_submit_event', (), {'control': input_box})]
+        assert owner.submits == [input_box]
 
-    def test_on_input_box_submit_no_parent_handler(self):
-        """Test submit event with a parent that lacks the handler only logs."""
-        parent = _RecordingParent(x=0, y=0)
-        input_box = _input_box(text='submitted', parent=parent)
-        input_box.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
-        assert parent.calls == []
+    def test_on_input_box_submit_without_on_submit(self, caplog):
+        """Test submit event in a box with no on_submit only logs."""
+        input_box = _input_box(text='submitted')
+        with caplog.at_level('INFO', logger='game'):
+            input_box.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
+        assert 'Submitted "submitted" but it has no on_submit.' in caplog.text
         assert input_box.text == 'submitted'
 
     def test_render_updates_text_image(self):
         """Test render renders the text in white onto a new text image."""
-        input_box = _input_box(text='rendered', parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box(text='rendered')
         input_box.render()
         assert input_box.text_image.get_size() == input_box.font.size('rendered')
         assert _pixel_count_of(input_box.text_image, (255, 255, 255)) > 0
 
     def test_update_draws_input_box(self):
         """Test update draws the input box's border and text."""
-        input_box = _input_box(text='update', parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box(text='update')
         input_box.update()
         assert _rgb_at(input_box.image, (0, 0)) == input_box.color
         assert _lit_pixel_count(input_box.image, (2, 2, TEST_WIDTH - 4, TEST_HEIGHT - 4)) > 0
 
     def test_on_mouse_up_activates(self):
         """Test mouse up event activates the input box."""
-        input_box = _input_box(parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box()
         input_box.on_mouse_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
         assert input_box.is_active is True
 
@@ -3744,7 +3867,7 @@ class TestInputBoxCursorBlink:
         self, frame_clock_seconds, cursor_drawn
     ):
         """The InputBox cursor blinks on the frame clock: drawn when its fraction is past 0.5."""
-        input_box = _input_box(text='hello', parent=_RecordingParent(x=0, y=0))
+        input_box = _input_box(text='hello')
         input_box.is_active = True
         advance_frame_clock(seconds=frame_clock_seconds)
         # Where the cursor goes: right after the text, which is drawn at the left margin, its
