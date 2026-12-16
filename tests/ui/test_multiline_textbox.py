@@ -164,6 +164,19 @@ class TestMultiLineTextBoxKeyDownCtrlEnter:
         assert textbox.is_active is False
         assert held_input_focus_widgets() == []
 
+    def test_ctrl_enter_without_on_submit_keeps_the_selection(self):
+        """Editing has not ended, so the selection stays with the focus."""
+        textbox = _create_multiline_textbox(text='hello')
+        textbox.activate()
+        textbox.selection_start, textbox.selection_end = 1, 3
+        _install_frame_input(modifiers=pygame.KMOD_CTRL)
+
+        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+
+        assert textbox.is_active is True
+        assert (textbox.selection_start, textbox.selection_end) == (1, 3)
+        textbox.deactivate()
+
     def test_ctrl_enter_without_on_submit_only_logs(self, caplog):
         """Ctrl+Enter is logged, whatever handler the parent has: the box keeps the focus."""
         parent = _ParentWithTheOldHandler()
@@ -1194,8 +1207,8 @@ class TestTypedAndWrappedText:
         assert vars(textbox) == before
 
     @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
-    def test_submit_gives_the_typed_text_and_keeps_the_cursor_and_selection(self, text):
-        """Ctrl+Enter submits what was typed; the cursor and the selection stay."""
+    def test_submit_gives_the_typed_text_and_keeps_the_cursor_and_ends_the_selection(self, text):
+        """Ctrl+Enter submits what was typed; the cursor stays and the selection ends."""
         submitted = []
         textbox = _narrow_textbox(on_submit=submitted.append)
         textbox.text = text
@@ -1204,7 +1217,11 @@ class TestTypedAndWrappedText:
         _press_with(textbox=textbox, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
 
         assert submitted == [text]
-        assert (textbox.cursor_pos, textbox.selection_start, textbox.selection_end) == (20, 4, 20)
+        assert (textbox.cursor_pos, textbox.selection_start, textbox.selection_end) == (
+            20,
+            None,
+            None,
+        )
 
     @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
     def test_copy_then_paste_gives_the_typed_text(self, text):

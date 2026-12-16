@@ -839,9 +839,9 @@ class MultiLineTextBox(BitmappySprite):
     then Shift+Left) is a selection of nothing, so they take nothing. Positions never outlive the
     text they point into: assigning other text to ``text`` ends the selection too, and so does the
     end of editing (Escape, a click elsewhere, ``deactivate()``, the scene taking the focus away),
-    so a box that lost the focus any of those ways shows none. Ctrl+Enter is the exception: it
-    gives up the focus but keeps the selection, as it keeps the cursor, so a box that submitted
-    still shows its selection.
+    so a box that lost the focus any of those ways shows none. Ctrl+Enter with an ``on_submit``
+    ends editing too (the cursor stays, the selection ends, and ``on_submit`` still gets the whole
+    text); without one, editing has not ended: the box keeps the focus and the selection.
 
     The highlight is a rectangle for each line shown that holds selected text; a line drawn
     through the shaping helper (Arabic, Thai and the like), whose characters' places are not
@@ -1252,19 +1252,16 @@ class MultiLineTextBox(BitmappySprite):
         self.selection_start = None
         self.selection_end = None
 
-    def _give_up_focus(self) -> None:
-        """Stop being active and let go of the input focus (nothing happens if already done)."""
-        self.is_active = False
-        release_input_focus(holder=self)
-
     def _end_editing(self) -> None:
         """End editing: give up the focus, and with it the selection.
 
-        Every way editing ends comes here (Escape, a click elsewhere, ``deactivate()``, the scene
-        taking the focus away), so a box that no longer has the focus shows no selection. It may
-        be called more than once (a scene unfocuses every sprite a press is not on).
+        Every way editing ends comes here (Escape, Ctrl+Enter with an ``on_submit``, a click
+        elsewhere, ``deactivate()``, the scene taking the focus away), so a box that no longer has
+        the focus shows no selection. It may be called more than once (a scene unfocuses every
+        sprite a press is not on).
         """
-        self._give_up_focus()
+        self.is_active = False
+        release_input_focus(holder=self)
         self._clear_selection()
 
     def _selected_range(self) -> tuple[int, int] | None:
@@ -1729,12 +1726,15 @@ class MultiLineTextBox(BitmappySprite):
         self.dirty = 1
 
     def _handle_ctrl_enter_submit(self) -> None:
-        """Handle Ctrl+Enter to submit text: give up the focus, then call on_submit."""
+        """Handle Ctrl+Enter to submit text: end editing, then call on_submit with the whole text.
+
+        Without ``on_submit`` editing has not ended: the box keeps the focus, and the selection.
+        """
         if self.on_submit is None:
             self.log.debug('MultiLineTextBox %s has no on_submit', self.name)
             return
         # Before the callback, which may remove this box or give the focus to another
-        self._give_up_focus()
+        self._end_editing()
         self.on_submit(self.text)
 
     def _handle_shift_arrow(self, event: KeyEvent) -> None:

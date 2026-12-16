@@ -1066,10 +1066,7 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   through the shaping helper (Arabic, Thai) highlights whole when any of it is selected, and the
   cursor and the click still use unshaped measurements for it; per-character places need the
   helper to report them. A glyph that overhangs its advance (a `j`'s hook) sticks one pixel out of
-  its highlight. Ctrl+Enter gives up the focus but keeps the selection (as it keeps the cursor):
-  `test_submit_gives_the_typed_text_and_keeps_the_cursor_and_selection` pins it; ending it there too
-  is one line (`_handle_ctrl_enter_submit` calling `deactivate()`) and that test's last assertion.
-  The highlight's text is the hover tint on a hovered, unfocused box that holds a
+  its highlight. The highlight's text is the hover tint on a hovered, unfocused box that holds a
   selection (about 3.5 to 1 against the highlight).
 
 ## AI (Lucid Circuit; plans/lucid-circuit.md)
