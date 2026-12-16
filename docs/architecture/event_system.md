@@ -753,10 +753,16 @@ isn't handling.
 
 `Scene` itself handles the events that arrive whatever the game does, so a game that ignores
 them never fails, even under `--no-unhandled-events`: the audio devices, the display, clipboard,
-locale and keymap events, and the raw device hot-plugs (`JOYDEVICEADDED`, `JOYDEVICEREMOVED`,
-`CONTROLLERDEVICEADDED`, `CONTROLLERDEVICEREMOVED`, `CONTROLLERDEVICEREMAPPED`), each with a
-debug log. A game learns of devices from `on_input_device_added` and `on_input_device_removed`
-(`Scene.input_devices`); one that overrides a raw handler still receives the event.
+locale and keymap events, the raw device hot-plugs (`JOYDEVICEADDED`, `JOYDEVICEREMOVED`,
+`CONTROLLERDEVICEADDED`, `CONTROLLERDEVICEREMOVED`, `CONTROLLERDEVICEREMAPPED`), `ACTIVEEVENT`
+(pygame posts it with every focus change, at startup too) and the key chords (the keyboard
+manager sends every key press and release a second time as a chord), each with a debug log
+(bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Mouse, MIDI, stick and
+hat events stay strict: a game that ignores those may have a real gap, so it says so with a
+no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
+ignores their events that way). A game learns of devices from `on_input_device_added` and
+`on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
+receives the event.
 
 **Built-in scenes.** The engine's own scenes (`PauseScene`, `GameOverScene` and the dialog
 scenes in `ui/dialogs.py`) are scenes a game cannot add handlers to, so the stubs' safety net
@@ -802,8 +808,8 @@ But the three `JOYAXISMOTION` events hit the **stub**, which calls
 
 `unhandled_event()` reads the game's options and:
 
-- with `no_unhandled_events` (`--no-unhandled-events`, which `tests/harness.py`'s `mock_game`
-  and the tests that pass it set; the harness engine does not) raises `UnhandledEventError`;
+- with `no_unhandled_events` (`--no-unhandled-events`, off by default for players; the test
+  harness turns it on for every game a test starts) raises `UnhandledEventError`;
 - with `debug_events` (`--debug-events`), logs `Unhandled Event: <name> <event>` at WARNING the first
   time it sees each event type (the set of seen types belongs to the engine context, so a
   second game in the process logs its own), and nothing after;
@@ -1033,8 +1039,11 @@ repeat or text input changed (text input read from SDL itself where the library 
 a widget still holding the focus, naming it. A test class that opens such widgets and ends with
 them focused asks for the `widgets_let_go_of_the_focus` fixture (`src/glitchygames/testing/input_focus.py`),
 which has each deactivate as a scene's cleanup would, and fails a widget still held after its own
-scene's `cleanup()` ran. The text input probe (`tests/sdl_text_input_probe.py`) finds the SDL library
-the process loaded (`/proc/self/maps` on Linux, dyld's images on macOS, the wheel's folders
+scene's `cleanup()` ran. It also fails a widget that took the focus after the scene manager had
+cleaned its scene up (recorded in `Scene.input_focus_holds_at_cleanup`; None again once the manager
+sets the scene up or pauses it): a game does not clean that scene up again, so the next scene
+would keep the widget's settings. The text input probe (`tests/sdl_text_input_probe.py`) finds the
+SDL library the process loaded (`/proc/self/maps` on Linux, dyld's images on macOS, the wheel's folders
 otherwise) and fails when it cannot; only `GLITCHYGAMES_SDL_PROBE_UNAVAILABLE`, set to a reason, skips. Record: `bugs/2026-12-13-input-box-leaves-key-repeat-on.md`.
 
 ## Controller State Machine
@@ -2936,7 +2945,15 @@ Both settings come from the command line, through the scene's `options` (the eng
 `engine.options`; `GameEngine.OPTIONS` is the current game's, read-only):
 `no_unhandled_events` is the `--no-unhandled-events` argument (Game Options), and `debug_events`
 is the `--debug-events` flag (Diagnostics Options, off by default: a run opts in to the warnings).
-A replay keeps its own `--debug-events`, never the recording's (`REPLAY_LOCAL_OPTIONS`).
+Both are off by default, so a player's run never stops on an unhandled event. A replay keeps its
+own value of both, never the recording's (`REPLAY_LOCAL_OPTIONS`): a recording made without
+`--no-unhandled-events` is checked when it is replayed with it, and one made with it is not when it
+is replayed without.
+
+The test harness turns `--no-unhandled-events` on for every game a test starts in its own process
+and for the child that replays a golden or a bundled demo (`tests/unhandled_events_raise.py`). A
+test about a run without the flag says so with
+`@pytest.mark.unhandled_events_allowed(reason=...)`.
 
 ```mermaid
 flowchart TD

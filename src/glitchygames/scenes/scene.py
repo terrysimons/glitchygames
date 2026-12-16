@@ -3142,12 +3142,28 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         scene._screenshot = scene.screenshot  # pyright: ignore[reportPrivateUsage]
 
+    @staticmethod
+    def _clean_up(*, scene: Scene) -> None:
+        """Run a scene's cleanup() and record on the scene that it ended, even if it raised.
+
+        Args:
+            scene: The scene being left.
+
+        """
+        # Not at module level: glitchygames.ui imports the scenes
+        from glitchygames.ui.input_settings import input_focus_holds_begun
+
+        try:
+            scene.cleanup()
+        finally:
+            scene.input_focus_holds_at_cleanup = input_focus_holds_begun()
+
     def _cleanup_current_scene(self) -> None:
         """Cleanup the current active scene."""
         if self.active_scene:
             self._keep_screenshot(scene=self.active_scene)
             self.log.info('Cleaning up active scene %s.', self.active_scene)
-            self.active_scene.cleanup()
+            self._clean_up(scene=self.active_scene)
 
     def _leave_current_scene(self: Self, *, next_scene: Scene | None) -> None:
         """Leave the active scene for another: pause it behind a pause screen, else clean it up.
@@ -3169,6 +3185,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self.log.info('Pausing scene %s.', self.active_scene)
             self._keep_screenshot(scene=self.active_scene)
             self._paused_scene = self.active_scene
+            # It is cleaned up when it is left for good, whatever cleaned it up before (it was
+            # still active after a switch to a scene whose setup() raised)
+            self._paused_scene.input_focus_holds_at_cleanup = None
             return
         try:
             self._cleanup_current_scene()
@@ -3181,7 +3200,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         paused_scene, self._paused_scene = self._paused_scene, None
         if paused_scene is not None:
             self.log.info('Cleaning up paused scene %s.', paused_scene)
-            paused_scene.cleanup()
+            self._clean_up(scene=paused_scene)
 
     def _unpause_scene(self: Self, *, scene: Scene | None) -> None:
         """Take the scene from behind the pause screen: no setup(), it never was cleaned up.
@@ -3209,6 +3228,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         if next_scene:
             self.log.info('Setting up new scene %s.', next_scene)
+            next_scene.input_focus_holds_at_cleanup = None
             # A press recorded before the scene was left must not let a later release quit
             next_scene.forget_key_presses()
             # Complete the scene's start before its first setup() (a later setup, of a scene
@@ -3448,6 +3468,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # GameEngine; declared like FONTS (made ready, pinned, credited). None, the default, keeps
     # the engine's current font (Vera Bold, or --font-name), so a game naming none draws as before
     SCREEN_FONT: ClassVar[str | None] = None
+    # The scene manager's record of its cleanup() of this scene: how many times a widget had taken
+    # the input focus when that cleanup() ended (glitchygames/ui/input_settings.py), so one that
+    # took it later took it too late. None: not cleaned up since the manager last set it up or
+    # paused it. The active scene is cleaned up again when it is left: one that stayed active after
+    # its cleanup(), as the next scene's setup() raised, is not gone. Only the scene manager writes
+    # it (public for that reason); glitchygames/testing/input_focus.py reads it
+    input_focus_holds_at_cleanup: int | None = None
     # The top-level package whose fonts/catalog.toml is this game's catalog, on the class it
     # hands GameEngine. None, the default, is that class's own top-level package (a game in one
     # package needs nothing). A game spread over packages (a launcher, editions, shared core)
@@ -4156,6 +4183,23 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # CONTROLLERDEVICEREMAPPED instance_id
         self.log.debug('%s: Controller Device Remapped Event: %s', type(self), event)
 
+    # pygame posts ACTIVEEVENT by itself, as the window takes or loses the focus or the pointer (at
+    # startup too), so a game that ignores it never fails, even under --no-unhandled-events. A game
+    # learns of the focus through on_window_focus_gained_event / on_window_focus_lost_event
+    # (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). A game that wants
+    # the raw event overrides this.
+
+    @override
+    def on_active_event(self: Self, event: events.ActiveEvent) -> None:
+        """Handle SDL 1's focus event: the default does nothing (the window events replace it).
+
+        Args:
+            event (ActiveEvent): The event to handle.
+
+        """
+        # ACTIVEEVENT      gain, state
+        self.log.debug('%s: Active Event: %s', type(self), event)
+
     @override
     def on_controller_button_down_event(self: Self, event: events.ControllerButtonEvent) -> None:
         """Handle controller button down events.
@@ -4228,6 +4272,42 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             and event_key in {pygame.K_q, pygame.K_ESCAPE}
         ):
             self._handle_quit_key_press()
+
+    # The keyboard manager sends every key press and release twice: to on_key_down_event /
+    # on_key_up_event, then as a chord with the keys held. The second arrives whatever keys the
+    # game uses, so a game that ignores chords never fails, even under --no-unhandled-events
+    # (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). A game that uses
+    # chords overrides these.
+
+    @override
+    def on_key_chord_down_event(
+        self: Self, event: events.KeyEvent, keys: tuple[events.KeyEvent, ...]
+    ) -> None:
+        """Handle a key pressed, with the keys held: the default does nothing.
+
+        Args:
+            event (KeyEvent): The event to handle.
+            keys (tuple[KeyEvent, ...]): The KEYDOWN events of the keys held, in the order
+                they were pressed.
+
+        """
+        # Synthesized event.
+        self.log.debug('%s: Key Chord Down Event: %s, keys held: %s', type(self), event, keys)
+
+    @override
+    def on_key_chord_up_event(
+        self: Self, event: events.KeyEvent, keys: tuple[events.KeyEvent, ...]
+    ) -> None:
+        """Handle a key released, with the keys still held: the default does nothing.
+
+        Args:
+            event (KeyEvent): The event to handle.
+            keys (tuple[KeyEvent, ...]): The KEYDOWN events of the keys held, in the order
+                they were pressed.
+
+        """
+        # Synthesized event.
+        self.log.debug('%s: Key Chord Up Event: %s, keys held: %s', type(self), event, keys)
 
     @override
     def on_menu_item_event(self: Self, event: events.HashableEvent) -> None:

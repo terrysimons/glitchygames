@@ -32,7 +32,9 @@ binds still works.
   in `pyproject.toml`) is collected as one test item by the replay plugin
   (`src/glitchygames/testing/replays.py`, registered through the engine's pytest11 entry point).
 - The item replays the recording **headless** in a child process, through the game's console
-  script entry point (`--replay-trace PATH --headless --log-level warning`).
+  script entry point (`--replay-trace PATH --headless --log-level warning`). In this repository's
+  suite the harness adds `--no-unhandled-events` (`tests/unhandled_events_raise.py`), so an event
+  the game does not handle fails it too.
 - It passes only if the child exits `SUCCESS`; otherwise it fails with the divergence report.
 - `tests/replay/test_golden_replays.py` checks the fixtures themselves. Its controls rule is that
   every golden pauses and resumes, exercises every keyboard control the game binds, and ends with

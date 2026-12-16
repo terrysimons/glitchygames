@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+    from glitchygames.events.base import HashableEvent, MidiEvent
     from glitchygames.input.devices import MidiPortInfo
     from glitchygames.input.stand_in_devices import StandInDeviceRegistry
     from glitchygames.scenes import Scene
@@ -85,6 +86,37 @@ class CountingScene(CameraFreeScene):
         super().dt_tick(dt)
         self.frames_ticked += 1
         self.marker.rect.x = int(random_stream(COUNTING_STREAM_NAME).random() * MARKER_TRAVEL)
+
+    # The scope tests hold a live MIDI message or app notification during a demo and check what
+    # the engine pumps after it; the scene it then reaches has no use for it
+
+    @override
+    def on_midi_in_event(self: Self, event: MidiEvent) -> None:
+        """Ignore it: the test reads the pump."""
+
+    @override
+    def on_app_terminating_event(self: Self, event: HashableEvent) -> None:
+        """Ignore it: the test reads the pump."""
+
+    @override
+    def on_app_low_memory_event(self: Self, event: HashableEvent) -> None:
+        """Ignore it: the test reads the pump."""
+
+    @override
+    def on_app_will_enter_background_event(self: Self, event: HashableEvent) -> None:
+        """Ignore it: the test reads the pump."""
+
+    @override
+    def on_app_did_enter_background_event(self: Self, event: HashableEvent) -> None:
+        """Ignore it: the test reads the pump."""
+
+    @override
+    def on_app_will_enter_foreground_event(self: Self, event: HashableEvent) -> None:
+        """Ignore it: the test reads the pump."""
+
+    @override
+    def on_app_did_enter_foreground_event(self: Self, event: HashableEvent) -> None:
+        """Ignore it: the test reads the pump."""
 
 
 class SavingCountingScene(CountingScene):

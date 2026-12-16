@@ -422,7 +422,9 @@ The style options reach every font `FontManager` loads; a font configuration tha
 Added by `GameEventManager.args()` in `src/glitchygames/events/game.py`.
 
 - `-l, --log-level {debug,info,warning,error,critical}` (`choice`, default `warning`): set the logging level (default: warning; a bug report asks for info)
-- `--no-unhandled-events` (`store_true`, default `False`): fail on unhandled events
+- `--no-unhandled-events` (`store_true`, default `False`): fail on unhandled events. Off by default for players; the test harness turns it on
+  (`tests/unhandled_events_raise.py`). A replay follows its own command line, never the recording's
+  value (`REPLAY_LOCAL_OPTIONS`)
 - `-p, --profile` (`store_true`, default `False`): enable profiling
 - `--invalid-high-scores {refuse,drop}` (`choice`, default `refuse`): what a high-score table
   (`glitchygames.state.high_scores`) does with a saved entry it cannot read: refuse it (keep the
