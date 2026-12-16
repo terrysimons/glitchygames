@@ -5146,10 +5146,16 @@ This is powerful for debugging — you can see exactly which events your game
 isn't handling.</p>
 <p><code>Scene</code> itself handles the events that arrive whatever the game does, so a game that ignores
 them never fails, even under <code>--no-unhandled-events</code>: the audio devices, the display, clipboard,
-locale and keymap events, and the raw device hot-plugs (<code>JOYDEVICEADDED</code>, <code>JOYDEVICEREMOVED</code>,
-<code>CONTROLLERDEVICEADDED</code>, <code>CONTROLLERDEVICEREMOVED</code>, <code>CONTROLLERDEVICEREMAPPED</code>), each with a
-debug log. A game learns of devices from <code>on_input_device_added</code> and <code>on_input_device_removed</code>
-(<code>Scene.input_devices</code>); one that overrides a raw handler still receives the event.</p>
+locale and keymap events, the raw device hot-plugs (<code>JOYDEVICEADDED</code>, <code>JOYDEVICEREMOVED</code>,
+<code>CONTROLLERDEVICEADDED</code>, <code>CONTROLLERDEVICEREMOVED</code>, <code>CONTROLLERDEVICEREMAPPED</code>), <code>ACTIVEEVENT</code>
+(pygame posts it with every focus change, at startup too) and the key chords (the keyboard
+manager sends every key press and release a second time as a chord), each with a debug log
+(bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Mouse, <abbr title="Musical Instrument Digital Interface">MIDI</abbr>, stick and
+hat events stay strict: a game that ignores those may have a real gap, so it says so with a
+no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
+ignores their events that way). A game learns of devices from <code>on_input_device_added</code> and
+<code>on_input_device_removed</code> (<code>Scene.input_devices</code>); one that overrides a raw handler still
+receives the event.</p>
 <p><strong>Built-in scenes.</strong> The engine's own scenes (<code>PauseScene</code>, <code>GameOverScene</code> and the dialog
 scenes in <code>ui/dialogs.py</code>) are scenes a game cannot add handlers to, so the stubs' safety net
 would only make them fail on events they have no use for (the pad's sticks, the mouse wheel, a
@@ -5211,8 +5217,8 @@ real handler.</p>
 <h3 id="one-warning-per-type-then-silence">One warning per type, then silence<a class="headerlink" href="#one-warning-per-type-then-silence" title="Permanent link">#</a></h3>
 <p><code>unhandled_event()</code> reads the game's options and:</p>
 <ul>
-<li>with <code>no_unhandled_events</code> (<code>--no-unhandled-events</code>, which <code>tests/harness.py</code>'s <code>mock_game</code>
-  and the tests that pass it set; the harness engine does not) raises <code>UnhandledEventError</code>;</li>
+<li>with <code>no_unhandled_events</code> (<code>--no-unhandled-events</code>, off by default for players; the test
+  harness turns it on for every game a test starts) raises <code>UnhandledEventError</code>;</li>
 <li>with <code>debug_events</code> (<code>--debug-events</code>), logs <code>Unhandled Event: &lt;name&gt; &lt;event&gt;</code> at WARNING the first
   time it sees each event type (the set of seen types belongs to the engine context, so a
   second game in the process logs its own), and nothing after;</li>
@@ -6962,7 +6968,14 @@ configurable: silent, logged, or error-raising (used in tests).</p>
 <code>engine.options</code>; <code>GameEngine.OPTIONS</code> is the current game's, read-only):
 <code>no_unhandled_events</code> is the <code>--no-unhandled-events</code> argument (Game Options), and <code>debug_events</code>
 is the <code>--debug-events</code> flag (Diagnostics Options, off by default: a run opts in to the warnings).
-A replay keeps its own <code>--debug-events</code>, never the recording's (<code>REPLAY_LOCAL_OPTIONS</code>).</p>
+Both are off by default, so a player's run never stops on an unhandled event. A replay keeps its
+own value of both, never the recording's (<code>REPLAY_LOCAL_OPTIONS</code>): a recording made without
+<code>--no-unhandled-events</code> is checked when it is replayed with it, and one made with it is not when it
+is replayed without.</p>
+<p>The test harness turns <code>--no-unhandled-events</code> on for every game a test starts in its own process
+and for the child that replays a golden or a bundled demo (<code>tests/unhandled_events_raise.py</code>). A
+test about a run without the flag says so with
+<code>@pytest.mark.unhandled_events_allowed(reason=...)</code>.</p>
 <pre class="mermaid"><code>flowchart TD
     EVENT["Event arrives at\non_*_event() stub"] --&gt; UH["unhandled_event()"]
     UH --&gt; CHECK_STRICT{"options#91;'no_unhandled_events'#93;?&lt;br/&gt;#40;the --no-unhandled-events argument#41;"}
@@ -7212,7 +7225,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 15, 2026 18:33:23 UTC">December 15, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 04:04:14 UTC">December 16, 2026</span>
   </span>
 
     
