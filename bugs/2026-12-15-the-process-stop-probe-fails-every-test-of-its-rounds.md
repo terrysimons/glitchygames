@@ -6,11 +6,11 @@
   the handler of signal 2 was changed". So the tool reports every round as failed and exits
   `REPLAY_DIVERGED`, whether or not a process-stop test failed, and a real failure has to be looked
   for among them.
-- **Status**: Open. Found by the review of the child games' guard (`tests/child_games_raise.py`),
-  which is not its cause: main gives the same 52 without that guard.
+- **Status**: Fixed 2026-12-16 (the owner approved the fix below). Found by the review of the child
+  games' guard (`tests/child_games_raise.py`), which is not its cause: main gives the same 52 without that guard.
 - **Priority**: Low. Only the triage tool is affected, and its event log is still good. It matters
   the next time a process-stop flake is triaged.
-- **Reproduction**: `uv run python -m scripts.reproduce_process_stop_under_load --rounds 1
+- **Reproduction** (before the fix): `uv run python -m scripts.reproduce_process_stop_under_load --rounds 1
   --workers 4`: 52 passed, 52 errors. The same three files under plain `pytest --dummy-only`: 52
   passed.
 - **Root Cause**: the probe (`scripts/process_stop_probe/sitecustomize.py`) replaces
@@ -24,19 +24,33 @@
   `receive` events.
 - **The test gap**: the probe (#297) came before the guard (#326), and no test runs the harness's
   tests under the probe, so nothing failed when the two met.
-- **Fix options** (for the owner):
-  - Two changes to the probe together. Recommended; tried in the review: 52 passed, 0 errors.
-    - Its `signal.signal` installs a handler that is already one of its wrappers as it is. The
-      handler put back is then the same object, which also ends the nesting. Alone this leaves 4
-      errors, one per worker: the first handler put back is Python's own, not yet a wrapper.
-    - It wraps the current SIGINT handler as it starts, so that one is a wrapper too. Receipts by
-      Python's own handler are still logged, but code that compares the handler with
-      `signal.default_int_handler` then sees a difference.
-  - The tool counts only failures in a test's call. That hides real teardown errors.
+- **Solution**: both changes to the probe. A round now gives 52 passed and exit status 0 (three of
+  three); a round with a process-stop test made to fail exits 1 and lists only that test.
+  - Its `signal.signal` installs a handler that is already one of its wrappers (`LoggedHandler`) as it
+    is. The handler put back is then the same object, which also ends the nesting. Alone this leaves 4
+    errors, one per worker: the first handler put back is Python's own, not yet a wrapper.
+  - It wraps the current SIGINT handler as it starts, so that one is a wrapper too. An ignored SIGINT
+    (a shell's `cmd &`) stays ignored.
+  - Not chosen: the tool counts only failures in a test's call. That hides real teardown errors.
+- **Known limit**: in a probed process, code that asks whether SIGINT's handler is
+  `signal.default_int_handler` is told no. `asyncio.run` asks (so does anyio's asyncio backend), and then
+  leaves Ctrl-C to raise KeyboardInterrupt where the code is, instead of cancelling the main task.
+  Nothing in a round asks: every `signal.getsignal(SIGINT)` call of one round was logged, and
+  each came from the harness or `src/glitchygames/process.py`, which compare it with the handler read
+  before or with `SIG_IGN`. It matters if the probe is ever loaded in the whole suite (the passive
+  capture proposed in bugs/2026-11-20-process-stop-tests-failed-under-load.md).
+- **Tests**: in `tests/test_reproduce_process_stop_under_load.py`:
+  `test_a_handler_put_back_under_the_probe_is_the_same_object` (two cases),
+  `test_one_signal_logs_one_receipt_after_many_save_and_restore_rounds` and
+  `test_the_harness_accepts_its_tests_run_under_the_probe` (a nested run of two harness tests, under a
+  second), which all fail without the fix; and
+  `test_a_process_started_with_ctrl_c_ignored_still_ignores_it_under_the_probe`.
 - **Seen with it, fixed with the guard**: the tool's check that the probe reached a nested pytest run
   also matched the round's own command, whose `--basetemp` names the folder it looks for. It said
   "probe in the nested runs" while the first version of the guard kept the probe out of every child
   of a test. It now counts only a file inside that folder.
 - **Reporter**: Claude (the review of the child games' guard)
 - **Date Reported**: 2026-12-15
-- **Files**: `scripts/process_stop_probe/sitecustomize.py`, `scripts/reproduce_process_stop_under_load.py`
+- **Date Resolved**: 2026-12-16
+- **Files**: `scripts/process_stop_probe/sitecustomize.py`,
+  `tests/test_reproduce_process_stop_under_load.py`

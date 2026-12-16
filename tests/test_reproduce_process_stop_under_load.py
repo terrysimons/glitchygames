@@ -19,6 +19,8 @@ from scripts import reproduce_process_stop_under_load as reproducer
 
 from glitchygames.process import OutputCapture, run_command, start_command, stop_command
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
+from tests.child_games_raise import CHILD_GAME_WATCH_FILE
+from tests.signal_handlers import sigint_as_launched
 from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOPPED
 from tests.wait_for_work import wait_until
 
@@ -51,6 +53,69 @@ while not ready.exists():
 child.terminate()
 child.wait()
 """
+# Prints whether the handler of the signal named is the same object once it has been read and put
+# back, as the harness does around every test. A second argument installs a handler of its own first
+PUTS_A_HANDLER_BACK = """
+import signal
+import sys
+
+number = getattr(signal, sys.argv[1])
+if sys.argv[2:] == ['own']:
+    signal.signal(number, lambda received, frame: None)
+before = signal.getsignal(number)
+signal.signal(number, before)
+print(signal.getsignal(number) is before)
+"""
+SAVE_AND_RESTORE_ROUNDS = 20
+# Puts SIGTERM's handler and Python's own SIGINT handler back many times, then gets each signal
+# once; prints how many times its own handler ran
+SIGNALLED_AFTER_MANY_ROUNDS = f"""
+import signal
+
+handled = []
+signal.signal(signal.SIGTERM, lambda received, frame: handled.append(received))
+for number in (signal.SIGTERM, signal.SIGINT):
+    for _ in range({SAVE_AND_RESTORE_ROUNDS}):
+        signal.signal(number, signal.signal(number, signal.SIG_DFL))
+signal.raise_signal(signal.SIGTERM)
+try:
+    signal.raise_signal(signal.SIGINT)
+except KeyboardInterrupt:
+    print(len(handled))
+"""
+SHOWS_WHETHER_SIGINT_IS_IGNORED = (
+    'import signal; print(signal.getsignal(signal.SIGINT) == signal.SIG_IGN)'
+)
+# Two quick tests of the harness's own, run whole through its conftest and leaked-state guard
+HARNESS_TEST_FILE = 'tests/test_signal_handler_isolation.py'
+
+
+def run_under_the_probe(
+    *, command: list[str], log: Path | None, python_path: str = str(reproducer.PROBE_DIRECTORY)
+) -> tuple[str, list[dict[str, object]]]:
+    """Run a command that must succeed with the probe on its path, logging to ``log`` if given.
+
+    Returns:
+        What it printed, and the events logged, in order.
+
+    """
+    environment = {**os.environ, 'PYTHONPATH': python_path}
+    # Read by a nested pytest run: options meant for this one
+    environment.pop('PYTEST_ADDOPTS', None)
+    environment.pop(reproducer.PROBE_LOG_VARIABLE, None)
+    if log is not None:
+        environment[reproducer.PROBE_LOG_VARIABLE] = str(log)
+    result = run_command(
+        command=command,
+        environment=environment,
+        timeout_seconds=60,
+        capture_output=OutputCapture.APART,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    if log is None or not log.exists():
+        return result.stdout, []
+    lines = log.read_text(encoding='utf-8').splitlines()
+    return result.stdout, [json.loads(line) for line in lines]
 
 
 def probed_run(*, tmp_path: Path, log: Path | None) -> list[dict[str, object]]:
@@ -60,14 +125,7 @@ def probed_run(*, tmp_path: Path, log: Path | None) -> list[dict[str, object]]:
         The events logged, in order.
 
     """
-    environment = {
-        **os.environ,
-        'PYTHONPATH': str(reproducer.PROBE_DIRECTORY),
-    }
-    environment.pop(reproducer.PROBE_LOG_VARIABLE, None)
-    if log is not None:
-        environment[reproducer.PROBE_LOG_VARIABLE] = str(log)
-    result = run_command(
+    _, events = run_under_the_probe(
         command=[
             sys.executable,
             '-c',
@@ -75,14 +133,9 @@ def probed_run(*, tmp_path: Path, log: Path | None) -> list[dict[str, object]]:
             str(tmp_path / 'ready'),
             CHILD_THAT_ENDS_WHEN_TERMINATED,
         ],
-        environment=environment,
-        timeout_seconds=60,
-        capture_output=OutputCapture.APART,
+        log=log,
     )
-    assert result.returncode == 0, result.stderr
-    if log is None or not log.exists():
-        return []
-    return [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    return events
 
 
 @needs_posix
@@ -118,6 +171,90 @@ def test_the_probe_does_nothing_without_its_log_variable(tmp_path: Path):
     """With no PROCESS_STOP_PROBE_LOG the processes run unprobed and nothing is written."""
     assert probed_run(tmp_path=tmp_path, log=None) == []
     assert list(tmp_path.iterdir()) in ([], [tmp_path / 'ready'])
+
+
+@needs_posix
+@pytest.mark.parametrize(
+    'arguments',
+    [
+        pytest.param(['SIGINT'], id='pythons-own-handler'),
+        pytest.param(['SIGTERM', 'own'], id='a-handler-installed-under-the-probe'),
+    ],
+)
+def test_a_handler_put_back_under_the_probe_is_the_same_object(
+    tmp_path: Path, arguments: list[str]
+):
+    """The leaked-state guard compares handlers so: another object there fails the test."""
+    printed, events = run_under_the_probe(
+        command=[sys.executable, '-c', PUTS_A_HANDLER_BACK, *arguments],
+        log=tmp_path / 'events.jsonl',
+    )
+
+    assert printed == 'True\n'
+    # The probe was there, and logged the handler put back
+    assert events[-2]['kind'] == 'handler'
+
+
+@needs_posix
+def test_one_signal_logs_one_receipt_after_many_save_and_restore_rounds(tmp_path: Path):
+    """The probe's wrappers never nest, and its handlers still do what they did: each ran once."""
+    printed, events = run_under_the_probe(
+        command=[sys.executable, '-c', SIGNALLED_AFTER_MANY_ROUNDS], log=tmp_path / 'events.jsonl'
+    )
+
+    receipts = [event for event in events if event['kind'] == 'receive']
+    assert [receipt['signal'] for receipt in receipts] == [signal.SIGTERM, signal.SIGINT]
+    # A receipt names the handler itself, not the probe's wrapper
+    assert 'default_int_handler' in str(receipts[1]['handler'])
+    assert printed == '1\n'
+
+
+@needs_posix
+def test_a_process_started_with_ctrl_c_ignored_still_ignores_it_under_the_probe(tmp_path: Path):
+    """As under a shell's ``cmd &``: the probe wraps the handler it finds only if there is one."""
+    with sigint_as_launched(ignored=True):
+        printed, events = run_under_the_probe(
+            command=[sys.executable, '-c', SHOWS_WHETHER_SIGINT_IS_IGNORED],
+            log=tmp_path / 'events.jsonl',
+        )
+
+    assert printed == 'True\n'
+    assert [event['kind'] for event in events] == ['start', 'exit']
+
+
+@needs_posix
+def test_the_harness_accepts_its_tests_run_under_the_probe(tmp_path: Path):
+    """The leaked-state guard fails no test for the probe, as a round of the reproducer runs them.
+
+    The probe is behind the child games' watch on the path, as in a child of the round's tests, so
+    the events also show that the watch still runs it (tests/child_game_watch/sitecustomize.py).
+    """
+    printed, events = run_under_the_probe(
+        command=[
+            sys.executable,
+            '-m',
+            'pytest',
+            '--dummy-only',
+            '--no-cov',
+            '-n',
+            '0',
+            '--basetemp',
+            str(tmp_path / 'basetemp'),
+            '--junitxml',
+            str(tmp_path / 'junit.xml'),
+            '-o',
+            f'cache_dir={tmp_path / "cache"}',
+            HARNESS_TEST_FILE,
+        ],
+        log=tmp_path / 'events.jsonl',
+        python_path=os.pathsep.join((
+            str(CHILD_GAME_WATCH_FILE.parent),
+            str(reproducer.PROBE_DIRECTORY),
+        )),
+    )
+
+    assert '2 passed' in printed
+    assert 'handler' in {event['kind'] for event in events}
 
 
 @needs_posix
