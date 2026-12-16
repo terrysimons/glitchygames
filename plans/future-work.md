@@ -183,17 +183,24 @@ local branches are deleted. The decisions made on the way, for the record:
   so the live game ends in the device's real state. The owner, 2026-12-13: the latest value per
   axis and hat replaces the first fix (hold only motion back to rest);
   bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
-- **A transition takes a joystick-layer trigger's half-way point for rest** (found 2026-12-13,
-  the review of the fix above): `is_discarded_during_transition` (`scenes/scene.py`) delivers
-  an axis motion inside `DEFAULT_DEADZONE` as a release, but on the joystick layer a trigger
-  rests at -1.0 and is half pressed at 0.0 (BUGS.md #248). So a trigger pressed during a
-  transition can arrive half pressed (its sample near 0.0 is delivered, which a `trigger=True`
-  binding reads as 0.5, at a 0.5 threshold a press), and one let go can stay held (its -1.0 rest
-  is dropped). Also, the release boundary ActionMap uses is the binding's threshold, not the
-  deadzone: a stick left between the two stays held after a transition. Playback scopes no
-  longer share this (they hold each axis's latest value). Fix options for the owner: the same
-  latest-value rule for transitions, or a trigger-aware check (the joystick layer cannot tell a
-  trigger from a stick without the game's ActionMap).
+- ~~**A transition takes a joystick-layer trigger's half-way point for rest**~~ Fixed 2026-12-15
+  (the owner's option A): a transition holds each axis's and hat's latest value and delivers it as
+  the transition ends (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).
+- ~~**`is_discarded_during_transition` still has the rest check nothing uses**~~ Done 2026-12-16 (the
+  owner): the function looks at the event's type only, and the test that pinned its old answers is
+  `test_motion_of_any_value_and_presses_are_not_delivered_at_once`.
+- **A control held since before a transition or a scene switch is unknown to the new scene** (found
+  2026-12-15): with no event during the transition or at the switch, a scene with its own
+  `ActionMap` reads a stick or trigger that is still pushed as at rest until it moves. (A shared
+  `ActionMap` already knows.) Reading the devices again as the scene arrives is not enough by
+  itself: an untouched trigger may poll 0.0 on the joystick layer, half pressed, and would fire on
+  arrival. Reproduced with stand-ins for transitions; the plain switch is by reading.
+- **Stand-in pads' triggers start half pressed in scripted sessions** (found 2026-12-15):
+  `PostedPolledInput` (`replay/tools/scripted_sessions.py`) starts every joystick-layer axis at 0.0,
+  a stick's rest, but a trigger rests at -1.0 there (BUGS.md #248). A game that polls such a trigger
+  in a scripted session sees it half pulled until it moves. Tools and tests only. A
+  `DeviceDescriptor` does not say which axes are triggers, so the fix needs each axis's rest value,
+  and changing it can change recorded snapshots.
 - ~~**Input changed while the pause screen is up is lost to the paused game**~~ Done
   2026-12-13 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md): a takeover
   scene keeps releases, the latest stick and hat values and device changes for the scene
@@ -219,6 +226,15 @@ local branches are deleted. The decisions made on the way, for the record:
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
   transition delivers it, or nothing.
+- **A press made and let go during a transition reaches the new scene as a lone release** (found
+  2026-12-15, older than the latest-value rule): a click during a fade ticks a checkbox in the new
+  scene. The sibling of the item above; decide them together (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
+- **A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run on
+  the same scene manager** (found 2026-12-16 in review): `SceneManager.begin_run` does not clear
+  `_motion_held_during_transition`, so the next run's first transition would deliver it. By reading,
+  no game reuses a scene manager this way; tests and tools that run two engines in one process do.
+  Clear it in `begin_run`, beside the leftover transition itself, which the fix for a run stopped
+  during a frame (`fix/stop-and-restart-from-a-handler`) clears.
 - **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
   that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
   in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
@@ -274,16 +290,14 @@ local branches are deleted. The decisions made on the way, for the record:
   raise on mouse motion, 8 on a button and 10 on the wheel; only Zombies' six screens take all three
   (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Each scene handles the
   event or declares that it ignores it.
-- **Child games that tests start with their own command run without `--no-unhandled-events`**
-  (measured 2026-12-15): 88 tests in 19 files, and the stand-in goldens the inner pytest runs of
-  `tests/replay/test_replay_plugin.py` replay. Most start a stand-in game through the replay tools
-  (`tests/replay/tools/`, where `test_compare_trace.py` has 25 and `test_measure.py` 19). The real
-  games among them are in `tests/replay/test_removed_sprites_are_freed.py`,
-  `tests/test_build_browser_bundle.py` and Bitmappy's `test_bitmappy_ai_manager.py`. Add the flag to
-  a test's command when it is next changed; a shared launcher for the tools' tests would cover most.
-  A recorder loaded through `PYTHONPATH` counts 85 in 18 files: it misses
-  `tests/replay/tools/test_an_unseen_game.py` (3 tests), which gives its children a `PYTHONPATH` of
-  their own.
+- ~~Child games that tests start with their own command run without `--no-unhandled-events`~~ Done
+  2026-12-15: the full suite had 89 tests in 20 files, and the four stand-in goldens the inner
+  pytest runs of `tests/replay/test_replay_plugin.py` replay. In 18 of the 89 no scene is ever built
+  (a tool runs in place of the game, or the test only makes the engine), so no event can arrive. A
+  stand-in game turns the option on itself (`UNHANDLED_EVENTS_RAISE_SOURCE`,
+  `tests/stand_in_games.py`), a real game's command names it, no scene raised, and
+  `tests/child_games_raise.py` fails a test whose child game runs without it. Left without the flag:
+  one of the 18, `tests/test_workspace_sound_peaks.py`, whose children run `--sound-cache-fill`.
 - **A scene a test builds by hand runs without `--no-unhandled-events`** unless the test's own
   options have it (measured 2026-12-15): `Scene()` with no options gets `no_unhandled_events: False`
   (`src/glitchygames/scenes/scene.py`), and the harness leaves a test's options alone, so such a test
@@ -2868,10 +2882,9 @@ or beside it.
 From `bugs/2026-11-24-friction-ignores-dt.md`'s sweep and the deadzone check (the deadzone itself
 replays correctly: recordings save it and it is not replay-local; a test guards that):
 
-- **Transitions filter sticks with the default deadzone:** `is_discarded_during_transition`
-  (`scenes/scene.py`) discards stick motion during transitions using `DEFAULT_DEADZONE`, not
-  `--axis-deadzone` (and not the binding's threshold: see "A transition takes a joystick-layer
-  trigger's half-way point for rest" under Input). Playback scopes no longer filter by value.
+- ~~**Transitions filter sticks with the default deadzone**~~ Fixed 2026-12-15: transitions no
+  longer filter by value (see "A transition takes a joystick-layer trigger's half-way point for
+  rest" under Input).
 - **`gamepad_choice.py:50` builds a bare `ActionMap()`,** ignoring the options (the deadzone among
   them).
 - **Frame-counting gameplay:** PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES` counts frames, so the

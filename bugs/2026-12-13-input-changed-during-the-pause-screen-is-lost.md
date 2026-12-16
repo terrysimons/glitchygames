@@ -87,8 +87,11 @@
     `tests/test_frame_edge_reads_in_event_handlers.py`.
   - Playback scope (demo, instant replay): covered, `hold_latest_control`
     (`replay/playback.py`; bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md).
-  - Transitions: covered for the arriving scene (`is_discarded_during_transition` delivers
-    releases and motion back to rest). The trigger flaw stays a to-do (plans/future-work.md).
+  - Transitions: covered for releases. This line first called motion covered too
+    (`is_discarded_during_transition` delivered motion back to rest). It was not: a trigger, a
+    stick let go short of the binding's threshold, and any control still pushed ended wrong, also
+    on a ride into the pause screen. Fixed 2026-12-15 with this same latest-value rule
+    (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).
     A hand-back through a transition (`transition_to` the paused scene) does not call
     `unpause()`: `_start_transition` hands the scene back through `_unpause_scene`, which
     delivers. Covered: the invariant's `pause-screen-then-transition-back` path (no takeover in

@@ -78,6 +78,7 @@ from tests.replay.replay_helpers import (
 )
 from tests.stand_in_games import (
     STAND_IN_GAME_TARGET_FPS,
+    UNHANDLED_EVENTS_RAISE_SOURCE,
     StandInGame,
     copy_recording,
     record_stand_in_game,
@@ -198,7 +199,7 @@ class {SCENE_NAME}(Scene):
     """The one scene: the seed's red, and a green each frame of its own; it quits itself."""
 
     NAME = {SCENE_NAME!r}
-
+{UNHANDLED_EVENTS_RAISE_SOURCE}
     def __init__(self, options=None, groups=None):
         super().__init__(options=options, groups=groups)
         size = pygame.display.get_surface().get_size()
