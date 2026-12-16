@@ -24,5 +24,5 @@
 - **Tests**: `TestAClickInAScrolledPromptBox` in the Bitmappy editor tests (the record's
   reproduction) and `TestAClickGoesToTheClickedLine` in `tests/ui/test_multiline_textbox.py`.
   `test_mouse_click_positioning_issue_with_wrapped_text` in `tests/ui/test_ui_text_cursor_wrapping.py`
-  clicks the second line shown of a box scrolled by 2 and expects the second line of all: it
-  encoded this bug and still fails until the owner decides how it changes.
+  encoded this bug (it expected the second line of all, after clicking the second line shown of a
+  scrolled box); it now expects the line clicked.

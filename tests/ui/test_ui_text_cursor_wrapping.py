@@ -320,9 +320,11 @@ class TestMultiLineTextBoxCursorWrapping:
         assert textbox.cursor_pos == _line_start(textbox, start_line) + down_column
 
     def test_mouse_click_positioning_issue_with_wrapped_text(self):
-        """A click at the left edge of the second line puts the cursor where it starts."""
+        """A click at the left edge of the second line shown puts the cursor where it starts."""
         textbox = _make_textbox()
         textbox.text = LONG_TEXT
+        # Scrolled: the second line shown is not the second line of the text
+        assert textbox.scroll_offset > 0
         line_height = textbox._get_line_height()
 
         textbox.on_left_mouse_button_down_event(
@@ -333,4 +335,4 @@ class TestMultiLineTextBoxCursorWrapping:
         )
 
         assert textbox.is_active is True
-        assert textbox.cursor_pos == _line_start(textbox, 1)
+        assert textbox.cursor_pos == _line_start(textbox, textbox.scroll_offset + 1)
