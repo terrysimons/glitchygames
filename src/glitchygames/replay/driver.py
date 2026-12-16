@@ -11,7 +11,8 @@ session again, and every frame's sprites are compared with the recorded frame. T
    for an unreadable file or a malformed one (``decoded_replay_sources``), or
    ``ExitCode.MISSING_INPUT`` for a missing one;
    glitchygames/exit_codes.py), warns once about a different engine version, applies the
-   recorded options (all but ``REPLAY_LOCAL_OPTIONS``; a recorded ``font_system: freetype``
+   recorded options (all but ``REPLAY_LOCAL_OPTIONS``, which are this run's own, as whether an
+   unhandled event ends it, ``--no-unhandled-events``, is; a recorded ``font_system: freetype``
    replays as ``auto`` unless the header's ``font_system_meaning`` is ``three-value``) and
    seeds the random streams with the
    recorded seed. Games read the display's size, so the window opens at the header's
@@ -465,6 +466,10 @@ REPLAY_LOCAL_OPTIONS: frozenset[str] = frozenset({
     'fps_histogram',
     # --debug-events: whether unhandled events are logged, not what the game does
     'debug_events',
+    # --no-unhandled-events: whether this run is checked (an event no handler took ends it), not
+    # what the game does. So a golden recorded without the flag can be replayed with it, and one
+    # recorded with it never stops a player's replay
+    'no_unhandled_events',
     # How compiled sounds are kept and whether the Audio panel opens: how this run sounds and is
     # watched, never what the game does, so a recording replays under any cache mode
     'sound_cache',

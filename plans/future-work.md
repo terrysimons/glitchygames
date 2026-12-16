@@ -173,13 +173,10 @@ local branches are deleted. The decisions made on the way, for the record:
   the APP_* events the held set's comment always named (`PLAYBACK_HELD_EVENT_TYPES`), followed
   the window's display from live events only, and dropped CLIPBOARDUPDATE and LOCALECHANGED in
   the golden-trace harness (`ENVIRONMENT_EVENT_TYPES`; no committed recording held either).
-- **ACTIVEEVENT gets a silent `Scene` default** (found 2026-12-13, the review of
-  `feature/route-display-clipboard-keymap-events`): pygame-ce posts it with window focus and
-  mouse-enter changes, whatever the game does, yet a plain `Scene` defines no
-  `on_active_event`, so it raises under `--no-unhandled-events`: the exposure the branch removed
-  for the display, clipboard, locale and keymap events. Give it the same debug-log default (and
-  look at the other types a plain `Scene` leaves to the stubs that arrive regardless: APP_*,
-  JOYDEVICEADDED/REMOVED, DROP*).
+- ~~**ACTIVEEVENT gets a silent `Scene` default**~~ Done 2026-12-15, with the key chords
+  (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md); the raw device events
+  got theirs 2026-12-14. Still left to the stubs though they arrive whatever the game does:
+  APP_* and DROP* (the owner's call; mouse, MIDI, stick and hat events stay strict on purpose).
 - ~~**A stick or hat let go during a demo or instant replay stays held**~~ Fixed 2026-12-13 on
   `feature/route-display-clipboard-keymap-events`: a playback scope holds the latest value of
   each stick axis and hat (`PLAYBACK_LATEST_HELD_EVENT_TYPES`) and delivers it after the scope,
@@ -223,11 +220,40 @@ local branches are deleted. The decisions made on the way, for the record:
   the scene once per event) or have the scenes hand back through `next_scene`; decide with the
   kept-release item above. No workspace game listens to chord-ups; what Bitmappy (the delete
   dialogs' user) does with the stray release is not checked.
-- **Measure `--no-unhandled-events` for every real-engine test** (2026-12-14, its own item): the
-  flag is on only in `tests/harness.py`'s `mock_game` and where a test passes it, so the harness
-  engine (`GoldenTraceEngine`) runs without it, which hid
-  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md. Turn it on in the harness's
-  engine arguments, count what then raises across the suite, and decide per finding.
+- ~~**Turn `--no-unhandled-events` on for every real-engine test**~~ Done 2026-12-15 (the owner's
+  yes the same day): the harness sets it for every game a test starts
+  (`tests/unhandled_events_raise.py`), and a replay follows its own flag, never the recording's
+  (`REPLAY_LOCAL_OPTIONS`). It stays off by default for players.
+- **Live play with `--no-unhandled-events` still stops many games on the mouse** (measured
+  2026-12-15): tests check only the events they send. Mouse, MIDI, stick and hat events are strict
+  by design, so a person running almost any game with the flag loses it at the first mouse
+  movement. Of 16 workspace scenes probed (not Bitmappy, nor Brave Adventurer's play scenes), 9
+  raise on mouse motion, 8 on a button and 10 on the wheel; only Zombies' six screens take all three
+  (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Each scene handles the
+  event or declares that it ignores it.
+- **Child games that tests start with their own command run without `--no-unhandled-events`**
+  (measured 2026-12-15): 88 tests in 19 files, and the stand-in goldens the inner pytest runs of
+  `tests/replay/test_replay_plugin.py` replay. Most start a stand-in game through the replay tools
+  (`tests/replay/tools/`, where `test_compare_trace.py` has 25 and `test_measure.py` 19). The real
+  games among them are in `tests/replay/test_removed_sprites_are_freed.py`,
+  `tests/test_build_browser_bundle.py` and Bitmappy's `test_bitmappy_ai_manager.py`. Add the flag to
+  a test's command when it is next changed; a shared launcher for the tools' tests would cover most.
+  A recorder loaded through `PYTHONPATH` counts 85 in 18 files: it misses
+  `tests/replay/tools/test_an_unseen_game.py` (3 tests), which gives its children a `PYTHONPATH` of
+  their own.
+- **A scene a test builds by hand runs without `--no-unhandled-events`** unless the test's own
+  options have it (measured 2026-12-15): `Scene()` with no options gets `no_unhandled_events: False`
+  (`src/glitchygames/scenes/scene.py`), and the harness leaves a test's options alone, so such a test
+  passes when its scene drops an event. Two runs that overlap in
+  `tests/world/test_gameplay_replay.py`, so their counts don't add up to a total:
+
+  | Run | Tests that build a scene | Have one without the flag | Dropped an event silently |
+  | --- | --- | --- | --- |
+  | engine, scenes, events, replay, four games | 2948 | 584 | 21 |
+  | ui, world, demos, Bitmappy, two games | 2637 | 1727 | 0 |
+
+  The 21 are all in `tests/scenes/test_scene.py` and call a `Scene` handler directly; no other
+  silent drop was found in those folders. The others were not measured.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

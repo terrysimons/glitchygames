@@ -36,6 +36,7 @@ from glitchygames.events import (
     SDL_ONLY_EVENT_TYPE_NAMES,
     allow_every_event_type,
 )
+from glitchygames.events.base import UnhandledEventError
 from glitchygames.events.sprite_spawn import SpriteSpawn, post_sprite_spawn
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.font_manager import (
@@ -2532,6 +2533,87 @@ def record_stick_drift(*, mocker, path: Path) -> None:
         stand_in_devices=[STAND_IN_STICK],
         random_seed=RANDOM_SEED,
     )
+
+
+# The session TestUnhandledEventsRaiseByTheReplaysOwnFlag records: one mouse motion, on frame
+# UNHANDLED_MOUSE_MOTION_FRAME of UNHANDLED_MOUSE_MOTION_SESSION_FRAMES
+UNHANDLED_MOUSE_MOTION_SESSION_FRAMES = 6
+UNHANDLED_MOUSE_MOTION_FRAME = 2
+
+
+class MouseIgnoringScene(Scene):
+    """A stand-in game that declares no handler for the mouse's motion, which it is sent once."""
+
+    NAME = 'Mouse Ignoring'
+    VERSION = '1.0'
+
+
+def record_unhandled_mouse_motion(*, path: Path) -> None:
+    """Record a session in which one mouse motion reaches a scene with no handler for it."""
+    script = InputScript()
+    script.at(
+        UNHANDLED_MOUSE_MOTION_FRAME,
+        pygame.event.Event(pygame.MOUSEMOTION, pos=(8, 8), rel=(1, 0), buttons=(0, 0, 0)),
+    )
+    record_scripted_session(
+        scene_class=MouseIgnoringScene,
+        script=script,
+        frame_count=UNHANDLED_MOUSE_MOTION_SESSION_FRAMES,
+        path=path,
+        stand_in_devices=[],
+        random_seed=RANDOM_SEED,
+    )
+
+
+@pytest.mark.unhandled_events_allowed(
+    reason='each run has the flag, or does not, by its own command line'
+)
+class TestUnhandledEventsRaiseByTheReplaysOwnFlag:
+    """``--no-unhandled-events`` checks a run: a replay follows its own, never the recording's."""
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'Mouse Ignoring'"
+    )
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'To report this, run the game again')
+    @pytest.mark.draws_frames
+    def test_the_flag_makes_the_replay_of_an_unchecked_recording_raise(
+        self, mocker, tmp_path, caplog
+    ):
+        mocker.patch('pygame.quit')
+        mocker.patch('pygame.display.quit')
+        recording_path = tmp_path / 'unchecked.jsonl.gz'
+        record_unhandled_mouse_motion(path=recording_path)
+        recorded_options = read_trace_result(path=recording_path).trace['options']
+        assert recorded_options['no_unhandled_events'] is False
+
+        replay = replay_through_engine(
+            mocker=mocker,
+            scene_class=MouseIgnoringScene,
+            path=recording_path,
+            extra_arguments=('--no-unhandled-events',),
+        )
+
+        assert replay.exit_status == ExitCode.INTERNAL_ERROR
+        raised = [record.exc_info[1] for record in caplog.records if record.exc_info]
+        assert [type(error) for error in raised] == [UnhandledEventError]
+
+    @pytest.mark.draws_frames
+    def test_a_recording_made_with_the_flag_replays_unchecked_without_it(self, mocker, tmp_path):
+        mocker.patch('pygame.quit')
+        mocker.patch('pygame.display.quit')
+        recording_path = tmp_path / 'checked.jsonl.gz'
+        record_unhandled_mouse_motion(path=recording_path)
+
+        def store_the_flag(trace: dict[str, Any]) -> None:
+            trace['options']['no_unhandled_events'] = True
+
+        rewrite_recording(recording_path=recording_path, change=store_the_flag)
+
+        replay = replay_through_engine(
+            mocker=mocker, scene_class=MouseIgnoringScene, path=recording_path
+        )
+
+        assert replay.exit_status == ExitCode.SUCCESS
 
 
 class TestRecordedAxisDeadzone:

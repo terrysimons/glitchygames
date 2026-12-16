@@ -175,6 +175,12 @@ from tests.sdl_driver_isolation import (
     restore_run_sdl_drivers,
 )
 from tests.signal_handlers import preserved_signal_handlers
+from tests.unhandled_events_raise import (
+    UNHANDLED_EVENTS_ALLOWED_MARKER_HELP,
+    allowed_unhandled_events_problem,
+    raise_on_unhandled_events,
+    stop_raising_on_unhandled_events,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -417,8 +423,6 @@ def pytest_configure(config):
     test that leaves the default pattern draws on another (glitchygames/testing/
     frame_fingerprints.py). Run first, so the plugin reads the option set here.
     """
-    # This ensures that unhandled events cause tests to fail, catching bugs
-    # The no_unhandled_events flag is enabled globally in mock_game fixture
     # Every restore of sys.modules by patch.dict keeps the modules a surviving package holds
     # (tests/held_modules.py); an inner run loading this harness again installs nothing more
     config.add_cleanup(keep_held_modules_in_patch_dict())
@@ -436,6 +440,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line('markers', STAND_IN_MODULES_MARKER_HELP)
     config.addinivalue_line('markers', MEASURED_FRAME_TIME_MARKER_HELP)
+    config.addinivalue_line('markers', UNHANDLED_EVENTS_ALLOWED_MARKER_HELP)
     if CANVAS_PATTERN is not DEFAULT_BACKGROUND_PATTERN:
         config.option.frame_markers_report_only = True
 
@@ -1085,7 +1090,8 @@ def mock_game(mocker):
             if options is None:
                 options = {
                     'debug_events': False,
-                    # Enable globally to catch unhandled events as bugs
+                    # As the harness sets it for every engine's command line
+                    # (tests/unhandled_events_raise.py), which these options never pass through
                     'no_unhandled_events': True,
                 }
             if groups is None:
@@ -1169,7 +1175,9 @@ def random_is_reseeded_for_each_test(*, config: pytest.Config) -> bool:
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
-    """Watch the process's state, pin the live frame time, and start every item on the canvas.
+    """Watch the process's state, pin what games run on, and start every item on the canvas.
+
+    What games run on: the fixed live frame time and ``--no-unhandled-events``.
 
     The watch, and the watch for first imports under a patched ``sys.platform``, are checked in
     pytest_runtest_teardown, for every item. The state an engine run changes is first read here,
@@ -1207,11 +1215,17 @@ def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
     # (tests/live_frame_time.py): pinned before any fixture, so a test's own pin goes over it,
     # and put back in pytest_runtest_teardown
     pin_live_frame_time(item=item)
+    # Every game a test starts raises on an event no handler took, unless the test is about a run
+    # that does not (tests/unhandled_events_raise.py): put back in pytest_runtest_teardown
+    raise_on_unhandled_events(item=item)
     result = yield
     # After the setup, so every plugin's setup ran and its teardown finds what it set up
     frame_time_problem = measured_frame_time_problem(item=item)
     if frame_time_problem is not None:
         pytest.fail(frame_time_problem, pytrace=False)
+    unhandled_events_problem = allowed_unhandled_events_problem(item=item)
+    if unhandled_events_problem is not None:
+        pytest.fail(unhandled_events_problem, pytrace=False)
     return result
 
 
@@ -1238,6 +1252,7 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
                 error.add_note(problem)
         finally:
             # Last: the test's own pins of the live door are undone by now
+            stop_raising_on_unhandled_events(item=item)
             door_problem = unpin_live_frame_time(item=item)
         if door_problem is not None:
             error.add_note(door_problem)
@@ -1245,6 +1260,7 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
     try:
         problems = end_of_item_problems(item=item)
     finally:
+        stop_raising_on_unhandled_events(item=item)
         door_problem = unpin_live_frame_time(item=item)
     if door_problem is not None:
         problems.append(door_problem)

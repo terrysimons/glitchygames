@@ -93,6 +93,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
+    from glitchygames.events.base import MouseButtonEvent, MouseMotionEvent
+
 # Each perf_counter() read advances the fake clock by this much, so frame times differ by
 # frame (a frame reads the clock a different number of times than the loop's first read)
 FAKE_CLOCK_STEP_SECONDS = 0.004
@@ -262,6 +264,14 @@ class ArrivalRecordedScene(Scene):
         Script.start_logic_frame(dt)
         self.marker.rect.x += 1
         self.marker.dirty = 1
+
+    @override
+    def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:
+        """Ignore it: the script's mouse is there for the recording to hold."""
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Ignore it: the script's mouse is there for the recording to hold."""
 
 
 class DepartureRecordedScene(ArrivalRecordedScene):

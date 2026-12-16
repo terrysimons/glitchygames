@@ -2046,9 +2046,9 @@ class TestAHandBackReplays:
 # Engine wishlist #10 (plans/2026-11-14-zombies-aint-my-neighbors.md): the pause screen left raw
 # device events, pad motion and key chords unhandled, so under --no-unhandled-events a pad
 # plugged, unplugged or remapped while a game was paused raised, and so did the resume key
-# (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md). The tests above run
-# without the flag (the harness engine's command line never sets it); these run with it, as a
-# game run with the flag does
+# (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md). These ask
+# for the flag by name, though the harness gives it to every test's games
+# (tests/unhandled_events_raise.py): they are about it
 UNHANDLED_EVENTS_RAISE_ARGUMENTS = [*DIALOG_SIZED_ENGINE_ARGUMENTS, '--no-unhandled-events']
 
 

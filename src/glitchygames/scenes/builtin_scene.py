@@ -77,20 +77,6 @@ class BuiltInScene(Scene):  # ruff: ignore[too-many-public-methods] - one handle
     def on_controller_sensor_update_event(self: Self, event: events.HashableEvent) -> None:
         """Ignore a motion sensor reading: a built-in scene reads buttons only."""
 
-    # Keyboard: every key press and release also arrives as a chord (KeyboardEventManager)
-
-    @override
-    def on_key_chord_down_event(
-        self: Self, event: events.KeyEvent, keys: tuple[events.KeyEvent, ...]
-    ) -> None:
-        """Ignore a key chord: a built-in scene acts on single keys (on_key_down_event)."""
-
-    @override
-    def on_key_chord_up_event(
-        self: Self, event: events.KeyEvent, keys: tuple[events.KeyEvent, ...]
-    ) -> None:
-        """Ignore a key chord: a built-in scene acts on single keys (on_key_up_event)."""
-
     # Mouse: a built-in scene's widgets take the pointer and clicks through their sprites
 
     @override
@@ -157,7 +143,7 @@ class BuiltInScene(Scene):  # ruff: ignore[too-many-public-methods] - one handle
     def on_app_did_enter_foreground_event(self: Self, event: events.HashableEvent) -> None:
         """Ignore it: a built-in scene stays up until the player leaves it."""
 
-    # MIDI and the legacy focus event
+    # MIDI
 
     @override
     def on_midi_in_event(self: Self, event: events.MidiEvent) -> None:
@@ -166,7 +152,3 @@ class BuiltInScene(Scene):  # ruff: ignore[too-many-public-methods] - one handle
     @override
     def on_midi_out_event(self: Self, event: events.MidiEvent) -> None:
         """Ignore MIDI out: no built-in scene plays or reads MIDI."""
-
-    @override
-    def on_active_event(self: Self, event: events.ActiveEvent) -> None:
-        """Ignore SDL 1's focus event: the window focus events are handled instead."""

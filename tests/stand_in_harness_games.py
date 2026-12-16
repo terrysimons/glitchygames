@@ -55,7 +55,7 @@ from glitchygames.transitions.elevator import ElevatorTransition
 from tests.input.stand_in_devices import STAND_IN_STICK
 
 if TYPE_CHECKING:
-    from glitchygames.events.base import KeyEvent
+    from glitchygames.events.base import JoyAxisEvent, KeyEvent
 
 # The tower session's frames and key frames, copied from Clockwork Keep's golden script
 # (scripts/golden_inputs.py, clockwork_keep_script, and the 900 frames the
@@ -421,6 +421,10 @@ class PadReadoutScene(Scene):
         super().dt_tick(dt)
         axis_position = current_input().axis(device_id=STAND_IN_STICK.instance_id, axis=0)
         self.marker.rect.x = PAD_READOUT_ORIGIN_X + round(PAD_READOUT_SCALE * axis_position)
+
+    @override
+    def on_joy_axis_motion_event(self: Self, event: JoyAxisEvent) -> None:
+        """Ignore it: the pad is read from the frame's polled input (``dt_tick``)."""
 
 
 # The MIDI readout's marker: at MIDI_READOUT_ORIGIN plus (the last note's number, its velocity)
