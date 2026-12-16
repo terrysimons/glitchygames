@@ -427,7 +427,6 @@ local branches are deleted. The decisions made on the way, for the record:
 
 | Item | Where | Notes |
 |---|---|---|
-| The 100% branch-coverage gate can pass falsely: on Python 3.15, coverage.py 7.17.3's default core (`sys.monitoring`) records branch arcs that never ran, depending on test order. Confirmed (2026-12-09, #346): run in one process in this order, `test_bitmappy_undo_redo_expected_behavior.py`'s `test_edits_across_frames`, then `test_edits_across_animations`, then `test_bitmappy_undo_redo_manager.py`'s `test_a_frame_not_followed_is_named_by_its_key` record `503->507` in `UndoRedoManager._label_of` (the fallback no test reached: an instrumented run of all 41,890 tests hit it 0 times) and the impossible `504->506`; any other order, or `COVERAGE_CORE=ctrace`, records neither. So the local gate said 100% while macOS CI's shuffled run failed at 99.99%. Python 3.15.2 behaves like 3.15.1 | coverage.py's `sys.monitoring` core; seen in `src/apps/bitmappy/src/bitmappy/history/undo_redo.py` (`_label_of`) | The real gap is now tested (#346: "Tests: a frame step's log names its frame by place, or by key once it is gone"). Other real gaps may be hidden the same way and surface later in CI's shuffled order. Known workaround, not decided: run the gate with `COVERAGE_CORE=ctrace` (slower, a config change: the owner's call). The owner, 2026-12-09: note it, do not report it upstream. Not known: why `sys.monitoring` records these arcs, or CI's exact order. |
 | `CollisionManager.check_overlap` computes each sprite's rect once per pass, so a callback that moves a sprite leaves later pairs using its old rect | `src/glitchygames/collision/layers.py` (documented in the docstring) | Harmless in PaddleSlap; matters for generic reuse. |
 | Frame-anchor reference cache doesn't notice a frame hitbox edited in place (only frame add/remove/replace) | `src/glitchygames/sprites/animated.py` (documented) | Nothing edits in place today. |
 | Frames loaded from TOML keep magenta (255, 0, 255) opaque (no colorkey, alpha 255), so the visible-pixel hitbox fallback of a magenta-keyed sprite is its whole frame (ghosty: `Rect(0, 0, 32, 32)`) | `src/glitchygames/sprites/animated.py` (loader), `src/glitchygames/collision/bounds.py` | Found while testing the viewport-save hitbox rule; confirm whether games rely on explicit hitboxes or set a colorkey themselves. |
@@ -2296,22 +2295,13 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   tests near line 58 on another branch; main's dt_demo tests hold none today. Owner call (it is
   type-checker configuration): turn it on for tests and delete the dead ignores it finds, or
   keep it off and say why in the config.
-- **Coverage's default core on Python 3.15 can record a branch that never ran, depending on test
-  order** (2026-12-11). With coverage 7.17.3's sys.monitoring core (the default on 3.15), three
-  tests run in one order, in one process, recorded
-  `src/apps/bitmappy/src/bitmappy/history/undo_redo.py`'s arc 503->507 (`_label_of`'s fallback)
-  without running it, and the impossible 504->506; the ctrace core (`COVERAGE_CORE=ctrace`)
-  recorded neither. So the 100% gate can pass on a branch no test takes.
-  - The reproducer (in `src/apps/bitmappy/tests/`, on the Bitmappy stack's branches, not on main
-    yet: `_label_of` and test C come with it): A
-    `test_bitmappy_undo_redo_expected_behavior.py::TestUndoAndRedoWalkBackAndForth::test_edits_across_frames`,
-    B `::test_edits_across_animations`, C
-    `test_bitmappy_undo_redo_manager.py::TestOneTimelineFailuresAndLimits::test_a_frame_not_followed_is_named_by_its_key`.
-    A, B, C records the phantom arc; C, A, B and any two of them do not; A alone records
-    504->506. Python 3.15.1 and 3.15.2 alike.
-  - Owner call: set `COVERAGE_CORE=ctrace` in the test sessions and CI (configuration), or report
-    it upstream with this reproducer and keep the default meanwhile. The upstream half could go
-    under "Upstream issues to file" below.
+- **Lift the cap on coverage when a release counts branches truly** (2026-12-16). Coverage is held at
+  7.17.0 (pyproject.toml's `[tool.uv]`): from 7.17.1 its default core on Python 3.14+ can count a
+  branch no test takes, depending on test order
+  (bugs/2026-12-16-coverage-counted-branches-that-never-ran.md). 7.18.0 still does. At a dependency
+  upgrade, raise the cap and run
+  `tests/test_workspace_config.py::test_coverage_never_counts_a_branch_no_call_took`: if it passes
+  there, the cap can go. The owner, 2026-12-09: do not report it upstream.
 
 ## Upstream issues to file
 

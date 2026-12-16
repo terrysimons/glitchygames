@@ -2790,7 +2790,7 @@
       "version": "2.7.1"
     },
     {
-      "cpe": "cpe:2.3:a:python-coverage:python-coverage:7.17.3:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:python-coverage:python-coverage:7.17.0:*:*:*:*:*:*:*",
       "licenses": [
         {
           "license": {
@@ -2818,56 +2818,56 @@
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-coverage:python_coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python-coverage:python_coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_coverage:python-coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_coverage:python-coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_coverage:python_coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_coverage:python_coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:coverage:python-coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:coverage:python-coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:coverage:python_coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:coverage:python_coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python-coverage:coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python-coverage:coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python_coverage:coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python_coverage:coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:python-coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:python-coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:python_coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:python_coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:coverage:coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:coverage:coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:cpe23",
-          "value": "cpe:2.3:a:python:coverage:7.17.3:*:*:*:*:*:*:*"
+          "value": "cpe:2.3:a:python:coverage:7.17.0:*:*:*:*:*:*:*"
         },
         {
           "name": "syft:location:0:path",
           "value": "/uv.lock"
         }
       ],
-      "purl": "pkg:pypi/coverage@7.17.3",
+      "purl": "pkg:pypi/coverage@7.17.0",
       "type": "library",
-      "version": "7.17.3"
+      "version": "7.17.0"
     },
     {
       "cpe": "cpe:2.3:a:cryptography.io:cryptography:50.0.2:*:*:*:*:python:*:*",
@@ -19460,7 +19460,7 @@
     },
     {
       "dependsOn": [
-        "pkg:pypi/coverage@7.17.3",
+        "pkg:pypi/coverage@7.17.0",
         "pkg:pypi/pluggy@1.7.0",
         "pkg:pypi/pytest@9.1.1"
       ]

@@ -39,6 +39,7 @@ from tests.ast_scanning import (
     qualified_name,
 )
 from tests.engine_source import ENGINE_DIRECTORY
+from tests.inner_pytest_run import run_inner_pytest
 from tests.workspace_sources import (
     member_import_packages,
     scanned_source_files,
@@ -141,6 +142,74 @@ def test_coverage_measures_the_browser_pages_with_one_exclusion():
     assert coverage['report']['omit'] == ['*/browser/boot.py']
     assert not [pattern for pattern in coverage['run'].get('omit', []) if 'browser' in pattern]
     assert (PROJECT_ROOT / 'browser' / 'boot.py').is_file()
+
+
+@pytest.mark.parametrize(
+    ('source', 'calls', 'branch_not_taken'),
+    [
+        pytest.param(
+            'def find(items, key):\n'
+            '    if items is not None:\n'
+            '        for item in items:\n'
+            '            if item == key:\n'
+            '                return item\n'
+            '    return None\n',
+            'measured.find([1], 1)\n    measured.find([0, 1], 1)\n    measured.find(None, 1)\n',
+            # No call uses up the loop without a match
+            [3, 6],
+            id='loop',
+        ),
+        pytest.param(
+            'def choose(use_check, check):\n'
+            '    if use_check:\n'
+            '        if check():\n'
+            "            return 'checked'\n"
+            "    return 'default'\n",
+            'with pytest.raises(ZeroDivisionError):\n'
+            '        measured.choose(True, lambda: 1 / 0)\n'
+            '    measured.choose(False, None)\n'
+            '    measured.choose(True, lambda: True)\n',
+            # The check is never false
+            [3, 5],
+            id='raise',
+        ),
+    ],
+)
+def test_coverage_never_counts_a_branch_no_call_took(
+    pytester, monkeypatch, source, calls, branch_not_taken
+):
+    """The branch no call takes is missing from the report, so the 100% rule can be trusted.
+
+    Coverage 7.17.1 to 7.18.0 counts both as covered, with the calls in this order
+    (bugs/2026-12-16-coverage-counted-branches-that-never-ran.md): pyproject.toml's cap on
+    coverage may be lifted once this passes on a newer release. Measured as the project's runs
+    are: by pytest-cov, with pyproject.toml's coverage settings and whatever core they and the
+    environment choose. A child process of its own, so the order of the calls is fixed and the
+    outer run's coverage is untouched.
+    """
+    report = pytester.path / 'coverage.json'
+    # Its own data file: the Linux CI container's COVERAGE_FILE is the outer run's
+    monkeypatch.setenv('COVERAGE_FILE', str(pytester.path / '.coverage'))
+    pytester.makepyfile(
+        measured=source,
+        test_calls=f'import measured\nimport pytest\n\ndef test_calls():\n    {calls}',
+    )
+
+    result = run_inner_pytest(
+        pytester=pytester,
+        plugins=(),
+        arguments=[
+            'test_calls.py',
+            '--cov=measured',
+            f'--cov-config={PROJECT_ROOT / "pyproject.toml"}',
+            f'--cov-report=json:{report}',
+        ],
+    )
+
+    result.assert_outcomes(passed=1)
+    measured = json.loads(report.read_text(encoding='utf-8'))['files']['measured.py']
+    assert measured['missing_lines'] == []
+    assert measured['missing_branches'] == [branch_not_taken]
 
 
 @pytest.mark.parametrize('member', MEMBERS, ids=member_name)
