@@ -290,10 +290,11 @@ it once as it is handed back, before its next frame
   the takeover is still the game's, so its release is kept
   (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
 - **Never kept:** presses made while the takeover is up, and their releases, also one let go on a
-  later takeover. The resume key is pressed on the pause screen, and the game must never see it held. A key or button pressed on
-  the pause screen and still down at the resume is not held in the game; a stick or hat is in
-  the device's state. A press made while a transition *to* the takeover plays, and its release,
-  are dropped before the takeover sees them, so the game gets neither.
+  later takeover. The resume key is pressed on the pause screen, and the game must never see it
+  held. A key or button pressed on the pause screen and still down at the resume is not held in
+  the game; a stick or hat is in the device's state. A press made while a transition *to* the
+  takeover plays, and its release, are dropped before the takeover sees them, so the game gets
+  neither.
 - **How it arrives:** in the order it arrived, device changes (`on_input_device_added`/`removed`)
   in their place among the input, through the scene's usual handlers (`on_key_up_event`,
   `on_joy_button_up_event`, ...). A mouse release reaches the button's own handler
