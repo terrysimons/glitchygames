@@ -48,7 +48,13 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine import ExitCode
 from glitchygames.engine_context import EngineContext
 from glitchygames.inner_game import InnerGame
-from glitchygames.process import ErrorOutput, StartOptions, start_command, stop_command
+from glitchygames.process import (
+    ErrorOutput,
+    ProcessGroupSurvivedError,
+    StartOptions,
+    start_command,
+    stop_command,
+)
 from glitchygames.sources import pop_scoped_sources, push_scoped_sources
 from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
@@ -2959,10 +2965,12 @@ def run_in_a_child(
         try:
             exit_code = wait_for_exit(child=child, seconds=timeout_seconds)
         finally:
-            stop_command(process=child)
-            error_file.seek(0)
-            child_log = error_file.read()
-            sys.stderr.write(child_log)
+            try:
+                stop_command(process=child)
+            finally:
+                error_file.seek(0)
+                child_log = error_file.read()
+                sys.stderr.write(child_log)
         output_file.seek(0)
         output = output_file.read()
     assert output.strip(), child_log[-2000:]
@@ -3040,6 +3048,26 @@ class TestRealWorker:
 
         with pytest.raises(pytest.fail.Exception, match='hung: the child ending'):
             run_in_a_child(program=program, argument={}, timeout_seconds=0)
+
+        assert capsys.readouterr().err == 'why\n'
+
+    def test_the_log_is_shown_when_the_child_cannot_be_stopped(self, mocker, capsys):
+        """An error from the stop, as from a group that outlives its kill, does not lose the log."""
+        real_stop_command = stop_command
+
+        def stopped_with_an_error(*, process):
+            real_stop_command(process=process)
+            message = 'planted'
+            raise ProcessGroupSurvivedError(message)
+
+        mocker.patch.object(
+            sys.modules[__name__], 'stop_command', side_effect=stopped_with_an_error
+        )
+
+        with pytest.raises(ProcessGroupSurvivedError, match='planted'):
+            run_in_a_child(
+                program="import sys; print('why', file=sys.stderr); print('{}')", argument={}
+            )
 
         assert capsys.readouterr().err == 'why\n'
 
