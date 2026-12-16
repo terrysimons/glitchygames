@@ -18,6 +18,8 @@ from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts.font_manager import ink_extent
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.replay.tools.golden_traces import golden_game
+from glitchygames.scenes import Scene
 from glitchygames.ui import MultiLineTextBox
 from glitchygames.ui.input_settings import held_input_focus_widgets
 from tests.fonts.font_fixtures import (
@@ -1285,3 +1287,79 @@ class TestTypedAndWrappedText:
         assert pygame.image.tobytes(built.image, 'RGBA') == pygame.image.tobytes(
             assigned.image, 'RGBA'
         )
+
+
+class _ChatScene(Scene):
+    """A scene with an active text box, and what its ``on_submit`` does."""
+
+    NAME = 'Chat'
+    VERSION = '1.0'
+
+    def __init__(self, options=None, groups=None, on_submit=None):
+        super().__init__(options=options, groups=groups)
+        self.background_color = (20, 60, 90)
+        self.box = MultiLineTextBox(
+            x=10, y=10, width=200, height=80, parent=self, groups=self.all_sprites
+        )
+        self.box.on_submit = on_submit
+
+    def setup(self):
+        self.box.activate()
+
+    def cleanup(self):
+        self.box.deactivate()
+        super().cleanup()
+
+
+def _switch_at_once(scene, following):
+    scene.scene_manager.switch_to_scene(following)
+
+
+def _switch_at_the_frames_end(scene, following):
+    scene.next_scene = following
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('switch', [_switch_at_once, _switch_at_the_frames_end])
+@pytest.mark.parametrize('box_keeps_typing', [False, True])
+def test_on_submit_may_switch_scenes(switch, box_keeps_typing):
+    """The box gives up the focus, the callback runs on its own scene, then the next one has it.
+
+    Scenes change between events (docs/architecture/event_system.md), so the callback and the rest
+    of the key press see the old scene, and the next scene's box takes the focus only after it.
+    """
+    modifiers_before = pygame.key.get_mods()
+    with golden_game(scene_class=_ChatScene, random_seed=1) as manager:
+        chat = manager.active_scene
+        seen_in_the_callback = []
+
+        def submit(text):
+            seen_in_the_callback.append((text, chat.box.is_active, held_input_focus_widgets()))
+            if box_keeps_typing:
+                chat.box.activate()
+            switch(chat, following)
+            assert manager.active_scene is chat
+
+        chat.box.on_submit = submit
+        following = _ChatScene(options=chat.options)
+        chat.box.text = 'hello'
+        pygame.key.set_mods(pygame.KMOD_LCTRL)
+        try:
+            pygame.event.post(_make_key_event(pygame.K_RETURN))
+            manager.run_frame()
+        finally:
+            pygame.key.set_mods(modifiers_before)
+        pygame.event.post(
+            pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN, unicode='', mod=0, scancode=0)
+        )
+        pygame.event.post(_make_key_event(pygame.K_a, unicode_char='a'))
+        manager.run_frame()
+
+        assert seen_in_the_callback == [('hello', False, [])]
+        assert manager.active_scene is following
+        assert chat.box.is_active is False
+        assert chat.box.text == 'hello'
+        assert following.box.text == 'a'
+        assert held_input_focus_widgets() == [following.box]
+        # The harness stops without the last scene's cleanup
+        following.box.deactivate()
