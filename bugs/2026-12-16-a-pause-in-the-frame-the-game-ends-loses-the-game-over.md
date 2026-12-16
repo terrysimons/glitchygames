@@ -10,9 +10,8 @@
     unplugged and P in one frame: the neighborhood played on with nobody in it.
   - Clockwork Keep, a pause or a lost window focus in the frame the elevator leaves: the pause was
     lost, and the next floor played on while the player was away.
-- **Status**: Fixed (2026-12-16). The owner chose that the engine keeps both changes. The triage and
-  build reports are in the Ledger (`.ledger/briefs/item-pause-in-game-over-frame-report.md` and
-  `item-pause-in-game-over-frame-build-report.md`).
+- **Status**: Fixed (2026-12-16). The owner chose that the engine keeps both changes, over ignoring
+  the pause once a scene is leaving, and over a guard in each game.
 - **Priority**: Medium. The window is one frame (about 20 ms), but a frozen game must be quit.
 - **Reproduction**: `tests/scenes/test_two_scene_changes_in_one_frame.py`: every two kinds of change
   in every pair of places of a frame, and every three in its logic. Before the fix 84 of the 150
@@ -32,12 +31,14 @@
     frame, and in an event handler it drops what the handler asks for after it (16 of the triage's
     125 pairs; plans/future-work.md, "A direct switch drops a pause asked for in the same frame").
     A switch a kept release asks for is lost as before (the same file).
-- **Fix**: the takeover is shown, and the scene keeps its departure until it is handed back
-  (`Scene.change_after_takeover`). It then leaves without running another frame of logic, which is
+- **Fix**: each scene holds the two requests apart (`Scene.takeover_asked_for` and
+  `change_after_takeover`), transitions included. The takeover is shown, and the departure waits on the
+  scene until it is handed back. It then leaves without running another frame of logic, which is
   what saved PaddleSlap's score twice. Of two takeovers, or two departures, the later wins, fades
-  included. The kept departure belongs to the scene, so it goes when the scene is left for good, the
-  run ends or a demo stops. The rules are in docs/architecture/event_system.md, "Two scene changes in
-  one frame".
+  included. Both requests are forgotten when the scene is cleaned up, so they go when the
+  scene is left for good, the run ends or a demo stops. That also ends an older fault: a transition
+  asked for in the `cleanup()` of a scene left by a plain switch played from the next scene. The
+  rules are in docs/architecture/event_system.md, "Two scene changes in one frame".
 - **Regression tests**: beside the matrix, the same file checks every way back from a takeover, a run
   that ends meanwhile, and a later request. Each game above has its own, with the input posted in the
   frame. Others cover a demo and an instant replay (`tests/replay/`), the elevator's motor, paused

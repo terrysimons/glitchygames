@@ -26,7 +26,9 @@ from glitchygames.replay.tools.golden_traces import (
     InputScript,
     command_line,
     golden_game,
+    press,
     record_trace,
+    release,
     replay_golden_recording,
 )
 from glitchygames.scenes import Scene, SceneManager
@@ -1730,6 +1732,37 @@ class TestEveryRideEndsInTheDevicesRealState:
         )
 
         assert _view_without_devices(view_after_the_ride) == _view_without_devices(expected)
+
+    @pytest.mark.draws_frames
+    def test_motion_around_a_ride_that_waited_for_a_pause_reaches_each_game_once(
+        self, isolated_scene_manager
+    ):
+        """The game leaves in the frame it is paused; the stick moves in the pause and the ride.
+
+        The waiting game gets the pause's latest value as it is handed back, then leaves; the next
+        game gets the ride's latest as the ride ends
+        (bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md).
+        """
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = HeldInputGame(options=game.options)
+        game.transition_to(arriving, FadeTransition(duration=RIDE_SECONDS))
+        game.pause()
+        step(isolated_scene_manager)
+        assert isinstance(isolated_scene_manager.active_scene, PauseScene)
+        game.arrivals.clear()
+        step(isolated_scene_manager, _joystick_stick_x(0.25), _joystick_stick_x(0.5))
+        assert game.arrivals == []
+
+        step(isolated_scene_manager, press(pygame.K_SPACE), release(pygame.K_SPACE))
+        assert isolated_scene_manager.active_scene is arriving
+        assert game.arrivals == [('JoyAxisMotion', 0.5)]
+        step(isolated_scene_manager, _joystick_stick_x(-0.25), _joystick_stick_x(0.75))
+        assert isolated_scene_manager._active_transition is not None
+        assert arriving.arrivals == []
+        step_until_transition_ends(isolated_scene_manager)
+
+        assert arriving.arrivals == [('JoyAxisMotion', 0.75)]
+        assert game.arrivals == [('JoyAxisMotion', 0.5)]
 
     @pytest.mark.draws_frames
     def test_unplugging_one_device_leaves_anothers_motion_for_the_rides_end(

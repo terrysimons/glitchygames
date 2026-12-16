@@ -111,7 +111,7 @@ Points that matter for replay:
 - A scene switched to during the frame (resuming from the pause screen, or closing a dialog,
   switches between two of the frame's events) ran no logic this frame, so its camera is neither
   aimed nor its still shake advanced; its world sprites are still positioned for the render.
-- The frame's last step makes one scene change (`SceneManager._make_scene_change_asked_for`). A
+- The frame's last step makes one scene change (`SceneManager._switch_to_requested_scene`). A
   takeover (a pause screen, a dialog) goes first, and a change asked for beside it waits on the
   scene for the resume
   ([Two scene changes in one frame](../event_system.md#two-scene-changes-in-one-frame)). A scene

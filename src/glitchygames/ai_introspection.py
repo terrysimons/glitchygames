@@ -69,11 +69,11 @@ ENGINE_PLUMBING = frozenset({
     # AnimatedSprite's direct access to its frames for its frame manager: the same frames its
     # frames and animations properties show
     'animation_data',
-    # A scene's two records of the change it asked for, beside next_scene
-    'asked_for_takeover',
     'blendmode',
     'callbacks',
+    # A scene's records of the changes it asked for, beside next_scene and takeover_asked_for
     'change_after_takeover',
+    'change_asked_for',
     'collisions',
     'debug_subject',
     'dirty',
@@ -101,6 +101,7 @@ ENGINE_PLUMBING = frozenset({
     'screen_width',
     'snd',
     'source_rect',
+    'takeover_asked_for',
     'timer',
     'tweens',
     'use_gfxdraw',

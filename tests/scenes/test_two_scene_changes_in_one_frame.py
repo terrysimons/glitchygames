@@ -264,8 +264,28 @@ def shown_name(scene: Scene | None) -> str:
     return 'pause' if isinstance(scene, PauseScene) else 'dialog'
 
 
-def shown_until_settled(scene_manager: GoldenTraceSceneManager) -> list[str]:
+def press_and_release() -> tuple[pygame.event.Event, ...]:
+    """Return the asking key's press and release.
+
+    Returns:
+        The events to post.
+
+    """
+    return (key(pygame.KEYDOWN, ASK_KEY), key(pygame.KEYUP, ASK_KEY))
+
+
+def shown_until_settled(
+    scene_manager: GoldenTraceSceneManager,
+    *,
+    posted: tuple[pygame.event.Event, ...] | None = None,
+    arrived_by_transition: list[str] | None = None,
+) -> list[str]:
     """Run the asking frame and all that follow, closing each takeover with SPACE.
+
+    Args:
+        scene_manager: The running scene manager.
+        posted: What the first frame gets, or None for the asking key's press and release.
+        arrived_by_transition: Gets the name of each scene a transition led to, if given.
 
     Returns:
         The scenes shown, in order, from the game that asked.
@@ -273,11 +293,17 @@ def shown_until_settled(scene_manager: GoldenTraceSceneManager) -> list[str]:
     """
     shown = [shown_name(scene_manager.active_scene)]
     frames_up = 0
-    posted = (key(pygame.KEYDOWN, ASK_KEY), key(pygame.KEYUP, ASK_KEY))
+    posted = press_and_release() if posted is None else posted
+    last_transition = scene_manager._active_transition
     for _ in range(FRAMES_TO_SETTLE):
         step(scene_manager, *posted)
         posted = ()
         scene = scene_manager.active_scene
+        transition = scene_manager._active_transition
+        if transition is not None and transition is not last_transition:
+            last_transition = transition
+            if arrived_by_transition is not None:
+                arrived_by_transition.append(shown_name(scene))
         name = shown_name(scene)
         if name != shown[-1]:
             shown.append(name)
@@ -317,8 +343,14 @@ class TestTwoChangesAskedForInOneFrame:
             expected.append(departures[-1].label)
         else:
             expected.append('game')
+        expected_transitions = ['pause'] if takeovers[-1:] == ['fade to a pause'] else []
+        if [kind for kind, _target in asked if kind in DEPARTURES][-1:] == ['fade']:
+            expected_transitions.append(departures[-1].label)
+        transitions: list[str] = []
 
-        shown = shown_until_settled(scene_manager)
+        shown = shown_until_settled(scene_manager, arrived_by_transition=transitions)
+
+        assert transitions == expected_transitions
 
         # A game handed back and left in one frame is shown for that frame only, by its event
         handed_back = ['game'] if takeovers and departures and shown[2:3] == ['game'] else []
@@ -391,8 +423,14 @@ class TestTwoChangesAskedForInOneFrame:
         ]
         expected = ['dialog' if kind == 'dialog' else 'pause' for kind in takeovers[-1:]]
         expected += departures[-1:]
+        expected_transitions = ['pause'] if takeovers[-1:] == ['fade to a pause'] else []
+        if [kind for kind in kinds if kind in DEPARTURES][-1:] == ['fade']:
+            expected_transitions.append(departures[-1])
+        transitions: list[str] = []
 
-        shown = shown_until_settled(scene_manager)
+        shown = shown_until_settled(scene_manager, arrived_by_transition=transitions)
+
+        assert transitions == expected_transitions
 
         assert [name for name in shown if name != 'game'] == expected
 
@@ -423,6 +461,14 @@ class TestSettingNextSceneBack:
         game.next_scene = None
 
         assert shown_until_settled(scene_manager) == ['game', 'target']
+
+    @pytest.mark.draws_frames
+    def test_it_does_not_cancel_a_fade_to_a_pause(self, scene_manager, game):
+        """A transition is never cancelled, to a takeover either."""
+        ask_for(game=game, kind='fade to a pause', target=game)
+        game.next_scene = None
+
+        assert shown_until_settled(scene_manager) == ['game', 'pause', 'game']
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('kind', DEPARTURES)
@@ -697,23 +743,30 @@ class TestAChangeAskedForOnArrival:
     """A scene may ask to go on as it arrives, however it arrives."""
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('kind', [*DEPARTURES, 'pause'])
+    @pytest.mark.parametrize('kind', [*DEPARTURES, 'pause', 'fade to a pause'])
     @pytest.mark.parametrize('ask_in', ['setup', 'tick', 'release'])
     @pytest.mark.parametrize('arrive_by', [*DEPARTURES, 'switch_to_scene'])
     def test_it_is_made(self, scene_manager, game, arrive_by, ask_in, kind):
-        """A title fades to an intro whose ``setup()`` fades on to the level: the level comes."""
+        """A title fades to an intro whose ``setup()`` fades on to the level: the level comes.
+
+        The key is pressed before the arrival: a transition drops a press made while it plays, so
+        nothing that follows from one belongs here.
+        """
         target = LaterScene(label='later', options=game.options)
         arriving = ArrivingScene(options=game.options, ask_in=ask_in, kind=kind, target=target)
         game.plant(place='tick', ask=lambda: ask_for(game=game, kind=arrive_by, target=arriving))
 
-        step(scene_manager)
+        step(scene_manager, key(pygame.KEYDOWN, ASK_KEY))
         # Switched to inside that frame, the arriving scene can be gone again by its end
-        shown = shown_until_settled(scene_manager)
+        shown = shown_until_settled(scene_manager, posted=(key(pygame.KEYUP, ASK_KEY),))
 
-        went_on_to = ['pause'] if kind == 'pause' else ['later']
-        assert [name for name in shown if name != 'arriving'] == went_on_to
-        assert scene_manager.active_scene is (arriving if kind == 'pause' else target)
-        assert (arriving.setups, game.cleanups) == (1, 1)
+        asked_for_pause = kind in TAKEOVERS
+        assert [name for name in shown if name != 'arriving'] == (
+            ['pause'] if asked_for_pause else ['later']
+        )
+        assert scene_manager.active_scene is (arriving if asked_for_pause else target)
+        assert (arriving.setups, arriving.cleanups) == (1, 0 if asked_for_pause else 1)
+        assert game.cleanups == 1
 
     @pytest.mark.draws_frames
     def test_a_later_plain_change_replaces_the_fade_asked_for_in_setup(self, scene_manager, game):
@@ -725,9 +778,10 @@ class TestAChangeAskedForOnArrival:
             place='release', ask=lambda: ask_for(game=arriving, kind='next_scene', target=chosen)
         )
         ask_for(game=game, kind='fade', target=arriving)
-        step(scene_manager)
+        step(scene_manager, key(pygame.KEYDOWN, ASK_KEY))
 
-        assert shown_until_settled(scene_manager) == ['arriving', 'chosen']
+        release = (key(pygame.KEYUP, ASK_KEY),)
+        assert shown_until_settled(scene_manager, posted=release) == ['arriving', 'chosen']
         assert faded_to.setups == 0
 
     @pytest.mark.draws_frames
@@ -741,14 +795,26 @@ class TestAChangeAskedForOnArrival:
         assert shown_until_settled(scene_manager) == ['game', 'arriving', 'later']
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('place', ['cleanup', 'update'])
-    def test_a_scene_being_left_by_a_ride_sends_the_next_one_nowhere(
-        self, scene_manager, game, place
+    def test_a_fade_a_constructor_asks_for_is_the_new_scenes(self, scene_manager, game):
+        """A scene that fades on from its ``__init__`` is shown first, then fades."""
+        later = LaterScene(label='later', options=game.options)
+        arriving = TalliedScene(label='arriving', options=game.options)
+        ask_for(game=arriving, kind='fade', target=later)
+        ask_for(game=game, kind='next_scene', target=arriving)
+
+        assert shown_until_settled(scene_manager) == ['game', 'arriving', 'later']
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('left_by', 'place'), [('fade', 'update'), ('fade', 'cleanup'), ('next_scene', 'cleanup')]
+    )
+    def test_a_scene_being_left_sends_the_next_one_nowhere(
+        self, scene_manager, game, left_by, place
     ):
         """What it asks for while it is being left (its picture, its cleanup) dies with it."""
         target = TalliedScene(label='target', options=game.options)
         stray = TalliedScene(label='stray', options=game.options)
-        ask_for(game=game, kind='fade', target=target)
+        ask_for(game=game, kind=left_by, target=target)
 
         def ask_as_it_is_left() -> None:
             ask_for(game=game, kind='fade', target=stray)
@@ -766,3 +832,189 @@ class TestAChangeAskedForOnArrival:
         assert shown_until_settled(scene_manager) == ['game', 'target']
         assert game.planted == {}
         assert stray.setups == 0
+
+
+class NextSceneReportingGame(AskingGame):
+    """A game whose own ``next_scene`` wraps the engine's, to report each change it asks for."""
+
+    @property
+    @override
+    def next_scene(self: Self) -> Scene | None:
+        """The engine's."""
+        return super().next_scene
+
+    @next_scene.setter
+    def next_scene(self: Self, scene: Scene | None) -> None:
+        self.reported = [*getattr(self, 'reported', []), shown_name(scene)]
+        Scene.next_scene.__set__(self, scene)
+
+
+class TestWhoHoldsTheRequest:
+    """Each scene holds what it asked for, and ``next_scene`` reads it back."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', DEPARTURES)
+    def test_a_takeover_makes_its_last_request_alone(self, scene_manager, game, kind):
+        """A menu that opens a dialog, then thinks better of it, is left: no dialog shows."""
+        title = TalliedScene(label='title', options=game.options)
+        menu = PauseMenu(options=game.options)
+        menu.label = 'menu'
+        game.next_scene = menu
+        step(scene_manager)
+        menu.plant(place='tick', ask=lambda: ask_for(game=menu, kind='dialog', target=title))
+        menu.plant(place='tick', ask=lambda: ask_for(game=menu, kind=kind, target=title))
+
+        assert shown_until_settled(scene_manager) == ['menu', 'title']
+
+    @pytest.mark.draws_frames
+    def test_a_pause_dropped_by_a_direct_switch_is_not_made_on_return(self, scene_manager, game):
+        """The game, left for the title in the frame it paused, plays when it is shown again."""
+        title = TalliedScene(label='title', options=game.options)
+        game.pause()
+        scene_manager.switch_to_scene(title)
+        step(scene_manager)
+        title.next_scene = game
+
+        assert shown_until_settled(scene_manager) == ['title', 'game']
+
+    @pytest.mark.draws_frames
+    def test_a_release_that_pauses_a_game_handed_back_lets_it_draw_first(self, scene_manager, game):
+        """With nothing waiting, the game runs a frame, so the pause shows a fresh picture."""
+        menu = PauseMenu(options=game.options)
+        game.next_scene = menu
+        step(scene_manager)
+        game.plant(place='release', ask=game.pause)
+        step(scene_manager, key(pygame.KEYUP, ASK_KEY))
+        ticks = game.ticks
+        menu.plant(place='update', ask=lambda: _hand_back_by_next_scene(menu=menu, game=game))
+        step(scene_manager)
+        assert scene_manager.active_scene is game
+
+        step(scene_manager)
+
+        assert isinstance(scene_manager.active_scene, PauseScene)
+        assert game.ticks == ticks + 1
+        # Draw the pause screen: the switch left the screen black
+        step(scene_manager)
+
+    @pytest.mark.draws_frames
+    def test_a_transition_to_something_that_is_no_scene_is_refused(self, game, mocker):
+        """Where it is asked for, not at the frame's end."""
+        with pytest.raises(TypeError, match='must be a Scene or None, not Mock'):
+            game.transition_to(mocker.Mock(), FadeTransition(duration=RIDE_SECONDS))
+
+        assert game.change_asked_for is None
+
+    @pytest.mark.draws_frames
+    def test_a_new_run_forgets_a_transition_no_scene_held(self, scene_manager, game):
+        """Asked for after a run ended, it is not the next run's."""
+        stray = TalliedScene(label='stray', options=game.options)
+        scene_manager.end_frames()
+        scene_manager.request_transition(stray, FadeTransition(duration=RIDE_SECONDS))
+        scene_manager.begin_run()
+        scene_manager.switch_to_scene(TalliedScene(label='first', options=game.options))
+
+        assert shown_until_settled(scene_manager) == ['first']
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kinds', [('next_scene', 'pause'), ('pause', 'next_scene')])
+    def test_next_scene_reads_as_the_plain_change_made_next(self, scene_manager, game, kinds):
+        """The pause until it is shown, then, while the game waits behind it, the departure."""
+        target = TalliedScene(label='target', options=game.options)
+        for kind in kinds:
+            ask_for(game=game, kind=kind, target=target)
+        assert isinstance(game.next_scene, PauseScene)
+
+        step(scene_manager)
+
+        assert isinstance(scene_manager.active_scene, PauseScene)
+        assert game.next_scene is target
+        # Draw the pause screen: the switch left the screen black
+        step(scene_manager)
+
+    @pytest.mark.draws_frames
+    def test_next_scene_says_nothing_of_a_transition(self, game):
+        """As ever: a game that fades reads None."""
+        ask_for(game=game, kind='fade', target=TalliedScene(label='target', options=game.options))
+
+        assert game.next_scene is None
+
+    @pytest.mark.draws_frames
+    def test_a_fade_the_menu_asks_the_waiting_game_for_is_the_menus(self, scene_manager, game):
+        """A "Quit to title" that calls the game's ``transition_to``: it is not kept waiting."""
+        title = TalliedScene(label='title', options=game.options)
+        menu = PauseMenu(options=game.options)
+        menu.label = 'menu'
+        game.next_scene = menu
+        step(scene_manager)
+        menu.plant(place='tick', ask=lambda: ask_for(game=game, kind='fade', target=title))
+
+        assert shown_until_settled(scene_manager) == ['menu', 'title']
+        assert (game.cleanups, menu.cleanups) == (1, 1)
+
+    @pytest.mark.draws_frames
+    def test_a_fade_the_first_scene_is_constructed_with_is_made(self, scene_manager, game):
+        """Asked for with no scene on screen yet, through the scene or through the manager."""
+        target = TalliedScene(label='target', options=game.options)
+        scene_manager.end_frames()
+        scene_manager.begin_run()
+        scene_manager.request_transition(target, FadeTransition(duration=RIDE_SECONDS))
+        first = TalliedScene(label='first', options=game.options)
+        scene_manager.switch_to_scene(first)
+
+        assert shown_until_settled(scene_manager) == ['first', 'target']
+        assert (first.setups, first.cleanups) == (1, 1)
+
+    @pytest.mark.draws_frames
+    def test_a_games_own_next_scene_property_keeps_both(self, scene_manager, game):
+        """A subclass that overrides it goes through ``super()``, and loses nothing."""
+        reporting = NextSceneReportingGame(options=game.options)
+        scene_manager.switch_to_scene(reporting)
+        target = TalliedScene(label='target', options=game.options)
+        reporting.next_scene = target
+        reporting.pause()
+
+        assert reporting.reported == ['target', 'pause']
+        shown = shown_until_settled(scene_manager)
+        assert [name for name in shown if name != 'game'] == ['pause', 'target']
+
+
+class TestASceneBuiltWithoutItsConstructor:
+    """A test double made with ``__new__`` can ask for a change and be left, as it always could."""
+
+    @pytest.fixture
+    def bare_scene(self, game) -> Scene:
+        """Build a scene whose ``__init__`` never ran.
+
+        Returns:
+            The scene.
+
+        """
+        return Scene.__new__(Scene)
+
+    @pytest.mark.draws_frames
+    def test_it_asks_for_nothing_until_told(self, game, bare_scene):
+        """``next_scene`` reads None, and can be set to None and to a scene."""
+        assert bare_scene.next_scene is None
+        bare_scene.next_scene = None
+        bare_scene.next_scene = game
+
+        assert bare_scene.next_scene is game
+
+    @pytest.mark.draws_frames
+    def test_it_can_ask_for_a_transition(self, game, bare_scene):
+        """Held by the scene, as any scene's."""
+        ride = FadeTransition(duration=RIDE_SECONDS)
+        bare_scene.transition_to(game, ride)
+
+        assert bare_scene.change_asked_for == (game, ride)
+
+    @pytest.mark.draws_frames
+    def test_leaving_it_forgets_what_it_asked_for(self, scene_manager, game, bare_scene, mocker):
+        """The scene manager cleans it up and clears the request."""
+        mocker.patch.object(bare_scene, 'cleanup')
+        bare_scene.next_scene = game
+
+        scene_manager._clean_up(scene=bare_scene)
+
+        assert bare_scene.next_scene is None

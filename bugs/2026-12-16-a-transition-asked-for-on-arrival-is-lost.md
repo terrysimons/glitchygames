@@ -19,6 +19,5 @@
   new scene's `setup()`.
   - **Still open**: `switch_to_scene` called in a `setup()` is ignored, however the scene arrives
     (plans/future-work.md, "`switch_to_scene` in a scene's `setup()` is ignored").
-- **Fix**: the pending transition is cleared only if it is still the one that was started. It is
-  still cleared after the start, not before: the gameplay recording tests recognize the extra logic
-  frame by it.
+- **Fix**: each scene holds its own request (`Scene.change_after_takeover`), so clearing the one that
+  was started no longer touches the arriving scene's.

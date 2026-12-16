@@ -184,7 +184,17 @@ The rules hold wherever in the frame each is asked for, and whichever comes firs
 - **`next_scene = None`** (or the scene itself) cancels the takeover and the departure asked for
   through `next_scene` this frame. It never cancels a transition.
 
-While the departure waits, the scene holds it in `change_after_takeover`:
+Each scene holds what it asked for: the takeover in `takeover_asked_for`, the departure in
+`change_after_takeover`. The scene manager makes the takeover if there is one, else the departure. Both
+are forgotten when the scene is cleaned up, so nothing asked for in a `cleanup()` is made, and no other
+scene meets them.
+
+**Read, `next_scene` is the plain change made next**: the pause screen once both are asked for, whichever
+came first, then, while the scene waits behind it, the departure. It is None for a change with a
+transition. So `if self.next_scene is not None` still means "a plain change is asked for", but
+`self.next_scene is game_over` is False in a frame that also pauses.
+
+While the departure waits:
 
 - What the scene asks for as it is resumed is the later request: another scene replaces the waiting
   one, and another pause shows first.

@@ -4386,6 +4386,29 @@ class TestScopeHousekeeping:
         'The demo playback was not started: the scene that asked for it has gon',
     )
     @pytest.mark.draws_frames
+    def test_a_playback_waits_for_a_transition_the_scene_asked_for(self, tmp_path):
+        """The ride goes first, and takes the scene that asked for the playback with it."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            arriving_scene = CountingScene(options=live_scene.options)
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            live_scene.transition_to(arriving_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+            step(manager)
+            assert manager.playback_session is None
+            assert manager.active_scene is arriving_scene
+
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 2)
+
+            assert manager.playback_session is None
+            assert manager.active_scene is arriving_scene
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'The demo playback was not started: the scene that asked for it has gon',
+    )
+    @pytest.mark.draws_frames
     def test_the_requesting_scene_is_forgotten(self, tmp_path):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         with running_scene(CountingScene) as manager:
