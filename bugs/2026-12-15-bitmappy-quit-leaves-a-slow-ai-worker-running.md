@@ -46,17 +46,9 @@
   reported after a bounded wait. Time is only the timeouts given to `join`. `run_in_a_child` now
   passes its child's standard error on, so a failing `TestRealWorker` test shows the shutdown's steps
   and their times.
-- **Found beside it, open**:
-  - **A quit can hang for good.** At exit Python joins the request queue's feeder thread, which
-    cannot finish writing once the worker is gone and the pipe is full. Reproduced on macOS: with a
-    worker that had read nothing, 3 unread requests of a real request's size (26 KB) hung the exit
-    and 2 did not. A user reaches it by asking again while an answer is slow (the worker reads one
-    request at a time, and waits up to 600 s for the service), then quitting. Read, not run: the
-    pipe holds 8 KB on Windows, so one unread request may be enough there. Likely fix: the request
-    queue's `cancel_join_thread()` in the shutdown.
-  - **An editor that is killed leaves its worker running.** After SIGKILL of the parent the worker
-    was still there 33 s later, waiting on its queue: it holds the queue's writing end itself, so it
-    never sees it close. A crash or a forced quit does the same.
+- **Found beside it, open**: [quitting can hang for good with AI requests
+  unread](2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md), and [a killed editor leaves its
+  AI worker running](2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md).
 - **Sweep**: every place in `src/`, `scripts/` and `tests/` that stops a process or thread.
   Confirms the end: `glitchygames/process.py` (`run_command`, `stop_and_reap`, `stop_command`) and
   its callers, `audio/diagnostics.py`. Bounded, and reports a thread that is still running:
