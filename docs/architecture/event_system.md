@@ -113,24 +113,37 @@ every event through, raw `process_event()` scenes included):
   `setup()`.
 - **`unpause()` and `stop()` in an event handler wait the same way**, all of them: a paused scene gets
   the input kept for it (below) once the event is over, just before the switch, and `stop()`
-  tears the run down then. An `unpause` override that reads what it was given after
+  counts from then. An `unpause` override that reads what it was given after
   `super().unpause()` finds it there only when it was called outside an event.
 - **Asked for twice in one event, the last switch wins.** The earlier scene is never set up (a debug
-  record names both). `switch_to_scene(None)` is a plain switch, so a later one replaces it too: to
-  end the run, call `scene_manager.quit()`, as the pause and game-over screens do.
-- **A switch after `unpause()` is made after it.** For "Give up" on a pause screen, call
-  `game.unpause()`, then `game.game_over()`: the game gets its kept input, is resumed, then left, and
-  is the `previous_scene` the game-over screen restarts. Nothing is drawn in between. With
-  `game_over()` alone, or `switch_to_scene(game)` and then `game_over()`, the `previous_scene` is the
-  pause screen, so a restart opens the pause screen (a to-do in plans/future-work.md).
+  record names both). In a handler `switch_to_scene(None)` is asked for like any switch, so a later
+  one replaces it too; otherwise it ends the run as `stop()` does.
+- **To end the run, call `scene_manager.quit()`**, as the pause and game-over screens do: the active
+  scene is asked first (`Scene.agrees_to_quit`), so a game can offer to save. `stop()` asks nobody.
+- **`stop()` ends the run after the frame in progress**, called in `dt_tick`, an event handler,
+  `update()`, `render()`, a supervisor, `setup()` or `cleanup()`. (The first scene's `__init__` is
+  too early: there is no run to end yet, so the call does nothing.) The scene stays active to
+  the frame's end, gets its remaining events and is drawn; then the frame loop stops and every scene
+  still set up is cleaned up once. Between frames it ends the run at once. Called by a scene played
+  in a demo or an instant replay, it ends that playback, and the live game goes on.
+- **During a playback, a live handler ends the run with `stop()`, not `switch_to_scene(None)`.** When
+  a played scene's event handler sets off the live game's own control event handler, `stop()` there
+  ends the player's run, but `switch_to_scene(None)` ends only the playback.
+- **A switch after `unpause()` is made after it.** `game.unpause()`, then `game.game_over()`: the
+  game gets its kept input, is resumed, then left. Nothing is drawn in between.
+- **For "Give up" on a pause screen, call `game_over()`**, the game's or the pause screen's own, with
+  or without `unpause()` first: the game-over screen restarts the game, never the pause screen.
+  `Scene.game_over` tells it the game's class (`GameOverScene.ended_game_class`, which a subclass can
+  also set in its body); a `GameOverScene` opened any other way restarts the game shown before it,
+  looking behind pause screens, dialogs and other game-over screens. A pause menu that is a plain
+  `Scene` must call the game's `game_over()`: nothing says which game is behind it. Likewise, a
+  `GameOverScene` you open yourself, leave for an ordinary scene (a high-score table) and return to
+  restarts that scene: use `game_over()`, or set `ended_game_class`.
 - **Every handler of the event still runs after one asks to leave.** If a pause screen's
   `on_left_mouse_button_up_event` calls `unpause()` and its `on_mouse_button_up_event` switches to a
   title scene, the game is resumed, then left for the title.
-- **A `stop()` is never replaced**, with one exception. Whatever scene the same handler or a later one
-  asks for, the run ends once the event is over. The exception is a `stop()` asked for by the handler
-  of a kept release (below) as a dialog closes: the game goes on ("A scene change asked for by a kept
-  release is lost" in plans/future-work.md). In a handler `stop()` also ends that frame with an error
-  (a to-do there), so prefer `scene_manager.quit()`.
+- **A `stop()` is never replaced.** Whatever scene the same handler or a later one asks for, the run
+  ends after the frame.
 - **A handler that raises after asking drops the switch**, and nothing is left for the next event.
   If the new scene's `setup()` raises, the error comes out of the engine's event loop, so a
   `try` around `switch_to_scene` in a handler does not catch it.

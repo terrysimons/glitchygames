@@ -119,7 +119,7 @@ flowchart TB
 | Unpause | `Scene.unpause()`, from the pause screen | Switches back to the paused floor, which keeps all its state |
 | Game over | `_player_die` on the last life | `transition_to(GameOverScene(final_score=..., high_scores=...), FadeTransition(duration=1.0))` |
 | Victory | `_win`, when the Tinker stands on `victory_platform` (the Clock Face's highest platform) | Saves the high score, then `transition_to(ClockworkKeepVictoryScene(final_score=..., high_scores=...), FadeTransition(duration=1.0))`: the engine's `GameOverScene` with its title replaced by VICTORY! |
-| Restart | `GameOverScene.play_again()` (also the victory screen's) | `type(previous_scene)(options=...)`: a fresh first floor (the `--floor` one), score 0, 3 lives |
+| Restart | `GameOverScene.play_again()` (also the victory screen's) | A new instance of the class of the floor it was reached from: a fresh first floor (the `--floor` one), score 0, 3 lives |
 | Quit | `scene_manager.quit()` | Posts QUIT; the run ends after teardown (BUGS.md #202) |
 
 !!! warning "Never quit with `next_scene = None`"

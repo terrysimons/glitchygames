@@ -1376,9 +1376,9 @@ class PaddleSlapGameOverScene(GameOverScene):
     def play_again(self: Self) -> None:
         """Start a new PaddleSlap game.
 
-        Explicitly a ``Game``: GameOverScene.play_again restarts the type of the scene manager's
-        ``previous_scene``, which depends on how this screen was reached (a playback scope
-        restores it as it ends: BUGS.md #81), while game over here always starts a new game.
+        Explicitly a ``Game``: GameOverScene.play_again restarts the game this screen was reached
+        from, and nothing when it was shown on its own, while game over here always starts a new
+        game.
         """
         self.scene_manager.switch_to_scene(Game(options=self.options))
 
