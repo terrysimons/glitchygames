@@ -1355,6 +1355,59 @@ class TestDeleteFrameConfirmation:
         assert widget.hovered_removal_button == ('walk', 1)
 
 
+class TestADeleteDialogsClickIsTheDialogsAlone:
+    """After a delete dialog's Cancel or Confirm, the editor has the keyboard, not its prompt box.
+
+    The click's generic release once reached the editor, which gave the focus to the AI prompt
+    box: the next keys were typed there and Ctrl+Z undid nothing
+    (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moved_while_pressed', [False, True], ids=['click', 'drag'])
+    @pytest.mark.parametrize('answer', ['cancel', 'confirm'])
+    @pytest.mark.parametrize('deleting', ['frame', 'animation'])
+    def test_the_prompt_box_stays_inactive_and_control_z_undoes(
+        self, deleting, answer, moved_while_pressed
+    ):
+        with running_editor_manager() as manager:
+            running_editor = UndoingEditor(manager)
+            editor = running_editor.scene
+            running_editor.paint(x=1, y=1, color=(200, 30, 40))
+            # A second frame or animation: the only one cannot be deleted
+            running_editor.click_tab(
+                animation=editor.canvas.current_animation,
+                tab_class_name='FilmTabWidget' if deleting == 'frame' else 'FilmStripTab',
+            )
+            animation = editor.canvas.current_animation
+            if deleting == 'frame':
+                editor.film_strip_coordinator.show_delete_frame_confirmation(animation, 0)
+            else:
+                editor.film_strip_coordinator._show_delete_animation_confirmation(animation)
+            running_editor.settle()
+            dialog_scene = running_editor.manager.active_scene
+            assert isinstance(dialog_scene, DeleteFrameDialogScene | DeleteAnimationDialogScene)
+            dialog = dialog_scene.dialog
+            dialog.input_box.text = 'YES' if deleting == 'frame' else animation
+            button = dialog.cancel_button if answer == 'cancel' else dialog.confirm_button
+            x, y = button.rect.center
+
+            pressed = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(x, y), button=1)
+            moved = pygame.event.Event(
+                pygame.MOUSEMOTION, pos=(x + 2, y), rel=(2, 0), buttons=(1, 0, 0)
+            )
+            running_editor.run_frame(pressed, *([moved] if moved_while_pressed else []))
+            running_editor.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(x, y), button=1))
+            running_editor.settle()
+
+            assert running_editor.manager.active_scene is editor
+            assert editor.debug_text.is_active is False
+            undo_steps, state = running_editor.undo_steps(), running_editor.state()
+            running_editor.press_with_control(pygame.K_z)
+            assert running_editor.undo_steps() < undo_steps
+            assert running_editor.state() != state
+
+
 # ---------------------------------------------------------------------------
 # Drag scrolling
 # ---------------------------------------------------------------------------

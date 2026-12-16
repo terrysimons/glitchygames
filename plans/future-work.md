@@ -207,19 +207,62 @@ local branches are deleted. The decisions made on the way, for the record:
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
   the keys held at the hand-back as the game saw them (not one line), so it waits until a game
   listens to chord-ups (none does today). docs/architecture/event_system.md names the gap.
-- **A scene switching away at once mid-event sends the rest of that event to the next scene**
-  (2026-12-14, one item): a manager sends one event to several scene handlers through the scene
-  manager, which looks the active scene up again before each, so a scene that calls
-  `switch_to_scene` inside the first sends the rest to the scene it switched to. Found so far:
-  the pause screen's resume SPACE and the game-over screen's restart SPACE send their chord-up to
-  the game (`keyboard.py` `on_key_up_event`), and a delete dialog's Cancel or Confirm click sends
-  its generic release (and, after a drag, its drop) to the game (`mouse.py`
-  `on_mouse_button_up_event`). Pinned by strict xfails in
-  `tests/scenes/builtin_scenes/test_pause_screen.py`; the sweep table is in
-  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md. Fix in the managers (take
-  the scene once per event) or have the scenes hand back through `next_scene`; decide with the
-  kept-release item above. No workspace game listens to chord-ups; what Bitmappy (the delete
-  dialogs' user) does with the stray release is not checked.
+- ~~**A scene switching away at once mid-event sends the rest of that event to the next scene**~~
+  Fixed 2026-12-15 (the owner): scenes change between events, never during one
+  (`SceneManager.deliver_event`), and a closing takeover hands back as its event ends. The kept-key
+  item above stays open.
+- **Mouse focus outlives a scene switch** (found 2026-12-15): the mouse manager keeps the sprite
+  under the pointer (`current_focus`, `events/mouse.py`) when the scene changes, so the next motion
+  calls `on_mouse_unfocus_event` on the old scene's sprite. Clearing it at a switch also removes the
+  named exception in `tests/scenes/test_one_event_one_scene.py` (`OLD_SPRITE_LOSES_FOCUS`).
+- **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
+  also outlives a switch, so a scene switched to with a button held gets the drag, the release and
+  the drop of a press it never saw. Decide whether a new scene should get only the release, as a
+  transition delivers it, or nothing.
+- **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
+  that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
+  in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
+  to the scene waiting behind it was fixed
+  (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
+  Measured: an input dialog opened over another dialog quits this way when Escape takes it back to
+  the first one (no workspace app opens one so). The games' own `next_scene` switches on a press are
+  not swept.
+- **A scene change asked for by a kept release is lost** (found 2026-12-15 in review; older than
+  `SceneManager.deliver_event`): a key is held, a takeover opens, the key is let go there, and the
+  takeover closes. The release is delivered during the hand-back, and if the game's release handler
+  calls `switch_to_scene` for another scene, the hand-back overwrites it. Reproduced with RIGHT held:
+  - the pause screen, resumed in an event (`unpause()`): the game resumes (or the switch asked for
+    after the `unpause()` is made) and the other scene is never set up (pinned by
+    `test_a_switch_a_kept_release_asks_for_is_not_made`). Outside an event, and before 2026-12-15
+    always: the game is cleaned up, the other scene set up and cleaned up, and the game set up again;
+  - a delete dialog (`switch_to_scene`) and an input dialog (`next_scene`): the dialog is cleaned up
+    twice, and the other scene is set up and never cleaned up, while the game is active. Whatever
+    its `setup()` started goes on.
+  A handler that sets `next_scene` instead works in all three. No workspace game does it. One way
+  out: make the change the release asked for once the hand-back is done. A `stop()` a kept release
+  asks for is honored when `unpause()` in an event resumes the game. As a dialog closes
+  (`switch_to_scene` or `next_scene`) it is overwritten in the same way (run in review): the dialog
+  is cleaned up twice, the voices are released, and the game goes on.
+- **A delete dialog whose handler raises after Confirm can delete twice** (found 2026-12-15 in
+  review): the Delete Frame and Delete Animation dialogs (`ui/dialogs.py`, `on_confirm_event`) run
+  the delete callback, then ask for the switch, which a later handler of the same click that raises
+  drops. The dialog stays open with its text still typed, so a second click on Confirm runs the
+  callback again (reproduced in both dialogs). Before 2026-12-15 the dialog was already gone, so its
+  later handler never ran. It needs a subclass whose handler raises and a caller that survives the
+  error; the engine's own dialogs do not raise there.
+- **A `stop()` is lost in an instant replay when its handler then raises** (found 2026-12-15 in
+  review): the error drops what the event asked for, and the playback swallows the error, so the live
+  game goes on. Before 2026-12-15 the run ended. Outside a playback the error itself gets out.
+- **`stop()` in an event handler ends a real frame with `MissingValueError`** (found 2026-12-15 in
+  review, older than that): the scene manager then has no scene, but the frame goes on to draw one
+  ("the scene manager's active scene is missing"). In an instant replay it is logged as "Playback
+  failed" and the run still ends. So `stop()` is not a clean quit from a handler;
+  `scene_manager.quit()` is.
+- **The game-over screen guesses which game to restart** (found 2026-12-15 in review, older than
+  that): `GameOverScene.play_again` (`scenes/builtin_scenes/game_over_scene.py`) makes a new
+  instance of `previous_scene`'s class. A pause screen that calls `game.game_over()` without
+  `game.unpause()` first is that scene, so SPACE opens the pause screen instead of the game (run).
+  One way out: give the game-over scene the game it ends.
 - ~~**Turn `--no-unhandled-events` on for every real-engine test**~~ Done 2026-12-15 (the owner's
   yes the same day): the harness sets it for every game a test starts
   (`tests/unhandled_events_raise.py`), and a replay follows its own flag, never the recording's
