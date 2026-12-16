@@ -11,7 +11,7 @@ import gc
 import logging
 import random
 import sys
-from typing import TYPE_CHECKING, Any, Protocol, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, override
 
 import numpy as np
 import pygame
@@ -49,6 +49,8 @@ from glitchygames.recording import (
 )
 from glitchygames.replay.driver import DEFAULT_REPLAY_OPTIONS, ReplaySources
 from glitchygames.replay.playback import (
+    DEMO_PLAYBACK,
+    INSTANT_PLAYBACK,
     PLAYBACK_EXIT_EVENT_TYPES,
     PLAYBACK_HELD_EVENT_TYPES,
     PLAYBACK_LATEST_HELD_EVENT_TYPES,
@@ -134,6 +136,7 @@ if TYPE_CHECKING:
         JoyHatEvent,
         KeyEvent,
     )
+    from glitchygames.replay.playback import PlaybackKind
 
 RECORDED_FRAMES = 10
 SHORT_RECORDED_FRAMES = 6
@@ -1060,8 +1063,236 @@ class TestRecordingDuringAPlayback:
         assert result.divergence is None
 
 
+class StoppingSupervisor:
+    """Ends the run on its first call while a playback plays."""
+
+    def on_frame(self: Self, *, frame_number: int, scene: Scene | None) -> None:
+        """Stop (implements glitchygames.supervision.Supervisor)."""
+        del frame_number, scene
+        if SceneManager().in_playback_scope:
+            SceneManager().stop()
+
+
+class StoppingCountingScene(PostingCountingScene):
+    """Ends its run in each of ``stops_in`` by ``stop``; records as a CountingScene does."""
+
+    stops_in: ClassVar[frozenset[str]] = frozenset()
+    stop: ClassVar[Callable[[], None]] = lambda: None
+
+    def stop_in(self: Self, place: str) -> None:
+        """Stop, when this is a place to, and only in the played scene (never the live one)."""
+        if place in self.stops_in and SceneManager().in_playback_scope:
+            type(self).stop()
+
+    @override
+    def setup(self: Self) -> None:
+        """Stop as the playback enters, or have a supervisor do it."""
+        super().setup()
+        self.stop_in('setup')
+        if 'own supervisor' in self.stops_in and SceneManager().in_playback_scope:
+            SceneManager().add_supervisor(supervisor=StoppingSupervisor())
+
+    @override
+    def cleanup(self: Self) -> None:
+        """Stop as the playback ends."""
+        super().cleanup()
+        self.stop_in('cleanup')
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Stop in the frame's logic."""
+        super().dt_tick(dt)
+        self.stop_in('dt_tick')
+
+    @override
+    def on_user_event(self: Self, event: HashableEvent) -> None:
+        """Stop in an event handler: the event its own tick posted."""
+        super().on_user_event(event)
+        self.stop_in('event handler')
+
+    @override
+    def update(self: Self) -> None:
+        """Stop in the frame's drawing."""
+        super().update()
+        self.stop_in('update')
+
+
+# A control event kind only ControlEventRaisingScene raises
+RAISED_CONTROL_EVENT_KIND = 'test.raised_by_a_played_scene'
+
+
+class ControlEventRaisingScene(PostingCountingScene):
+    """Raises a control event as it handles its own posted event, only while it is played."""
+
+    @override
+    def on_user_event(self: Self, event: HashableEvent) -> None:
+        """Raise it."""
+        super().on_user_event(event)
+        if SceneManager().in_playback_scope:
+            SceneManager().record_control_event(kind=RAISED_CONTROL_EVENT_KIND, data={})
+
+
+def play_stopping_scene(
+    *, manager: Any, tmp_path: Path, kind: PlaybackKind = DEMO_PLAYBACK
+) -> None:
+    """Record a StoppingCountingScene with nothing to stop it, then ask to play it.
+
+    Args:
+        manager: The running scene manager.
+        tmp_path: Where the recording is (``record_counting_scene`` made it before the run).
+        kind: The kind of playback to start.
+
+    """
+    header, frames = recorded_trace(path=tmp_path / f'{StoppingCountingScene.__name__}.jsonl.gz')
+    assert start_playback(
+        manager=manager,
+        header=header,
+        frames=frames,
+        then=active_counting_scene(manager),
+        options=PlaybackOptions(kind=kind),
+    )
+
+
 class TestQuitDuringAPlayback:
     """Only the player's real QUIT quits the game; the recording's ends the scope."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', [DEMO_PLAYBACK, INSTANT_PLAYBACK])
+    @pytest.mark.parametrize('way', ['stop', 'switch to None'])
+    @pytest.mark.parametrize(
+        'stops_in',
+        [
+            ('setup',),
+            ('event handler',),
+            ('dt_tick',),
+            ('update',),
+            ('own supervisor',),
+            ('dt_tick', 'update'),
+            ('event handler', 'update'),
+        ],
+        ids=' and '.join,
+    )
+    def test_the_playback_scenes_own_stop_ends_the_scope_not_the_game(
+        self, tmp_path, mocker: MockerFixture, kind, way, stops_in
+    ):
+        """As its quit does: the live game goes on, untouched, and nothing is torn down twice."""
+        record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=StoppingCountingScene
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            live_cleanup = mocker.spy(live_scene, 'cleanup')
+            release_live_voices = mocker.spy(manager, 'release_live_voices')
+            mocker.patch.multiple(
+                StoppingCountingScene,
+                stops_in=frozenset(stops_in),
+                stop=staticmethod(
+                    manager.stop if way == 'stop' else lambda: manager.switch_to_scene(None)
+                ),
+            )
+            played_cleanup = mocker.spy(StoppingCountingScene, 'cleanup')
+            play_stopping_scene(manager=manager, tmp_path=tmp_path, kind=kind)
+            step(manager)
+
+            assert outcome_reason(manager) == 'recording_quit'
+            assert manager.playback_session is None
+            assert manager.active_scene is live_scene
+            assert manager.should_run_frames() is True
+            played_cleanup.assert_called_once()
+            live_cleanup.assert_not_called()
+            release_live_voices.assert_not_called()
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('way', ['stop', 'switch to None'])
+    def test_a_stop_in_the_playback_scenes_cleanup_changes_nothing(
+        self, tmp_path, mocker: MockerFixture, way
+    ):
+        """The scope is ending already: its scene is cleaned up once, the live game goes on."""
+        record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=StoppingCountingScene
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            release_live_voices = mocker.spy(manager, 'release_live_voices')
+            mocker.patch.multiple(
+                StoppingCountingScene,
+                stops_in=frozenset({'cleanup'}),
+                stop=staticmethod(
+                    manager.stop if way == 'stop' else lambda: manager.switch_to_scene(None)
+                ),
+            )
+            played_cleanup = mocker.spy(StoppingCountingScene, 'cleanup')
+            play_stopping_scene(manager=manager, tmp_path=tmp_path)
+            step(manager, frames=SHORT_RECORDED_FRAMES + LIVE_FRAMES_AFTER)
+
+            assert outcome_reason(manager) == 'end_of_recording'
+            assert manager.active_scene is live_scene
+            assert manager.should_run_frames() is True
+            played_cleanup.assert_called_once()
+            release_live_voices.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_a_stop_after_the_players_exit_press_keeps_exit_input(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """The first reason found wins, as everywhere a scope ends."""
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=StoppingCountingScene
+        )
+        with running_scene(CountingScene) as manager:
+            mocker.patch.multiple(
+                StoppingCountingScene, stop=staticmethod(manager.stop), stops_in=frozenset()
+            )
+            manager.play_recording(path=recording_path, then=active_counting_scene(manager))
+            step(manager)
+            mocker.patch.object(StoppingCountingScene, 'stops_in', frozenset({'update'}))
+            step(manager, press(pygame.K_SPACE))
+
+            assert outcome_reason(manager) == 'exit_input'
+
+    # Raised only while played, so the recording holds none
+    @pytest.mark.expected_log(
+        'WARNING', 'game.scenes', 'demo diverged: frame 0: event test.raised_by_a_played_scene'
+    )
+    @pytest.mark.draws_frames
+    def test_a_stop_by_the_live_games_handler_ends_the_run_from_a_played_event(self, tmp_path):
+        """A control event a played scene raises as it handles an event: the handler is live."""
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path,
+            frames=SHORT_RECORDED_FRAMES,
+            scene_class=ControlEventRaisingScene,
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            # Added before the playback: the live game's, not the scope's (rule 4)
+            manager.add_control_event_handler(
+                kind=RAISED_CONTROL_EVENT_KIND, handler=lambda control_event: manager.stop()
+            )
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            step(manager, frames=SHORT_RECORDED_FRAMES)
+
+            assert manager.should_run_frames() is False
+
+    @pytest.mark.draws_frames
+    def test_a_stop_by_the_live_games_supervisor_ends_the_run(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """It is the live game's code, whatever plays: the run ends after the frame."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            live_cleanup = mocker.spy(live_scene, 'cleanup')
+            # Added before the playback: the live game's, not the scope's (rule 4)
+            manager.add_supervisor(supervisor=StoppingSupervisor())
+            step(manager)
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            step(manager)
+
+            assert manager.should_run_frames() is False
+            manager.end_frames()
+            assert outcome_reason(manager) == 'quit'
+            assert manager.active_scene is None
+            live_cleanup.assert_called_once()
 
     @pytest.mark.draws_frames
     def test_the_playback_scenes_own_quit_ends_the_scope_not_the_game(self, tmp_path):

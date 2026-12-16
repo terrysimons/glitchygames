@@ -3,7 +3,7 @@
 - **Description**: in a `MultiLineTextBox` scrolled down, a click puts the cursor as many lines too
   high as the box is scrolled. The view then jumps up to the cursor, and typing goes into the wrong
   line. In Bitmappy, this is any AI prompt or sprite description taller than the prompt box.
-- **Status**: Open
+- **Status**: Fixed (2026-12-16, branch `fix/text-box-selection-and-clicks`)
 - **Priority**: Medium. Every click on the text of a scrolled box; the jump shows it.
 - **Reproduction** (2026-12-15, macOS, dummy drivers, key and mouse events through the running
   editor's frame loop): type 20 lines, `line 0` to `line 19`, in the prompt box. It shows 10 and is
@@ -18,3 +18,11 @@
 - **Reporter**: Found by the review of the widget callbacks work (the same before it)
 - **Date Reported**: 2026-12-15
 - **Files**: `src/glitchygames/ui/text_widgets.py` (`MultiLineTextBox.on_left_mouse_button_down_event`)
+- **Fix**: the click's height is a position among the lines shown (the padding above is the first,
+  the padding below the last) and `scroll_offset`, the first line shown, is added to it; below the
+  last line is still its end.
+- **Tests**: `TestAClickInAScrolledPromptBox` in the Bitmappy editor tests (the record's
+  reproduction) and `TestAClickGoesToTheClickedLine` in `tests/ui/test_multiline_textbox.py`.
+  `test_mouse_click_positioning_issue_with_wrapped_text` in `tests/ui/test_ui_text_cursor_wrapping.py`
+  encoded this bug (it expected the second line of all, after clicking the second line shown of a
+  scrolled box); it now expects the line clicked.
