@@ -4251,11 +4251,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._press_with_settled_focus = event
         self._handle_focus_management(collided_sprites)
 
-    def is_typing_text(self: Self) -> bool:
-        """Whether the keys go to a text box (or another focused sprite) of this scene.
+    def has_keyboard_focus(self: Self) -> bool:
+        """Whether something in this scene has the keyboard focus.
 
-        A key pressed then is that sprite's: its release never quits. A scene that takes text in
-        something that is no sprite with ``is_active`` overrides this.
+        A key pressed then belongs to what has the focus: its release never quits. It is a sprite
+        in ``all_sprites`` whose ``is_active`` is true: a text box being edited, and also a menu
+        item while the mouse button is held on it. A scene that takes keys in something else (a
+        box it keeps out of ``all_sprites``) overrides this.
 
         Returns:
             bool: True while a sprite of the scene has the keyboard focus.
@@ -4269,16 +4271,16 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         SceneManager calls this for every key-down it routes to the active scene, before the
         scene's own on_key_down_event, so subclasses that override that handler are covered.
         on_key_up_event quits only on the release of a key recorded here. A key pressed while a
-        text box has the focus is the box's and is not recorded: Escape ends the typing on the
-        press, so by the release nothing is focused and it would quit
-        (bugs/2026-12-16-escape-in-a-text-box-quits-the-game.md). Games never call it;
-        it is public only because the scene manager, another class, calls it.
+        sprite has the focus is the sprite's and is not recorded: in a text box, Escape's press
+        ends the typing, so by the release nothing is focused and it would quit
+        (bugs/2026-12-16-escape-in-a-text-box-quits-the-game.md). Games never call it; it is public
+        only because the scene manager, another class, calls it.
 
         Args:
             key: The pygame key code.
 
         """
-        if not self.is_typing_text():
+        if not self.has_keyboard_focus():
             self._keys_pressed_in_scene.add(key)
 
     def forget_key_presses(self: Self) -> None:

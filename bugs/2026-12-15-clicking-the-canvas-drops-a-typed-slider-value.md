@@ -39,8 +39,7 @@
     was under it, so two text boxes could take the same key.
   - `TextSprite.on_focus_lost` calls the sprite's `on_leave`, where the slider commits the typed
     value. Any scene gets this, not only the editor, whose own commit in its press handler is gone.
-    It is no class of its own: recordings know a sprite by its class's name, and Bitmappy's demo
-    recording diverged with one.
+    It is a callback and no subclass (`TextSprite`'s docstring says why).
   - The keypad's Enter and Tab commit as Enter does. Text that is the value already reports no
     change, so a value is reported once.
   - `SliderManager.apply_color` sets only the sliders whose channel changes: a controller or a fader

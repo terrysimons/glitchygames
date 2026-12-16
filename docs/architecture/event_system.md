@@ -1076,16 +1076,16 @@ player pressed last.
   `Scene.on_left_mouse_button_down_event` instead.
 - A widget with something to commit declares `on_focus_lost`. `TextSprite` calls the `on_leave` it
   was given, where a slider's value box commits the typed value, so it works in any scene;
-  `MultiLineTextBox` and `InputBox` end their editing. Recordings know a sprite by its class's name,
-  so a new class for a widget that games already have makes their recordings diverge: prefer a
-  callback. Never rely on a scene's own press handler to ask who was
+  `MultiLineTextBox` and `InputBox` end their editing. It is a callback and not a subclass for the
+  recordings' sake: see `TextSprite`. Never rely on a scene's own press handler to ask who was
   editing: by then nobody is.
 
 **A key pressed while a sprite has the focus never quits.** Esc and Q quit on their release, and
-only if `Scene.record_key_press` noted the press. It does not while `Scene.is_typing_text()` is
-True, so the Esc that ends the typing is the box's alone, and the next one quits. A scene that takes
-text in something that is no sprite with `is_active` overrides `is_typing_text` (Bitmappy does, for
-the film strip's rename box).
+only if `Scene.record_key_press` noted the press. It does not while `Scene.has_keyboard_focus()` is
+True, so the Esc that ends the typing is the box's alone, and the next one quits. The same goes for
+a menu item while the mouse button is held on it. A scene that takes keys in something that is no
+sprite with `is_active` overrides `has_keyboard_focus` (Bitmappy does, for the film strip's rename
+box).
 
 ## A widget restores what it changes
 
@@ -3077,8 +3077,7 @@ suppresses it (`src/glitchygames/scenes/scene.py`). Four it defines itself:
 - `on_quit_event` asks the active scene first (`Scene.agrees_to_quit(event)`), then sets
   `quit_requested` unless the scene said no; it does not forward. Every QUIT comes here: the
   window's close button and Cmd+Q on macOS (SDL sends both as QUIT), the QUIT a scene posts when
-  Q or Esc is released with nothing focused, at its press and its release, and
-  `scene_manager.quit()`. The default
+  Q or Esc is pressed and released with nothing focused, and `scene_manager.quit()`. The default
   `agrees_to_quit` says yes, so a game quits as it always has; a scene with something to lose (an
   editor's unsaved work) says no, asks the player (for example with
   `glitchygames.ui.dialogs.ConfirmationDialogScene`), and quits later by calling

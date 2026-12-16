@@ -219,6 +219,10 @@ local branches are deleted. The decisions made on the way, for the record:
   no sprite with `is_active`, so a press does not end it, and the keys go on into the name until
   Enter or Escape. The rule for every other text box is in docs/architecture/event_system.md ("A
   press takes the keyboard focus"). Decide whether leaving commits the name, as a slider's value.
+- **A controller's A and Start leave a slider's box in editing** (found 2026-12-16): only a mouse
+  press takes the keyboard focus. With a value typed and not committed, A paints with the old color,
+  and the box goes on showing the typed text. Decide whether a controller's button should commit
+  it, as a press does.
 - **Clicking the slider box being edited clears what was typed** (found 2026-12-16): each click in
   the box starts the edit again with no text. The typed value is lost, but the box shows that.
 - **A plain scene raises on a mouse release over a text sprite under `--no-unhandled-events`**

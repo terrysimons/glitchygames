@@ -972,14 +972,14 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         super().cleanup()
 
     @override
-    def is_typing_text(self) -> bool:
-        """Whether the keys go to a text box: a film strip's rename box is not a sprite.
+    def has_keyboard_focus(self) -> bool:
+        """Whether something has the keyboard focus: a film strip's rename box is not a sprite.
 
         Returns:
-            bool: True while a text box has the focus or an animation is being renamed.
+            bool: True while a sprite has the focus or an animation is being renamed.
 
         """
-        return super().is_typing_text() or any(
+        return super().has_keyboard_focus() or any(
             film_strip.editing_animation is not None for film_strip in self.film_strips.values()
         )
 

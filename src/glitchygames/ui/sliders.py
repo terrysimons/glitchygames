@@ -297,7 +297,7 @@ class SliderSprite(BitmappySprite):
             text='0',
             font_size=SLIDER_VALUE_FONT_SIZE,
             background_color=(0, 0, 0),  # Solid black background like color well
-            on_leave=self.commit_text,
+            on_leave=lambda _text_sprite: self.commit_text(),
             groups=groups,
         )
         # Make text sprite interactive for editing
@@ -353,8 +353,8 @@ class SliderSprite(BitmappySprite):
 
         Text that changes the value sets it and calls on_change, so the color well and the canvas
         color follow. The value the slider already has is only shown again; empty, unparsable or
-        out-of-range text restores the value the box held when editing began. Every way the text
-        box stops editing.
+        out-of-range text restores the value the box held when editing began. In every
+        case the text box stops editing.
         """
         new_value = parse_channel(self.text_sprite.text, self.input_format)
         if new_value is None:

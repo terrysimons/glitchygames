@@ -15,8 +15,8 @@
   is on record. The editor's handlers return early "to prevent game quit", but that only stops the
   press from going further; the release was never theirs. The rename box is no sprite with
   `is_active`, so it never held the quit keys back at all.
-- **Fix**: a key pressed while the scene takes text (`Scene.is_typing_text()`: a sprite has the
-  keyboard focus) is not recorded, so its release cannot quit. The editor's `is_typing_text` also
+- **Fix**: a key pressed while the scene takes text (`Scene.has_keyboard_focus()`: a sprite has the
+  keyboard focus) is not recorded, so its release cannot quit. The editor's `has_keyboard_focus` also
   counts an animation being renamed. With no text box active, Escape and Q quit as before.
 - **Tests**: `TestEscapeInATextBoxOnlyCancelsTheEdit` in
   `src/apps/bitmappy/tests/test_bitmappy_slider_manager.py` (each text box, saved and unsaved, and
@@ -31,5 +31,5 @@
   (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
 - **Reporter**: Found while triaging the typed slider value
 - **Date Reported**: 2026-12-16
-- **Files**: `src/glitchygames/scenes/scene.py` (`record_key_press`, `is_typing_text`),
-  `src/apps/bitmappy/src/bitmappy/editor.py` (`is_typing_text`)
+- **Files**: `src/glitchygames/scenes/scene.py` (`record_key_press`, `has_keyboard_focus`),
+  `src/apps/bitmappy/src/bitmappy/editor.py` (`has_keyboard_focus`)

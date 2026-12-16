@@ -63,7 +63,18 @@ EDITING_BACKGROUND_COLOR = (50, 50, 50)
 
 
 class TextSprite(BitmappySprite):
-    """A text sprite class."""
+    """A text sprite class.
+
+    It tells its owner what happened through the callback it is given:
+
+    - ``on_leave(text_sprite)``: a press elsewhere took the keyboard focus from the text
+      (``Scene`` calls ``on_focus_lost``). An owner with typed text commits it here, as a slider
+      does with its value box. Without it, losing the focus does nothing more.
+
+    It is a callback, and not a method of a subclass, because a recording knows each sprite by its
+    class's name (glitchygames/tracing.py): a subclass for the slider's value box would make every
+    recording of a game with a slider diverge.
+    """
 
     log = LOG
 
@@ -82,7 +93,7 @@ class TextSprite(BitmappySprite):
         font_size: int | None = None,
         parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
-        on_leave: Callable[[], None] | None = None,
+        on_leave: Callable[[TextSprite], None] | None = None,
     ) -> None:
         """Initialize the text sprite.
 
@@ -100,11 +111,7 @@ class TextSprite(BitmappySprite):
                 --font-size and --font-dpi scale it
             parent: Parent object
             groups: Sprite groups
-            on_leave: Called when a press elsewhere takes the keyboard focus from the text, for an
-                owner with typed text to commit (a slider's value box). It is a callback and not a
-                subclass's method because recordings know a sprite by its class's name
-                (glitchygames/tracing.py): a class of its own would make every recording of a game
-                with a slider diverge.
+            on_leave: Called with the sprite when a press elsewhere takes its keyboard focus
 
         """
         if groups is None:
@@ -151,7 +158,7 @@ class TextSprite(BitmappySprite):
     def on_focus_lost(self) -> None:
         """Tell the owner: the scene took the keyboard focus from the text."""
         if self.on_leave is not None:
-            self.on_leave()
+            self.on_leave(self)
 
     @property
     def x(self) -> int | float:
