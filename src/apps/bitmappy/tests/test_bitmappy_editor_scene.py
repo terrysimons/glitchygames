@@ -4535,6 +4535,58 @@ class TestTheNewDialogSaysWhyASizeIsRefused:
             assert _debug_box_screen_digest(editor) != before
 
 
+def _wheel_turn_events(*, position: tuple[int, int], button: int) -> list[pygame.event.Event]:
+    """What SDL posts for one notch of the wheel: the turn, and a press and release of 4 or 5.
+
+    Returns:
+        list[pygame.event.Event]: The events, in order.
+
+    """
+    return [
+        pygame.event.Event(
+            pygame.MOUSEWHEEL,
+            x=0,
+            y=1 if button == pygame.BUTTON_WHEELUP else -1,
+            flipped=False,
+            which=0,
+            precise_x=0.0,
+            precise_y=0.0,
+            touch=False,
+        ),
+        pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=button),
+        pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=button),
+    ]
+
+
+@pytest.mark.draws_frames
+class TestTheEditorIgnoresTheWheel:
+    """The editor says it has no use for the wheel, so --no-unhandled-events never raises on it.
+
+    The harness turns the flag on for every running editor (tests/unhandled_events_raise.py).
+    """
+
+    @pytest.mark.parametrize(
+        'button', [pygame.BUTTON_WHEELUP, pygame.BUTTON_WHEELDOWN], ids=['up', 'down']
+    )
+    @pytest.mark.parametrize('event_index', [0, 1, 2], ids=['turn', 'press', 'release'])
+    def test_each_event_of_a_notch_over_the_canvas_changes_nothing(self, button, event_index):
+        """Each event alone: nothing raises, and the drawing and the undo history are as before."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            assert editor.scene.options['no_unhandled_events'] is True
+            position = editor.canvas_point(x=1, y=1)
+            before = editor.state()
+            undo_steps_before = editor.undo_steps()
+
+            editor.run_frame(_wheel_turn_events(position=position, button=button)[event_index])
+            editor.settle()
+
+            assert editor.manager.active_scene is editor.scene
+            assert editor.state() == before
+            assert editor.undo_steps() == undo_steps_before
+
+
 # The Bitmappy modules not yet free of getattr (the probe with a default, which hid a misspelled
 # attribute in the hasattr sweep's batch 1). Their getattr calls read no Bitmappy state: debug
 # logs of engine sprites' animation state (film_strip, film_strip_animation) and a third-party

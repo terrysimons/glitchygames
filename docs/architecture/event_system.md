@@ -941,7 +941,11 @@ manager sends every key press and release a second time as a chord), each with a
 (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Mouse, MIDI, stick and
 hat events stay strict: a game that ignores those may have a real gap, so it says so with a
 no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
-ignores their events that way). A game learns of devices from `on_input_device_added` and
+ignores their events that way, and Bitmappy's editor ignores the wheel). Every sprite has a silent
+handler for the whole mouse (`RootSprite`), so a widget never raises; but `Scene` passes on only the
+presses, each button's own release (`on_left_mouse_button_up_event`, ...), the drags and the drops,
+so a game with widgets still declares `on_mouse_button_up_event`, the motion and the wheel itself.
+A game learns of devices from `on_input_device_added` and
 `on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
 receives the event.
 

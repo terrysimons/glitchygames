@@ -12,12 +12,15 @@ Every widget here is built on the real display, with real surfaces and the real 
 display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
+import importlib
+import pkgutil
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pygame
 import pygame.freetype
 import pytest
 
+import glitchygames.ui
 from glitchygames import clock, events
 from glitchygames.clipboard import ClipboardUnavailableError, install_clipboard
 from glitchygames.color import WHITE
@@ -36,8 +39,10 @@ from glitchygames.input.state import (
     InputSnapshot,
     set_current_input,
 )
+from glitchygames.scenes import Scene
 from glitchygames.sources import advance_frame_clock
 from glitchygames.sprites import Sprite
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.ui import (
     ButtonSprite,
     CheckboxSprite,
@@ -51,6 +56,7 @@ from glitchygames.ui import (
     TextLine,
     TextSprite,
 )
+from glitchygames.ui.dialogs import ConfirmationDialogPanel
 from glitchygames.ui.input_settings import held_input_focus_widgets
 from glitchygames.ui.inputs import InputBox
 from glitchygames.ui.sliders import (
@@ -70,6 +76,8 @@ from tests.fonts.font_fixtures import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from glitchygames.fonts import GameFont
 
 # Test constants from test_ui_buttons.py
@@ -5051,3 +5059,120 @@ class TestTextLineAsksTheShapingHelperFirst:
         expected = _shaped(font_path=font_path, text=ARABIC_WORD)
         assert line.rect.size == expected.get_size()
         assert surface_pixels(surface=line.image) == surface_pixels(surface=expected)
+
+
+class _SceneHandingOverTheMouse(Scene):
+    """A game scene that takes every mouse event, and hands each to the sprites under it.
+
+    ``Scene`` hands the presses and each button's own release over itself; the generic release and
+    the wheel are a game's to hand on.
+    """
+
+    NAME = 'HandingOverTheMouse'
+    VERSION = '1.0'
+
+    @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        for sprite in self.sprites_at_position(pos=event.pos):
+            sprite.on_mouse_button_up_event(event)
+
+    @override
+    def on_mouse_scroll_up_event(self, event: MouseButtonEvent) -> None:
+        for sprite in self.sprites_at_position(pos=event.pos):
+            sprite.on_mouse_scroll_up_event(event)
+
+    @override
+    def on_mouse_scroll_down_event(self, event: MouseButtonEvent) -> None:
+        for sprite in self.sprites_at_position(pos=event.pos):
+            sprite.on_mouse_scroll_down_event(event)
+
+    @override
+    def on_mouse_wheel_event(self, event: MouseWheelEvent) -> None:
+        for sprite in self.all_sprites:
+            sprite.on_mouse_wheel_event(event)
+
+
+# Every widget of glitchygames.ui that is a sprite, built over the point (110, 110)
+WIDGET_BUILDERS: dict[str, Callable[[], RootSprite]] = {
+    'ButtonSprite': lambda: ButtonSprite(x=100, y=100, width=80, height=30, name='button'),
+    'CheckboxSprite': lambda: CheckboxSprite(x=100, y=100, width=30, height=30, name='checkbox'),
+    'ColorWellSprite': lambda: ColorWellSprite(x=100, y=100, width=30, height=30, name='well'),
+    'ConfirmationDialogPanel': lambda: ConfirmationDialogPanel(
+        title='Sure?',
+        message='',
+        labels=['Yes', 'No'],
+        center=(110, 110),
+        groups=pygame.sprite.LayeredDirty(),
+    ),
+    'InputBox': lambda: InputBox(x=100, y=100, width=80, height=30, name='input'),
+    'InputDialog': _input_dialog,
+    'MenuBar': lambda: _menubar(x=100, y=100),
+    'MenuItem': lambda: _menu_item(x=100, y=100),
+    'MultiLineTextBox': _multiline_text_box,
+    'SliderSprite': lambda: SliderSprite(x=100, y=105, width=200, height=10, name='slider'),
+    'TabControlSprite': lambda: TabControlSprite(x=100, y=100, width=100, height=30, name='tabs'),
+    'TextBoxSprite': lambda: TextBoxSprite(x=100, y=100, width=80, height=30, name='box'),
+    'TextLine': lambda: TextLine(
+        font=_pygame_font(),
+        text='A line of text',
+        name='line',
+        groups=pygame.sprite.LayeredDirty(),
+        topleft=(100, 105),
+    ),
+    'TextSprite': lambda: TextSprite(x=100, y=100, width=80, height=30, name='text'),
+}
+POINT_OVER_EVERY_WIDGET = (110, 110)
+MOUSE_BUTTONS = {'left': 1, 'middle': 2, 'right': 3, 'wheel up': 4, 'wheel down': 5}
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestEveryWidgetTakesTheWholeMouse:
+    """A widget that takes a press takes its release and the wheel too, whatever the button."""
+
+    def test_every_widget_class_has_a_builder(self):
+        """A new widget joins the sweep: it fails here until it has a builder above."""
+        for module_info in pkgutil.iter_modules(
+            glitchygames.ui.__path__, prefix='glitchygames.ui.'
+        ):
+            importlib.import_module(module_info.name)
+        widget_names: set[str] = set()
+        pending = list(RootSprite.__subclasses__())
+        while pending:
+            sprite_class = pending.pop()
+            pending.extend(sprite_class.__subclasses__())
+            if sprite_class.__module__.startswith('glitchygames.ui.'):
+                widget_names.add(sprite_class.__name__)
+
+        assert widget_names == set(WIDGET_BUILDERS)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('button', MOUSE_BUTTONS.values(), ids=MOUSE_BUTTONS.keys())
+    @pytest.mark.parametrize('widget_name', WIDGET_BUILDERS)
+    def test_a_press_its_release_and_the_wheel_raise_nothing(self, widget_name, button, mocker):
+        """Real events through the real frame loop: the widget under the pointer gets each."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+
+        with golden_game(scene_class=_SceneHandingOverTheMouse, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneHandingOverTheMouse)
+            assert scene.options['no_unhandled_events'] is True
+            widget = WIDGET_BUILDERS[widget_name]()
+            scene.all_sprites.add(widget)
+            assert widget in scene.sprites_at_position(pos=POINT_OVER_EVERY_WIDGET)
+            press = mocker.spy(widget, 'on_mouse_button_down_event')
+            release = mocker.spy(widget, 'on_mouse_button_up_event')
+            wheel = mocker.spy(widget, 'on_mouse_wheel_event')
+            for event in (
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONDOWN, pos=POINT_OVER_EVERY_WIDGET, button=button
+                ),
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONUP, pos=POINT_OVER_EVERY_WIDGET, button=button
+                ),
+                pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1, flipped=False, which=0),
+            ):
+                pygame.event.post(event)
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+
+            assert (press.call_count, release.call_count, wheel.call_count) == (1, 1, 1)

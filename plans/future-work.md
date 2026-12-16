@@ -232,11 +232,28 @@ local branches are deleted. The decisions made on the way, for the record:
   it, as a press does.
 - **Clicking the slider box being edited clears what was typed** (found 2026-12-16): each click in
   the box starts the edit again with no text. The typed value is lost, but the box shows that.
-- **A plain scene raises on a mouse release over a text sprite under `--no-unhandled-events`**
-  (found 2026-12-16): `TextSprite` has no `on_mouse_button_up_event`, and `Scene` hands it the
-  release. The wheel's presses (buttons 4 and 5) raise in every scene without
-  `on_mouse_scroll_up_event`, Bitmappy's editor included. Off by default for players. The same class
-  as bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md.
+- **A plain scene raises on a mouse release under `--no-unhandled-events`, even one a widget took**
+  (found 2026-12-16; off by default for players). Measured 2026-12-16: the sprite under the pointer
+  makes no difference. Every widget has the release handler (`RootSprite`'s, silent), but `Scene`
+  has no `on_mouse_button_up_event`, so the release ends at the stub over a text sprite, a button or
+  nothing. `Scene` does take the press, and hands the widget its left release: a click on a
+  `ButtonSprite` runs the button's callback, then raises for the same release. The owner decides:
+  - Keep it strict: the game declares `on_mouse_button_up_event`, as Drawing Fire does.
+  - `Scene` hands the release to the focusable sprites under it (what a press can focus), and one
+    over none of them still raises. Then `BuiltInScene`'s no-op stands over a real handler, which
+    `tests/scenes/test_builtin_scene.py` refuses, so that guard changes with it.
+- ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed 2026-12-16
+  (`fix/plain-scenes-crash-on-dialogs-and-wheel`): the editor says it ignores the wheel (the turn,
+  and SDL's presses of buttons 4 and 5). The engine's own scenes already did; a game's plain scene
+  still raises, by design. `tests/ui/test_widgets.py` and `tests/sprites/test_sprite_events.py` hold
+  every widget and sprite class to taking a press, its release and the wheel.
+- **A wheel notch in Bitmappy acts as a mouse release** (found 2026-12-16, reproduced): SDL also
+  sends a notch as a press and release of button 4 or 5, and `BitmapEditorScene.on_mouse_button_up_event`
+  does not look at the button. A notch during a stroke splits it into two undo steps, and one over
+  the prompt box gives the box the keyboard focus. Fix: act on the left button's release only.
+- **The wheel never scrolls a `MultiLineTextBox`** (found 2026-12-16): the box has
+  `on_mouse_wheel_event`, but no scene hands a sprite the wheel, so Bitmappy's prompt box scrolls
+  only with its scrollbar. Decide whether the editor should hand it on, instead of ignoring the wheel.
 - **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
