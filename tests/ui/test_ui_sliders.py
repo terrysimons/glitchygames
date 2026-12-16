@@ -9,7 +9,9 @@ import pytest
 
 from glitchygames.checks import required
 from glitchygames.events import KeyEvent, MouseButtonEvent
-from glitchygames.ui import ColorChannel, ColorWellSprite, SliderSprite
+from glitchygames.replay.tools.golden_traces import golden_game
+from glitchygames.scenes import Scene
+from glitchygames.ui import ColorChannel, ColorWellSprite, MultiLineTextBox, SliderSprite
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
 # Test constants to avoid magic values
@@ -817,6 +819,20 @@ class TestSliderSpriteWithRealSurfaces:
         assert [str(channel) for channel in ColorChannel] == ['R', 'G', 'B', 'A']
         assert ColorChannel('G') is ColorChannel.GREEN
 
+    def test_the_text_box_keeps_the_class_recordings_know_it_by(self, slider):
+        """A recording knows a sprite by its class's name: a new one makes older ones diverge."""
+        assert type(slider.text_sprite).__name__ == 'TextSprite'
+
+    def test_a_press_elsewhere_changes_nothing_in_text_without_on_leave(self, slider):
+        """A plain text sprite has nothing to commit when its focus is taken."""
+        slider.text_sprite.text = '42'
+        slider.text_sprite.on_leave = None
+
+        slider.text_sprite.on_focus_lost()
+
+        assert slider.text_sprite.text == '42'
+        assert slider.value != 42
+
     def test_typing_a_key_that_is_not_a_hex_digit_is_ignored(self, slider):
         slider.text_sprite.is_active = True
         slider.text_sprite.text = '1'
@@ -989,3 +1005,161 @@ class TestSliderSpriteWithRealSurfaces:
 
         middle = TEST_WIDTH // 2
         assert _rgb_at(slider.image, (middle, 0)) == (int(middle / TEST_WIDTH * 255),) * 3
+
+
+class _SlidersGame(Scene):
+    """A game outside Bitmappy: a plain Scene with two sliders and a text box."""
+
+    NAME = 'Sliders'
+
+    def setup(self):
+        """Make the widgets; every change the sliders report is noted."""
+        super().setup()
+        self.changes: list[tuple[str, int]] = []
+        self.red = self._slider(name='R', y=20)
+        self.green = self._slider(name='G', y=60)
+        self.notes = MultiLineTextBox(20, 120, 200, 80, groups=self.all_sprites)
+
+    def _slider(self, *, name: str, y: int) -> SliderSprite:
+        """Make a slider that notes its changes.
+
+        Returns:
+            SliderSprite: The slider.
+        """
+        return SliderSprite(
+            20,
+            y,
+            name=name,
+            groups=self.all_sprites,
+            on_change=lambda slider: self.changes.append((name, slider.value)),
+        )
+
+    def cleanup(self):
+        """Let go of the focus, as a scene with a text box does."""
+        self.notes.deactivate()
+        super().cleanup()
+
+
+def _post_key(manager, key, *, unicode=''):
+    """Post a key's press and its release, each in its own frame."""
+    for event_type in (pygame.KEYDOWN, pygame.KEYUP):
+        pygame.event.post(
+            pygame.event.Event(event_type, key=key, mod=0, unicode=unicode, scancode=0)
+        )
+        manager.run_frame()
+
+
+def _post_press(manager, position):
+    """Post a left press in a frame of its own: the press is what moves the focus.
+
+    No release: a plain Scene's text sprite has no handler for one.
+    """
+    pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1))
+    manager.run_frame()
+
+
+def _type_in_red(manager, text):
+    """Click red's text box and type the text."""
+    _post_press(manager, manager.active_scene.red.text_sprite.rect.center)
+    for character in text:
+        _post_key(manager, ord(character), unicode=character)
+
+
+def _box_on_screen(slider):
+    """Return the screen's pixels over a slider's text box.
+
+    Returns:
+        bytes: The pixels.
+    """
+    screen = required(pygame.display.get_surface(), what='the display surface')
+    return pygame.image.tobytes(screen.subsurface(slider.text_sprite.rect), 'RGB')
+
+
+WAYS_OUT_OF_THE_BOX = {
+    'an empty place': lambda manager: _post_press(manager, (600, 400)),
+    'the other slider box': lambda manager: _post_press(
+        manager, manager.active_scene.green.text_sprite.rect.center
+    ),
+    'the other slider': lambda manager: _post_press(
+        manager, manager.active_scene.green.rect.center
+    ),
+    'the text box': lambda manager: _post_press(manager, manager.active_scene.notes.rect.center),
+    'Enter': lambda manager: _post_key(manager, pygame.K_RETURN, unicode='\r'),
+    'keypad Enter': lambda manager: _post_key(manager, pygame.K_KP_ENTER, unicode='\r'),
+    'Tab': lambda manager: _post_key(manager, pygame.K_TAB, unicode='\t'),
+}
+
+
+@pytest.mark.draws_frames
+class TestATypedValueInAnyScene:
+    """A slider keeps a typed value in a plain Scene, with no code of the game's own.
+
+    bugs/2026-12-15-clicking-the-canvas-drops-a-typed-slider-value.md.
+    """
+
+    @pytest.mark.parametrize(('text', 'value'), [('200', 200), ('', 0), ('999', 0), ('0', 0)])
+    @pytest.mark.parametrize('way', WAYS_OUT_OF_THE_BOX)
+    def test_leaving_the_box_commits_once_or_shows_the_old_value(self, way, text, value):
+        """Valid text is the value, reported once; else the box shows the old value again."""
+        with golden_game(scene_class=_SlidersGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SlidersGame)
+            _type_in_red(manager, text)
+
+            WAYS_OUT_OF_THE_BOX[way](manager)
+            manager.run_frame()
+
+            assert scene.red.text_sprite.is_active is False
+            assert scene.red.value == value
+            assert [change for change in scene.changes if change[0] == 'R'] == (
+                [('R', value)] if value else []
+            )
+            shown = _box_on_screen(scene.red)
+            scene.red.value = value
+            manager.run_frame()
+            assert shown == _box_on_screen(scene.red)
+            scene.notes.deactivate()
+
+    @pytest.mark.parametrize('target', ['green', 'notes'])
+    def test_the_next_key_goes_to_the_box_pressed_last(self, target):
+        """One widget has the focus: the one the player pressed."""
+        with golden_game(scene_class=_SlidersGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SlidersGame)
+            box = scene.green.text_sprite if target == 'green' else scene.notes
+            _type_in_red(manager, '12')
+            _post_press(manager, box.rect.center)
+
+            _post_key(manager, pygame.K_7, unicode='7')
+
+            assert box.text == '7'
+            assert scene.red.text_sprite.text == '12'
+            assert [sprite for sprite in scene.all_sprites if sprite.is_active] == [box]
+            scene.notes.deactivate()
+
+    @pytest.mark.parametrize('box', ['red', 'notes'])
+    def test_escape_cancels_the_edit_and_the_next_one_quits(self, box):
+        """Escape in a box is the box's; with nothing focused it quits the game, as always.
+
+        bugs/2026-12-16-escape-in-a-text-box-quits-the-game.md.
+        """
+        with golden_game(scene_class=_SlidersGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SlidersGame)
+            if box == 'red':
+                _type_in_red(manager, '200')
+            else:
+                _post_press(manager, scene.notes.rect.center)
+
+            _post_key(manager, pygame.K_ESCAPE, unicode='\x1b')
+            manager.run_frame()
+
+            assert scene.red.value == 0
+            assert scene.changes == []
+            assert not any(sprite.is_active for sprite in scene.all_sprites)
+            assert manager.quit_requested is False
+
+            _post_key(manager, pygame.K_ESCAPE, unicode='\x1b')
+            manager.run_frame()
+
+            assert manager.quit_requested is True

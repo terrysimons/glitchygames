@@ -800,8 +800,10 @@ class SliderManager:
     def apply_color(self, *, red: int, green: int, blue: int, alpha: int) -> None:
         """Set the editor's color: the one way to change it.
 
-        Sets the four sliders (each clamps to 0-255 and shows its value in the text box's
-        format), then the color well and the canvas color, from the sliders' values.
+        Sets the sliders whose channel changes (each clamps to 0-255 and shows its value in the
+        text box's format), then the color well and the canvas color, from the sliders' values.
+        Setting a slider ends the typing in its text box, so one that keeps its value is left
+        alone: a controller or a fader turning green drops nothing typed in red.
 
         Args:
             red: The red channel.
@@ -810,10 +812,14 @@ class SliderManager:
             alpha: The alpha channel.
 
         """
-        self.editor.red_slider.value = red
-        self.editor.green_slider.value = green
-        self.editor.blue_slider.value = blue
-        self.editor.alpha_slider.value = alpha
+        for slider, value in (
+            (self.editor.red_slider, red),
+            (self.editor.green_slider, green),
+            (self.editor.blue_slider, blue),
+            (self.editor.alpha_slider, alpha),
+        ):
+            if slider.value != value:
+                slider.value = value
 
         color = (
             self.editor.red_slider.value,

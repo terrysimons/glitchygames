@@ -642,12 +642,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if self._handle_scroll_arrow_click(sprites):
             return
 
-        # Check if click is on any slider text box and deactivate others
+        # A slider text box being edited elsewhere has already committed: the press took its focus
+        # (Scene.on_mouse_button_down_event, which the mouse manager calls first)
         clicked_slider = self._slider_manager.detect_clicked_slider(event.pos)
-
-        # Commit and deactivate every editing slider text box (alpha included) except the one
-        # clicked (if any), as Enter would
-        self._slider_manager.commit_slider_text_boxes(clicked_slider=clicked_slider)
 
         # If a slider text box was clicked, also trigger the slider's normal behavior
         if clicked_slider is not None:
@@ -973,6 +970,18 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self._cleanup_voice_recognition()
 
         super().cleanup()
+
+    @override
+    def is_typing_text(self) -> bool:
+        """Whether the keys go to a text box: a film strip's rename box is not a sprite.
+
+        Returns:
+            bool: True while a text box has the focus or an animation is being renamed.
+
+        """
+        return super().is_typing_text() or any(
+            film_strip.editing_animation is not None for film_strip in self.film_strips.values()
+        )
 
     @override
     def on_key_up_event(self, event: events.KeyEvent) -> None:

@@ -625,8 +625,8 @@ class TestOnLeftMouseButtonDownEvent:
         assert focused_sprite.is_active is False
         assert focused_sprite.focus_lost_count == 1
 
-    def test_click_on_a_focusable_sprite_keeps_focus(self):
-        """A click on a focusable sprite leaves the focused sprite focused (it takes focus)."""
+    def test_click_on_another_focusable_sprite_unfocuses(self):
+        """A press on another focusable sprite takes the focus from the focused one."""
         scene = Scene()
         focused_sprite = FocusedSprite()
         focusable_sprite = _sprite_around((100, 100))
@@ -635,8 +635,8 @@ class TestOnLeftMouseButtonDownEvent:
 
         scene.on_left_mouse_button_down_event(_mouse_event((100, 100)))
 
-        assert focused_sprite.is_active is True
-        assert focused_sprite.focus_lost_count == 0
+        assert focused_sprite.is_active is False
+        assert focused_sprite.focus_lost_count == 1
 
     def test_delegates_to_sprites_with_handler(self):
         """The sprite under the pointer receives the click."""
@@ -679,8 +679,8 @@ class TestOnMouseButtonDownEvent:
         assert focused_sprite.is_active is False
         assert focused_sprite.focus_lost_count == 1
 
-    def test_click_on_a_focusable_sprite_keeps_focus(self):
-        """A click on a focusable sprite leaves the focused sprite focused (it takes focus)."""
+    def test_click_on_another_focusable_sprite_unfocuses(self):
+        """A press on another focusable sprite takes the focus from the focused one."""
         scene = Scene()
         focused_sprite = FocusedSprite()
         focusable_sprite = _sprite_around((100, 100))
@@ -689,8 +689,8 @@ class TestOnMouseButtonDownEvent:
 
         scene.on_mouse_button_down_event(_mouse_event((100, 100)))
 
-        assert focused_sprite.is_active is True
-        assert focused_sprite.focus_lost_count == 0
+        assert focused_sprite.is_active is False
+        assert focused_sprite.focus_lost_count == 1
 
     def test_delegates_to_sprites_with_handler(self):
         """The sprite under the pointer receives the click."""

@@ -97,8 +97,8 @@ class TestHandleFocusManagement:
         assert focused_sprite.is_active is False
         assert focused_sprite.focus_lost_count == 1
 
-    def test_does_not_unfocus_when_focusable_sprite_clicked(self):
-        """Test that focused sprites remain focused when clicking on focusable sprite."""
+    def test_unfocuses_when_another_focusable_sprite_clicked(self):
+        """A press on another focusable sprite takes the focus from the focused one."""
         scene = Scene()
 
         focused_sprite = FocusSprite(is_active=True)
@@ -109,8 +109,57 @@ class TestHandleFocusManagement:
         # Click on a focusable sprite
         scene._handle_focus_management([focusable_sprite])
 
+        assert focused_sprite.is_active is False
+        assert focused_sprite.focus_lost_count == 1
+
+    def test_the_focused_sprite_under_the_press_keeps_the_focus(self):
+        """A press on the focused sprite itself, whatever else is under it, changes nothing."""
+        scene = Scene()
+        focused_sprite = FocusSprite(is_active=True)
+        scene.all_sprites.add(focused_sprite)
+
+        scene._handle_focus_management([FocusSprite(), focused_sprite])
+
         assert focused_sprite.is_active is True
         assert focused_sprite.focus_lost_count == 0
+
+    @pytest.mark.parametrize('button', [1, 2, 3, 4, 5])
+    def test_a_press_of_any_button_takes_the_focus(self, button):
+        """The wheel's two directions (4 and 5) arrive as presses too."""
+        scene = Scene()
+        focused_sprite = FocusSprite(is_active=True)
+        scene.all_sprites.add(focused_sprite)
+
+        scene.on_mouse_button_down_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(200, 200), button=button)
+        )
+
+        assert focused_sprite.is_active is False
+        assert focused_sprite.focus_lost_count == 1
+
+    def test_a_sprite_focused_by_the_press_keeps_the_focus(self):
+        """One press ends the focus once: what its first handler focuses stays focused.
+
+        The mouse manager calls the scene's generic press handler, then the button's own, with
+        the same event. A press on a button that gives a box elsewhere the focus would otherwise
+        lose it again in the second.
+        """
+        scene = Scene()
+        box = FocusSprite()
+        scene.all_sprites.add(box)
+        press = events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(200, 200), button=1)
+
+        scene.on_mouse_button_down_event(press)
+        box.is_active = True
+        scene.on_left_mouse_button_down_event(press)
+
+        assert box.is_active is True
+
+        scene.on_mouse_button_down_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(200, 200), button=1)
+        )
+
+        assert box.is_active is False
 
     def test_handles_no_focused_sprites_gracefully(self):
         """Test that focus management works when no sprites are currently focused."""

@@ -82,6 +82,7 @@ class TextSprite(BitmappySprite):
         font_size: int | None = None,
         parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        on_leave: Callable[[], None] | None = None,
     ) -> None:
         """Initialize the text sprite.
 
@@ -99,6 +100,11 @@ class TextSprite(BitmappySprite):
                 --font-size and --font-dpi scale it
             parent: Parent object
             groups: Sprite groups
+            on_leave: Called when a press elsewhere takes the keyboard focus from the text, for an
+                owner with typed text to commit (a slider's value box). It is a callback and not a
+                subclass's method because recordings know a sprite by its class's name
+                (glitchygames/tracing.py): a class of its own would make every recording of a game
+                with a slider diverge.
 
         """
         if groups is None:
@@ -113,6 +119,7 @@ class TextSprite(BitmappySprite):
             focusable=True,
             groups=groups,
         )
+        self.on_leave = on_leave
 
         # Store coordinates
         self._x = x
@@ -140,6 +147,11 @@ class TextSprite(BitmappySprite):
         self._cursor_visible = True
 
         self.update_text(text)
+
+    def on_focus_lost(self) -> None:
+        """Tell the owner: the scene took the keyboard focus from the text."""
+        if self.on_leave is not None:
+            self.on_leave()
 
     @property
     def x(self) -> int | float:

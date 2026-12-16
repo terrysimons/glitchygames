@@ -2764,11 +2764,11 @@ class TestSceneOnKeyUpEventDeeper:
 class TestSceneHandleFocusManagementWithFocusable:
     """Test Scene._handle_focus_management with focusable sprites."""
 
-    def test_handle_focus_management_keeps_focused_when_focusable_clicked(
+    def test_handle_focus_management_unfocuses_when_another_focusable_clicked(
         self,
         mocker,
     ):
-        """Test focus is maintained when clicking on a focusable sprite."""
+        """A press on another focusable sprite takes the focus from the focused one."""
         scene = Scene()
 
         focused_sprite = RecordingSprite(is_active=True)
@@ -2777,10 +2777,9 @@ class TestSceneHandleFocusManagementWithFocusable:
         focusable_sprite = mocker.Mock()
         focusable_sprite.focusable = True
 
-        # Click on a focusable sprite - should NOT unfocus existing sprites
         scene._handle_focus_management([focusable_sprite])
-        assert focused_sprite.is_active is True
-        assert focused_sprite.focus_lost_count == 0
+        assert focused_sprite.is_active is False
+        assert focused_sprite.focus_lost_count == 1
 
 
 class TestSceneOnMouseButtonDownEventDeeper:
