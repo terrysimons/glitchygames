@@ -130,7 +130,10 @@ class SliderSprite(BitmappySprite):
     read its parent's ``slider_input_format``, and no longer does, with no error for a parent
     that still defines them. Pass them to the slider instead:
     ``get_input_format=lambda: self.slider_input_format`` and ``on_change=self.on_slider_event``,
-    with the handler's ``event`` parameter removed. ``on_change`` is called with one positional
+    with the handler's ``event`` parameter removed. The old lookup fell back to decimal for a parent
+    without ``slider_input_format``; that lambda raises ``AttributeError``. Set
+    ``slider_input_format`` before building the slider, which already asks for it, or leave
+    ``get_input_format`` out for decimal. ``on_change`` is called with one positional
     argument, the slider itself: its ``name`` and ``value`` are the ones the old ``trigger``
     carried, but they are live, where the trigger was a copy. The old names were looked up at
     each change, so a handler replaced on the parent, or a ``parent`` set later, took effect; the
