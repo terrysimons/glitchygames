@@ -562,6 +562,16 @@ build it downloads now (Noto Sans v2.015) rises 16.
 
 Faces with none of the shaping scripts (Vera, a Latin pixel face) keep their extents.
 
+### Text box selection
+
+A multi-line text box fills its selected text with its focused border's color, under the text, one
+rectangle for each line shown that holds selected text. The rectangle runs over the characters'
+advances (the same measurements the click uses), so a wide character gets a wide rectangle. A
+line drawn by the shaping helper has no measured character places, so any selected part of it
+fills the whole drawn line, from its left margin to the end of the width the helper drew. The
+line break after a selected line (a typed newline, or a space where the text wraps) adds a space's
+width, so a selected empty line shows too. Cut and copy with nothing selected take all the text.
+
 ### Known limits
 
 Measuring (`size()`, wrapping, cursor positions, fitted layouts) is still unshaped; for every

@@ -1056,6 +1056,18 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   or the scan misreading a valid response (a pixel row starting with `[` reads as a section).
   Needs the prompt and the model's response: Bitmappy's AI worker logs only to its terminal,
   and nothing on disk keeps the response.
+- **Multi-line text box: more of what text editors do** (2026-12-16, from
+  bugs/2026-12-15-multi-line-text-box-keeps-a-stale-selection-it-never-draws.md; not approved yet).
+  Left or Right with a selection moves one step from the cursor (existing tests pin it); most
+  editors jump to the selection's start or end. Also: drag to select, double-click to select a
+  word, Shift+click to extend, Shift+Up and Shift+Down to extend, Home and End, undo. Cmd on macOS
+  (`KMOD_META`) is handled as Ctrl for every shortcut (select all, copy, cut, paste, clear, submit):
+  fine on macOS, but on Windows and Linux the Windows or Super key does it too. A line drawn
+  through the shaping helper (Arabic, Thai) highlights whole when any of it is selected, and the
+  cursor and the click still use unshaped measurements for it; per-character places need the
+  helper to report them. A glyph that overhangs its advance (a `j`'s hook) sticks one pixel out of
+  its highlight. The highlight's text is the hover tint on a hovered, unfocused box that holds a
+  selection (about 3.5 to 1 against the highlight).
 
 ## AI (Lucid Circuit; plans/lucid-circuit.md)
 
