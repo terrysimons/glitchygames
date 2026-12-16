@@ -668,6 +668,17 @@ class HostedCountingScene(Scene):
             self.scene_manager.quit_requested = True
 
 
+class HostedStoppingScene(HostedCountingScene):
+    """Ends the run in its first frame's logic, with ``stop``."""
+
+    NAME = 'HostedStoppingScene'
+
+    def dt_tick(self, dt: float) -> None:
+        """Count the frame, then stop."""
+        super().dt_tick(dt)
+        self.scene_manager.stop()
+
+
 @pytest.fixture
 def hosted_scene_manager(mocker):
     """A real scene manager running HostedCountingScene through host doors over live doors.
@@ -745,6 +756,31 @@ class TestGameHost:
         assert scene.frames_run == HostedCountingScene.QUIT_AFTER_FRAMES
         # Frame 1 on tick 1, then every second tick: frame 10 on tick 19
         assert len(ticks) == 19
+        assert manager.active_scene is None
+
+    @pytest.mark.draws_frames
+    def test_stop_in_a_frame_ends_the_awaited_run_after_that_frame(
+        self, hosted_scene_manager, mocker
+    ):
+        """The browser's loop: the stopping frame is the last, the scene is cleaned up once."""
+        manager, host = hosted_scene_manager
+        scene = HostedStoppingScene()
+        cleanup = mocker.spy(scene, 'cleanup')
+        present_frame = mocker.spy(manager, '_present_frame')
+        manager.switch_to_scene(scene)
+        ticks: list[float] = []
+
+        async def wait_for_tick() -> float:
+            await asyncio.sleep(0)
+            ticks.append(len(ticks) * HUNDRED_TWENTY_HERTZ_SECONDS)
+            limited(ticks)
+            return ticks[-1]
+
+        asyncio.run(host.run_async(scene_manager=manager, wait_for_tick=wait_for_tick))
+
+        assert scene.frames_run == 1
+        assert present_frame.call_count == 1
+        assert cleanup.call_count == 1
         assert manager.active_scene is None
 
     @pytest.mark.draws_frames

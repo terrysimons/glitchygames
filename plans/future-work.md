@@ -229,12 +229,9 @@ local branches are deleted. The decisions made on the way, for the record:
 - **A press made and let go during a transition reaches the new scene as a lone release** (found
   2026-12-15, older than the latest-value rule): a click during a fade ticks a checkbox in the new
   scene. The sibling of the item above; decide them together (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
-- **A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run on
-  the same scene manager** (found 2026-12-16 in review): `SceneManager.begin_run` does not clear
-  `_motion_held_during_transition`, so the next run's first transition would deliver it. By reading,
-  no game reuses a scene manager this way; tests and tools that run two engines in one process do.
-  Clear it in `begin_run`, beside the leftover transition itself, which the fix for a run stopped
-  during a frame (`fix/stop-and-restart-from-a-handler`) clears.
+- ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run
+  on the same scene manager**~~ Fixed 2026-12-16: `SceneManager.begin_run` clears it, with the
+  leftover transition (`test_a_run_ended_during_a_transition_leaves_no_motion_for_the_next_run`).
 - **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
   that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
   in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
@@ -255,10 +252,35 @@ local branches are deleted. The decisions made on the way, for the record:
     twice, and the other scene is set up and never cleaned up, while the game is active. Whatever
     its `setup()` started goes on.
   A handler that sets `next_scene` instead works in all three. No workspace game does it. One way
-  out: make the change the release asked for once the hand-back is done. A `stop()` a kept release
-  asks for is honored when `unpause()` in an event resumes the game. As a dialog closes
-  (`switch_to_scene` or `next_scene`) it is overwritten in the same way (run in review): the dialog
-  is cleaned up twice, the voices are released, and the game goes on.
+  out: make the change the release asked for once the hand-back is done. `switch_to_scene(None)`
+  asked for during an `unpause()` in an event is lost the same way; a `stop()` is not, however the
+  takeover closes (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
+- **A transition asked for in the `setup()` of a scene a transition leads to is lost** (found
+  2026-12-15, older than that): a title screen fades to an intro whose `setup()` fades on to the
+  level (a player who turned intros off), and the intro stays (run). `_run_scene_frame`
+  (`scenes/scene.py`) clears `_pending_transition` after `_start_transition` ran that `setup()`, so
+  it clears the new request. One way out: clear it before starting the transition. No workspace game
+  does it.
+- **`sys.exit()` in a game skips its scenes' `cleanup()`** (found 2026-12-15, older than that): the
+  `SystemExit` leaves the frame loop, and `GameEngine.start` shuts pygame down without
+  `end_frames`, so no scene is cleaned up (run from 17 places; none was cleaned up). BUGS.md #52
+  worked around it for Bitmappy's signal handler. What to decide: clean the scenes up on the way out
+  (a `cleanup()` that saves or blocks would then run on a signal's exit too), or only say in the docs
+  that a game ends with `scene_manager.quit()`.
+- **`quit_requested = True` in a played scene closes the player's game** (found 2026-12-16 in review,
+  older than that): in a demo or an instant replay, `quit()` and `stop()` end only the playback, but
+  the attribute is the run's own flag (run). Likewise a `switch_to_scene(None)` by the live game's
+  control event handler, set off by a played scene's event handler, ends only the playback, where the
+  same handler's `stop()` ends the run. No shipped game does either. One way out: make
+  `quit_requested` read-only for games, with a method the harness and the engine set it through.
+- **`stop()` in the first scene's `__init__` is ignored** (found 2026-12-16 in review, older than
+  that): no frame or switch is running, so it tears down a run that has not begun, and the game then
+  starts. In its `setup()` it works. To decide: end the run before its first frame, or refuse the call
+  with an error that says where to call it.
+- **A recording of a run that ended before its first frame replays as diverged** (found 2026-12-15):
+  a game that ends its run in its first `setup()` writes a recording with no frames, and replaying it
+  reports "diverged at frame 0: length recording frames expected 0, got 0", exit status 1, though
+  nothing differs (run). Replaying no frames should match, or such a recording be refused by name.
 - **A delete dialog whose handler raises after Confirm can delete twice** (found 2026-12-15 in
   review): the Delete Frame and Delete Animation dialogs (`ui/dialogs.py`, `on_confirm_event`) run
   the delete callback, then ask for the switch, which a later handler of the same click that raises
@@ -266,19 +288,16 @@ local branches are deleted. The decisions made on the way, for the record:
   callback again (reproduced in both dialogs). Before 2026-12-15 the dialog was already gone, so its
   later handler never ran. It needs a subclass whose handler raises and a caller that survives the
   error; the engine's own dialogs do not raise there.
-- **A `stop()` is lost in an instant replay when its handler then raises** (found 2026-12-15 in
-  review): the error drops what the event asked for, and the playback swallows the error, so the live
+- ~~**A `stop()` is lost in an instant replay when its handler then raises**~~ Settled 2026-12-15: a
+  played scene's `stop()` now ends only the replay, which the error ends too, so nothing is lost
+  (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md). As found in review: the error drops what the event asked for, and the playback swallows the error, so the live
   game goes on. Before 2026-12-15 the run ended. Outside a playback the error itself gets out.
-- **`stop()` in an event handler ends a real frame with `MissingValueError`** (found 2026-12-15 in
-  review, older than that): the scene manager then has no scene, but the frame goes on to draw one
-  ("the scene manager's active scene is missing"). In an instant replay it is logged as "Playback
-  failed" and the run still ends. So `stop()` is not a clean quit from a handler;
-  `scene_manager.quit()` is.
-- **The game-over screen guesses which game to restart** (found 2026-12-15 in review, older than
-  that): `GameOverScene.play_again` (`scenes/builtin_scenes/game_over_scene.py`) makes a new
-  instance of `previous_scene`'s class. A pause screen that calls `game.game_over()` without
-  `game.unpause()` first is that scene, so SPACE opens the pause screen instead of the game (run).
-  One way out: give the game-over scene the game it ends.
+- ~~**`stop()` in an event handler ends a real frame with `MissingValueError`**~~ Fixed 2026-12-15:
+  `stop()`, `terminate()` and `switch_to_scene(None)` end the run after the frame in progress, from
+  any place (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
+- ~~**The game-over screen guesses which game to restart**~~ Fixed 2026-12-15: it is told the game, or
+  looks behind pause screens, dialogs and other game-over screens
+  (bugs/2026-12-15-game-over-screen-restarts-the-pause-screen.md).
 - ~~**Turn `--no-unhandled-events` on for every real-engine test**~~ Done 2026-12-15 (the owner's
   yes the same day): the harness sets it for every game a test starts
   (`tests/unhandled_events_raise.py`), and a replay follows its own flag, never the recording's
@@ -1062,6 +1081,17 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   was loaded with, or `sprite.toml`. The desktop keeps its dialog. Check in Chrome, Safari and
   on a phone. The phone keyboard for other text input is in
   `plans/2026-11-20-window-owner-events.md` (question 8).
+- **Multi-line text box: more of what text editors do** (2026-12-16, from
+  bugs/2026-12-15-multi-line-text-box-keeps-a-stale-selection-it-never-draws.md; not approved yet).
+  Left or Right with a selection moves one step from the cursor (existing tests pin it); most
+  editors jump to the selection's start or end. Also: drag to select, double-click to select a
+  word, Shift+click to extend, Shift+Up and Shift+Down to extend, Home and End, undo. Cmd on macOS
+  (`KMOD_META`) is handled as Ctrl for every shortcut (select all, copy, cut, paste, clear, submit):
+  fine on macOS, but on Windows and Linux the Windows or Super key does it too. A line drawn
+  through the shaping helper (Arabic, Thai) highlights whole when any of it is selected, and the
+  cursor and the click still use unshaped measurements for it; per-character places need the
+  helper to report them. A glyph that overhangs its advance (a `j`'s hook) sticks one pixel out of
+  its highlight.
 - **Tell the player when a save may not survive a reload in the browser** (2026-12-13, from
   bugs/2026-12-13-browser-failed-file-open-is-silent.md). `browser/browser_storage.py` `flush()`
   now logs a write-back IndexedDB refuses (a warning on `game.browser`), but the player is not

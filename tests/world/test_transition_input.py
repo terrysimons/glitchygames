@@ -238,6 +238,31 @@ class ElevatorDepartureScene(DepartureScene):
         super().on_key_down_event(event)
 
 
+def start_game(scene_class: type[Scene], *, with_joystick: bool) -> None:
+    """Start a run of a game on the installed scene manager.
+
+    Args:
+        scene_class: The game's scene class.
+        with_joystick: Connect TEST_JOYSTICK at start.
+
+    """
+    with command_line([
+        '--windowed',
+        '--resolution',
+        SCREEN_RESOLUTION,
+        '--log-level',
+        'warning',
+        '--input-mode',
+        'joystick',
+        '--random-seed',
+        str(RANDOM_SEED),
+    ]):
+        engine = GoldenTraceEngine(game=scene_class)
+    if with_joystick:
+        install_stand_in_devices(descriptors=[TEST_JOYSTICK])
+    engine.install_game(scene_class=scene_class)
+
+
 @contextlib.contextmanager
 def running_game(
     scene_class: type[Scene], *, with_joystick: bool = False
@@ -263,21 +288,7 @@ def running_game(
     ):
         manager = GoldenTraceSceneManager.install()
         try:
-            with command_line([
-                '--windowed',
-                '--resolution',
-                SCREEN_RESOLUTION,
-                '--log-level',
-                'warning',
-                '--input-mode',
-                'joystick',
-                '--random-seed',
-                str(RANDOM_SEED),
-            ]):
-                engine = GoldenTraceEngine(game=scene_class)
-            if with_joystick:
-                install_stand_in_devices(descriptors=[TEST_JOYSTICK])
-            engine.install_game(scene_class=scene_class)
+            start_game(scene_class, with_joystick=with_joystick)
             yield manager
         finally:
             pygame.event.clear()
@@ -697,8 +708,8 @@ class RunEndingArrivalScene(ArrivalScene):
 
 
 @pytest.mark.draws_frames
-def test_a_run_ended_by_a_held_motion_delivers_no_more():
-    """The stick, held after the hat, has no scene left to go to: nothing is raised."""
+def test_a_run_ended_by_a_held_motion_delivers_the_rest_of_its_frame():
+    """The run ends after the frame, so the stick, held after the hat, still arrives."""
     with running_game(DepartureScene, with_joystick=True) as manager:
         departure = manager.active_scene
         assert isinstance(departure, DepartureScene)
@@ -709,12 +720,35 @@ def test_a_run_ended_by_a_held_motion_delivers_no_more():
         step_until_transition_starts(manager)
         step(manager, hat((0, 1)), stick_x(0.5))
         for _ in range(TRANSITION_END_FRAME_LIMIT):
-            if manager.active_scene is None:
+            if not manager.should_run_frames():
                 break
             step(manager)
 
+        assert manager.should_run_frames() is False
+        assert isinstance(manager.active_scene, RunEndingArrivalScene)
+        assert ArrivalScene.motions == [('hat', (0, 1)), (pygame.CONTROLLER_AXIS_LEFTX, 0.5)]
+
+        manager.end_frames()
         assert manager.active_scene is None
-        assert ArrivalScene.motions == [('hat', (0, 1))]
+        assert len(ArrivalScene.motions) == 2
+
+
+@pytest.mark.draws_frames
+def test_a_run_ended_during_a_transition_leaves_no_motion_for_the_next_run():
+    """A stick held as one run ended in mid-fade is not delivered by the next run's first fade."""
+    with running_game(DepartureScene, with_joystick=True) as manager:
+        start_departure(manager)
+        step(manager, stick_x(STICK_FULL_RIGHT))
+        manager.stop()
+        manager.end_frames()
+        assert ArrivalScene.motions == []
+
+        start_game(DepartureScene, with_joystick=True)
+        start_departure(manager)
+        step_until_transition_ends(manager)
+
+        assert type(manager.active_scene) is ArrivalScene
+        assert ArrivalScene.motions == []
 
 
 @pytest.mark.parametrize(

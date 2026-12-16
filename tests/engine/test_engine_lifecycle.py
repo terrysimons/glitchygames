@@ -14,7 +14,7 @@ import os
 import signal
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 import pygame
 import pytest
@@ -32,17 +32,23 @@ from glitchygames.exit_codes import BUG_REPORT_HINT, ExitCode
 from glitchygames.host import HostSources
 from glitchygames.input import device_listing
 from glitchygames.live_sources import LiveSources
-from glitchygames.recording import RecordingWriteError
+from glitchygames.recording import RecordingWriteError, post_input_event
 from glitchygames.replay.tools import registry
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.replay.tools.registry import Tool
 from glitchygames.scenes import Scene
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sources import active_sources
+from glitchygames.sprites import Sprite
 from glitchygames.timing import FastTimer
+from glitchygames.transitions import FadeTransition
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable
+
+    from glitchygames.events.base import KeyEvent
 
 # GameEngine parses sys.argv when it is constructed: a small window (the conftest puts the
 # 800x600 test display back after the test), no frame pacing, quiet logs
@@ -404,6 +410,384 @@ class TestEngineLifecycle:
         assert engine.scene_manager.active_scene is None
         assert engine.scene_manager.previous_scene is None
         assert logged_crash_scene_names(caplog) == [NO_SCENE_NAME]
+
+
+# The tick the game below acts on, and the one it gives up on: its run should have ended by then
+ENDING_TICK = 3
+GIVE_UP_TICK = 30
+# The transition's length, a few frames whatever their time
+ENDING_TRANSITION_SECONDS = 0.01
+
+# Every place a game's code runs, and so can ask for its run's end
+ENDING_PLACES = (
+    'first setup',
+    'dt_tick',
+    'key handler',
+    'raw event handler',
+    'supervisor',
+    'camera_target',
+    'update',
+    'sprite update',
+    'render',
+    'cleanup',
+    'next setup',
+    'setup of a direct switch',
+    'setup of a transition',
+    'key handler in a transition',
+    'pause screen tick',
+    'pause screen handler',
+    'kept release',
+)
+# How a game's code may end its run at once, without asking the scene (quit asks it)
+ENDING_WAYS: dict[str, Callable[[Scene], None]] = {
+    'stop': lambda scene: scene.scene_manager.stop(),
+    'terminate': lambda scene: scene.scene_manager.terminate(),
+    'switch to None': lambda scene: scene.scene_manager.switch_to_scene(None),
+}
+# A run ended in its first setup() draws no frame. A scene change a kept release asks for is lost,
+# None included, a known gap (plans/future-work.md): that pair joins these as it closes
+ENDING_CASES = [
+    pytest.param(
+        place,
+        way,
+        id=f'{way}-{place}',
+        marks=() if place == 'first setup' else pytest.mark.draws_frames,
+    )
+    for way in ENDING_WAYS
+    for place in ENDING_PLACES
+    if (way, place) != ('switch to None', 'kept release')
+]
+
+
+def _post_key(event_type: int, *, key: int = pygame.K_x) -> None:
+    """Post a key event for the next pump, as a player's."""
+    post_input_event(
+        pygame.event.Event(
+            event_type, {'key': key, 'mod': 0, 'unicode': '', 'scancode': 0, 'window': None}
+        )
+    )
+
+
+class EndingScene(Scene):
+    """Ends the run the first time its code runs in ``place``; counts its life."""
+
+    place: ClassVar[str] = ''
+    end_run: ClassVar[Callable[[Scene], None]] = lambda scene: None
+    # One entry per thing that happened in the run, in order: (scene's class name, what)
+    journal: ClassVar[list[tuple[str, str]]] = []
+
+    def __init__(self: Self, options: dict[str, Any] | None = None, groups: Any = None) -> None:
+        """Start at tick zero."""
+        super().__init__(options=options, groups=groups)
+        self.ticks = 0
+
+    def note(self: Self, what: str) -> None:
+        """Keep what happened."""
+        self.journal.append((type(self).__name__, what))
+
+    def may_end_in(self: Self, *places: str) -> None:
+        """End the run when this is the place it ends in, and nothing asked before."""
+        if self.place in places and ASKED not in self.journal:
+            self.journal.append(ASKED)
+            type(self).end_run(self)
+
+    @override
+    def setup(self: Self) -> None:
+        """Count the setup."""
+        super().setup()
+        self.note('setup')
+
+    @override
+    def cleanup(self: Self) -> None:
+        """Count the cleanup."""
+        self.note('cleanup')
+        self.may_end_in('cleanup')
+        super().cleanup()
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Count the tick, and fail a run that goes on."""
+        super().dt_tick(dt)
+        self.ticks += 1
+        self.note('tick')
+        if self.ticks > GIVE_UP_TICK:
+            pytest.fail(f'the run went on after it was ended in {self.place!r}: {self.journal}')
+
+
+ASKED = ('the run', 'asked to end')
+
+
+class EndingNextScene(EndingScene):
+    """The scene the game goes on to."""
+
+    NAME = 'EndingNextScene'
+
+    @override
+    def setup(self: Self) -> None:
+        """End the run while the switch to this scene is still being made."""
+        super().setup()
+        self.may_end_in('next setup', 'setup of a direct switch', 'setup of a transition')
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """End the run in an event the transition to this scene let through."""
+        self.may_end_in('key handler in a transition')
+
+
+class EndingPauseScreen(PauseScene):
+    """A pause screen over the game; it ends the run itself, or resumes the game."""
+
+    def __init__(self: Self, *, game: EndingGame) -> None:
+        """Keep the game behind it."""
+        super().__init__(options=game.options)
+        self.game_behind = game
+
+    @override
+    def cleanup(self: Self) -> None:
+        """Count the cleanup with the game's."""
+        self.game_behind.journal.append((type(self).__name__, 'cleanup'))
+        super().cleanup()
+
+    @override
+    def setup(self: Self) -> None:
+        """Count the setup; post the keys its place needs."""
+        super().setup()
+        self.game_behind.journal.append((type(self).__name__, 'setup'))
+        if self.game_behind.place == 'kept release':
+            _post_key(pygame.KEYUP)
+            _post_key(pygame.KEYDOWN, key=pygame.K_r)
+        elif self.game_behind.place == 'pause screen handler':
+            _post_key(pygame.KEYDOWN)
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """End the run in the pause screen's own logic."""
+        super().dt_tick(dt)
+        self.game_behind.journal.append((type(self).__name__, 'tick'))
+        self.game_behind.may_end_in('pause screen tick')
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Resume on R, which hands the game the release kept for it; else end the run."""
+        if event.key == pygame.K_r:
+            self.game_behind.unpause()
+            return
+        self.game_behind.may_end_in('pause screen handler')
+
+
+class EndingSprite(Sprite):
+    """A sprite that ends the run as it is updated."""
+
+    def __init__(self: Self, *, game: EndingGame) -> None:
+        """Join the game's sprites, updated every frame."""
+        super().__init__(x=10, y=10, width=40, height=40, groups=game.all_sprites)
+        self.game = game
+        self.dirty = 2
+
+    @override
+    def update(self: Self) -> None:
+        """End the run."""
+        super().update()
+        if self.game.ticks == ENDING_TICK:
+            self.game.may_end_in('sprite update')
+
+
+class EndingSupervisor:
+    """A supervisor that ends the run on its first call."""
+
+    def __init__(self: Self, *, game: EndingGame) -> None:
+        """Keep the game."""
+        self.game = game
+
+    def on_frame(self: Self, *, frame_number: int, scene: Scene | None) -> None:
+        """End the run."""
+        self.game.may_end_in('supervisor')
+
+
+class KeyReleasingSupervisor:
+    """A supervisor that lets the key go while a transition runs."""
+
+    def __init__(self: Self) -> None:
+        """Nothing let go yet."""
+        self.released = False
+
+    def on_frame(self: Self, *, frame_number: int, scene: Scene | None) -> None:
+        """Let the key go once the next scene is arriving."""
+        if isinstance(scene, EndingNextScene) and not self.released:
+            self.released = True
+            _post_key(pygame.KEYUP)
+
+
+class EndingGame(EndingScene):
+    """The run's first scene: on ENDING_TICK it goes where the place to end in is."""
+
+    NAME = 'EndingGame'
+    VERSION = '1.0'
+
+    @override
+    def setup(self: Self) -> None:
+        """Add the sprite; end the run before its first frame."""
+        super().setup()
+        EndingSprite(game=self)
+        self.may_end_in('first setup')
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Run the place's code, or go where it runs."""
+        super().dt_tick(dt)
+        if self.ticks != ENDING_TICK:
+            return
+        self.may_end_in('dt_tick')
+        next_scene = EndingNextScene(options=self.options)
+        if self.place in {'key handler', 'raw event handler', 'kept release'}:
+            _post_key(pygame.KEYDOWN)
+        if self.place in {'cleanup', 'next setup'}:
+            self.next_scene = next_scene
+        elif self.place == 'setup of a direct switch':
+            self.scene_manager.switch_to_scene(next_scene)
+        elif self.place in {'setup of a transition', 'key handler in a transition'}:
+            if self.place == 'key handler in a transition':
+                _post_key(pygame.KEYDOWN)
+                self.scene_manager.add_supervisor(supervisor=KeyReleasingSupervisor())
+            self.transition_to(next_scene, FadeTransition(duration=ENDING_TRANSITION_SECONDS))
+        elif self.place in {'pause screen tick', 'pause screen handler', 'kept release'}:
+            self.next_scene = EndingPauseScreen(game=self)
+        elif self.place == 'supervisor':
+            self.scene_manager.add_supervisor(supervisor=EndingSupervisor(game=self))
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """End the run in an event handler."""
+        self.may_end_in('key handler')
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """End the run in the release the pause screen kept for the game."""
+        self.may_end_in('kept release')
+
+    @override
+    def camera_target(self: Self) -> tuple[float, float] | None:
+        """End the run while the engine aims the camera.
+
+        Returns:
+            The world's origin.
+
+        """
+        if self.ticks == ENDING_TICK:
+            self.may_end_in('camera_target')
+        return (0.0, 0.0)
+
+    @override
+    def update(self: Self) -> None:
+        """End the run between the frame's logic and its drawing."""
+        super().update()
+        if self.ticks == ENDING_TICK:
+            self.may_end_in('update')
+
+    @override
+    def render(self: Self, screen: pygame.Surface) -> None:
+        """End the run once the frame is drawn."""
+        super().render(screen)
+        if self.ticks == ENDING_TICK:
+            self.may_end_in('render')
+
+
+class RawEventEndingGame(EndingGame):
+    """The same game as a raw-event scene: the engine hands it pygame's events as they are."""
+
+    def process_event(self: Self, event: pygame.event.Event) -> None:
+        """End the run on the key."""
+        if event.type == pygame.KEYDOWN:
+            self.may_end_in('raw event handler')
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+class TestEndingTheRunFromAnywhere:
+    """Wherever a game ends its run, the frame in progress finishes and the run ends cleanly."""
+
+    @pytest.mark.parametrize(('place', 'way'), ENDING_CASES)
+    def test_the_frame_finishes_and_every_scene_is_cleaned_up_once(self, mocker, place, way):
+        """start() returns, no further frame runs, and each scene set up is cleaned up once.
+
+        One frame is presented for each frame begun, the ending one included
+        (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
+        """
+        game_class = RawEventEndingGame if place == 'raw event handler' else EndingGame
+        journal: list[tuple[str, str]] = []
+        engine = build_engine(mocker, game=game_class)
+        run_frame = mocker.spy(engine.scene_manager, '_run_frame')
+        present_frame = mocker.spy(engine.scene_manager, '_present_frame')
+        # The teardown's last step: once, after the frames
+        release_live_voices = mocker.spy(engine.scene_manager, 'release_live_voices')
+        frames_when_asked: list[int] = []
+
+        def end_run(scene: Scene) -> None:
+            frames_when_asked.append(run_frame.call_count)
+            ENDING_WAYS[way](scene)
+
+        mocker.patch.multiple(
+            EndingScene, place=place, end_run=staticmethod(end_run), journal=journal
+        )
+
+        engine.start()
+
+        # The frame that asked was the last (a spy counts a call as it begins)
+        assert frames_when_asked == [run_frame.call_count]
+        assert present_frame.call_count == run_frame.call_count
+        release_live_voices.assert_called_once_with()
+        setups = sorted(name for name, what in journal if what == 'setup')
+        cleanups = sorted(name for name, what in journal if what == 'cleanup')
+        assert cleanups == setups
+        assert engine.scene_manager.active_scene is None
+
+
+class StoppingWhileArrivingScene(FirstFrameGame):
+    """Ends the run in the logic step a transition runs to take the arriving scene's picture."""
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Stop, with the transition about to play."""
+        self.scene_manager.stop()
+
+
+class FadingGame(FirstFrameGame):
+    """Fades to a scene that ends the run before the fade has played."""
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Ask for the fade."""
+        self.transition_to(
+            StoppingWhileArrivingScene(options=self.options), FadeTransition(duration=1.0)
+        )
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_transition_the_last_run_only_asked_for_is_dropped(mocker):
+    """The same, for a run that ended (by an error, say) before the transition began."""
+    game_class = first_frame_game()
+    engine = build_engine(mocker, game=game_class)
+    engine.install_game(scene_class=game_class)
+    manager = engine.scene_manager
+    game = manager.active_scene
+    game.transition_to(StoppingWhileArrivingScene(options=game.options), FadeTransition())
+
+    manager.begin_run()
+
+    assert manager._pending_transition is None
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_run_ended_during_a_transition_leaves_none_for_the_next_run(mocker):
+    """The next run in the same process starts with its own game, not the last run's fade."""
+    build_engine(mocker, game=FadingGame).start()
+    engine = build_engine(mocker, game=first_frame_game())
+    run_frame = mocker.spy(engine.scene_manager, '_run_frame')
+
+    engine.start()
+
+    assert engine.running_game.instance.frames_run == 1
+    assert run_frame.call_count <= 2  # the quit is read by this frame's pump or the next
 
 
 def engine_whose_run_raises(*, mocker, run_error: BaseException | None) -> GameEngine:

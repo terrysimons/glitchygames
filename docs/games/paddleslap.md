@@ -104,9 +104,8 @@ stateDiagram-v2
     `unpause()` switches back to the same `Game` object, so the rally goes on where it was.
 
 !!! note "A new game is always a `Game`"
-    `GameOverScene.play_again()` restarts the type of the scene manager's `previous_scene`, which a
-    playback scope could change (BUGS.md #81, resolved: the scope now restores it), so
-    `PaddleSlapGameOverScene.play_again()` names `Game` explicitly.
+    `GameOverScene.play_again()` restarts the game the screen was reached from, and nothing when it
+    was shown on its own, so `PaddleSlapGameOverScene.play_again()` names `Game` explicitly.
 
 Rebuilding the game-over screen
 :   `PaddleSlapGameOverScene.replay_arguments()` returns
@@ -230,7 +229,7 @@ classDiagram
 `Game` never names `PauseScene`: its pause action calls `Scene.pause()`, which it inherits, and
 that requests the engine's `PauseScene` for the end of the frame. PaddleSlap's game-over screen
 extends the engine's, adding the attract-mode demo after an idle wait and always restarting a new
-`Game` (the engine's `play_again()` restarts whatever scene came before, which depends on how the screen was reached: BUGS.md #81).
+`Game` (the engine's `play_again()` restarts the game the screen was reached from, if any).
 
 ### Sprites
 

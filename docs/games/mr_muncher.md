@@ -156,8 +156,8 @@ Game over
 :   `_show_game_over_screen` fades (1 s `FadeTransition`) to
     `MrMuncherGameOverScene`. This screen shows the engine's GAME OVER layout (score and high
     score table) plus a headline, either `NEW HIGH SCORE!  Reel N` or `You reached reel N`.
-    `play_again()` always starts a new game with `switch_to_scene(MrMuncherScene(...))`, because the
-    previous scene depends on how the screen was reached.
+    `play_again()` always starts a new game with `switch_to_scene(MrMuncherScene(...))`, so the
+    screen restarts even when it is shown with no game before it.
 
 Pause
 :   The engine's `PauseScene` shows a frozen screenshot of the game. The reel

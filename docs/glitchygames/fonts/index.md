@@ -562,6 +562,13 @@ build it downloads now (Noto Sans v2.015) rises 16.
 
 Faces with none of the shaping scripts (Vera, a Latin pixel face) keep their extents.
 
+### Text box selection
+
+A multi-line text box highlights its selection (the class docstring in
+`glitchygames.ui.text_widgets` has the rules). A line drawn by the shaping helper has no measured
+character places, so any selected part of it fills the whole drawn line, as wide as the helper drew
+it.
+
 ### Known limits
 
 Measuring (`size()`, wrapping, cursor positions, fitted layouts) is still unshaped; for every

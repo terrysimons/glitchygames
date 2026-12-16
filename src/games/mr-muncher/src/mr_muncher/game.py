@@ -1523,7 +1523,7 @@ class MrMuncherGameOverScene(GameOverScene):
 
     @override
     def play_again(self: Self) -> None:
-        """Start a new game (explicitly: the previous scene depends on how this was reached)."""
+        """Start a new game (explicitly: so this screen restarts even with no game before it)."""
         self.scene_manager.switch_to_scene(MrMuncherScene(options=self.options))
 
 

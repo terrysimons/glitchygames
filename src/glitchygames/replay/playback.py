@@ -48,8 +48,9 @@ Demos and instant replays run inside a playback scope, not a new engine run
    plays at the game's speed), but for the fast-forwarded frames (rule 6).
 4. Ending: after each frame, the scope ends when its doors found a reason
    (``PlaybackSources.end_reason``): the player's press (``exit_on_input``: any key or button,
-   ``PLAYBACK_EXIT_EVENT_TYPES``), the recording's quit (its window's QUIT or the playback
-   scene's own ``quit_game()``: the scope ends, the game does not quit), the game's request
+   ``PLAYBACK_EXIT_EVENT_TYPES``), the recording's quit (its window's QUIT, or the playback
+   scene's own ``quit_game()`` or ``SceneManager.stop()``: the scope ends, the game does not
+   quit), the game's request
    (``SceneManager.end_playback``, ``'ended_by_game'``: from a supervisor, the scope ends once
    that frame ended; between frames, at once; from the played scene's own code, ignored, as
    its original call did nothing), or the recording's end or divergence (the
@@ -702,13 +703,15 @@ class PlaybackSources:
             fewer frames compared than ``fast_forward_frames``.
         exit_requested: True once such a press arrived.
         recording_quit: True once the recording asked to quit (its window's QUIT, or the
-            playback scene's own ``quit_game()``): the scope ends, the game does not quit.
+            playback scene's own ``quit_game()``): the scope ends, the game does not quit. That
+            scene's ``SceneManager.stop()`` sets only ``end_reason``.
         captures_scene_starts: True: scenes built inside the scope capture their starts.
         random_seed: The recording's master seed.
         frames_played: How many frames the replay compared so far.
         end_reason: Why the scope should end now, or None while it plays on: the first found
             of the player's exit press (``'exit_input'``) and the recording's quit
-            (``'recording_quit'``), found by the frame's pumps, the game's request
+            (``'recording_quit'``), found by the frame's pumps or set by its scene's
+            ``SceneManager.stop()``, the game's request
             (``'ended_by_game'``, set by ``SceneManager.end_playback``), then the replay's end
             (``'end_of_recording'``, ``'truncated'`` or ``'diverged'``), found by
             ``compare_frame``.
@@ -1645,8 +1648,8 @@ def _start_instant_replay(*, manager: SceneManager) -> bool:
     # The scene itself, or the pause screen presenting it: the scope returns to what is shown
     then = manager.active_scene
     # A kept journal's scene was presented at the end of the last frame, so a scene is active
-    # unless this frame switched to None (terminate() ends the journal first)
-    if then is None:  # pragma: no cover - only after a switch_to_scene(None) this frame
+    # unless the run was ended between frames (during one, a scene stays active to its end)
+    if then is None:  # pragma: no cover - only after a switch_to_scene(None) between frames
         LOG.info('No instant replay: no scene is active')
         return False
     recording = journal.as_recording()
