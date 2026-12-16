@@ -1,6 +1,7 @@
 """Tests for the Game Over scene functionality."""
 
 import sys
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
@@ -10,7 +11,17 @@ from glitchygames.events import ControllerButtonEvent, JoyButtonEvent, KeyEvent
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.testing.keys import qwerty_scancode
+from glitchygames.transitions import FadeTransition
+from tests.world.frame_harness import running_scene
+from tests.world.test_frame_integration import step
+from tests.world.test_transition_input import step_until_transition_ends
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from glitchygames.replay.tools.golden_traces import GoldenTraceSceneManager
 
 
 def _key_event(*, event_type: int, key: int) -> KeyEvent:
@@ -359,3 +370,154 @@ class TestGameOverSceneRestart:
 
         # Q quits on its release (BUGS.md #203: its press set a flag nothing read)
         assert _take_quit_events() == []
+
+
+# A transition to the game-over screen, a few frames long
+GAME_OVER_FADE_SECONDS = 0.1
+
+
+def _press_and_release(manager: GoldenTraceSceneManager, *, key: int) -> None:
+    """Press a key in one frame and let it go in the next, as a player does."""
+    for event_type in (pygame.KEYDOWN, pygame.KEYUP):
+        step(
+            manager,
+            pygame.event.Event(
+                event_type,
+                {
+                    'key': key,
+                    'scancode': qwerty_scancode(key=key),
+                    'mod': pygame.KMOD_NONE,
+                    'unicode': '',
+                    'window': None,
+                },
+            ),
+        )
+
+
+def _pause(manager: GoldenTraceSceneManager, scene: Scene) -> Scene:
+    """Open the pause screen over the game (or over the screen given), as its own key does.
+
+    Returns:
+        The pause screen.
+
+    """
+    scene.pause()
+    step(manager)
+    pause_screen = required(manager.active_scene, what='the pause screen')
+    if not isinstance(pause_screen, PauseScene):
+        pytest.fail(f'{pause_screen} is not the pause screen')
+    return pause_screen
+
+
+def _end_the_game(_manager: GoldenTraceSceneManager, game: Scene) -> None:
+    game.game_over()
+
+
+def _ask_for_the_next_scene(_manager: GoldenTraceSceneManager, game: Scene) -> None:
+    game.next_scene = GameOverScene(options=game.options)
+
+
+def _switch_at_once(manager: GoldenTraceSceneManager, game: Scene) -> None:
+    manager.switch_to_scene(GameOverScene(options=game.options))
+
+
+def _fade_to_game_over(manager: GoldenTraceSceneManager, game: Scene) -> None:
+    game.transition_to(
+        GameOverScene(options=game.options), FadeTransition(duration=GAME_OVER_FADE_SECONDS)
+    )
+    step(manager)  # the transition starts at this frame's end
+    step_until_transition_ends(manager)
+
+
+def _give_up_after_resuming(manager: GoldenTraceSceneManager, game: Scene) -> None:
+    _pause(manager, game)
+    game.unpause()
+    game.game_over()
+
+
+def _give_up_without_resuming(manager: GoldenTraceSceneManager, game: Scene) -> None:
+    _pause(manager, game)
+    game.game_over()
+
+
+def _give_up_by_the_pause_screens_own(manager: GoldenTraceSceneManager, game: Scene) -> None:
+    _pause(manager, game).game_over()
+
+
+def _open_from_the_pause_screen(manager: GoldenTraceSceneManager, game: Scene) -> None:
+    _pause(manager, game).next_scene = GameOverScene(options=game.options)
+
+
+def _open_from_a_second_pause_screen(manager: GoldenTraceSceneManager, game: Scene) -> None:
+    second_pause_screen = PauseScene(options=game.options)
+    _pause(manager, game).next_scene = second_pause_screen
+    step(manager)
+    second_pause_screen.next_scene = GameOverScene(options=game.options)
+
+
+def _pause_the_game_over_screen(manager: GoldenTraceSceneManager, game: Scene) -> None:
+    game.game_over()
+    step(manager)
+    _pause(manager, required(manager.active_scene, what='the game-over screen'))
+    _press_and_release(manager, key=pygame.K_SPACE)
+
+
+# Each way a game reaches its game-over screen, from the running game
+ROUTES_TO_GAME_OVER = [
+    pytest.param(route, id=route.__name__.removeprefix('_').replace('_', ' '))
+    for route in (
+        _end_the_game,
+        _ask_for_the_next_scene,
+        _switch_at_once,
+        _fade_to_game_over,
+        _give_up_after_resuming,
+        _give_up_without_resuming,
+        _give_up_by_the_pause_screens_own,
+        _open_from_the_pause_screen,
+        _open_from_a_second_pause_screen,
+        _pause_the_game_over_screen,
+    )
+]
+
+
+class TestRestartOpensTheGameThatEnded:
+    """However the game-over screen was reached, a restart there opens the game again."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('reach_game_over', ROUTES_TO_GAME_OVER)
+    def test_space_starts_a_new_game(
+        self, reach_game_over: Callable[[GoldenTraceSceneManager, Scene], None]
+    ):
+        """A fresh instance of the game's class, never a pause screen.
+
+        bugs/2026-12-15-game-over-screen-restarts-the-pause-screen.md
+        """
+        with running_scene(RestartableGame) as manager:
+            game = required(manager.active_scene, what='the game')
+            step(manager)
+            reach_game_over(manager, game)
+            step(manager)
+            assert isinstance(manager.active_scene, GameOverScene)
+
+            _press_and_release(manager, key=pygame.K_SPACE)
+            step(manager)
+
+            new_game = manager.active_scene
+            assert type(new_game) is RestartableGame
+            assert new_game is not game
+
+    def test_a_class_the_game_names_is_the_one_restarted(self):
+        """``ended_game_class`` set before the screen is shown stands, whatever came before it."""
+
+        class OtherGame(Scene):
+            NAME = 'OtherGame'
+
+        scene = GameOverScene(options={})
+        scene.ended_game_class = OtherGame
+        scene_manager = SceneManager()
+        scene_manager.switch_to_scene(RestartableGame(options={}))
+        scene_manager.switch_to_scene(scene)
+
+        scene.play_again()
+
+        assert type(scene_manager.active_scene) is OtherGame

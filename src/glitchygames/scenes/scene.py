@@ -510,6 +510,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # The scene behind the pause screen (Scene.PAUSES_PREVIOUS_SCENE): still set up, never
         # cleaned up while it waits; cleaned up once if it is left without being unpaused
         self._paused_scene: Scene | None = None
+        # True while switch_to_scene leaves one scene and sets up the next, and while a playback
+        # scope's scenes are cleaned up at its end: a stop asked for then (in a setup() or
+        # cleanup()) tears nothing down, or the rest of the change would undo it
+        self._switch_in_progress: bool = False
         # Whether an event is being delivered (deliver_event), and what was asked for during it:
         # a scene to unpause; then the last switch, its scene in a tuple (None is a scene to
         # switch to: it ends the run); and a stop, which nothing asked for later undoes
@@ -517,10 +521,6 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._unpause_asked_for_in_event: Scene | None = None
         self._switch_asked_for_in_event: tuple[Scene | None] | None = None
         self._stop_asked_for_in_event: bool = False
-        # True while switch_to_scene leaves one scene and sets up the next, and while a playback
-        # scope's scenes are cleaned up at its end: a stop asked for then (in a setup() or
-        # cleanup()) tears nothing down, or the rest of the change would undo it
-        self._switch_in_progress: bool = False
 
     def _initialize_supervision(self: Self) -> None:
         """Make the supervision state (``__init__``): supervisors, handlers, control events."""
@@ -5378,6 +5378,17 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         takeover._presses_seen_while_taking_over = presses_seen
 
     @property
+    def played_scene(self: Self) -> Scene:
+        """The game's scene: this one, or for a pause screen or dialog the one it was opened over.
+
+        A dialog opened over a pause screen answers with the game behind both. A pause screen
+        shown over no scene answers with itself.
+        """
+        if self.PAUSES_PREVIOUS_SCENE and self._scene_behind is not None:
+            return self._scene_behind.played_scene
+        return self
+
+    @property
     def takes_over_input(self: Self) -> bool:
         """Whether this scene keeps the input it is handed for a scene waiting behind it."""
         return self._scene_behind is not None and self._scene_behind._waits_for_hand_back
@@ -5583,7 +5594,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def game_over(self: Self) -> None:
         """Handle game over for the current scene.
 
-        Default implementation switches to a GameOverScene.
+        Default implementation switches to a GameOverScene, which restarts this scene's class.
+        Called on a pause screen or a dialog, it ends the game behind it (``played_scene``).
         Scenes can override this method to provide custom game over behavior.
 
         """
@@ -5591,6 +5603,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         # Create the game over scene
         game_over_scene = GameOverScene(options=self.options)
+        game_over_scene.ended_game_class = type(self.played_scene)
 
         # Switch to the game over scene
         self.scene_manager.switch_to_scene(game_over_scene)

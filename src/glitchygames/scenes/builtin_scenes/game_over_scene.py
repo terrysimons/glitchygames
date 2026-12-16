@@ -14,6 +14,7 @@ from glitchygames.scenes.builtin_scene import BuiltInScene
 if TYPE_CHECKING:
     from glitchygames.events.base import ControllerButtonEvent, JoyButtonEvent, KeyEvent
     from glitchygames.fonts.font_manager import TextFont
+    from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.gamepad_choice import GamepadChoice, GamepadChoiceButtons
 from glitchygames.sprites import Sprite
 
@@ -25,6 +26,12 @@ class GameOverScene(BuiltInScene):
 
     Accepts an optional final_score to show the player's result and
     an optional high_scores list to display the leaderboard.
+
+    Attributes:
+        ended_game_class: The game a restart opens. ``Scene.game_over`` sets it; None until this
+            screen is set up takes the scene shown before it, looking behind pause screens and
+            dialogs (``Scene.played_scene``). A game whose restart is another class sets it.
+
     """
 
     def __init__(
@@ -47,6 +54,7 @@ class GameOverScene(BuiltInScene):
         self.background_color = BLACK
         self.final_score = final_score
         self.high_scores = high_scores or []
+        self.ended_game_class: type[Scene] | None = None
         self.text_sprite = None
         self._space_pressed = False
         # A gamepad's Start or A restarts, B or Back quits, as SPACE and ESC do
@@ -59,6 +67,10 @@ class GameOverScene(BuiltInScene):
         """Set up the Game Over scene with score display."""
         super().setup()
         log.info('GameOverScene setup() called')
+        # Kept now: pausing this screen later changes the scene manager's previous_scene
+        previous_scene = self.scene_manager.previous_scene
+        if self.ended_game_class is None and previous_scene is not None:
+            self.ended_game_class = type(previous_scene.played_scene)
 
         center_x = self.screen_width // 2
         current_y = self.screen_height // 4
@@ -224,14 +236,12 @@ class GameOverScene(BuiltInScene):
             self.play_again()
 
     def play_again(self: Self) -> None:
-        """Start a new game: a new instance of the previous scene's class, same options."""
-        # Get the game class from the previous scene
-        if self.scene_manager.previous_scene:
-            game_class = type(self.scene_manager.previous_scene)
-            self.log.info('Restarting game with class: %s', game_class)
+        """Start a new game: a new instance of the ended game's class, same options."""
+        if self.ended_game_class is not None:
+            self.log.info('Restarting game with class: %s', self.ended_game_class)
 
             # Create a new instance of the game with the same options
-            new_game = game_class(options=self.options)
+            new_game = self.ended_game_class(options=self.options)
 
             # Switch to the new game instance
             self.scene_manager.switch_to_scene(new_game)

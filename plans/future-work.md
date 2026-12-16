@@ -272,11 +272,9 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**`stop()` in an event handler ends a real frame with `MissingValueError`**~~ Fixed 2026-12-15:
   `stop()`, `terminate()` and `switch_to_scene(None)` end the run after the frame in progress, from
   any place (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
-- **The game-over screen guesses which game to restart** (found 2026-12-15 in review, older than
-  that): `GameOverScene.play_again` (`scenes/builtin_scenes/game_over_scene.py`) makes a new
-  instance of `previous_scene`'s class. A pause screen that calls `game.game_over()` without
-  `game.unpause()` first is that scene, so SPACE opens the pause screen instead of the game (run).
-  One way out: give the game-over scene the game it ends.
+- ~~**The game-over screen guesses which game to restart**~~ Fixed 2026-12-15: it is told the game, or
+  looks behind pause screens and dialogs
+  (bugs/2026-12-15-game-over-screen-restarts-the-pause-screen.md).
 - ~~**Turn `--no-unhandled-events` on for every real-engine test**~~ Done 2026-12-15 (the owner's
   yes the same day): the harness sets it for every game a test starts
   (`tests/unhandled_events_raise.py`), and a replay follows its own flag, never the recording's
