@@ -1039,7 +1039,40 @@ class TestUnpausingInAnEvent:
 
 
 class TestStoppingInAnEvent:
-    """``stop()`` in an event handler tears the run down once the event is over, in its order."""
+    """``stop()`` in an event handler waits until the event is over.
+
+    Most tests here deliver the events outside a frame, so the run is torn down as the event
+    ends. In a real frame the frame is finished first (test_the_rest_of_the_frame_runs_first, and
+    tests/engine/test_engine_lifecycle.py from every other place).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('goes_on', [False, True], ids=['stop', 'stop, then a switch'])
+    def test_the_rest_of_the_frame_runs_first(self, isolated_scene_manager, mocker, goes_on):
+        """The frame's later events arrive, it is drawn, and no scene asked for after undoes it."""
+        scene = _key_action_scene(isolated_scene_manager)
+        target = SetupCountingScene(options=scene.options)
+        cleanup = mocker.spy(scene, 'cleanup')
+        present_frame = mocker.spy(isolated_scene_manager, '_present_frame')
+        scene.action = isolated_scene_manager.stop
+        later_events = [_space(pygame.KEYUP)]
+        if goes_on:
+            mocker.patch.object(
+                scene,
+                'on_mouse_button_down_event',
+                side_effect=lambda event: isolated_scene_manager.switch_to_scene(target),
+            )
+            later_events.append(_left_mouse_button(pygame.MOUSEBUTTONDOWN))
+
+        step(isolated_scene_manager, _space(pygame.KEYDOWN), *later_events)
+
+        assert scene.released_keys == [pygame.K_SPACE]
+        assert present_frame.call_count == 1
+        assert isolated_scene_manager.active_scene is (target if goes_on else scene)
+        assert isolated_scene_manager.should_run_frames() is False
+        isolated_scene_manager.end_frames()
+        assert isolated_scene_manager.active_scene is None
+        assert cleanup.call_count == 1
 
     @pytest.mark.draws_frames
     def test_the_voices_are_released_after_the_scenes_cleanup(self, isolated_scene_manager, mocker):
