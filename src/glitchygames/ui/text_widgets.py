@@ -839,8 +839,9 @@ class MultiLineTextBox(BitmappySprite):
     then Shift+Left) is a selection of nothing, so they take nothing. Positions never outlive the
     text they point into: assigning other text to ``text`` ends the selection too, and so does the
     end of editing (Escape, a click elsewhere, ``deactivate()``, the scene taking the focus away),
-    so an unfocused box shows none. Ctrl+Enter gives up the focus and keeps the selection, as it
-    keeps the cursor.
+    so a box that lost the focus any of those ways shows none. Ctrl+Enter is the exception: it
+    gives up the focus but keeps the selection, as it keeps the cursor, so a box that submitted
+    still shows its selection.
 
     The highlight is a rectangle for each line shown that holds selected text; a line drawn
     through the shaping helper (Arabic, Thai and the like), whose characters' places are not
@@ -1673,7 +1674,8 @@ class MultiLineTextBox(BitmappySprite):
             self.log.debug('Text input started')
             self.dirty = 2
         else:
-            # A click outside a box that never had the focus changes nothing
+            # A click outside ends editing: it gives up the focus the box holds (a box that never
+            # had it holds none) and ends a selection, even one a program set
             self._end_editing()
             self.log.debug('Deactivated, text input stopped')
 

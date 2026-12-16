@@ -1702,6 +1702,17 @@ class TestAClickGoesToTheClickedLine:
 
         assert textbox.cursor_pos == len('one\n')
 
+    def test_a_click_on_the_middle_of_a_character_goes_before_it(self):
+        """The middle belongs to the character's left half: the boundary is inclusive."""
+        textbox = _narrow_textbox(text='abcdefgh')
+        advances = textbox._character_advances('abcdefgh')
+        index = next(position for position, advance in enumerate(advances) if advance % 2 == 0)
+        middle = -textbox._left_bearing('abcdefgh') + sum(advances[:index]) + advances[index] // 2
+
+        self._click_shown_line(textbox, 0, x=5 + middle)
+
+        assert textbox.cursor_pos == index
+
     def test_a_click_scrolls_the_box_nowhere(self):
         textbox = self._scrolled_box()
         before = textbox.scroll_offset
@@ -1710,6 +1721,44 @@ class TestAClickGoesToTheClickedLine:
         textbox.update()
 
         assert textbox.scroll_offset == before
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestTheViewFollowsTheCursor:
+    """An active box scrolls to keep its cursor's line shown."""
+
+    @staticmethod
+    def _box_at_the_top_with_the_cursor_on_shown_line(shown_line):
+        """Return a box scrolled to the top, more lines than it shows, the cursor on a shown one."""
+        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(12)), height=70)
+        textbox.scroll_offset = 0
+        textbox.cursor_pos = textbox.text.index(f'l{shown_line}\n')
+        return textbox
+
+    def test_the_cursor_one_line_past_the_last_shown_scrolls_by_one(self):
+        textbox = self._box_at_the_top_with_the_cursor_on_shown_line(0)
+        textbox.cursor_pos = textbox.text.index(f'l{textbox.visible_lines}\n')
+
+        textbox.update()
+
+        assert textbox.scroll_offset == 1
+
+    def test_the_cursor_on_the_last_shown_line_does_not_scroll(self):
+        textbox = self._box_at_the_top_with_the_cursor_on_shown_line(0)
+        textbox.cursor_pos = textbox.text.index(f'l{textbox.visible_lines - 1}\n')
+
+        textbox.update()
+
+        assert textbox.scroll_offset == 0
+
+    def test_down_from_the_last_shown_line_scrolls_by_one(self):
+        textbox = self._box_at_the_top_with_the_cursor_on_shown_line(0)
+        textbox.cursor_pos = textbox.text.index(f'l{textbox.visible_lines - 1}\n')
+
+        _press_with(textbox=textbox, key=pygame.K_DOWN, modifiers=0)
+        textbox.update()
+
+        assert textbox.scroll_offset == 1
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
