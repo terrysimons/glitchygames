@@ -129,6 +129,7 @@ from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT
 from glitchygames.ui.checkerboard import TRANSPARENCY_BACKDROP_SLOT
 from glitchygames.user_files import install_user_files
 from tests.ai_service_stand_in import CONTROL_SCRIPT_NAME, python_twin
+from tests.child_games_raise import child_games_log, silent_child_games_problem
 from tests.child_process_guard import ChildProcessGuard, controller_sweep_lines
 from tests.display_canvas import (
     CANVAS_PATTERN,
@@ -1204,6 +1205,8 @@ def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
     if not isinstance(item, pytest.Function):
         _start_pygame_and_the_test_display()
         show_canvas()
+    # The children's watch (PYTHONPATH and its log's variable), set once and before the state watch
+    child_games_log()
     item.stash[PLATFORM_PATCHED_IMPORTS_WATCH_KEY] = PLATFORM_PATCHED_IMPORTS.watch()
     item.stash[PROCESS_STATE_CHECK_KEY] = watch_process_state(
         random_reseeded_for_each_test=random_is_reseeded_for_each_test(config=item.config),
@@ -1298,6 +1301,12 @@ def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     since = item.stash.get(PLATFORM_PATCHED_IMPORTS_WATCH_KEY, None)
     if since is not None:
         problems.extend(PLATFORM_PATCHED_IMPORTS.problems(test=item, since=since))
+    # Read after every item, so a game an opted-out test started is never the next one's
+    silent_games_problem = silent_child_games_problem(
+        item=item, games=child_games_log().new_games()
+    )
+    if silent_games_problem is not None:
+        problems.append(silent_games_problem)
     warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
     if warmed is not None:
         probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)

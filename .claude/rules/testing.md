@@ -56,10 +56,18 @@ no handler took raises `UnhandledEventError`, as it never does for a player (the
 default). It covers every engine in the test's process, and the child of a headless replay
 (`children.HEADLESS_REPLAY_OPTIONS`) or of `record_stand_in_game`.
 
+A game a test starts in a child process any other way must run with it too, and a guard checks:
+each Python child writes down the option its games run with (`tests/child_games_raise.py`,
+`tests/child_game_watch/sitecustomize.py`), and a test whose child game ran without it fails,
+however the game was started.
+
 - When a test raises it, the scene handles the event, declares that it ignores it (a no-op
   handler saying why), or has a bug. Never opt the test out to get past it.
 - A test about a run without the flag says so:
   `@pytest.mark.unhandled_events_allowed(reason=...)`. The reason is required.
 - Options a test hands to a scene itself are its own: the harness leaves them alone.
-- Not covered: a game a test starts in a child process with a command of its own. Give that
-  command `--no-unhandled-events`.
+- For a child game, give a real game's command `--no-unhandled-events`; a stand-in's scene class
+  gets `UNHANDLED_EVENTS_RAISE_SOURCE` (`tests/stand_in_games.py`; `write_stand_in_game` has it),
+  so a replay tool's command line under test stays the one a user types.
+- Not seen by the guard: a child started without this process's `PYTHONPATH`, with `-E`, `-I` or
+  `-S`, or with a `sitecustomize` of its own; a browser page or a frozen app.

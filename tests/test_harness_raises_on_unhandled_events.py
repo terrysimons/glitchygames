@@ -23,7 +23,11 @@ from glitchygames.scenes import Scene
 from glitchygames.tracing import read_trace_result
 from tests.inner_pytest_run import run_inner_pytest
 from tests.replay.replay_helpers import rewrite_recording
-from tests.stand_in_games import record_stand_in_game, use_stand_in_game, write_stand_in_game
+from tests.stand_in_games import (
+    record_stand_in_game,
+    use_stand_in_game,
+    write_stand_in_game_with_a_players_default,
+)
 from tests.world.frame_harness import running_scene
 
 if TYPE_CHECKING:
@@ -85,7 +89,8 @@ def test_the_shared_child_launchers_run_their_games_with_the_flag(tmp_path, monk
     """
     install_directory = tmp_path / 'site-packages'
     install_directory.mkdir()
-    game = write_stand_in_game(directory=install_directory)
+    # Its own default is the player's, so only the launchers can give it the flag
+    game = write_stand_in_game_with_a_players_default(directory=install_directory)
     use_stand_in_game(install_directory=install_directory, monkeypatch=monkeypatch)
 
     recording_path = record_stand_in_game(game=game, path=tmp_path / 'rally.jsonl.gz')
@@ -221,3 +226,89 @@ def test_an_opt_out_lasts_one_test_and_needs_a_reason(pytester: pytest.Pytester)
             'test_f_opted_out_with_a_blank_reason',
         )
     ])
+
+
+# Each test starts stand-in games in processes of their own, the player's default in each unless
+# said: the first through a command, the second through a replay tool's child (a grandchild)
+INNER_CHILD_GAME_TESTS = textwrap.dedent(
+    """
+    import os
+    import sys
+
+    import pytest
+
+    from glitchygames.process import OutputCapture, run_command
+    from tests.stand_in_games import (
+        use_stand_in_game,
+        write_stand_in_game,
+        write_stand_in_game_with_a_players_default,
+    )
+
+
+    @pytest.fixture
+    def run_child_game(tmp_path, monkeypatch):
+        def run(*, write=write_stand_in_game_with_a_players_default, flags=(), tool=False):
+            game = write(directory=tmp_path)
+            use_stand_in_game(install_directory=tmp_path, monkeypatch=monkeypatch)
+            recording = str(tmp_path / 'run.jsonl.gz')
+            options = ['--headless', '--target-fps', '0', '--resolution', '320x240', *flags]
+            program = ['-c', f'import {game.package}; {game.package}.main()']
+            if tool:
+                program = ['-m', 'glitchygames', 'record-trace', game.console_script, recording]
+                options = ['--', *options[1:]]
+            finished = run_command(
+                command=[sys.executable, *program, *options],
+                environment={**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'},
+                timeout_seconds=60,
+                capture_output=OutputCapture.TOGETHER,
+            )
+            assert finished.returncode == 0, finished.stdout
+
+        return run
+
+
+    def test_a_without_the_flag(run_child_game):
+        run_child_game()
+
+
+    def test_b_without_the_flag_through_a_tool(run_child_game):
+        run_child_game(tool=True)
+
+
+    @pytest.mark.unhandled_events_allowed(reason='a run without the flag')
+    def test_c_opted_out(run_child_game):
+        run_child_game()
+
+
+    def test_d_starts_no_game_after_the_opted_out_one():
+        pass
+
+
+    def test_e_the_flag_in_its_command(run_child_game):
+        run_child_game(flags=('--no-unhandled-events',))
+
+
+    def test_f_the_games_own_default(run_child_game):
+        run_child_game(write=write_stand_in_game, tool=True)
+    """
+)
+
+
+def test_a_child_game_without_the_flag_fails_the_test_that_started_it(pytester: pytest.Pytester):
+    """By the running game's option, however it was started; a test that opts out is let be."""
+    tests = pytester.makepyfile(test_inner_child_games=INNER_CHILD_GAME_TESTS)
+
+    result = run_inner_pytest(
+        pytester=pytester,
+        arguments=['-rE', str(tests)],
+        plugins=('tests.harness', 'glitchygames.testing.frame_fingerprints'),
+        timeout_seconds=INNER_RUN_TIMEOUT_SECONDS,
+    )
+
+    # Every test body passes; the guard then fails two of them as they are torn down
+    result.assert_outcomes(passed=6, errors=2)
+    for test_name in ('test_a_without_the_flag', 'test_b_without_the_flag_through_a_tool'):
+        result.stdout.fnmatch_lines([
+            f'*::{test_name} started a game in a child process without --no-unhandled-events*',
+            '*stand_in_rally:StandInRallyScene: *',
+        ])

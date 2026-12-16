@@ -19,8 +19,11 @@ spelling, so a test about a run without it says so with
 are. Never mark a test to get past an ``UnhandledEventError``: the scene either handles the event,
 declares that it ignores it, or has a bug.
 
-Not covered: a game a test starts in a child process with a command of its own, unless that
-command names the flag.
+A game a test starts in a child process with a command of its own gets the flag from that command,
+or turns it on itself if it is a stand-in; tests/child_games_raise.py fails a test whose child game
+runs without it, and says what it can't see.
+
+Not covered: a scene a test builds by hand, whose options are the test's.
 """
 
 from __future__ import annotations

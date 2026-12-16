@@ -2951,8 +2951,9 @@ own value of both, never the recording's (`REPLAY_LOCAL_OPTIONS`): a recording m
 is replayed without.
 
 The test harness turns `--no-unhandled-events` on for every game a test starts in its own process
-and for the child that replays a golden or a bundled demo (`tests/unhandled_events_raise.py`). A
-test about a run without the flag says so with
+and for the child that replays a golden or a bundled demo (`tests/unhandled_events_raise.py`), and
+fails a test whose child game ran without it (`tests/child_games_raise.py`). A test about a run
+without the flag says so with
 `@pytest.mark.unhandled_events_allowed(reason=...)`.
 
 ```mermaid

@@ -63,6 +63,7 @@ from glitchygames.replay.tools.settings import (
     ensure_local_directory,
 )
 from glitchygames.tracing import read_trace_result
+from tests.child_games_raise import CHILD_GAME_WATCH_FILE
 from tests.ledger_repositories import environment_without_git_variables, git
 from tests.stand_in_games import (
     STAND_IN_GAME_FRAMES,
@@ -194,7 +195,8 @@ DROPPED_VARIABLES = frozenset({
 IMPORT_LOG_VARIABLE = 'GLITCHYGAMES_UNSEEN_GAME_IMPORT_LOG'
 FORBIDDEN_IMPORTS_VARIABLE = 'GLITCHYGAMES_UNSEEN_GAME_FORBIDDEN_IMPORTS'
 # The import watch: a sitecustomize every child (and its children) loads at start-up, which
-# writes each forbidden top-level module it sees imported to the log
+# writes each forbidden top-level module it sees imported to the log. Python loads one
+# sitecustomize, so this one runs the harness's as well (tests/child_games_raise.py)
 IMPORT_WATCH_SOURCE = f"""\
 '''Log every import of this repository's code (tests/replay/tools/test_an_unseen_game.py).'''
 
@@ -212,6 +214,9 @@ def _watch(event, arguments):
 
 
 sys.addaudithook(_watch)
+
+with open({str(CHILD_GAME_WATCH_FILE)!r}, encoding='utf-8') as _child_game_watch:
+    exec(compile(_child_game_watch.read(), _child_game_watch.name, 'exec'))
 """
 
 
