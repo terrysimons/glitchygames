@@ -91,6 +91,67 @@ flowchart TB
 | `APP_*` | `process_app_event()` | `AppEventManager` |
 | `TEXTEDITING`, `TEXTINPUT` | `process_text_event()` | none: passed to the scene manager (the active scene's `on_text_*_event`) |
 
+### Scenes change between events
+
+One event can call several of a scene's handlers: a key's release calls `on_key_up_event`, then
+`on_key_chord_up_event`; a mouse button's release calls the button's own handler, then
+`on_mouse_button_up_event`, then the drop after a drag. They all run on the scene that was active
+when the event began (`SceneManager.deliver_event`, which `GameEngine.process_events` delivers
+every event through, raw `process_event()` scenes included):
+
+- **`switch_to_scene` in an event handler waits until that event is over.** The code after the call,
+  and the event's other handlers, still see the old scene as `scene_manager.active_scene`. Don't
+  write code after it that expects the new scene:
+
+    ```python
+    def on_key_up_event(self, event):
+        self.scene_manager.switch_to_scene(next_level)
+        self.scene_manager.active_scene  # still this scene, not next_level
+    ```
+
+  The frame's next event goes to the new scene. Work the new scene needs belongs in its own
+  `setup()`.
+- **`unpause()` and `stop()` in an event handler wait the same way**, all of them: a paused scene gets
+  the input kept for it (below) once the event is over, just before the switch, and `stop()`
+  tears the run down then. An `unpause` override that reads what it was given after
+  `super().unpause()` finds it there only when it was called outside an event.
+- **Asked for twice in one event, the last switch wins.** The earlier scene is never set up (a debug
+  record names both). `switch_to_scene(None)` is a plain switch, so a later one replaces it too: to
+  end the run, call `scene_manager.quit()`, as the pause and game-over screens do.
+- **A switch after `unpause()` is made after it.** For "Give up" on a pause screen, call
+  `game.unpause()`, then `game.game_over()`: the game gets its kept input, is resumed, then left, and
+  is the `previous_scene` the game-over screen restarts. Nothing is drawn in between. With
+  `game_over()` alone, or `switch_to_scene(game)` and then `game_over()`, the `previous_scene` is the
+  pause screen, so a restart opens the pause screen (a to-do in plans/future-work.md).
+- **Every handler of the event still runs after one asks to leave.** If a pause screen's
+  `on_left_mouse_button_up_event` calls `unpause()` and its `on_mouse_button_up_event` switches to a
+  title scene, the game is resumed, then left for the title.
+- **A `stop()` is never replaced**, with one exception. Whatever scene the same handler or a later one
+  asks for, the run ends once the event is over. The exception is a `stop()` asked for by the handler
+  of a kept release (below) as a dialog closes: the game goes on ("A scene change asked for by a kept
+  release is lost" in plans/future-work.md). In a handler `stop()` also ends that frame with an error
+  (a to-do there), so prefer `scene_manager.quit()`.
+- **A handler that raises after asking drops the switch**, and nothing is left for the next event.
+  If the new scene's `setup()` raises, the error comes out of the engine's event loop, so a
+  `try` around `switch_to_scene` in a handler does not catch it.
+- **Outside an event it switches at once**: in `dt_tick`, or in code that runs outside the frame.
+- **`next_scene` switches at the end of the frame, with one exception.** A takeover (below) that
+  hands back to the scene waiting behind it does so as the event that closed it ends, so the
+  frame's later events reach that scene: a quick Escape that closes a dialog cannot also quit the
+  game (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
+  Asked for in `dt_tick`, it happens after the frame's first event, or at the frame's end if none
+  arrives. Opening a takeover always waits for the frame's end, because the pause screen shows that
+  frame's picture.
+
+A key press and the text it types are two events (`KEYDOWN`, then `TEXTINPUT`), so a press that
+closes a takeover and its text can land on different scenes. SPACE chooses in the confirmation
+dialog on its press, and its `TEXTINPUT`, next in the same frame, then reaches the scene behind as
+a typed space. A scene that takes text should ignore it unless one of its text boxes has the focus.
+
+One call still reaches the old scene after a switch: the mouse manager remembers the sprite under
+the pointer, so the next motion calls that old sprite's `on_mouse_unfocus_event`. A to-do in
+plans/future-work.md.
+
 ### What a scene handed back after a takeover receives
 
 Events go to the active scene only. A takeover scene (one with `PAUSES_PREVIOUS_SCENE = True`:
@@ -120,7 +181,8 @@ it once as it is handed back, before its next frame
   `on_key_up_event` only, not `on_key_chord_up_event`, which a live release also reaches (with
   the keys held at that moment, which the game behind a takeover no longer knows). A to-do in
   plans/future-work.md.
-- **When:** once per hand-back, in `Scene.unpause()`, before `switch_to_scene(self)`, or, for a
+- **When:** once per hand-back: for `Scene.unpause()`, just before the switch
+  (`SceneManager.unpause_scene`; asked in an event handler, once that event is over), or, for a
   dialog that switches back itself or a transition back, in `SceneManager._unpause_scene`. A
   takeover a delivered event asks for (a game that pauses on a release) registers anew and keeps
   its own input. A scene that overrides `unpause` must call `super().unpause()`
@@ -3032,7 +3094,9 @@ flowchart LR
 ### Scene transitions in Bitmappy
 
 The `active_scene` pointer determines which scene receives all events. A scene
-asks for a switch by setting `self.next_scene`; after the frame, the SceneManager
+asks for a switch by setting `self.next_scene`; after the frame (or, for a dialog going back to
+the scene it paused, right after the event that closed it: see
+[Scenes change between events](#scenes-change-between-events)), the SceneManager
 calls `switch_to_scene(next_scene)`, which:
 
 1. Calls `cleanup()` on the current scene
