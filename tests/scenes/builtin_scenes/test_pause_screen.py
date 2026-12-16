@@ -1786,7 +1786,10 @@ class TestEveryRideEndsInTheDevicesRealState:
 # A press made during a ride is dropped, but its release is delivered
 LONE_RELEASE_AFTER_A_RIDE = pytest.mark.xfail(
     strict=True,
-    reason='bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md',
+    reason=(
+        'A transition drops the press and delivers its release '
+        '(bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md)'
+    ),
 )
 
 
