@@ -7056,8 +7056,9 @@ own value of both, never the recording's (<code>REPLAY_LOCAL_OPTIONS</code>): a 
 <code>--no-unhandled-events</code> is checked when it is replayed with it, and one made with it is not when it
 is replayed without.</p>
 <p>The test harness turns <code>--no-unhandled-events</code> on for every game a test starts in its own process
-and for the child that replays a golden or a bundled demo (<code>tests/unhandled_events_raise.py</code>). A
-test about a run without the flag says so with
+and for the child that replays a golden or a bundled demo (<code>tests/unhandled_events_raise.py</code>), and
+fails a test whose child game ran without it (<code>tests/child_games_raise.py</code>). A test about a run
+without the flag says so with
 <code>@pytest.mark.unhandled_events_allowed(reason=...)</code>.</p>
 <pre class="mermaid"><code>flowchart TD
     EVENT["Event arrives at\non_*_event() stub"] --&gt; UH["unhandled_event()"]
@@ -7310,7 +7311,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 06:40:03 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 10:05:15 UTC">December 16, 2026</span>
   </span>
 
     
