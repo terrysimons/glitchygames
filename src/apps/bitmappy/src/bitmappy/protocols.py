@@ -243,8 +243,12 @@ class EditorContext(CanvasEditorServices, Protocol):
         """Synchronize film strip selection highlights with current state."""
         ...
 
-    def on_slider_event(self, event: HashableEvent, trigger: HashableEvent) -> None:
+    def on_slider_event(self, event: HashableEvent, trigger: HashableEvent | SliderSprite) -> None:
         """Handle a slider value change event."""
+        ...
+
+    def on_tab_change_event(self, tab_format: str) -> None:
+        """Handle a change of the sliders' text box format."""
         ...
 
     def _reset_canvas_for_new_file(self, width: int, height: int, pixel_size: int) -> None:

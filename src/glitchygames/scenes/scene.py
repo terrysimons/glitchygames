@@ -5053,7 +5053,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
 
     def on_text_submit_event(self, text: str) -> None:
-        """Handle text submission from MultiLineTextBox.
+        """Log a submitted text: a handler to give a MultiLineTextBox as its ``on_submit``.
+
+        Nothing calls it by itself: a box no longer looks it up on its parent, so a scene that
+        overrides it passes it to the box (``on_submit=self.on_text_submit_event``).
 
         Args:
             text (str): The submitted text.

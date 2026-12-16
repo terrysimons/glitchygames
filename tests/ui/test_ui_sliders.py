@@ -88,14 +88,12 @@ def _rgb_at(surface, position):
 class _ColorWellParent:
     """A minimal slider parent: it copies each slider's value into a colour well channel."""
 
-    slider_input_format = '%d'
-
     def __init__(self, *, color_well):
         self.color_well = color_well
 
-    def on_slider_event(self, event, trigger):
-        channel = {'R': 'red', 'G': 'green', 'B': 'blue'}[trigger.name]
-        setattr(self.color_well, channel, trigger.value)
+    def slider_changed(self, event, slider):
+        channel = {'R': 'red', 'G': 'green', 'B': 'blue'}[slider.name]
+        setattr(self.color_well, channel, slider.value)
 
 
 class TestSliderSpriteFunctionality:
@@ -693,6 +691,7 @@ class TestSliderColorWellIntegration:
             height=TEST_HEIGHT,
             name='R',
             parent=parent,
+            on_change=parent.slider_changed,
         )
 
         # Act - type a value and press Enter

@@ -1,10 +1,14 @@
 """Tests for bitmappy.editor_setup: placement of the AI panel, undo and voice setup."""
 
 import pygame
+import pytest
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 
 from bitmappy import editor_setup
+from bitmappy.ai_manager import AIManager
 from bitmappy.editor_setup import EditorSetup
+from glitchygames.ui.input_settings import held_input_focus_widgets
 
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
@@ -71,6 +75,39 @@ class TestTheEditorPlacesItsAIPanelByTheRule:
 
         assert bitmap_editor.debug_text.rect == editor_setup.editor_ai_panel_rect(bitmap_editor)
         assert bitmap_editor.ai_label.rect.bottom == bitmap_editor.debug_text.rect.top
+
+
+class TestTheAIPromptInTheRunningEditor:
+    """Real mouse and key events, through the real frame loop, submit the prompt to the AI."""
+
+    @pytest.mark.draws_frames
+    def test_ctrl_enter_submits_the_prompt_once(self, mocker):
+        """Click the box, type, Ctrl+Enter: one submit, its answer shown, the keyboard free."""
+        submitted = mocker.spy(AIManager, 'on_text_submit_event')
+        modifiers_before = pygame.key.get_mods()
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            prompt_box = editor.scene.debug_text
+            editor.click(prompt_box.rect.center)
+            assert held_input_focus_widgets() == [prompt_box]
+            for key in (pygame.K_c, pygame.K_a, pygame.K_t):
+                editor.press_key(key)
+
+            # The box asks the frame's polled input for Control, which a posted key never holds
+            pygame.key.set_mods(pygame.KMOD_LCTRL)
+            try:
+                editor.key_down(pygame.K_RETURN)
+            finally:
+                pygame.key.set_mods(modifiers_before)
+            editor.key_up(pygame.K_RETURN)
+            editor.settle()
+
+            submitted.assert_called_once_with(mocker.ANY, 'cat')
+            # The run has the AI off, and the editor answers so in the box
+            assert 'Lucid Circuit is off' in prompt_box.text.replace('\n', ' ')
+            assert prompt_box.is_active is False
+            assert held_input_focus_widgets() == []
 
 
 class TestInitUndoRedoSystem:

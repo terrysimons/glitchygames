@@ -196,14 +196,6 @@ def rendered_size(*, font_file: Path, size: int, text: str = SAMPLE_TEXT) -> tup
     return pygame.font.Font(font_file, size).size(text)
 
 
-class QuietTabParent:
-    """A tab control's parent that ignores tab changes (its protocol's one handler)."""
-
-    def on_tab_change_event(self, tab: object) -> None:
-        """Ignore the change."""
-        del tab
-
-
 class TestBundledFontPath:
     """bundled_font_path names the bundled Bitstream Vera files."""
 
@@ -1193,7 +1185,7 @@ class TestEngineSitesFollowTheFontSystem:
         from glitchygames.ui import TabControlSprite
 
         FontManager.set_font_system(font_system=font_system)
-        tab_control = TabControlSprite(x=0, y=0, width=100, height=30, parent=QuietTabParent())
+        tab_control = TabControlSprite(x=0, y=0, width=100, height=30)
 
         tab_control.update()
 

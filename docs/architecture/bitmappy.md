@@ -425,7 +425,7 @@ flowchart TB
     FS1 -.->|"frame selected"| CANVAS_S
     CW -.->|"active color"| CANVAS_S
     SR & SG & SB & SA -.->|"RGBA values"| CW
-    AI -.->|"on_text_submit_event"| AIM
+    AI -.->|"on_submit (Ctrl+Enter)"| AIM
 
     LOAD_M -.->|"next_scene"| LDS
     SAVE_M -.->|"next_scene"| SDS

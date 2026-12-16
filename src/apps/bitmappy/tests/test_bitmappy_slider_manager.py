@@ -9,9 +9,14 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
+from src.apps.bitmappy.tests.running_editor_support import (
+    UndoingEditor,
+    editor_sees_stand_in_pads,
+    running_editor_manager,
+)
 
 from glitchygames import events
+from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
 
 SCREEN_WIDTH = 800
@@ -334,6 +339,100 @@ class TestSliderEvents:
         editor._slider_manager._update_slider_text_format()
 
         assert editor.green_slider.text_sprite.text == 'AB'
+
+
+# Each slider, by its place in an RGBA color
+SLIDERS_BY_COLOR_INDEX = {'red_slider': 0, 'green_slider': 1, 'blue_slider': 2, 'alpha_slider': 3}
+
+
+def _well_on_the_screen(editor) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Read the color well from the screen: its left half's color, and its right half's.
+
+    Returns:
+        tuple: The left half's RGB (the opaque color) and the right half's (blended by alpha).
+
+    """
+    screen = required(pygame.display.get_surface(), what='the display surface')
+    well = editor.scene.color_well.rect
+    left = screen.get_at((well.x + well.width // 4, well.centery))
+    right = screen.get_at((well.x + 3 * well.width // 4, well.centery))
+    return tuple(left)[:3], tuple(right)[:3]
+
+
+class TestTheSlidersCallbacksInTheRunningEditor:
+    """Real mouse and key events, through the real frame loop, reach the editor's handlers.
+
+    The widgets are wired only by the callbacks setup_sliders_and_color_well gives them: without
+    any one of them, one of these tests fails.
+    """
+
+    @staticmethod
+    def _assert_the_color_follows(editor, *, slider_name, value):
+        """The slider's value is in the editor's color, and the color well shows it."""
+        expected = [255, 255, 255, 255]
+        expected[SLIDERS_BY_COLOR_INDEX[slider_name]] = value
+        assert editor.scene.canvas.active_color == tuple(expected)
+        left, right = _well_on_the_screen(editor)
+        assert left == tuple(expected[:3])
+        if slider_name == 'alpha_slider':
+            assert right != left
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('slider_name', SLIDERS_BY_COLOR_INDEX)
+    def test_pressing_a_slider_changes_the_color(self, slider_name):
+        """A press on a slider's middle: the canvas color and the color well take its value."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = getattr(editor.scene, slider_name)
+
+            editor.click(_center_of(slider.rect))
+
+            assert 0 < slider.value < 255
+            self._assert_the_color_follows(editor, slider_name=slider_name, value=slider.value)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('slider_name', SLIDERS_BY_COLOR_INDEX)
+    def test_typing_a_value_changes_the_color(self, slider_name):
+        """42 and Enter in a slider's text box: the canvas color and the color well take it."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = getattr(editor.scene, slider_name)
+
+            editor.click(_center_of(slider.text_sprite.rect))
+            for key in (pygame.K_4, pygame.K_2, pygame.K_RETURN):
+                editor.press_key(key)
+            editor.settle()
+
+            assert slider.value == 42
+            self._assert_the_color_follows(editor, slider_name=slider_name, value=42)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('slider_name', SLIDERS_BY_COLOR_INDEX)
+    def test_the_hex_tab_changes_what_a_slider_shows_and_reads(self, slider_name):
+        """A press on the hex tab: a typed 10 is 16, and shown as 10; the decimal tab shows 16."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = getattr(editor.scene, slider_name)
+            tabs = editor.scene.tab_control.rect
+            decimal_tab = (tabs.x + tabs.width // 4, tabs.centery)
+            hex_tab = (tabs.x + 3 * tabs.width // 4, tabs.centery)
+            assert slider.text_sprite.text == '255'
+
+            editor.click(hex_tab)
+            assert slider.text_sprite.text == 'FF'
+            # 10 has no hex letter: only the format makes it 16
+            editor.click(_center_of(slider.text_sprite.rect))
+            for key in (pygame.K_1, pygame.K_0, pygame.K_RETURN):
+                editor.press_key(key)
+            editor.settle()
+            assert slider.value == 16
+            assert slider.text_sprite.text == '10'
+
+            editor.click(decimal_tab)
+            assert slider.text_sprite.text == '16'
 
 
 class TestCommitSliderTextBoxes:

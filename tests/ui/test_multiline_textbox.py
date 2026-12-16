@@ -19,6 +19,7 @@ from glitchygames.fonts.font_manager import ink_extent
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import MultiLineTextBox
+from glitchygames.ui.input_settings import held_input_focus_widgets
 from tests.fonts.font_fixtures import (
     fixture_font_path,
     font_manager_pygame_font,
@@ -57,7 +58,7 @@ def _install_frame_input(*, modifiers=0, mouse_position=(0, 0)):
     )
 
 
-def _create_multiline_textbox(text='', parent=None):
+def _create_multiline_textbox(text='', parent=None, on_submit=None):
     """Create a MultiLineTextBox with standard test configuration in a real sprite group.
 
     Returns:
@@ -72,6 +73,7 @@ def _create_multiline_textbox(text='', parent=None):
         text=text,
         parent=parent,
         groups=pygame.sprite.LayeredDirty(),
+        on_submit=on_submit,
     )
 
 
@@ -138,32 +140,79 @@ class TestMultiLineTextBoxKeyDownCtrlD:
         assert textbox.dirty == 2
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxKeyDownCtrlEnter:
     """Test on_key_down_event() with Ctrl+Enter for submission."""
 
-    def test_ctrl_enter_submits_to_parent(self, mocker):
-        """Test Ctrl+Enter calls parent.on_text_submit_event with the text."""
-        parent = mocker.Mock()
-        textbox = _create_multiline_textbox(text='submitted text', parent=parent)
-        textbox.is_active = True
+    def test_ctrl_enter_calls_on_submit(self):
+        """Test Ctrl+Enter calls on_submit once with the text, and gives up the focus."""
+        submitted = []
+        textbox = _create_multiline_textbox(text='submitted text', on_submit=submitted.append)
+        textbox.activate()
         _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
         textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
 
-        parent.on_text_submit_event.assert_called_once_with('submitted text')
+        assert submitted == ['submitted text']
         # Ctrl+Enter submits: it does not type a newline
         assert textbox._original_text == 'submitted text'
+        assert textbox.is_active is False
+        assert held_input_focus_widgets() == []
 
-    def test_ctrl_enter_without_parent_does_nothing(self):
-        """Test Ctrl+Enter with no parent does not raise or change the text."""
-        textbox = _create_multiline_textbox(text='hello')
-        textbox.is_active = True
-        textbox.parent = None
+    def test_ctrl_enter_without_on_submit_does_nothing(self):
+        """Ctrl+Enter changes nothing, whatever handler the parent has: the box keeps the focus."""
+        parent = _ParentWithTheOldHandler()
+        textbox = _create_multiline_textbox(text='hello', parent=parent)
+        textbox.activate()
         _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
         textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
 
+        assert parent.submitted == []
         assert textbox._original_text == 'hello'
+        assert textbox.is_active is True
+        assert held_input_focus_widgets() == [textbox]
+
+    def test_on_submit_may_remove_the_box_and_put_another_in_its_place(self):
+        """The box touches nothing after its callback: the replacement keeps the focus."""
+        group = pygame.sprite.LayeredDirty()
+        replacements = []
+        state_the_callback_left = {}
+
+        def replace(text):
+            textbox.kill()
+            textbox.dirty = 0
+            state_the_callback_left.update(vars(textbox))
+            replacement = MultiLineTextBox(
+                x=0, y=0, width=50, height=40, text=f'after {text}', groups=group
+            )
+            replacement.activate()
+            replacements.append(replacement)
+
+        textbox = MultiLineTextBox(
+            x=0, y=0, width=200, height=40, text='old', groups=group, on_submit=replace
+        )
+        textbox.activate()
+        _install_frame_input(modifiers=pygame.KMOD_CTRL)
+
+        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+
+        assert group.sprites() == replacements
+        assert replacements[0]._original_text == 'after old'
+        assert held_input_focus_widgets() == replacements
+        assert vars(textbox) == state_the_callback_left
+        assert textbox.is_active is False
+
+    def test_on_submit_may_activate_the_box_again(self):
+        """The box gives up the focus before its callback, so one that keeps typing has it."""
+        textbox = _create_multiline_textbox(text='chat', on_submit=lambda _text: textbox.activate())
+        textbox.activate()
+        _install_frame_input(modifiers=pygame.KMOD_CTRL)
+
+        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+
+        assert textbox.is_active is True
+        assert held_input_focus_widgets() == [textbox]
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -909,8 +958,8 @@ class TestMultiLineTextBoxStacksMarksWithoutTouching:
         assert text_box._get_line_height() == 17
 
 
-class _SubmitParent:
-    """A parent that takes the text a Ctrl+Enter submits (what the box's parent protocol asks)."""
+class _ParentWithTheOldHandler:
+    """A parent with the handler the box once looked up by name, recording its calls."""
 
     def __init__(self):
         self.submitted = []
@@ -1000,7 +1049,7 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
     def test_a_game_with_repeat_and_text_input_off_gets_them_back(
         self, quiet_game_input, lose_focus
     ):
-        textbox = _create_multiline_textbox(text='hello', parent=_SubmitParent())
+        textbox = _create_multiline_textbox(text='hello', on_submit=lambda _text: None)
         _focus_by_click(textbox)
 
         lose_focus(textbox)
@@ -1012,7 +1061,7 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
     def test_a_game_with_its_own_repeat_and_text_input_gets_them_back(
         self, busy_game_input, lose_focus
     ):
-        textbox = _create_multiline_textbox(text='hello', parent=_SubmitParent())
+        textbox = _create_multiline_textbox(text='hello', on_submit=lambda _text: None)
         _focus_by_click(textbox)
 
         lose_focus(textbox)

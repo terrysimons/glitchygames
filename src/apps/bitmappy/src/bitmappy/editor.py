@@ -514,7 +514,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def on_slider_event(
         self: Self,
         event: events.HashableEvent,
-        trigger: events.HashableEvent,
+        trigger: events.HashableEvent | SliderSprite,
     ) -> None:
         """Handle the slider event by delegating to SliderManager."""
         self._slider_manager.on_slider_event(event, trigger)

@@ -1344,7 +1344,7 @@ class _InputBoxParent:
 
 
 class _TabChangeParent:
-    """A tab control's parent (its protocol's handler) recording each tab change."""
+    """A parent with the handler a tab control once looked up by name, recording its calls."""
 
     def __init__(self) -> None:
         """Nothing recorded."""
@@ -1392,7 +1392,7 @@ class _RecordingParent:
 
         Args:
             *handler_names: The handlers to record calls to (e.g. 'on_confirm_event').
-            **attributes: Other attributes a child reads (e.g. slider_input_format).
+            **attributes: Other attributes a child reads (e.g. its rect).
         """
         self.calls = []
         for handler_name in handler_names:
@@ -1953,8 +1953,8 @@ class TestInputDialogCoverage:
         assert _pixel_count_of(dialog.image, PLACEHOLDER_FILL) == 0
 
 
-def _slider(*, name='TestSlider', parent=None, width=200, height=10):
-    """Build a slider at (10, 20).
+def _slider(*, name='TestSlider', owner=None, width=200, height=10):
+    """Build a slider at (10, 20), given its owner's callbacks.
 
     Returns:
         SliderSprite: The slider.
@@ -1965,8 +1965,9 @@ def _slider(*, name='TestSlider', parent=None, width=200, height=10):
         width=width,
         height=height,
         name=name,
-        parent=parent,
         groups=pygame.sprite.LayeredDirty(),
+        on_change=None if owner is None else owner.changed,
+        get_input_format=None if owner is None else owner.current_input_format,
     )
 
 
@@ -2077,9 +2078,9 @@ class TestSliderSpriteCoverage:
         assert slider.text_sprite.text == '1'
 
     def test_slider_commit_text_with_hex_format(self):
-        """Test SliderSprite commit_text uses hex format when parent expects it."""
-        parent = _RecordingParent('on_slider_event', slider_input_format='%X')
-        slider = _slider(name='R', parent=parent)
+        """Test SliderSprite commit_text uses hex format when its owner asks for it."""
+        owner = _SliderOwner(input_format=HEX_INPUT_FORMAT)
+        slider = _slider(name='R', owner=owner)
         # On the hex tab digits without a-f are hex too (BUGS.md #110 item 3)
         slider.text_sprite.text = '80'
         slider.text_sprite.is_active = True
@@ -2087,13 +2088,7 @@ class TestSliderSpriteCoverage:
         slider.commit_text(event=event)
         assert slider.value == 128
         assert slider.text_sprite.text == '80'
-        [(handler_name, _arguments, keyword_arguments)] = parent.calls
-        assert handler_name == 'on_slider_event'
-        assert keyword_arguments['event'] is event
-        assert (keyword_arguments['trigger'].name, keyword_arguments['trigger'].value) == (
-            'R',
-            128,
-        )
+        assert owner.changes == [(event, 'R', 128)]
 
 
 def _multiline_text_box(*, x=100, y=100, width=300, height=200, text=''):
@@ -2577,12 +2572,12 @@ class TestMultiLineTextBoxKeyHandling:
         assert text_box._original_text == 'Hello World'
 
     def test_ctrl_enter_submit(self, text_box):
-        """Test Ctrl+Enter submits the text to the parent and stops editing."""
+        """Test Ctrl+Enter calls on_submit with the text and stops editing."""
         self._set_key_mods(pygame.KMOD_CTRL)
-        parent = _RecordingParent('on_text_submit_event')
-        text_box.parent = parent
+        submitted: list[str] = []
+        text_box.on_submit = submitted.append
         text_box.on_key_down_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
-        assert parent.calls == [('on_text_submit_event', ('Hello World',), {})]
+        assert submitted == ['Hello World']
         assert text_box.is_active is False
 
 
@@ -3180,7 +3175,7 @@ class TestColorWellSpriteDeeper:
         assert _rgb_at(color_well.image, (0, 15)) == (128, 128, 255)
 
 
-def _tab_control(*, parent=None):
+def _tab_control(*, parent=None, on_tab_change=None):
     """Build a 100x20 TabControlSprite at the shared test position.
 
     Returns:
@@ -3194,6 +3189,7 @@ def _tab_control(*, parent=None):
         name='TestTabs',
         parent=parent,
         groups=pygame.sprite.LayeredDirty(),
+        on_tab_change=on_tab_change,
     )
 
 
@@ -3221,15 +3217,15 @@ class TestTabControlSpriteEvents:
 
     def test_tab_click_on_the_last_pixel_of_an_odd_width_hits_no_tab(self):
         """A 101-pixel control has two 50-pixel tabs: its last pixel column is in neither."""
-        parent = _TabChangeParent()
+        tab_changes: list[str] = []
         tab_control = TabControlSprite(
             x=TEST_X,
             y=TEST_Y,
             width=101,
             height=20,
             name='TestTabs',
-            parent=parent,
             groups=pygame.sprite.LayeredDirty(),
+            on_tab_change=tab_changes.append,
         )
         tab_control.dirty = 0
 
@@ -3239,16 +3235,49 @@ class TestTabControlSpriteEvents:
 
         assert tab_control.active_tab == 0
         assert tab_control.dirty == 0
-        assert parent.calls == []
+        assert tab_changes == []
 
-    def test_tab_click_notifies_parent(self):
-        """Test clicking on a tab notifies parent with on_tab_change_event."""
-        parent = _TabChangeParent()
-        tab_control = _tab_control(parent=parent)
+    def test_tab_click_calls_on_tab_change(self):
+        """Test clicking on a tab calls on_tab_change with its format."""
+        tab_changes: list[str] = []
+        tab_control = _tab_control(on_tab_change=tab_changes.append)
         tab_control.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
         )
-        assert parent.calls == [('on_tab_change_event', ('%X',), {})]
+        assert tab_changes == ['%X']
+
+    def test_without_on_tab_change_the_parents_handler_is_never_looked_up(self):
+        """The pressed tab becomes the active one, whatever handler the parent has."""
+        parent = _TabChangeParent()
+        tab_control = _tab_control(parent=parent)
+
+        tab_control.on_left_mouse_button_down_event(
+            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
+        )
+
+        assert tab_control.active_tab == 1
+        assert parent.calls == []
+
+    def test_on_tab_change_may_remove_the_control(self):
+        """The control touches nothing after its callback: it stays as the callback left it."""
+        state_the_callback_left: dict[str, object] = {}
+
+        def remove(tab: str) -> None:
+            del tab
+            tab_control.kill()
+            tab_control.active_tab = 0
+            tab_control.dirty = 0
+            state_the_callback_left.update(vars(tab_control))
+
+        tab_control = _tab_control(on_tab_change=remove)
+
+        tab_control.on_left_mouse_button_down_event(
+            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
+        )
+
+        assert state_the_callback_left
+        assert vars(tab_control) == state_the_callback_left
+        assert tab_control.groups() == []
 
     def test_tab_update_renders_tabs(self):
         """Test update renders tab backgrounds and labels."""
@@ -3260,8 +3289,8 @@ class TestTabControlSpriteEvents:
         assert _pixel_count_of(tab_control.image, tab_control.text_color, (1, 1, 48, 18)) > 0
 
 
-def _channel_slider(*, name='R', parent=None):
-    """Build a 256-pixel channel slider at the shared test position.
+def _channel_slider(*, name='R', owner=None):
+    """Build a 256-pixel channel slider at the shared test position, given its owner's callbacks.
 
     Returns:
         SliderSprite: The slider.
@@ -3272,26 +3301,18 @@ def _channel_slider(*, name='R', parent=None):
         width=256,
         height=9,
         name=name,
-        parent=parent,
         groups=pygame.sprite.LayeredDirty(),
+        on_change=None if owner is None else owner.changed,
+        get_input_format=None if owner is None else owner.current_input_format,
     )
 
 
 class TestSliderSpriteDeeper:
     """Test SliderSprite value setter and text input handling."""
 
-    @staticmethod
-    def _make_slider_parent():
-        """Create a parent for a slider that records its slider events.
-
-        Returns:
-            _RecordingParent: The parent.
-        """
-        return _RecordingParent('on_slider_event')
-
     def test_slider_value_setter_clamps(self):
         """Test slider value setter clamps to 0-255 range."""
-        slider = _channel_slider(parent=self._make_slider_parent())
+        slider = _channel_slider(owner=_SliderOwner())
         slider.value = 300
         assert slider._value == 255
         assert slider.slider_knob.rect.x == slider.max_x
@@ -3301,7 +3322,7 @@ class TestSliderSpriteDeeper:
 
     def test_slider_update_calls_appearance(self):
         """Test slider update redraws its green gradient when dirty."""
-        slider = _channel_slider(name='G', parent=self._make_slider_parent())
+        slider = _channel_slider(name='G', owner=_SliderOwner())
         slider.image.fill(PLACEHOLDER_FILL)
         slider.dirty = 1
 
@@ -3313,8 +3334,8 @@ class TestSliderSpriteDeeper:
 
     def test_slider_on_mouse_up_stops_dragging(self):
         """Test mouse button up stops dragging: later motion moves nothing."""
-        parent = self._make_slider_parent()
-        slider = _channel_slider(name='B', parent=parent)
+        owner = _SliderOwner()
+        slider = _channel_slider(name='B', owner=owner)
         slider.dragging = True
         slider.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (50, 24)))
         assert slider.dragging is False
@@ -3322,11 +3343,11 @@ class TestSliderSpriteDeeper:
         slider.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (200, 24)))
 
         assert slider.value == 0
-        assert parent.calls == []
+        assert owner.changes == []
 
     def test_slider_restore_original_value(self):
         """Test _restore_original_value restores and deactivates text."""
-        slider = _channel_slider(parent=self._make_slider_parent())
+        slider = _channel_slider(owner=_SliderOwner())
         slider.original_value = 42
         slider.text_sprite.is_active = True
         slider._restore_original_value()
@@ -3341,9 +3362,7 @@ class TestSliderSpriteDeeper:
         self, input_format, expected_text
     ):
         """Restoring writes the original value in the tab's format: 'FF' on the hex tab."""
-        parent = self._make_slider_parent()
-        parent.slider_input_format = input_format
-        slider = _channel_slider(parent=parent)
+        slider = _channel_slider(owner=_SliderOwner(input_format=input_format))
         slider.original_value = 255
         slider.text_sprite.is_active = True
         slider._restore_original_value()
@@ -3352,30 +3371,28 @@ class TestSliderSpriteDeeper:
 
     def test_slider_commit_text_empty_restores(self):
         """Test commit_text with empty text restores original."""
-        parent = self._make_slider_parent()
-        slider = _channel_slider(parent=parent)
+        owner = _SliderOwner()
+        slider = _channel_slider(owner=owner)
         slider.original_value = 100
         slider.text_sprite.text = ''
         slider.commit_text(event=_return_key())
         assert slider.text_sprite.text == '100'
-        assert parent.calls == []
+        assert owner.changes == []
 
     def test_slider_commit_text_valid_decimal(self):
         """Test commit_text with valid decimal value."""
-        parent = self._make_slider_parent()
-        slider = _channel_slider(parent=parent)
+        owner = _SliderOwner()
+        slider = _channel_slider(owner=owner)
         slider.text_sprite.text = '128'
         slider.text_sprite.is_active = True
         slider.commit_text(event=_return_key())
         assert slider._value == 128
         assert slider.text_sprite.is_active is False
-        assert len(parent.calls) == 1
+        assert len(owner.changes) == 1
 
     def test_slider_commit_text_valid_hex(self):
         """Test commit_text with valid hex value."""
-        parent = self._make_slider_parent()
-        parent.slider_input_format = '%X'
-        slider = _channel_slider(parent=parent)
+        slider = _channel_slider(owner=_SliderOwner(input_format=HEX_INPUT_FORMAT))
         slider.text_sprite.text = 'ff'
         slider.text_sprite.is_active = True
         slider.commit_text(event=_return_key())
@@ -3384,9 +3401,7 @@ class TestSliderSpriteDeeper:
 
     def test_slider_commit_text_digits_on_the_hex_tab_are_hex(self):
         """On the hex tab "10" is 16, not 10 (BUGS.md #110 item 3)."""
-        parent = self._make_slider_parent()
-        parent.slider_input_format = '%X'
-        slider = _channel_slider(parent=parent)
+        slider = _channel_slider(owner=_SliderOwner(input_format=HEX_INPUT_FORMAT))
         slider.text_sprite.text = '10'
         slider.text_sprite.is_active = True
         slider.commit_text(event=_return_key())
@@ -3395,9 +3410,7 @@ class TestSliderSpriteDeeper:
 
     def test_slider_commit_text_digits_on_the_decimal_tab_are_decimal(self):
         """On the decimal tab "10" is 10."""
-        parent = self._make_slider_parent()
-        parent.slider_input_format = '%d'
-        slider = _channel_slider(parent=parent)
+        slider = _channel_slider(owner=_SliderOwner(input_format=DECIMAL_INPUT_FORMAT))
         slider.text_sprite.text = '10'
         slider.text_sprite.is_active = True
         slider.commit_text(event=_return_key())
@@ -3405,7 +3418,7 @@ class TestSliderSpriteDeeper:
 
     def test_slider_commit_text_out_of_range_restores(self):
         """Test commit_text with out-of-range value restores."""
-        slider = _channel_slider(parent=self._make_slider_parent())
+        slider = _channel_slider(owner=_SliderOwner())
         slider.original_value = 50
         slider.text_sprite.text = '999'
         slider.commit_text(event=_return_key())
@@ -3413,7 +3426,7 @@ class TestSliderSpriteDeeper:
 
     def test_slider_handle_text_character_input_backspace(self):
         """Test _handle_text_character_input with backspace."""
-        slider = _channel_slider(parent=self._make_slider_parent())
+        slider = _channel_slider(owner=_SliderOwner())
         slider.text_sprite.text = '12'
         slider.text_sprite.is_active = True
         slider._handle_text_character_input(_key_down(key=pygame.K_BACKSPACE))
@@ -3421,7 +3434,7 @@ class TestSliderSpriteDeeper:
 
     def test_slider_handle_text_character_input_digit(self):
         """Test _handle_text_character_input with digit appends."""
-        slider = _channel_slider(parent=self._make_slider_parent())
+        slider = _channel_slider(owner=_SliderOwner())
         slider.text_sprite.text = '1'
         slider.text_sprite.is_active = True
         slider._handle_text_character_input(_key_down(key=pygame.K_5, unicode='5'))
@@ -3429,7 +3442,7 @@ class TestSliderSpriteDeeper:
 
     def test_slider_handle_text_character_input_truncates_at_max(self):
         """Test _handle_text_character_input truncates at max length."""
-        slider = _channel_slider(parent=self._make_slider_parent())
+        slider = _channel_slider(owner=_SliderOwner())
         slider.text_sprite.text = '255'
         slider.text_sprite.is_active = True
         slider._handle_text_character_input(_key_down(key=pygame.K_9, unicode='9'))
@@ -3438,7 +3451,7 @@ class TestSliderSpriteDeeper:
 
     def test_slider_typed_hex_letter_is_lower_cased(self):
         """A typed hex letter goes into the text box in lower case."""
-        slider = _channel_slider(parent=self._make_slider_parent())
+        slider = _channel_slider(owner=_SliderOwner())
         slider.text_sprite.text = ''
         slider.text_sprite.is_active = True
         slider._handle_text_character_input(_key_down(key=pygame.K_a, unicode='A'))
@@ -3752,8 +3765,8 @@ class TestSliderTextInputInactive:
 
     def test_handle_text_input_when_inactive_returns_early(self):
         """Test the text box ignores keys (even Enter) while it is not being edited."""
-        parent = _RecordingParent('on_slider_event')
-        slider = _channel_slider(parent=parent)
+        owner = _SliderOwner()
+        slider = _channel_slider(owner=owner)
         slider.text_sprite.is_active = False
         slider.text_sprite.text = '7'
 
@@ -3761,11 +3774,11 @@ class TestSliderTextInputInactive:
 
         assert slider.value == 0
         assert slider.text_sprite.text == '7'
-        assert parent.calls == []
+        assert owner.changes == []
 
     def test_escape_while_editing_restores_the_value(self):
         """Escape while editing the text box puts back the value it showed."""
-        slider = _channel_slider(parent=_RecordingParent('on_slider_event'))
+        slider = _channel_slider(owner=_SliderOwner())
         slider.value = 12
         slider.text_sprite.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, slider.text_sprite.rect.center)
@@ -3784,7 +3797,7 @@ class TestSliderTextClickOutside:
 
     def test_text_click_outside_returns_false(self):
         """Clicking away from the slider's text box does not start editing it."""
-        slider = _channel_slider(parent=_RecordingParent('on_slider_event'))
+        slider = _channel_slider(owner=_SliderOwner())
         offscreen_event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(9999, 9999), button=1)
 
         result = slider.text_sprite.on_left_mouse_button_down_event(offscreen_event)
@@ -3795,7 +3808,7 @@ class TestSliderTextClickOutside:
 
     def test_text_click_inside_starts_editing_with_an_empty_box(self):
         """Clicking the slider's text box clears it for typing and starts editing."""
-        slider = _channel_slider(parent=_RecordingParent('on_slider_event'))
+        slider = _channel_slider(owner=_SliderOwner())
         slider.value = 99
 
         result = slider.text_sprite.on_left_mouse_button_down_event(
@@ -3808,30 +3821,24 @@ class TestSliderTextClickOutside:
         assert slider.original_value == 99
 
 
-class TestSliderMouseDownWithParentEvent:
-    """Test SliderSprite on_left_mouse_button_down_event with on_slider_event."""
+class TestSliderMouseDownWithOnChange:
+    """Test SliderSprite on_left_mouse_button_down_event with on_change."""
 
-    def test_mouse_down_calls_parent_on_slider_event(self):
-        """Test clicking on slider calls parent.on_slider_event with the new value."""
-        parent = _RecordingParent('on_slider_event')
-        slider = _channel_slider(parent=parent)
+    def test_mouse_down_calls_on_change(self):
+        """Test clicking on slider calls on_change with the event and the slider's new value."""
+        owner = _SliderOwner()
+        slider = _channel_slider(owner=owner)
         event = _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 128, TEST_Y + 4))
 
         slider.on_left_mouse_button_down_event(event)
 
-        [(handler_name, _arguments, keyword_arguments)] = parent.calls
-        assert handler_name == 'on_slider_event'
-        assert keyword_arguments['event'] is event
         expected_value = 128 * 255 // (slider.max_x - slider.min_x)
-        assert (keyword_arguments['trigger'].name, keyword_arguments['trigger'].value) == (
-            'R',
-            expected_value,
-        )
+        assert owner.changes == [(event, 'R', expected_value)]
 
     def test_mouse_down_hex_format(self):
         """Test clicking on slider with hex format writes the value as two hex digits."""
-        parent = _RecordingParent('on_slider_event', slider_input_format='%X')
-        slider = _channel_slider(parent=parent)
+        owner = _SliderOwner(input_format=HEX_INPUT_FORMAT)
+        slider = _channel_slider(owner=owner)
         slider.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 128, TEST_Y + 4))
         )
@@ -3839,30 +3846,29 @@ class TestSliderMouseDownWithParentEvent:
 
     def test_mouse_down_outside_slider_logs(self):
         """Test clicking outside slider rect changes nothing and tells no one."""
-        parent = _RecordingParent('on_slider_event')
-        slider = _channel_slider(parent=parent)
+        owner = _SliderOwner()
+        slider = _channel_slider(owner=owner)
         slider.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (9999, 9999)))
-        # Should not call on_slider_event
-        assert parent.calls == []
+        assert owner.changes == []
         assert slider.dragging is False
 
 
-class TestSliderDragWithParentEvent:
+class TestSliderDragWithOnChange:
     """Test SliderSprite on_mouse_motion_event drag."""
 
-    def test_drag_calls_parent_on_slider_event(self):
-        """Test dragging slider calls parent.on_slider_event."""
-        parent = _RecordingParent('on_slider_event')
-        slider = _channel_slider(parent=parent)
+    def test_drag_calls_on_change(self):
+        """Test dragging slider calls on_change."""
+        owner = _SliderOwner()
+        slider = _channel_slider(owner=owner)
         slider.dragging = True
         slider.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (TEST_X + 100, TEST_Y + 4)))
-        assert len(parent.calls) == 1
+        assert len(owner.changes) == 1
         assert slider.value == 100 * 255 // (slider.max_x - slider.min_x)
 
     def test_drag_hex_format_updates_text(self):
         """Test dragging slider with hex format writes the value as two hex digits."""
-        parent = _RecordingParent('on_slider_event', slider_input_format='%X')
-        slider = _channel_slider(parent=parent)
+        owner = _SliderOwner(input_format=HEX_INPUT_FORMAT)
+        slider = _channel_slider(owner=owner)
         slider.dragging = True
         slider.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (TEST_X + 100, TEST_Y + 4)))
         assert slider.text_sprite.text == f'{slider.value:02X}'
@@ -4351,17 +4357,52 @@ class TestTextWidgetsWithRealSurfaces:
         assert _lit_pixel_count(text_sprite.image) > 0
 
 
-class _RecordingSliderParent:
-    """A slider parent that records the slider events it receives."""
+class _SliderOwner:
+    """A slider's owner: its callbacks record each change and give the text box's format."""
 
-    def __init__(self, *, slider_input_format: str = DECIMAL_INPUT_FORMAT) -> None:
-        """Start with no events, in the given text box format."""
-        self.slider_input_format = slider_input_format
-        self.slider_events: list[tuple[str, int]] = []
+    def __init__(self, *, input_format: str = DECIMAL_INPUT_FORMAT) -> None:
+        """Start with no changes, in the given text box format."""
+        self.input_format = input_format
+        self.changes: list[tuple[HashableEvent, object, int]] = []
+
+    def changed(self, event: HashableEvent, slider: SliderSprite) -> None:
+        """Record the event, and the slider's name and value as they are now."""
+        self.changes.append((event, slider.name, slider.value))
+
+    def current_input_format(self) -> str:
+        """Give the text box's format.
+
+        Returns:
+            str: The format.
+        """
+        return self.input_format
+
+    def changed_values(self) -> list[tuple[object, int]]:
+        """The changes without their events.
+
+        Returns:
+            list[tuple[object, int]]: Each changed slider's name and value then.
+        """
+        return [(name, value) for _, name, value in self.changes]
+
+
+class _ParentWithTheOldSliderNames:
+    """A parent with the names a slider once used on it: none may be touched."""
+
+    def __init__(self) -> None:
+        """Nothing used yet."""
+        self.uses: list[str] = []
+
+    @property
+    def slider_input_format(self) -> str:
+        """Record the read and give the hex format."""
+        self.uses.append('slider_input_format')
+        return HEX_INPUT_FORMAT
 
     def on_slider_event(self, event: HashableEvent, trigger: HashableEvent) -> None:
-        """Record the slider's name and value."""
-        self.slider_events.append((trigger.name, trigger.value))
+        """Record the call."""
+        del event, trigger
+        self.uses.append('on_slider_event')
 
 
 def _key_event(*, key: int, unicode: str) -> KeyEvent:
@@ -4410,27 +4451,84 @@ class TestChannelFormatAndParse:
 
 
 class TestSliderSpriteOnTheRealDisplay:
-    """SliderSprite with real surfaces and a real parent (no pygame mocks)."""
+    """SliderSprite with real surfaces and a real owner (no pygame mocks)."""
 
     @staticmethod
-    def _slider(*, parent=None, name='R'):
+    def _slider(*, parent=None, owner=None, name='R'):
         """Build a 256-pixel slider at (10, 20).
 
         Returns:
             SliderSprite: The slider.
 
         """
-        return SliderSprite(x=10, y=20, width=256, height=9, name=name, parent=parent)
+        return SliderSprite(
+            x=10,
+            y=20,
+            width=256,
+            height=9,
+            name=name,
+            parent=parent,
+            on_change=None if owner is None else owner.changed,
+            get_input_format=None if owner is None else owner.current_input_format,
+        )
 
     def test_the_parent_is_kept(self):
         """The parent given to the slider is its parent."""
-        parent = _RecordingSliderParent()
+        parent = _SliderOwner()
 
         assert self._slider(parent=parent).parent is parent
 
-    def test_value_setter_writes_text_in_the_parents_format(self):
+    def test_without_callbacks_the_parents_names_are_never_looked_up(self, caplog):
+        """A change is logged and shown in decimal, whatever names the parent has."""
+        parent = _ParentWithTheOldSliderNames()
+        slider = self._slider(parent=parent)
+
+        with caplog.at_level('INFO', logger='game'):
+            slider.on_left_mouse_button_down_event(
+                MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(slider.rect.right - 1, 24), button=1),
+            )
+
+        assert parent.uses == []
+        assert slider.value == 255
+        assert slider.text_sprite.text == '255'
+        assert 'Slider R changed to 255 but has no on_change' in caplog.text
+
+    @pytest.mark.parametrize('how', ['press', 'drag', 'typed text'])
+    def test_on_change_may_remove_the_slider(self, how):
+        """The slider touches nothing after its callback: its sprites stay as it left them."""
+        states_the_callback_left: list[dict[str, object]] = []
+
+        def remove(event: HashableEvent, changed_slider: SliderSprite) -> None:
+            del event
+            changed_slider.dragging = False
+            changed_slider.original_value = -1
+            for sprite in sprites:
+                sprite.kill()
+                sprite.dirty = 0
+                states_the_callback_left.append(dict(vars(sprite)))
+
+        slider = self._slider()
+        sprites = (slider, slider.slider_knob, slider.text_sprite)
+        slider.on_change = remove
+
+        if how == 'press':
+            slider.on_left_mouse_button_down_event(
+                MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 24), button=1)
+            )
+        elif how == 'drag':
+            slider.dragging = True
+            slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 24)))
+        else:
+            slider.text_sprite.is_active = True
+            slider.text_sprite.text = '42'
+            slider.text_sprite.on_key_down_event(_key_event(key=pygame.K_RETURN, unicode='\r'))
+
+        assert [dict(vars(sprite)) for sprite in sprites] == states_the_callback_left
+        assert [sprite.groups() for sprite in sprites] == [[], [], []]
+
+    def test_value_setter_writes_text_in_the_owners_format(self):
         """Setting the value shows it in hex on the hex tab and ends text editing."""
-        slider = self._slider(parent=_RecordingSliderParent(slider_input_format=HEX_INPUT_FORMAT))
+        slider = self._slider(owner=_SliderOwner(input_format=HEX_INPUT_FORMAT))
         slider.text_sprite.is_active = True
 
         slider.value = 171
@@ -4438,18 +4536,18 @@ class TestSliderSpriteOnTheRealDisplay:
         assert slider.text_sprite.text == 'AB'
         assert slider.text_sprite.is_active is False
 
-    def test_value_setter_writes_decimal_without_a_parent(self):
-        """A slider without a parent shows decimal text."""
+    def test_value_setter_writes_decimal_without_get_input_format(self):
+        """A slider without get_input_format shows decimal text."""
         slider = self._slider()
 
         slider.value = 171
 
         assert slider.text_sprite.text == '171'
 
-    def test_enter_commits_the_typed_text_and_tells_the_parent(self):
-        """Typing digits then Enter sets the value and sends one slider event."""
-        parent = _RecordingSliderParent()
-        slider = self._slider(parent=parent)
+    def test_enter_commits_the_typed_text_and_calls_on_change(self):
+        """Typing digits then Enter sets the value and calls on_change once."""
+        owner = _SliderOwner()
+        slider = self._slider(owner=owner)
         slider.text_sprite.on_left_mouse_button_down_event(
             MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=slider.text_sprite.rect.center, button=1),
         )
@@ -4461,12 +4559,12 @@ class TestSliderSpriteOnTheRealDisplay:
         assert slider.value == 42
         assert slider.original_value == 42
         assert slider.text_sprite.is_active is False
-        assert parent.slider_events == [('R', 42)]
+        assert owner.changed_values() == [('R', 42)]
 
-    def test_invalid_text_is_restored_and_the_parent_is_not_told(self):
-        """Out-of-range text restores the original value and sends no event."""
-        parent = _RecordingSliderParent()
-        slider = self._slider(parent=parent)
+    def test_invalid_text_is_restored_without_calling_on_change(self):
+        """Out-of-range text restores the original value and calls nothing."""
+        owner = _SliderOwner()
+        slider = self._slider(owner=owner)
         slider.value = 7
         slider.original_value = 7
         slider.text_sprite.is_active = True
@@ -4477,7 +4575,7 @@ class TestSliderSpriteOnTheRealDisplay:
         assert slider.value == 7
         assert slider.text_sprite.text == '7'
         assert slider.text_sprite.is_active is False
-        assert parent.slider_events == []
+        assert owner.changed_values() == []
 
     def test_commit_without_a_parent_sets_the_value(self):
         """A slider without a parent still takes committed text."""
@@ -4489,10 +4587,10 @@ class TestSliderSpriteOnTheRealDisplay:
 
         assert slider.value == 9
 
-    def test_click_and_drag_set_the_value_and_tell_the_parent(self):
+    def test_click_and_drag_set_the_value_and_call_on_change(self):
         """A click at the right end gives 255, a drag to the left end gives 0."""
-        parent = _RecordingSliderParent()
-        slider = self._slider(parent=parent)
+        owner = _SliderOwner()
+        slider = self._slider(owner=owner)
 
         slider.on_left_mouse_button_down_event(
             MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(slider.rect.right - 1, 24), button=1),
@@ -4503,21 +4601,21 @@ class TestSliderSpriteOnTheRealDisplay:
         )
         slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(200, 24)))
 
-        assert parent.slider_events == [('R', 255), ('R', 0)]
+        assert owner.changed_values() == [('R', 255), ('R', 0)]
         assert slider.value == 0
         assert slider.slider_knob.rect.x == slider.min_x
 
     def test_click_off_the_slider_changes_nothing(self):
         """A click outside the slider's rect leaves its value and sends no event."""
-        parent = _RecordingSliderParent()
-        slider = self._slider(parent=parent)
+        owner = _SliderOwner()
+        slider = self._slider(owner=owner)
 
         slider.on_left_mouse_button_down_event(
             MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1),
         )
 
         assert slider.dragging is False
-        assert parent.slider_events == []
+        assert owner.changed_values() == []
 
     @pytest.mark.parametrize(
         ('name', 'right_end_color'),

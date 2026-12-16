@@ -34,7 +34,6 @@ from glitchygames.ui.input_settings import gain_input_focus, release_input_focus
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Protocol
 
     from glitchygames.events.base import (
         HashableEvent,
@@ -43,13 +42,8 @@ if TYPE_CHECKING:
         MouseMotionEvent,
         MouseWheelEvent,
     )
-
-    class TextSubmitProtocol(Protocol):
-        """Parent that handles text submission events."""
-
-        def on_text_submit_event(self, text: str) -> None:
-            """Handle text submission events."""
-            ...
+    from glitchygames.scenes import Scene
+    from glitchygames.sprites import Sprite
 
 
 LOG = logging.getLogger('game.ui')
@@ -815,7 +809,25 @@ class Scrollbar:
 
 
 class MultiLineTextBox(BitmappySprite):
-    """A multi-line text box sprite class."""
+    """A multi-line text box sprite class.
+
+    The box tells its owner what happened through the callback it is given, never through a
+    handler looked up on its parent:
+
+    - ``on_submit(text)``: Ctrl+Enter (or Cmd+Enter) was pressed while the box has the focus.
+      ``text`` is the text as the box shows it, wrapped to its width.
+
+    The box gives up the focus and then calls ``on_submit``, and does nothing after it returns, so
+    the callback may remove the box, replace it, or activate it again to keep typing. Without
+    ``on_submit``, Ctrl+Enter changes nothing and the box keeps the focus.
+
+    Moving a game to the callback: the box once looked up ``on_text_submit_event`` on its parent,
+    and no longer does, with no error for a parent that still defines it. Pass it to the box
+    instead: ``on_submit=self.on_text_submit_event``. It is called with a positional argument.
+    Every ``Scene`` has that method (it logs the text), so a box whose parent was a scene gave up
+    the focus at Ctrl+Enter even when the game defined no handler; it now needs an ``on_submit``
+    to do so.
+    """
 
     log = LOG
 
@@ -828,10 +840,26 @@ class MultiLineTextBox(BitmappySprite):
         *,
         name: str | None = None,
         text: str = '',
-        parent: TextSubmitProtocol | None = None,
+        parent: Scene | Sprite | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        on_submit: Callable[[str], None] | None = None,
     ) -> None:
-        """Initialize a MultiLineTextBox."""
+        """Initialize a MultiLineTextBox.
+
+        Args:
+            x: The x coordinate of the box.
+            y: The y coordinate of the box.
+            width: The width of the box.
+            height: The height of the box.
+            name: The name of the box.
+            text: The text to show at first.
+            parent: The scene or widget the box belongs to. The box calls nothing on it: following
+                ``parent`` finds the scene whose cleanup must let go of the focus
+                (glitchygames/testing/input_focus.py).
+            groups: The sprite groups to add the box to.
+            on_submit: Called with the text when it is submitted.
+
+        """
         if groups is None:
             groups = pygame.sprite.LayeredDirty()
 
@@ -854,6 +882,8 @@ class MultiLineTextBox(BitmappySprite):
             groups=groups,
             focusable=True,
         )
+
+        self.on_submit = on_submit
 
         # Store original text for cursor position mapping first
         self._original_text = text
@@ -1475,12 +1505,12 @@ class MultiLineTextBox(BitmappySprite):
         self.dirty = 1
 
     def _handle_ctrl_enter_submit(self) -> None:
-        """Handle Ctrl+Enter to submit text."""
-        if self.parent and hasattr(self.parent, 'on_text_submit_event'):
-            self.parent.on_text_submit_event(self._text)
-            self.is_active = False
-            release_input_focus(holder=self)
-            self.log.debug('Deactivated after submission')
+        """Handle Ctrl+Enter to submit text: give up the focus, then call on_submit."""
+        if self.on_submit is None:
+            return
+        # Before the callback, which may remove this box or give the focus to another
+        self.deactivate()
+        self.on_submit(self._text)
 
     def _handle_shift_arrow(self, event: KeyEvent) -> None:
         """Handle shift+arrow key for text selection."""
