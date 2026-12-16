@@ -126,6 +126,9 @@ every event through, raw `process_event()` scenes included):
   the frame's end, gets its remaining events and is drawn; then the frame loop stops and every scene
   still set up is cleaned up once. Between frames it ends the run at once. Called by a scene played
   in a demo or an instant replay, it ends that playback, and the live game goes on.
+- **During a playback, a live handler ends the run with `stop()`, not `switch_to_scene(None)`.** When
+  a played scene's event handler sets off the live game's own control event handler, `stop()` there
+  ends the player's run, but `switch_to_scene(None)` ends only the playback.
 - **A switch after `unpause()` is made after it.** `game.unpause()`, then `game.game_over()`: the
   game gets its kept input, is resumed, then left. Nothing is drawn in between.
 - **For "Give up" on a pause screen, call `game_over()`**, the game's or the pause screen's own, with
@@ -133,7 +136,9 @@ every event through, raw `process_event()` scenes included):
   `Scene.game_over` tells it the game's class (`GameOverScene.ended_game_class`, which a subclass can
   also set in its body); a `GameOverScene` opened any other way restarts the game shown before it,
   looking behind pause screens, dialogs and other game-over screens. A pause menu that is a plain
-  `Scene` must call the game's `game_over()`: nothing says which game is behind it.
+  `Scene` must call the game's `game_over()`: nothing says which game is behind it. Likewise, a
+  `GameOverScene` you open yourself, leave for an ordinary scene (a high-score table) and return to
+  restarts that scene: use `game_over()`, or set `ended_game_class`.
 - **Every handler of the event still runs after one asks to leave.** If a pause screen's
   `on_left_mouse_button_up_event` calls `unpause()` and its `on_mouse_button_up_event` switches to a
   title scene, the game is resumed, then left for the title.

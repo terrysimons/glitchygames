@@ -3006,9 +3006,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         playing would play on into whatever the process runs next
         (bugs/2026-11-24-pygame-mixer-frees-a-queued-sound-twice.md).
 
-        Inside an event handler it waits until the event is over (``switch_to_scene``). A
-        stop once asked for is never lost to another scene: no switch or unpause asked for in the
-        same event, by this handler or a later one, replaces it.
+        Inside an event handler it waits until the event is over (``switch_to_scene``), except
+        in one the live game runs during a playback, set off by the played scene's event: that one
+        marks the player's run as over at once. A stop once asked for is never lost to another
+        scene: no switch or unpause asked for in the same event, by this handler or a later one,
+        replaces it.
         """
         if self._delivering_event:
             if self.in_playback_scope and live_game_code_running():

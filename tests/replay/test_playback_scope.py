@@ -1073,7 +1073,7 @@ class StoppingSupervisor:
             SceneManager().stop()
 
 
-class StoppingCountingScene(CountingScene):
+class StoppingCountingScene(PostingCountingScene):
     """Ends its run in each of ``stops_in`` by ``stop``; records as a CountingScene does."""
 
     stops_in: ClassVar[frozenset[str]] = frozenset()
@@ -1103,6 +1103,12 @@ class StoppingCountingScene(CountingScene):
         """Stop in the frame's logic."""
         super().dt_tick(dt)
         self.stop_in('dt_tick')
+
+    @override
+    def on_user_event(self: Self, event: HashableEvent) -> None:
+        """Stop in an event handler: the event its own tick posted."""
+        super().on_user_event(event)
+        self.stop_in('event handler')
 
     @override
     def update(self: Self) -> None:
@@ -1155,7 +1161,15 @@ class TestQuitDuringAPlayback:
     @pytest.mark.parametrize('way', ['stop', 'switch to None'])
     @pytest.mark.parametrize(
         'stops_in',
-        [('setup',), ('dt_tick',), ('update',), ('own supervisor',), ('dt_tick', 'update')],
+        [
+            ('setup',),
+            ('event handler',),
+            ('dt_tick',),
+            ('update',),
+            ('own supervisor',),
+            ('dt_tick', 'update'),
+            ('event handler', 'update'),
+        ],
         ids=' and '.join,
     )
     def test_the_playback_scenes_own_stop_ends_the_scope_not_the_game(
