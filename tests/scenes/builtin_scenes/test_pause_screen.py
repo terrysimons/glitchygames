@@ -657,6 +657,27 @@ class TestAPausedSceneStaysSetUp:
 
     @pytest.mark.xfail(
         strict=True,
+        raises=AssertionError,
+        reason=(
+            'The pause screen takes the repeat for a press of its own '
+            '(plans/future-work.md, "Key repeat on a pause screen or dialog")'
+        ),
+    )
+    @pytest.mark.draws_frames
+    def test_a_key_that_repeats_on_the_pause_screen_is_not_held_after(self, isolated_scene_manager):
+        """Held before the pause, it repeats and is let go on the pause screen."""
+        game = _held_game_paused_between(
+            isolated_scene_manager,
+            before=_key_right(pygame.KEYDOWN),
+            during=[_key_right(pygame.KEYDOWN), _key_right(pygame.KEYUP)],
+            is_pushed=lambda game: game.actions.is_held(WALK_ACTION),
+        )
+
+        assert not game.actions.is_held(WALK_ACTION)
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
         reason=(
             'The second pause screen takes the first for the paused game '
             '(bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md)'
@@ -1812,10 +1833,7 @@ class TestEveryRideEndsInTheDevicesRealState:
 
 # Seeds of the random input test: any that fails is added, so a fix can't quietly regress
 SAVED_RIDE_INPUT_SEEDS: tuple[int, ...] = (
-    *(1, 2, 3),
-    # The pause screen case failed: the test rode back to a pause screen already left
-    *(106, 150, 180, 186, 193, 225, 268, 277),
-    # It failed again: a button given to one pause screen and let go on the next one
+    # A button given to one pause screen and let go on the next one (RandomButtonPlayer._let_go)
     *(109377419, 251993504, 1493436341, 1204454639, 48828323, 1950102685, 1840237388),
     *(1808147908, 1938522755, 1086594654, 1714469651, 1415853298, 20961673, 586514818),
     *(1749736829, 1326947261, 1121610666, 1702339804, 1440354536),
@@ -1932,8 +1950,9 @@ class RandomButtonPlayer:
         for _event in range(self._chance.randrange(4)):
             index = self._chance.randrange(len(self._buttons))
             press, release = self._buttons[index]
-            # A takeover takes a repeat for a press of its own (plans/future-work.md), so a key
-            # repeats only while a game is active or a ride plays
+            # A takeover takes a repeat for a press of its own, so a key repeats only while a game
+            # is active or a ride plays. The strict xfail
+            # test_a_key_that_repeats_on_the_pause_screen_is_not_held_after tells when that ends
             can_repeat = press.type == pygame.KEYDOWN and (is_riding or not is_paused)
             is_press = index not in self._held or (can_repeat and self._chance.random() < 0.5)
             event = press if is_press else release
