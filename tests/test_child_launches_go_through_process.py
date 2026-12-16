@@ -5,8 +5,13 @@ reaped, however the wait ends (bugs/2026-11-20-process-stop-tests-failed-under-l
 ``subprocess.run`` answers Ctrl-C with SIGKILL and no wait, and ``glitchygames record-trace``
 exited with its game a zombie). A direct ``subprocess.run`` or ``Popen`` elsewhere would bring
 that back, so this fails on any call that starts a process (``subprocess``'s, ``os``'s spawns,
-forks and execs, ``asyncio``'s subprocesses) in a tracked Python file outside the tests, unless
+forks and execs, ``asyncio``'s subprocesses, ``multiprocessing``'s workers and the pool of
+``concurrent.futures``) in a tracked Python file outside the tests, unless
 it is in ALLOWED_LAUNCHES with its reason.
+
+``process.py`` starts no ``multiprocessing`` worker, so one is always an allowance: its target must
+call ``process.end_with_the_parent`` first, or a killed parent leaves it running
+(bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md).
 
 The tests (``tests/``, each member's ``tests/``) start processes as they need to; the AI service
 (``services/ai-service/``) is its own project that shares no code with the engine.
@@ -27,7 +32,13 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 GIT_TIMEOUT_SECONDS = 60
 # The modules whose process-starting calls are looked for
-WATCHED_MODULES = frozenset({'subprocess', 'os', 'asyncio'})
+WATCHED_MODULES = frozenset({
+    'subprocess',
+    'os',
+    'asyncio',
+    'multiprocessing',
+    'concurrent.futures',
+})
 # The calls that start a process
 LAUNCHING_CALLS = frozenset({
     'subprocess.run',
@@ -61,6 +72,12 @@ LAUNCHING_CALLS = frozenset({
     'os.execvpe',
     'asyncio.create_subprocess_exec',
     'asyncio.create_subprocess_shell',
+    'multiprocessing.Process',
+    'multiprocessing.Pool',
+    'multiprocessing.Manager',
+    # Its result has each of the three
+    'multiprocessing.get_context',
+    'concurrent.futures.ProcessPoolExecutor',
 })
 # Where tracked Python files may start processes their own way: the tests, and the AI service
 UNSCANNED_GLOBS = ('tests/**', 'src/*/*/tests/**', 'services/**')
@@ -69,6 +86,10 @@ ALLOWED_LAUNCHES: dict[str, tuple[frozenset[str], str]] = {
     'src/glitchygames/process.py': (
         frozenset({'subprocess.run', 'subprocess.Popen'}),
         'the launchers themselves, start_command, and its one ps listing',
+    ),
+    'src/apps/bitmappy/src/bitmappy/ai_manager.py': (
+        frozenset({'multiprocessing.Process'}),
+        'the AI worker, which ends with the editor (ai_worker.run_ai_worker_process)',
     ),
     'ansible/roles/ai_service/files/smoke_test.py': (
         frozenset({'subprocess.run', 'subprocess.Popen'}),
@@ -106,6 +127,11 @@ LAUNCHING_SOURCE = (
     'sp.Popen(["game"])\n'
     'run_it(["game"])\n'
     'os.system("game")\n'
+    'import multiprocessing\n'
+    'from concurrent.futures import ProcessPoolExecutor\n'
+    'multiprocessing.Process(target=print)\n'
+    'multiprocessing.get_context("spawn").Process(target=print)\n'
+    'ProcessPoolExecutor()\n'
 )
 
 
@@ -200,6 +226,9 @@ def test_a_launch_is_found_however_it_is_imported():
         (4, 'subprocess.Popen'),
         (5, 'subprocess.run'),
         (6, 'os.system'),
+        (9, 'multiprocessing.Process'),
+        (10, 'multiprocessing.get_context'),
+        (11, 'concurrent.futures.ProcessPoolExecutor'),
     ]
 
 
@@ -220,8 +249,16 @@ def test_a_launch_outside_the_allowances_is_refused_and_one_inside_is_not(tmp_pa
             '4: subprocess.Popen',
             '5: subprocess.run',
             '6: os.system',
+            '9: multiprocessing.Process',
+            '10: multiprocessing.get_context',
+            '11: concurrent.futures.ProcessPoolExecutor',
         ],
-        'src/glitchygames/process.py': ['6: os.system'],
+        'src/glitchygames/process.py': [
+            '6: os.system',
+            '9: multiprocessing.Process',
+            '10: multiprocessing.get_context',
+            '11: concurrent.futures.ProcessPoolExecutor',
+        ],
     }
 
 

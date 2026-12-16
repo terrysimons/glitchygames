@@ -1,18 +1,20 @@
 """tests/child_process_guard.py: a test that leaves a process running fails, and it is stopped.
 
-The guard records every child a test starts (``subprocess.Popen``) and, at the test's teardown,
-finds each one still running, every process in a group one of them leads, and every
-descendant of either; it kills them and names them. The decisions are checked on a listing
+The guard records every child a test starts (``subprocess.Popen``, ``multiprocessing``) and, at the
+test's teardown, finds each one still running, every process in a group one of them leads, and
+every descendant of either; it kills them and names them. The decisions are checked on a listing
 given to them; the guard itself on real processes (POSIX: process groups).
 """
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - the guard records real children; these start them
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -255,6 +257,38 @@ class TestChildProcessGuard:
 
         assert [process.pid for process in leftovers] == [child.pid]
         assert zombie_pid not in [process.pid for process in leftovers]
+
+    def test_a_multiprocessing_worker_left_running_is_stopped_and_named(self):
+        """``multiprocessing`` starts it without ``subprocess``, so no ``Popen`` is seen."""
+        spawn = multiprocessing.get_context('spawn')
+        earlier = spawn.Process(target=time.sleep, args=(SLEEP_SECONDS,))
+        left_behind = spawn.Process(target=time.sleep, args=(SLEEP_SECONDS,))
+        guard = ChildProcessGuard()
+        try:
+            earlier.start()
+            guard.start_recording()
+            left_behind.start()
+
+            leftovers = guard.stop_leftovers()
+
+            assert [process.pid for process in leftovers] == [left_behind.pid]
+            assert left_behind.exitcode == -signal.SIGKILL
+            # Started before the guard: not the test's
+            assert earlier.is_alive()
+        finally:
+            for worker in (earlier, left_behind):
+                if worker.pid is not None:
+                    worker.kill()
+                    worker.join()
+
+    def test_a_multiprocessing_worker_that_ended_is_no_leftover(self):
+        guard = ChildProcessGuard()
+        guard.start_recording()
+        worker = multiprocessing.get_context('spawn').Process(target=print)
+        worker.start()
+        worker.join()
+
+        assert guard.stop_leftovers() == []
 
     def test_a_session_child_and_its_grandchild_left_running_are_stopped_and_named(self, tmp_path):
         guard = ChildProcessGuard()

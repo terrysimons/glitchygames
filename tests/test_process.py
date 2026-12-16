@@ -705,6 +705,68 @@ def test_a_start_off_the_main_thread_is_refused_whatever_this_process_ignores(
     popen.assert_not_called()
 
 
+class StandInParent:
+    """A parent that ends when the test says so."""
+
+    def __init__(self) -> None:
+        """Start running."""
+        self.has_ended = threading.Event()
+
+    def join(self) -> None:
+        """Wait until it has ended."""
+        self.has_ended.wait()
+
+
+class TestEndWithTheParent:
+    """A child ends once its parent has, and not before.
+
+    The end itself, with real processes, is tested with the one child that uses it: Bitmappy's AI
+    worker (TestRealWorker in test_bitmappy_ai_manager.py).
+    """
+
+    def test_the_process_ends_once_its_parent_has(self):
+        parent = StandInParent()
+        ended_with = []
+
+        waiting = process.end_with_the_parent(parent=parent, end_this_process=ended_with.append)
+        ended_while_the_parent_ran = list(ended_with)
+        parent.has_ended.set()
+        waiting.join(timeout=WAIT_SECONDS)
+
+        assert ended_while_the_parent_ran == []
+        assert ended_with == [process.PARENT_ENDED_EXIT_STATUS]
+
+    def test_waiting_does_not_keep_the_process_from_exiting(self):
+        """A normal quit: the child exits while its parent still runs."""
+        parent = StandInParent()
+
+        waiting = process.end_with_the_parent(parent=parent, end_this_process=lambda _status: None)
+        is_daemon = waiting.daemon
+        parent.has_ended.set()
+        waiting.join(timeout=WAIT_SECONDS)
+
+        assert is_daemon
+
+    def test_the_parent_is_the_one_multiprocessing_knows(self, mocker):
+        parent = StandInParent()
+        parent.has_ended.set()
+        mocker.patch.object(process.multiprocessing, 'parent_process', return_value=parent)
+        ended_with = []
+
+        process.end_with_the_parent(end_this_process=ended_with.append).join(timeout=WAIT_SECONDS)
+
+        assert ended_with == [process.PARENT_ENDED_EXIT_STATUS]
+
+    def test_a_process_of_its_own_is_refused(self):
+        """A game, the editor or a page: nothing multiprocessing started, as this process."""
+        threads_before = threading.active_count()
+
+        with pytest.raises(process.NotAChildProcessError, match='is not one'):
+            process.end_with_the_parent()
+
+        assert threading.active_count() == threads_before
+
+
 class StandInGroup:
     """``os.killpg`` for a stand-in child's process group, answering as a real group does.
 
