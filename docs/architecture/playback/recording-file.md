@@ -55,7 +55,7 @@ bool}` for every sprite in the scene's `all_sprites`, in draw order (`sample_sce
 | `event_batches` | every read of SDL's queue in the frame, empty ones too, in order, with each event's `origin` (driver rule 2) | `pump_events` door |
 | `input_changes` | the polled input (keys held, mouse, pads) as changes since the previous frame (driver rule 5) | `input_snapshot` door |
 | `control_events` | the supervisor's actions in the frame (`src/glitchygames/supervision.py`), compared at the end of the frame (driver rule 8) | `end_frame` |
-| `scene_start` | how a scene began (its arguments, random states and frame clock), so in-game playback can rebuild it (`src/glitchygames/scene_start.py`) | playback scopes |
+| `scene_start` | how a scene began (its arguments, random states and frame clock), so in-game playback can rebuild it (`src/glitchygames/scene_start.py`). Its `first_logic_frame` has `presses_dropped_before` only when a key or button was still down whose press a transition dropped. An engine from before that field plays the whole run, but refuses to start a demo or instant replay at such a scene, with a warning (it accepts no field it does not know there) | playback scopes |
 | `scene`, `sprites` | what the frame drew, sampled: the comparison's fingerprint of the frame (driver rule 8) | `end_frame` |
 | `measurement_runs` | each run's provenance (machine, paced or not, versions, commit, machine state) and its summary (`src/glitchygames/recording_history.py`) | `glitchygames report`, `measure` |
 | `content_hash`, `processing_seconds` | per frame, newest run first: what the frame did and how long its work took, per run | `report`, the ledger |

@@ -241,9 +241,38 @@ local branches are deleted. The decisions made on the way, for the record:
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
   transition delivers it, or nothing.
-- **A press made and let go during a transition reaches the new scene as a lone release** (found
-  2026-12-15, older than the latest-value rule): a click during a fade ticks a checkbox in the new
-  scene. The sibling of the item above; decide them together (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
+- ~~**A press made and let go during a transition reaches the new scene as a lone release**~~ Fixed
+  2026-12-16 (the owner): a transition drops the release of a press it dropped (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md). Left open
+  there, for the owner:
+  - Widgets act on a release alone: a `CheckboxSprite` ticks on any left button release over it.
+  - A finger or touchpad press made during a transition still arrives as a lone release (`FINGERUP`
+    reproduced; `CONTROLLERTOUCHPADUP` by reading).
+  - A key pressed and let go during a demo or instant replay reaches the live game as a lone release at
+    its end (reproduced): the playback scope drops the press and holds the release.
+- **Key repeat on a pause screen or dialog leaves the game's key held** (found 2026-12-16, reproduced): a
+  takeover takes the repeat of a key the game held for a press of its own, so it never keeps the
+  release, and the game walks on after the resume. It needs `pygame.key.set_repeat` on, which a focused
+  text input turns on. A strict xfail in `tests/scenes/builtin_scenes/test_pause_screen.py`:
+  `test_a_key_that_repeats_on_the_pause_screen_is_not_held_after`.
+  - The better design, as its own item: one record in the scene manager of who was given each press that
+    is still down (nobody, a takeover or a scene), in place of `PressesAroundTransitions` and the
+    takeover's own set. A repeat never lowers the holder (a scene over a takeover over nobody), and
+    `keep_input_for_scene_behind` keeps every release but one whose press only a takeover was given.
+    Tried 2026-12-16: it fixes this fault.
+  - It would also stop a lone release: pressed on one pause screen and let go on the next one, a button's
+    release is kept for the game, which never had the press. The random ride test models that fault, so
+    its 19 saved seeds fail until `RandomButtonPlayer._let_go` changes.
+  - 32 `pushed-during` cases of `TestEveryHandBackEndsInTheDevicesRealState` fail with it. They send a
+    press, a release and a press of a key or button the game already holds, and expect the first press and
+    the release to be the takeover's, so the game still holds it. They would have to say: for a key, the
+    first press is a repeat, and the release lets the game's key go; a mouse, joystick or controller button
+    is not down before the takeover, as no device presses one twice. The owner decides.
+- **A key that repeats in a ride ends a demo early** (found 2026-12-16 in review, reproduced; new with the
+  fix above): held since before the scene the playback starts at, it repeats in a ride that scene
+  starts. The playback does not know it was held, so it drops the release the live scene got, and
+  diverges. The scene's start would have to hold the keys held then too.
+- **A pause screen over a pause screen never resumes the game** (found 2026-12-16, reproduced, a strict
+  xfail): bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md.
 - ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run
   on the same scene manager**~~ Fixed 2026-12-16: `SceneManager.begin_run` clears it, with the
   leftover transition (`test_a_run_ended_during_a_transition_leaves_no_motion_for_the_next_run`).

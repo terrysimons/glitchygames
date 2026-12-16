@@ -9,10 +9,11 @@ Usage:
 
     self.transition_to(next_scene, FadeTransition(duration=0.5))
 
-Input while a transition plays: keys and buttons pressed then do nothing, and ones let go are
-released in the new scene at once. A stick, trigger or hat still pushed as it ends acts in the
-new scene from its first frame (docs/architecture/event_system.md, "What an arriving scene
-receives after a transition").
+Input while a transition plays: keys and buttons pressed then do nothing, nor does letting them
+go, then or later. Ones held since before are released in the new scene at once. A stick, trigger
+or hat still pushed as it ends acts in the new scene from its first frame. Polled input
+(``current_input()``) is the device's own state throughout: a key pressed then reads as down
+(docs/architecture/event_system.md, "What an arriving scene receives after a transition").
 """
 
 from glitchygames.transitions.base import Transition, TransitionState

@@ -66,9 +66,11 @@ from glitchygames.state import open_saves
 from glitchygames.state.manager import DiskSaveManager
 from glitchygames.supervision import BREAKPOINT_KIND
 from glitchygames.tracing import read_trace_result, write_trace
+from glitchygames.transitions import FadeTransition
 from tests.replay.playback_fixtures import (
     COUNTING_SAVE_NAMESPACE,
     COUNTING_SAVE_SLOT,
+    TEST_FADE_SECONDS,
     CountingScene,
     InputReadingScene,
     KeyReleaseCountingScene,
@@ -1564,8 +1566,40 @@ def scope_frames(*, manager: GoldenTraceSceneManager) -> Iterator[PlaybackSource
         step(manager)
 
 
+class KeyReleaseInstantScene(KeyReleaseCountingScene):
+    """Offers instant replay, and moves its marker per key release (an extra one diverges)."""
+
+    INSTANT_REPLAY_SECONDS: ClassVar[float | None] = INSTANT_REPLAY_TEST_SECONDS
+
+
 class TestInstantReplay:
     """SceneManager.instant_replay(): fast-forward, show the last seconds, return."""
+
+    @pytest.mark.draws_frames
+    def test_a_key_pressed_in_the_ride_to_the_scene_is_let_go_unseen_in_the_replay_too(self):
+        """The journal holds the release and not the press: the scene's start says it is dropped.
+
+        bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md
+        """
+        with running_scene(CountingScene) as manager:
+            leaving_scene = active_counting_scene(manager)
+            live_scene = KeyReleaseInstantScene(options=leaving_scene.options)
+            leaving_scene.transition_to(live_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+            step(manager)
+            step(manager, press(pygame.K_RIGHT))
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS))
+            if manager.active_scene is not live_scene or manager._active_transition is not None:
+                pytest.fail('The ride is not over')
+            row_before = live_scene.marker.rect.y
+            step(manager, release(pygame.K_RIGHT))
+            step(manager)
+            assert live_scene.marker.rect.y == row_before
+
+            assert manager.instant_replay()
+            step(manager, frames=INSTANT_LIVE_FRAMES)
+            outcome = manager.last_playback_outcome
+            assert outcome is not None
+            assert outcome.reason == 'end_of_recording'
 
     @pytest.mark.draws_frames
     def test_instant_replay_shows_the_last_seconds_and_returns(self, mocker: MockerFixture):
