@@ -226,6 +226,14 @@ local branches are deleted. The decisions made on the way, for the record:
   mouse press takes the keyboard focus. With a value typed and not committed, A paints with the old
   color, and the box goes on showing the typed text; with a name being typed, A selects a frame or
   paints and the name stays open. Decide whether a controller's button should commit, as a press does.
+  - Closing the window commits neither box (run 2026-12-16), and the typed text is no unsaved change.
+    With nothing else unsaved the editor quits without asking, and the name or value is lost. With
+    other changes it asks; canceling leaves the box open with its text. Decide both together.
+- **A right-button drag can leave two text boxes open in Bitmappy** (found 2026-12-16 in review,
+  reproduced): press the right button on the name being typed, or in the slider box being edited, and
+  let go on another strip's name. The release opens that strip's rename box
+  (`FilmStripSprite.on_right_mouse_button_up_event`), but only a press takes the keyboard focus, so
+  both have it and the keys go to only one of them. The next click elsewhere ends both.
 - **The film strip's rename box lets keys through, and Tab does not commit** (found 2026-12-16,
   reproduced): a slider's box takes every key and commits on Enter, the keypad's Enter and Tab.
   While a name is typed, the keypad's Enter and Tab do nothing, Ctrl+Z undoes a step, and the up and

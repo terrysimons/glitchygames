@@ -205,7 +205,13 @@ class _RenamingEditor(UndoingEditor):
         self.click(self.label_position(animation))
         assert self.renaming() == {animation: ''}
         for character in name:
-            self.press_key(pygame.key.key_code(character))
+            key = ord(character)
+            self.run_frame(
+                *(
+                    pygame.event.Event(event_type, key=key, mod=0, unicode=character, scancode=0)
+                    for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+                )
+            )
 
     def renaming(self) -> dict[str, str]:
         """What is typed in every rename box open, by animation."""
@@ -358,7 +364,9 @@ class TestAClickElsewhereEndsARename:
         """An empty, unchanged or used name closes the box and adds no undo step, both ways."""
         editor = renaming_editor
         steps_before = editor.undo_steps()
+        shown_before = editor.label_on_screen('strip_1')
         editor.type_name(name)
+        assert editor.label_on_screen('strip_1') != shown_before
 
         if way == 'Enter':
             editor.press_and_settle(pygame.K_RETURN)
@@ -369,6 +377,25 @@ class TestAClickElsewhereEndsARename:
         assert editor.renaming() == {}
         assert editor.focused_sprites() == []
         assert editor.undo_steps() == steps_before
+        assert editor.label_on_screen('strip_1') == shown_before
+
+    @pytest.mark.parametrize('way', ['Enter', 'a click elsewhere'])
+    @pytest.mark.parametrize(
+        ('typed', 'name'), [(' run ', 'run'), (' ', 'strip_1')], ids=['around a name', 'alone']
+    )
+    def test_the_spaces_around_a_name_are_dropped(self, renaming_editor, way, typed, name):
+        """The name is what is between the spaces; spaces alone are an empty name."""
+        editor = renaming_editor
+        editor.type_name(typed)
+        assert editor.renaming() == {'strip_1': typed}
+
+        if way == 'Enter':
+            editor.press_and_settle(pygame.K_RETURN)
+        else:
+            editor.click(editor.empty_place())
+
+        assert editor.names() == [name, 'strip_2']
+        assert editor.renaming() == {}
 
     def test_the_click_still_paints_and_undo_takes_one_step_at_a_time(self, renaming_editor):
         """The rename is one step and the pixel the next; undo and redo repeat both."""
@@ -447,9 +474,11 @@ class TestAClickElsewhereEndsARename:
     def test_escape_still_cancels_and_a_click_then_renames_nothing(self, renaming_editor):
         """Escape drops what was typed for good."""
         editor = renaming_editor
+        shown_before = editor.label_on_screen('strip_1')
         editor.type_name('run')
 
         editor.press_and_settle(pygame.K_ESCAPE)
+        assert editor.label_on_screen('strip_1') == shown_before
         editor.click(editor.empty_place())
 
         assert editor.names() == ['strip_1', 'strip_2']
