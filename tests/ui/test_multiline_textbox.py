@@ -1331,6 +1331,7 @@ def test_on_submit_may_switch_scenes(switch, box_keeps_typing):
     modifiers_before = pygame.key.get_mods()
     with golden_game(scene_class=_ChatScene, random_seed=1) as manager:
         chat = manager.active_scene
+        assert isinstance(chat, _ChatScene)
         seen_in_the_callback = []
 
         def submit(text):
