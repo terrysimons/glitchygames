@@ -2181,7 +2181,8 @@ game_class = getattr(importlib.import_module(settings['module']), settings['scen
 from glitchygames.engine import GameEngine
 from glitchygames.recording import post_input_event
 
-sys.argv = [settings['command']]
+# The flag is the tests' own: boot.py gives the game its command alone
+sys.argv = [settings['command'], '--no-unhandled-events']
 ticks = []
 
 
