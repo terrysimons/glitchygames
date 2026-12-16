@@ -647,6 +647,42 @@ def test_a_second_transition_does_not_repeat_the_first_ones_motion():
         assert ArrivalScene.motions == [(pygame.CONTROLLER_AXIS_LEFTX, 0.5)]
 
 
+class HatLeavingArrivalScene(ArrivalScene):
+    """An arriving scene that leaves at the first hat motion, and looks which scene is active."""
+
+    NAME = 'Hat Leaving Arrival'
+
+    def __init__(self: Self, options: dict[str, Any] | None = None, groups: Any = None) -> None:
+        """Make the scene it leaves for."""
+        super().__init__(options=options, groups=groups)
+        self.next_level = ArrivalScene(options=options)
+        self.active_scene_after_asking: object = None
+
+    @override
+    def on_joy_hat_motion_event(self: Self, event: Any) -> None:
+        """Ask for the next scene, then note the active one."""
+        super().on_joy_hat_motion_event(event)
+        assert self.scene_manager is not None
+        self.scene_manager.switch_to_scene(self.next_level)
+        self.active_scene_after_asking = self.scene_manager.active_scene
+
+
+@pytest.mark.draws_frames
+def test_a_switch_asked_for_by_a_held_motion_waits_for_that_motions_end():
+    """Held motion is an event like any other: scenes change after it, never during it."""
+    with running_game(DepartureScene, with_joystick=True) as manager:
+        departure = manager.active_scene
+        assert isinstance(departure, DepartureScene)
+        arrival = HatLeavingArrivalScene(options=departure.options)
+        departure.transition_to(arrival, FadeTransition(duration=TEST_FADE_SECONDS))
+        step_until_transition_starts(manager)
+        step(manager, hat((0, 1)))
+        step_until_transition_ends(manager)
+
+        assert arrival.active_scene_after_asking is arrival
+        assert manager.active_scene is arrival.next_level
+
+
 class RunEndingArrivalScene(ArrivalScene):
     """An arriving scene that ends the run at the first hat motion it gets."""
 

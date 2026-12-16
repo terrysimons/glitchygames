@@ -35,6 +35,7 @@ from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
 from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
+from glitchygames.ui.buttons import CheckboxSprite
 from glitchygames.ui.dialogs import (
     ConfirmationChoice,
     ConfirmationDialogScene,
@@ -1758,6 +1759,86 @@ class TestEveryRideEndsInTheDevicesRealState:
             ('ControllerAxisMotion', CONTROLLER_STICK_FULL_RIGHT),
         ]
 
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('is_controller_layer_first', [False, True])
+    def test_a_mapped_pads_motion_arrives_before_its_removal_on_either_layer(
+        self, isolated_scene_manager, is_controller_layer_first
+    ):
+        """A mapped pad is removed on both layers: the first removal brings its motion."""
+        removals = _removal_of(descriptor=STAND_IN_PAD)
+        if is_controller_layer_first:
+            removals.reverse()
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = HeldInputGame(options=game.options)
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=arriving,
+            during=[_controller_stick_x(CONTROLLER_STICK_FULL_RIGHT), *removals],
+        )
+
+        assert arriving.arrivals == [
+            ('ControllerAxisMotion', CONTROLLER_STICK_FULL_RIGHT),
+            ('device removed', STAND_IN_PAD.instance_id),
+        ]
+
+
+# A press made during a ride is dropped, but its release is delivered
+LONE_RELEASE_AFTER_A_RIDE = pytest.mark.xfail(
+    strict=True,
+    reason='bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md',
+)
+
+
+class TestAPressMadeAndLetGoDuringARide:
+    """Nothing of a press made and let go during a ride should act in the scenes after it."""
+
+    @LONE_RELEASE_AFTER_A_RIDE
+    @pytest.mark.draws_frames
+    def test_a_click_does_not_tick_the_arriving_scenes_checkbox(self, isolated_scene_manager):
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = Scene(options=game.options)
+        checkbox = CheckboxSprite(x=0, y=0, width=10, height=10, groups=arriving.all_sprites)
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=arriving,
+            during=[
+                _left_mouse_button(pygame.MOUSEBUTTONDOWN),
+                _left_mouse_button(pygame.MOUSEBUTTONUP),
+            ],
+        )
+
+        assert not checkbox.checked
+
+    @LONE_RELEASE_AFTER_A_RIDE
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('rides_to_the_pause_screen', [False, True])
+    @pytest.mark.parametrize(
+        'kind_name', ['key', 'mouse-button', 'joystick-button', 'controller-button']
+    )
+    def test_the_game_gets_nothing(
+        self, isolated_scene_manager, kind_name, rides_to_the_pause_screen
+    ):
+        """Neither the game ridden to, nor the one behind the pause screen ridden to."""
+        press, release, *_rest = INPUT_KINDS[kind_name].pushed_during
+        game = _start_held_input_game(isolated_scene_manager)
+        receiving = game if rides_to_the_pause_screen else HeldInputGame(options=game.options)
+        screen = PauseScene(options=game.options)
+        receiving.arrivals.clear()
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=screen if rides_to_the_pause_screen else receiving,
+            during=[press, release],
+        )
+        if rides_to_the_pause_screen:
+            _resume_from_the_pause_screen(isolated_scene_manager, screen)
+        if isolated_scene_manager.active_scene is not receiving:
+            pytest.fail('The game is not active after the ride')
+
+        assert receiving.arrivals == []
+
 
 class TestARideAroundAPause:
     """A ride and a takeover each hand input on: each value arrives once, the latest last."""
@@ -1850,6 +1931,8 @@ class TestARideAroundAPause:
         assert isolated_scene_manager.active_scene is dialog
 
         step_until_transition_ends(isolated_scene_manager)
+        # The ride is over before its motion is delivered, so the first one hands back
+        assert isolated_scene_manager.active_scene is game
         step(isolated_scene_manager)
 
         assert isolated_scene_manager.active_scene is game

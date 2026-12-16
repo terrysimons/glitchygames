@@ -588,7 +588,7 @@ def hold_latest_control[HeldEventT: EventWithFields](
     One rule for every scene that gets the player's input back after another had it: a playback
     scope's held events (``held_live_events``, each with its origin) and the input a scene keeps
     while another scene takes over (``Scene.keep_input_for_scene_behind``) or a transition plays
-    (``SceneManager._process_transition_events``), where every entry is the player's
+    (``SceneManager._takes_event_during_transition``), where every entry is the player's
     (``EXTERNAL_ORIGIN``).
 
     Args:
