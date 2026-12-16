@@ -720,19 +720,19 @@ def test_a_run_ended_by_a_held_motion_delivers_no_more():
 @pytest.mark.parametrize(
     ('event', 'is_discarded'),
     [
-        # Controller axis values are raw SDL ints: 4000 / 32767 = 0.12 is inside the deadzone
-        (pygame.event.Event(pygame.CONTROLLERAXISMOTION, axis=0, value=4000), False),
+        # Near rest or pushed, a motion waits: only the game knows what its value means
+        (pygame.event.Event(pygame.CONTROLLERAXISMOTION, axis=0, value=4000), True),
         (pygame.event.Event(pygame.CONTROLLERAXISMOTION, axis=0, value=-32767), True),
-        (pygame.event.Event(pygame.JOYAXISMOTION, axis=0, value=-0.1), False),
+        (pygame.event.Event(pygame.JOYAXISMOTION, axis=0, value=-0.1), True),
         (pygame.event.Event(pygame.JOYAXISMOTION, axis=0, value=0.5), True),
-        (pygame.event.Event(pygame.JOYHATMOTION, hat=0, value=(0, 0)), False),
+        (pygame.event.Event(pygame.JOYHATMOTION, hat=0, value=(0, 0)), True),
         (pygame.event.Event(pygame.JOYHATMOTION, hat=0, value=(-1, 0)), True),
         (pygame.event.Event(pygame.KEYDOWN, key=pygame.K_a), True),
         (pygame.event.Event(pygame.KEYUP, key=pygame.K_a), False),
     ],
 )
-def test_neutral_motion_is_delivered_and_other_presses_discarded(event, is_discarded):
-    """Axis motion inside DEFAULT_DEADZONE and a centred hat are releases, not presses."""
+def test_motion_of_any_value_and_presses_are_not_delivered_at_once(event, is_discarded):
+    """The event's type decides, never an axis's or hat's value; a key's release is delivered."""
     assert is_discarded_during_transition(event) is is_discarded
 
 

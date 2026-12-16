@@ -62,11 +62,15 @@
   rode and got the same input, but for the presses made during the ride and their releases
   (`TestEveryRideEndsInTheDevicesRealState`, same file): every input kind and a joystick-layer trigger;
   let go, pushed and unplugged; riding to another game, to the pause screen and back from it.
-- **Tests changed**: two pinned the old rule, and the owner approved changing them.
+- **Tests changed**: three pinned the old rule, and the owner approved changing them.
   `test_stick_pushed_during_transition_is_discarded` is now
   `test_stick_pushed_during_transition_acts_on_arrival`. The second half of
   `test_hat_centred_during_transition_is_delivered_and_pushed_hat_discarded` is now
   `test_hat_moved_during_transition_ends_where_it_was_left`.
+  `test_neutral_motion_is_delivered_and_other_presses_discarded` is now
+  `test_motion_of_any_value_and_presses_are_not_delivered_at_once`: its two rows of motion near 0.0
+  and its centered hat are no longer delivered at once. `is_discarded_during_transition` now looks at
+  the event's type only.
 - **Known limits**:
   - An instant replay or demo that begins at a scene entered with a control pushed diverges and ends
     early, because the recorded scene start does not hold what the ride delivered. The live game is

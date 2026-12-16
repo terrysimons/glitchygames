@@ -34,7 +34,6 @@ from glitchygames.events.mouse import (
 )
 from glitchygames.exit_codes import BUG_REPORT_HINT
 from glitchygames.game_frames import game_frame_clock, restart_game_frame_clock
-from glitchygames.input.action_map import DEFAULT_DEADZONE, normalized_axis_value
 from glitchygames.input.input_devices import (
     InputDevices,
     recorded_devices,
@@ -160,12 +159,6 @@ TRANSITION_DISCARDED_EVENT_TYPES: frozenset[int] = frozenset({
 })
 
 
-# Axis motions whose value is neutral (a stick back at rest) are releases
-_AXIS_MOTION_EVENT_TYPES: frozenset[int] = frozenset({
-    pygame.JOYAXISMOTION,
-    pygame.CONTROLLERAXISMOTION,
-})
-_HAT_CENTERED: tuple[int, int] = (0, 0)
 _DEVICE_REMOVED_EVENT_TYPES: frozenset[int] = frozenset({
     pygame.JOYDEVICEREMOVED,
     pygame.CONTROLLERDEVICEREMOVED,
@@ -173,29 +166,20 @@ _DEVICE_REMOVED_EVENT_TYPES: frozenset[int] = frozenset({
 
 
 def is_discarded_during_transition(event: pygame.event.Event) -> bool:
-    """Report whether a transition frame drops this event.
+    """Report whether a transition frame keeps this event from the scene, by its type alone.
 
-    Presses and motion (TRANSITION_DISCARDED_EVENT_TYPES) are dropped. The engine never asks this
-    about stick, trigger or hat motion: ``SceneManager._takes_event_during_transition`` holds it
-    first, whatever its value. Asked directly, this still calls motion near 0.0 a release, which
-    is wrong for a trigger on the joystick layer (it rests at -1.0); removing that check waits for
-    the owner (plans/future-work.md).
+    True for presses and motion (``TRANSITION_DISCARDED_EVENT_TYPES``). Stick, trigger and hat
+    motion is not lost: ``SceneManager._takes_event_during_transition`` holds its latest value for
+    the transition's end before it asks this.
 
     Args:
         event: A raw pygame event.
 
     Returns:
-        True if the event is dropped, False if it is delivered.
+        True if the event is not delivered while the transition plays, False if it is.
 
     """
-    if event.type not in TRANSITION_DISCARDED_EVENT_TYPES:
-        return False
-    if event.type in _AXIS_MOTION_EVENT_TYPES:
-        position = normalized_axis_value(event_type=event.type, value=event.value)
-        return abs(position) >= DEFAULT_DEADZONE
-    if event.type == pygame.JOYHATMOTION:
-        return tuple(event.value) != _HAT_CENTERED
-    return True
+    return event.type in TRANSITION_DISCARDED_EVENT_TYPES
 
 
 # A scene that takes over and hands back (Scene.PAUSES_PREVIOUS_SCENE: the pause screen, the
