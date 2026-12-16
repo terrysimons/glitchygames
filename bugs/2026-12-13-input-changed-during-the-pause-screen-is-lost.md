@@ -159,7 +159,9 @@
   - The waiting scene gets them once, through `Scene.receive_input_kept_while_away`, which
     ends the registration and takes what was kept before delivering it, in arrival order
     (device changes in their place, so nothing of a device comes after its removal).
-    `Scene.unpause()` calls it before `switch_to_scene(self)`; `SceneManager._unpause_scene`
+    `Scene.unpause()` calls it before `switch_to_scene(self)` (since 2026-12-15 through
+    `SceneManager.unpause_scene`, which in an event handler does both once the event is over);
+    `SceneManager._unpause_scene`
     calls it for a dialog that switches back itself or a transition back, naming the takeover
     it leaves, so after `unpause()` it delivers nothing, even when a delivered event asked for
     a new takeover (which registered anew and keeps its own). A kept mouse release reaches the

@@ -230,6 +230,19 @@ local branches are deleted. The decisions made on the way, for the record:
   Measured: an input dialog opened over another dialog quits this way when Escape takes it back to
   the first one (no workspace app opens one so). The games' own `next_scene` switches on a press are
   not swept.
+- **A scene change asked for by a kept release is lost** (found 2026-12-15 in review; older than
+  `SceneManager.deliver_event`): a key is held, a takeover opens, the key is let go there, and the
+  takeover closes. The release is delivered during the hand-back, and if the game's release handler
+  calls `switch_to_scene` for another scene, the hand-back overwrites it. Reproduced with RIGHT held:
+  - the pause screen, resumed in an event (`unpause()`): the game resumes and the other scene is
+    never set up (pinned by `test_a_switch_a_kept_release_asks_for_is_not_made`). Outside an event,
+    and before 2026-12-15 always: the game is cleaned up, the other scene set up and cleaned up, and
+    the game set up again;
+  - a delete dialog (`switch_to_scene`) and an input dialog (`next_scene`): the dialog is cleaned up
+    twice, and the other scene is set up and never cleaned up, while the game is active. Whatever
+    its `setup()` started goes on.
+  A handler that sets `next_scene` instead works in all three. No workspace game does it. One way
+  out: make the change the release asked for once the hand-back is done.
 - **Measure `--no-unhandled-events` for every real-engine test** (2026-12-14, its own item): the
   flag is on only in `tests/harness.py`'s `mock_game` and where a test passes it, so the harness
   engine (`GoldenTraceEngine`) runs without it, which hid

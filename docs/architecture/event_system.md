@@ -111,6 +111,10 @@ every event through, raw `process_event()` scenes included):
 
   The frame's next event goes to the new scene. Work the new scene needs belongs in its own
   `setup()`.
+- **`unpause()` and `stop()` in an event handler wait the same way**, all of them: a paused scene gets
+  the input kept for it (below) once the event is over, just before the switch, and `stop()`
+  tears the run down then. An `unpause` override that reads what it was given after
+  `super().unpause()` finds it there only when it was called outside an event.
 - **Asked for twice in one event, the last switch wins.** The earlier scene is never set up (a debug
   record names both).
 - **A handler that raises after asking drops the switch**, and nothing is left for the next event.
@@ -124,6 +128,11 @@ every event through, raw `process_event()` scenes included):
   Asked for in `dt_tick`, it happens after the frame's first event, or at the frame's end if none
   arrives. Opening a takeover always waits for the frame's end, because the pause screen shows that
   frame's picture.
+
+A key press and the text it types are two events (`KEYDOWN`, then `TEXTINPUT`), so a press that
+closes a takeover and its text can land on different scenes. SPACE chooses in the confirmation
+dialog on its press, and its `TEXTINPUT`, next in the same frame, then reaches the scene behind as
+a typed space. A scene that takes text should ignore it unless one of its text boxes has the focus.
 
 One call still reaches the old scene after a switch: the mouse manager remembers the sprite under
 the pointer, so the next motion calls that old sprite's `on_mouse_unfocus_event`. A to-do in
@@ -158,7 +167,8 @@ it once as it is handed back, before its next frame
   `on_key_up_event` only, not `on_key_chord_up_event`, which a live release also reaches (with
   the keys held at that moment, which the game behind a takeover no longer knows). A to-do in
   plans/future-work.md.
-- **When:** once per hand-back, in `Scene.unpause()`, before `switch_to_scene(self)`, or, for a
+- **When:** once per hand-back: for `Scene.unpause()`, just before the switch
+  (`SceneManager.unpause_scene`; asked in an event handler, once that event is over), or, for a
   dialog that switches back itself or a transition back, in `SceneManager._unpause_scene`. A
   takeover a delivered event asks for (a game that pauses on a release) registers anew and keeps
   its own input. A scene that overrides `unpause` must call `super().unpause()`

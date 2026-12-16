@@ -116,6 +116,11 @@
     handler in turn: all of one event's handlers run on one scene. 18 of its cases failed before
     the fix. One exception is named there: the old scene's sprite is told by the next motion that it
     lost the mouse focus (plans/future-work.md).
+  - **No half-made change**: `unpause()` and `stop()` did part of their work at once and left the
+    switch to `switch_to_scene`. In an event both now wait whole (`SceneManager.unpause_scene`,
+    `terminate`). The first version of the fix left `unpause()` half deferred, so a takeover that
+    resumed in its raw device handler lost that device change for the game (the review found it).
+    The invariant now also plants `unpause()` in every handler.
   - The strict xfails named below are ordinary tests now, joined by
     `test_the_prompt_box_stays_inactive_and_control_z_undoes` in Bitmappy's tests.
 - **Its defect class, swept** (review round 1, M6; the table is as found, before the fix of
