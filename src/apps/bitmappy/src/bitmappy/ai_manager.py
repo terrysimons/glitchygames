@@ -80,6 +80,11 @@ if TYPE_CHECKING:
 # How long cleanup waits for the worker to exit on its shutdown message before terminating it
 AI_WORKER_JOIN_TIMEOUT_SECONDS = 2.0
 
+# How long cleanup then waits for a killed worker to end before reporting that it is still running
+# (the grace glitchygames.process gives a child, STOP_GRACE_SECONDS). On Windows a kill only starts
+# the end, which a loaded machine can take seconds over
+AI_WORKER_KILL_TIMEOUT_SECONDS = 10.0
+
 # AIManagers whose worker process is running, so shut_down_running_ai_workers can reach them
 # after a signal; weak so a discarded editor's manager does not stay alive
 _RUNNING_AI_MANAGERS: weakref.WeakSet[AIManager] = weakref.WeakSet()
@@ -241,8 +246,9 @@ class AIManager:
         """Shut down AI worker and clean up resources.
 
         Sends the worker its shutdown message, joins it for AI_WORKER_JOIN_TIMEOUT_SECONDS,
-        terminates (then kills) it only if it is still alive, and closes the queues. Safe to
-        call more than once: later calls find nothing to shut down.
+        terminates (then kills) it only if it is still alive, waits for a killed worker to end
+        for at most AI_WORKER_KILL_TIMEOUT_SECONDS, and closes the queues. Safe to call more than
+        once: later calls find nothing to shut down.
         """
         _RUNNING_AI_MANAGERS.discard(self)
         self._shutdown_ai_worker()
@@ -1471,16 +1477,16 @@ class AIManager:
         except OSError, RuntimeError, AttributeError:
             self.log.exception('Error during AI process cleanup')
         finally:
-            # Ensure process is cleaned up (the check at the top made sure there is one)
+            # Also after an error above (the check at the top made sure there is a process)
             try:
-                if self.ai_process.is_alive():
-                    self.log.info('Force killing remaining AI process...')
-                    self.ai_process.kill()
+                self._kill_ai_process_and_wait(self.ai_process)
             except OSError, AttributeError, RuntimeError:
-                self.log.debug('Error during final AI process cleanup (ignored)')
+                self.log.warning(
+                    'Could not tell whether the AI worker process ended', exc_info=True
+                )
 
     def _stop_ai_process(self, ai_process: WorkerProcess) -> None:
-        """Join the worker, terminating and then killing it only if it does not exit.
+        """Join the worker, terminating it only if it does not exit on its shutdown message.
 
         Args:
             ai_process: The worker process (any step may raise OSError, RuntimeError or
@@ -1493,10 +1499,33 @@ class AIManager:
             self.log.info('AI process still alive, terminating...')
             ai_process.terminate()
             ai_process.join(timeout=1.0)  # Longer timeout for terminate
+
+    def _kill_ai_process_and_wait(self, ai_process: WorkerProcess) -> None:
+        """Kill the worker if it is still alive, wait for its end, and log whether it ended.
+
+        On Windows terminate and kill are the same request, which returns before the process has
+        ended, so only the wait can tell
+        (bugs/2026-12-15-bitmappy-quit-leaves-a-slow-ai-worker-running.md).
+
+        Args:
+            ai_process: The worker process.
+
+        """
+        if ai_process.is_alive():
+            self.log.info('AI process still alive, force killing...')
+            try:
+                ai_process.kill()
+            except OSError:
+                # Windows may refuse to terminate a process that is already ending: wait for it
+                self.log.info('Killing the AI process was refused', exc_info=True)
+            ai_process.join(timeout=AI_WORKER_KILL_TIMEOUT_SECONDS)
             if ai_process.is_alive():
-                self.log.info('AI process still alive, force killing...')
-                ai_process.kill()  # Force kill if still alive
-                ai_process.join(timeout=0.5)  # Final cleanup
+                self.log.warning(
+                    'The AI worker process %s is still running %s s after it was killed',
+                    ai_process.pid,
+                    AI_WORKER_KILL_TIMEOUT_SECONDS,
+                )
+                return
         self.log.info('AI process cleanup completed')
 
     def _cleanup_queues(self) -> None:
