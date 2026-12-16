@@ -57,6 +57,7 @@ class Game(Scene):
             text='Test',
             parent=self,
             groups=groups,
+            on_submit=self.on_input_box_submit_event,
         )
 
         self.background_color = (255, 255, 0)
@@ -127,10 +128,10 @@ class Game(Scene):
 
         """
         if self.input_box.is_active:
-            # Return submits the text: the box's key handling does not call its own submit event
-            # (which would forward to its parent, this scene), so the scene calls its handler
+            # Return submits the text: the box's key handling only confirms, so the scene submits
+            # the box, which calls the scene's handler (its on_submit)
             if event.key == pygame.K_RETURN:
-                self.on_input_box_submit_event(control=self.input_box)
+                self.input_box.on_input_box_submit_event(event)
             self.input_box.on_key_down_event(event)
         else:
             # Key down, not key up: a quit key quits on its release, not its press

@@ -339,6 +339,38 @@ def test_main_runs_the_demo_and_types_into_the_box(mocker: MockerFixture) -> Non
     assert _shows_box(screen, text=f'{STARTING_TEXT}x', text_rgb=WHITE_RGB)
 
 
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run')
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+def test_return_in_the_running_demo_submits_the_text_once(mocker: MockerFixture) -> None:
+    """Real key events: Tab focuses the box, Return submits it once, and it keeps the keyboard."""
+    submitted = mocker.spy(text_input_demo.Game, 'on_input_box_submit_event')
+
+    script = run_demo_main(
+        mocker=mocker,
+        module=text_input_demo,
+        main=text_input_demo.main,
+        resolution='x'.join(str(length) for length in DEMO_DISPLAY_SIZE),
+        events_by_frame={
+            frame: [
+                pygame.event.Event(
+                    event_type, key=key, mod=0, unicode=unicode, scancode=0, window=None
+                )
+            ]
+            for frame, (event_type, key, unicode) in enumerate([
+                (pygame.KEYUP, pygame.K_TAB, ''),
+                (pygame.KEYDOWN, pygame.K_RETURN, '\r'),
+                (pygame.KEYDOWN, pygame.K_x, 'x'),
+            ])
+        },
+    )
+
+    game = script.scenes_seen[0]
+    assert isinstance(game, text_input_demo.Game)
+    submitted.assert_called_once_with(game, game.input_box)
+    assert game.input_box.text == f'{STARTING_TEXT}x'
+
+
 def test_importing_the_demo_leaves_the_game_loggers_level_alone() -> None:
     """Importing the demo sets no log level (BUGS.md #235): the engine's --log-level does.
 
