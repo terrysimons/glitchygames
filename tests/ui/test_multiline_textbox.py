@@ -159,15 +159,17 @@ class TestMultiLineTextBoxKeyDownCtrlEnter:
         assert textbox.is_active is False
         assert held_input_focus_widgets() == []
 
-    def test_ctrl_enter_without_on_submit_does_nothing(self):
-        """Ctrl+Enter changes nothing, whatever handler the parent has: the box keeps the focus."""
+    def test_ctrl_enter_without_on_submit_only_logs(self, caplog):
+        """Ctrl+Enter is logged, whatever handler the parent has: the box keeps the focus."""
         parent = _ParentWithTheOldHandler()
         textbox = _create_multiline_textbox(text='hello', parent=parent)
         textbox.activate()
         _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+        with caplog.at_level(logging.DEBUG, logger=textbox.log.name):
+            textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
 
+        assert f'MultiLineTextBox {textbox.name} has no on_submit' in caplog.text
         assert parent.submitted == []
         assert textbox._original_text == 'hello'
         assert textbox.is_active is True

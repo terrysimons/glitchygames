@@ -42,8 +42,6 @@ if TYPE_CHECKING:
         MouseMotionEvent,
         MouseWheelEvent,
     )
-    from glitchygames.scenes import Scene
-    from glitchygames.sprites import Sprite
 
 
 LOG = logging.getLogger('game.ui')
@@ -819,14 +817,16 @@ class MultiLineTextBox(BitmappySprite):
 
     The box gives up the focus and then calls ``on_submit``, and does nothing after it returns, so
     the callback may remove the box, replace it, or activate it again to keep typing. Without
-    ``on_submit``, Ctrl+Enter changes nothing and the box keeps the focus.
+    ``on_submit``, Ctrl+Enter is only logged and the box keeps the focus. The callback is the one
+    given when the box is built; to change it later, set the box's ``on_submit``.
 
     Moving a game to the callback: the box once looked up ``on_text_submit_event`` on its parent,
     and no longer does, with no error for a parent that still defines it. Pass it to the box
     instead: ``on_submit=self.on_text_submit_event``. It is called with a positional argument.
     Every ``Scene`` has that method (it logs the text), so a box whose parent was a scene gave up
     the focus at Ctrl+Enter even when the game defined no handler; it now needs an ``on_submit``
-    to do so.
+    to do so. The old name was looked up at each Ctrl+Enter, so a handler replaced on the parent,
+    or a ``parent`` set later, took effect; the box keeps the callback it was given.
     """
 
     log = LOG
@@ -840,7 +840,7 @@ class MultiLineTextBox(BitmappySprite):
         *,
         name: str | None = None,
         text: str = '',
-        parent: Scene | Sprite | None = None,
+        parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
         on_submit: Callable[[str], None] | None = None,
     ) -> None:
@@ -1507,6 +1507,7 @@ class MultiLineTextBox(BitmappySprite):
     def _handle_ctrl_enter_submit(self) -> None:
         """Handle Ctrl+Enter to submit text: give up the focus, then call on_submit."""
         if self.on_submit is None:
+            self.log.debug('MultiLineTextBox %s has no on_submit', self.name)
             return
         # Before the callback, which may remove this box or give the focus to another
         self.deactivate()

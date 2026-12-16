@@ -44,7 +44,7 @@ def slider_events(mocker) -> Callable[[], list[tuple[str, int]]]:
     on_slider_event = mocker.spy(BitmapEditorScene, 'on_slider_event')
 
     def received() -> list[tuple[str, int]]:
-        return [(call.args[2].name, call.args[2].value) for call in on_slider_event.call_args_list]
+        return [(call.args[1].name, call.args[1].value) for call in on_slider_event.call_args_list]
 
     return received
 

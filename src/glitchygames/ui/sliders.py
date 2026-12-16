@@ -112,7 +112,7 @@ class SliderSprite(BitmappySprite):
     The slider works with its owner through the callbacks it is given, never through names looked
     up on its parent:
 
-    - ``on_change(event, slider)``: the player changed the value, by a press or drag on the
+    - ``on_change(slider)``: the player changed the value, by a press or drag on the
       slider, or by typing it. The slider has its new ``value`` already. Setting ``value`` from
       code calls nothing.
     - ``get_input_format()``: returns the text box's format, ``HEX_INPUT_FORMAT`` or
@@ -121,14 +121,18 @@ class SliderSprite(BitmappySprite):
 
     Without ``on_change`` a change is only logged; without ``get_input_format`` the text box is
     decimal. The slider does nothing after ``on_change`` returns, so it may remove the slider or
-    replace it.
+    replace it. The callbacks are the ones given when the slider is built; to change one later,
+    set the slider's ``on_change`` or ``get_input_format``.
 
     Moving a game to the callbacks: the slider once called its parent's ``on_slider_event`` and
     read its parent's ``slider_input_format``, and no longer does, with no error for a parent
-    that still defines them. Pass them to the slider instead: ``on_change=self.on_slider_event``
-    and ``get_input_format=lambda: self.slider_input_format``. ``on_change`` is called with
-    positional arguments, and the second is the slider itself: its ``name`` and ``value`` are the
-    ones the old ``trigger`` carried, but they are live, where the trigger was a copy.
+    that still defines them. Pass them to the slider instead:
+    ``get_input_format=lambda: self.slider_input_format`` and ``on_change=self.on_slider_event``,
+    with the handler's ``event`` parameter removed. ``on_change`` is called with one positional
+    argument, the slider itself: its ``name`` and ``value`` are the ones the old ``trigger``
+    carried, but they are live, where the trigger was a copy. The old names were looked up at
+    each change, so a handler replaced on the parent, or a ``parent`` set later, took effect; the
+    slider keeps the callbacks it was given. ``commit_text`` no longer takes an event either.
     """
 
     log = logging.getLogger('game')
@@ -143,7 +147,7 @@ class SliderSprite(BitmappySprite):
         name: str | None = None,
         parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
-        on_change: Callable[[HashableEvent, SliderSprite], None] | None = None,
+        on_change: Callable[[SliderSprite], None] | None = None,
         get_input_format: Callable[[], str] | None = None,
     ) -> None:
         """Initialize a SliderSprite.
@@ -157,8 +161,7 @@ class SliderSprite(BitmappySprite):
             parent (object | None): The owner, kept only as ``parent``: the slider calls and reads
                 nothing on it.
             groups (pygame.sprite.LayeredDirty[Any] | None): The sprite groups to add the sprite to.
-            on_change (Callable | None): Called with the event and the slider when the player
-                changes the value.
+            on_change (Callable | None): Called with the slider when the player changes the value.
             get_input_format (Callable | None): Returns the text box's format.
 
         """
@@ -297,7 +300,7 @@ class SliderSprite(BitmappySprite):
             if not self.text_sprite.is_active:
                 return
             if event.key == pygame.K_RETURN:
-                self.commit_text(event=event)
+                self.commit_text()
             elif event.key == pygame.K_ESCAPE:
                 self._restore_original_value()
             elif (
@@ -333,16 +336,12 @@ class SliderSprite(BitmappySprite):
         self.text_sprite.is_active = False
         self.text_sprite.update_text(self.text_sprite.text)
 
-    def commit_text(self, *, event: HashableEvent) -> None:
+    def commit_text(self) -> None:
         """Commit the text typed into the text box: the one path for Enter and click-away.
 
         Valid text sets the value and calls on_change, so the color well and the canvas
         color follow; empty, unparsable or out-of-range text restores the value the box held
         when editing began. Either way the text box stops editing.
-
-        Args:
-            event: The event that commits the text (the Enter key, or the click elsewhere).
-
         """
         new_value = parse_channel(self.text_sprite.text, self.input_format)
         if new_value is None:
@@ -352,19 +351,14 @@ class SliderSprite(BitmappySprite):
         self.value = new_value
         # Update original value for future restorations
         self.original_value = new_value
-        self._report_change(event=event)
+        self._report_change()
 
-    def _report_change(self, *, event: HashableEvent) -> None:
-        """Call on_change, so the owner can update its color: the last thing a change does.
-
-        Args:
-            event: The event that changed the value.
-
-        """
+    def _report_change(self) -> None:
+        """Call on_change, so the owner can update its color: the last thing a change does."""
         if self.on_change is None:
             self.log.info('Slider %s changed to %s but has no on_change', self.name, self._value)
         else:
-            self.on_change(event, self)
+            self.on_change(self)
 
     def _set_value_from_mouse(self, event: HashableEvent) -> None:
         """Set the value from the mouse's x position on the slider and call on_change.
@@ -375,7 +369,7 @@ class SliderSprite(BitmappySprite):
         """
         mouse_x = max(self.min_x, min(event.pos[0], self.max_x))
         self.value = ((mouse_x - self.min_x) * MAX_COLOR_CHANNEL_VALUE) // (self.max_x - self.min_x)
-        self._report_change(event=event)
+        self._report_change()
 
     def _handle_text_character_input(self, event: HashableEvent) -> None:
         """Handle character input in the slider text input."""
@@ -594,13 +588,16 @@ class TabControlSprite(BitmappySprite):
     - ``on_tab_change(tab)``: a tab was pressed, the active one included. ``tab`` is its label,
       ``DECIMAL_INPUT_FORMAT`` or ``HEX_INPUT_FORMAT``.
 
-    Without it the control only shows the pressed tab as the active one. The control does nothing
-    after the callback returns, so the callback may remove the control or replace it.
+    Without it the control shows the pressed tab as the active one and only logs. The control does
+    nothing after the callback returns, so the callback may remove the control or replace it. The
+    callback is the one given when the control is built; to change it later, set the control's
+    ``on_tab_change``.
 
     Moving a game to the callback: the control once looked up ``on_tab_change_event`` on its
     parent, and no longer does, with no error for a parent that still defines it. Pass it to the
     control instead: ``on_tab_change=self.on_tab_change_event``. It is called with a positional
-    argument.
+    argument. The old name was looked up at each press, so a handler replaced on the parent, or a
+    ``parent`` set later, took effect; the control keeps the callback it was given.
     """
 
     log = LOG
@@ -677,7 +674,9 @@ class TabControlSprite(BitmappySprite):
                 self.dirty = 1
                 self.log.info('Tab control: Switched to tab %s', self.tabs[self.active_tab])
 
-                if self.on_tab_change is not None:
+                if self.on_tab_change is None:
+                    self.log.debug('Tab control %s has no on_tab_change', self.name)
+                else:
                     self.on_tab_change(self.tabs[self.active_tab])
 
     @override

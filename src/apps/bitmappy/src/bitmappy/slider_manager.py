@@ -666,13 +666,10 @@ class SliderManager:
     # Events
     # ──────────────────────────────────────────────────────────────────────
 
-    def on_slider_event(
-        self, event: events.HashableEvent, trigger: events.HashableEvent | SliderSprite
-    ) -> None:
+    def on_slider_event(self, trigger: events.HashableEvent | SliderSprite) -> None:
         """Handle the slider event: set the named channel (clamped to 0-255) via apply_color.
 
         Args:
-            event (pygame.event.Event): The pygame event.
             trigger (HashableEvent | SliderSprite): What has the channel's name (a ColorChannel
                 letter) and its new value: the slider the player changed, or a controller's
                 trigger.
@@ -680,7 +677,7 @@ class SliderManager:
         """
         value = trigger.value
 
-        self.log.debug('Slider: event: %s, trigger: %s value: %s', event, trigger, value)
+        self.log.debug('Slider: trigger: %s value: %s', trigger, value)
 
         # Clamped here only: the trigger is an event, which never changes (nothing read the
         # clamped value it used to be given)
@@ -739,25 +736,19 @@ class SliderManager:
                 return slider
         return None
 
-    def commit_slider_text_boxes(
-        self,
-        *,
-        event: events.HashableEvent,
-        clicked_slider: SliderSprite | None,
-    ) -> None:
+    def commit_slider_text_boxes(self, *, clicked_slider: SliderSprite | None) -> None:
         """Commit the typed text of every editing slider text box except the clicked one.
 
         A click elsewhere commits a text box as Enter does (SliderSprite.commit_text), so the
         color follows; the alpha text box is included.
 
         Args:
-            event: The mouse event of the click.
             clicked_slider: The slider whose text box was clicked (it keeps editing), or None.
 
         """
         for slider in self.channel_sliders():
             if slider.text_sprite.is_active and slider is not clicked_slider:
-                slider.commit_text(event=event)
+                slider.commit_text()
 
     def handle_slider_text_input(self, event: events.KeyEvent) -> bool | None:
         """Handle text input for active slider text boxes.

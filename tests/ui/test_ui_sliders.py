@@ -91,7 +91,7 @@ class _ColorWellParent:
     def __init__(self, *, color_well):
         self.color_well = color_well
 
-    def slider_changed(self, event, slider):
+    def slider_changed(self, slider):
         channel = {'R': 'red', 'G': 'green', 'B': 'blue'}[slider.name]
         setattr(self.color_well, channel, slider.value)
 
