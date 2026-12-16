@@ -100,6 +100,10 @@ class _FilmStripCoordinator:
         """Record a removal."""
         self.notifications.append(('removed', animation_name, frame_index))
 
+    def update_film_strips_for_pixel_update(self):
+        """Record the refresh of every strip's pictures."""
+        self.notifications.append(('pixels_updated',))
+
     def on_sprite_loaded(self, animated_sprite):
         """Record a sprite reload."""
         self.notifications.append(('sprite_loaded', animated_sprite))

@@ -555,7 +555,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         )
 
         # Add just the new strip incrementally instead of rebuilding all strips
-        self._add_single_film_strip(new_animation_name, [animated_frame])
+        self._add_single_film_strip(new_animation_name)
 
         # Select, scroll to, and activate the new animation
         self._activate_new_animation(new_animation_name)
@@ -577,18 +577,19 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         """
         return list(self.editor.canvas.animated_sprite.animation_data)
 
-    def _add_single_film_strip(
-        self,
-        anim_name: str,
-        frames: list[SpriteFrame],
-    ) -> None:
+    def _add_single_film_strip(self, anim_name: str) -> None:
         """Add a single film strip incrementally without rebuilding all existing strips.
 
+        The strip shows the sprite's own frame list for the animation, read here: it is not
+        handed one, so no second list can exist. A copy took frames added through the strip
+        out of the sprite, the saved file and the undo history
+        (bugs/2026-12-16-a-new-animations-added-frames-were-only-in-its-film-strip.md).
+
         Args:
-            anim_name: Name of the new animation.
-            frames: List of frames for the new animation.
+            anim_name: Name of the new animation, already in the canvas sprite.
 
         """
+        frames = self.editor.canvas.animated_sprite.animation_data[anim_name]
         film_strip_x, film_strip_width = self._calculate_film_strip_dimensions()
         film_strip_y_start = self.editor.canvas.rect.y
         strip_height = 180

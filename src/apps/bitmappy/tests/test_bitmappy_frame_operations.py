@@ -9,6 +9,7 @@ import pygame
 import pytest
 
 from bitmappy.constants import PIXEL_CHANGE_DEBOUNCE_SECONDS
+from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.frame_operations import FrameOperationManager
 from bitmappy.history.undo_redo import UndoRedoManager
 from glitchygames import sources
@@ -98,7 +99,8 @@ class _RecordingFrameCommand:
 class _Editor:
     """Editor stand-in with the attributes FrameOperationManager reads."""
 
-    def __init__(self, animated_sprite):
+    def __init__(self, animated_sprite, film_strip_coordinator):
+        self.film_strip_coordinator = film_strip_coordinator
         self.applying_undo_redo = False
         self.canvas = _Canvas(animated_sprite)
         self.selected_animation = 'idle'
@@ -123,14 +125,17 @@ def animated_sprite():
 
 
 @pytest.fixture
-def editor(animated_sprite):
+def editor(animated_sprite, mocker):
     """Build a stand-in editor around the sprite.
 
     Returns:
         _Editor: The editor.
 
     """
-    return _Editor(animated_sprite)
+    return _Editor(
+        animated_sprite,
+        film_strip_coordinator=mocker.create_autospec(FilmStripCoordinator, instance=True),
+    )
 
 
 @pytest.fixture
