@@ -590,13 +590,14 @@ def test_the_childrens_watch_runs_the_next_sitecustomize_as_python_would(
 SEARCHES_FROM_THE_START = textwrap.dedent(
     """
     import importlib.util
+    import os
     import sys
     from importlib.machinery import PathFinder
 
     if 'searched' in sys.modules:
         raise RuntimeError('ran twice')
     sys.modules['searched'] = sys
-    others = [entry for entry in sys.path if entry != __file__.rpartition('/')[0]]
+    others = [entry for entry in sys.path if entry != os.path.dirname(__file__)]
     spec = PathFinder.find_spec('sitecustomize', others)
     spec.loader.exec_module(importlib.util.module_from_spec(spec))
     """
