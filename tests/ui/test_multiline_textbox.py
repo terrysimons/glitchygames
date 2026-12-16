@@ -1109,3 +1109,179 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
         textbox.on_focus_lost()
 
         assert busy_game_input.current_scenario() == BUSY_GAME
+
+
+NARROW_WIDTH = 120
+LONG_LINE = 'a small red cat with a very long tail'
+# Each wraps in a narrow box; wrapping drops the spaces a long line starts with
+TEXTS_THAT_WRAP = [
+    pytest.param(LONG_LINE, id='one-long-line'),
+    pytest.param(f'first line\n{LONG_LINE}\n\nlast', id='typed-newlines'),
+    pytest.param(f'  {LONG_LINE}', id='leading-spaces'),
+    pytest.param(f'first\n   {LONG_LINE}\n  {LONG_LINE}', id='indented-lines'),
+    pytest.param('a small red cat  with a very  long tail', id='double-spaces'),
+]
+
+
+def _narrow_textbox(*, text='', height=TEST_TEXTBOX_HEIGHT, on_submit=None):
+    """Create an active box narrow enough to wrap the long line.
+
+    Returns:
+        MultiLineTextBox: The box.
+    """
+    textbox = MultiLineTextBox(
+        x=0, y=0, width=NARROW_WIDTH, height=height, text=text, on_submit=on_submit
+    )
+    textbox.is_active = True
+    return textbox
+
+
+def _press_with(*, textbox, key, modifiers, unicode_char=''):
+    """Press a key on the box with the modifiers held."""
+    _install_frame_input(modifiers=modifiers)
+    textbox.on_key_down_event(_make_key_event(key, unicode_char=unicode_char))
+    _install_frame_input()
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestTypedAndWrappedText:
+    """The box's text is what was typed; only wrapped_text holds the wraps it draws."""
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_text_is_as_typed_and_wrapped_text_fits(self, text):
+        """The typed text comes back as it was; the drawn text has more lines, each fitting."""
+        textbox = _narrow_textbox()
+
+        for character in text:
+            if character == '\n':
+                textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+            else:
+                textbox.on_key_down_event(
+                    _make_key_event(pygame.key.key_code(character), unicode_char=character)
+                )
+
+        assert textbox.text == text
+        wrapped_lines = textbox.wrapped_text.split('\n')
+        assert len(wrapped_lines) > len(text.split('\n'))
+        assert all(textbox._get_text_width(line) <= NARROW_WIDTH - 10 for line in wrapped_lines)
+        assert textbox.wrapped_text.split() == text.split()
+
+    def test_wrapped_text_is_read_only(self):
+        """The drawn text follows from the text and the width: it cannot be set."""
+        textbox = _narrow_textbox(text=LONG_LINE)
+
+        with pytest.raises(AttributeError):
+            textbox.wrapped_text = 'other'
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_assigning_the_text_to_itself_changes_nothing(self, text):
+        """Cursor, selection, scrolling and both texts stay (``text += ''`` does the same)."""
+        textbox = _narrow_textbox(height=40)
+        textbox.text = text
+        textbox.cursor_pos, textbox.selection_start, textbox.selection_end = 3, 3, 20
+        textbox.scroll_offset = 0
+        textbox.dirty = 0
+        before = dict(vars(textbox))
+
+        textbox.text = textbox.text
+        textbox.text += ''
+
+        assert vars(textbox) == before
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_submit_gives_the_typed_text_and_keeps_the_cursor_and_selection(self, text):
+        """Ctrl+Enter submits what was typed; the cursor and the selection stay."""
+        submitted = []
+        textbox = _narrow_textbox(on_submit=submitted.append)
+        textbox.text = text
+        textbox.cursor_pos, textbox.selection_start, textbox.selection_end = 20, 4, 20
+
+        _press_with(textbox=textbox, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
+
+        assert submitted == [text]
+        assert (textbox.cursor_pos, textbox.selection_start, textbox.selection_end) == (20, 4, 20)
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_copy_then_paste_gives_the_typed_text(self, text):
+        """Everything copied and pasted into an empty box is the same text, with the same wraps."""
+        textbox = _narrow_textbox()
+        textbox.text = text
+        other = _narrow_textbox()
+
+        _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+        _press_with(textbox=other, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
+
+        assert other.text == text
+        assert other.wrapped_text == textbox.wrapped_text
+        assert other.cursor_pos == len(text)
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    @pytest.mark.parametrize('way', [pygame.K_RIGHT, pygame.K_LEFT])
+    def test_every_selection_copies_the_typed_characters(self, text, way, in_process_clipboard):
+        """Shift+arrow from each position to each other, across every wrap, either way round."""
+        textbox = _narrow_textbox()
+        textbox.text = text
+        wrong = []
+        for start in range(len(text) + 1):
+            textbox.selection_start = textbox.selection_end = None
+            textbox.cursor_pos = start
+            steps = len(text) - start if way == pygame.K_RIGHT else start
+            for step in range(1, steps + 1):
+                _press_with(textbox=textbox, key=way, modifiers=pygame.KMOD_SHIFT)
+                _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+                end = start + step if way == pygame.K_RIGHT else start - step
+                expected = text[min(start, end) : max(start, end)]
+                if in_process_clipboard.text != expected or textbox.cursor_pos != end:
+                    wrong.append((start, end, in_process_clipboard.text))
+
+        assert wrong == []
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_a_selection_between_two_clicks_copies_what_is_drawn_there(
+        self, text, in_process_clipboard
+    ):
+        """From the start of each drawn line to its last character: that line, as it is drawn.
+
+        The typed and the drawn positions differ by the spaces wrapping dropped before the line.
+        """
+        textbox = _narrow_textbox()
+        textbox.text = text
+        wrapped_lines = textbox.wrapped_text.split('\n')
+
+        for line, drawn in enumerate(wrapped_lines):
+            textbox.selection_start = textbox._map_wrapped_position_to_original(line, 0)
+            textbox.cursor_pos = textbox.selection_start
+            for _ in drawn:
+                _press_with(textbox=textbox, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
+            textbox.selection_end = textbox.cursor_pos
+            _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+
+            if drawn:
+                assert in_process_clipboard.text == drawn
+                assert textbox._get_cursor_line_and_column_in_wrapped_text(textbox.cursor_pos) == (
+                    line,
+                    len(drawn),
+                )
+
+    @pytest.mark.parametrize('height', [40, TEST_TEXTBOX_HEIGHT])
+    @pytest.mark.parametrize(
+        'text', ['', 'short', '\n'.join(str(line) for line in range(50)), *TEXTS_THAT_WRAP]
+    )
+    def test_text_given_to_the_constructor_is_as_if_assigned(self, text, height):
+        """It is wrapped, scrolled to its end, counted by the scrollbar and drawn the same."""
+        built = _narrow_textbox(text=text, height=height)
+        assigned = _narrow_textbox(height=height)
+        assigned.text = text
+
+        line_count = len(assigned.wrapped_text.split('\n'))
+        assert built.text == text
+        assert built.wrapped_text == assigned.wrapped_text
+        assert built.cursor_pos == len(text)
+        assert built.scrollbar.total_items == line_count
+        assert built.scroll_offset == max(0, line_count - built.visible_lines)
+        assert built.scrollbar.scroll_offset == built.scroll_offset
+        for textbox in (built, assigned):
+            textbox.update()
+        assert pygame.image.tobytes(built.image, 'RGBA') == pygame.image.tobytes(
+            assigned.image, 'RGBA'
+        )

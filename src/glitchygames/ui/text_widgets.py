@@ -813,7 +813,11 @@ class MultiLineTextBox(BitmappySprite):
     handler looked up on its parent:
 
     - ``on_submit(text)``: Ctrl+Enter (or Cmd+Enter) was pressed while the box has the focus.
-      ``text`` is the text as the box shows it, wrapped to its width.
+      ``text`` is the box's ``text``.
+
+    The box's ``text`` is the text as it was typed or assigned; the cursor and the selection are
+    positions in it. ``wrapped_text`` is the text as it is drawn: wrapped to the box's width, with
+    a newline at each wrap. Use it to count or lay out drawn lines (``text`` once gave it).
 
     The box gives up the focus and then calls ``on_submit``, and does nothing after it returns, so
     the callback may remove the box, replace it, or activate it again to keep typing. Without
@@ -887,15 +891,15 @@ class MultiLineTextBox(BitmappySprite):
 
         self.on_submit = on_submit
 
-        # Store original text for cursor position mapping first
-        self._original_text = text
-        self._text = text
-        self.text = text
+        # The typed text and the text as drawn: empty until the setter wraps the given text, at the
+        # end, where the font and the scrollbar it needs are there
+        self._original_text: str = ''
+        self._text: str = ''
         self.is_active = False
         self.cursor_visible = True
         self.cursor_blink_time = clock.frame_clock_milliseconds()
         self.cursor_blink_rate = 530
-        self.cursor_pos = len(text)
+        self.cursor_pos = 0
         self._last_update_time = clock.frame_clock_milliseconds()
         self._frame_count = 0
 
@@ -936,6 +940,9 @@ class MultiLineTextBox(BitmappySprite):
             visible_items=self.visible_lines,
             scroll_offset=0,
         )
+
+        # Wrapped and scrolled to its end, as text assigned later is
+        self.text = text
 
     def _character_advances(self, text: str) -> list[int]:
         """Return how far each character of the text moves the pen (its advance), in pixels.
@@ -1164,8 +1171,8 @@ class MultiLineTextBox(BitmappySprite):
 
     @property
     def text(self) -> str:
-        """The text content."""
-        return self._text
+        """The text as it was typed or assigned: no wrap adds a newline or drops a space."""
+        return self._original_text
 
     @text.setter
     def text(self, value: str) -> None:
@@ -1192,6 +1199,11 @@ class MultiLineTextBox(BitmappySprite):
             self.scrollbar.update(total_lines, self.visible_lines, self.scroll_offset)
 
             self.dirty = 2
+
+    @property
+    def wrapped_text(self) -> str:
+        """The text as it is drawn: wrapped to the box's width, a newline at each wrap."""
+        return self._text
 
     def _ink_extent(self) -> InkExtent:
         """Return the current font's ink extent, with room for shaped lines, measured once per font.
@@ -1513,7 +1525,7 @@ class MultiLineTextBox(BitmappySprite):
             return
         # Before the callback, which may remove this box or give the focus to another
         self.deactivate()
-        self.on_submit(self._text)
+        self.on_submit(self.text)
 
     def _handle_shift_arrow(self, event: KeyEvent) -> None:
         """Handle shift+arrow key for text selection."""
@@ -1536,7 +1548,7 @@ class MultiLineTextBox(BitmappySprite):
         if not is_ctrl:
             return False
 
-        if event.key == pygame.K_c and self._text:
+        if event.key == pygame.K_c and self.text:
             self._handle_copy()
             return True
         if event.key == pygame.K_v:
@@ -1553,13 +1565,13 @@ class MultiLineTextBox(BitmappySprite):
         return False
 
     def _handle_copy(self) -> None:
-        """Handle copy operation."""
+        """Handle copy operation: the selection, or all the text when nothing is selected."""
         if self.selection_start is not None and self.selection_end is not None:
             start = min(self.selection_start, self.selection_end)
             end = max(self.selection_start, self.selection_end)
-            copied_text = self._text[start:end]
+            copied_text = self.text[start:end]
         else:
-            copied_text = self._text
+            copied_text = self.text
         try:
             system_clipboard().copy(copied_text)
         except ClipboardUnavailableError:

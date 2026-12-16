@@ -4,7 +4,7 @@
   as it was typed. In Bitmappy, a one-line AI prompt that wraps reaches the AI with line breaks
   nobody typed. The same text is kept as the original prompt: the conversation history, the
   retries and the sprite's description get it too. Spaces that start a wrapped line are lost.
-- **Status**: Open (the fix is the owner's decision)
+- **Status**: Fixed (2026-12-15, `feature/widget-explicit-callbacks`)
 - **Priority**: Medium. Every prompt wider than the box; the AI still answers, with the breaks in
   its input.
 - **Reproduction** (2026-12-15, macOS, dummy drivers):
@@ -27,6 +27,16 @@
     `ai_manager.py` does the same when it adds an error to the text shown.
 - **Test gap**: the submit tests use text that fits on one line, where both texts are equal.
 - **Defect class**: the drawn form of a value handed out as the value.
+- **Fix** (the owner's choice): `MultiLineTextBox.text` returns the typed text, so
+  `box.text = box.text` changes nothing, and the new read-only `wrapped_text` gives the drawn form.
+  Submit and copy read `text`. The two `+=` places above needed no change. What is drawn does not
+  change. A game that read `text` to count or lay out drawn lines must read `wrapped_text`.
+- **Tests**: `tests/ui/test_multiline_textbox.py` `TestTypedAndWrappedText` (submit, copy and
+  paste, every selection across a wrap, assigning the text to itself) and the running-editor tests
+  in `src/apps/bitmappy/tests/test_bitmappy_editor_setup.py` (typed, copied and pasted, loaded from
+  a file, with an AI error added). Each of the old reads put back fails some of them.
+- **Not mended**: a description saved from a prompt submitted before the fix holds the wraps as real
+  newlines in its file; nothing tells them from typed ones.
 - **Reporter**: Found by the review of the widget callbacks work
 - **Date Reported**: 2026-12-15
 - **Files**: `src/glitchygames/ui/text_widgets.py` (`_handle_ctrl_enter_submit`, `_handle_copy`,

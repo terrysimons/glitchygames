@@ -4,7 +4,7 @@
   box's edge. Its scrollbar does not count the text's lines, and a text taller than the box starts
   at its top, not scrolled to its end as an assigned text does. Assigning the same text again
   changes nothing; any edit puts it right.
-- **Status**: Open
+- **Status**: Fixed (2026-12-15, `feature/widget-explicit-callbacks`)
 - **Priority**: Low. Bitmappy builds its box with `''`; the only other user,
   `scripts/ai_query_inspector.py`, passes texts that fit on one line.
 - **Reproduction** (2026-12-15, macOS, dummy driver), a 120x200 box:
@@ -21,6 +21,10 @@
 - **Test gap**: the wrap tests assign `text` after building the box.
 - **Defect class**: a constructor that fills the fields a setter compares with, so the setter skips
   its work.
+- **Fix**: `__init__` starts with empty texts and assigns the given one last, when the font and the
+  scrollbar are there, so it goes through the setter as any other does.
+- **Test**: `tests/ui/test_multiline_textbox.py`,
+  `test_text_given_to_the_constructor_is_as_if_assigned` (texts, scrollbar, cursor and pixels).
 - **Related**: `bugs/2026-12-15-multi-line-text-box-submits-its-wrapped-text.md` (the same two
   fields; its fix does not mend this).
 - **Reporter**: Found by the second review of the widget callbacks work

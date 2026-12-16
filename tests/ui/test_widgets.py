@@ -2667,7 +2667,7 @@ class TestMultiLineTextBoxUpdate:
 
         text_box.text = words
 
-        wrapped_lines = text_box.text.split('\n')
+        wrapped_lines = text_box.wrapped_text.split('\n')
         assert len(wrapped_lines) > 1
         assert all(text_box._get_text_width(line) <= 300 - 10 for line in wrapped_lines)
         assert ' '.join(wrapped_lines) == words
