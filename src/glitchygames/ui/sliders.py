@@ -123,7 +123,8 @@ class SliderSprite(BitmappySprite):
 
     A typed value is committed by Enter (the keypad's too), by Tab, and by a press anywhere else,
     which takes the focus from the text box (its ``on_leave``). Escape shows the old value again,
-    and so does leaving with text that is no value from 0 to 255.
+    and so does leaving with text that is no value from 0 to 255. A press in the box being edited
+    keeps what was typed.
 
     Without ``on_change`` a change is only logged; without ``get_input_format`` the text box is
     decimal. The slider does nothing after ``on_change`` returns, so it may remove the slider or
@@ -327,6 +328,9 @@ class SliderSprite(BitmappySprite):
         # Add mouse click handling to activate text editing
         def handle_text_click(event: HashableEvent) -> bool:
             if self.text_sprite.rect.collidepoint(event.pos):
+                if self.text_sprite.is_active:
+                    # Already being edited: what was typed stays
+                    return True
                 # Store current value as original for restoration
                 self.original_value = self._value
                 # Clear the text box for editing

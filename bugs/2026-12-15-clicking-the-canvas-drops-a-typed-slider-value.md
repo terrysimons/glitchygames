@@ -53,8 +53,8 @@
   text boxes, and calls the editor's `on_left_mouse_button_down_event` directly, which skips
   step 1.
 - **Defect class**: two handlers for one event, where the first clears state the second reads. The
-  film strip's rename box is left: it is no sprite with the focus, so a click elsewhere neither
-  commits nor ends it (plans/future-work.md).
+  film strip's rename box was left, and fixed after it
+  (bugs/2026-12-16-the-rename-box-keeps-the-keys-after-a-click-elsewhere.md).
 - **Reporter**: Found by the review of the widget callbacks work
 - **Date Reported**: 2026-12-15
 - **Files**: `src/glitchygames/scenes/scene.py` (`_handle_focus_management`, `_unfocus_sprites`),

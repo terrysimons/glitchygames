@@ -351,6 +351,19 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         """Handle mouse hover over the film strip."""
         self.event_handler.handle_hover(pos)
 
+    def is_on_rename_box(self, pos: tuple[int, int]) -> bool:
+        """Whether a position on the strip is on the name being typed.
+
+        Returns:
+            bool: True on the open rename box; False off it, or with none open.
+
+        """
+        return self.event_handler.is_on_rename_box(pos)
+
+    def commit_rename(self) -> None:
+        """Rename the animation to the typed name and close the rename box."""
+        self.event_handler.commit_rename()
+
     def handle_keyboard_input(self, event: KeyEvent) -> bool:
         """Handle keyboard input for animation renaming.
 

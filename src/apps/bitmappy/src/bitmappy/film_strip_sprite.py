@@ -112,6 +112,25 @@ class FilmStripSprite(BitmappySprite):
         # Call the parent kill method
         super().kill()
 
+    def on_focus_lost(self) -> None:
+        """Commit the name being typed: the scene took the keyboard focus (``is_active``) away."""
+        required(self.film_strip_widget, what='the film strip widget').commit_rename()
+
+    @override
+    def on_mouse_button_down_event(self, event: events.MouseButtonEvent) -> None:
+        """Take any button's press off the rename box, but on this strip, as a press elsewhere.
+
+        The scene leaves the focus with a sprite under the press. The strip is the sprite, but
+        only the name on it is a text box. The scene calls this before the button's own handler,
+        which then finds the name committed and does the click's work.
+        """
+        if not self.is_active:
+            return
+        film_strip_widget = required(self.film_strip_widget, what='the film strip widget')
+        strip_position = (int(event.pos[0] - self.rect.x), int(event.pos[1] - self.rect.y))
+        if not (self.visible and film_strip_widget.is_on_rename_box(strip_position)):
+            film_strip_widget.commit_rename()
+
     @override
     def on_left_mouse_button_down_event(self, event: events.MouseButtonEvent) -> None:
         """Handle mouse clicks on the film strip."""

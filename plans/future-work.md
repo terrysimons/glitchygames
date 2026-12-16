@@ -222,16 +222,17 @@ local branches are deleted. The decisions made on the way, for the record:
   under the pointer (`current_focus`, `events/mouse.py`) when the scene changes, so the next motion
   calls `on_mouse_unfocus_event` on the old scene's sprite. Clearing it at a switch also removes the
   named exception in `tests/scenes/test_one_event_one_scene.py` (`OLD_SPRITE_LOSES_FOCUS`).
-- **The film strip's rename box keeps the keys after a click elsewhere** (found 2026-12-16): it is
-  no sprite with `is_active`, so a press does not end it, and the keys go on into the name until
-  Enter or Escape. The rule for every other text box is in docs/architecture/event_system.md ("A
-  press takes the keyboard focus"). Decide whether leaving commits the name, as a slider's value.
-- **A controller's A and Start leave a slider's box in editing** (found 2026-12-16): only a mouse
-  press takes the keyboard focus. With a value typed and not committed, A paints with the old color,
-  and the box goes on showing the typed text. Decide whether a controller's button should commit
-  it, as a press does.
-- **Clicking the slider box being edited clears what was typed** (found 2026-12-16): each click in
-  the box starts the edit again with no text. The typed value is lost, but the box shows that.
+- **A controller leaves a slider's box and the rename box in editing** (found 2026-12-16): only a
+  mouse press takes the keyboard focus. With a value typed and not committed, A paints with the old
+  color, and the box goes on showing the typed text; with a name being typed, A selects a frame or
+  paints and the name stays open. Decide whether a controller's button should commit, as a press does.
+- **The film strip's rename box lets keys through, and Tab does not commit** (found 2026-12-16,
+  reproduced): a slider's box takes every key and commits on Enter, the keypad's Enter and Tab.
+  While a name is typed, the keypad's Enter and Tab do nothing, Ctrl+Z undoes a step, and the up and
+  down arrows change the animation. If the step undone is an earlier rename of the same animation, the
+  typed name is lost: the box is gone from the screen, still holds the keys, and renames nothing.
+  `FilmStripEventHandler.handle_keyboard_input` returns False for a key it does not use, so the editor
+  goes on to its shortcuts.
 - **A plain scene raises on a mouse release over a text sprite under `--no-unhandled-events`**
   (found 2026-12-16): `TextSprite` has no `on_mouse_button_up_event`, and `Scene` hands it the
   release. The wheel's presses (buttons 4 and 5) raise in every scene without
