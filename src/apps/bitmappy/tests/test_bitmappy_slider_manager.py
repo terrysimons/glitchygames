@@ -9,9 +9,14 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
+from src.apps.bitmappy.tests.running_editor_support import (
+    UndoingEditor,
+    editor_sees_stand_in_pads,
+    running_editor_manager,
+)
 
 from glitchygames import events
+from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
 
 SCREEN_WIDTH = 800
@@ -247,7 +252,7 @@ class TestSliderEvents:
         """The named slider takes the value and both colors follow."""
         trigger = events.HashableEvent(0, name=trigger_name, value=100)
 
-        editor._slider_manager.on_slider_event(event=events.HashableEvent(0), trigger=trigger)
+        editor._slider_manager.on_slider_event(trigger=trigger)
 
         assert getattr(editor, slider_attribute).value == 100
         expected_color = (
@@ -267,7 +272,7 @@ class TestSliderEvents:
         """Values outside 0-255 are clamped on the slider; the trigger event is left unchanged."""
         trigger = events.HashableEvent(0, name='R', value=requested_value)
 
-        editor._slider_manager.on_slider_event(event=events.HashableEvent(0), trigger=trigger)
+        editor._slider_manager.on_slider_event(trigger=trigger)
 
         assert trigger.value == requested_value
         assert editor.red_slider.value == clamped_value
@@ -277,7 +282,7 @@ class TestSliderEvents:
         editor._slider_manager.on_tab_change_event('%X')
         trigger = events.HashableEvent(0, name='G', value=171)
 
-        editor._slider_manager.on_slider_event(event=events.HashableEvent(0), trigger=trigger)
+        editor._slider_manager.on_slider_event(trigger=trigger)
 
         assert editor.slider_input_format == '%X'
         assert editor.green_slider.text_sprite.text == 'AB'
@@ -287,7 +292,6 @@ class TestSliderEvents:
     def test_tab_change_back_to_decimal_shows_decimal_text(self, editor):
         """Switching back to decimal shows the values as decimal numbers."""
         editor._slider_manager.on_slider_event(
-            event=events.HashableEvent(0),
             trigger=events.HashableEvent(0, name='B', value=200),
         )
         editor._slider_manager.on_tab_change_event('%X')
@@ -299,7 +303,6 @@ class TestSliderEvents:
     def test_tab_change_refreshes_the_alpha_text_too(self, editor):
         """The hex tab shows alpha in hex like R, G and B (BUGS.md #110 item 4)."""
         editor._slider_manager.on_slider_event(
-            event=events.HashableEvent(0),
             trigger=events.HashableEvent(0, name='A', value=171),
         )
 
@@ -315,7 +318,7 @@ class TestSliderEvents:
         """A trigger named after no color slider changes none, and the colors stay in step."""
         trigger = events.HashableEvent(0, name='Hue', value=100)
 
-        editor._slider_manager.on_slider_event(event=events.HashableEvent(0), trigger=trigger)
+        editor._slider_manager.on_slider_event(trigger=trigger)
 
         assert (
             editor.red_slider.value,
@@ -336,10 +339,102 @@ class TestSliderEvents:
         assert editor.green_slider.text_sprite.text == 'AB'
 
 
+# Each slider, by its place in an RGBA color
+SLIDERS_BY_COLOR_INDEX = {'red_slider': 0, 'green_slider': 1, 'blue_slider': 2, 'alpha_slider': 3}
+
+
+def _well_on_the_screen(editor) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Read the color well from the screen: its left half's color, and its right half's.
+
+    Returns:
+        tuple: The left half's RGB (the opaque color) and the right half's (blended by alpha).
+
+    """
+    screen = required(pygame.display.get_surface(), what='the display surface')
+    well = editor.scene.color_well.rect
+    left = screen.get_at((well.x + well.width // 4, well.centery))
+    right = screen.get_at((well.x + 3 * well.width // 4, well.centery))
+    return tuple(left)[:3], tuple(right)[:3]
+
+
+class TestTheSlidersCallbacksInTheRunningEditor:
+    """Real mouse and key events, through the real frame loop, reach the editor's handlers.
+
+    The widgets are wired only by the callbacks setup_sliders_and_color_well gives them: without
+    any one of them, one of these tests fails.
+    """
+
+    @staticmethod
+    def _assert_the_color_follows(editor, *, slider_name, value):
+        """The slider's value is in the editor's color, and the color well shows it."""
+        expected = [255, 255, 255, 255]
+        expected[SLIDERS_BY_COLOR_INDEX[slider_name]] = value
+        assert editor.scene.canvas.active_color == tuple(expected)
+        left, right = _well_on_the_screen(editor)
+        assert left == tuple(expected[:3])
+        if slider_name == 'alpha_slider':
+            assert right != left
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('slider_name', SLIDERS_BY_COLOR_INDEX)
+    def test_pressing_a_slider_changes_the_color(self, slider_name):
+        """A press on a slider's middle: the canvas color and the color well take its value."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = getattr(editor.scene, slider_name)
+
+            editor.click(_center_of(slider.rect))
+
+            assert 0 < slider.value < 255
+            self._assert_the_color_follows(editor, slider_name=slider_name, value=slider.value)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('slider_name', SLIDERS_BY_COLOR_INDEX)
+    def test_typing_a_value_changes_the_color(self, slider_name):
+        """42 and Enter in a slider's text box: the canvas color and the color well take it."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = getattr(editor.scene, slider_name)
+
+            editor.click(_center_of(slider.text_sprite.rect))
+            for key in (pygame.K_4, pygame.K_2, pygame.K_RETURN):
+                editor.press_key(key)
+            editor.settle()
+
+            assert slider.value == 42
+            self._assert_the_color_follows(editor, slider_name=slider_name, value=42)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('slider_name', SLIDERS_BY_COLOR_INDEX)
+    def test_the_hex_tab_changes_what_a_slider_shows_and_reads(self, slider_name):
+        """A press on the hex tab: a typed 10 is 16, and shown as 10; the decimal tab shows 16."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = getattr(editor.scene, slider_name)
+            tabs = editor.scene.tab_control.rect
+            decimal_tab = (tabs.x + tabs.width // 4, tabs.centery)
+            hex_tab = (tabs.x + 3 * tabs.width // 4, tabs.centery)
+            assert slider.text_sprite.text == '255'
+
+            editor.click(hex_tab)
+            assert slider.text_sprite.text == 'FF'
+            # 10 has no hex letter: only the format makes it 16
+            editor.click(_center_of(slider.text_sprite.rect))
+            for key in (pygame.K_1, pygame.K_0, pygame.K_RETURN):
+                editor.press_key(key)
+            editor.settle()
+            assert slider.value == 16
+            assert slider.text_sprite.text == '10'
+
+            editor.click(decimal_tab)
+            assert slider.text_sprite.text == '16'
+
+
 class TestCommitSliderTextBoxes:
     """Test committing typed text when a slider's text box loses focus (a click elsewhere)."""
-
-    CLICK = events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(1, 1), button=1)
 
     @staticmethod
     def _activate_with_text(slider, text):
@@ -353,7 +448,7 @@ class TestCommitSliderTextBoxes:
         slider = editor.red_slider
         self._activate_with_text(slider, '120')
 
-        editor._slider_manager.commit_slider_text_boxes(event=self.CLICK, clicked_slider=None)
+        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
 
         assert slider.value == 120
         assert slider.original_value == 120
@@ -368,9 +463,7 @@ class TestCommitSliderTextBoxes:
         slider = editor.green_slider
         self._activate_with_text(slider, 'ff')
 
-        editor._slider_manager.commit_slider_text_boxes(
-            event=self.CLICK, clicked_slider=editor.red_slider
-        )
+        editor._slider_manager.commit_slider_text_boxes(clicked_slider=editor.red_slider)
 
         assert slider.value == 255
         assert slider.text_sprite.text == 'FF'
@@ -382,7 +475,7 @@ class TestCommitSliderTextBoxes:
         slider = editor.green_slider
         self._activate_with_text(slider, '10')
 
-        editor._slider_manager.commit_slider_text_boxes(event=self.CLICK, clicked_slider=None)
+        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
 
         assert slider.value == 16
         assert slider.text_sprite.text == '10'
@@ -392,7 +485,7 @@ class TestCommitSliderTextBoxes:
         slider = editor.green_slider
         self._activate_with_text(slider, '10')
 
-        editor._slider_manager.commit_slider_text_boxes(event=self.CLICK, clicked_slider=None)
+        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
 
         assert slider.value == 10
         assert slider.text_sprite.text == '10'
@@ -402,7 +495,7 @@ class TestCommitSliderTextBoxes:
         slider = editor.alpha_slider
         self._activate_with_text(slider, '64')
 
-        editor._slider_manager.commit_slider_text_boxes(event=self.CLICK, clicked_slider=None)
+        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
 
         assert slider.value == 64
         assert slider.text_sprite.is_active is False
@@ -415,7 +508,7 @@ class TestCommitSliderTextBoxes:
         slider.value = 42
         self._activate_with_text(slider, typed_text)
 
-        editor._slider_manager.commit_slider_text_boxes(event=self.CLICK, clicked_slider=None)
+        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
 
         assert slider.value == 42
         assert slider.text_sprite.text == '42'
@@ -429,7 +522,7 @@ class TestCommitSliderTextBoxes:
         slider.value = 42
         self._activate_with_text(slider, typed_text)
 
-        editor._slider_manager.commit_slider_text_boxes(event=self.CLICK, clicked_slider=None)
+        editor._slider_manager.commit_slider_text_boxes(clicked_slider=None)
 
         assert slider.value == 42
         assert slider.text_sprite.text == '2A'
@@ -440,7 +533,7 @@ class TestCommitSliderTextBoxes:
         slider = editor.red_slider
         self._activate_with_text(slider, '7')
 
-        editor._slider_manager.commit_slider_text_boxes(event=self.CLICK, clicked_slider=slider)
+        editor._slider_manager.commit_slider_text_boxes(clicked_slider=slider)
 
         assert slider.text_sprite.is_active is True
         assert slider.text_sprite.text == '7'

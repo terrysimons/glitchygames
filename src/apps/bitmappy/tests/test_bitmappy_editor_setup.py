@@ -1,15 +1,22 @@
 """Tests for bitmappy.editor_setup: placement of the AI panel, undo and voice setup."""
 
 import pygame
+import pytest
+from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 
 from bitmappy import editor_setup
+from bitmappy.ai_manager import AIManager
 from bitmappy.editor_setup import EditorSetup
+from glitchygames.ui.input_settings import held_input_focus_widgets
 
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
 # Text the AI box held before a voice command clears it (typed str: what the box holds)
 EARLIER_TEXT: str = 'previous text'
+# One line, wider than the AI box
+LONG_PROMPT = 'a small red cat with a very long tail sitting on a blue box in the rain at night'
 
 
 def panel(*, color_well_rect=None, strip_slot_rects=()) -> pygame.Rect:
@@ -71,6 +78,137 @@ class TestTheEditorPlacesItsAIPanelByTheRule:
 
         assert bitmap_editor.debug_text.rect == editor_setup.editor_ai_panel_rect(bitmap_editor)
         assert bitmap_editor.ai_label.rect.bottom == bitmap_editor.debug_text.rect.top
+
+
+class TestTheAIPromptInTheRunningEditor:
+    """Real mouse and key events, through the real frame loop, submit the prompt to the AI."""
+
+    @pytest.mark.draws_frames
+    def test_ctrl_enter_submits_the_prompt_once(self, mocker):
+        """Click the box, type, Ctrl+Enter: one submit, its answer shown, the keyboard free."""
+        submitted = mocker.spy(AIManager, 'on_text_submit_event')
+        modifiers_before = pygame.key.get_mods()
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            prompt_box = editor.scene.debug_text
+            editor.click(prompt_box.rect.center)
+            assert held_input_focus_widgets() == [prompt_box]
+            for key in (pygame.K_c, pygame.K_a, pygame.K_t):
+                editor.press_key(key)
+
+            # The box asks the frame's polled input for Control, which a posted key never holds
+            pygame.key.set_mods(pygame.KMOD_LCTRL)
+            try:
+                editor.key_down(pygame.K_RETURN)
+            finally:
+                pygame.key.set_mods(modifiers_before)
+            editor.key_up(pygame.K_RETURN)
+            editor.settle()
+
+            submitted.assert_called_once_with(mocker.ANY, 'cat')
+            # The run has the AI off, and the editor answers so in the box
+            assert 'Lucid Circuit is off' in prompt_box.text
+            assert prompt_box.is_active is False
+            assert held_input_focus_widgets() == []
+
+    @staticmethod
+    def _press_with_control(editor, *keys):
+        """Press each key with the Control the box polls held."""
+        modifiers_before = pygame.key.get_mods()
+        for key in keys:
+            # The box asks the frame's polled input for Control, which a posted key never holds
+            pygame.key.set_mods(pygame.KMOD_LCTRL)
+            try:
+                editor.key_down(key)
+            finally:
+                pygame.key.set_mods(modifiers_before)
+            editor.key_up(key)
+
+    @staticmethod
+    def _type(editor, text):
+        """Type the text into the focused box, a key a frame."""
+        for character in text:
+            key = pygame.K_RETURN if character == '\n' else pygame.key.key_code(character)
+            for event_type in (pygame.KEYDOWN, pygame.KEYUP):
+                editor.run_frame(
+                    pygame.event.Event(event_type, key=key, unicode=character, mod=0, scancode=0)
+                )
+
+    def _assert_submitted(self, editor, submitted, mocker, text):
+        """Ctrl+Enter hands the AI manager the text, though the box draws it on more lines."""
+        box = editor.scene.debug_text
+        assert len(box.wrapped_text.split('\n')) > len(text.split('\n'))
+        self._press_with_control(editor, pygame.K_RETURN)
+        submitted.assert_called_once_with(mocker.ANY, text)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'text', [LONG_PROMPT, f'  {LONG_PROMPT}', f'one\n\n{LONG_PROMPT}\ntwo']
+    )
+    def test_a_long_prompt_is_submitted_as_typed(self, mocker, text):
+        """No wrap the box draws reaches the AI: typed newlines and leading spaces do."""
+        submitted = mocker.spy(AIManager, 'on_text_submit_event')
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.click(editor.scene.debug_text.rect.center)
+
+            self._type(editor, text)
+
+            self._assert_submitted(editor, submitted, mocker, text)
+
+    @pytest.mark.draws_frames
+    def test_a_long_prompt_copied_and_pasted_back_is_submitted_as_typed(self, mocker):
+        """Ctrl+C, Ctrl+D (clear), Ctrl+V: the clipboard held no wraps."""
+        submitted = mocker.spy(AIManager, 'on_text_submit_event')
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            box = editor.scene.debug_text
+            editor.click(box.rect.center)
+            self._type(editor, LONG_PROMPT)
+
+            self._press_with_control(editor, pygame.K_c, pygame.K_d)
+            assert not box.text
+            self._press_with_control(editor, pygame.K_v)
+
+            self._assert_submitted(editor, submitted, mocker, LONG_PROMPT)
+
+    @pytest.mark.draws_frames
+    def test_a_loaded_description_is_submitted_as_it_is_in_the_file(self, mocker, tmp_path):
+        """Opening a sprite shows its description; submitted unedited, it has no wraps."""
+        submitted = mocker.spy(AIManager, 'on_text_submit_event')
+        sprite = make_real_animated_sprite(frame_counts={'idle': 2}, frame_size=(4, 4))
+        sprite.description = LONG_PROMPT
+        sprite_file = tmp_path / 'described.toml'
+        sprite.save(str(sprite_file))
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.scene.load_opened_file(sprite_file)
+            editor.settle()
+            editor.click(editor.scene.debug_text.rect.center)
+
+            self._assert_submitted(editor, submitted, mocker, LONG_PROMPT)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI returned error/apology message'
+    )
+    def test_a_prompt_with_an_ai_error_added_keeps_its_line(self, mocker):
+        """The AI's refusal goes below the prompt; the prompt above it has no wraps."""
+        submitted = mocker.spy(AIManager, 'on_text_submit_event')
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.click(editor.scene.debug_text.rect.center)
+            self._type(editor, LONG_PROMPT)
+
+            editor.scene._ai_integration._handle_ai_error_message('no such request', 'Sorry.')
+            editor.settle()
+
+            self._assert_submitted(editor, submitted, mocker, f'{LONG_PROMPT}\n\nSorry.')
 
 
 class TestInitUndoRedoSystem:

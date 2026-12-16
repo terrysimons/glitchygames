@@ -34,7 +34,6 @@ from glitchygames.ui.input_settings import gain_input_focus, release_input_focus
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Protocol
 
     from glitchygames.events.base import (
         HashableEvent,
@@ -43,13 +42,6 @@ if TYPE_CHECKING:
         MouseMotionEvent,
         MouseWheelEvent,
     )
-
-    class TextSubmitProtocol(Protocol):
-        """Parent that handles text submission events."""
-
-        def on_text_submit_event(self, text: str) -> None:
-            """Handle text submission events."""
-            ...
 
 
 LOG = logging.getLogger('game.ui')
@@ -815,7 +807,34 @@ class Scrollbar:
 
 
 class MultiLineTextBox(BitmappySprite):
-    """A multi-line text box sprite class."""
+    """A multi-line text box sprite class.
+
+    The box tells its owner what happened through the callback it is given, never through a
+    handler looked up on its parent:
+
+    - ``on_submit(text)``: Ctrl+Enter (or Cmd+Enter) was pressed while the box has the focus.
+      ``text`` is the box's ``text``.
+
+    The box's ``text`` is the text as it was typed or assigned; the cursor and the selection are
+    positions in it. ``wrapped_text`` is the text as it is drawn: wrapped to the box's width, with
+    a newline at each wrap. Use it to count or lay out drawn lines (``text`` once gave it).
+
+    The box gives up the focus and then calls ``on_submit``, and does nothing after it returns, so
+    the callback may remove the box, replace it, or activate it again to keep typing. Without
+    ``on_submit``, Ctrl+Enter is only logged and the box keeps the focus. The callback is the one
+    given when the box is built; to change it later, set the box's ``on_submit``. A subclass's own
+    ``on_submit`` method is never called: the constructor's value, ``None`` included, replaces it.
+    Pass it: ``on_submit=self.on_submit``.
+
+    Moving a game to the callback: the box once looked up ``on_text_submit_event`` on its parent,
+    and no longer does, with no error for a parent that still defines it. Pass it to the box
+    instead: ``on_submit=self.on_text_submit_event``. It is called with a positional argument.
+    ``Scene`` once had that method too (it logged the text) and no longer does: a game's own one
+    drops its ``@override`` and any call to ``super()``'s. A box whose parent was a scene gave up
+    the focus at Ctrl+Enter even when the game defined no handler; it now needs an ``on_submit``
+    to do so. The old name was looked up at each Ctrl+Enter, so a handler replaced on the parent,
+    or a ``parent`` set later, took effect; the box keeps the callback it was given.
+    """
 
     log = LOG
 
@@ -828,10 +847,26 @@ class MultiLineTextBox(BitmappySprite):
         *,
         name: str | None = None,
         text: str = '',
-        parent: TextSubmitProtocol | None = None,
+        parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        on_submit: Callable[[str], None] | None = None,
     ) -> None:
-        """Initialize a MultiLineTextBox."""
+        """Initialize a MultiLineTextBox.
+
+        Args:
+            x: The x coordinate of the box.
+            y: The y coordinate of the box.
+            width: The width of the box.
+            height: The height of the box.
+            name: The name of the box.
+            text: The text to show at first.
+            parent: The scene or widget the box belongs to. The box calls nothing on it: following
+                ``parent`` finds the scene whose cleanup must let go of the focus
+                (glitchygames/testing/input_focus.py).
+            groups: The sprite groups to add the box to.
+            on_submit: Called with the text when it is submitted.
+
+        """
         if groups is None:
             groups = pygame.sprite.LayeredDirty()
 
@@ -855,15 +890,17 @@ class MultiLineTextBox(BitmappySprite):
             focusable=True,
         )
 
-        # Store original text for cursor position mapping first
-        self._original_text = text
-        self._text = text
-        self.text = text
+        self.on_submit = on_submit
+
+        # The typed text and the text as drawn: empty until the setter wraps the given text, at the
+        # end, where the font and the scrollbar it needs are there
+        self._original_text: str = ''
+        self._text: str = ''
         self.is_active = False
         self.cursor_visible = True
         self.cursor_blink_time = clock.frame_clock_milliseconds()
         self.cursor_blink_rate = 530
-        self.cursor_pos = len(text)
+        self.cursor_pos = 0
         self._last_update_time = clock.frame_clock_milliseconds()
         self._frame_count = 0
 
@@ -904,6 +941,9 @@ class MultiLineTextBox(BitmappySprite):
             visible_items=self.visible_lines,
             scroll_offset=0,
         )
+
+        # Wrapped and scrolled to its end, as text assigned later is
+        self.text = text
 
     def _character_advances(self, text: str) -> list[int]:
         """Return how far each character of the text moves the pen (its advance), in pixels.
@@ -1132,8 +1172,8 @@ class MultiLineTextBox(BitmappySprite):
 
     @property
     def text(self) -> str:
-        """The text content."""
-        return self._text
+        """The text as it was typed or assigned: no wrap adds a newline or drops a space."""
+        return self._original_text
 
     @text.setter
     def text(self, value: str) -> None:
@@ -1160,6 +1200,11 @@ class MultiLineTextBox(BitmappySprite):
             self.scrollbar.update(total_lines, self.visible_lines, self.scroll_offset)
 
             self.dirty = 2
+
+    @property
+    def wrapped_text(self) -> str:
+        """The text as it is drawn: wrapped to the box's width, a newline at each wrap."""
+        return self._text
 
     def _ink_extent(self) -> InkExtent:
         """Return the current font's ink extent, with room for shaped lines, measured once per font.
@@ -1475,12 +1520,13 @@ class MultiLineTextBox(BitmappySprite):
         self.dirty = 1
 
     def _handle_ctrl_enter_submit(self) -> None:
-        """Handle Ctrl+Enter to submit text."""
-        if self.parent and hasattr(self.parent, 'on_text_submit_event'):
-            self.parent.on_text_submit_event(self._text)
-            self.is_active = False
-            release_input_focus(holder=self)
-            self.log.debug('Deactivated after submission')
+        """Handle Ctrl+Enter to submit text: give up the focus, then call on_submit."""
+        if self.on_submit is None:
+            self.log.debug('MultiLineTextBox %s has no on_submit', self.name)
+            return
+        # Before the callback, which may remove this box or give the focus to another
+        self.deactivate()
+        self.on_submit(self.text)
 
     def _handle_shift_arrow(self, event: KeyEvent) -> None:
         """Handle shift+arrow key for text selection."""
@@ -1503,7 +1549,7 @@ class MultiLineTextBox(BitmappySprite):
         if not is_ctrl:
             return False
 
-        if event.key == pygame.K_c and self._text:
+        if event.key == pygame.K_c and self.text:
             self._handle_copy()
             return True
         if event.key == pygame.K_v:
@@ -1520,13 +1566,13 @@ class MultiLineTextBox(BitmappySprite):
         return False
 
     def _handle_copy(self) -> None:
-        """Handle copy operation."""
+        """Handle copy operation: the selection, or all the text when nothing is selected."""
         if self.selection_start is not None and self.selection_end is not None:
             start = min(self.selection_start, self.selection_end)
             end = max(self.selection_start, self.selection_end)
-            copied_text = self._text[start:end]
+            copied_text = self.text[start:end]
         else:
-            copied_text = self._text
+            copied_text = self.text
         try:
             system_clipboard().copy(copied_text)
         except ClipboardUnavailableError:

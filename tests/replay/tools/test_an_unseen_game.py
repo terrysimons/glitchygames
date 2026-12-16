@@ -63,6 +63,7 @@ from glitchygames.replay.tools.settings import (
     ensure_local_directory,
 )
 from glitchygames.tracing import read_trace_result
+from tests.child_games_raise import CHILD_GAME_WATCH_FILE
 from tests.ledger_repositories import environment_without_git_variables, git
 from tests.stand_in_games import (
     STAND_IN_GAME_FRAMES,
@@ -194,7 +195,8 @@ DROPPED_VARIABLES = frozenset({
 IMPORT_LOG_VARIABLE = 'GLITCHYGAMES_UNSEEN_GAME_IMPORT_LOG'
 FORBIDDEN_IMPORTS_VARIABLE = 'GLITCHYGAMES_UNSEEN_GAME_FORBIDDEN_IMPORTS'
 # The import watch: a sitecustomize every child (and its children) loads at start-up, which
-# writes each forbidden top-level module it sees imported to the log
+# writes each forbidden top-level module it sees imported to the log. The harness's own, first on
+# the children's path, runs it (tests/child_game_watch/sitecustomize.py)
 IMPORT_WATCH_SOURCE = f"""\
 '''Log every import of this repository's code (tests/replay/tools/test_an_unseen_game.py).'''
 
@@ -377,12 +379,13 @@ def child_environment(
 ) -> dict[str, str]:
     """Return the environment the children run in: nothing of this repository on their path.
 
-    ``PYTHONPATH`` holds only the import watch, the stand-in's distribution metadata and its
-    project's ``src/`` (an editable install's path); this process's own ``PYTHONPATH`` is
-    dropped, and so are git's variables (``GIT_DIR`` would aim the stand-in's git at this
-    repository when pytest runs inside a git hook) and coverage's start-up hook (no child is
-    measured). No bytecode is written, so ``__pycache__`` never shows up as a written file. The
-    import watch sees imports only, not a file this repository's code is read from by path.
+    ``PYTHONPATH`` holds only the harness's watch of child games, the import watch, the stand-in's
+    distribution metadata and its project's ``src/`` (an editable install's path); this process's
+    own ``PYTHONPATH`` is dropped, and so are git's variables (``GIT_DIR`` would aim the stand-in's
+    git at this repository when pytest runs inside a git hook) and coverage's start-up hook (no
+    child is measured). No bytecode is written, so ``__pycache__`` never shows up as a written
+    file. The import watch sees imports only, not a file this repository's code is read from by
+    path.
 
     Returns:
         The environment.
@@ -394,7 +397,13 @@ def child_environment(
         if name not in DROPPED_VARIABLES
     }
     environment['PYTHONPATH'] = os.pathsep.join(
-        str(directory) for directory in (import_watch_directory, install_directory, project / 'src')
+        str(directory)
+        for directory in (
+            CHILD_GAME_WATCH_FILE.parent,
+            import_watch_directory,
+            install_directory,
+            project / 'src',
+        )
     )
     environment['PYTHONDONTWRITEBYTECODE'] = '1'
     environment[IMPORT_LOG_VARIABLE] = str(import_log)

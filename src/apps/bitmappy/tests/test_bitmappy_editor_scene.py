@@ -344,59 +344,51 @@ class TestOnSliderEvent:
     def test_slider_event_red(self, mock_editor):
         """Red slider event updates red slider value."""
         trigger = _make_event(name='R', value=200)
-        event = _make_event()
-        mock_editor.on_slider_event(event=event, trigger=trigger)
+        mock_editor.on_slider_event(trigger=trigger)
         assert mock_editor.red_slider.value == 200
 
     def test_slider_event_green(self, mock_editor):
         """Green slider event updates green slider value."""
         trigger = _make_event(name='G', value=100)
-        event = _make_event()
-        mock_editor.on_slider_event(event=event, trigger=trigger)
+        mock_editor.on_slider_event(trigger=trigger)
         assert mock_editor.green_slider.value == 100
 
     def test_slider_event_blue(self, mock_editor):
         """Blue slider event updates blue slider value."""
         trigger = _make_event(name='B', value=50)
-        event = _make_event()
-        mock_editor.on_slider_event(event=event, trigger=trigger)
+        mock_editor.on_slider_event(trigger=trigger)
         assert mock_editor.blue_slider.value == 50
 
     def test_slider_event_alpha(self, mock_editor):
         """Alpha slider event updates alpha slider value."""
         trigger = _make_event(name='A', value=128)
-        event = _make_event()
-        mock_editor.on_slider_event(event=event, trigger=trigger)
+        mock_editor.on_slider_event(trigger=trigger)
         assert mock_editor.alpha_slider.value == 128
 
     def test_slider_event_clamps_below_zero(self, mock_editor):
         """Slider value is clamped to minimum 0; the trigger event is left unchanged."""
         trigger = _make_event(name='R', value=-10)
-        event = _make_event()
-        mock_editor.on_slider_event(event=event, trigger=trigger)
+        mock_editor.on_slider_event(trigger=trigger)
         assert mock_editor.red_slider.value == 0
         assert trigger.value == -10
 
     def test_slider_event_clamps_above_255(self, mock_editor):
         """Slider value is clamped to maximum 255; the trigger event is left unchanged."""
         trigger = _make_event(name='G', value=300)
-        event = _make_event()
-        mock_editor.on_slider_event(event=event, trigger=trigger)
+        mock_editor.on_slider_event(trigger=trigger)
         assert mock_editor.green_slider.value == 255
         assert trigger.value == 300
 
     def test_slider_event_updates_color_well(self, mock_editor):
         """Slider event updates the color well active_color."""
         trigger = _make_event(name='R', value=200)
-        event = _make_event()
-        mock_editor.on_slider_event(event=event, trigger=trigger)
+        mock_editor.on_slider_event(trigger=trigger)
         assert mock_editor.color_well.active_color == (200, 64, 32, 255)
 
     def test_slider_event_updates_canvas_active_color(self, mock_editor):
         """Slider event updates the canvas active_color."""
         trigger = _make_event(name='B', value=100)
-        event = _make_event()
-        mock_editor.on_slider_event(event=event, trigger=trigger)
+        mock_editor.on_slider_event(trigger=trigger)
         assert mock_editor.canvas.active_color == (128, 64, 100, 255)
 
 
@@ -2840,8 +2832,8 @@ class TestOnLeftMouseButtonDownEvent:
 
         mock_editor.on_left_mouse_button_down_event(event)
 
-        mock_editor.green_slider.commit_text.assert_called_once_with(event=event)
-        mock_editor.alpha_slider.commit_text.assert_called_once_with(event=event)
+        mock_editor.green_slider.commit_text.assert_called_once_with()
+        mock_editor.alpha_slider.commit_text.assert_called_once_with()
         mock_editor.red_slider.commit_text.assert_not_called()
         mock_editor.blue_slider.commit_text.assert_not_called()
         assert mock_editor.is_dragging_film_strips is False

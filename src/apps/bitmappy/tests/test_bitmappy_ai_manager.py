@@ -2879,7 +2879,7 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
     from types import SimpleNamespace
 
     arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
-    sys.argv = ['bitmappy', *arguments['command_line']]
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
 
     if __name__ == '__main__':
         from bitmappy.ai_manager import AIManager
@@ -2919,7 +2919,8 @@ WHOLE_COMMAND_PROGRAM = textwrap.dedent("""
     import sys
     from pathlib import Path
 
-    sys.argv = ['bitmappy', *json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))]
+    command_line = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *command_line]
 
     if __name__ == '__main__':
         import bitmappy
@@ -2946,7 +2947,8 @@ ASKING_RUN_PROGRAM = textwrap.dedent("""
     import sys
     from pathlib import Path
 
-    sys.argv = ['bitmappy', *json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))]
+    command_line = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *command_line]
 
     if __name__ == '__main__':
         from bitmappy.ai_manager import shut_down_running_ai_workers
