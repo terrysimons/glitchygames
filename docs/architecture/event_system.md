@@ -117,6 +117,11 @@ every event through, raw `process_event()` scenes included):
   `super().unpause()` finds it there only when it was called outside an event.
 - **Asked for twice in one event, the last switch wins.** The earlier scene is never set up (a debug
   record names both).
+- **A switch after `unpause()` is made after it.** A pause screen's "Give up" that calls
+  `game.unpause()`, then `game.game_over()`, resumes the game, then leaves it: the game gets its kept
+  input and is the `previous_scene` the game-over screen restarts. Nothing is drawn in between.
+- **A `stop()` is never replaced.** Whatever scene the same handler or a later one asks for, the run
+  ends once the event is over.
 - **A handler that raises after asking drops the switch**, and nothing is left for the next event.
   If the new scene's `setup()` raises, the error comes out of the engine's event loop, so a
   `try` around `switch_to_scene` in a handler does not catch it.
