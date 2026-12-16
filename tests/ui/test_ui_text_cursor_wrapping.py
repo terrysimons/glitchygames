@@ -42,7 +42,7 @@ def _expected_line_and_column(textbox, position):
     Returns:
         tuple[int, int]: The wrapped line and column.
     """
-    text_before = textbox.text[:position]
+    text_before = textbox.wrapped_text[:position]
     line = text_before.count('\n')
     column = position - (text_before.rfind('\n') + 1)
     return line, column
@@ -54,7 +54,7 @@ def _line_start(textbox, line):
     Returns:
         int: The position.
     """
-    return sum(len(wrapped_line) + 1 for wrapped_line in textbox.text.split('\n')[:line])
+    return sum(len(wrapped_line) + 1 for wrapped_line in textbox.wrapped_text.split('\n')[:line])
 
 
 def _cursor_pixels(textbox):
@@ -74,7 +74,7 @@ def _cursor_pixels(textbox):
 
 def _assert_cursor_drawn_at(textbox, line, column):
     """Assert the cursor bar is drawn after `column` characters of wrapped line `line`."""
-    line_text = textbox.text.split('\n')[line]
+    line_text = textbox.wrapped_text.split('\n')[line]
     expected_x = TEXT_PADDING + FontManager.get_font().get_rect(line_text[:column]).width
     expected_top = TEXT_PADDING + (line - textbox.scroll_offset) * textbox._get_line_height()
 
@@ -123,9 +123,9 @@ class TestMultiLineTextBoxCursorWrapping:
 
         textbox.update()
 
-        wrapped_lines = textbox.text.split('\n')
+        wrapped_lines = textbox.wrapped_text.split('\n')
         assert len(wrapped_lines) > 1
-        assert textbox.text.replace('\n', ' ') == long_text
+        assert textbox.wrapped_text.replace('\n', ' ') == long_text
         assert textbox.cursor_pos == len(long_text)
         last_line = len(wrapped_lines) - 1
         assert textbox._get_cursor_line_and_column_in_wrapped_text(len(long_text)) == (
@@ -142,7 +142,7 @@ class TestMultiLineTextBoxCursorWrapping:
         textbox.text = LONG_TEXT
 
         font = FontManager.get_font()
-        for wrapped_line in textbox.text.split('\n'):
+        for wrapped_line in textbox.wrapped_text.split('\n'):
             if ' ' in wrapped_line:
                 assert font.get_rect(wrapped_line).width <= textbox.width - 2 * TEXT_PADDING
 
@@ -210,7 +210,7 @@ class TestMultiLineTextBoxCursorWrapping:
 
         textbox.update()
 
-        wrapped_lines = textbox.text.split('\n')
+        wrapped_lines = textbox.wrapped_text.split('\n')
         # The explicit lines are kept and the long middle line is wrapped
         assert wrapped_lines[0] == 'Line 1'
         assert wrapped_lines[-1] == 'Line 3'
@@ -252,7 +252,7 @@ class TestMultiLineTextBoxCursorWrapping:
         textbox.update()
 
         # A word cannot be split, so it stays on one line
-        assert textbox.text == long_word
+        assert textbox.wrapped_text == long_word
         assert textbox.cursor_pos == len(long_word)
         assert textbox._get_cursor_line_and_column_in_wrapped_text(len(long_word)) == (
             0,
@@ -307,7 +307,7 @@ class TestMultiLineTextBoxCursorWrapping:
         start_position = 50
         textbox.cursor_pos = start_position
         start_line, start_column = _expected_line_and_column(textbox, start_position)
-        wrapped_lines = textbox.text.split('\n')
+        wrapped_lines = textbox.wrapped_text.split('\n')
 
         textbox.on_key_down_event(_key_down(pygame.K_UP))
 

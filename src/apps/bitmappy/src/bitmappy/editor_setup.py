@@ -416,8 +416,9 @@ class EditorSetup:
             width=debug_width,
             height=debug_height,
             text='',  # Changed to empty string
-            parent=self.editor,  # Pass self as parent
+            parent=self.editor,
             groups=self.editor.all_sprites,
+            on_submit=self.editor.on_text_submit_event,
         )
 
     # ------------------------------------------------------------------

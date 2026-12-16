@@ -690,7 +690,6 @@ class TestControllerPaintColorInTheRealEditor:
         editor = BitmapEditorScene(options={})
         for channel_name, channel_value in (('R', 255), ('G', 0), ('B', 0), ('A', 128)):
             editor.on_slider_event(
-                event=events.HashableEvent(0),
                 trigger=events.HashableEvent(0, name=channel_name, value=channel_value),
             )
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.CANVAS)

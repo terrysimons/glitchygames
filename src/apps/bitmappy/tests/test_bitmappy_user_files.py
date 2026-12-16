@@ -77,7 +77,7 @@ class TestLoadThroughUserFiles:
         bitmap_editor.show_open_failure('from the player.toml', error)
 
         reporter.assert_called_once_with(file_name='from the player.toml', error=error)
-        # The text box wraps long lines: compare the words
+        # Compare the words, whatever the spaces between them
         assert ' '.join(bitmap_editor.debug_text.text.split()) == (
             'Error loading sprite: NotReadableError: the file could not be read '
             '(from the player.toml)'

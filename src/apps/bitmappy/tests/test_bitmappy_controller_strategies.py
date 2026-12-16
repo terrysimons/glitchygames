@@ -81,7 +81,7 @@ def _slider_events(spies: SimpleNamespace) -> list[tuple[str, int]]:
         The events, oldest first.
 
     """
-    return [(trigger.name, trigger.value) for _event, trigger in _calls(spies.slider_events)]
+    return [(trigger.name, trigger.value) for (trigger,) in _calls(spies.slider_events)]
 
 
 def _make_handler(
