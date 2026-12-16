@@ -518,6 +518,15 @@ class TestSetup:
         assert manager in ai_manager_module._RUNNING_AI_MANAGERS
         manager.cleanup()
 
+    def test_the_exit_does_not_wait_for_unread_requests_to_be_written(self, fake_process_class):
+        """From the start, so an exit that never reaches cleanup does not hang either."""
+        manager = AIManager(_editor())
+
+        manager.setup()
+
+        assert not _fake_requests(manager).exit_waits_for_it
+        manager.cleanup()
+
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Error initializing AI worker process'
     )
@@ -625,8 +634,7 @@ class TestCleanup:
             None,
         )
 
-    def test_the_exit_does_not_wait_for_unread_requests_to_be_written(self):
-        """Nor does a second cleanup find anything to do."""
+    def test_a_second_cleanup_finds_nothing_to_do(self):
         manager = _manager_with_queues(_editor())
         request_queue = _fake_requests(manager)
         process = FakeProcess()
@@ -635,7 +643,6 @@ class TestCleanup:
         manager.cleanup()
         manager.cleanup()
 
-        assert not request_queue.exit_waits_for_it
         assert list(request_queue.items) == [None]
         assert process.calls == [f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})']
 
@@ -2987,7 +2994,12 @@ ASK_AND_QUIT_PROGRAM = textwrap.dedent("""
         from src.apps.bitmappy.tests.ai_worker_stand_ins import read_nothing
 
         multiprocessing.set_start_method('spawn')
-        if not arguments['worker_reads']:
+        if arguments['worker_reads']:
+            # It ends by itself however slowly it starts
+            ai_manager.AI_WORKER_JOIN_TIMEOUT_SECONDS = 60.0
+        else:
+            # It never ends by itself
+            ai_manager.AI_WORKER_JOIN_TIMEOUT_SECONDS = 0.0
             ai_manager.run_ai_worker_process = read_nothing
         GameEngine(game=BitmapEditorScene)
         load_ai_training_data()
@@ -3025,7 +3037,8 @@ ASK_AND_QUIT_PROGRAM = textwrap.dedent("""
 
         result = {}
         try:
-            manager.cleanup()
+            if arguments['cleans_up']:
+                manager.cleanup()
             result['answers'] = [
                 responses.get(timeout=30)[1].content
                 for _ in arguments['prompts']
@@ -3044,6 +3057,7 @@ def ask_and_quit(
     worker_reads: bool = False,
     quits_once_written_to: bool = True,
     interrupted: bool = False,
+    cleans_up: bool = True,
 ) -> tuple[int, dict]:
     """Ask the AI and quit, in a process of its own that is stopped if the quit hangs.
 
@@ -3054,6 +3068,7 @@ def ask_and_quit(
         quits_once_written_to: The first request is being written to the worker's pipe as the run
             quits; False quits at once, with all of them perhaps still to be written.
         interrupted: A SIGTERM arrives in the shutdown's first wait for the worker.
+        cleans_up: False exits without the manager's cleanup, as a signal just before it does.
 
     Returns:
         The run's exit code, and what it saw.
@@ -3067,8 +3082,10 @@ def ask_and_quit(
             'worker_reads': worker_reads,
             'quits_once_written_to': quits_once_written_to,
             'interrupted': interrupted,
+            'cleans_up': cleans_up,
         },
-        timeout_seconds=QUIT_TIMEOUT_SECONDS,
+        # A worker that reads is waited for however slowly it starts
+        timeout_seconds=CHILD_TIMEOUT_SECONDS if worker_reads else QUIT_TIMEOUT_SECONDS,
     )
 
 
@@ -3249,6 +3266,13 @@ class TestRealWorker:
         assert result['request_bytes'] > PIPE_BYTES
         assert 'answers' not in result
         assert exit_code == ExitCode.TERMINATED
+
+    def test_an_exit_without_cleanup_with_requests_unread_ends(self):
+        """A second signal, before cleanup starts, skips it: nothing in it may be needed."""
+        exit_code, result = ask_and_quit(prompts=['a ball'] * 3, cleans_up=False)
+
+        assert result['request_bytes'] > PIPE_BYTES
+        assert exit_code == ExitCode.SUCCESS
 
     def test_a_worker_that_answers_gets_every_request_and_the_shutdown_message(self):
         """An exit that does not wait for the queue's writing loses nothing the worker reads."""
