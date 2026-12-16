@@ -896,6 +896,22 @@ class TestWhoHoldsTheRequest:
         assert (first.setups, first.cleanups) == (1, 1)
 
     @pytest.mark.draws_frames
+    def test_the_first_scene_can_replace_the_transition_it_took_over(self, scene_manager, game):
+        """Its plain switch is the later request: no transition is pending any more."""
+        other = TalliedScene(label='other', options=game.options)
+        scene_manager.end_frames()
+        scene_manager.begin_run()
+        scene_manager.request_transition(game, FadeTransition(duration=RIDE_SECONDS))
+        first = TalliedScene(label='first', options=game.options)
+        scene_manager.switch_to_scene(first)
+        assert scene_manager._pending_transition is not None
+
+        first.next_scene = other
+
+        assert scene_manager._pending_transition is None
+        assert shown_until_settled(scene_manager)[-1] == 'other'
+
+    @pytest.mark.draws_frames
     def test_the_transition_being_started_is_the_pending_one(self, scene_manager, game):
         """Also once the arriving scene has asked for another: recorders tell its frame by it."""
         arriving = AskingGame(options=game.options)
