@@ -81,11 +81,15 @@ def allowed_unhandled_events_problem(*, item: pytest.Item) -> str | None:
         item: The test.
 
     Returns:
-        The problem, for a test marked ``unhandled_events_allowed`` with no reason; else None.
+        The problem, for a test marked ``unhandled_events_allowed`` whose ``reason=`` is missing,
+        blank or no string; else None.
 
     """
     marker = item.get_closest_marker(UNHANDLED_EVENTS_ALLOWED_MARKER)
-    if marker is None or str(marker.kwargs.get('reason', '')).strip():
+    if marker is None:
+        return None
+    reason = marker.kwargs.get('reason')
+    if isinstance(reason, str) and reason.strip():
         return None
     return (
         f'{item.nodeid} is marked {UNHANDLED_EVENTS_ALLOWED_MARKER} without a reason: say why its '

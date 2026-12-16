@@ -238,6 +238,22 @@ local branches are deleted. The decisions made on the way, for the record:
   games among them are in `tests/replay/test_removed_sprites_are_freed.py`,
   `tests/test_build_browser_bundle.py` and Bitmappy's `test_bitmappy_ai_manager.py`. Add the flag to
   a test's command when it is next changed; a shared launcher for the tools' tests would cover most.
+  A recorder loaded through `PYTHONPATH` counts 85 in 18 files: it misses
+  `tests/replay/tools/test_an_unseen_game.py` (3 tests), which gives its children a `PYTHONPATH` of
+  their own.
+- **A scene a test builds by hand runs without `--no-unhandled-events`** unless the test's own
+  options have it (measured 2026-12-15): `Scene()` with no options gets `no_unhandled_events: False`
+  (`src/glitchygames/scenes/scene.py`), and the harness leaves a test's options alone, so such a test
+  passes when its scene drops an event. Two runs that overlap in
+  `tests/world/test_gameplay_replay.py`, so their counts don't add up to a total:
+
+  | Run | Tests that build a scene | Have one without the flag | Dropped an event silently |
+  | --- | --- | --- | --- |
+  | engine, scenes, events, replay, four games | 2948 | 584 | 21 |
+  | ui, world, demos, Bitmappy, two games | 2637 | 1727 | 0 |
+
+  The 21 are all in `tests/scenes/test_scene.py` and call a `Scene` handler directly; no other
+  silent drop was found in those folders. The others were not measured.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

@@ -135,7 +135,8 @@ COLLECTOR_CONFTEST = textwrap.dedent(
         return None
     """
 )
-# The flag is each test's own: back after a test that opted out, whose opt-out needs a reason
+# The flag is each test's own: gone for a test that opts out, though the test before it had it, and
+# back for the next one. An opt-out needs a reason in words
 INNER_OPT_OUT_TESTS = textwrap.dedent(
     """
     import pytest
@@ -150,17 +151,31 @@ INNER_OPT_OUT_TESTS = textwrap.dedent(
             return current_engine().options['no_unhandled_events']
 
 
+    def test_a_has_the_flag():
+        assert flag_of_a_running_game() is True
+
+
     @pytest.mark.unhandled_events_allowed(reason='a run without the flag')
-    def test_a_opted_out():
+    def test_b_opted_out():
         assert flag_of_a_running_game() is False
 
 
-    def test_b_the_next_test_has_it_again():
+    def test_c_the_next_test_has_it_again():
         assert flag_of_a_running_game() is True
 
 
     @pytest.mark.unhandled_events_allowed
-    def test_c_opted_out_without_a_reason():
+    def test_d_opted_out_without_a_reason():
+        pass
+
+
+    @pytest.mark.unhandled_events_allowed(reason=None)
+    def test_e_opted_out_with_no_reason_in_words():
+        pass
+
+
+    @pytest.mark.unhandled_events_allowed(reason=' ')
+    def test_f_opted_out_with_a_blank_reason():
         pass
     """
 )
@@ -187,7 +202,7 @@ def test_an_item_a_collector_makes_runs_its_game_with_the_flag(
 
 
 def test_an_opt_out_lasts_one_test_and_needs_a_reason(pytester: pytest.Pytester):
-    """The next test's games have the flag again; a bare marker fails at setup."""
+    """The flag goes and comes back around an opted-out test; a marker with no reason fails."""
     tests = pytester.makepyfile(test_inner_opt_out=INNER_OPT_OUT_TESTS)
 
     result = run_inner_pytest(
@@ -197,7 +212,12 @@ def test_an_opt_out_lasts_one_test_and_needs_a_reason(pytester: pytest.Pytester)
         timeout_seconds=INNER_RUN_TIMEOUT_SECONDS,
     )
 
-    result.assert_outcomes(passed=2, errors=1)
+    result.assert_outcomes(passed=3, errors=3)
     result.stdout.fnmatch_lines([
-        '*test_c_opted_out_without_a_reason is marked unhandled_events_allowed without a reason*'
+        f'*{test_name} is marked unhandled_events_allowed without a reason*'
+        for test_name in (
+            'test_d_opted_out_without_a_reason',
+            'test_e_opted_out_with_no_reason_in_words',
+            'test_f_opted_out_with_a_blank_reason',
+        )
     ])
