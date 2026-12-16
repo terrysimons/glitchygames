@@ -70,6 +70,7 @@ from glitchygames.process import OutputCapture, run_command
 from glitchygames.scenes import Scene
 from glitchygames.tracing import REPLAY_FIXTURES_PATH_PARTS, TRACE_FORMAT_VERSION, write_trace
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
+from tests.unhandled_events_raise import UNHANDLED_EVENTS_FLAG
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -697,6 +698,8 @@ def record_stand_in_game(
             '--target-fps',
             STAND_IN_GAME_TARGET_FPS if paced else UNPACED_TARGET_FPS,
             '--headless',
+            # As the harness gives every game a test starts in its own process
+            UNHANDLED_EVENTS_FLAG,
             '--record-trace',
             str(path),
             *extra_arguments,

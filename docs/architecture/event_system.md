@@ -808,8 +808,8 @@ But the three `JOYAXISMOTION` events hit the **stub**, which calls
 
 `unhandled_event()` reads the game's options and:
 
-- with `no_unhandled_events` (`--no-unhandled-events`, which `tests/harness.py`'s `mock_game`
-  and the tests that pass it set; the harness engine does not) raises `UnhandledEventError`;
+- with `no_unhandled_events` (`--no-unhandled-events`, off by default for players; the test
+  harness turns it on for every game a test starts) raises `UnhandledEventError`;
 - with `debug_events` (`--debug-events`), logs `Unhandled Event: <name> <event>` at WARNING the first
   time it sees each event type (the set of seen types belongs to the engine context, so a
   second game in the process logs its own), and nothing after;
@@ -2942,7 +2942,15 @@ Both settings come from the command line, through the scene's `options` (the eng
 `engine.options`; `GameEngine.OPTIONS` is the current game's, read-only):
 `no_unhandled_events` is the `--no-unhandled-events` argument (Game Options), and `debug_events`
 is the `--debug-events` flag (Diagnostics Options, off by default: a run opts in to the warnings).
-A replay keeps its own `--debug-events`, never the recording's (`REPLAY_LOCAL_OPTIONS`).
+Both are off by default, so a player's run never stops on an unhandled event. A replay keeps its
+own value of both, never the recording's (`REPLAY_LOCAL_OPTIONS`): a recording made without
+`--no-unhandled-events` is checked when it is replayed with it, and one made with it is not when it
+is replayed without.
+
+The test harness turns `--no-unhandled-events` on for every game a test starts in its own process
+and for the child that replays a golden or a bundled demo (`tests/unhandled_events_raise.py`). A
+test about a run without the flag says so with
+`@pytest.mark.unhandled_events_allowed(reason=...)`.
 
 ```mermaid
 flowchart TD

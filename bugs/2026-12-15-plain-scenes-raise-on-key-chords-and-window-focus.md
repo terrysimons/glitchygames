@@ -5,9 +5,8 @@
   define `on_key_chord_down_event`, `on_key_chord_up_event` and `on_active_event` to survive, and
   no game, demo or app did. Without the flag, which players run, the stubs return silently and
   nothing a player sees changed.
-- **Status**: Fixed for the events themselves (2026-12-15,
-  `fix/scene-defaults-for-chords-and-focus`), to the design the owner approved. Turning the flag on
-  for every real-engine test is open (see "Not done").
+- **Status**: Fixed (2026-12-15, `fix/scene-defaults-for-chords-and-focus`), to the design the
+  owner approved, with the flag on for every real-engine test.
 - **Priority**: Medium. The flag is a developer diagnostic, off by default, but it was unusable.
 - **Reproduction**: `tests/engine/test_engine_event_system.py`,
   `TestAPlainSceneWithUnhandledEventsRaising`. A game with no event handler runs on the harness
@@ -20,8 +19,8 @@
     with the keys held, whether or not the game uses chords.
   - pygame posts ACTIVEEVENT itself with each focus or pointer-enter change. The window focus
     events, which `Scene` handles, replace it.
-- **The test gap**: the flag is on only in `tests/harness.py`'s `mock_game` and where a test
-  passes it, so no test ran a real game with it on and pressed a key.
+- **The test gap**: the flag was on only in `tests/harness.py`'s `mock_game` and where a test
+  passed it, so no test ran a real game with it on and pressed a key.
 - **The sweep** (before the fix): a recorder in `unhandled_event` logged every would-be raise
   across the suite on the dummy driver. 999 real-engine tests would have raised:
 
@@ -49,9 +48,13 @@
     reading, where no test sends the event: Drawing Fire reads a pad's axes from the snapshot too,
     and every Zombies screen ignores the mouse's motion, clicks and wheel (`PadTolerantScene`).
     Most other games and demos still raise on the mouse: the strict design (plans/future-work.md).
-- **Not done**: the flag on for every real-engine test. A recording's header stores
+- **The gap closed**: `tests/unhandled_events_raise.py` turns the flag on for every game a test
+  starts in its own process and for the children that replay goldens and bundled demos;
+  `tests/test_harness_raises_on_unhandled_events.py` fails, by the options of running games, if
+  that stops. It could not reach a replay before: a recording's header stores
   `no_unhandled_events` (False in all 22 committed recordings that hold options), and
-  `apply_recorded_options` (`src/glitchygames/replay/driver.py`) puts it over the replay's own
-  command line: PaddleSlap's golden replayed with `--no-unhandled-events` runs with it off. So a
-  switch in the test harness would not reach any replay, and the place that would
-  (`REPLAY_LOCAL_OPTIONS`) is in `src/`. It waits for the owner (plans/future-work.md).
+  `apply_recorded_options` (`src/glitchygames/replay/driver.py`) put it over the replay's own
+  command line. The option is in `REPLAY_LOCAL_OPTIONS` now, so a replay follows its own flag; the
+  recordings are unchanged. Players see no change: the flag is off by default.
+- **Not done** (plans/future-work.md): games that tests start in a child process with a command of
+  their own, and live play with the flag, which still stops many games on the mouse.

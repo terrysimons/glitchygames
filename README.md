@@ -263,7 +263,7 @@ The other replay options (`--replay-fps`, `--audit`, `--compare-processing`, `--
 | Flag | Description | Default |
 |------|-------------|---------|
 | `-l`, `--log-level` | Logging level: `debug`, `info`, `warning`, `error`, `critical` | `warning` |
-| `--no-unhandled-events` | Fail on unhandled events (used in testing) | `False` |
+| `--no-unhandled-events` | Fail on unhandled events (off for players; the test harness turns it on) | `False` |
 | `-p`, `--profile` | Enable cProfile profiling | `False` |
 
 ### Font Options

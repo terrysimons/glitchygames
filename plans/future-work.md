@@ -220,20 +220,24 @@ local branches are deleted. The decisions made on the way, for the record:
   the scene once per event) or have the scenes hand back through `next_scene`; decide with the
   kept-release item above. No workspace game listens to chord-ups; what Bitmappy (the delete
   dialogs' user) does with the stray release is not checked.
-- **Turn `--no-unhandled-events` on for every real-engine test** (2026-12-14; measured and
-  mostly cleared 2026-12-15): the flag is on only in `tests/harness.py`'s `mock_game` and where a
-  test passes it. Measured: 999 real-engine tests would have raised, 974 of them on key chords
-  or ACTIVEEVENT, which `Scene` now takes, and the rest are stated where they are ignored. That
-  covers only the events a test sends: mouse, MIDI, stick and hat events are strict by design, so
-  most workspace scenes still raise on the mouse, and a person running almost any game with the
-  flag on loses it at the first mouse movement. Of 16 workspace scenes probed 2026-12-15
-  (not Bitmappy, nor Brave Adventurer's play scenes), 9 raise on mouse motion, 8 on a click and
-  10 on the wheel; only Zombies' six screens take all three
-  (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). What is left is the
-  switch itself, which waits for the owner: a recording stores the flag (off in every committed
-  golden and demo) and a replay takes the recorded value over its own command line, so a switch in
-  the test harness never reaches a replay. `REPLAY_LOCAL_OPTIONS` (`replay/driver.py`) already
-  keeps `debug_events` local to the run for this reason; adding this flag changes `src/`.
+- ~~**Turn `--no-unhandled-events` on for every real-engine test**~~ Done 2026-12-15 (the owner's
+  yes the same day): the harness sets it for every game a test starts
+  (`tests/unhandled_events_raise.py`), and a replay follows its own flag, never the recording's
+  (`REPLAY_LOCAL_OPTIONS`). It stays off by default for players.
+- **Live play with `--no-unhandled-events` still stops many games on the mouse** (measured
+  2026-12-15): tests check only the events they send. Mouse, MIDI, stick and hat events are strict
+  by design, so a person running almost any game with the flag loses it at the first mouse
+  movement. Of 16 workspace scenes probed (not Bitmappy, nor Brave Adventurer's play scenes), 9
+  raise on mouse motion, 8 on a button and 10 on the wheel; only Zombies' six screens take all three
+  (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Each scene handles the
+  event or declares that it ignores it.
+- **Child games that tests start with their own command run without `--no-unhandled-events`**
+  (measured 2026-12-15): 88 tests in 19 files, and the stand-in goldens the inner pytest runs of
+  `tests/replay/test_replay_plugin.py` replay. Most start a stand-in game through the replay tools
+  (`tests/replay/tools/`, where `test_compare_trace.py` has 25 and `test_measure.py` 19). The real
+  games among them are in `tests/replay/test_removed_sprites_are_freed.py`,
+  `tests/test_build_browser_bundle.py` and Bitmappy's `test_bitmappy_ai_manager.py`. Add the flag to
+  a test's command when it is next changed; a shared launcher for the tools' tests would cover most.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 

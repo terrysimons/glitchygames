@@ -4166,6 +4166,9 @@ class TestDebugEventsArgument:
         assert debug_events in diagnostics_group._group_actions
         assert 'unhandled event' in str(debug_events.help)
 
+    @pytest.mark.unhandled_events_allowed(
+        reason='--debug-events logs an unhandled event only in a run where one does not raise'
+    )
     @pytest.mark.expected_log(
         'WARNING', 'game.events', "Unhandled Event: UserEvent HashableEvent({'type': 65534})"
     )
