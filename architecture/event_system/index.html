@@ -820,6 +820,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#two-scene-changes-in-one-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two scene changes in one frame
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-an-arriving-scene-receives-after-a-transition" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3667,6 +3678,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#two-scene-changes-in-one-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two scene changes in one frame
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-an-arriving-scene-receives-after-a-transition" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4613,22 +4635,80 @@ a typed space. A scene that takes text should ignore it unless one of its text b
 <p>One call still reaches the old scene after a switch: the mouse manager remembers the sprite under
 the pointer, so the next motion calls that old sprite's <code>on_mouse_unfocus_event</code>. A to-do in
 plans/future-work.md.</p>
+<h3 id="two-scene-changes-in-one-frame">Two scene changes in one frame<a class="headerlink" href="#two-scene-changes-in-one-frame" title="Permanent link">#</a></h3>
+<p>A frame can ask for two scene changes: the last life is lost in <code>dt_tick</code>, and the player presses
+Esc in the same frame. There are two kinds:</p>
+<ul>
+<li>a <strong>takeover</strong> hands back: a pause screen, a dialog, any scene with <code>PAUSES_PREVIOUS_SCENE = True</code>;</li>
+<li>a <strong>departure</strong> does not: any other scene, by <code>next_scene</code> or by <code>transition_to</code>.</li>
+</ul>
+<p>The rules hold wherever in the frame each is asked for, and whichever comes first
+(<code>tests/scenes/test_two_scene_changes_in_one_frame.py</code>):</p>
+<ul>
+<li><strong>One of each: both are made.</strong> The takeover shows first. Once it hands back, the scene leaves as it
+  asked to, without running another frame of logic. So PAUSED shows, and the game over follows the
+  resume; Clockwork Keep's elevator waits for it, its motor paused.</li>
+<li><strong>Two of one kind: the later is made, alone.</strong> A plain <code>next_scene</code> replaces an earlier fade, and a
+  fade replaces an earlier <code>next_scene</code>.</li>
+<li><strong><code>next_scene = None</code></strong> (or the scene itself) cancels the takeover and the departure asked for
+  through <code>next_scene</code> this frame. It never cancels a transition.</li>
+</ul>
+<p>Each scene holds what it asked for: the takeover in <code>takeover_asked_for</code>, the departure in
+<code>change_after_takeover</code>. The scene manager makes the takeover if there is one, else the departure. Both
+are forgotten when the scene is cleaned up, so nothing asked for in a <code>cleanup()</code> is made, and no other
+scene meets them.</p>
+<p><strong>Read, <code>next_scene</code> is the plain change made next</strong>: the pause screen once both are asked for, whichever
+came first, then, while the scene waits behind it, the departure. It is None for a change with a
+transition. So <code>if self.next_scene is not None</code> still means "a plain change is asked for", but
+<code>self.next_scene is game_over</code> is False in a frame that also pauses.</p>
+<p>While the departure waits:</p>
+<ul>
+<li>What the scene asks for as it is resumed is the later request: another scene replaces the waiting
+  one, and another pause shows first.</li>
+<li><code>next_scene = None</code> set on the waiting scene doesn't cancel it, because a dialog clears the
+  request for itself that way. Setting another scene replaces it.</li>
+<li>It goes with the scene. Quitting from the pause screen, leaving it for the title, a <code>stop()</code> or the
+  end of a demo drops it.</li>
+<li>A transition back to a scene that is leaving is skipped: the scene is handed back plainly, then
+  leaves.</li>
+</ul>
+<p>Two edges. <code>unpause()</code> called while a transition <em>to</em> the takeover still plays, or from code outside
+a frame, gives the scene one more frame of logic before it leaves. And a fade that follows a hand-back
+at the frame's end starts from the takeover's last picture, unless the scene has a <code>player</code>.</p>
+<p><strong><code>switch_to_scene</code> is not part of this.</strong> It acts at once, or as its event ends, and leaves the scene
+then: a takeover asked for earlier in the frame is dropped, and so is anything the same handler asks
+for after the call. Use <code>next_scene</code> where a pause can fall in the same frame. A to-do in
+plans/future-work.md.</p>
+<p>A scene may ask to go on as it arrives, in its <code>setup()</code>, its first <code>dt_tick</code>, or on a release during
+the transition in: <code>next_scene</code>, <code>transition_to</code> and <code>pause()</code> work there. <code>switch_to_scene</code> in a
+<code>setup()</code> is ignored, also a to-do there.</p>
 <h3 id="what-an-arriving-scene-receives-after-a-transition">What an arriving scene receives after a transition<a class="headerlink" href="#what-an-arriving-scene-receives-after-a-transition" title="Permanent link">#</a></h3>
 <p>A transition (<code>transition_to</code> with a fade, a slide, an elevator ride) makes the new scene the active
 one as it begins, and the old scene is cleaned up. While it plays, input goes three ways
 (<code>SceneManager._takes_event_during_transition</code>):</p>
 <ul>
-<li><strong>Delivered at once, to the new scene:</strong> releases (a key, mouse button, gamepad button or finger let
-  go), device changes, quit, window, focus and drop events, and <abbr title="Musical Instrument Digital Interface">MIDI</abbr> messages. So nothing stays held
+<li><strong>Delivered at once, to the new scene:</strong> releases (a key, mouse button or gamepad button held since
+  before the ride, or a finger, let go), device changes, quit, window, focus and drop events, and <abbr title="Musical Instrument Digital Interface">MIDI</abbr> messages. So nothing stays held
   that was let go during the ride.</li>
 <li><strong>Held until the ride ends:</strong> stick, trigger and hat motion. The new scene gets the latest value of
   each axis and hat, once, as the ride ends and before its first frame. It is the rule playback scopes
   and takeovers use (<code>hold_latest_control</code> in <code>replay/playback.py</code>). The held values of a device
   unplugged during the ride arrive just before its removal.</li>
 <li><strong>Dropped:</strong> presses (keys, buttons, clicks, touches, text), mouse motion and the wheel. A jump
-  pressed in an elevator does nothing on arrival. Its release is still delivered, so what acts on a
-  release alone does act: a click during a fade ticks a checkbox in the new scene. An open bug
-  (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).</li>
+  pressed in an elevator does nothing on arrival. The release of a key, mouse button or gamepad button
+  pressed during the ride is dropped too, however long after the ride it comes: a click during a fade
+  never ticks a checkbox in the new scene (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).</li>
+</ul>
+<p>A key or button release goes where its press went (<code>PressesAroundTransitions</code> in <code>scenes/scene.py</code>):</p>
+<ul>
+<li>Held before the ride, let go in it: the new scene gets the release. Pressed again in the ride: that
+  press and its release are dropped.</li>
+<li>Pressed in the ride and still down after it: the new scene is told nothing until the button is pressed
+  anew. Its <code>ActionMap</code> says not held. Polled input (<code>current_input()</code>) says down, since it is always the
+  device's own state, whatever the scene was told.</li>
+<li>Key repeat (<code>pygame.key.set_repeat</code>) presses a held key again and again. During the ride a repeat of a
+  key held before is dropped, and the key's release still arrives. After the ride a repeat of a key
+  pressed in it reaches the new scene as a press, and then so does the release.</li>
 </ul>
 <p>So <strong>a stick, trigger or hat still pushed as the ride ends acts in the new scene</strong>, though a button
 held the same way does not: a button's press was dropped, while a stick's position is simply where it
@@ -4648,7 +4728,8 @@ ends. Each value arrives once.</p>
   plans/future-work.md.</li>
 <li>What a ride delivers is not in the new scene's recorded start. A whole run replays exactly, but an
   instant replay or demo that begins at that scene starts without it: if the scene was entered with a
-  stick pushed, the playback diverges and ends early, and the live game goes on untouched.</li>
+  stick pushed, the playback diverges and ends early, and the live game goes on untouched. (The keys and
+  buttons whose press the ride dropped are in the start, so their releases are dropped there too.)</li>
 </ul>
 <h3 id="what-a-scene-handed-back-after-a-takeover-receives">What a scene handed back after a takeover receives<a class="headerlink" href="#what-a-scene-handed-back-after-a-takeover-receives" title="Permanent link">#</a></h3>
 <p>Events go to the active scene only. A takeover scene (one with <code>PAUSES_PREVIOUS_SCENE = True</code>:
@@ -4664,9 +4745,8 @@ it once as it is handed back, before its next frame
 <li><strong>Never kept:</strong> presses made while the takeover is up, and their releases. The resume key is
   pressed on the pause screen, and the game must never see it held. A key or button pressed on
   the pause screen and still down at the resume is not held in the game; a stick or hat is in
-  the device's state. One exception, an open bug: a press made while a transition <em>to</em> the
-  takeover plays is dropped before the takeover sees it, so its release is kept, and the game gets
-  a release with no press (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).</li>
+  the device's state. A press made while a transition <em>to</em> the takeover plays, and its release,
+  are dropped before the takeover sees them, so the game gets neither.</li>
 <li><strong>How it arrives:</strong> in the order it arrived, device changes (<code>on_input_device_added</code>/<code>removed</code>)
   in their place among the input, through the scene's usual handlers (<code>on_key_up_event</code>,
   <code>on_joy_button_up_event</code>, ...). A mouse release reaches the button's own handler
@@ -7259,7 +7339,7 @@ calls <code>switch_to_scene(next_scene)</code>, which:</p>
 <li>All subsequent events flow to the new scene</li>
 </ol>
 <p>A <code>next_scene</code> of <code>None</code> means no switch is pending; it never ends the game. A scene that
-names itself is treated the same way and reset to <code>None</code> (a scene referring to itself is a
+names itself is treated the same way and stored as <code>None</code> (a scene referring to itself is a
 reference cycle, which only the cycle collector frees). A scene ends the run with <code>self.scene_manager.quit()</code>, which posts a QUIT event.</p>
 <p>A scene whose class sets <code>PAUSES_PREVIOUS_SCENE = True</code> (the shared pause screen, and every dialog
 scene in <code>ui/dialogs.py</code>) is shown over the scene before it instead: that scene is paused, not
@@ -7432,7 +7512,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 19:04:51 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 19:08:10 UTC">December 16, 2026</span>
   </span>
 
     

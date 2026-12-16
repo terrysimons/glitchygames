@@ -3342,7 +3342,7 @@ asked to exit.</p>
     render["update_screen, then _render_scene:&lt;br/&gt;Scene.update(), Scene.light_sprites(),&lt;br/&gt;Scene.render(screen)"]
     shake["advance a still camera's shake"]
     present["_present_frame:&lt;br/&gt;presents_frames door"]
-    switch["start a pending transition,&lt;br/&gt;or the requested scene switch"]
+    switch["make the scene change asked for:&lt;br/&gt;a takeover (next_scene), else a pending&lt;br/&gt;transition, else next_scene"]
 
     cam --&gt; tick --&gt; events --&gt; sup --&gt; services --&gt; aim --&gt; render --&gt; shake --&gt; present --&gt; switch</code></pre>
 <p>Points that matter for replay:</p>
@@ -3359,6 +3359,12 @@ asked to exit.</p>
 <li>A scene switched to during the frame (resuming from the pause screen, or closing a dialog,
   switches between two of the frame's events) ran no logic this frame, so its camera is neither
   aimed nor its still shake advanced; its world sprites are still positioned for the render.</li>
+<li>The frame's last step makes one scene change (<code>SceneManager._switch_to_requested_scene</code>). A
+  takeover (a pause screen, a dialog) goes first, and a change asked for beside it waits on the
+  scene for the resume
+  (<a href="../../event_system/#two-scene-changes-in-one-frame">Two scene changes in one frame</a>). A scene
+  handed back in this step with such a change waiting leaves in the same step. All of it follows
+  from the events and the logic, so nothing more is recorded.</li>
 <li>Presenting asks the doors (<code>presents_frames</code>): a watched replay's inner frames are not
   presented; the viewer's outer tick presents the latest one.</li>
 <li>Lighting is one step of the render phase (<code>Scene.light_sprites()</code>, after <code>Scene.update()</code>,
@@ -3539,7 +3545,7 @@ scope pushes <code>PlaybackSources</code> on top of the live doors for its frame
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 12:44:49 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 19:08:10 UTC">December 16, 2026</span>
   </span>
 
     
