@@ -473,7 +473,6 @@ class TestOnLeftMouseButtonDownEvent:
         """Clicking in film strip area starts drag scrolling."""
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[])
         mocker.patch.object(mock_editor._slider_manager, 'detect_clicked_slider', return_value=None)
-        mocker.patch.object(mock_editor._slider_manager, 'commit_slider_text_boxes')
         mocker.patch.object(
             mock_editor.film_strip_coordinator,
             'is_mouse_in_film_strip_area',

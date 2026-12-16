@@ -2798,7 +2798,6 @@ class TestOnLeftMouseButtonDownEvent:
             'detect_clicked_slider',
             return_value=mock_editor.green_slider,
         )
-        mocker.patch.object(mock_editor._slider_manager, 'commit_slider_text_boxes')
         mocker.patch.object(
             mock_editor.film_strip_coordinator,
             'is_mouse_in_film_strip_area',

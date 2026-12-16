@@ -4242,18 +4242,6 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             if hasattr(sprite, 'is_active') and sprite.is_active
         ]
 
-    def _has_focusable_sprites(self, collided_sprites: list[Any]) -> bool:
-        """Check if any of the collided sprites are focusable.
-
-        Args:
-            collided_sprites: List of sprites that were collided with
-
-        Returns:
-            True if any sprite is focusable, False otherwise
-
-        """
-        return any(hasattr(sprite, 'focusable') and sprite.focusable for sprite in collided_sprites)
-
     def _unfocus_sprites(self, focused_sprites: list[Any]) -> None:
         """Unfocus the given sprites.
 

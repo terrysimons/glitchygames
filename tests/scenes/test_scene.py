@@ -951,18 +951,6 @@ class TestSceneFocusManagement:
         result = scene._get_focused_sprites()
         assert result == []
 
-    def test_has_focusable_sprites_false(self):
-        """Test _has_focusable_sprites returns False for empty list."""
-        scene = Scene()
-        assert scene._has_focusable_sprites([]) is False
-
-    def test_has_focusable_sprites_true(self, mocker):
-        """Test _has_focusable_sprites returns True when focusable present."""
-        scene = Scene()
-        sprite = mocker.Mock()
-        sprite.focusable = True
-        assert scene._has_focusable_sprites([sprite]) is True
-
     def test_unfocus_sprites(self, mocker):
         """Test _unfocus_sprites deactivates sprites."""
         scene = Scene()

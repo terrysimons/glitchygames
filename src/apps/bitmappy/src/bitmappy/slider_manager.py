@@ -736,20 +736,6 @@ class SliderManager:
                 return slider
         return None
 
-    def commit_slider_text_boxes(self, *, clicked_slider: SliderSprite | None) -> None:
-        """Commit the typed text of every editing slider text box except the clicked one.
-
-        A click elsewhere commits a text box as Enter does (SliderSprite.commit_text), so the
-        color follows; the alpha text box is included.
-
-        Args:
-            clicked_slider: The slider whose text box was clicked (it keeps editing), or None.
-
-        """
-        for slider in self.channel_sliders():
-            if slider.text_sprite.is_active and slider is not clicked_slider:
-                slider.commit_text()
-
     def handle_slider_text_input(self, event: events.KeyEvent) -> bool | None:
         """Handle text input for active slider text boxes.
 

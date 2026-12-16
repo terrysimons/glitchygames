@@ -237,9 +237,6 @@ local branches are deleted. The decisions made on the way, for the record:
   release. The wheel's presses (buttons 4 and 5) raise in every scene without
   `on_mouse_scroll_up_event`, Bitmappy's editor included. Off by default for players. The same class
   as bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md.
-- **`SliderManager.commit_slider_text_boxes` and `Scene._has_focusable_sprites` have no caller**
-  (2026-12-16): the focus rule replaced them, and only their tests use them. Remove them with
-  their tests once the owner agrees.
 - **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
