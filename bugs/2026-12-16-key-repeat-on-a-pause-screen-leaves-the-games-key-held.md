@@ -31,17 +31,23 @@
   - `test_a_key_pressed_on_a_pause_screen_is_not_one_a_ride_dropped` (`tests/replay/test_instant_replay.py`).
   - The 32 `pushed-during` cases of `TestEveryHandBackEndsInTheDevicesRealState` for keys and buttons expect
     another result (approved by the owner). The game holds the control; a press, a release and a press
-    follow on the takeover. They expected the game to hold it still. But the release comes after every
-    press the game was given, so the game's press is over: the control is up. The last press is the
-    takeover's, which the game never sees.
+    follow on the takeover. They expected the game to hold it still. But the first press there is a
+    repeat, so the release lets the game's own press go. The control is down again at the end, by a press made on
+    the takeover, which the game never sees (the owner's rule of 2026-12-13).
 - **Test gap**: those 32 cases had the fault's input and expected the fault. The random test left key
   repeat on the pause screen out, and expected the lone release.
 - **Defect class**: two records of who holds a control. No other is left for keys and buttons in the scene
   manager. A playback scope holds every release for the live game without any (a to-do in
   plans/future-work.md, "A press made and let go during a transition").
-- **Left open**: a demo or instant replay does not know who was given a key held since before the scene it
-  starts at, so it can end early (reproduced; plans/future-work.md, "A key held since before a demo's
-  scene ends the demo early").
+- **Playbacks**: a demo or instant replay didn't know who was given a key held since before the scene it
+  starts at. One that repeated in a ride, or with this fix on a pause screen, ended it early. A playback's record now
+  starts with what the recording's polled input says was down, as a scene's, but for the presses a
+  transition dropped. No recorded field is new. `TestAControlHeldSinceBeforeTheReplayedScene` in
+  `tests/replay/test_instant_replay.py`.
+  - Polled input lacks mouse buttons past the third, buttons of devices the game never opened, keys
+    pygame has no `K_*` name for, and, in older recordings, key codes. Those play as before.
+  - Left open: a key pressed on a pause screen that is left for a new scene (plans/future-work.md, "A key held
+    since a pause screen ends a demo early"; a strict xfail).
 - **Reporter**: Claude (the review of the transition fix)
 - **Date Reported**: 2026-12-16
 - **Date Resolved**: 2026-12-16

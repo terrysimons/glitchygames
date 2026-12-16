@@ -243,6 +243,39 @@ def _pressed_control(*, event: TakeoverInputEvent | pygame.event.Event) -> Press
     return layer, event.dict.get('instance_id', event.dict.get('joy')), event.dict.get('button', 0)
 
 
+def _controls_down(*, snapshot: InputSnapshot) -> list[PressedControl]:
+    """Return the keys and buttons a recording's polled input says are down.
+
+    Not in it, so not told here: a mouse button past the third, a button of a device the game
+    never opened, a key pygame has no ``K_*`` name for, and any key in a recording made before key
+    codes were recorded (glitchygames/input/state.py).
+
+    Args:
+        snapshot: The polled input, rebuilt from a recording.
+
+    Returns:
+        Each control, as ``_pressed_control`` names it.
+
+    """
+    controls: list[PressedControl] = [('key', None, key) for key in snapshot.held_key_codes or ()]
+    controls.extend(
+        ('mouse', None, button)
+        for button, is_down in enumerate(snapshot.mouse_buttons, start=1)
+        if is_down
+    )
+    for layer, device_buttons in (
+        ('joystick', snapshot.device_buttons),
+        ('controller', snapshot.controller_buttons),
+    ):
+        controls.extend(
+            (layer, instance_id, button)
+            for instance_id, buttons in device_buttons.items()
+            for button, is_down in enumerate(buttons)
+            if is_down
+        )
+    return controls
+
+
 class PressGivenTo(IntEnum):
     """Who was given the press of a key or button that is down, from least to most.
 
@@ -278,16 +311,24 @@ class HeldPresses:
     never gives an instance id twice.
     """
 
-    def __init__(self: Self, *, dropped: Sequence[PressedControl] = ()) -> None:
-        """Start with nothing down but what a transition dropped the press of.
+    def __init__(
+        self: Self,
+        *,
+        down: Sequence[PressedControl] = (),
+        dropped: Sequence[PressedControl] = (),
+    ) -> None:
+        """Start with nothing down, or with what was down as a playback's scene began.
 
         Args:
-            dropped: Those controls (a playback starts at a scene that began with them down).
+            down: The controls that were down: a scene's, unless dropped. One a takeover was given
+                is not told apart (plans/future-work.md, "A key held since a pause screen").
+            dropped: Those whose press a transition dropped.
 
         """
-        self._given_to: dict[PressedControl, PressGivenTo] = dict.fromkeys(
-            dropped, PressGivenTo.NOBODY
-        )
+        self._given_to: dict[PressedControl, PressGivenTo] = {
+            **dict.fromkeys(down, PressGivenTo.SCENE),
+            **dict.fromkeys(dropped, PressGivenTo.NOBODY),
+        }
         # The control let go last, and who had its press: the release being delivered
         self._let_go_last: tuple[PressedControl, PressGivenTo] | None = None
 
@@ -2790,7 +2831,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._paused_scene = None
         # The recording's presses are not the player's
         self._live_held_presses_behind_scope = self._held_presses
-        self._held_presses = HeldPresses(dropped=request.first_logic_frame.presses_dropped_before)
+        self._held_presses = HeldPresses(
+            down=_controls_down(snapshot=request.sources.replay.start_input),
+            dropped=request.first_logic_frame.presses_dropped_before,
+        )
         self._live_rumble_behind_scope = self.rumble
         self.rumble = RumbleController(intensity=self.rumble.intensity)
         # The played scene sees the recording's devices, opened through the scope's devices

@@ -252,17 +252,21 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**Key repeat on a pause screen or dialog leaves the game's key held**~~ Fixed 2026-12-16: one record
   in the scene manager of who was given each press that is down
   (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
-- **A key held since before a demo's scene ends the demo early** (found 2026-12-16, reproduced): the
-  playback does not know who was given the press, so it can treat the release otherwise than the live scene did,
-  and a demo or instant replay ends as diverged. The live game goes on untouched. Three ways:
-  - The key repeats in a ride the scene starts: the playback drops the release the live scene got.
-  - The key repeats on a pause screen over the scene: the playback keeps the release from the scene, which the
-    live scene got. New with the fix above.
-  - The key was pressed on a pause screen that was left for the scene, and is let go on a pause screen
-    over it: the playback gives the scene a release the live scene did not get. New with the fix above; needs
-    no key repeat.
-  - The scene's start would have to hold who was given each control held then. An engine from before such
-    a field refuses a start that has it, and keys are often down as a scene starts: the owner decides.
+- ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
+  early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
+  scene's (the bug record above). A recording from before key codes were recorded plays as it did.
+- **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
+  `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
+  `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a
+  pause screen over that scene. The live scene rightly gets no release. A demo or instant replay that starts at
+  it doesn't know the press was a takeover's, gives it the release and ends as diverged. The live game goes on
+  untouched. Rare: the shared pause screen only resumes or quits.
+  - The fix would be a field in the scene's start, written only when needed, as `presses_dropped_before`
+    is: the controls down then that only a takeover was given. An engine from before it refuses those
+    starts only, but the key that leaves the pause screen is often still down then, so a game with such a choice
+    would write it often. The owner decides.
+  - Not the way without a field (count a takeover's keys as the scene's when a new scene begins): it
+    brings the lone release back to the live game.
 - **A pause screen over a pause screen never resumes the game** (found 2026-12-16, reproduced, a strict
   xfail): bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md.
 - ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run

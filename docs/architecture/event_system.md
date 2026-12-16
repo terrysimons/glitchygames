@@ -271,9 +271,9 @@ Two limits:
 - What a ride delivers is not in the new scene's recorded start. A whole run replays exactly, but an
   instant replay or demo that begins at that scene starts without it: if the scene was entered with a
   stick pushed, the playback diverges and ends early, and the live game goes on untouched. (The keys and
-  buttons whose press the ride dropped are in the start, so their releases are dropped there too. Who was
-  given the press of any other control held then is not, which can end the playback early: "A key held
-  since before a demo's scene" in plans/future-work.md.)
+  buttons whose press the ride dropped are in the start, so their releases are dropped there too. Any other
+  that the recording's polled input says was down counts as a scene's; one pressed on a pause screen left for
+  the scene can end the playback early: "A key held since a pause screen" in plans/future-work.md.)
 
 ### What a scene handed back after a takeover receives
 
@@ -284,14 +284,13 @@ it once as it is handed back, before its next frame
 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md):
 
 - **Kept:** the release of each key, mouse button, joystick button and controller button, unless
-  only a takeover was given the press (the scene behind may hold any other). A key the game holds
-  that repeats on the takeover is still the game's
-  (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md); the latest value of each stick axis
-  and hat (the playback scope's rule, `hold_latest_control` in `replay/playback.py`); each input
-  device added or removed.
+  only a takeover was given the press (the scene behind may hold any other); the latest value of
+  each stick axis and hat (the playback scope's rule, `hold_latest_control` in
+  `replay/playback.py`); each input device added or removed. A key the game holds that repeats on
+  the takeover is still the game's, so its release is kept
+  (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
 - **Never kept:** presses made while the takeover is up, and their releases, also one let go on a
-  later takeover. The resume key is
-  pressed on the pause screen, and the game must never see it held. A key or button pressed on
+  later takeover. The resume key is pressed on the pause screen, and the game must never see it held. A key or button pressed on
   the pause screen and still down at the resume is not held in the game; a stick or hat is in
   the device's state. A press made while a transition *to* the takeover plays, and its release,
   are dropped before the takeover sees them, so the game gets neither.

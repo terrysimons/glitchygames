@@ -1452,8 +1452,8 @@ def _without_presses_made_during(
 
     The owner's rule (2026-12-13): a press made during a takeover never reaches the game, nor
     its release; everything else does. A press of what the game already holds is a key's repeat
-    (no device presses a button twice), so the release after it lets the game's own press go: the
-    control is up.
+    (no device presses a button twice), so the release after it lets the game's own press go. The
+    control may be down again at the end, by a press made during the takeover: the game is not told.
 
     Returns:
         The events, without those presses and their releases.
@@ -2023,6 +2023,12 @@ class RandomButtonPlayer:
         return bool(given_to)
 
 
+class OpensTheGame(HeldInputGame):
+    """A takeover's class, as the run's first scene: nothing waits behind it."""
+
+    PAUSES_PREVIOUS_SCENE = True
+
+
 class TestAReleaseGoesWhereItsPressWent:
     """A ride drops the release of a press it dropped, and no other.
 
@@ -2312,6 +2318,28 @@ class TestAReleaseGoesWhereItsPressWent:
 
         assert isolated_scene_manager.active_scene is game
         assert not game.actions.is_held(WALK_ACTION)
+
+    @pytest.mark.draws_frames
+    def test_a_press_on_a_takeover_with_nothing_behind_it_is_a_scenes(self, isolated_scene_manager):
+        """A dialog a game opens with takes over from no scene: its press is as any scene's.
+
+        So is the release, however much later: here on a pause screen over the next scene.
+        """
+        opening = _start_held_input_game(isolated_scene_manager, game_class=OpensTheGame)
+        if opening.takes_over_input:
+            pytest.fail('A scene waits behind the opening screen')
+        step(isolated_scene_manager, _key_right(pygame.KEYDOWN))
+        game = HeldInputGame(options=opening.options)
+        opening.next_scene = game
+        step(isolated_scene_manager)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        if not isinstance(isolated_scene_manager.active_scene, PauseScene):
+            pytest.fail('The pause screen never came up')
+        step(isolated_scene_manager, _key_right(pygame.KEYUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, game)
+
+        assert isolated_scene_manager.active_scene is game
+        assert ('KeyUp', pygame.K_RIGHT) in game.arrivals
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('ride_to', ['another-game', 'the-pause-screen'])
