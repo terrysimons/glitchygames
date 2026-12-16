@@ -4634,3 +4634,256 @@ class TestSweptModulesProbeNoAttributes:
         assert _attribute_probes(package=tmp_path, modules=('planted.py',), probe=NAMED_LOOKUP) == [
             'planted.py:1'
         ]
+
+
+# The color the prompt box fills its selection with: the color of its focused border
+PROMPT_BOX_SELECTION_COLOR = (64, 64, 255)
+# What the prompt box holds in the selection tests, and where a word of it starts
+PROMPT_TEXT = 'hello brave world'
+
+
+class _PromptBoxEditor(RunningEditor):
+    """The real editor, driven through its AI prompt box (the debug text box) like a user."""
+
+    @property
+    def box(self):
+        """The prompt box."""
+        return self.scene.debug_text
+
+    def click_text(self, *, line: int, x_offset: int) -> None:
+        """Click the box, ``x_offset`` pixels from its left edge, on its ``line``-th shown line.
+
+        The line is counted from the top of the box as it is shown, scrolled or not.
+        """
+        line_height = self.box._get_line_height()
+        position = (
+            self.box.rect.x + x_offset,
+            self.box.rect.y + 5 + line * line_height + line_height // 2,
+        )
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1))
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1))
+        self.settle()
+
+    def click_before_the_text(self, *, line: int = 0) -> None:
+        """Click left of the first character of a shown line."""
+        self.click_text(line=line, x_offset=2)
+
+    def click_after_the_text(self, *, line: int = 0) -> None:
+        """Click right of the last character of a shown line (left of the scrollbar)."""
+        self.click_text(line=line, x_offset=self.box.width - 14)
+
+    def press(self, key: int, *, modifiers: int = 0, character: str = '') -> None:
+        """Press a key with modifiers held, then settle."""
+        pygame.key.set_mods(modifiers)
+        try:
+            self.run_frame(
+                pygame.event.Event(
+                    pygame.KEYDOWN, key=key, mod=modifiers, unicode=character, scancode=0
+                ),
+                pygame.event.Event(
+                    pygame.KEYUP, key=key, mod=modifiers, unicode=character, scancode=0
+                ),
+            )
+        finally:
+            pygame.key.set_mods(0)
+        self.settle()
+
+    def type_text(self, text: str) -> None:
+        """Type each character, a new line for each newline."""
+        for character in text:
+            if character == '\n':
+                self.press(pygame.K_RETURN, character='\r')
+            else:
+                self.press(ord(character), character=character)
+
+    def shift_right(self, count: int) -> None:
+        """Press Shift+Right ``count`` times."""
+        for _ in range(count):
+            self.press(pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
+
+    def press_with_control(self, key: int) -> None:
+        """Press Ctrl and a key."""
+        self.press(key, modifiers=pygame.KMOD_CTRL)
+
+    def screen_color_at(self, *, x: int, y: int) -> tuple[int, int, int]:
+        """The color the screen shows at a position relative to the box."""
+        screen = required(pygame.display.get_surface(), what='the display surface')
+        red, green, blue, _ = screen.get_at((self.box.rect.x + x, self.box.rect.y + y))
+        return (red, green, blue)
+
+    def highlighted_spans(self, *, line: int = 0) -> list[tuple[int, int]]:
+        """Where the screen shows the selection's color along the top row of a shown line.
+
+        Returns:
+            list[tuple[int, int]]: Each run of highlighted pixels as (first x, one past its last),
+            relative to the box, inside its border.
+
+        """
+        row = 5 + line * self.box._get_line_height()
+        spans: list[tuple[int, int]] = []
+        start: int | None = None
+        for x in range(1, self.box.width - 1):
+            highlighted = self.screen_color_at(x=x, y=row) == PROMPT_BOX_SELECTION_COLOR
+            if highlighted and start is None:
+                start = x
+            elif not highlighted and start is not None:
+                spans.append((start, x))
+                start = None
+        if start is not None:
+            spans.append((start, self.box.width - 1))
+        return spans
+
+    def show_prompt(self, text: str) -> None:
+        """Put text in the prompt box, as the editor does for a prompt, and activate it by click."""
+        self.box.text = text
+        self.settle()
+        self.click_after_the_text()
+
+
+@pytest.fixture
+def prompt_editor(in_process_clipboard):
+    """The real editor with its prompt box holding ``PROMPT_TEXT``, the cursor at its start.
+
+    Yields:
+        _PromptBoxEditor: The editor.
+
+    """
+    with running_editor_manager() as manager:
+        editor = _PromptBoxEditor(manager)
+        editor.settle()
+        editor.show_prompt(PROMPT_TEXT)
+        editor.click_before_the_text()
+        try:
+            yield editor
+        finally:
+            # As the editor's cleanup() lets go of the focus the box holds
+            editor.box.deactivate()
+
+
+@pytest.mark.draws_frames
+class TestThePromptBoxSelection:
+    """The prompt box's selection is drawn, and ends or is replaced as in any text editor.
+
+    Each row of bugs/2026-12-15-multi-line-text-box-keeps-a-stale-selection-it-never-draws.md.
+    """
+
+    def test_a_click_after_the_selection_ends_it_so_delete_removes_nothing(self, prompt_editor):
+        editor = prompt_editor
+        editor.shift_right(5)
+
+        editor.click_after_the_text()
+        editor.press(pygame.K_DELETE)
+
+        assert editor.box.text == PROMPT_TEXT
+
+    def test_typing_over_a_select_all_replaces_the_text(self, prompt_editor):
+        editor = prompt_editor
+
+        editor.press_with_control(pygame.K_a)
+        editor.press(ord('z'), character='z')
+
+        assert editor.box.text == 'z'
+
+    def test_a_click_before_the_selection_ends_it_so_cut_takes_the_whole_text(
+        self, prompt_editor, in_process_clipboard
+    ):
+        editor = prompt_editor
+        editor.shift_right(5)
+
+        editor.click_before_the_text()
+        editor.type_text('abc')
+        editor.press_with_control(pygame.K_x)
+
+        assert in_process_clipboard.text == 'abc' + PROMPT_TEXT
+        assert not editor.box.text
+
+    def test_backspace_removes_the_selection(self, prompt_editor):
+        editor = prompt_editor
+        editor.shift_right(5)
+
+        editor.press(pygame.K_BACKSPACE)
+
+        assert editor.box.text == ' brave world'
+        assert editor.box.cursor_pos == 0
+
+    def test_the_selected_text_is_drawn_highlighted(self, prompt_editor):
+        editor = prompt_editor
+        assert editor.highlighted_spans() == []
+
+        editor.shift_right(5)
+        # The cursor, drawn over the highlight's last column, is off (the clock never advances)
+        editor.box.cursor_visible = False
+        editor.run_frame()
+
+        # Over the five letters of 'hello' and no further, from where the text starts
+        expected_width = sum(editor.box._character_advances('hello'))
+        ((first, after_last),) = editor.highlighted_spans()
+        assert (first, after_last - first) == (
+            5 - editor.box._left_bearing(PROMPT_TEXT),
+            expected_width,
+        )
+
+    def test_cutting_a_selection_of_nothing_leaves_the_text_and_the_clipboard(
+        self, prompt_editor, in_process_clipboard
+    ):
+        """Shift+Right then Shift+Left selects nothing, so Ctrl+X takes nothing (not everything)."""
+        editor = prompt_editor
+        in_process_clipboard.text = 'before'
+        editor.shift_right(1)
+        editor.press(pygame.K_LEFT, modifiers=pygame.KMOD_SHIFT)
+
+        editor.press_with_control(pygame.K_x)
+
+        assert editor.box.text == PROMPT_TEXT
+        assert in_process_clipboard.text == 'before'
+
+    def test_escape_ends_the_selection_and_its_highlight(self, prompt_editor):
+        editor = prompt_editor
+        editor.shift_right(5)
+        assert editor.highlighted_spans() != []
+
+        editor.press(pygame.K_ESCAPE)
+
+        assert editor.box.is_active is False
+        assert editor.highlighted_spans() == []
+
+    def test_a_click_removes_the_highlight(self, prompt_editor):
+        editor = prompt_editor
+        editor.shift_right(5)
+        assert editor.highlighted_spans() != []
+
+        editor.click_after_the_text()
+
+        assert editor.highlighted_spans() == []
+
+
+@pytest.mark.draws_frames
+class TestAClickInAScrolledPromptBox:
+    """A click goes to the line that was clicked (bugs/2026-12-15-a-click-in-a-scrolled-...)."""
+
+    def test_the_cursor_goes_to_the_clicked_line_and_typing_changes_that_line(self, prompt_editor):
+        editor = prompt_editor
+        editor.box.text = ''
+        editor.settle()
+        editor.click_after_the_text()
+        editor.type_text('\n'.join(f'line {number}' for number in range(20)))
+        assert editor.box.scroll_offset == 10
+
+        # The top line shown is 'line 10': click between its 'l' and 'i'
+        advance = editor.box._character_advances('l')[0]
+        editor.click_text(line=0, x_offset=5 + advance)
+        editor.type_text('x')
+
+        lines = editor.box.text.split('\n')
+        assert lines[10] == 'lxine 10'
+        assert lines[0] == 'line 0'
+        assert editor.box.scroll_offset == 10
+
+    def test_a_click_below_the_last_line_goes_to_the_end_of_the_last_line(self, prompt_editor):
+        editor = prompt_editor
+        editor.box.text = 'one\ntwo'
+        editor.settle()
+
+        editor.click_text(line=5, x_offset=editor.box.width - 14)
+
+        assert editor.box.cursor_pos == len('one\ntwo')

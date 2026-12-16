@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from glitchygames.testing import expected_logs, input_focus
+from tests.ui import regressed_seeds
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -35,3 +36,16 @@ def widgets_let_go_of_the_focus() -> Generator[None]:
         None, while the test runs.
     """
     yield from input_focus.widgets_let_go_of_the_focus()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Add a failed seeded test's seed, and where to save it, to its report."""
+    report = yield
+    note = regressed_seeds.seed_report(item)
+    if report.failed and note is not None:
+        report.sections.append(('regressed seed', note))
+    del call
+    return report

@@ -4,7 +4,7 @@
   cursor changes by anything but Left, Right, Cut, Delete or Ctrl+D. A selection made earlier, and
   seen nowhere, then decides what the next Delete, Cut or Copy takes. In Bitmappy's AI prompt box,
   Delete removes words far from the cursor.
-- **Status**: Open
+- **Status**: Fixed (2026-12-16, branch `fix/text-box-selection-and-clicks`)
 - **Priority**: Medium. It loses typed text with nothing on screen to warn of it, but only after a
   selection.
 - **Reproduction** (2026-12-15, macOS, dummy drivers, key and mouse events through the running
@@ -29,3 +29,18 @@
 - **Reporter**: Found by the review of the widget callbacks work (the same before it)
 - **Date Reported**: 2026-12-15
 - **Files**: `src/glitchygames/ui/text_widgets.py` (`MultiLineTextBox`)
+- **Fix**: one place decides what happens to the selection. Cursor moves go through `_move_cursor`
+  (a click, Left, Right, Up, Down end the selection) and every edit through `_replace_range`
+  (typing, Return, Backspace, Delete, paste and cut replace or remove the selected text); the
+  `text` setter ends it for other text. `_render_visible_lines` draws it
+  (`_selection_highlight_rectangles`, in the focused border's color, under the text). `cursor_pos`
+  is a property that keeps the cursor within the text and leaves the selection alone.
+- **Tests**: `TestThePromptBoxSelection` (the four rows, the picture, the click) in
+  `src/apps/bitmappy/tests/test_bitmappy_editor_scene.py`; `TestTheSelectionEndsAndIsReplaced`,
+  `TestTheSelectionIsDrawn` and `TestTheBoxAgreesWithAPlainTextEditor` (seeded random input against
+  a plain model of a text editor, with planted defects; saved failing seeds in
+  `tests/ui/fixtures/regressed_seeds/multi_line_text_box_invariant.json`) in
+  `tests/ui/test_multiline_textbox.py`.
+- **Not done** (plans/future-work.md, "Multi-line text box: more of what text editors do"): Left or
+  Right jumping to the selection's edge, drag, double-click and Shift+click selection, Shift+Up and
+  Shift+Down, undo.
