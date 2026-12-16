@@ -23,7 +23,10 @@ Whose game it is:
   finished test; the message names the test that started it, and that test's marker decides, never
   the marker of the test running now;
 - a game a wider fixture's setup starts is the fixture's. It is excused by a marker on the fixture's
-  own module or class (``pytestmark``), never by the test that happens to ask for it first.
+  module or class (``pytestmark``), never by the test that happens to ask for it first. A package or
+  session fixture has neither, so it can't be excused;
+- one misjudged: a child the test started earlier that builds its game while a wider fixture is set
+  up is told as the fixture's. Both were started in the same test, so the line can't say which.
 
 What it can't see: a child that doesn't load the watch (one started without this process's
 ``PYTHONPATH`` or ``GLITCHYGAMES_TESTS_CHILD_GAMES_LOG``, with ``-E``, ``-I`` or ``-S``, with
@@ -89,7 +92,9 @@ class ChildGamesLog:
         """Start at the file's beginning (it need not exist yet)."""
         self.path = path
         self.read_up_to = 0
-        # Games read while a wider fixture was set up that are not the fixture's
+        # The wider fixtures being set up, outermost first, and what each is set up for
+        self.fixtures: list[tuple[str, pytest.Item | pytest.Collector]] = []
+        # Games read while wider fixtures were set up that are not the fixtures'
         self.unjudged: list[ChildGame] = []
         # What wider fixtures' games did wrong, for the item they were set up for to report
         self.fixture_problems: list[str] = []
@@ -147,12 +152,24 @@ def allows_unhandled_events(*, node: pytest.Item | pytest.Collector) -> bool:
     return node.get_closest_marker(UNHANDLED_EVENTS_ALLOWED_MARKER) is not None
 
 
-def silent_games_message(*, starter: str, games: list[ChildGame]) -> str:
+TEST_MARKER_ADVICE = (
+    f'Only a test about a run without it is marked {UNHANDLED_EVENTS_ALLOWED_MARKER}.'
+)
+FIXTURE_MARKER_ADVICE = (
+    f'A marker on the test that asks for the fixture does not excuse it: only '
+    f'{UNHANDLED_EVENTS_ALLOWED_MARKER} in the pytestmark of the module or class it is set up for '
+    'does, where every test is about a run without it. A package or session fixture cannot be '
+    'excused.'
+)
+
+
+def silent_games_message(*, starter: str, games: list[ChildGame], marker_advice: str) -> str:
     """Say what started games that drop an unhandled event silently, and what to do.
 
     Args:
         starter: What started them (``<test> started``).
         games: The games.
+        marker_advice: Who may be marked as allowed to.
 
     Returns:
         The message, each game and its command on a line of its own.
@@ -161,13 +178,41 @@ def silent_games_message(*, starter: str, games: list[ChildGame]) -> str:
     advice = (
         f'{starter} a game in a child process without {UNHANDLED_EVENTS_FLAG}, so an event its '
         'scene does not handle is dropped and the test still passes. Give its command the flag, '
-        'or a stand-in game UNHANDLED_EVENTS_RAISE_SOURCE (tests/stand_in_games.py). Only a test '
-        f'about a run without it is marked {UNHANDLED_EVENTS_ALLOWED_MARKER}.'
+        'or a stand-in game UNHANDLED_EVENTS_RAISE_SOURCE (tests/stand_in_games.py). '
+        f'{marker_advice}'
     )
     return '\n'.join((
         advice,
         *(f'  {game.game}: {shlex.join(game.command)}' for game in games),
     ))
+
+
+def judge_games_of_the_fixture_being_set_up(*, log: ChildGamesLog) -> None:
+    """Judge the games built since the last look: the innermost wider fixture's, if one is set up.
+
+    Args:
+        log: This process's file. The games that are no fixture's wait in it for the item's end.
+
+    """
+    games = log.new_games()
+    if not log.fixtures:
+        log.unjudged.extend(games)
+        return
+    fixture_name, node = log.fixtures[-1]
+    silent: list[ChildGame] = []
+    for game in games:
+        if game.test in log.finished_items:
+            log.unjudged.append(game)
+        elif not game.raises:
+            silent.append(game)
+    if silent and not allows_unhandled_events(node=node):
+        log.fixture_problems.append(
+            silent_games_message(
+                starter=f'the fixture {fixture_name} of {node.nodeid or "the session"} started',
+                games=silent,
+                marker_advice=FIXTURE_MARKER_ADVICE,
+            )
+        )
 
 
 @contextlib.contextmanager
@@ -185,19 +230,14 @@ def wider_fixture_games_judged(
 
     """
     log = child_games_log()
-    log.unjudged.extend(log.new_games())
+    # A wider fixture may ask for another as it is set up: its games so far are its own
+    judge_games_of_the_fixture_being_set_up(log=log)
+    log.fixtures.append((fixture_name, node))
     try:
         yield
     finally:
-        silent: list[ChildGame] = []
-        for game in log.new_games():
-            if game.test in log.finished_items:
-                log.unjudged.append(game)
-            elif not game.raises:
-                silent.append(game)
-        if silent and not allows_unhandled_events(node=node):
-            starter = f'the fixture {fixture_name} of {node.nodeid or "the session"} started'
-            log.fixture_problems.append(silent_games_message(starter=starter, games=silent))
+        judge_games_of_the_fixture_being_set_up(log=log)
+        log.fixtures.pop()
 
 
 def silent_child_games_problems(*, item: pytest.Item) -> list[str]:
@@ -224,13 +264,21 @@ def silent_child_games_problems(*, item: pytest.Item) -> list[str]:
         else:
             own.append(game)
     if own and not allowed:
-        problems.append(silent_games_message(starter=f'{item.nodeid} started', games=own))
+        problems.append(
+            silent_games_message(
+                starter=f'{item.nodeid} started', games=own, marker_advice=TEST_MARKER_ADVICE
+            )
+        )
     for test, late_games in by_finished_test.items():
         if not log.finished_items[test]:
             starter = (
                 f'{test}, which had already finished (reported by {item.nodeid}, which did not '
                 'start it), started'
             )
-            problems.append(silent_games_message(starter=starter, games=late_games))
+            problems.append(
+                silent_games_message(
+                    starter=starter, games=late_games, marker_advice=TEST_MARKER_ADVICE
+                )
+            )
     log.finished_items[item.nodeid] = allowed
     return problems

@@ -25,8 +25,13 @@
 - **The test gap**: the probe (#297) came before the guard (#326), and no test runs the harness's
   tests under the probe, so nothing failed when the two met.
 - **Fix options** (for the owner):
-  - The probe's `signal.signal` installs a handler that is already one of its wrappers as it is.
-    The handler put back is then the same object, which also ends the nesting. Recommended.
+  - Two changes to the probe together. Recommended; tried in the review: 52 passed, 0 errors.
+    - Its `signal.signal` installs a handler that is already one of its wrappers as it is. The
+      handler put back is then the same object, which also ends the nesting. Alone this leaves 4
+      errors, one per worker: the first handler put back is Python's own, not yet a wrapper.
+    - It wraps the current SIGINT handler as it starts, so that one is a wrapper too. Receipts by
+      Python's own handler are still logged, but code that compares the handler with
+      `signal.default_int_handler` then sees a difference.
   - The tool counts only failures in a test's call. That hides real teardown errors.
 - **Seen with it, fixed with the guard**: the tool's check that the probe reached a nested pytest run
   also matched the round's own command, whose `--basetemp` names the folder it looks for. It said

@@ -73,4 +73,5 @@ however the game was started.
   `-S`, or with another `sitecustomize` earlier on its path (one later on it still runs); a browser
   page or a frozen app.
 - A wider fixture's child game is the fixture's: only a marker on its module or class excuses it
-  (`pytestmark`), never the test that asks for it first.
+  (`pytestmark`), never the test that asks for it first. A package or session fixture can't be
+  excused.

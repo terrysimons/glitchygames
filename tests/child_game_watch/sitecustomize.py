@@ -31,17 +31,21 @@ import os
 import sys
 from importlib.abc import Loader, MetaPathFinder
 from importlib.machinery import PathFinder
+from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, override
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from importlib.machinery import ModuleSpec
-    from types import ModuleType
 
 CHILD_GAMES_LOG_VARIABLE = 'GLITCHYGAMES_TESTS_CHILD_GAMES_LOG'
 ENGINE_MODULE = 'glitchygames.engine.game_engine'
 CURRENT_TEST_VARIABLE = 'PYTEST_CURRENT_TEST'
 SITECUSTOMIZE_MODULE = 'sitecustomize'
+# An empty module of this name and the file's path in sys.modules: that sitecustomize has run here.
+# Every watch sees it, another checkout's too; a global of this module would be each copy's own
+RAN_MODULE_PREFIX = 'glitchygames_sitecustomize_ran:'
 
 
 def watch_the_engine(*, engine_class: Any, log_path: str) -> None:
@@ -132,19 +136,38 @@ class EngineFinder(MetaPathFinder):
         return spec
 
 
+def runs_for_the_first_time(*, file: str) -> bool:
+    """Tell whether a ``sitecustomize`` has yet to run in this process, and note that it now does.
+
+    Returns:
+        True the first time, whichever path to the file is given.
+
+    """
+    name = f'{RAN_MODULE_PREFIX}{os.path.realpath(file)}'
+    if name in sys.modules:
+        return False
+    sys.modules[name] = ModuleType(name)
+    return True
+
+
 def run_the_next_sitecustomize() -> None:
     """Run the ``sitecustomize`` Python would have loaded without this folder on its path.
 
     It takes this module's place in ``sys.modules``, as Python's import leaves it. An error it
-    raises goes on through this module's import, so Python reports it as it does any.
+    raises goes on through this module's import, so Python reports it as it does any. Only the path
+    after this folder is searched: what comes before it has had its turn, and ran this one.
     """
-    own_file = os.path.realpath(__file__)
-    for entry in sys.path:
+    own_folder = str(Path(__file__).parent.resolve())
+    folders = [os.path.realpath(entry) for entry in sys.path]
+    if own_folder not in folders:
+        return
+    for entry in sys.path[folders.index(own_folder) + 1 :]:
         spec = PathFinder.find_spec(SITECUSTOMIZE_MODULE, [entry])
         # No loader or no origin: a folder of that name, which holds no code to run
         if spec is None or spec.loader is None or spec.origin is None:
             continue
-        if os.path.realpath(spec.origin) == own_file:
+        # One that searches the path from the start may have run this watch again
+        if not runs_for_the_first_time(file=spec.origin):
             continue
         module = importlib.util.module_from_spec(spec)
         sys.modules[SITECUSTOMIZE_MODULE] = module
@@ -154,6 +177,7 @@ def run_the_next_sitecustomize() -> None:
 
 # Imported by its full name it only names the variable (tests/child_games_raise.py)
 if __name__ == SITECUSTOMIZE_MODULE:
+    runs_for_the_first_time(file=__file__)
     if os.environ.get(CHILD_GAMES_LOG_VARIABLE):
         sys.meta_path.insert(0, EngineFinder(log_path=os.environ[CHILD_GAMES_LOG_VARIABLE]))
     run_the_next_sitecustomize()

@@ -367,6 +367,54 @@ INNER_WIDER_FIXTURE_TESTS = (
         """
     )
 )
+# The outer fixture starts its game before it asks for the inner one, which starts none
+INNER_NESTED_FIXTURE_TESTS = START_A_CHILD_GAME + textwrap.dedent(
+    """
+    @pytest.fixture(scope='module')
+    def inner():
+        pass
+
+
+    @pytest.fixture(scope='module')
+    def outer(request, tmp_path_factory):
+        start(tmp_path_factory.mktemp('outer'))
+        request.getfixturevalue('inner')
+
+
+    @opts_out
+    def test_a_opted_out_and_asks_first(outer):
+        pass
+    """
+)
+INNER_CLASS_AND_SESSION_FIXTURE_TESTS = START_A_CHILD_GAME + textwrap.dedent(
+    """
+    @pytest.fixture(scope='session')
+    def for_the_session(tmp_path_factory):
+        start(tmp_path_factory.mktemp('session'))
+
+
+    @pytest.fixture(scope='class')
+    def for_the_class(tmp_path_factory):
+        start(tmp_path_factory.mktemp('class'))
+
+
+    @opts_out
+    class TestAnOptedOutClass:
+        def test_a_asks(self, for_the_class):
+            pass
+
+
+    class TestAnotherClass:
+        @opts_out
+        def test_b_asks(self, for_the_class):
+            pass
+
+
+    @opts_out
+    def test_c_asks(for_the_session):
+        pass
+    """
+)
 INNER_OPTED_OUT_MODULE_TESTS = (
     START_A_CHILD_GAME
     + MODULE_FIXTURE_STARTING_A_GAME
@@ -442,7 +490,37 @@ def test_an_opted_out_test_does_not_excuse_a_wider_fixtures_game(pytester: pytes
 
     result.assert_outcomes(passed=2, errors=1)
     result.stdout.fnmatch_lines([
-        '*the fixture recorded_once of test_inner_wider_fixture.py started a game in a child*'
+        (
+            '*the fixture recorded_once of test_inner_wider_fixture.py started a game in a child*'
+            'in the pytestmark of the module or class*'
+        )
+    ])
+
+
+def test_a_fixtures_game_stays_its_own_when_it_asks_for_another_fixture(
+    pytester: pytest.Pytester,
+):
+    """The inner fixture's setup does not hand the outer one's game to the opted-out test."""
+    result = run_inner_child_games(
+        pytester=pytester, module='test_inner_nested', source=INNER_NESTED_FIXTURE_TESTS
+    )
+
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(['*the fixture outer of test_inner_nested.py started a game*'])
+
+
+def test_a_class_excuses_its_fixture_and_nothing_excuses_a_session_fixture(
+    pytester: pytest.Pytester,
+):
+    """The message says so; a marker on the asking test excuses neither."""
+    result = run_inner_child_games(
+        pytester=pytester, module='test_inner_scopes', source=INNER_CLASS_AND_SESSION_FIXTURE_TESTS
+    )
+
+    result.assert_outcomes(passed=3, errors=2)
+    result.stdout.fnmatch_lines([
+        '*the fixture for_the_class of test_inner_scopes.py::TestAnotherClass started a game*',
+        '*the fixture for_the_session of the session started a game*session fixture cannot be*',
     ])
 
 
@@ -506,3 +584,50 @@ def test_the_childrens_watch_runs_the_next_sitecustomize_as_python_would(
 
     assert said in '\n'.join((alone[1], *alone[2]))
     assert after_the_watch == alone
+
+
+# Runs the first sitecustomize on the path that isn't itself, searching from the start
+SEARCHES_FROM_THE_START = textwrap.dedent(
+    """
+    import importlib.util
+    import sys
+    from importlib.machinery import PathFinder
+
+    if 'searched' in sys.modules:
+        raise RuntimeError('ran twice')
+    sys.modules['searched'] = sys
+    others = [entry for entry in sys.path if entry != __file__.rpartition('/')[0]]
+    spec = PathFinder.find_spec('sitecustomize', others)
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    """
+)
+
+
+@pytest.mark.parametrize(
+    ('other', 'watch_position'),
+    [
+        pytest.param(
+            CHILD_GAME_WATCH_FILE.read_text(encoding='utf-8'), 0, id='another-watch-after-it'
+        ),
+        pytest.param(SEARCHES_FROM_THE_START, 0, id='one-that-searches-from-the-start-after-it'),
+        pytest.param(SEARCHES_FROM_THE_START, 1, id='one-that-searches-from-the-start-before-it'),
+    ],
+)
+def test_the_childrens_watch_never_goes_round_in_circles(tmp_path, other, watch_position):
+    """Two that run each other end, and the sitecustomize after both still has its turn, once."""
+    folders = [tmp_path / 'other', tmp_path / 'last']
+    for folder, source in zip(folders, (other, 'print("the last ran")\n'), strict=True):
+        folder.mkdir()
+        (folder / 'sitecustomize.py').write_text(source, encoding='utf-8')
+
+    folders.insert(watch_position, CHILD_GAME_WATCH_FILE.parent)
+
+    finished = run_command(
+        command=[sys.executable, '-c', 'print("the program ran")'],
+        environment={**os.environ, 'PYTHONPATH': os.pathsep.join(map(str, folders))},
+        timeout_seconds=CHILD_TIMEOUT_SECONDS,
+        capture_output=OutputCapture.APART,
+    )
+
+    assert not finished.stderr
+    assert finished.stdout.splitlines() == ['the last ran', 'the program ran']
