@@ -48,13 +48,14 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine import ExitCode
 from glitchygames.engine_context import EngineContext
 from glitchygames.inner_game import InnerGame
-from glitchygames.process import OutputCapture, run_command
+from glitchygames.process import ErrorOutput, StartOptions, start_command, stop_command
 from glitchygames.sources import pop_scoped_sources, push_scoped_sources
 from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, sprite_header_text
+from tests.wait_for_work import wait_for_exit, wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -212,6 +213,10 @@ class ProcessThatEndsLate(FakeProcess):
         self.refusal = refusal
         self.told_to_stop = False
         self.seconds_joined = 0.0
+        # Raised by the wait that follows the kill, as a signal's handler raises in it, and what
+        # is_alive raises from then on
+        self.interruption: BaseException | None = None
+        self.error_once_interrupted: BaseException | None = None
 
     @override
     def is_alive(self) -> bool:
@@ -221,12 +226,17 @@ class ProcessThatEndsLate(FakeProcess):
             Whether the process is alive.
 
         """
+        if self.is_alive_error is not None:
+            raise self.is_alive_error
         return self.seconds_to_end > 0
 
     @override
     def join(self, timeout: float | None = None) -> None:
         """Let the timeout pass, or only what the end still takes."""
         super().join(timeout)
+        if self.interruption is not None and 'kill' in self.calls:
+            self.is_alive_error = self.error_once_interrupted
+            raise self.interruption
         waited = required(timeout, what='a bounded wait')
         if self.told_to_stop:
             waited = min(waited, self.seconds_to_end)
@@ -647,6 +657,11 @@ class TestCleanup:
         assert 'AI process cleanup completed' in caplog.messages
 
     @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Killing the AI worker process 4242 was refused',
+    )
+    @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
     )
     def test_a_worker_whose_stop_is_refused_is_still_waited_for(self):
@@ -664,7 +679,7 @@ class TestCleanup:
     @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy.ai_integration',
-        'AI worker process 4242 is still running',
+        'AI worker process 4242 is still running: it was killed, and it did not end within 10.0 s',
     )
     def test_a_worker_that_never_ends_is_reported_after_a_bounded_wait(self, caplog):
         """Cleanup returns, and does not say that it completed."""
@@ -681,6 +696,60 @@ class TestCleanup:
         )
         assert 'AI process cleanup completed' not in caplog.messages
         assert manager.ai_process is None
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'is still running: killing it was refused, and it did not end within 10.0 s',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Killing the AI worker process 4242 was refused',
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
+    )
+    def test_a_worker_that_was_never_killed_is_not_reported_as_killed(self):
+        """The kill was refused and the worker stays: the warning says so."""
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(
+            seconds_to_end=float('inf'), refusal=PermissionError('Access is denied')
+        )
+        manager.ai_process = process
+
+        manager.cleanup()
+
+        assert process.is_alive()
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'is still running: it was killed, and the wait for its end was interrupted',
+    )
+    @pytest.mark.parametrize('interruption', [KeyboardInterrupt(), SystemExit(143)])
+    def test_an_interrupted_last_wait_reports_the_worker_and_goes_on(self, interruption):
+        """A signal's exit is not swallowed, and the worker it leaves is not left unsaid."""
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(seconds_to_end=float('inf'))
+        process.interruption = interruption
+        manager.ai_process = process
+
+        with pytest.raises(type(interruption)) as raised:
+            manager.cleanup()
+
+        assert raised.value is interruption
+
+    def test_an_interruption_goes_on_when_the_worker_cannot_be_asked(self):
+        """An error from the last look at the worker does not replace a signal's exit."""
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(seconds_to_end=float('inf'))
+        process.interruption = SystemExit(143)
+        process.error_once_interrupted = RuntimeError('gone')
+        manager.ai_process = process
+
+        with pytest.raises(SystemExit):
+            manager.cleanup()
 
     @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy.ai_integration', 'Could not tell whether the AI worker'
@@ -2856,11 +2925,14 @@ ASKING_RUN_PROGRAM = textwrap.dedent("""
 """)
 
 
-def run_in_a_child(*, program: str, argument: object) -> tuple[int, dict]:
+def run_in_a_child(
+    *, program: str, argument: object, timeout_seconds: float = CHILD_TIMEOUT_SECONDS
+) -> tuple[int, dict]:
     """Run a program in a process of its own, on the dummy drivers, with the AI service nowhere.
 
     Its standard error (and its workers', who share it) goes to this process's, which pytest shows
-    when the test fails.
+    when the test fails. It is a file until then, so a child that hangs, which fails the test at
+    the time limit, has its log shown too: ``run_command``'s pipes lose it on Windows.
 
     Returns:
         Its exit code, and the JSON its last line of output is.
@@ -2873,15 +2945,28 @@ def run_in_a_child(*, program: str, argument: object) -> tuple[int, dict]:
         'SDL_AUDIODRIVER': 'dummy',
         ai_link.INSTALL_ROOT_ENVIRONMENT_VARIABLE: NOWHERE,
     }
-    completed = run_command(
-        command=[sys.executable, '-c', program, json.dumps(argument)],
-        environment=environment,
-        timeout_seconds=CHILD_TIMEOUT_SECONDS,
-        capture_output=OutputCapture.APART,
-    )
-    sys.stderr.write(completed.stderr)
-    assert completed.stdout.strip(), completed.stderr[-2000:]
-    return completed.returncode, json.loads(completed.stdout.splitlines()[-1])
+    with (
+        tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as output_file,
+        tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as error_file,
+    ):
+        child = start_command(
+            command=[sys.executable, '-c', program, json.dumps(argument)],
+            environment=environment,
+            output=output_file,
+            errors=ErrorOutput.TO_FILE,
+            options=StartOptions(error_file=error_file),
+        )
+        try:
+            exit_code = wait_for_exit(child=child, seconds=timeout_seconds)
+        finally:
+            stop_command(process=child)
+            error_file.seek(0)
+            child_log = error_file.read()
+            sys.stderr.write(child_log)
+        output_file.seek(0)
+        output = output_file.read()
+    assert output.strip(), child_log[-2000:]
+    return exit_code, json.loads(output.splitlines()[-1])
 
 
 def run_with_real_processes(
@@ -2932,6 +3017,29 @@ class TestRealWorker:
         run_in_a_child(
             program="import sys; print('why', file=sys.stderr); print('{}')", argument={}
         )
+
+        assert capsys.readouterr().err == 'why\n'
+
+    def test_the_log_of_a_child_that_hangs_is_shown(self, mocker, capsys):
+        """The time limit, here none at all once the child has written, does not lose its log."""
+        real_start_command = start_command
+
+        def started_and_hung(*, options, **rest):
+            child = real_start_command(options=options, **rest)
+            log_descriptor = required(options.error_file, what="the child's log").fileno()
+            wait_until(
+                lambda: os.fstat(log_descriptor).st_size > 0, what='the child writing its log'
+            )
+            return child
+
+        mocker.patch.object(sys.modules[__name__], 'start_command', side_effect=started_and_hung)
+        program = (
+            "import sys, threading; print('why', file=sys.stderr, flush=True); "
+            'threading.Event().wait()'
+        )
+
+        with pytest.raises(pytest.fail.Exception, match='hung: the child ending'):
+            run_in_a_child(program=program, argument={}, timeout_seconds=0)
 
         assert capsys.readouterr().err == 'why\n'
 

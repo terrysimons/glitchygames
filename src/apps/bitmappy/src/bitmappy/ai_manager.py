@@ -1510,22 +1510,51 @@ class AIManager:
         Args:
             ai_process: The worker process.
 
+        Raises:
+            KeyboardInterrupt: From a signal during the wait, once the worker is reported.
+            SystemExit: The same.
+
+        """
+        if not ai_process.is_alive():
+            self.log.info('AI process cleanup completed')
+            return
+        self.log.info('AI process still alive, force killing...')
+        kill_outcome = 'it was killed'
+        try:
+            ai_process.kill()
+        except OSError:
+            # Windows may refuse to terminate a process that is already ending: wait for it
+            kill_outcome = 'killing it was refused'
+            self.log.warning(
+                'Killing the AI worker process %s was refused', ai_process.pid, exc_info=True
+            )
+        try:
+            ai_process.join(timeout=AI_WORKER_KILL_TIMEOUT_SECONDS)
+        except KeyboardInterrupt, SystemExit:
+            # A signal during the wait: it goes on, whatever this last look at the worker finds
+            with contextlib.suppress(OSError, AttributeError, RuntimeError):
+                self._report_ai_process_end(
+                    ai_process, why_not=f'{kill_outcome}, and the wait for its end was interrupted'
+                )
+            raise
+        self._report_ai_process_end(
+            ai_process,
+            why_not=f'{kill_outcome}, and it did not end within {AI_WORKER_KILL_TIMEOUT_SECONDS} s',
+        )
+
+    def _report_ai_process_end(self, ai_process: WorkerProcess, *, why_not: str) -> None:
+        """Log that the shutdown completed, or that the worker is still running and why.
+
+        Args:
+            ai_process: The worker process.
+            why_not: What was done to end it, for a worker that is still running.
+
         """
         if ai_process.is_alive():
-            self.log.info('AI process still alive, force killing...')
-            try:
-                ai_process.kill()
-            except OSError:
-                # Windows may refuse to terminate a process that is already ending: wait for it
-                self.log.info('Killing the AI process was refused', exc_info=True)
-            ai_process.join(timeout=AI_WORKER_KILL_TIMEOUT_SECONDS)
-            if ai_process.is_alive():
-                self.log.warning(
-                    'The AI worker process %s is still running %s s after it was killed',
-                    ai_process.pid,
-                    AI_WORKER_KILL_TIMEOUT_SECONDS,
-                )
-                return
+            self.log.warning(
+                'The AI worker process %s is still running: %s', ai_process.pid, why_not
+            )
+            return
         self.log.info('AI process cleanup completed')
 
     def _cleanup_queues(self) -> None:

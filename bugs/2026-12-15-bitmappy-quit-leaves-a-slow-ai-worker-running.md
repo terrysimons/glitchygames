@@ -33,8 +33,9 @@
   recorded; the 2 s got its name with BUGS.md #52.
 - **Solution**: one kill at the end, which both ways reach, then a wait of at most
   `AI_WORKER_KILL_TIMEOUT_SECONDS` (10 s, the grace `glitchygames/process.py` gives a child). A
-  refused kill is still waited for. The log says `cleanup completed` only when the worker has ended,
-  and warns with its process id when it has not. The worker of job 7912 ended within the test's
+  refused kill is logged as a warning and still waited for. The log says `cleanup completed` only when
+  the worker has ended, and warns with its process id when it has not, saying whether it was killed
+  or the kill was refused. A signal during the wait ends it, with the same warning, and goes on. The worker of job 7912 ended within the test's
   11.8 s, since the command's exit had waited for it.
 - **What a user sees**: nothing new when the worker ends in time. When it does not, a normal quit
   holds the window up to 10 s, where it closed sooner and the command went on waiting unseen.
@@ -43,9 +44,9 @@
   child's log.
 - **Tests**: `TestCleanup` in `src/apps/bitmappy/tests/test_bitmappy_ai_manager.py`: a worker that
   ends late, or refuses to be stopped, has ended when cleanup returns; one that never ends is
-  reported after a bounded wait. Time is only the timeouts given to `join`. `run_in_a_child` now
-  passes its child's standard error on, so a failing `TestRealWorker` test shows the shutdown's steps
-  and their times.
+  reported after a bounded wait, as is one whose wait a signal interrupts. Time is only the timeouts
+  given to `join`. `run_in_a_child` now passes its child's standard error on, also when the child
+  hangs, so a failing `TestRealWorker` test shows the shutdown's steps and their times.
 - **Found beside it, open**: [quitting can hang for good with AI requests
   unread](2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md), and [a killed editor leaves its
   AI worker running](2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md).

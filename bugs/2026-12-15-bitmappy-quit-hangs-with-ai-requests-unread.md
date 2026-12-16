@@ -22,8 +22,8 @@
   itself, so the write neither finishes nor fails.
   - A user reaches it because the worker reads one request at a time, waits up to 600 s for each
     answer (`AI_TIMEOUT`), and the editor lets them ask again meanwhile.
-  - Read in CPython, not run: the pipe's buffer is 8 KB on Windows, so one unread request may be
-    enough there.
+  - Read in CPython 3.15.1, not run: the pipe's buffer is 64 KB on Windows too (`BUFSIZE` in
+    `multiprocessing/connection.py`), so it should take about as many unread requests there.
 - **Likely fix**: `cancel_join_thread()` on the request queue in `AIManager._cleanup_queues`, after the
   wait for the worker. All four rows then ended. By then the worker has ended, or is about to be
   terminated by Python's exit, so nothing is left to deliver. A worker that answers still read all 3
