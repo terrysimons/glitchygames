@@ -4,7 +4,8 @@
 ``GLITCHYGAMES_TESTS_CHILD_GAMES_LOG``; Python imports ``sitecustomize`` at start-up, so every
 Python process a test starts, and every one those start (a tool's replay of a game), loads it. When
 such a process builds a game, one JSON line goes to the file: the game, its engine's
-``no_unhandled_events`` option as the game runs with it, and the process's command line.
+``no_unhandled_events`` option as the game runs with it, the test the process was started in
+(``PYTEST_CURRENT_TEST``, which it inherited), and the process's command line.
 
 It only looks: a game's options, events and exit are what they are without it. It waits for the
 engine to be imported (a process that runs no game gets one small import finder, gone once the
@@ -12,9 +13,13 @@ engine is loaded), then adds its line after ``GameEngine._initialize_event_manag
 way to run a game calls once its scene is built (``start``, ``start_async``, a hosted start and the
 golden-trace tools' ``GoldenTraceEngine.install_game``).
 
-A pytest process that loaded the harness is left out: its own games are the harness's
-(tests/unhandled_events_raise.py), and so are the children it starts, in a file of its own. Without
-the variable it does nothing. The standard library only: it runs before any site is ready.
+A process that has since named a file of its own is left out: it is a pytest run with the harness,
+whose own games and children are that harness's (tests/unhandled_events_raise.py). Without the
+variable nothing is watched.
+
+Python loads one ``sitecustomize``, the first on its path, so this one then runs the next in its
+place: the process-stop probe's (scripts/process_stop_probe), or one the machine's Python has. The
+standard library only: it runs before any site is ready.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ import json
 import os
 import sys
 from importlib.abc import Loader, MetaPathFinder
+from importlib.machinery import PathFinder
 from typing import TYPE_CHECKING, Any, override
 
 if TYPE_CHECKING:
@@ -34,7 +40,8 @@ if TYPE_CHECKING:
 
 CHILD_GAMES_LOG_VARIABLE = 'GLITCHYGAMES_TESTS_CHILD_GAMES_LOG'
 ENGINE_MODULE = 'glitchygames.engine.game_engine'
-HARNESS_MODULE = 'tests.harness'
+CURRENT_TEST_VARIABLE = 'PYTEST_CURRENT_TEST'
+SITECUSTOMIZE_MODULE = 'sitecustomize'
 
 
 def watch_the_engine(*, engine_class: Any, log_path: str) -> None:
@@ -46,16 +53,19 @@ def watch_the_engine(*, engine_class: Any, log_path: str) -> None:
 
     """
     initialize_event_managers = engine_class._initialize_event_managers
+    started_in = os.environ.get(CURRENT_TEST_VARIABLE)
 
     @functools.wraps(initialize_event_managers)
     def initialize_and_write_down(engine: Any) -> None:
         initialize_event_managers(engine)
-        if HARNESS_MODULE in sys.modules:
+        # The harness names a file of its own before its first test (child_games_log)
+        if os.environ.get(CHILD_GAMES_LOG_VARIABLE, log_path) != log_path:
             return
         scene_class = type(engine.running_game.instance)
         line = json.dumps({
             'game': f'{scene_class.__module__}:{scene_class.__qualname__}',
             'raises': bool(engine.options['no_unhandled_events']),
+            'started_in': started_in,
             'command': sys.orig_argv,
         })
         # One write to a file opened to append, so lines of several processes never mix
@@ -122,6 +132,28 @@ class EngineFinder(MetaPathFinder):
         return spec
 
 
+def run_the_next_sitecustomize() -> None:
+    """Run the ``sitecustomize`` Python would have loaded without this folder on its path.
+
+    It takes this module's place in ``sys.modules``, as Python's import leaves it. An error it
+    raises goes on through this module's import, so Python reports it as it does any.
+    """
+    own_file = os.path.realpath(__file__)
+    for entry in sys.path:
+        spec = PathFinder.find_spec(SITECUSTOMIZE_MODULE, [entry])
+        # No loader or no origin: a folder of that name, which holds no code to run
+        if spec is None or spec.loader is None or spec.origin is None:
+            continue
+        if os.path.realpath(spec.origin) == own_file:
+            continue
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[SITECUSTOMIZE_MODULE] = module
+        spec.loader.exec_module(module)
+        return
+
+
 # Imported by its full name it only names the variable (tests/child_games_raise.py)
-if __name__ == 'sitecustomize' and os.environ.get(CHILD_GAMES_LOG_VARIABLE):
-    sys.meta_path.insert(0, EngineFinder(log_path=os.environ[CHILD_GAMES_LOG_VARIABLE]))
+if __name__ == SITECUSTOMIZE_MODULE:
+    if os.environ.get(CHILD_GAMES_LOG_VARIABLE):
+        sys.meta_path.insert(0, EngineFinder(log_path=os.environ[CHILD_GAMES_LOG_VARIABLE]))
+    run_the_next_sitecustomize()

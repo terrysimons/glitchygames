@@ -70,4 +70,7 @@ however the game was started.
   gets `UNHANDLED_EVENTS_RAISE_SOURCE` (`tests/stand_in_games.py`; `write_stand_in_game` has it),
   so a replay tool's command line under test stays the one a user types.
 - Not seen by the guard: a child started without this process's `PYTHONPATH`, with `-E`, `-I` or
-  `-S`, or with a `sitecustomize` of its own; a browser page or a frozen app.
+  `-S`, or with another `sitecustomize` earlier on its path (one later on it still runs); a browser
+  page or a frozen app.
+- A wider fixture's child game is the fixture's: only a marker on its module or class excuses it
+  (`pytestmark`), never the test that asks for it first.

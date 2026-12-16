@@ -129,7 +129,11 @@ from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT
 from glitchygames.ui.checkerboard import TRANSPARENCY_BACKDROP_SLOT
 from glitchygames.user_files import install_user_files
 from tests.ai_service_stand_in import CONTROL_SCRIPT_NAME, python_twin
-from tests.child_games_raise import child_games_log, silent_child_games_problem
+from tests.child_games_raise import (
+    child_games_log,
+    silent_child_games_problems,
+    wider_fixture_games_judged,
+)
 from tests.child_process_guard import ChildProcessGuard, controller_sweep_lines
 from tests.display_canvas import (
     CANVAS_PATTERN,
@@ -1302,11 +1306,7 @@ def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     if since is not None:
         problems.extend(PLATFORM_PATCHED_IMPORTS.problems(test=item, since=since))
     # Read after every item, so a game an opted-out test started is never the next one's
-    silent_games_problem = silent_child_games_problem(
-        item=item, games=child_games_log().new_games()
-    )
-    if silent_games_problem is not None:
-        problems.append(silent_games_problem)
+    problems.extend(silent_child_games_problems(item=item))
     warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
     if warmed is not None:
         probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)
@@ -1334,8 +1334,10 @@ def end_of_item_leaks(*, item: pytest.Item) -> list[str]:
     return check_process_state()
 
 
-@pytest.hookimpl(tryfirst=True)
-def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> None:
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_fixture_setup(
+    fixturedef: pytest.FixtureDef[object], request: pytest.FixtureRequest
+) -> Generator[None, object, object]:
     """Start pygame and the test display before any fixture wider than one test is made.
 
     A module-, class-, package- or session-scoped fixture is set up before the first test that
@@ -1346,12 +1348,21 @@ def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> None:
     in setup (seed 1957271441, 2026-11-21;
     bugs/2026-11-22-a-module-fixture-ran-before-the-test-display.md).
 
+    Its child games are judged as its own (tests/child_games_raise.py), not as that first test's.
+
     Args:
         fixturedef: The fixture about to be set up.
+        request: Its request, whose node is what it is set up for.
+
+    Returns:
+        object: The wrapped hook's result.
 
     """
-    if fixturedef.scope != 'function':
-        _start_pygame_and_the_test_display()
+    if fixturedef.scope == 'function':
+        return (yield)
+    _start_pygame_and_the_test_display()
+    with wider_fixture_games_judged(fixture_name=fixturedef.argname, node=request.node):
+        return (yield)
 
 
 @pytest.fixture(scope='session')

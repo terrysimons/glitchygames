@@ -16,21 +16,30 @@ says. Run without it, such a game drops an event nobody handles and the test pas
 It reads the running game's option, never a command's text, so it sees a game started by a tool's
 child as well, and one whose option came another way.
 
+Whose game it is:
+
+- a game is the test's its process was started in (``PYTEST_CURRENT_TEST``). One built after that
+  test ended (a detached child outlived it) fails the test running then, as pytest can't fail a
+  finished test; the message names the test that started it, and that test's marker decides, never
+  the marker of the test running now;
+- a game a wider fixture's setup starts is the fixture's. It is excused by a marker on the fixture's
+  own module or class (``pytestmark``), never by the test that happens to ask for it first.
+
 What it can't see: a child that doesn't load the watch (one started without this process's
 ``PYTHONPATH`` or ``GLITCHYGAMES_TESTS_CHILD_GAMES_LOG``, with ``-E``, ``-I`` or ``-S``, with
 another ``sitecustomize`` earlier on its path, or a frozen app or a browser page); a game that ended
-before its scene was built; and the games of an inner pytest that loads the harness, which checks
-its own.
-
-A child's line goes to the item running when the game is built, so a game that a wider fixture
-starts is named with the first test that asks for the fixture.
+before its scene was built, or was built after the process's last test; a child that names a log of
+its own in that variable; and the games of an inner pytest that loads the harness, which checks its
+own.
 """
 
 from __future__ import annotations
 
 import atexit
+import contextlib
 import functools
 import os
+import re
 import shlex
 import shutil
 import tempfile
@@ -43,11 +52,15 @@ from tests.child_game_watch.sitecustomize import CHILD_GAMES_LOG_VARIABLE
 from tests.unhandled_events_raise import UNHANDLED_EVENTS_ALLOWED_MARKER, UNHANDLED_EVENTS_FLAG
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     import pytest
 
 CHILD_GAME_WATCH_FILE = Path(__file__).resolve().parent / 'child_game_watch' / 'sitecustomize.py'
 PYTHON_PATH_VARIABLE = 'PYTHONPATH'
 LOG_FILE_NAME = 'child-games.jsonl'
+# What pytest adds to the test's id in PYTEST_CURRENT_TEST
+TEST_PHASE = re.compile(r' \((?:setup|call|teardown)\)$')
 
 
 class ChildGame(BaseModel):
@@ -59,7 +72,14 @@ class ChildGame(BaseModel):
     game: str
     # Its engine's no_unhandled_events option
     raises: bool
+    # PYTEST_CURRENT_TEST as its process started (None: the process was given none)
+    started_in: str | None
     command: tuple[str, ...]
+
+    @property
+    def test(self) -> str | None:
+        """The id of the test its process was started in, if it was told."""
+        return None if self.started_in is None else TEST_PHASE.sub('', self.started_in)
 
 
 class ChildGamesLog:
@@ -69,6 +89,12 @@ class ChildGamesLog:
         """Start at the file's beginning (it need not exist yet)."""
         self.path = path
         self.read_up_to = 0
+        # Games read while a wider fixture was set up that are not the fixture's
+        self.unjudged: list[ChildGame] = []
+        # What wider fixtures' games did wrong, for the item they were set up for to report
+        self.fixture_problems: list[str] = []
+        # Each item torn down so far, and whether it was marked unhandled_events_allowed
+        self.finished_items: dict[str, bool] = {}
 
     def new_games(self) -> list[ChildGame]:
         """Return the games written since the last call.
@@ -111,27 +137,100 @@ def child_games_log() -> ChildGamesLog:
     return log
 
 
-def silent_child_games_problem(*, item: pytest.Item, games: list[ChildGame]) -> str | None:
-    """Say which of a test's child games would have dropped an unhandled event silently.
-
-    Args:
-        item: The test.
-        games: The games its child processes built.
+def allows_unhandled_events(*, node: pytest.Item | pytest.Collector) -> bool:
+    """Tell whether a test, or a fixture's module or class, is marked ``unhandled_events_allowed``.
 
     Returns:
-        The problem, or None when every game raises or the test opted out.
+        True when it, or what holds it, has the marker.
 
     """
-    silent = [game for game in games if not game.raises]
-    if not silent or item.get_closest_marker(UNHANDLED_EVENTS_ALLOWED_MARKER) is not None:
-        return None
+    return node.get_closest_marker(UNHANDLED_EVENTS_ALLOWED_MARKER) is not None
+
+
+def silent_games_message(*, starter: str, games: list[ChildGame]) -> str:
+    """Say what started games that drop an unhandled event silently, and what to do.
+
+    Args:
+        starter: What started them (``<test> started``).
+        games: The games.
+
+    Returns:
+        The message, each game and its command on a line of its own.
+
+    """
     advice = (
-        f'{item.nodeid} started a game in a child process without {UNHANDLED_EVENTS_FLAG}, so an '
-        'event its scene does not handle is dropped and the test still passes. Give its command '
-        'the flag, or a stand-in game UNHANDLED_EVENTS_RAISE_SOURCE (tests/stand_in_games.py). '
-        f'Only a test about a run without it is marked {UNHANDLED_EVENTS_ALLOWED_MARKER}.'
+        f'{starter} a game in a child process without {UNHANDLED_EVENTS_FLAG}, so an event its '
+        'scene does not handle is dropped and the test still passes. Give its command the flag, '
+        'or a stand-in game UNHANDLED_EVENTS_RAISE_SOURCE (tests/stand_in_games.py). Only a test '
+        f'about a run without it is marked {UNHANDLED_EVENTS_ALLOWED_MARKER}.'
     )
     return '\n'.join((
         advice,
-        *(f'  {game.game}: {shlex.join(game.command)}' for game in silent),
+        *(f'  {game.game}: {shlex.join(game.command)}' for game in games),
     ))
+
+
+@contextlib.contextmanager
+def wider_fixture_games_judged(
+    *, fixture_name: str, node: pytest.Item | pytest.Collector
+) -> Generator[None]:
+    """Judge the games a wider fixture's setup starts by its own node, not the asking test's.
+
+    Args:
+        fixture_name: The fixture.
+        node: What it is set up for: its module, class, package or session.
+
+    Yields:
+        None: While it is set up.
+
+    """
+    log = child_games_log()
+    log.unjudged.extend(log.new_games())
+    try:
+        yield
+    finally:
+        silent: list[ChildGame] = []
+        for game in log.new_games():
+            if game.test in log.finished_items:
+                log.unjudged.append(game)
+            elif not game.raises:
+                silent.append(game)
+        if silent and not allows_unhandled_events(node=node):
+            starter = f'the fixture {fixture_name} of {node.nodeid or "the session"} started'
+            log.fixture_problems.append(silent_games_message(starter=starter, games=silent))
+
+
+def silent_child_games_problems(*, item: pytest.Item) -> list[str]:
+    """Say which games built since the last item would have dropped an unhandled event silently.
+
+    Args:
+        item: The test that has been torn down.
+
+    Returns:
+        One problem per test, or wider fixture, that started such a game and is not allowed to.
+
+    """
+    log = child_games_log()
+    problems, log.fixture_problems = log.fixture_problems, []
+    games, log.unjudged = [*log.unjudged, *log.new_games()], []
+    allowed = allows_unhandled_events(node=item)
+    by_finished_test: dict[str, list[ChildGame]] = {}
+    own: list[ChildGame] = []
+    for game in games:
+        if game.raises:
+            continue
+        if game.test is not None and game.test != item.nodeid and game.test in log.finished_items:
+            by_finished_test.setdefault(game.test, []).append(game)
+        else:
+            own.append(game)
+    if own and not allowed:
+        problems.append(silent_games_message(starter=f'{item.nodeid} started', games=own))
+    for test, late_games in by_finished_test.items():
+        if not log.finished_items[test]:
+            starter = (
+                f'{test}, which had already finished (reported by {item.nodeid}, which did not '
+                'start it), started'
+            )
+            problems.append(silent_games_message(starter=starter, games=late_games))
+    log.finished_items[item.nodeid] = allowed
+    return problems
