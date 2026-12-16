@@ -158,7 +158,9 @@
     button, joystick button or controller button whose press the takeover never saw; the latest
     value of each stick axis and hat (`replay/playback.py`'s `hold_latest_control`, the playback
     scope's rule, now public and shared, not copied); each device added or removed. Presses are
-    only noted.
+    only noted (since 2026-12-16 by the scene manager, `HeldPresses`, so a key the game holds that
+    repeats there is still the game's:
+    bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
   - The waiting scene gets them once, through `Scene.receive_input_kept_while_away`, which
     ends the registration and takes what was kept before delivering it, in arrival order
     (device changes in their place, so nothing of a device comes after its removal).

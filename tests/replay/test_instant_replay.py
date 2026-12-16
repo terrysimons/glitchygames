@@ -1645,6 +1645,25 @@ class TestInstantReplay:
             assert outcome.reason == 'end_of_recording'
 
     @pytest.mark.draws_frames
+    def test_a_key_pressed_on_a_pause_screen_is_not_one_a_ride_dropped(self):
+        """Left for a new scene with the key down: that scene gets the release, as live."""
+        with running_scene(CountingScene) as manager:
+            paused_scene = active_counting_scene(manager)
+            paused_scene.pause()
+            step(manager)
+            pause_screen = manager.active_scene
+            if not isinstance(pause_screen, PauseScene):
+                pytest.fail('The scene is not paused')
+            step(manager, press(pygame.K_RIGHT))
+            pause_screen.next_scene = InstantCountingScene(options=paused_scene.options)
+            step(manager, frames=2)
+            start = manager.active_scene_start
+
+        assert start is not None
+        assert start.first_logic_frame is not None
+        assert start.first_logic_frame.presses_dropped_before == ()
+
+    @pytest.mark.draws_frames
     def test_instant_replay_shows_the_last_seconds_and_returns(self, mocker: MockerFixture):
         with running_scene(InstantCountingScene) as manager:
             step(manager, frames=INSTANT_LIVE_FRAMES)

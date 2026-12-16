@@ -249,28 +249,20 @@ local branches are deleted. The decisions made on the way, for the record:
     reproduced; `CONTROLLERTOUCHPADUP` by reading).
   - A key pressed and let go during a demo or instant replay reaches the live game as a lone release at
     its end (reproduced): the playback scope drops the press and holds the release.
-- **Key repeat on a pause screen or dialog leaves the game's key held** (found 2026-12-16, reproduced): a
-  takeover takes the repeat of a key the game held for a press of its own, so it never keeps the
-  release, and the game walks on after the resume. It needs `pygame.key.set_repeat` on, which a focused
-  text input turns on. A strict xfail in `tests/scenes/builtin_scenes/test_pause_screen.py`:
-  `test_a_key_that_repeats_on_the_pause_screen_is_not_held_after`.
-  - The better design, as its own item: one record in the scene manager of who was given each press that
-    is still down (nobody, a takeover or a scene), in place of `PressesAroundTransitions` and the
-    takeover's own set. A repeat never lowers the holder (a scene over a takeover over nobody), and
-    `keep_input_for_scene_behind` keeps every release but one whose press only a takeover was given.
-    Tried 2026-12-16: it fixes this fault.
-  - It would also stop a lone release: pressed on one pause screen and let go on the next one, a button's
-    release is kept for the game, which never had the press. The random ride test models that fault, so
-    its 19 saved seeds fail until `RandomButtonPlayer._let_go` changes.
-  - 32 `pushed-during` cases of `TestEveryHandBackEndsInTheDevicesRealState` fail with it. They send a
-    press, a release and a press of a key or button the game already holds, and expect the first press and
-    the release to be the takeover's, so the game still holds it. They would have to say: for a key, the
-    first press is a repeat, and the release lets the game's key go; a mouse, joystick or controller button
-    is not down before the takeover, as no device presses one twice. The owner decides.
-- **A key that repeats in a ride ends a demo early** (found 2026-12-16 in review, reproduced; new with the
-  fix above): held since before the scene the playback starts at, it repeats in a ride that scene
-  starts. The playback does not know it was held, so it drops the release the live scene got, and
-  diverges. The scene's start would have to hold the keys held then too.
+- ~~**Key repeat on a pause screen or dialog leaves the game's key held**~~ Fixed 2026-12-16: one record
+  in the scene manager of who was given each press that is down
+  (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
+- **A key held since before a demo's scene ends the demo early** (found 2026-12-16, reproduced): the
+  playback does not know who was given the press, so it can treat the release otherwise than the live scene did,
+  and a demo or instant replay ends as diverged. The live game goes on untouched. Three ways:
+  - The key repeats in a ride the scene starts: the playback drops the release the live scene got.
+  - The key repeats on a pause screen over the scene: the playback keeps the release from the scene, which the
+    live scene got. New with the fix above.
+  - The key was pressed on a pause screen that was left for the scene, and is let go on a pause screen
+    over it: the playback gives the scene a release the live scene did not get. New with the fix above; needs
+    no key repeat.
+  - The scene's start would have to hold who was given each control held then. An engine from before such
+    a field refuses a start that has it, and keys are often down as a scene starts: the owner decides.
 - **A pause screen over a pause screen never resumes the game** (found 2026-12-16, reproduced, a strict
   xfail): bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md.
 - ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run

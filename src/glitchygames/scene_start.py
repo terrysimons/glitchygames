@@ -120,9 +120,9 @@ class FirstLogicFrame(BaseModel):
         arrived_by_transition: True when the scene arrived by a transition (its arrival step
             ran a ``dt_tick`` on it and snapped its camera).
         presses_dropped_before: The keys and buttons still down whose press a transition dropped
-            (``PressesAroundTransitions``, glitchygames/scenes/scene.py): the scene does not get
-            their releases, so a playback that starts here does not give them to it either.
-            Written only when there are some; empty for a recording without it.
+            (``HeldPresses``, glitchygames/scenes/scene.py): the scene does not get their
+            releases, so a playback that starts here does not give them to it either. Written only
+            when there are some; empty for a recording without it.
 
     """
 

@@ -27,6 +27,8 @@
 - **Solution**: `SceneManager` notes every key, mouse button and gamepad button press, and whether a
   scene was given it or a transition dropped it (`PressesAroundTransitions`). A release goes where its
   press went: to the scene, or nowhere, however long after the transition.
+  - Since the same day `HeldPresses`, one record with the takeovers'
+    (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
   - Presses given to a scene are noted too, for key repeat: a key held before the ride presses again
     during it, and its release must still arrive.
   - A playback scope has its own notes; the live game's wait behind it. A new run starts with none.
@@ -45,8 +47,8 @@
   check only what needs a press first. The ride invariant compares what the game holds, and a lone
   release changes nothing held.
 - **Defect class**: a filter that drops a press and delivers its release. Siblings:
-  - Takeovers: covered, after a ride too. Key repeat fools them the other way round: a to-do in
-    plans/future-work.md ("Key repeat on a pause screen or dialog leaves the game's key held").
+  - Takeovers: covered, after a ride too. Key repeat fooled them the other way round, fixed since
+    (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
   - Fingers and touchpads during a transition: the same fault, open (a to-do there).
   - Playback scopes hold each release for the live game (`PLAYBACK_HELD_EVENT_TYPES`,
     `replay/playback.py`) and drop presses the same way: the same fault, reproduced, open (a to-do there).
