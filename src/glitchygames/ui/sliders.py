@@ -122,7 +122,9 @@ class SliderSprite(BitmappySprite):
     Without ``on_change`` a change is only logged; without ``get_input_format`` the text box is
     decimal. The slider does nothing after ``on_change`` returns, so it may remove the slider or
     replace it. The callbacks are the ones given when the slider is built; to change one later,
-    set the slider's ``on_change`` or ``get_input_format``.
+    set the slider's ``on_change`` or ``get_input_format``. A subclass's own method with either
+    name is never called: the constructor's value, ``None`` included, replaces it. Pass it:
+    ``on_change=self.on_change``.
 
     Moving a game to the callbacks: the slider once called its parent's ``on_slider_event`` and
     read its parent's ``slider_input_format``, and no longer does, with no error for a parent
@@ -591,7 +593,8 @@ class TabControlSprite(BitmappySprite):
     Without it the control shows the pressed tab as the active one and only logs. The control does
     nothing after the callback returns, so the callback may remove the control or replace it. The
     callback is the one given when the control is built; to change it later, set the control's
-    ``on_tab_change``.
+    ``on_tab_change``. A subclass's own ``on_tab_change`` method is never called: the constructor's
+    value, ``None`` included, replaces it. Pass it: ``on_tab_change=self.on_tab_change``.
 
     Moving a game to the callback: the control once looked up ``on_tab_change_event`` on its
     parent, and no longer does, with no error for a parent that still defines it. Pass it to the

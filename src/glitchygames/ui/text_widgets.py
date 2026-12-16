@@ -818,7 +818,9 @@ class MultiLineTextBox(BitmappySprite):
     The box gives up the focus and then calls ``on_submit``, and does nothing after it returns, so
     the callback may remove the box, replace it, or activate it again to keep typing. Without
     ``on_submit``, Ctrl+Enter is only logged and the box keeps the focus. The callback is the one
-    given when the box is built; to change it later, set the box's ``on_submit``.
+    given when the box is built; to change it later, set the box's ``on_submit``. A subclass's own
+    ``on_submit`` method is never called: the constructor's value, ``None`` included, replaces it.
+    Pass it: ``on_submit=self.on_submit``.
 
     Moving a game to the callback: the box once looked up ``on_text_submit_event`` on its parent,
     and no longer does, with no error for a parent that still defines it. Pass it to the box

@@ -24,6 +24,7 @@
     when `more` is empty. Bitmappy does this each time it loads a sprite (`animated_canvas.py` adds
     `pixel_row_repair_notice`, usually `''`, to the description it has just shown), so a loaded
     description that wraps holds real newlines, and submitting `_original_text` would send them.
+    `ai_manager.py` does the same when it adds an error to the text shown.
 - **Test gap**: the submit tests use text that fits on one line, where both texts are equal.
 - **Defect class**: the drawn form of a value handed out as the value.
 - **Reporter**: Found by the review of the widget callbacks work

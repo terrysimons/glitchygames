@@ -2,8 +2,9 @@
 
 - **Description**: in Bitmappy, type a value in a slider's text box and click the canvas: the box
   goes on showing the typed number, but the slider and the color keep the old value. Painting
-  uses a color the slider's text does not show. Enter, or a click on another slider or its text
-  box, commits the value as it should.
+  uses a color the slider's text does not show. The color well, the film strip, the hex and decimal
+  tabs and an empty place lose the value too. Enter commits it as it should, and so does a click
+  on a slider, another slider's text box, the menu bar or the AI text box.
 - **Status**: Open
 - **Priority**: Medium. Typing a color and clicking the canvas to paint with it is a natural step.
 - **Reproduction** (2026-12-15, macOS, dummy drivers, real mouse events in the running editor):
@@ -14,9 +15,12 @@
   | the canvas | 255 | 200 | 0 |
   | the color well | 255 | 200 | 0 |
   | an empty place | 255 | 200 | 0 |
+  | the film strip (a frame or its edge) | 255 | 200 | 0 |
   | the hex tab | 255 | FF (the typed 200 is lost) | 0 |
   | the green slider | 200 | 200 | 1 |
   | the green text box | 200 | 200 | 1 |
+  | the menu bar | 200 | 200 | 1 |
+  | the AI text box | 200 | 200 | 1 |
 
 - **Root Cause**: the scene ends the editing before the editor asks who is editing. For one press,
   the mouse proxy (`events/mouse.py`, `on_mouse_button_down_event`) calls the game's
@@ -27,7 +31,8 @@
   2. The second is the editor's. `commit_slider_text_boxes` commits only the text boxes that are
      still active, and finds none.
 
-  Sliders and their text boxes are focusable, so a click on one skips step 1, and the commit works.
+  Sliders, their text boxes, the menu bar and the AI text box are focusable, so a click on one skips
+  step 1, and the commit works. Nothing else in the table is.
 - **Test gap**: `TestClickAwayCommitInTheRealEditor` (BUGS.md #148) clicks only other sliders'
   text boxes, and calls the editor's `on_left_mouse_button_down_event` directly, which skips
   step 1.
