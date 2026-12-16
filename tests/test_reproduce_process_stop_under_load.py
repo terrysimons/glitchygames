@@ -181,9 +181,10 @@ def test_a_round_counts_as_probed_only_once_a_nested_run_logged_its_start(tmp_pa
     nothing_logged = reproducer.probe_reached_a_nested_run(
         round_directory=tmp_path, basetemp=basetemp
     )
+    # The round's own command names the basetemp, as a nested run's names a file inside it
+    outer = reproducer.round_command(round_directory=tmp_path, basetemp=basetemp, workers='4')
     events.write_text(
-        json.dumps({'kind': 'start', 'pid': 1, 'command': ['python', '-m', 'pytest']}) + '\n',
-        encoding='utf-8',
+        json.dumps({'kind': 'start', 'pid': 1, 'command': outer}) + '\n', encoding='utf-8'
     )
     outer_only = reproducer.probe_reached_a_nested_run(round_directory=tmp_path, basetemp=basetemp)
     nested = ['python', '-m', 'pytest', '-c', str(basetemp / 'test0' / 'pytest.ini')]

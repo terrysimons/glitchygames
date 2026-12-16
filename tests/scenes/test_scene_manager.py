@@ -590,7 +590,9 @@ GAME_WITHOUT_AUDIO = textwrap.dedent(
         VERSION = '1.0'
 
 
-    with golden_game(scene_class=Quiet, random_seed=1) as manager:
+    with golden_game(
+        scene_class=Quiet, random_seed=1, extra_arguments=['--no-unhandled-events']
+    ) as manager:
         manager.audio.sound(Instrument(wave='square'), pitch='A4', length=0.1).play()
         manager.audio.sound(Instrument(wave='sine', live=True), pitch=220.0).start(
             owner=manager.active_scene

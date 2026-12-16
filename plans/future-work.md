@@ -274,16 +274,14 @@ local branches are deleted. The decisions made on the way, for the record:
   raise on mouse motion, 8 on a button and 10 on the wheel; only Zombies' six screens take all three
   (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Each scene handles the
   event or declares that it ignores it.
-- **Child games that tests start with their own command run without `--no-unhandled-events`**
-  (measured 2026-12-15): 88 tests in 19 files, and the stand-in goldens the inner pytest runs of
-  `tests/replay/test_replay_plugin.py` replay. Most start a stand-in game through the replay tools
-  (`tests/replay/tools/`, where `test_compare_trace.py` has 25 and `test_measure.py` 19). The real
-  games among them are in `tests/replay/test_removed_sprites_are_freed.py`,
-  `tests/test_build_browser_bundle.py` and Bitmappy's `test_bitmappy_ai_manager.py`. Add the flag to
-  a test's command when it is next changed; a shared launcher for the tools' tests would cover most.
-  A recorder loaded through `PYTHONPATH` counts 85 in 18 files: it misses
-  `tests/replay/tools/test_an_unseen_game.py` (3 tests), which gives its children a `PYTHONPATH` of
-  their own.
+- ~~Child games that tests start with their own command run without `--no-unhandled-events`~~ Done
+  2026-12-15: the full suite had 89 tests in 20 files, and the four stand-in goldens the inner
+  pytest runs of `tests/replay/test_replay_plugin.py` replay. In 18 of the 89 no scene is ever built
+  (a tool runs in place of the game, or the test only makes the engine), so no event can arrive. A
+  stand-in game turns the option on itself (`UNHANDLED_EVENTS_RAISE_SOURCE`,
+  `tests/stand_in_games.py`), a real game's command names it, no scene raised, and
+  `tests/child_games_raise.py` fails a test whose child game runs without it. Left without the flag:
+  one of the 18, `tests/test_workspace_sound_peaks.py`, whose children run `--sound-cache-fill`.
 - **A scene a test builds by hand runs without `--no-unhandled-events`** unless the test's own
   options have it (measured 2026-12-15): `Scene()` with no options gets `no_unhandled_events: False`
   (`src/glitchygames/scenes/scene.py`), and the harness leaves a test's options alone, so such a test

@@ -168,6 +168,7 @@ from tests.replay.replay_helpers import (
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import live_sdl_driver_state, restore_run_sdl_drivers
 from tests.stand_in_games import record_stand_in_game, use_stand_in_game, write_stand_in_game
+from tests.unhandled_events_raise import UNHANDLED_EVENTS_FLAG
 from tests.world import test_gameplay_recording as recording_test_module
 from tests.world.test_gameplay_recording import (
     FAKE_CLOCK_STEP_SECONDS,
@@ -6440,6 +6441,7 @@ class TestAuditOption:
             '--resolution',
             '320x240',
             '--headless',
+            UNHANDLED_EVENTS_FLAG,
         ]
         record_run = run_child(
             command=[*common, '--record-trace', str(recording_path)],
