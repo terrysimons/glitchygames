@@ -734,6 +734,39 @@ class TestWithAFileOpenedFromTheCommandLine:
             _the_drawing_is_kept_and_a_quit_still_asks(editor)
 
 
+class TestAQuickEscapeInAFileDialog:
+    """Esc pressed and let go in one frame is the dialog's alone, never also a quit."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('has_unsaved_changes', [False, True], ids=['saved', 'unsaved'])
+    @pytest.mark.parametrize('dialog', ['save', 'load', 'new'])
+    def test_escape_pressed_and_let_go_in_one_frame_only_closes_a_file_dialog(
+        self, dialog, has_unsaved_changes
+    ):
+        """One quick Esc closes the dialog: the editor neither closes nor asks about quitting.
+
+        bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md
+        """
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            if has_unsaved_changes:
+                _painted(editor)
+            open_dialog = {
+                'save': editor.scene.on_save_dialog_event,
+                'load': editor.scene.on_load_dialog_event,
+                'new': editor.scene.on_new_canvas_dialog_event,
+            }[dialog]
+            open_dialog(pygame.event.Event(pygame.USEREVENT))
+            editor.settle()
+            assert isinstance(editor.manager.active_scene, InputConfirmationDialogScene)
+
+            editor.press_key(pygame.K_ESCAPE)
+            editor.settle(SETTLE_FRAMES)
+
+            assert editor.manager.active_scene is editor.scene
+            assert editor.manager.quit_requested is False
+
+
 # A small sprite as the AI answers one, and as a file the Load dialog opens
 SMALL_SPRITE_TOML = (
     '[sprite]\nname = "ball"\npixels = """\n#.\n.#\n"""\n\n'

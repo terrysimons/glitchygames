@@ -12,10 +12,12 @@ The previous scene is a real Scene; only its canvas (the Bitmappy editor's, whic
 dialogs hand file names to) is a small recording stand-in.
 """
 
+import gc
 import itertools
 import logging
 import shutil
 import sys
+import weakref
 from pathlib import Path, PureWindowsPath
 
 import numpy as np
@@ -622,10 +624,10 @@ class TestDialogSceneSetupCleanupDismiss:
         assert 'Got text input from: TestInput: test value' in caplog.text
         assert scene.next_scene is None
 
-    def test_an_input_box_whose_parent_is_the_scene_reaches_it(self, previous_scene, caplog):
-        """The box's own submit reaches the scene's handler (BUGS.md #178 item 12).
+    def test_an_input_box_given_the_scenes_submit_handler_reaches_it(self, previous_scene, caplog):
+        """The box's own submit reaches the scene's handler, its on_submit (BUGS.md #178 item 12).
 
-        The box called its parent with event=, and the scene's handler takes control: TypeError.
+        The box called the handler with event=, and the scene's takes control: TypeError.
         """
         scene = InputConfirmationDialogScene(
             previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
@@ -633,7 +635,7 @@ class TestDialogSceneSetupCleanupDismiss:
         input_box = scene.dialog.input_box
         input_box.name = 'TestInput'
         input_box.text = 'test value'
-        input_box.parent = scene
+        input_box.on_submit = scene.on_input_box_submit_event
 
         with caplog.at_level(logging.INFO, logger='game.ui.dialogs'):
             input_box.on_input_box_submit_event(
@@ -1921,6 +1923,200 @@ class TestADialogLeavesTheSceneBelowAsItWas:
             assert game.cleanups == 0
             screen = required(pygame.display.get_surface(), what='the display')
             assert _rgb_at(screen, screen.get_rect().center) == GAME_BACKGROUND_COLOR
+
+
+class _GameWithACanvas(_CountingScene):
+    """The stand-in game with what the dialogs hand their text to, recording it all."""
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.canvas = _RecordingCanvas()
+        self.outcomes = []
+
+    def on_new_file_event(self, dimensions):
+        self.outcomes.append(('new canvas', dimensions))
+
+    def all_outcomes(self):
+        """What the dialogs did to the game.
+
+        Returns:
+            list: (what, text) for each.
+        """
+        return [
+            *self.outcomes,
+            *(('load', path) for path in self.canvas.loaded_paths),
+            *(('save', path) for path in self.canvas.saved_paths),
+        ]
+
+
+def _delete_animation_over(game):
+    return DeleteAnimationDialogScene(
+        previous_scene=game,
+        animation_name='idle',
+        on_confirm_callback=lambda: game.outcomes.append(('delete animation', 'confirmed')),
+        on_cancel_callback=lambda: game.outcomes.append(('delete animation', 'canceled')),
+    )
+
+
+def _delete_frame_over(game):
+    return DeleteFrameDialogScene(
+        previous_scene=game,
+        animation_name='idle',
+        frame_index=0,
+        on_confirm_callback=lambda: game.outcomes.append(('delete frame', 'confirmed')),
+        on_cancel_callback=lambda: game.outcomes.append(('delete frame', 'canceled')),
+    )
+
+
+# Every dialog scene with an input box: how it is built, what is typed, and what the game is told
+# when Return confirms and when Escape cancels
+INPUT_DIALOGS_AND_THEIR_OUTCOMES = {
+    'input': (lambda game: InputConfirmationDialogScene(previous_scene=game), 'ab', [], []),
+    'save': (
+        lambda game: SaveDialogScene(previous_scene=game),
+        'face.toml',
+        [('save', 'face.toml')],
+        [],
+    ),
+    'load': (
+        lambda game: LoadDialogScene(previous_scene=game),
+        'face.toml',
+        [('load', 'face.toml')],
+        [],
+    ),
+    'new canvas': (
+        lambda game: NewCanvasDialogScene(previous_scene=game),
+        '8x8',
+        [('new canvas', '8x8')],
+        [],
+    ),
+    'delete animation': (
+        _delete_animation_over,
+        'idle',
+        [('delete animation', 'confirmed')],
+        [('delete animation', 'canceled')],
+    ),
+    'delete frame': (
+        _delete_frame_over,
+        'YES',
+        [('delete frame', 'confirmed')],
+        [('delete frame', 'canceled')],
+    ),
+}
+
+
+def _post_key(event_type, *, key, unicode=''):
+    """Post a key's press or release, as SDL delivers it."""
+    pygame.event.post(pygame.event.Event(event_type, key=key, mod=0, unicode=unicode, scancode=0))
+
+
+class TestReturnAndEscapeInARunningGame:
+    """Real key events, through the real frame loop, confirm and cancel every input dialog."""
+
+    def test_every_dialog_scene_with_an_input_box_is_in_the_table(self):
+        """The table above has every dialog scene but the one that has no input box."""
+        assert set(INPUT_DIALOGS_AND_THEIR_OUTCOMES) == (
+            set(DIALOG_KINDS_AND_THEIR_CANCEL) - {'confirmation'}
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_ESCAPE], ids=['return', 'escape'])
+    @pytest.mark.parametrize('kind', INPUT_DIALOGS_AND_THEIR_OUTCOMES)
+    def test_the_key_ends_the_dialog_once(self, kind, key):
+        """Type the text and press the key: one outcome, the dialog's focus gone, the game back."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+
+        make_dialog, text, confirmed, canceled = INPUT_DIALOGS_AND_THEIR_OUTCOMES[kind]
+        with golden_game(scene_class=_GameWithACanvas, random_seed=1) as manager:
+            game = manager.active_scene
+            assert isinstance(game, _GameWithACanvas)
+
+            def run_two_frames():
+                for _ in range(2):
+                    manager.dt = FRAME_SECONDS
+                    manager.run_frame()
+
+            dialog = make_dialog(game)
+            game.next_scene = dialog
+            run_two_frames()
+            assert manager.active_scene is dialog
+            for character in text:
+                _post_key(pygame.KEYDOWN, key=ord(character.lower()), unicode=character)
+                _post_key(pygame.KEYUP, key=ord(character.lower()))
+            run_two_frames()
+            assert dialog.dialog.input_box.text == text
+            assert game.all_outcomes() == []
+
+            # The release comes frames after the press, to the game the dialog handed back to
+            _post_key(pygame.KEYDOWN, key=key)
+            run_two_frames()
+            _post_key(pygame.KEYUP, key=key)
+            run_two_frames()
+
+            assert manager.active_scene is game
+            assert game.all_outcomes() == (confirmed if key == pygame.K_RETURN else canceled)
+            assert held_input_focus_names() == []
+            assert manager.quit_requested is False
+
+
+class TestSubmittingADialogsBoxInARunningGame:
+    """A submit of the dialog's own box, wired as the dialog wired it, confirms the dialog."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', INPUT_DIALOGS_AND_THEIR_OUTCOMES)
+    def test_a_submit_confirms_the_dialog_once(self, kind, mocker):
+        """One confirm, with the box as event and trigger; one outcome; the game is back."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+
+        make_dialog, text, confirmed, _ = INPUT_DIALOGS_AND_THEIR_OUTCOMES[kind]
+        with golden_game(scene_class=_GameWithACanvas, random_seed=1) as manager:
+            game = manager.active_scene
+            assert isinstance(game, _GameWithACanvas)
+
+            def run_two_frames():
+                for _ in range(2):
+                    manager.dt = FRAME_SECONDS
+                    manager.run_frame()
+
+            scene = make_dialog(game)
+            game.next_scene = scene
+            run_two_frames()
+            assert manager.active_scene is scene
+            input_box = scene.dialog.input_box
+            input_box.text = text
+            confirm = mocker.spy(scene, 'on_confirm_event')
+            cancel = mocker.spy(scene, 'on_cancel_event')
+
+            input_box.on_input_box_submit_event(_key_down(pygame.K_RETURN, unicode='\r'))
+            run_two_frames()
+
+            confirm.assert_called_once_with(event=input_box, trigger=input_box)
+            cancel.assert_not_called()
+            assert game.all_outcomes() == confirmed
+            assert manager.active_scene is game
+            assert held_input_focus_names() == []
+
+
+class TestInputDialogScenesAreFreed:
+    """The box's callbacks are its dialog's methods: a cycle, which keeps nothing alive."""
+
+    @pytest.mark.parametrize('kind', INPUT_DIALOGS_AND_THEIR_OUTCOMES)
+    def test_a_dialog_scene_no_one_holds_is_collected(self, kind, previous_scene):
+        """Once used and let go of, the scene, its dialog and its box are all freed."""
+        make_dialog, *_ = INPUT_DIALOGS_AND_THEIR_OUTCOMES[kind]
+        scene = make_dialog(previous_scene)
+        scene.setup()
+        scene.cleanup()
+        references = [
+            weakref.ref(scene),
+            weakref.ref(scene.dialog),
+            weakref.ref(scene.dialog.input_box),
+        ]
+
+        del scene
+        gc.collect()
+
+        assert [reference() for reference in references] == [None, None, None]
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
