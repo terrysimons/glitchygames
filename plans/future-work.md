@@ -2300,8 +2300,8 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   branch no test takes, depending on test order
   (bugs/2026-12-16-coverage-counted-branches-that-never-ran.md). 7.18.0 still does. At a dependency
   upgrade, raise the cap and run
-  `tests/test_workspace_config.py::test_coverage_never_counts_a_branch_no_call_took`: if it passes
-  there, the cap can go. The owner, 2026-12-09: do not report it upstream.
+  `tests/test_workspace_config.py::test_coverage_never_counts_a_branch_no_call_took` with the
+  default core (no `COVERAGE_CORE` set): if it passes there, the cap can go. The owner, 2026-12-09: do not report it upstream.
 
 ## Upstream issues to file
 

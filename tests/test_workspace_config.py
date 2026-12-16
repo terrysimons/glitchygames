@@ -182,10 +182,11 @@ def test_coverage_never_counts_a_branch_no_call_took(
 
     Coverage 7.17.1 to 7.18.0 counts both as covered, with the calls in this order
     (bugs/2026-12-16-coverage-counted-branches-that-never-ran.md): pyproject.toml's cap on
-    coverage may be lifted once this passes on a newer release. Measured as the project's runs
-    are: by pytest-cov, with pyproject.toml's coverage settings and whatever core they and the
-    environment choose. A child process of its own, so the order of the calls is fixed and the
-    outer run's coverage is untouched.
+    coverage may be lifted once this passes on a newer release with the default core (with
+    COVERAGE_CORE=ctrace it passes on every release). Measured as the project's runs are: by
+    pytest-cov, with pyproject.toml's coverage settings and whatever core they and the environment
+    choose. A child process of its own, so the order of the calls is fixed and the outer run's
+    coverage is untouched.
     """
     report = pytester.path / 'coverage.json'
     # Its own data file: the Linux CI container's COVERAGE_FILE is the outer run's

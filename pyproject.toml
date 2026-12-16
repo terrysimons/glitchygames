@@ -169,7 +169,7 @@ apps = ["bitmappy"]
 # took, so the 100% rule can pass on a branch no test covers; 7.18.0, the newest, still does
 # (bugs/2026-12-16-coverage-counted-branches-that-never-ran.md). Lift the cap once
 # tests/test_workspace_config.py::test_coverage_never_counts_a_branch_no_call_took passes on a
-# newer release
+# newer release with the default core (no COVERAGE_CORE set)
 constraint-dependencies = ["coverage<=7.17.0"]
 
 [tool.uv.workspace]

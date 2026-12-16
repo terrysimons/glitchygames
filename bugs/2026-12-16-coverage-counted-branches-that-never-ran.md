@@ -31,7 +31,7 @@
 - **Test gap**: Nothing checked the tool that measures the tests.
 - **Tests**: `test_coverage_never_counts_a_branch_no_call_took` (`tests/test_workspace_config.py`)
   measures both forms as the project's runs are measured, and fails on 7.17.3 and 7.18.0. The cap
-  may be lifted once it passes on a newer release.
+  may be lifted once it passes on a newer release with the default core (no `COVERAGE_CORE` set).
 - **Not affected**: `services/ai-service` locks coverage 7.17.2 but measures lines only, not
   branches.
 - **Files**: `pyproject.toml`, `uv.lock`, `docs/sbom.cyclonedx.json`, `tests/test_workspace_config.py`.
