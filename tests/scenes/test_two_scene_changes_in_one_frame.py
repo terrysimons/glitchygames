@@ -849,8 +849,70 @@ class NextSceneReportingGame(AskingGame):
         Scene.next_scene.__set__(self, scene)
 
 
+class WaitNotingGame(AskingGame):
+    """Counts how often it is told that it waits."""
+
+    waits_begun = 0
+
+    @override
+    def on_takeover_begins(self: Self) -> None:
+        """Count it."""
+        super().on_takeover_begins()
+        self.waits_begun += 1
+
+
 class TestWhoHoldsTheRequest:
     """Each scene holds what it asked for, and ``next_scene`` reads it back."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', ['pause', 'dialog'])
+    def test_a_game_waits_from_the_moment_it_asks_for_a_takeover(self, scene_manager, game, kind):
+        """``on_takeover_begins`` is called there, not at the frame's end, and once."""
+        noting = WaitNotingGame(options=game.options)
+        scene_manager.switch_to_scene(noting)
+        ask_for(game=noting, kind=kind, target=noting)
+        assert noting.waits_begun == 1
+
+        step(scene_manager, frames=2)
+
+        assert shown_name(scene_manager.active_scene) == kind
+        assert noting.waits_begun == 1
+
+    @pytest.mark.draws_frames
+    def test_the_first_scene_takes_over_a_transition_no_scene_held(self, scene_manager, game):
+        """Asked for before the first scene was shown, it waits for that scene's pause too."""
+        target = TalliedScene(label='target', options=game.options)
+        scene_manager.end_frames()
+        scene_manager.begin_run()
+        scene_manager.request_transition(target, FadeTransition(duration=RIDE_SECONDS))
+        first = AskingGame(options=game.options)
+        first.label = 'first'
+        first.plant(place='tick', ask=first.pause)
+        scene_manager.switch_to_scene(first)
+
+        shown = shown_until_settled(scene_manager)
+
+        assert [name for name in shown if name != 'first'] == ['pause', 'target']
+        assert (first.setups, first.cleanups) == (1, 1)
+
+    @pytest.mark.draws_frames
+    def test_the_transition_being_started_is_the_pending_one(self, scene_manager, game):
+        """Also once the arriving scene has asked for another: recorders tell its frame by it."""
+        arriving = AskingGame(options=game.options)
+        later = LaterScene(label='later', options=game.options)
+        pending: list[Scene | None] = []
+
+        def ask_and_look() -> None:
+            ask_for(game=arriving, kind='fade', target=later)
+            started = scene_manager._pending_transition
+            pending.append(started[0] if started is not None else None)
+
+        arriving.plant(place='tick', ask=ask_and_look)
+        ask_for(game=game, kind='fade', target=arriving)
+        step(scene_manager)
+
+        assert pending == [arriving]
+        assert shown_until_settled(scene_manager) == ['game', 'later']
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('kind', DEPARTURES)
@@ -980,7 +1042,7 @@ class TestWhoHoldsTheRequest:
 
 
 class TestASceneBuiltWithoutItsConstructor:
-    """A test double made with ``__new__`` can ask for a change and be left, as it always could."""
+    """A test double made with ``__new__`` can ask for a change, take it back and be left."""
 
     @pytest.fixture
     def bare_scene(self, game) -> Scene:
@@ -1000,6 +1062,18 @@ class TestASceneBuiltWithoutItsConstructor:
         bare_scene.next_scene = game
 
         assert bare_scene.next_scene is game
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kinds', [['next_scene'], ['dialog'], ['next_scene', 'dialog']])
+    def test_it_can_take_back_what_it_asked_for(self, game, bare_scene, kinds):
+        """None after a scene, a takeover or both: it stays."""
+        for kind in kinds:
+            bare_scene.next_scene = game if kind == 'next_scene' else confirmation_dialog(game)
+            assert bare_scene.next_scene is not None
+        bare_scene.next_scene = None
+
+        assert bare_scene.next_scene is None
+        assert bare_scene.change_asked_for is None
 
     @pytest.mark.draws_frames
     def test_it_can_ask_for_a_transition(self, game, bare_scene):
