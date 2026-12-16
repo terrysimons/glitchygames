@@ -120,8 +120,9 @@ every event through, raw `process_event()` scenes included):
   one replaces it too; otherwise it ends the run as `stop()` does.
 - **To end the run, call `scene_manager.quit()`**, as the pause and game-over screens do: the active
   scene is asked first (`Scene.agrees_to_quit`), so a game can offer to save. `stop()` asks nobody.
-- **`stop()` ends the run after the frame in progress**, wherever it is called: `dt_tick`, an event
-  handler, `update()`, `render()`, a supervisor, `setup()` or `cleanup()`. The scene stays active to
+- **`stop()` ends the run after the frame in progress**, called in `dt_tick`, an event handler,
+  `update()`, `render()`, a supervisor, `setup()` or `cleanup()`. (The first scene's `__init__` is
+  too early: there is no run to end yet, so the call does nothing.) The scene stays active to
   the frame's end, gets its remaining events and is drawn; then the frame loop stops and every scene
   still set up is cleaned up once. Between frames it ends the run at once. Called by a scene played
   in a demo or an instant replay, it ends that playback, and the live game goes on.
@@ -129,9 +130,10 @@ every event through, raw `process_event()` scenes included):
   game gets its kept input, is resumed, then left. Nothing is drawn in between.
 - **For "Give up" on a pause screen, call `game_over()`**, the game's or the pause screen's own, with
   or without `unpause()` first: the game-over screen restarts the game, never the pause screen.
-  `Scene.game_over` tells it the game's class (`GameOverScene.ended_game_class`); a `GameOverScene`
-  opened any other way takes the scene shown before it, looking behind pause screens and dialogs
-  (`Scene.played_scene`).
+  `Scene.game_over` tells it the game's class (`GameOverScene.ended_game_class`, which a subclass can
+  also set in its body); a `GameOverScene` opened any other way restarts the game shown before it,
+  looking behind pause screens, dialogs and other game-over screens. A pause menu that is a plain
+  `Scene` must call the game's `game_over()`: nothing says which game is behind it.
 - **Every handler of the event still runs after one asks to leave.** If a pause screen's
   `on_left_mouse_button_up_event` calls `unpause()` and its `on_mouse_button_up_event` switches to a
   title scene, the game is resumed, then left for the title.

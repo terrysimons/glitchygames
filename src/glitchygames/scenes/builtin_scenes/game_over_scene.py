@@ -28,11 +28,14 @@ class GameOverScene(BuiltInScene):
     an optional high_scores list to display the leaderboard.
 
     Attributes:
-        ended_game_class: The game a restart opens. ``Scene.game_over`` sets it; None until this
-            screen is set up takes the scene shown before it, looking behind pause screens and
-            dialogs (``Scene.played_scene``). A game whose restart is another class sets it.
+        ended_game_class: The game a restart opens. ``Scene.game_over`` sets it; None takes the
+            game shown before this screen, looking behind pause screens, dialogs and other
+            game-over screens. A game whose restart is another class sets it, on the screen or
+            in a subclass's body.
 
     """
+
+    ended_game_class: type[Scene] | None = None
 
     def __init__(
         self: Self,
@@ -54,7 +57,6 @@ class GameOverScene(BuiltInScene):
         self.background_color = BLACK
         self.final_score = final_score
         self.high_scores = high_scores or []
-        self.ended_game_class: type[Scene] | None = None
         self.text_sprite = None
         self._space_pressed = False
         # A gamepad's Start or A restarts, B or Back quits, as SPACE and ESC do
@@ -67,10 +69,6 @@ class GameOverScene(BuiltInScene):
         """Set up the Game Over scene with score display."""
         super().setup()
         log.info('GameOverScene setup() called')
-        # Kept now: pausing this screen later changes the scene manager's previous_scene
-        previous_scene = self.scene_manager.previous_scene
-        if self.ended_game_class is None and previous_scene is not None:
-            self.ended_game_class = type(previous_scene.played_scene)
 
         center_x = self.screen_width // 2
         current_y = self.screen_height // 4
@@ -235,13 +233,26 @@ class GameOverScene(BuiltInScene):
         if self._gamepad_buttons.button_released(event) is GamepadChoice.CONTINUE:
             self.play_again()
 
+    @override
+    def _game_class_to_restart(self: Self) -> type[Scene] | None:
+        """Return the game this screen restarts, also for another game-over screen after it.
+
+        Returns:
+            The class it was told, else that of the game shown before it (None: there was none).
+
+        """
+        if self.ended_game_class is not None:
+            return self.ended_game_class
+        return self._game_class_shown_before
+
     def play_again(self: Self) -> None:
         """Start a new game: a new instance of the ended game's class, same options."""
-        if self.ended_game_class is not None:
-            self.log.info('Restarting game with class: %s', self.ended_game_class)
+        game_class = self._game_class_to_restart()
+        if game_class is not None:
+            self.log.info('Restarting game with class: %s', game_class)
 
             # Create a new instance of the game with the same options
-            new_game = self.ended_game_class(options=self.options)
+            new_game = game_class(options=self.options)
 
             # Switch to the new game instance
             self.scene_manager.switch_to_scene(new_game)

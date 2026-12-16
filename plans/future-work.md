@@ -254,6 +254,16 @@ local branches are deleted. The decisions made on the way, for the record:
   worked around it for Bitmappy's signal handler. What to decide: clean the scenes up on the way out
   (a `cleanup()` that saves or blocks would then run on a signal's exit too), or only say in the docs
   that a game ends with `scene_manager.quit()`.
+- **`quit_requested = True` in a played scene closes the player's game** (found 2026-12-16 in review,
+  older than that): in a demo or an instant replay, `quit()` and `stop()` end only the playback, but
+  the attribute is the run's own flag (run). Likewise a `switch_to_scene(None)` by the live game's
+  control event handler, set off by a played scene's event handler, ends only the playback, where the
+  same handler's `stop()` ends the run. No shipped game does either. One way out: make
+  `quit_requested` read-only for games, with a method the harness and the engine set it through.
+- **`stop()` in the first scene's `__init__` is ignored** (found 2026-12-16 in review, older than
+  that): no frame or switch is running, so it tears down a run that has not begun, and the game then
+  starts. In its `setup()` it works. To decide: end the run before its first frame, or refuse the call
+  with an error that says where to call it.
 - **A recording of a run that ended before its first frame replays as diverged** (found 2026-12-15):
   a game that ends its run in its first `setup()` writes a recording with no frames, and replaying it
   reports "diverged at frame 0: length recording frames expected 0, got 0", exit status 1, though
@@ -273,7 +283,7 @@ local branches are deleted. The decisions made on the way, for the record:
   `stop()`, `terminate()` and `switch_to_scene(None)` end the run after the frame in progress, from
   any place (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
 - ~~**The game-over screen guesses which game to restart**~~ Fixed 2026-12-15: it is told the game, or
-  looks behind pause screens and dialogs
+  looks behind pause screens, dialogs and other game-over screens
   (bugs/2026-12-15-game-over-screen-restarts-the-pause-screen.md).
 - ~~**Turn `--no-unhandled-events` on for every real-engine test**~~ Done 2026-12-15 (the owner's
   yes the same day): the harness sets it for every game a test starts

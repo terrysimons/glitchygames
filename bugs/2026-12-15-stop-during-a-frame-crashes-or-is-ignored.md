@@ -8,7 +8,8 @@
     `MissingValueError: the scene manager's active scene is missing`, exit status 70;
   - in a `setup()` or `cleanup()` the stop was lost: the game went on, and the scene being left was
     cleaned up twice;
-  - in a demo or an instant replay it was logged as "Playback failed".
+  - in a demo or an instant replay it was logged as "Playback failed", and it then closed the
+    player's game too, not only the playback.
 - **Status**: Fixed (2026-12-15). The owner chose that all three end the run after the frame in
   progress. The triage report is in the Ledger (`.ledger/briefs/item-stop-and-restart-report.md`).
 - **Priority**: Medium. No workspace game calls `stop()`, but it is public and its name says what a
@@ -27,7 +28,9 @@
   - **Still open**: a scene change a kept release asks for during `unpause()` is lost,
     `switch_to_scene(None)` included (plans/future-work.md, "A scene change asked for by a kept
     release is lost"). `sys.exit()` in a game ends the process without its scenes' `cleanup()`
-    (plans/future-work.md, "`sys.exit()` in a game skips its scenes' `cleanup()`").
+    (plans/future-work.md, "`sys.exit()` in a game skips its scenes' `cleanup()`"). A played scene
+    that sets `quit_requested` itself still closes the player's game, and a stop in the first
+    scene's `__init__` does nothing (both in plans/future-work.md).
 - **Fix**: while a frame runs, or a switch is being made, `SceneManager.terminate` and
   `switch_to_scene(None)` only mark the run as over (`_end_run_after_this_frame`); the frame loop
   stops after the frame and `end_frames` tears the run down, as for a quit. A scene played by a demo
@@ -36,5 +39,8 @@
   presented, and that each scene set up is cleaned up exactly once. Beside them: the frame's later
   events (`tests/scenes/test_one_event_one_scene.py`), demos and instant replays from five places and
   from the playback's own cleanup (`tests/replay/test_playback_scope.py`), the browser's awaited loop
-  (`tests/test_host.py`) and an inner game (`tests/engine/test_inner_game.py`). All 27 of these fail
-  without the fix too.
+  (`tests/test_host.py`) and an inner game (`tests/engine/test_inner_game.py`).
+- **Found in review, fixed with it**: a run that ended during a transition left it to the next run in
+  the same process, which then played the last run's fade first (older; `SceneManager.begin_run`
+  clears it now). Tests: `test_a_run_ended_during_a_transition_leaves_none_for_the_next_run` and the
+  one before it.

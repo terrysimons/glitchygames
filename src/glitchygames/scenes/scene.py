@@ -1360,9 +1360,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         its replay, shares this scene manager): frames are numbered from 0 (as
         ``reset_sources()`` restarted the frame clock), supervision is reset
         (``reset_supervision``), and the quit request, the pacing deadline, the SCREEN shake,
-        the stale-display flag, a requested or finished playback scope's state and the
-        instant-replay journal are cleared, and the game-frame clock starts afresh
-        (glitchygames/game_frames.py).
+        the stale-display flag, a transition the last run ended in, a requested or finished
+        playback scope's state and the instant-replay journal are cleared, and the game-frame
+        clock starts afresh (glitchygames/game_frames.py).
         """
         self.frame_number = 0
         restart_game_frame_clock()
@@ -1371,6 +1371,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._timer_prev_deadline_ns = None
         self.screen_shake.clear()
         self._display_is_stale = False
+        self._active_transition = None
+        self._pending_transition = None
         self._requested_playback = None
         self._playback_requesting_scene = None
         self._last_playback_result = None
@@ -3009,6 +3011,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         same event, by this handler or a later one, replaces it.
         """
         if self._delivering_event:
+            if self.in_playback_scope and live_game_code_running():
+                # The live game's own handler, run by the played scene's event: once the event is
+                # over nothing tells whose stop it was. This tears nothing down, so it need not wait
+                self.quit_requested = True
+                return
             self._stop_asked_for_in_event = True
             return
         if self._frame_in_progress or self._switch_in_progress:
@@ -3028,7 +3035,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md). Asked by a playback
         scope's own scene it ends the playback, not the player's game, as that scene's ``quit``
         does (glitchygames/replay/playback.py, rule 4); a supervisor or handler of the live game
-        that asks while a scope plays ends the run.
+        that asks while a scope plays ends the run. Except for a ``switch_to_scene(None)`` by a
+        live handler that the played scene's event handler set off: it is made once the event is
+        over, as the played scene's (plans/future-work.md).
         """
         if not self._added_by_scope_code():
             self.quit_requested = True
@@ -3448,6 +3457,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             next_scene.input_focus_holds_at_cleanup = None
             # A press recorded before the scene was left must not let a later release quit
             next_scene.forget_key_presses()
+            # Each time it is shown, and here, so no scene's own setup() can leave it out
+            next_scene.keep_game_class_shown_before(previous_scene=self.previous_scene)
             # Complete the scene's start before its first setup() (a later setup, of a scene
             # returned to, keeps the first); glitchygames/scene_start.py
             start_capture = next_scene.scene_start_capture
@@ -5284,6 +5295,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # the input this scene is handed is kept, and the presses this scene saw meanwhile, whose
         # releases are its own (next_scene, keep_input_for_scene_behind)
         self._scene_behind: Scene | None = None
+        # What a game-over screen restarts unless it was told (keep_game_class_shown_before)
+        self._game_class_shown_before: type[Scene] | None = None
         self._presses_seen_while_taking_over: set[tuple[str, int | None, int]] = set()
         # The event last looked at: one mouse release reaches a scene through several handlers
         # (the button's own and the generic one), and is kept once
@@ -5377,16 +5390,33 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         takeover._scene_behind = scene_behind
         takeover._presses_seen_while_taking_over = presses_seen
 
-    @property
-    def played_scene(self: Self) -> Scene:
-        """The game's scene: this one, or for a pause screen or dialog the one it was opened over.
+    def keep_game_class_shown_before(self: Self, *, previous_scene: Scene | None) -> None:
+        """Keep which game was shown before this scene, for a game-over screen to restart.
 
-        A dialog opened over a pause screen answers with the game behind both. A pause screen
-        shown over no scene answers with itself.
+        SceneManager calls it before every ``setup()``. Games never call it; it is public only
+        because the scene manager calls it.
+
+        Args:
+            previous_scene: The scene shown before this one (None: there was none).
+
+        """
+        self._game_class_shown_before = (
+            previous_scene._game_class_to_restart() if previous_scene is not None else None
+        )
+
+    def _game_class_to_restart(self: Self) -> type[Scene] | None:
+        """Return the game a game-over screen shown after this scene restarts.
+
+        Private, so a game may use any name of its own.
+
+        Returns:
+            This scene's class; for a pause screen or dialog, what the scene it was opened over
+            answers; for a game-over screen, the game it restarts itself (None: it knows none).
+
         """
         if self.PAUSES_PREVIOUS_SCENE and self._scene_behind is not None:
-            return self._scene_behind.played_scene
-        return self
+            return self._scene_behind._game_class_to_restart()
+        return type(self)
 
     @property
     def takes_over_input(self: Self) -> bool:
@@ -5595,7 +5625,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """Handle game over for the current scene.
 
         Default implementation switches to a GameOverScene, which restarts this scene's class.
-        Called on a pause screen or a dialog, it ends the game behind it (``played_scene``).
+        Called on a pause screen or a dialog, it is the game behind it that restarts; called on a
+        game-over screen, the game that screen restarts.
         Scenes can override this method to provide custom game over behavior.
 
         """
@@ -5603,7 +5634,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         # Create the game over scene
         game_over_scene = GameOverScene(options=self.options)
-        game_over_scene.ended_game_class = type(self.played_scene)
+        game_over_scene.ended_game_class = self._game_class_to_restart()
 
         # Switch to the game over scene
         self.scene_manager.switch_to_scene(game_over_scene)

@@ -717,6 +717,8 @@ class TestEndingTheRunFromAnywhere:
         engine = build_engine(mocker, game=game_class)
         run_frame = mocker.spy(engine.scene_manager, '_run_frame')
         present_frame = mocker.spy(engine.scene_manager, '_present_frame')
+        # The teardown's last step: once, after the frames
+        release_live_voices = mocker.spy(engine.scene_manager, 'release_live_voices')
         frames_when_asked: list[int] = []
 
         def end_run(scene: Scene) -> None:
@@ -732,10 +734,60 @@ class TestEndingTheRunFromAnywhere:
         # The frame that asked was the last (a spy counts a call as it begins)
         assert frames_when_asked == [run_frame.call_count]
         assert present_frame.call_count == run_frame.call_count
+        release_live_voices.assert_called_once_with()
         setups = sorted(name for name, what in journal if what == 'setup')
         cleanups = sorted(name for name, what in journal if what == 'cleanup')
         assert cleanups == setups
         assert engine.scene_manager.active_scene is None
+
+
+class StoppingWhileArrivingScene(FirstFrameGame):
+    """Ends the run in the logic step a transition runs to take the arriving scene's picture."""
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Stop, with the transition about to play."""
+        self.scene_manager.stop()
+
+
+class FadingGame(FirstFrameGame):
+    """Fades to a scene that ends the run before the fade has played."""
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Ask for the fade."""
+        self.transition_to(
+            StoppingWhileArrivingScene(options=self.options), FadeTransition(duration=1.0)
+        )
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_transition_the_last_run_only_asked_for_is_dropped(mocker):
+    """The same, for a run that ended (by an error, say) before the transition began."""
+    game_class = first_frame_game()
+    engine = build_engine(mocker, game=game_class)
+    engine.install_game(scene_class=game_class)
+    manager = engine.scene_manager
+    game = manager.active_scene
+    game.transition_to(StoppingWhileArrivingScene(options=game.options), FadeTransition())
+
+    manager.begin_run()
+
+    assert manager._pending_transition is None
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_run_ended_during_a_transition_leaves_none_for_the_next_run(mocker):
+    """The next run in the same process starts with its own game, not the last run's fade."""
+    build_engine(mocker, game=FadingGame).start()
+    engine = build_engine(mocker, game=first_frame_game())
+    run_frame = mocker.spy(engine.scene_manager, '_run_frame')
+
+    engine.start()
+
+    assert engine.running_game.instance.frames_run == 1
+    assert run_frame.call_count <= 2  # the quit is read by this frame's pump or the next
 
 
 def engine_whose_run_raises(*, mocker, run_error: BaseException | None) -> GameEngine:

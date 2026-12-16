@@ -161,7 +161,7 @@ flowchart TB
         direction TB
         start(["main#40;#41;: GameEngine#40;game=BraveAdventurerScene#41;.start#40;#41;"])
         play["BraveAdventurerScene<br/>the gameplay scene"]
-        fresh["a new BraveAdventurerScene<br/>ended_game_class#40;options=...#41;"]
+        fresh["a new BraveAdventurerScene<br/>the class that ended, same options"]
     end
     subgraph ENGINE_SCENES["Engine"]
         direction TB

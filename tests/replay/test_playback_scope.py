@@ -1111,6 +1111,21 @@ class StoppingCountingScene(CountingScene):
         self.stop_in('update')
 
 
+# A control event kind only ControlEventRaisingScene raises
+RAISED_CONTROL_EVENT_KIND = 'test.raised_by_a_played_scene'
+
+
+class ControlEventRaisingScene(PostingCountingScene):
+    """Raises a control event as it handles its own posted event, only while it is played."""
+
+    @override
+    def on_user_event(self: Self, event: HashableEvent) -> None:
+        """Raise it."""
+        super().on_user_event(event)
+        if SceneManager().in_playback_scope:
+            SceneManager().record_control_event(kind=RAISED_CONTROL_EVENT_KIND, data={})
+
+
 def play_stopping_scene(
     *, manager: Any, tmp_path: Path, kind: PlaybackKind = DEMO_PLAYBACK
 ) -> None:
@@ -1201,6 +1216,48 @@ class TestQuitDuringAPlayback:
             assert manager.should_run_frames() is True
             played_cleanup.assert_called_once()
             release_live_voices.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_a_stop_after_the_players_exit_press_keeps_exit_input(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """The first reason found wins, as everywhere a scope ends."""
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=StoppingCountingScene
+        )
+        with running_scene(CountingScene) as manager:
+            mocker.patch.multiple(
+                StoppingCountingScene, stop=staticmethod(manager.stop), stops_in=frozenset()
+            )
+            manager.play_recording(path=recording_path, then=active_counting_scene(manager))
+            step(manager)
+            mocker.patch.object(StoppingCountingScene, 'stops_in', frozenset({'update'}))
+            step(manager, press(pygame.K_SPACE))
+
+            assert outcome_reason(manager) == 'exit_input'
+
+    # Raised only while played, so the recording holds none
+    @pytest.mark.expected_log(
+        'WARNING', 'game.scenes', 'demo diverged: frame 0: event test.raised_by_a_played_scene'
+    )
+    @pytest.mark.draws_frames
+    def test_a_stop_by_the_live_games_handler_ends_the_run_from_a_played_event(self, tmp_path):
+        """A control event a played scene raises as it handles an event: the handler is live."""
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path,
+            frames=SHORT_RECORDED_FRAMES,
+            scene_class=ControlEventRaisingScene,
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            # Added before the playback: the live game's, not the scope's (rule 4)
+            manager.add_control_event_handler(
+                kind=RAISED_CONTROL_EVENT_KIND, handler=lambda control_event: manager.stop()
+            )
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            step(manager, frames=SHORT_RECORDED_FRAMES)
+
+            assert manager.should_run_frames() is False
 
     @pytest.mark.draws_frames
     def test_a_stop_by_the_live_games_supervisor_ends_the_run(
