@@ -4542,24 +4542,37 @@ every event through, raw <code>process_event()</code> scenes included):</p>
   <code>setup()</code>.
 - <strong><code>unpause()</code> and <code>stop()</code> in an event handler wait the same way</strong>, all of them: a paused scene gets
   the input kept for it (below) once the event is over, just before the switch, and <code>stop()</code>
-  tears the run down then. An <code>unpause</code> override that reads what it was given after
+  counts from then. An <code>unpause</code> override that reads what it was given after
   <code>super().unpause()</code> finds it there only when it was called outside an event.
 - <strong>Asked for twice in one event, the last switch wins.</strong> The earlier scene is never set up (a debug
-  record names both). <code>switch_to_scene(None)</code> is a plain switch, so a later one replaces it too: to
-  end the run, call <code>scene_manager.quit()</code>, as the pause and game-over screens do.
-- <strong>A switch after <code>unpause()</code> is made after it.</strong> For "Give up" on a pause screen, call
-  <code>game.unpause()</code>, then <code>game.game_over()</code>: the game gets its kept input, is resumed, then left, and
-  is the <code>previous_scene</code> the game-over screen restarts. Nothing is drawn in between. With
-  <code>game_over()</code> alone, or <code>switch_to_scene(game)</code> and then <code>game_over()</code>, the <code>previous_scene</code> is the
-  pause screen, so a restart opens the pause screen (a to-do in plans/future-work.md).
+  record names both). In a handler <code>switch_to_scene(None)</code> is asked for like any switch, so a later
+  one replaces it too; otherwise it ends the run as <code>stop()</code> does.
+- <strong>To end the run, call <code>scene_manager.quit()</code></strong>, as the pause and game-over screens do: the active
+  scene is asked first (<code>Scene.agrees_to_quit</code>), so a game can offer to save. <code>stop()</code> asks nobody.
+- <strong><code>stop()</code> ends the run after the frame in progress</strong>, called in <code>dt_tick</code>, an event handler,
+  <code>update()</code>, <code>render()</code>, a supervisor, <code>setup()</code> or <code>cleanup()</code>. (The first scene's <code>__init__</code> is
+  too early: there is no run to end yet, so the call does nothing.) The scene stays active to
+  the frame's end, gets its remaining events and is drawn; then the frame loop stops and every scene
+  still set up is cleaned up once. Between frames it ends the run at once. Called by a scene played
+  in a demo or an instant replay, it ends that playback, and the live game goes on.
+- <strong>During a playback, a live handler ends the run with <code>stop()</code>, not <code>switch_to_scene(None)</code>.</strong> When
+  a played scene's event handler sets off the live game's own control event handler, <code>stop()</code> there
+  ends the player's run, but <code>switch_to_scene(None)</code> ends only the playback.
+- <strong>A switch after <code>unpause()</code> is made after it.</strong> <code>game.unpause()</code>, then <code>game.game_over()</code>: the
+  game gets its kept input, is resumed, then left. Nothing is drawn in between.
+- <strong>For "Give up" on a pause screen, call <code>game_over()</code></strong>, the game's or the pause screen's own, with
+  or without <code>unpause()</code> first: the game-over screen restarts the game, never the pause screen.
+  <code>Scene.game_over</code> tells it the game's class (<code>GameOverScene.ended_game_class</code>, which a subclass can
+  also set in its body); a <code>GameOverScene</code> opened any other way restarts the game shown before it,
+  looking behind pause screens, dialogs and other game-over screens. A pause menu that is a plain
+  <code>Scene</code> must call the game's <code>game_over()</code>: nothing says which game is behind it. Likewise, a
+  <code>GameOverScene</code> you open yourself, leave for an ordinary scene (a high-score table) and return to
+  restarts that scene: use <code>game_over()</code>, or set <code>ended_game_class</code>.
 - <strong>Every handler of the event still runs after one asks to leave.</strong> If a pause screen's
   <code>on_left_mouse_button_up_event</code> calls <code>unpause()</code> and its <code>on_mouse_button_up_event</code> switches to a
   title scene, the game is resumed, then left for the title.
-- <strong>A <code>stop()</code> is never replaced</strong>, with one exception. Whatever scene the same handler or a later one
-  asks for, the run ends once the event is over. The exception is a <code>stop()</code> asked for by the handler
-  of a kept release (below) as a dialog closes: the game goes on ("A scene change asked for by a kept
-  release is lost" in plans/future-work.md). In a handler <code>stop()</code> also ends that frame with an error
-  (a to-do there), so prefer <code>scene_manager.quit()</code>.
+- <strong>A <code>stop()</code> is never replaced.</strong> Whatever scene the same handler or a later one asks for, the run
+  ends after the frame.
 - <strong>A handler that raises after asking drops the switch</strong>, and nothing is left for the next event.
   If the new scene's <code>setup()</code> raises, the error comes out of the engine's event loop, so a
   <code>try</code> around <code>switch_to_scene</code> in a handler does not catch it.
@@ -7372,7 +7385,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 10:34:15 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 12:44:49 UTC">December 16, 2026</span>
   </span>
 
     
