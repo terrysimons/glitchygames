@@ -262,6 +262,34 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         """Set the parent canvas for getting current canvas data."""
         self.parent_canvas = canvas
 
+    def rename_animation_state(self, *, old_name: str, new_name: str) -> None:
+        """Move what the strip keeps under an animation's name to its new name.
+
+        The preview's timing (its place in the animation, its speed, its frame durations) moves
+        as it is, so a playing preview keeps playing from where it was. What the mouse is over
+        follows the name too. The layouts are rebuilt by ``update_layout``, not moved.
+
+        Args:
+            old_name: The animation's name before the rename.
+            new_name: The animation's name after it.
+
+        """
+        for timing in (
+            self.preview_animation_times,
+            self.preview_animation_speeds,
+            self.preview_frame_durations,
+        ):
+            if old_name in timing:
+                timing[new_name] = timing.pop(old_name)
+        if self.hovered_animation == old_name:
+            self.hovered_animation = new_name
+        if self.hovered_preview == old_name:
+            self.hovered_preview = new_name
+        if self.hovered_frame is not None and self.hovered_frame[0] == old_name:
+            self.hovered_frame = (new_name, self.hovered_frame[1])
+        if self.hovered_removal_button is not None and self.hovered_removal_button[0] == old_name:
+            self.hovered_removal_button = (new_name, self.hovered_removal_button[1])
+
     def mark_dirty(self) -> None:
         """Mark the film strip widget as needing a re-render.
 

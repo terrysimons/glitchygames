@@ -21,6 +21,7 @@ from .constants import (
 )
 from .film_strip import FilmStripWidget
 from .film_strip_sprite import FilmStripSprite
+from .onion_skinning import get_onion_skinning_manager
 from .scroll_arrow import ScrollArrowSprite
 
 if TYPE_CHECKING:
@@ -1239,10 +1240,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # the current animation whatever the order: the hand-written rename set the order to
         # [new_name], dropping the strip's other animations (BUGS.md #178 item 21)
         strip_widget.animated_sprite.rename_animation(old_name=old_name, new_name=new_name)
-        # The preview's timing is kept by animation name: it moves to the new name, or the
-        # renamed animation's preview stays on its first frame. The record of that bug is
-        # bugs/2026-12-16-a-renamed-animations-preview-stopped-playing.md
-        strip_widget.animation.initialize_preview_animations()
         self.log.debug(
             "Updated FilmStripWidget's internal sprite: '%s' -> '%s'",
             old_name,
@@ -1322,6 +1319,28 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         self._update_film_strip_layout_after_rename(strip_widget, new_name)
 
+    def _move_name_keyed_state(self, *, old_name: str, new_name: str) -> None:
+        """Move everything the editor keeps under an animation's name to its new name.
+
+        The one place for that: the rename, its undo and its redo all come through
+        ``on_animation_rename``. State that follows the animation by name is moved here, as it is;
+        state that is rebuilt from the sprite (the strips' layouts, the controllers' derived
+        film strip selections) is not. The record of the bug that led here is
+        bugs/2026-12-16-a-renamed-animation-left-its-name-keyed-state-behind.md
+        (with the whole list).
+
+        Args:
+            old_name: The animation's name before the rename.
+            new_name: The animation's name after it.
+
+        """
+        strip_widget = self.editor.film_strips.get(new_name)
+        if strip_widget is not None:
+            strip_widget.rename_animation_state(old_name=old_name, new_name=new_name)
+        get_onion_skinning_manager().rename_animation(old_name=old_name, new_name=new_name)
+        for controller_selection in self.editor.controller_selections.values():
+            controller_selection.rename_animation(old_name=old_name, new_name=new_name)
+
     def _mark_all_film_strips_dirty(self) -> None:
         """Mark all film strips and their sprites as dirty for redraw."""
         for strip_name, strip_widget in self.editor.film_strips.items():
@@ -1376,6 +1395,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 canvas.show_frame(new_name, canvas.current_frame)
 
             self._rename_in_film_strips_dict(old_name, new_name)
+            self._move_name_keyed_state(old_name=old_name, new_name=new_name)
 
             self.log.debug(
                 "BitmapEditorScene: Successfully renamed animation '%s' to '%s'",
