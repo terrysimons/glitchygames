@@ -1309,6 +1309,130 @@ class TestTypedAndWrappedText:
         )
 
 
+# A word too long for the narrow box: what follows it on its typed line wraps or is dropped
+OVERLONG_WORD = 'abcabcabcabcabcabc'
+# Each ends a wrapped line with a space too many, typed before a newline and an empty line
+TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE = [
+    pytest.param(f'{OVERLONG_WORD} \n\nb', id='after-an-overlong-word'),
+    pytest.param('c c cc c c c c cb \n\nb', id='after-words-that-fill-the-line'),
+    pytest.param(f'{OVERLONG_WORD}   \n\nb', id='several-spaces'),
+]
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestANewlineAfterADroppedSpace:
+    """A typed newline keeps its own place when the wrap drops the space before it.
+
+    bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md
+    """
+
+    @staticmethod
+    def _cursor_row(textbox):
+        """Return the shown line the cursor is drawn on, read from the box's pixels."""
+        textbox.cursor_visible = False
+        textbox.update()
+        without = textbox.image.copy()
+        textbox.cursor_visible = True
+        textbox.update()
+        rows = [
+            y
+            for y in range(textbox.height)
+            if any(
+                textbox.image.get_at((x, y)) != without.get_at((x, y)) for x in range(textbox.width)
+            )
+        ]
+        return (min(rows) - TEXT_BOX_PADDING) // textbox._get_line_height()
+
+    @staticmethod
+    def _click(textbox, shown_line):
+        y = TEXT_BOX_PADDING + shown_line * textbox._get_line_height() + 3
+        textbox.on_left_mouse_button_down_event(_mouse_down((TEXT_BOX_PADDING, y)))
+
+    @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
+    def test_the_texts_do_drop_a_space_before_the_newline(self, text):
+        """Without one, the tests below would pass for nothing."""
+        textbox = _narrow_textbox(text=text)
+
+        assert text.endswith(' \n\nb')
+        assert textbox.wrapped_text == text.replace(' \n', '\n').replace('  ', '')
+
+    @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
+    def test_the_cursor_is_drawn_on_its_own_line(self, text):
+        textbox = _narrow_textbox(text=text)
+        last_line = len(textbox.wrapped_text.split('\n')) - 1
+
+        rows = []
+        for position in range(text.index('\n') + 1, len(text) + 1):
+            textbox.cursor_pos = position
+            rows.append(self._cursor_row(textbox))
+
+        # On the empty line, before the 'b' and after it
+        assert rows == [last_line - 1, last_line, last_line]
+        # Before the first newline it is at its line's end (past the box's edge, so not in the
+        # pixels, after a word too long for the box)
+        assert textbox._get_cursor_line_and_column_in_wrapped_text(text.index('\n')) == (
+            last_line - 2,
+            len(textbox.wrapped_text.split('\n')[last_line - 2]),
+        )
+
+    @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
+    def test_a_click_on_the_empty_line_types_there(self, text):
+        textbox = _narrow_textbox(text=text)
+        empty_line = len(textbox.wrapped_text.split('\n')) - 2
+
+        self._click(textbox, empty_line)
+        _press_with(textbox=textbox, key=pygame.K_z, modifiers=0, unicode_char='z')
+
+        assert textbox.text == text.replace('\n\nb', '\nz\nb')
+
+    @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
+    def test_up_and_down_stop_on_the_empty_line(self, text):
+        textbox = _narrow_textbox(text=text)
+        empty_line = text.index('\n') + 1
+
+        textbox.cursor_pos = len(text)
+        _press_with(textbox=textbox, key=pygame.K_UP, modifiers=0)
+        after_up = textbox.cursor_pos
+        _press_with(textbox=textbox, key=pygame.K_DOWN, modifiers=0)
+
+        assert after_up == empty_line
+        assert textbox.cursor_pos == len(text) - 1
+
+    @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
+    def test_the_selected_newline_of_the_empty_line_is_highlighted(self, text):
+        textbox = _narrow_textbox(text=text)
+        empty_line = len(textbox.wrapped_text.split('\n')) - 2
+        textbox.selection_start = text.index('\n') + 1
+        textbox.selection_end = textbox.selection_start + 1
+
+        space = textbox._character_advances(' ')[0]
+        assert _drawn_spans(textbox, shown_line=empty_line) == [
+            (TEXT_BOX_PADDING, TEXT_BOX_PADDING + space)
+        ]
+        assert _drawn_spans(textbox, shown_line=empty_line + 1) == []
+
+    @pytest.mark.parametrize(
+        ('text', 'drawn'),
+        [
+            (f'{" " * 40}\nb', '\nb'),
+            (f'a\n{" " * 40}\nb', 'a\n\nb'),
+            (f'a\n{" " * 40}', 'a\n'),
+            (' ' * 40, ''),
+        ],
+        ids=['first-line', 'middle-line', 'last-line', 'only-line'],
+    )
+    def test_a_line_of_spaces_wider_than_the_box_keeps_its_line(self, text, drawn):
+        """Its spaces are dropped, as any that start a wrapped line; its line break is not."""
+        textbox = _narrow_textbox(text=text)
+
+        assert textbox.wrapped_text == drawn
+        lines = [
+            textbox._get_cursor_line_and_column_in_wrapped_text(position)[0]
+            for position in range(len(text) + 1)
+        ]
+        assert lines == [text[:position].count('\n') for position in range(len(text) + 1)]
+
+
 class _ChatScene(Scene):
     """A scene with an active text box, and what its ``on_submit`` does."""
 
@@ -1973,7 +2097,7 @@ INVARIANT_ALPHABET = 'ab c'
 INVARIANT_STEPS = 60
 INVARIANT_LONGEST_TEXT = 70
 # Two boxes: a tall narrow one whose text wraps and never scrolls, and a short wide one whose lines
-# never wrap but which scrolls, so the model can work out lines, clicks and columns by itself
+# never wrap but which scrolls
 INVARIANT_LAYOUTS = ('wrapped', 'scrolled')
 SCROLLED_BOX_WIDTH = 1200
 SCROLLED_BOX_HEIGHT = 80
@@ -2074,109 +2198,159 @@ class _EditorModel:
             self.replace(start, end, '')
 
 
-class _UnwrappedLayoutOracle:
-    """Works out, from the typed text alone, where a short, wide box puts clicks and the highlight.
+class _LayoutOracle:
+    """Works out, from the typed text alone, where a box puts clicks, the cursor and the highlight.
 
-    The box is wide enough that no line wraps, so its drawn lines are the text's lines, and short
-    enough that it scrolls. Nothing here asks the widget where something went: it uses the font's
-    measurements (advances and left bearing) and the rules of a text editor, so the box's own
-    answers (``cursor_pos`` after a click, ``scroll_offset``, its rectangles) are checked against
-    it.
+    Nothing here asks the widget where something went: it uses the box's width, the font's
+    measurements (text widths, advances and left bearing) and the rules of wrapping and of a text
+    editor, so the box's own answers (``wrapped_text``, ``cursor_pos`` after a click,
+    ``scroll_offset``, its rectangles and pixels) are checked against it.
+
+    The wrapping's rules: a typed line that fits is one row. A longer one is filled word by word;
+    a word alone wider than the box has a row to itself and runs past the edge. Of the spaces
+    between two rows of a typed line the first is the break (a space wide) and the others are
+    dropped, as are those before its first row and after its last, whose break is the typed
+    newline. A dropped space is drawn nowhere.
     """
 
     def __init__(self, box):
         self.box = box
         self.scroll = 0
 
-    @staticmethod
-    def lines(model):
-        return model.text.split('\n')
+    def rows(self, text):
+        """Return each drawn row: its characters' typed positions, and its break's (or None)."""
+        rows = []
+        line_start = 0
+        for line in text.split('\n'):
+            line_end = line_start + len(line)
+            parts = [[line_start + column for column in part] for part in self._wrapped(line)]
+            rows.extend((part, part[-1] + 1) for part in parts[:-1])
+            rows.append((parts[-1], line_end if line_end < len(text) else None))
+            line_start = line_end + 1
+        return rows
+
+    def _wrapped(self, line):
+        """Return the columns of a typed line that each of its drawn rows holds."""
+        limit = self.box.width - 2 * TEXT_BOX_PADDING
+        if self.box._get_text_width(line) <= limit:
+            return [list(range(len(line)))]
+        rows = []
+        row = []
+        column = 0
+        for word in line.split(' '):
+            word_columns = list(range(column, column + len(word)))
+            longer_row = [*row, column - 1, *word_columns] if row else word_columns
+            if self.box._get_text_width(''.join(line[place] for place in longer_row)) <= limit:
+                row = longer_row
+            elif row:
+                rows.append(row)
+                row = word_columns
+            else:
+                rows.append(word_columns)
+            column += len(word) + 1
+        return [*rows, row] if row or not rows else rows
 
     @staticmethod
-    def line_start(lines, line):
-        return sum(len(text) + 1 for text in lines[:line])
+    def row_text(text, row):
+        return ''.join(text[position] for position in row[0])
 
-    def cursor_line_and_column(self, model):
-        lines = self.lines(model)
-        line = model.text[: model.cursor].count('\n')
-        return line, model.cursor - self.line_start(lines, line)
+    def cursor_row_and_column(self, model):
+        """Return where the cursor is drawn: before the first thing drawn that is not before it."""
+        rows = self.rows(model.text)
+        for number, (characters, row_break) in enumerate(rows):
+            for column, position in enumerate(characters):
+                if position >= model.cursor:
+                    return number, column
+            if row_break is not None and row_break >= model.cursor:
+                return number, len(characters)
+        return len(rows) - 1, len(rows[-1][0])
+
+    @staticmethod
+    def typed_position(rows, number, column, text):
+        """Return the typed position of a place in a row: of the character or the break there."""
+        characters, row_break = rows[number]
+        if column < len(characters):
+            return characters[column]
+        return len(text) if row_break is None else row_break
 
     def position(self, operation, argument, model):
         """Return where the cursor goes for a click, Up or Down."""
-        lines = self.lines(model)
-        line, column = self.cursor_line_and_column(model)
+        rows = self.rows(model.text)
+        number, column = self.cursor_row_and_column(model)
         if operation == 'up':
-            if line == 0:
+            if number == 0:
                 return 0
-            return self.line_start(lines, line - 1) + min(column, len(lines[line - 1]))
+            column = min(column, len(rows[number - 1][0]))
+            return self.typed_position(rows, number - 1, column, model.text)
         if operation == 'down':
-            if line == len(lines) - 1:
+            if number == len(rows) - 1:
                 return len(model.text)
-            return self.line_start(lines, line + 1) + min(column, len(lines[line + 1]))
-        shown_line, x = argument
-        # The padding above and below the lines shown counts as the first and the last shown
-        shown_line = max(0, min(shown_line, self.box.visible_lines - 1))
-        clicked = min(self.scroll + shown_line, len(lines) - 1)
-        text = lines[clicked]
-        left = -self.box._left_bearing(text)
-        clicked_column = len(text)
-        for index, advance in enumerate(self.box._character_advances(text)):
-            if left + advance / 2 >= x - 5:
+            column = min(column, len(rows[number + 1][0]))
+            return self.typed_position(rows, number + 1, column, model.text)
+        shown_row, x = argument
+        # The padding above and below the rows shown counts as the first and the last shown
+        shown_row = max(0, min(shown_row, self.box.visible_lines - 1))
+        clicked = min(self.scroll + shown_row, len(rows) - 1)
+        row_text = self.row_text(model.text, rows[clicked])
+        left = -self.box._left_bearing(row_text)
+        clicked_column = len(row_text)
+        for index, advance in enumerate(self.box._character_advances(row_text)):
+            if left + advance / 2 >= x - TEXT_BOX_PADDING:
                 clicked_column = index
                 break
             left += advance
-        return self.line_start(lines, clicked) + clicked_column
+        return self.typed_position(rows, clicked, clicked_column, model.text)
 
     def after_step(self, *, model, text_changed):
         """Follow the view: a text that changed shows its end; the cursor is always in view."""
-        lines = self.lines(model)
         visible = self.box.visible_lines
         if text_changed:
-            self.scroll = max(0, len(lines) - visible)
+            self.scroll = max(0, len(self.rows(model.text)) - visible)
         if model.text:
-            cursor_line, _ = self.cursor_line_and_column(model)
-            if cursor_line - self.scroll >= visible:
-                self.scroll = cursor_line - visible + 1
-            elif cursor_line < self.scroll:
-                self.scroll = cursor_line
+            cursor_row, _ = self.cursor_row_and_column(model)
+            if cursor_row - self.scroll >= visible:
+                self.scroll = cursor_row - visible + 1
+            elif cursor_row < self.scroll:
+                self.scroll = cursor_row
 
     def highlighted_columns(self, model):
-        """Return the columns the selection fills on each shown line: {shown line: columns}."""
+        """Return the pixel columns the selection fills on each shown row, from the top one."""
         selected = model.selected_range()
-        lines = self.lines(model)
-        columns = {shown: set() for shown in range(self.box.visible_lines)}
-        if selected is None:
-            return columns
-        for shown in range(self.box.visible_lines):
-            line = self.scroll + shown
-            if line >= len(lines):
-                break
-            start = self.line_start(lines, line)
-            columns[shown] = self.columns_of_line(text=lines[line], start=start, selected=selected)
-        return columns
+        shown_rows = self.rows(model.text)[self.scroll : self.scroll + self.box.visible_lines]
+        return [
+            set()
+            if selected is None
+            else self.columns_of_row(text=model.text, row=row, selected=selected)
+            for row in shown_rows
+        ]
 
-    def columns_of_line(self, *, text, start, selected):
-        """Return the columns one line fills: the selected characters, and a break it holds."""
+    def columns_of_row(self, *, text, row, selected):
+        """Return the columns one row fills: its selected characters' and its selected break's.
+
+        Every column of a selected character's advance that is inside the box's border counts, so
+        a character the edge cuts is highlighted up to the edge, and one wholly past it not at all.
+        """
+        characters, row_break = row
+        row_text = self.row_text(text, row)
         low, high = selected
-        end = start + len(text)
-        first, last = max(low, start) - start, min(high, end) - start
-        holds_break = low <= end < high
-        if last <= first and not holds_break:
-            return set()
-        advances = self.box._character_advances(text)
-        pen = 5 - self.box._left_bearing(text)
-        left = pen + sum(advances[:first])
-        right = pen + sum(advances[:last])
-        if holds_break:
-            right += self.box._character_advances(' ')[0]
-        return set(range(max(left, 1), min(right, self.box.width - 1)))
+        advances = self.box._character_advances(row_text)
+        places = list(zip(characters, advances, strict=True))
+        if row_break is not None:
+            places.append((row_break, self.box._character_advances(' ')[0]))
+        columns = set()
+        left = TEXT_BOX_PADDING - self.box._left_bearing(row_text)
+        for position, advance in places:
+            if low <= position < high:
+                columns.update(range(left, left + advance))
+            left += advance
+        return columns & set(range(1, self.box.width - 1))
 
 
 def _apply_to_the_model(*, model, operation, argument, where_the_cursor_goes):
     """Do what a text editor does for an operation.
 
-    ``where_the_cursor_goes`` is the cursor position a click, Up or Down leads to: the oracle's
-    answer for the scrolled box, the box's own for the wrapped one (whose layout it alone knows).
+    ``where_the_cursor_goes`` is the cursor position a click, Up or Down leads to, the oracle's
+    answer.
     """
     editor_rules = {
         'type': lambda: model.replace_selection_with(argument),
@@ -2286,32 +2460,21 @@ def _check_the_box_agrees_with_the_model(*, box, model, clipboard, oracle, where
 
     box.cursor_visible = False
     box.update()
-    selected = model.selected_range()
-    rectangles = box._selection_highlight_rectangles()
-    if oracle is not None:
-        # The model's own view and columns: the scroll, and what each shown line fills
-        assert box.scroll_offset == oracle.scroll, where
-        expected_columns = oracle.highlighted_columns(model)
-        assert (rectangles == []) == (not any(expected_columns.values())), where
-        for shown_line in range(box.visible_lines):
-            assert _drawn_columns(box, shown_line) == expected_columns[shown_line], where
-        return
+    assert box.scroll_offset == oracle.scroll, where
+    assert box.wrapped_text.split('\n') == [
+        oracle.row_text(model.text, row) for row in oracle.rows(model.text)
+    ], where
+    assert box._get_cursor_line_and_column_in_wrapped_text(
+        box.cursor_pos
+    ) == oracle.cursor_row_and_column(model), where
 
-    # What is highlighted is exactly the selection (spaces and line breaks aside, which are
-    # drawn as widths): by the rectangles, and by the pixels
-    assert (rectangles == []) == (selected is None), where
-    expected = '' if selected is None else ''.join(model.text[slice(*selected)].split())
-    assert box.scroll_offset == 0, where
-    assert _covered_characters(box) == expected, where
-    for shown_line in range(len(box.wrapped_text.split('\n'))):
-        row = _shown_row(box, shown_line)
-        wanted = {
-            x
-            for rectangle in rectangles
-            if rectangle.y == row
-            for x in range(rectangle.left, rectangle.right)
-        }
-        assert _drawn_columns(box, shown_line) == wanted, where
+    # What is highlighted is exactly the selection that can be seen, to the pixel column: a
+    # selection with nothing to see (a space the wrap dropped, letters past the box's edge) has
+    # no highlight
+    expected_columns = oracle.highlighted_columns(model)
+    assert len(box._selection_highlight_rectangles()) == sum(map(bool, expected_columns)), where
+    for shown_line, expected in enumerate(expected_columns):
+        assert _drawn_columns(box, shown_line) == expected, where
 
 
 def _one_step(*, box, model, oracle, generator, history):
@@ -2325,19 +2488,13 @@ def _one_step(*, box, model, oracle, generator, history):
     history.append((operation, argument))
     text_before = model.text
     _do_to_the_box(box=box, operation=operation, argument=argument)
-    where_the_cursor_goes = (
-        functools.partial(oracle.position, operation, argument, model)
-        if oracle is not None
-        else lambda: box.cursor_pos
-    )
     _apply_to_the_model(
         model=model,
         operation=operation,
         argument=argument,
-        where_the_cursor_goes=where_the_cursor_goes,
+        where_the_cursor_goes=functools.partial(oracle.position, operation, argument, model),
     )
-    if oracle is not None:
-        oracle.after_step(model=model, text_changed=model.text != text_before)
+    oracle.after_step(model=model, text_changed=model.text != text_before)
 
 
 def _run_the_invariant(*, seed, clipboard, layout):
@@ -2345,10 +2502,9 @@ def _run_the_invariant(*, seed, clipboard, layout):
     generator = random.Random(seed)
     if layout == 'scrolled':
         box = MultiLineTextBox(x=0, y=0, width=SCROLLED_BOX_WIDTH, height=SCROLLED_BOX_HEIGHT)
-        oracle = _UnwrappedLayoutOracle(box)
     else:
         box = MultiLineTextBox(x=0, y=0, width=NARROW_WIDTH, height=1500)
-        oracle = None
+    oracle = _LayoutOracle(box)
     box.is_active = True
     model = _EditorModel()
     history = []
@@ -2379,6 +2535,75 @@ def _plant_an_edit_that_changes_nothing_keeping_the_selection(mocker):
     mocker.patch.object(MultiLineTextBox, '_replace_range', replace_without_clearing_first)
 
 
+def _plant_in_the_highlight(change):
+    """Return a planter that has ``change(box, rectangles)`` alter the highlight's rectangles."""
+
+    def plant(mocker):
+        original = MultiLineTextBox._selection_highlight_rectangles
+
+        def changed(self, shaped_lines=None):
+            return change(self, original(self, shaped_lines))
+
+        mocker.patch.object(MultiLineTextBox, '_selection_highlight_rectangles', changed)
+
+    return plant
+
+
+def _without_the_first_visible_character(box, rectangles):
+    return [
+        pygame.Rect(rectangle.left + narrower, rectangle.y, rectangle.width - narrower, rectangle.h)
+        for rectangle in rectangles
+        for narrower in [min(rectangle.width, box._character_advances('a')[0])]
+        if rectangle.width > narrower
+    ]
+
+
+def _one_character_too_long(box, rectangles):
+    inside = pygame.Rect(1, 1, box.width - 2, box.height - 2)
+    longer = box._character_advances('a')[0]
+    return [
+        pygame.Rect(rectangle.topleft, (rectangle.width + longer, rectangle.height)).clip(inside)
+        for rectangle in rectangles
+    ]
+
+
+def _without_a_wrapped_lines_last_character(box, rectangles):
+    """A highlight that goes on to the next line ends a character and a break early."""
+    last = box._character_advances('a')[0] + box._character_advances(' ')[0]
+    return [
+        *(
+            pygame.Rect(rectangle.topleft, (rectangle.width - last, rectangle.height))
+            for rectangle in rectangles[:-1]
+            if rectangle.width > last
+        ),
+        *rectangles[-1:],
+    ]
+
+
+def _without_the_last_column_at_the_edge(box, rectangles):
+    """Only a highlight cut by the box's edge is short, by one pixel."""
+    return [
+        pygame.Rect(rectangle.topleft, (rectangle.width - 1, rectangle.height))
+        if rectangle.right == box.width - 1
+        else rectangle
+        for rectangle in rectangles
+    ]
+
+
+def _with_a_line_that_has_nothing_selected(box, rectangles):
+    line_height = box._get_line_height()
+    highlighted = {rectangle.y for rectangle in rectangles}
+    unselected = [
+        TEXT_BOX_PADDING + line * line_height
+        for line in range(len(box.wrapped_text.split('\n')))
+        if TEXT_BOX_PADDING + line * line_height not in highlighted
+    ]
+    return [
+        *rectangles,
+        *(pygame.Rect(TEXT_BOX_PADDING, top, 4, line_height) for top in unselected[:1]),
+    ]
+
+
 # Defects planted in the widget, each with the layout whose invariant must catch it
 PLANTED_DEFECT_PLANTERS = {
     'selection_survives_edits': lambda mocker: mocker.patch.object(
@@ -2396,6 +2621,19 @@ PLANTED_DEFECT_PLANTERS = {
     'an_edit_that_changes_nothing_keeps_the_selection': (
         _plant_an_edit_that_changes_nothing_keeping_the_selection
     ),
+    'a_visible_character_is_not_highlighted': _plant_in_the_highlight(
+        _without_the_first_visible_character
+    ),
+    'the_highlight_is_one_character_too_long': _plant_in_the_highlight(_one_character_too_long),
+    'a_wrapped_lines_last_character_is_not_highlighted': _plant_in_the_highlight(
+        _without_a_wrapped_lines_last_character
+    ),
+    'a_highlight_cut_by_the_edge_is_a_pixel_short': _plant_in_the_highlight(
+        _without_the_last_column_at_the_edge
+    ),
+    'a_line_with_nothing_selected_is_highlighted': _plant_in_the_highlight(
+        _with_a_line_that_has_nothing_selected
+    ),
 }
 PLANTED_DEFECTS = [
     ('selection_survives_edits', 'wrapped'),
@@ -2403,6 +2641,11 @@ PLANTED_DEFECTS = [
     ('selection_is_always_the_first_character', 'wrapped'),
     ('an_emptied_selection_cuts_everything', 'wrapped'),
     ('an_edit_that_changes_nothing_keeps_the_selection', 'wrapped'),
+    ('a_visible_character_is_not_highlighted', 'wrapped'),
+    ('the_highlight_is_one_character_too_long', 'wrapped'),
+    ('a_wrapped_lines_last_character_is_not_highlighted', 'wrapped'),
+    ('a_highlight_cut_by_the_edge_is_a_pixel_short', 'wrapped'),
+    ('a_line_with_nothing_selected_is_highlighted', 'wrapped'),
 ]
 
 
@@ -2413,8 +2656,9 @@ INVARIANT_TEST_NAME = 'multi_line_text_box_invariant'
 class TestTheBoxAgreesWithAPlainTextEditor:
     """Over seeded random input, the text, cursor, selection, clipboard and highlight agree.
 
-    The tall box wraps; the short, wide one scrolls, and its clicks, Up and Down, scroll and
-    highlighted columns are worked out by an oracle that never asks the widget.
+    The tall box wraps; the short, wide one scrolls. Their drawn lines, clicks, Up and Down, scroll
+    and highlighted columns are worked out by an oracle that never asks the widget. The saved
+    seeds: bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md.
     """
 
     @pytest.mark.parametrize('layout', INVARIANT_LAYOUTS)
@@ -2471,9 +2715,12 @@ class TestTheBoxAgreesWithAPlainTextEditor:
         """A planted defect is found: a pass here would otherwise mean nothing was measured."""
         PLANTED_DEFECT_PLANTERS[defect](mocker)
 
-        def run_twenty_seeds():
-            for seed in range(20):
+        # The saved seeds too: few others select a word that reaches the box's edge
+        saved_seeds = regressed_seeds.saved_seeds(test=INVARIANT_TEST_NAME, vector='default')
+
+        def run_fixed_seeds():
+            for seed in [*range(20), *saved_seeds]:
                 _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
 
         with pytest.raises(AssertionError):
-            run_twenty_seeds()
+            run_fixed_seeds()

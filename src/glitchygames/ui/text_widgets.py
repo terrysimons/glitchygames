@@ -6,6 +6,7 @@ This module contains TextSprite, TextBoxSprite, Scrollbar, and MultiLineTextBox 
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
 import pygame
@@ -939,6 +940,8 @@ class MultiLineTextBox(BitmappySprite):
         # end, where the font and the scrollbar it needs are there
         self._original_text: str = ''
         self._text: str = ''
+        # Where each character of the drawn text is in the typed text (see _wrap_text)
+        self._typed_positions: list[int] = []
         self.is_active = False
         self.cursor_visible = True
         self.cursor_blink_time = clock.frame_clock_milliseconds()
@@ -1036,51 +1039,78 @@ class MultiLineTextBox(BitmappySprite):
         # pygame.font.Font - size() is a method
         return self.font.size(text)[0]
 
-    def _wrap_text(self, text: str, max_width: float) -> str:
-        """Wrap text to fit within the specified width.
+    def _wrap_typed_line(self, line: str, max_width: float) -> list[tuple[int, str]]:
+        """Wrap one typed line (no newline in it) to fit within the specified width.
+
+        The space a line wraps at becomes the break, and spaces that would start a drawn line are
+        dropped. So is one that would end it past the width, at the end of the typed line. A
+        typed line always gives at least one drawn line, if an empty one (a line of spaces alone,
+        wider than the width), so the line breaks around it are kept.
 
         Returns:
-            str: The resulting string.
+            list[tuple[int, str]]: Each drawn line with the column of the typed line it starts at.
+                A drawn line is a run of the typed one: its characters follow each other there.
 
         """
-        if not text:
-            return text
+        # If the line already fits, keep it as is
+        if not line or self._get_text_width(line) <= max_width:
+            return [(0, line)]
 
-        lines: list[str] = text.split('\n')
+        drawn_lines: list[tuple[int, str]] = []
+        current_start = 0
+        current_line = ''
+        word_start = 0
+        for word in line.split(' '):
+            test_line = f'{current_line} {word}' if current_line else word
+            if self._get_text_width(test_line) <= max_width:
+                if not current_line:
+                    current_start = word_start
+                current_line = test_line
+            elif current_line:
+                # Current line is full, start a new one
+                drawn_lines.append((current_start, current_line))
+                current_start, current_line = word_start, word
+            else:
+                # Single word is too long, force it on its own line
+                drawn_lines.append((word_start, word))
+            word_start += len(word) + 1
+
+        # Add the last line if there's content, or the only one
+        if current_line or not drawn_lines:
+            drawn_lines.append((current_start, current_line))
+        return drawn_lines
+
+    def _wrap_text(self, text: str, max_width: float) -> tuple[str, list[int]]:
+        """Wrap text to fit within the specified width, recording where each character came from.
+
+        The record is what the cursor, the clicks, Up, Down and the highlight map positions with.
+        Only the wrap knows which spaces it dropped: comparing the two texts afterwards cannot
+        tell a space dropped before a typed newline from a space that became a break
+        (bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md).
+
+        Returns:
+            tuple[str, list[int]]: The wrapped text, and for each of its characters the position
+                in ``text`` of the one it stands for, in ascending order: itself, the typed
+                newline, or the space the line wrapped at. A dropped space is in no entry.
+
+        """
         wrapped_lines: list[str] = []
+        typed_positions: list[int] = []
+        typed_line_start = 0
+        for typed_line in text.split('\n'):
+            # The break before this typed line's first drawn line is the newline typed before it
+            break_position = typed_line_start - 1
+            for column, drawn_line in self._wrap_typed_line(typed_line, max_width):
+                if wrapped_lines:
+                    typed_positions.append(break_position)
+                first = typed_line_start + column
+                # The break after this drawn line, if the typed line goes on, is the next space
+                break_position = first + len(drawn_line)
+                typed_positions.extend(range(first, break_position))
+                wrapped_lines.append(drawn_line)
+            typed_line_start += len(typed_line) + 1
 
-        for line in lines:
-            if not line:  # Empty line
-                wrapped_lines.append('')
-                continue
-
-            # If line already fits, keep it as is
-            if self._get_text_width(line) <= max_width:
-                wrapped_lines.append(line)
-                continue
-
-            # Split line into words and wrap
-            words = line.split(' ')
-            current_line = ''
-
-            for word in words:
-                test_line = current_line + (' ' if current_line else '') + word
-                if self._get_text_width(test_line) <= max_width:
-                    current_line = test_line
-                elif current_line:
-                    # Current line is full, start a new one
-                    wrapped_lines.append(current_line)
-                    current_line = word
-                else:
-                    # Single word is too long, force it on its own line
-                    wrapped_lines.append(word)
-                    current_line = ''
-
-            # Add the last line if there's content
-            if current_line:
-                wrapped_lines.append(current_line)
-
-        return '\n'.join(wrapped_lines)
+        return '\n'.join(wrapped_lines), typed_positions
 
     def _map_cursor_pos_to_wrapped_text(self, original_pos: int) -> int:
         """Map cursor position from original text to wrapped text position.
@@ -1089,23 +1119,9 @@ class MultiLineTextBox(BitmappySprite):
             int: The resulting integer value.
 
         """
-        if original_pos >= len(self._original_text):
-            return len(self._text)
-
-        # _wrap_text only turns a space into a newline (a wrap) or drops a space (one that
-        # would start a line), so walk both texts together: each original character either
-        # lines up with the next wrapped character or was a dropped space. Counting the
-        # occurrences of the character under the cursor instead lost track of the spaces that
-        # became newlines (BUGS.md #163)
-        wrapped_index = 0
-        for original_index in range(original_pos):
-            if wrapped_index >= len(self._text):
-                break
-            original_char = self._original_text[original_index]
-            wrapped_char = self._text[wrapped_index]
-            if original_char == wrapped_char or (original_char == ' ' and wrapped_char == '\n'):
-                wrapped_index += 1
-        return wrapped_index
+        # The drawn characters that stand for something typed before the position: a space the wrap
+        # dropped is none of them, so the position after it is drawn where the one before it is
+        return min(bisect_left(self._typed_positions, original_pos), len(self._text))
 
     def _get_cursor_line_and_column_in_wrapped_text(
         self,
@@ -1193,24 +1209,12 @@ class MultiLineTextBox(BitmappySprite):
         target_wrapped_pos = sum(len(wrapped_lines[i]) + 1 for i in range(line)) + column
         target_wrapped_pos = min(target_wrapped_pos, len(self._text))
 
-        # Walk both texts together, as _map_cursor_pos_to_wrapped_text does: each original
-        # character lines up with the next wrapped one (a space with a newline where it wrapped)
-        # or is a space wrapping dropped. Returning the wrapped position unchanged was off by
-        # every space dropped before it. A dropped space at the target is skipped, so the cursor
-        # lands before the character shown there, not before the invisible space
-        wrapped_index = 0
-        for original_index, original_char in enumerate(self._original_text):
-            wrapped_char = self._text[wrapped_index] if wrapped_index < len(self._text) else ''
-            lines_up = original_char == wrapped_char or (
-                original_char == ' ' and wrapped_char == '\n'
-            )
-            if not lines_up:
-                continue  # A space wrapping dropped
-            if wrapped_index >= target_wrapped_pos:
-                return original_index
-            wrapped_index += 1
+        # Where the drawn character at the target was typed. A dropped space before it is skipped,
+        # so the cursor lands before the character shown there, not before the invisible space
+        if target_wrapped_pos < len(self._typed_positions):
+            return self._typed_positions[target_wrapped_pos]
 
-        # If we've gone through the whole text, return the end position
+        # Past the last drawn character: the end of the text
         return len(self._original_text)
 
     @property
@@ -1228,8 +1232,7 @@ class MultiLineTextBox(BitmappySprite):
             self._original_text = str(value)
             # Calculate available width for text (accounting for padding)
             available_width = self.width - 10  # 5px padding on each side
-            wrapped_text = self._wrap_text(str(value), available_width)
-            self._text = wrapped_text
+            self._text, self._typed_positions = self._wrap_text(str(value), available_width)
 
             # Move cursor to end of ORIGINAL text for auto-scroll to work
             self.cursor_pos = len(self._original_text)
@@ -1714,7 +1717,6 @@ class MultiLineTextBox(BitmappySprite):
         # Handle Ctrl+D (or Cmd+D) to clear contents
         if event.key == pygame.K_d and is_ctrl:
             self.text = ''
-            self._text = ''
             self._move_cursor(0)
             self.dirty = 2
             self.log.debug('Cleared text contents with Ctrl+D')
