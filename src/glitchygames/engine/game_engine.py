@@ -4944,8 +4944,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         Args:
             should_discard: Returns True for an event to remove from the batch without
-                processing it (not counted as unhandled). SceneManager passes
-                ``is_discarded_during_transition`` during a transition.
+                processing it (not counted as unhandled). During a transition SceneManager
+                removes presses for good, and takes stick, trigger and hat motion to deliver
+                later (``SceneManager._takes_event_during_transition``).
 
         Returns:
             bool: True if at least one event was dispatched and every dispatched event was
@@ -4972,13 +4973,25 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 self.process_sprite_spawn_event(pygame_event)
                 continue
 
-            # Scenes change between events, never during one
-            if not self.scene_manager.deliver_event(
-                deliver=self._dispatch_event, event=pygame_event
-            ):
+            if not self.deliver_pygame_event(pygame_event=pygame_event):
                 every_event_was_handled = False
 
         return dispatched_event_count > 0 and every_event_was_handled
+
+    def deliver_pygame_event(self: Self, *, pygame_event: pygame.event.Event) -> bool:
+        """Deliver one event to the active scene, as every event of a frame's batch is.
+
+        Scenes change between events, never during one (``SceneManager.deliver_event``).
+        ``SceneManager`` also calls it for motion it held while a transition played.
+
+        Args:
+            pygame_event: The event, as pygame gave it.
+
+        Returns:
+            bool: True if the event was handled.
+
+        """
+        return self.scene_manager.deliver_event(deliver=self._dispatch_event, event=pygame_event)
 
     def _dispatch_event(self: Self, pygame_event: pygame.event.Event) -> bool:
         """Send one event to its handlers: the active scene's, through the event's manager.

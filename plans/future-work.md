@@ -183,17 +183,24 @@ local branches are deleted. The decisions made on the way, for the record:
   so the live game ends in the device's real state. The owner, 2026-12-13: the latest value per
   axis and hat replaces the first fix (hold only motion back to rest);
   bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
-- **A transition takes a joystick-layer trigger's half-way point for rest** (found 2026-12-13,
-  the review of the fix above): `is_discarded_during_transition` (`scenes/scene.py`) delivers
-  an axis motion inside `DEFAULT_DEADZONE` as a release, but on the joystick layer a trigger
-  rests at -1.0 and is half pressed at 0.0 (BUGS.md #248). So a trigger pressed during a
-  transition can arrive half pressed (its sample near 0.0 is delivered, which a `trigger=True`
-  binding reads as 0.5, at a 0.5 threshold a press), and one let go can stay held (its -1.0 rest
-  is dropped). Also, the release boundary ActionMap uses is the binding's threshold, not the
-  deadzone: a stick left between the two stays held after a transition. Playback scopes no
-  longer share this (they hold each axis's latest value). Fix options for the owner: the same
-  latest-value rule for transitions, or a trigger-aware check (the joystick layer cannot tell a
-  trigger from a stick without the game's ActionMap).
+- ~~**A transition takes a joystick-layer trigger's half-way point for rest**~~ Fixed 2026-12-15
+  (the owner's option A): a transition holds each axis's and hat's latest value and delivers it as
+  the transition ends (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).
+- ~~**`is_discarded_during_transition` still has the rest check nothing uses**~~ Done 2026-12-16 (the
+  owner): the function looks at the event's type only, and the test that pinned its old answers is
+  `test_motion_of_any_value_and_presses_are_not_delivered_at_once`.
+- **A control held since before a transition or a scene switch is unknown to the new scene** (found
+  2026-12-15): with no event during the transition or at the switch, a scene with its own
+  `ActionMap` reads a stick or trigger that is still pushed as at rest until it moves. (A shared
+  `ActionMap` already knows.) Reading the devices again as the scene arrives is not enough by
+  itself: an untouched trigger may poll 0.0 on the joystick layer, half pressed, and would fire on
+  arrival. Reproduced with stand-ins for transitions; the plain switch is by reading.
+- **Stand-in pads' triggers start half pressed in scripted sessions** (found 2026-12-15):
+  `PostedPolledInput` (`replay/tools/scripted_sessions.py`) starts every joystick-layer axis at 0.0,
+  a stick's rest, but a trigger rests at -1.0 there (BUGS.md #248). A game that polls such a trigger
+  in a scripted session sees it half pulled until it moves. Tools and tests only. A
+  `DeviceDescriptor` does not say which axes are triggers, so the fix needs each axis's rest value,
+  and changing it can change recorded snapshots.
 - ~~**Input changed while the pause screen is up is lost to the paused game**~~ Done
   2026-12-13 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md): a takeover
   scene keeps releases, the latest stick and hat values and device changes for the scene
@@ -219,6 +226,15 @@ local branches are deleted. The decisions made on the way, for the record:
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
   transition delivers it, or nothing.
+- **A press made and let go during a transition reaches the new scene as a lone release** (found
+  2026-12-15, older than the latest-value rule): a click during a fade ticks a checkbox in the new
+  scene. The sibling of the item above; decide them together (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
+- **A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run on
+  the same scene manager** (found 2026-12-16 in review): `SceneManager.begin_run` does not clear
+  `_motion_held_during_transition`, so the next run's first transition would deliver it. By reading,
+  no game reuses a scene manager this way; tests and tools that run two engines in one process do.
+  Clear it in `begin_run`, beside the leftover transition itself, which the fix for a run stopped
+  during a frame (`fix/stop-and-restart-from-a-handler`) clears.
 - **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
   that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
   in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
@@ -296,16 +312,14 @@ local branches are deleted. The decisions made on the way, for the record:
   raise on mouse motion, 8 on a button and 10 on the wheel; only Zombies' six screens take all three
   (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Each scene handles the
   event or declares that it ignores it.
-- **Child games that tests start with their own command run without `--no-unhandled-events`**
-  (measured 2026-12-15): 88 tests in 19 files, and the stand-in goldens the inner pytest runs of
-  `tests/replay/test_replay_plugin.py` replay. Most start a stand-in game through the replay tools
-  (`tests/replay/tools/`, where `test_compare_trace.py` has 25 and `test_measure.py` 19). The real
-  games among them are in `tests/replay/test_removed_sprites_are_freed.py`,
-  `tests/test_build_browser_bundle.py` and Bitmappy's `test_bitmappy_ai_manager.py`. Add the flag to
-  a test's command when it is next changed; a shared launcher for the tools' tests would cover most.
-  A recorder loaded through `PYTHONPATH` counts 85 in 18 files: it misses
-  `tests/replay/tools/test_an_unseen_game.py` (3 tests), which gives its children a `PYTHONPATH` of
-  their own.
+- ~~Child games that tests start with their own command run without `--no-unhandled-events`~~ Done
+  2026-12-15: the full suite had 89 tests in 20 files, and the four stand-in goldens the inner
+  pytest runs of `tests/replay/test_replay_plugin.py` replay. In 18 of the 89 no scene is ever built
+  (a tool runs in place of the game, or the test only makes the engine), so no event can arrive. A
+  stand-in game turns the option on itself (`UNHANDLED_EVENTS_RAISE_SOURCE`,
+  `tests/stand_in_games.py`), a real game's command names it, no scene raised, and
+  `tests/child_games_raise.py` fails a test whose child game runs without it. Left without the flag:
+  one of the 18, `tests/test_workspace_sound_peaks.py`, whose children run `--sound-cache-fill`.
 - **A scene a test builds by hand runs without `--no-unhandled-events`** unless the test's own
   options have it (measured 2026-12-15): `Scene()` with no options gets `no_unhandled_events: False`
   (`src/glitchygames/scenes/scene.py`), and the harness leaves a test's options alone, so such a test
@@ -387,6 +401,10 @@ local branches are deleted. The decisions made on the way, for the record:
 | CoreAudio flake: `AudioQueueStart -66681` stalled two of three full `uv run pytest` runs on the native (cocoa + coreaudio) driver on 2026-11-11, in `test_crt_power_on_sound` and `test_sound_cache`; the named tests pass alone | `tests/` (native driver child run), SDL's coreaudio driver | Found during Arcade sub-plan 2's verification. Same error as BUGS.md #266 (a held audio device), but no orphaned process was found this time; find what holds or starves the device under the full parallel run. |
 | ~~The channel-fade device tests' live recordings can merge two trials under load: `test_the_crt_skip_fade_on_the_device_is_a_plateau_or_two_then_a_halt` failed `assert 5 == 6` (`len(recorded_trials) == TRIAL_COUNT`) on CircleCI's Windows job for #179, 2026-11-11; the bus-fade test has the same check~~ | `tests/audio/test_channel_fades.py` (the `recordings` fixture, `trial_chunks` in `tests/audio/channel_fade_analysis.py`) | The exact count is deliberate (a merged trial would be analysed as one), so the fix belongs in the recording, not the assertion: a gap between trials that survives a stalled real-time disk-driver run (longer, or detected by marker tones rather than silence length), or a re-record when the count is short. Present since the tests landed in #147; #179 loosened only the report test, whose subject is the report. **Done** 2026-11-13, after the bus-fade test failed the same way (CircleCI job 3303, Windows, `feat/instrument-catalog-batch-9`: trials 4 and 5 recorded as one 30-chunk trial; a re-run passed): `record` records a case again when a trial was lost, up to `RECORDING_ATTEMPTS` (3), and only a recording of every trial is moved into place; three short ones fail it naming each count. The exact count assertions stay. |
 | `TextSprite.update_text` renders with `FontManager.get_font()` and ignores `self.font`, so the `.font` Bitmappy sets on its slider labels does nothing | `src/glitchygames/ui/text_widgets.py` (`TextSprite.update_text`), Bitmappy's slider labels | Found in Arcade sub-plan 2 (Task 6, Bitmappy's demo). Use `self.font` when set, or stop setting it. |
+| The New Canvas, Load and Save dialogs call `on_new_file_event`, `canvas.on_load_file_event` and `canvas.on_save_file_event` on an untyped `previous_scene`, and Save looks up `debug_text` on it by name | `src/glitchygames/ui/dialogs.py` (`previous_scene: Any`) | Give each dialog a typed callback for its confirmed value (Save has `on_saved` already), as the sliders, the tab control and `MultiLineTextBox` have, and type `previous_scene` as `Scene`. Over any other scene they raise: bugs/2026-12-15-file-dialogs-raise-over-a-scene-without-a-canvas.md. Found 2026-12-15 in the widget callbacks review. |
+| `sprite.callbacks` is an untyped dict keyed by handler names: a misspelled key is never called and nothing says so, and a dict with any key also stops the sprite's default handling of the mouse buttons it does not name | `src/glitchygames/sprites/sprite.py` (`callbacks: dict[str, Any]`), read there for four mouse events, in `ui/menus.py` (`on_menu_item_event`) and in Bitmappy's `pixel_sprite.py` (`on_pixel_update_event`); the dialogs' buttons are wired with it | Replace it with typed, keyword-only callbacks on the widgets that use it (`ButtonSprite` first). Found 2026-12-15 in the widget callbacks review. |
+| `MultiLineTextBox` never draws its selection and keeps it after typing, pasting, Backspace, a click or a new text, so a later Delete, Cut or Copy takes the wrong text | `src/glitchygames/ui/text_widgets.py` (`MultiLineTextBox`) | Draw the selection, replace it when typing or pasting, and clear it when the cursor moves or the text is assigned: bugs/2026-12-15-multi-line-text-box-keeps-a-stale-selection-it-never-draws.md. Found 2026-12-15 in the widget callbacks review. |
+| A click in a scrolled `MultiLineTextBox` puts the cursor too high by the lines scrolled | `src/glitchygames/ui/text_widgets.py` (`on_left_mouse_button_down_event`) | Add `scroll_offset` to the clicked line: bugs/2026-12-15-a-click-in-a-scrolled-multi-line-text-box-lands-on-the-wrong-line.md. Found 2026-12-15 in the widget callbacks review. |
 | The dt demo's square keeps moving off screen after it crosses: nothing clamps or wraps it | `src/demos/dt-demo/src/dt_demo/__init__.py` | Found in Arcade sub-plan 2 (Tasks 4-5). Clamp or wrap it, then re-record `timing.jsonl.gz` (a reviewed step). |
 | Stand-in pads log a misleading WARNING "Device enumeration ... is not in the recording" on a second `joystick_count` or on `name_for_index` | `src/glitchygames/input/stand_in_devices.py`, `src/glitchygames/input/devices.py` (~1371) | Found in Arcade sub-plan 2 (Task 7, the joystick demo's `pad`). The answer is right; the warning is noise. A stand-in registry should answer repeated enumerations without falling to the "not recorded" path. |
 | The joystick demo would raise if a device connected while another scene was active | `src/demos/joystick-demo/src/joystick_demo/__init__.py` | Found in Arcade sub-plan 2. Matters once the Arcade hosts the demo beside other scenes. |
@@ -2874,10 +2892,9 @@ or beside it.
 From `bugs/2026-11-24-friction-ignores-dt.md`'s sweep and the deadzone check (the deadzone itself
 replays correctly: recordings save it and it is not replay-local; a test guards that):
 
-- **Transitions filter sticks with the default deadzone:** `is_discarded_during_transition`
-  (`scenes/scene.py`) discards stick motion during transitions using `DEFAULT_DEADZONE`, not
-  `--axis-deadzone` (and not the binding's threshold: see "A transition takes a joystick-layer
-  trigger's half-way point for rest" under Input). Playback scopes no longer filter by value.
+- ~~**Transitions filter sticks with the default deadzone**~~ Fixed 2026-12-15: transitions no
+  longer filter by value (see "A transition takes a joystick-layer trigger's half-way point for
+  rest" under Input).
 - **`gamepad_choice.py:50` builds a bare `ActionMap()`,** ignoring the options (the deadzone among
   them).
 - **Frame-counting gameplay:** PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES` counts frames, so the

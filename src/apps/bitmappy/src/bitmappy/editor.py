@@ -511,13 +511,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.next_scene = save_dialog_scene
         self.dirty = 1
 
-    def on_slider_event(
-        self: Self,
-        event: events.HashableEvent,
-        trigger: events.HashableEvent,
-    ) -> None:
+    def on_slider_event(self: Self, trigger: events.HashableEvent | SliderSprite) -> None:
         """Handle the slider event by delegating to SliderManager."""
-        self._slider_manager.on_slider_event(event, trigger)
+        self._slider_manager.on_slider_event(trigger)
 
     @override
     def on_right_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -651,7 +647,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # Commit and deactivate every editing slider text box (alpha included) except the one
         # clicked (if any), as Enter would
-        self._slider_manager.commit_slider_text_boxes(event=event, clicked_slider=clicked_slider)
+        self._slider_manager.commit_slider_text_boxes(clicked_slider=clicked_slider)
 
         # If a slider text box was clicked, also trigger the slider's normal behavior
         if clicked_slider is not None:
@@ -823,7 +819,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     # AI integration delegation (methods extracted to ai_integration.py)
     # ──────────────────────────────────────────────────────────────────────
 
-    @override
     def on_text_submit_event(self, text: str) -> None:
         """Handle text submission by delegating to AIManager."""
         self._ai_integration.on_text_submit_event(text)

@@ -370,8 +370,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'R'
         trigger.value = 200
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.red_slider.value == 200
 
     def test_green_slider_updated(self, mock_editor, mocker):
@@ -380,8 +379,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'G'
         trigger.value = 150
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.green_slider.value == 150
 
     def test_blue_slider_updated(self, mock_editor, mocker):
@@ -390,8 +388,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'B'
         trigger.value = 100
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.blue_slider.value == 100
 
     def test_alpha_slider_updated(self, mock_editor, mocker):
@@ -400,8 +397,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'A'
         trigger.value = 128
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.alpha_slider.value == 128
 
     def test_clamps_below_min(self, mock_editor, mocker):
@@ -410,8 +406,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'R'
         trigger.value = -5
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.red_slider.value == 0
 
     def test_clamps_above_max(self, mock_editor, mocker):
@@ -420,8 +415,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'R'
         trigger.value = 300
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.red_slider.value == 255
 
     def test_updates_color_well_and_canvas(self, mock_editor, mocker):
@@ -430,8 +424,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'R'
         trigger.value = 200
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.color_well.active_color == (200, 64, 32, 255)
         assert mock_editor.canvas.active_color == (200, 64, 32, 255)
 
@@ -473,7 +466,7 @@ class TestOnLeftMouseButtonDownEvent:
         event = _make_event(pos=(400, 300))
         mock_editor.on_left_mouse_button_down_event(event)
         mock_editor._slider_manager.commit_slider_text_boxes.assert_called_once_with(
-            event=event, clicked_slider=None
+            clicked_slider=None
         )
 
     def test_starts_film_strip_drag(self, mock_editor, mocker):

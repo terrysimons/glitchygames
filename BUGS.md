@@ -2362,7 +2362,7 @@ New bugs go in `bugs/`, one file each, named `YYYY-MM-DD-short-slug.md` (the dat
 
 ### 55. Input Pressed During a Scene Transition Is Delivered When It Ends
 - **Description**: Keys, buttons and clicks pressed during a transition (about 4 s for Clockwork Keep's elevator ride) were all delivered at once to the new scene when it ended: a jump pressed mid-ride jumped on arrival. A key held before the ride and released during it still read as held on the arrival scene's first frame, and quit or a controller disconnect during a ride waited for it to end
-- **Status**: Resolved
+- **Status**: Resolved. The rule for stick, trigger and hat motion below was replaced on 2026-12-15: the latest value of each axis and hat is delivered as the transition ends (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md)
 - **Priority**: Medium (stale input acted on arrival)
 - **Reporter**: Found while planning the engine world space (`plans/2026-10-18-engine-world-space.md`)
 - **Date Reported**: 2026-10-18

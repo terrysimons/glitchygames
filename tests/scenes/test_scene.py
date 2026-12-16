@@ -1521,15 +1521,6 @@ class TestSceneOnFpsEvent:
         assert log_info.call_count == 2
 
 
-class TestSceneOnTextSubmitEvent:
-    """Test Scene.on_text_submit_event() method."""
-
-    def test_on_text_submit_event_logs(self, mocker):
-        """Test text submit event is handled."""
-        scene = Scene()
-        scene.on_text_submit_event('Hello World')
-
-
 class TestSceneManagerHelpers:
     """Test SceneManager helper methods."""
 

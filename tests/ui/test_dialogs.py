@@ -250,16 +250,6 @@ class TestInputConfirmationDialogScene:
         assert scene.dialog.confirm_button.name == scene.CONFIRMATION_TEXT
         assert scene.dialog.input_box in scene.all_sprites
 
-    def test_input_confirmation_dialog_text_submission(self, previous_scene, caplog):
-        """A text submission is logged and leaves the dialog open."""
-        scene = InputConfirmationDialogScene(previous_scene=previous_scene)
-
-        with caplog.at_level(logging.INFO):
-            scene.on_text_submit_event('Submitted Text')
-
-        assert "Text submitted: 'Submitted Text'" in caplog.text
-        assert scene.next_scene is None
-
     def test_input_confirmation_dialog_cancellation(self, previous_scene):
         """Releasing Escape in the active input box deactivates it; the dialog stays open."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)

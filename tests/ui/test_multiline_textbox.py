@@ -18,7 +18,10 @@ from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts.font_manager import ink_extent
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.replay.tools.golden_traces import golden_game
+from glitchygames.scenes import Scene
 from glitchygames.ui import MultiLineTextBox
+from glitchygames.ui.input_settings import held_input_focus_widgets
 from tests.fonts.font_fixtures import (
     fixture_font_path,
     font_manager_pygame_font,
@@ -57,7 +60,7 @@ def _install_frame_input(*, modifiers=0, mouse_position=(0, 0)):
     )
 
 
-def _create_multiline_textbox(text='', parent=None):
+def _create_multiline_textbox(text='', parent=None, on_submit=None):
     """Create a MultiLineTextBox with standard test configuration in a real sprite group.
 
     Returns:
@@ -72,6 +75,7 @@ def _create_multiline_textbox(text='', parent=None):
         text=text,
         parent=parent,
         groups=pygame.sprite.LayeredDirty(),
+        on_submit=on_submit,
     )
 
 
@@ -138,32 +142,81 @@ class TestMultiLineTextBoxKeyDownCtrlD:
         assert textbox.dirty == 2
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxKeyDownCtrlEnter:
     """Test on_key_down_event() with Ctrl+Enter for submission."""
 
-    def test_ctrl_enter_submits_to_parent(self, mocker):
-        """Test Ctrl+Enter calls parent.on_text_submit_event with the text."""
-        parent = mocker.Mock()
-        textbox = _create_multiline_textbox(text='submitted text', parent=parent)
-        textbox.is_active = True
+    def test_ctrl_enter_calls_on_submit(self):
+        """Test Ctrl+Enter calls on_submit once with the text, and gives up the focus."""
+        submitted = []
+        textbox = _create_multiline_textbox(text='submitted text', on_submit=submitted.append)
+        textbox.activate()
         _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
         textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
 
-        parent.on_text_submit_event.assert_called_once_with('submitted text')
+        assert submitted == ['submitted text']
         # Ctrl+Enter submits: it does not type a newline
         assert textbox._original_text == 'submitted text'
+        assert textbox.is_active is False
+        assert held_input_focus_widgets() == []
 
-    def test_ctrl_enter_without_parent_does_nothing(self):
-        """Test Ctrl+Enter with no parent does not raise or change the text."""
-        textbox = _create_multiline_textbox(text='hello')
-        textbox.is_active = True
-        textbox.parent = None
+    def test_ctrl_enter_without_on_submit_only_logs(self, caplog):
+        """Ctrl+Enter is logged, whatever handler the parent has: the box keeps the focus."""
+        parent = _ParentWithTheOldHandler()
+        textbox = _create_multiline_textbox(text='hello', parent=parent)
+        textbox.activate()
+        _install_frame_input(modifiers=pygame.KMOD_CTRL)
+
+        with caplog.at_level(logging.DEBUG, logger=textbox.log.name):
+            textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+
+        assert f'MultiLineTextBox {textbox.name} has no on_submit' in caplog.text
+        assert parent.submitted == []
+        assert textbox._original_text == 'hello'
+        assert textbox.is_active is True
+        assert held_input_focus_widgets() == [textbox]
+
+    def test_on_submit_may_remove_the_box_and_put_another_in_its_place(self):
+        """The box touches nothing after its callback: the replacement keeps the focus."""
+        group = pygame.sprite.LayeredDirty()
+        replacements = []
+        state_the_callback_left = {}
+
+        def replace(text):
+            textbox.kill()
+            textbox.dirty = 0
+            state_the_callback_left.update(vars(textbox))
+            replacement = MultiLineTextBox(
+                x=0, y=0, width=50, height=40, text=f'after {text}', groups=group
+            )
+            replacement.activate()
+            replacements.append(replacement)
+
+        textbox = MultiLineTextBox(
+            x=0, y=0, width=200, height=40, text='old', groups=group, on_submit=replace
+        )
+        textbox.activate()
         _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
         textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
 
-        assert textbox._original_text == 'hello'
+        assert group.sprites() == replacements
+        assert replacements[0]._original_text == 'after old'
+        assert held_input_focus_widgets() == replacements
+        assert vars(textbox) == state_the_callback_left
+        assert textbox.is_active is False
+
+    def test_on_submit_may_activate_the_box_again(self):
+        """The box gives up the focus before its callback, so one that keeps typing has it."""
+        textbox = _create_multiline_textbox(text='chat', on_submit=lambda _text: textbox.activate())
+        textbox.activate()
+        _install_frame_input(modifiers=pygame.KMOD_CTRL)
+
+        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+
+        assert textbox.is_active is True
+        assert held_input_focus_widgets() == [textbox]
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -909,8 +962,8 @@ class TestMultiLineTextBoxStacksMarksWithoutTouching:
         assert text_box._get_line_height() == 17
 
 
-class _SubmitParent:
-    """A parent that takes the text a Ctrl+Enter submits (what the box's parent protocol asks)."""
+class _ParentWithTheOldHandler:
+    """A parent with the handler the box once looked up by name, recording its calls."""
 
     def __init__(self):
         self.submitted = []
@@ -1000,7 +1053,7 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
     def test_a_game_with_repeat_and_text_input_off_gets_them_back(
         self, quiet_game_input, lose_focus
     ):
-        textbox = _create_multiline_textbox(text='hello', parent=_SubmitParent())
+        textbox = _create_multiline_textbox(text='hello', on_submit=lambda _text: None)
         _focus_by_click(textbox)
 
         lose_focus(textbox)
@@ -1012,7 +1065,7 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
     def test_a_game_with_its_own_repeat_and_text_input_gets_them_back(
         self, busy_game_input, lose_focus
     ):
-        textbox = _create_multiline_textbox(text='hello', parent=_SubmitParent())
+        textbox = _create_multiline_textbox(text='hello', on_submit=lambda _text: None)
         _focus_by_click(textbox)
 
         lose_focus(textbox)
@@ -1058,3 +1111,256 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
         textbox.on_focus_lost()
 
         assert busy_game_input.current_scenario() == BUSY_GAME
+
+
+NARROW_WIDTH = 120
+LONG_LINE = 'a small red cat with a very long tail'
+# Each wraps in a narrow box; wrapping drops the spaces a long line starts with
+TEXTS_THAT_WRAP = [
+    pytest.param(LONG_LINE, id='one-long-line'),
+    pytest.param(f'first line\n{LONG_LINE}\n\nlast', id='typed-newlines'),
+    pytest.param(f'  {LONG_LINE}', id='leading-spaces'),
+    pytest.param(f'first\n   {LONG_LINE}\n  {LONG_LINE}', id='indented-lines'),
+    pytest.param('a small red cat  with a very  long tail', id='double-spaces'),
+]
+
+
+def _narrow_textbox(*, text='', height=TEST_TEXTBOX_HEIGHT, on_submit=None):
+    """Create an active box narrow enough to wrap the long line.
+
+    Returns:
+        MultiLineTextBox: The box.
+    """
+    textbox = MultiLineTextBox(
+        x=0, y=0, width=NARROW_WIDTH, height=height, text=text, on_submit=on_submit
+    )
+    textbox.is_active = True
+    return textbox
+
+
+def _press_with(*, textbox, key, modifiers, unicode_char=''):
+    """Press a key on the box with the modifiers held."""
+    _install_frame_input(modifiers=modifiers)
+    textbox.on_key_down_event(_make_key_event(key, unicode_char=unicode_char))
+    _install_frame_input()
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestTypedAndWrappedText:
+    """The box's text is what was typed; only wrapped_text holds the wraps it draws."""
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_text_is_as_typed_and_wrapped_text_fits(self, text):
+        """The typed text comes back as it was; the drawn text has more lines, each fitting."""
+        textbox = _narrow_textbox()
+
+        for character in text:
+            if character == '\n':
+                textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+            else:
+                textbox.on_key_down_event(
+                    _make_key_event(pygame.key.key_code(character), unicode_char=character)
+                )
+
+        assert textbox.text == text
+        wrapped_lines = textbox.wrapped_text.split('\n')
+        assert len(wrapped_lines) > len(text.split('\n'))
+        assert all(textbox._get_text_width(line) <= NARROW_WIDTH - 10 for line in wrapped_lines)
+        assert textbox.wrapped_text.split() == text.split()
+
+    def test_wrapped_text_is_read_only(self):
+        """The drawn text follows from the text and the width: it cannot be set."""
+        textbox = _narrow_textbox(text=LONG_LINE)
+
+        with pytest.raises(AttributeError):
+            textbox.wrapped_text = 'other'
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_assigning_the_text_to_itself_changes_nothing(self, text):
+        """Cursor, selection, scrolling and both texts stay (``text += ''`` does the same)."""
+        textbox = _narrow_textbox(height=40)
+        textbox.text = text
+        textbox.cursor_pos, textbox.selection_start, textbox.selection_end = 3, 3, 20
+        textbox.scroll_offset = 0
+        textbox.dirty = 0
+        before = dict(vars(textbox))
+
+        textbox.text = textbox.text
+        textbox.text += ''
+
+        assert vars(textbox) == before
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_submit_gives_the_typed_text_and_keeps_the_cursor_and_selection(self, text):
+        """Ctrl+Enter submits what was typed; the cursor and the selection stay."""
+        submitted = []
+        textbox = _narrow_textbox(on_submit=submitted.append)
+        textbox.text = text
+        textbox.cursor_pos, textbox.selection_start, textbox.selection_end = 20, 4, 20
+
+        _press_with(textbox=textbox, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
+
+        assert submitted == [text]
+        assert (textbox.cursor_pos, textbox.selection_start, textbox.selection_end) == (20, 4, 20)
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_copy_then_paste_gives_the_typed_text(self, text):
+        """Everything copied and pasted into an empty box is the same text, with the same wraps."""
+        textbox = _narrow_textbox()
+        textbox.text = text
+        other = _narrow_textbox()
+
+        _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+        _press_with(textbox=other, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
+
+        assert other.text == text
+        assert other.wrapped_text == textbox.wrapped_text
+        assert other.cursor_pos == len(text)
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    @pytest.mark.parametrize('way', [pygame.K_RIGHT, pygame.K_LEFT])
+    def test_every_selection_copies_the_typed_characters(self, text, way, in_process_clipboard):
+        """Shift+arrow from each position to each other, across every wrap, either way round."""
+        textbox = _narrow_textbox()
+        textbox.text = text
+        wrong = []
+        for start in range(len(text) + 1):
+            textbox.selection_start = textbox.selection_end = None
+            textbox.cursor_pos = start
+            steps = len(text) - start if way == pygame.K_RIGHT else start
+            for step in range(1, steps + 1):
+                _press_with(textbox=textbox, key=way, modifiers=pygame.KMOD_SHIFT)
+                _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+                end = start + step if way == pygame.K_RIGHT else start - step
+                expected = text[min(start, end) : max(start, end)]
+                if in_process_clipboard.text != expected or textbox.cursor_pos != end:
+                    wrong.append((start, end, in_process_clipboard.text))
+
+        assert wrong == []
+
+    @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    def test_a_selection_between_two_clicks_copies_what_is_drawn_there(
+        self, text, in_process_clipboard
+    ):
+        """From the start of each drawn line to its last character: that line, as it is drawn.
+
+        The typed and the drawn positions differ by the spaces wrapping dropped before the line.
+        """
+        textbox = _narrow_textbox()
+        textbox.text = text
+        wrapped_lines = textbox.wrapped_text.split('\n')
+
+        for line, drawn in enumerate(wrapped_lines):
+            textbox.selection_start = textbox._map_wrapped_position_to_original(line, 0)
+            textbox.cursor_pos = textbox.selection_start
+            for _ in drawn:
+                _press_with(textbox=textbox, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
+            textbox.selection_end = textbox.cursor_pos
+            _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+
+            if drawn:
+                assert in_process_clipboard.text == drawn
+                assert textbox._get_cursor_line_and_column_in_wrapped_text(textbox.cursor_pos) == (
+                    line,
+                    len(drawn),
+                )
+
+    @pytest.mark.parametrize('height', [40, TEST_TEXTBOX_HEIGHT])
+    @pytest.mark.parametrize(
+        'text', ['', 'short', '\n'.join(str(line) for line in range(50)), *TEXTS_THAT_WRAP]
+    )
+    def test_text_given_to_the_constructor_is_as_if_assigned(self, text, height):
+        """It is wrapped, scrolled to its end, counted by the scrollbar and drawn the same."""
+        built = _narrow_textbox(text=text, height=height)
+        assigned = _narrow_textbox(height=height)
+        assigned.text = text
+
+        line_count = len(assigned.wrapped_text.split('\n'))
+        assert built.text == text
+        assert built.wrapped_text == assigned.wrapped_text
+        assert built.cursor_pos == len(text)
+        assert built.scrollbar.total_items == line_count
+        assert built.scroll_offset == max(0, line_count - built.visible_lines)
+        assert built.scrollbar.scroll_offset == built.scroll_offset
+        for textbox in (built, assigned):
+            textbox.update()
+        assert pygame.image.tobytes(built.image, 'RGBA') == pygame.image.tobytes(
+            assigned.image, 'RGBA'
+        )
+
+
+class _ChatScene(Scene):
+    """A scene with an active text box, and what its ``on_submit`` does."""
+
+    NAME = 'Chat'
+    VERSION = '1.0'
+
+    def __init__(self, options=None, groups=None, on_submit=None):
+        super().__init__(options=options, groups=groups)
+        self.background_color = (20, 60, 90)
+        self.box = MultiLineTextBox(
+            x=10, y=10, width=200, height=80, parent=self, groups=self.all_sprites
+        )
+        self.box.on_submit = on_submit
+
+    def setup(self):
+        self.box.activate()
+
+    def cleanup(self):
+        self.box.deactivate()
+        super().cleanup()
+
+
+def _switch_at_once(scene, following):
+    scene.scene_manager.switch_to_scene(following)
+
+
+def _switch_at_the_frames_end(scene, following):
+    scene.next_scene = following
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('switch', [_switch_at_once, _switch_at_the_frames_end])
+@pytest.mark.parametrize('box_keeps_typing', [False, True])
+def test_on_submit_may_switch_scenes(switch, box_keeps_typing):
+    """The box gives up the focus, the callback runs on its own scene, then the next one has it.
+
+    Scenes change between events (docs/architecture/event_system.md), so the callback and the rest
+    of the key press see the old scene, and the next scene's box takes the focus only after it.
+    """
+    modifiers_before = pygame.key.get_mods()
+    with golden_game(scene_class=_ChatScene, random_seed=1) as manager:
+        chat = manager.active_scene
+        assert isinstance(chat, _ChatScene)
+        seen_in_the_callback = []
+
+        def submit(text):
+            seen_in_the_callback.append((text, chat.box.is_active, held_input_focus_widgets()))
+            if box_keeps_typing:
+                chat.box.activate()
+            switch(chat, following)
+            assert manager.active_scene is chat
+
+        chat.box.on_submit = submit
+        following = _ChatScene(options=chat.options)
+        chat.box.text = 'hello'
+        pygame.key.set_mods(pygame.KMOD_LCTRL)
+        try:
+            pygame.event.post(_make_key_event(pygame.K_RETURN))
+            manager.run_frame()
+        finally:
+            pygame.key.set_mods(modifiers_before)
+        pygame.event.post(
+            pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN, unicode='', mod=0, scancode=0)
+        )
+        pygame.event.post(_make_key_event(pygame.K_a, unicode_char='a'))
+        manager.run_frame()
+
+        assert seen_in_the_callback == [('hello', False, [])]
+        assert manager.active_scene is following
+        assert chat.box.is_active is False
+        assert chat.box.text == 'hello'
+        assert following.box.text == 'a'
+        assert held_input_focus_widgets() == [following.box]
+        # The harness stops without the last scene's cleanup
+        following.box.deactivate()

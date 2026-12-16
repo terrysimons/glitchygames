@@ -19,6 +19,8 @@ so the engine's tests import no workspace member and run no member's code:
     engine's seeded random stream (``glitchygames.randomness.random_stream``), so a replay
     under the recorded seed reproduces every frame and ``--audit`` passes;
   - **no input**: it binds no control and polls nothing;
+  - **it raises on an unhandled event**, whatever starts it (``UNHANDLED_EVENTS_RAISE_SOURCE``);
+    ``write_stand_in_game_with_a_players_default``'s alone does not;
   - **it quits itself** after ``frames_before_quit`` frames;
   - **a sound**, only in ``write_chiming_stand_in_game``'s: on its ``chime_on_frame`` its
     scene plays a few seconds of silence with a plain ``pygame.mixer.Sound.play()`` (as
@@ -290,6 +292,18 @@ STAND_IN_SPAWNED_TEXT = (
 STAND_IN_SPAWN_POINT = (20.0, 10.0)
 
 
+# The lines of a stand-in game's scene class that turn --no-unhandled-events on as the game's own
+# default, as the harness does for a game in a test's process (tests/unhandled_events_raise.py). In
+# the game, not in a command: most stand-ins are started by a replay tool's child, whose command
+# line is the tool's, as a user gets it (tests/child_games_raise.py checks every child's game)
+UNHANDLED_EVENTS_RAISE_SOURCE = '''
+    @classmethod
+    def args(cls, parser):
+        """Raise on an event no handler took, as every game a test starts does."""
+        parser.set_defaults(no_unhandled_events=True)
+'''
+
+
 class StandInFrameActions(BaseModel):
     """What a stand-in game's scene does beyond moving, each on one frame (None: never).
 
@@ -424,7 +438,7 @@ class {scene_name}(Scene):
     """The stand-in's one scene: the mover steps right by a seeded random amount each frame."""
 
     NAME = {scene_name!r}
-
+{UNHANDLED_EVENTS_RAISE_SOURCE}
     def __init__(self, options=None, groups=None):
         super().__init__(options=options, groups=groups)
         self.steps = random_stream({package + '.mover'!r})
@@ -479,6 +493,35 @@ def write_stand_in_game(
             layer=layer,
         ),
         layer=layer,
+    )
+
+
+def write_stand_in_game_with_a_players_default(*, directory: Path) -> StandInGame:
+    """Write a stand-in game that drops an unhandled event unless its command says otherwise.
+
+    It is ``write_stand_in_game``'s with the defaults, without ``UNHANDLED_EVENTS_RAISE_SOURCE``:
+    for a test of what gives a game ``--no-unhandled-events``, or misses it.
+
+    Args:
+        directory: The install directory (it holds the package and the dist-info).
+
+    Returns:
+        The stand-in game.
+
+    """
+    package = 'stand_in_rally'
+    source = stand_in_game_source(
+        package=package,
+        scene_name=stand_in_scene_name(package=package),
+        frames_before_quit=STAND_IN_GAME_FRAMES,
+        layer=None,
+    )
+    return install_stand_in_game(
+        directory=directory,
+        package=package,
+        console_script=None,
+        source=source.replace(UNHANDLED_EVENTS_RAISE_SOURCE, ''),
+        layer=None,
     )
 
 

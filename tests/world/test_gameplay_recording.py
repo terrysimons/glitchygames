@@ -88,6 +88,7 @@ from tests.stand_in_harness_games import (
     TowerFloorScene,
     tower_script,
 )
+from tests.unhandled_events_raise import UNHANDLED_EVENTS_FLAG
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -368,6 +369,7 @@ def run_self_terminating_game(*, game_file: Path, extra_arguments: tuple[str, ..
             '--resolution',
             '320x240',
             '--headless',
+            UNHANDLED_EVENTS_FLAG,
             *extra_arguments,
         ],
         environment=environment,
