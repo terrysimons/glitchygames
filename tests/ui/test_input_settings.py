@@ -8,6 +8,7 @@ weakly), and checks what the game has after the focus is lost, against real
 
 import gc
 import types
+from typing import ClassVar
 
 import pygame
 import pytest
@@ -18,6 +19,7 @@ from glitchygames.render_target import set_render_target
 from glitchygames.scenes import Scene
 from glitchygames.testing.input_focus import InputFocusLeftHeldError, widgets_let_go_of_the_focus
 from glitchygames.ui import InputBox
+from glitchygames.ui.dialogs import InputConfirmationDialogScene
 from glitchygames.ui.input_settings import (
     gain_input_focus,
     held_input_focus_names,
@@ -57,6 +59,21 @@ class Widget:
         self.rect = pygame.Rect(0, 0, 1, 1)
 
 
+class FailingWidget(Widget):
+    """A widget that raises instead of letting go of the focus."""
+
+    name = 'failing-widget'
+
+    def deactivate(self):
+        """Fail.
+
+        Raises:
+            RuntimeError: Always.
+        """
+        message = 'planted: deactivate'
+        raise RuntimeError(message)
+
+
 class SceneWithABoxParentsRect(Scene):
     """A scene as the parent of a box, which wants a rect and a position of it."""
 
@@ -82,6 +99,135 @@ class ForgetfulScene(SceneWithABoxParentsRect):
 
     def cleanup(self):
         """Do nothing about the box."""
+
+
+class BoxDroppingScene(SceneWithABoxParentsRect):
+    """A scene whose cleanup lets go of its box and forgets it, so a second one can't let go."""
+
+    def cleanup(self):
+        """Let go of each box and drop it."""
+        while self.boxes:
+            self.boxes.pop().deactivate()
+
+
+class CleanupFailsOnceScene(CarefulScene):
+    """A scene whose first cleanup raises before it lets go of its box."""
+
+    def cleanup(self):
+        """Fail the first time, let go after that.
+
+        Raises:
+            RuntimeError: The first time.
+        """
+        if self.cleanups_run == 0:
+            self.cleanups_run += 1
+            message = 'planted: the first cleanup'
+            raise RuntimeError(message)
+        super().cleanup()
+
+
+class CleanupFailsTwiceScene(CarefulScene):
+    """A scene whose cleanup may run only once, as one that frees what it uses."""
+
+    def cleanup(self):
+        """Let go the first time, fail after that.
+
+        Raises:
+            RuntimeError: Every time but the first.
+        """
+        if self.cleanups_run > 0:
+            message = 'planted: the second cleanup'
+            raise RuntimeError(message)
+        super().cleanup()
+
+
+class CleanupAlwaysFailsScene(SceneWithABoxParentsRect):
+    """A scene whose cleanup raises before it lets go of its box, every time."""
+
+    def cleanup(self):
+        """Fail.
+
+        Raises:
+            RuntimeError: Always.
+        """
+        message = f'planted: {self.boxes[0].name}'
+        raise RuntimeError(message)
+
+
+class StoppedScene(SceneWithABoxParentsRect):
+    """A scene whose cleanup is stopped by what must end the run (Ctrl-C), before it lets go."""
+
+    stopped_by: type[BaseException]
+
+    def cleanup(self):
+        """Stop, with the exception the test chose."""
+        raise self.stopped_by
+
+
+def unmanaged_scene_with_a_box(*, scene_class, name):
+    """Build a scene the scene manager never had, with one box, focused.
+
+    Returns:
+        The scene; its box is ``scene.boxes[0]``.
+    """
+    scene = scene_class()
+    scene.boxes = [InputBox(x=1, y=1, width=50, height=20, name=name, parent=scene)]
+    scene.boxes[0].activate()
+    return scene
+
+
+class SetupFailsScene(Scene):
+    """A scene that can't be switched to."""
+
+    def setup(self):
+        """Fail.
+
+        Raises:
+            RuntimeError: Always.
+        """
+        message = 'planted: setup'
+        raise RuntimeError(message)
+
+
+def failed_switch_from(*, scene):
+    """Switch to a scene whose setup raises: the one left was cleaned up and stays active."""
+    with pytest.raises(RuntimeError, match='planted: setup'):
+        scene.scene_manager.switch_to_scene(SetupFailsScene())
+    assert scene.scene_manager.active_scene is scene
+
+
+class TakeoverScene(Scene):
+    """A pause screen: the scene it takes over from waits behind it, still set up."""
+
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+
+
+def switched_away_from(*, scene):
+    """Leave the scene for another one."""
+    scene.scene_manager.switch_to_scene(Scene())
+
+
+def left_from_behind_a_pause_screen(*, scene):
+    """Pause the scene, then leave the pause screen for another scene, not for it."""
+    scene.scene_manager.switch_to_scene(TakeoverScene())
+    scene.scene_manager.switch_to_scene(Scene())
+
+
+def ended_with_the_run(*, scene):
+    """End the run, as the last scene's quit does."""
+    scene.scene_manager.switch_to_scene(None)
+
+
+def scene_with_a_box(*, scene_class, name):
+    """Build a scene that is the active one and owns one box.
+
+    Returns:
+        The scene; its box is ``scene.boxes[0]``.
+    """
+    scene = scene_class()
+    scene.boxes = [InputBox(x=1, y=1, width=50, height=20, name=name, parent=scene)]
+    scene.scene_manager.switch_to_scene(scene)
+    return scene
 
 
 @pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
@@ -341,6 +487,48 @@ class TestTheCleanUpHelper:
         assert box.is_active is False
         assert game_input.current_scenario() == game_input.scenario
 
+    def test_a_widget_whose_deactivate_does_not_let_go_is_named_and_released(self, game_input):
+        """No scene to name; the next test starts clean all the same."""
+
+        class Stubborn(Widget):
+            name = 'stubborn'
+
+            def deactivate(self):
+                """Forget to release the focus."""
+
+        widget = Stubborn()
+        gain_input_focus(holder=widget, delay=200, text_input=True)
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        with pytest.raises(InputFocusLeftHeldError, match=r"still held .*: Stubborn 'stubborn' \("):
+            list(cleanup)
+
+        assert holds_input_focus(holder=widget) is False
+        assert game_input.current_scenario() == game_input.scenario
+
+    @pytest.mark.parametrize('has_a_scene', [False, True])
+    def test_a_widget_whose_deactivate_raises_is_named_and_every_hold_released(
+        self, game_input, has_a_scene
+    ):
+        """The one after it is let go of too, and the test shows the error and the report."""
+        widget = FailingWidget()
+        if has_a_scene:
+            widget.parent = ForgetfulScene()
+        gain_input_focus(holder=widget, delay=200, text_input=True)
+        forgetful = unmanaged_scene_with_a_box(scene_class=ForgetfulScene, name='forgotten-box')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert "FailingWidget 'failing-widget'" in str(raised.value)
+        assert f'{forgetful.boxes[0].name!r} of ForgetfulScene' in str(raised.value)
+        assert str(raised.value.__cause__) == 'planted: deactivate'
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+
     def test_a_widget_reached_through_another_widget_finds_its_scene(self, game_input):
         scene = ForgetfulScene()
         outer = Widget()
@@ -377,6 +565,407 @@ class TestTheCleanUpHelper:
 
         assert held_input_focus_names() == ["InputBox 'the-box'"]
         box.deactivate()
+
+
+@pytest.mark.parametrize('stopped_by', [KeyboardInterrupt, SystemExit])
+class TestCtrlCDuringTheCleanUp:
+    """The fixture releases every hold and lets it through: replaced, pytest would go on."""
+
+    def test_a_stopped_cleanup_stops_the_run_though_a_widget_is_held(self, game_input, stopped_by):
+        """The report never replaces Ctrl-C, which would let the next test run."""
+        scene = unmanaged_scene_with_a_box(scene_class=StoppedScene, name='held')
+        scene.stopped_by = stopped_by
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        with pytest.raises(stopped_by):
+            list(cleanup)
+
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_stopped_cleanup_stops_the_run_before_another_scenes_fails(
+        self, game_input, stopped_by
+    ):
+        """No other cleanup runs after it, so none can raise over it."""
+        stopped = unmanaged_scene_with_a_box(scene_class=StoppedScene, name='stopped')
+        stopped.stopped_by = stopped_by
+        failing = unmanaged_scene_with_a_box(scene_class=CleanupFailsOnceScene, name='failing')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        with pytest.raises(stopped_by):
+            list(cleanup)
+
+        assert failing.cleanups_run == 0
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_stopped_cleanup_stops_the_run_though_a_widget_fails_to_let_go(
+        self, game_input, stopped_by
+    ):
+        scene = StoppedScene()
+        scene.boxes = []
+        scene.stopped_by = stopped_by
+        widget = FailingWidget()
+        widget.parent = scene
+        gain_input_focus(holder=widget, delay=200, text_input=True)
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        with pytest.raises(stopped_by):
+            list(cleanup)
+
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+
+
+class TestAWidgetOfASceneThatIsGone:
+    """The fixture fails a widget holding the focus after the manager cleaned its scene up.
+
+    In a game nothing cleans that scene up a second time, so the next scene would keep the
+    widget's key repeat and text input.
+    """
+
+    @pytest.mark.parametrize(
+        'leave',
+        [switched_away_from, left_from_behind_a_pause_screen, ended_with_the_run],
+    )
+    def test_taking_the_focus_back_fails_naming_the_widget_and_the_scene(self, game_input, leave):
+        scene = scene_with_a_box(scene_class=CarefulScene, name='late-box')
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        leave(scene=scene)
+        assert held_input_focus_names() == []
+        scene.boxes[0].activate()
+
+        with pytest.raises(
+            InputFocusLeftHeldError,
+            match=r"taken after its scene was cleaned up: InputBox 'late-box' of CarefulScene",
+        ):
+            list(cleanup)
+
+        # Put back anyway, so the next test starts clean
+        assert held_input_focus_names() == []
+        assert scene.boxes[0].is_active is False
+        assert game_input.current_scenario() == game_input.scenario
+        next_test = widgets_let_go_of_the_focus()
+        next(next_test)
+        assert list(next_test) == []
+
+    def test_a_cleanup_that_forgot_during_the_test_fails_as_one_at_its_end(self, game_input):
+        """The box never let go, so the message says the cleanup forgot, not that it came back."""
+        scene = scene_with_a_box(scene_class=ForgetfulScene, name='forgotten-box')
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert str(raised.value) == (
+            "the input focus was still held after its scene cleaned up: InputBox 'forgotten-box' "
+            "of ForgetfulScene (the scene's cleanup() must deactivate it)"
+        )
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_both_faults_in_one_test_are_both_told(self, game_input):
+        late = scene_with_a_box(scene_class=CarefulScene, name='late-box')
+        forgetful = scene_with_a_box(scene_class=ForgetfulScene, name='forgotten-box')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        late.boxes[0].activate()
+        forgetful.boxes[0].activate()
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert "still held after its scene cleaned up: InputBox 'forgotten-box' of Forg" in str(
+            raised.value
+        )
+        assert "InputBox 'late-box' of CarefulScene" in str(raised.value)
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_cleanup_that_drops_its_box_is_not_blamed_for_a_late_focus(self, game_input):
+        """What a second cleanup would do says nothing: the box had let go at the first."""
+        scene = scene_with_a_box(scene_class=BoxDroppingScene, name='dropped-box')
+        box = scene.boxes[0]
+        box.activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        assert held_input_focus_names() == []
+        box.activate()
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert "taken after its scene was cleaned up: InputBox 'dropped-box' of BoxDropping" in str(
+            raised.value
+        )
+        assert 'still held' not in str(raised.value)
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_box_made_after_its_scene_was_gone_took_the_focus_late(self, game_input):
+        scene = SceneWithABoxParentsRect()
+        scene.scene_manager.switch_to_scene(scene)
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        box = InputBox(x=1, y=1, width=50, height=20, name='made-late', parent=scene)
+        box.activate()
+
+        with pytest.raises(
+            InputFocusLeftHeldError,
+            match=r"taken after .*: InputBox 'made-late' of SceneWithABoxParentsRect",
+        ):
+            list(cleanup)
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_cleanup_that_failed_before_letting_go_is_the_one_to_blame(self, game_input):
+        """The box held the focus throughout, though a second cleanup would let go of it."""
+        scene = scene_with_a_box(scene_class=CleanupFailsOnceScene, name='never-let-go')
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        scene.scene_manager.switch_to_scene(TakeoverScene())
+        with pytest.raises(RuntimeError, match='planted: the first cleanup'):
+            scene.scene_manager.switch_to_scene(Scene())
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert "still held after its scene cleaned up: InputBox 'never-let-go' of Clean" in str(
+            raised.value
+        )
+        assert 'taken after' not in str(raised.value)
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_forgotten_box_that_gains_the_focus_again_was_still_forgotten(self, game_input):
+        """It never let go in between, so nothing was taken."""
+        scene = scene_with_a_box(scene_class=ForgetfulScene, name='held-throughout')
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        scene.boxes[0].activate()
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert 'still held after its scene cleaned up' in str(raised.value)
+        assert 'taken after' not in str(raised.value)
+
+    def test_a_gone_scene_is_not_cleaned_up_a_second_time(self, game_input):
+        """No game does it, and a cleanup that can run only once would raise over the report."""
+        scene = scene_with_a_box(scene_class=CleanupFailsTwiceScene, name='late-box')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        scene.boxes[0].activate()
+
+        with pytest.raises(InputFocusLeftHeldError, match=r"InputBox 'late-box' of Cleanup"):
+            list(cleanup)
+
+        assert scene.cleanups_run == 1
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_failing_cleanup_and_the_focus_it_left_are_both_shown(self, game_input):
+        """One scene's cleanup raises as the test ends: the report still comes, over it."""
+        late = scene_with_a_box(scene_class=CarefulScene, name='late-box')
+        failing = scene_with_a_box(scene_class=CleanupAlwaysFailsScene, name='failing-box')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        late.boxes[0].activate()
+        failing.boxes[0].activate()
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert "InputBox 'late-box' of CarefulScene" in str(raised.value)
+        assert "InputBox 'failing-box' of CleanupAlwaysFailsScene" in str(raised.value)
+        assert repr(raised.value.__context__) == "RuntimeError('planted: failing-box')"
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_every_failing_cleanup_is_shown(self, game_input):
+        for name in ('first', 'second'):
+            scene = CleanupAlwaysFailsScene()
+            scene.boxes = [InputBox(x=1, y=1, width=50, height=20, name=name, parent=scene)]
+            scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        second = required(raised.value.__context__, what="the second scene's error")
+        assert str(second) == 'planted: second'
+        assert str(second.__context__) == 'planted: first'
+        assert held_input_focus_names() == []
+
+    def test_a_cleanup_that_fails_after_letting_go_fails_the_test_itself(self, game_input):
+        scene = scene_with_a_box(scene_class=CarefulScene, name='let-go')
+        scene.boxes[0].activate()
+
+        def let_go_then_fail():
+            scene.boxes[0].deactivate()
+            message = 'planted: after letting go'
+            raise RuntimeError(message)
+
+        scene.cleanup = let_go_then_fail
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        with pytest.raises(RuntimeError, match='planted: after letting go'):
+            list(cleanup)
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_cleanup_that_forgets_after_a_failed_switch_is_told_so(self, game_input):
+        """The scene is still active, so it is cleaned up again: that cleanup forgot the box."""
+        scene = scene_with_a_box(scene_class=ForgetfulScene, name='forgotten-box')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        failed_switch_from(scene=scene)
+        scene.boxes[0].activate()
+
+        with pytest.raises(InputFocusLeftHeldError) as raised:
+            list(cleanup)
+
+        assert "still held after its scene cleaned up: InputBox 'forgotten-box' of Forg" in str(
+            raised.value
+        )
+        assert 'taken after' not in str(raised.value)
+
+    def test_a_scene_still_active_after_a_failed_switch_may_hold_the_focus(self, game_input):
+        """It was cleaned up, but it is still the active one: the next switch cleans it up again."""
+        scene = scene_with_a_box(scene_class=CarefulScene, name='still-active')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        failed_switch_from(scene=scene)
+        scene.boxes[0].activate()
+
+        assert list(cleanup) == []
+
+        assert game_input.current_scenario() == game_input.scenario
+        # Why it may: what the game does next lets go of it
+        scene.boxes[0].activate()
+        scene.scene_manager.switch_to_scene(None)
+        assert held_input_focus_names() == []
+        assert game_input.current_scenario() == game_input.scenario
+
+    @pytest.mark.parametrize('ways_back', ['failed-switch', 'made-active-by-the-test'])
+    def test_a_scene_paused_after_an_earlier_cleanup_may_hold_the_focus(
+        self, game_input, ways_back
+    ):
+        """Waiting behind a takeover, it is cleaned up when it is left, whatever came before."""
+        scene = scene_with_a_box(scene_class=CarefulScene, name='paused-later')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        if ways_back == 'failed-switch':
+            failed_switch_from(scene=scene)
+        else:
+            switched_away_from(scene=scene)
+            scene.scene_manager.active_scene = scene
+        scene.boxes[0].activate()
+        scene.scene_manager.switch_to_scene(TakeoverScene())
+        assert scene.input_focus_holds_at_cleanup is None
+
+        assert list(cleanup) == []
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_stand_in_scene_made_from_the_class_is_read_like_a_scene(self, game_input, mocker):
+        """A spec mock knows no instance attribute, and answers any class one with a mock."""
+        stand_in = mocker.Mock(spec=Scene)
+        widget = Widget()
+        widget.parent = stand_in
+        gain_input_focus(holder=widget, delay=200)
+        stand_in.cleanup.side_effect = lambda: release_input_focus(holder=widget)
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+
+        assert list(cleanup) == []
+
+        stand_in.cleanup.assert_called_once_with()
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_scene_set_up_again_may_hold_the_focus(self, game_input):
+        """A dialog reopened, a scene returned to: its own cleanup lets go, as before."""
+        scene = scene_with_a_box(scene_class=CarefulScene, name='reopened')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        scene.scene_manager.switch_to_scene(scene)
+        scene.boxes[0].activate()
+
+        assert list(cleanup) == []
+
+        assert scene.cleanups_run == 2
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_scene_set_up_again_then_paused_may_hold_the_focus(self, game_input):
+        """Its earlier cleanup no longer counts, although it is not the active scene now."""
+        scene = scene_with_a_box(scene_class=CarefulScene, name='reopened-then-paused')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        scene.scene_manager.switch_to_scene(scene)
+        scene.boxes[0].activate()
+        scene.scene_manager.switch_to_scene(TakeoverScene())
+
+        assert list(cleanup) == []
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_real_dialogs_box_taking_the_focus_back_after_the_hand_back_fails(self, game_input):
+        """What the click on Cancel once did: its mouse-up focused the box of the dialog it left."""
+        game = Scene()
+        game.scene_manager.switch_to_scene(game)
+        dialog_scene = InputConfirmationDialogScene(previous_scene=game)
+        game.scene_manager.switch_to_scene(dialog_scene)
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        dialog_scene.dismiss()
+        game.scene_manager.switch_to_scene(game)
+        dialog_scene.dialog.input_box.activate()
+
+        with pytest.raises(
+            InputFocusLeftHeldError, match=r'taken after .*: InputBox .* of InputConfirmationDialog'
+        ):
+            list(cleanup)
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_scene_made_active_again_by_the_test_may_hold_the_focus(self, game_input):
+        scene = scene_with_a_box(scene_class=CarefulScene, name='made-active')
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        switched_away_from(scene=scene)
+        scene.scene_manager.active_scene = scene
+        scene.boxes[0].activate()
+
+        assert list(cleanup) == []
+
+        assert game_input.current_scenario() == game_input.scenario
+
+    def test_a_scene_waiting_behind_a_pause_screen_may_hold_the_focus(self, game_input):
+        """It is not active, but it was never cleaned up and comes back with no setup."""
+        scene = scene_with_a_box(scene_class=CarefulScene, name='waiting')
+        scene.boxes[0].activate()
+        cleanup = widgets_let_go_of_the_focus()
+        next(cleanup)
+        scene.scene_manager.switch_to_scene(TakeoverScene())
+
+        assert list(cleanup) == []
+
+        assert scene.cleanups_run == 1
+        assert game_input.current_scenario() == game_input.scenario
 
 
 class TestTextInputState:

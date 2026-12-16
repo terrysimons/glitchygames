@@ -30,6 +30,11 @@ from glitchygames.scenes.scene import JITTER_SAMPLE_BUFFER_MAX_SIZE
 from glitchygames.sources import advance_frame_clock
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.ui.input_settings import (
+    gain_input_focus,
+    input_focus_holds_begun,
+    release_input_focus,
+)
 from tests.display_canvas import CANVAS_PATTERN
 from tests.logged_messages import logged_message
 
@@ -2893,6 +2898,58 @@ class TestSceneManagerCleanupAndSetup:
         manager = SceneManager()
         manager.active_scene = None
         manager._cleanup_current_scene()  # Should not raise
+
+    def test_a_scene_knows_whether_the_manager_cleaned_it_up(self):
+        """Not until it is left, not while it waits behind a takeover, not once set up again."""
+
+        class PauseLikeScene(Scene):
+            PAUSES_PREVIOUS_SCENE = True
+
+        manager = SceneManager()
+        scene = Scene()
+        seen = [scene.input_focus_holds_at_cleanup is not None]
+        for next_scene in (scene, PauseLikeScene(), scene, Scene(), scene, PauseLikeScene()):
+            manager.switch_to_scene(next_scene)
+            seen.append(scene.input_focus_holds_at_cleanup is not None)
+        manager.switch_to_scene(None)
+        seen.append(scene.input_focus_holds_at_cleanup is not None)
+
+        #        built, active, paused, unpaused, left, set up again, paused, left while paused
+        assert seen == [False, False, False, False, True, False, False, True]
+
+    @pytest.mark.parametrize('cleanup_fails', [False, True], ids=['returns', 'raises'])
+    @pytest.mark.parametrize('paused', [False, True], ids=['active', 'paused'])
+    def test_a_cleanup_is_recorded_as_it_ends_even_if_it_raises(self, *, paused, cleanup_fails):
+        """The active scene's and the paused one's alike: a hold it began counts as before it."""
+
+        class PauseLikeScene(Scene):
+            PAUSES_PREVIOUS_SCENE = True
+
+        class FocusTakingScene(Scene):
+            def cleanup(self):
+                gain_input_focus(holder=self, delay=200)
+                release_input_focus(holder=self)
+                if cleanup_fails:
+                    message = 'planted'
+                    raise RuntimeError(message)
+
+        manager = SceneManager()
+        scene = FocusTakingScene()
+        manager.switch_to_scene(scene)
+        if paused:
+            manager.switch_to_scene(PauseLikeScene())
+            assert scene.input_focus_holds_at_cleanup is None
+        holds_before = input_focus_holds_begun()
+
+        expected = (
+            pytest.raises(RuntimeError, match='planted')
+            if cleanup_fails
+            else contextlib.nullcontext()
+        )
+        with expected:
+            manager.switch_to_scene(Scene())
+
+        assert scene.input_focus_holds_at_cleanup == holds_before + 1
 
     def test_setup_new_scene_calls_setup(self, mocker):
         """Test _setup_new_scene calls new scene setup."""

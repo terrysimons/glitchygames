@@ -74,6 +74,12 @@ from glitchygames.state import open_saves
 from glitchygames.supervision import PLAYBACK_KIND
 from glitchygames.tracing import read_trace_result
 from glitchygames.transitions import FadeTransition
+from glitchygames.ui.input_settings import (
+    gain_input_focus,
+    held_input_focus_names,
+    release_every_input_focus,
+    release_input_focus,
+)
 from tests.engine.test_game_engine import DELIBERATELY_IGNORED_EVENT_TYPES, DISPATCH_FIELDS
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 from tests.replay.playback_fixtures import (
@@ -417,6 +423,75 @@ class TestPlaybackScope:
             assert result.divergence.frame_number == TAMPERED_FRAME
             assert result.end_reason == 'diverged'
             assert outcome_reason(manager) == 'diverged'
+
+
+class FocusTakingCountingScene(CountingScene):
+    """A counting scene whose setup() takes the input focus and then raises, when asked to."""
+
+    FAILS_SETUP = False
+
+    @override
+    def setup(self: Self) -> None:
+        """Set up; when asked to, take the focus (as a dialog does), then fail.
+
+        Raises:
+            RuntimeError: While ``FAILS_SETUP`` is True.
+
+        """
+        super().setup()
+        if self.FAILS_SETUP:
+            gain_input_focus(holder=self, delay=200, text_input=True)
+            message = 'the played scene could not set up'
+            raise RuntimeError(message)
+
+    @override
+    def cleanup(self: Self) -> None:
+        """Let go of the focus, as a scene that takes it must."""
+        release_input_focus(holder=self)
+        super().cleanup()
+
+
+class TestAPlayedSceneWhoseSetupFails:
+    """It never became active, so nothing cleans it up: what it took must be given back."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason='a scene whose setup() raises is never cleaned up (record: the docstring)',
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', 'The demo playback could not start; the live game goes on'
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
+    @pytest.mark.draws_frames
+    def test_a_played_scene_whose_setup_fails_leaves_the_live_game_its_input_settings(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """The half-built scene took the focus: the live game gets its key repeat back.
+
+        Not fixed yet: bugs/2026-12-15-a-playback-scene-whose-setup-fails-keeps-the-input-focus.md.
+        """
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=FocusTakingCountingScene
+        )
+        with running_scene(FocusTakingCountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            repeat_before = pygame.key.get_repeat()
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            mocker.patch.object(FocusTakingCountingScene, 'FAILS_SETUP', new=True)
+            step(manager)
+            # Not an AssertionError, so the mark above excuses only what the record describes
+            if manager.playback_session is not None or manager.active_scene is not live_scene:
+                pytest.fail('the scope did not end into the live game')
+            held = held_input_focus_names()
+            repeat_after = pygame.key.get_repeat()
+            release_every_input_focus()
+            assert held == []
+            assert repeat_after == repeat_before
 
 
 class TestPlaybackErrors:

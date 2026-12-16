@@ -163,6 +163,18 @@
   reason (reset after the leaked-state guard's checks), and `test_the_text_input_script_types_and_submits`
   releases its own box.
 
+## Follow-up: a focus taken back after the hand-over (2026-12-15)
+
+- **Gap** (review of PR #385): `widgets_let_go_of_the_focus` ran a held widget's scene cleanup at
+  the test's end even when the scene manager had cleaned that scene up during the test. A widget
+  that took the focus back in between was released there and the test passed, though a game never
+  runs that second cleanup.
+- **Change**: the scene manager records on each scene how many holds of the focus had begun when
+  it cleaned the scene up (`Scene.input_focus_holds_at_cleanup`, None again at the next setup or
+  pause), so the fixture tells a widget that took the focus late from one the cleanup
+  forgot, and fails either, naming it and its scene. Tests: `tests/ui/test_input_settings.py`,
+  `TestAWidgetOfASceneThatIsGone`.
+
 ## Windows probe (2026-12-14, CircleCI job 7767)
 
 `loaded_sdl_library()` had no Windows route and returned None; the Windows wheel ships

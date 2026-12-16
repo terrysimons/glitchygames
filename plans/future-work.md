@@ -3781,3 +3781,11 @@ nothing in the suite triggers today:
   `sys.modules`; the put-back deletes `pkg.short` and later `from pkg import short` fails. Fix
   (the review's): delete only when `attribute == name.rpartition('.')[2]`; for an alias, rebind
   when `sys.modules` has the name, otherwise leave it and report.
+
+## A playback scene whose setup fails keeps the input focus (found 2026-12-15)
+
+- [ ] A scene whose `setup()` raises is never cleaned up. In a playback scope the live game goes on
+  with the key repeat and text input that scene took
+  (bugs/2026-12-15-a-playback-scene-whose-setup-fails-keeps-the-input-focus.md, with two fix
+  options; `TestAPlayedSceneWhoseSetupFails` in `tests/replay/test_playback_scope.py` is the strict
+  xfail to turn green).
