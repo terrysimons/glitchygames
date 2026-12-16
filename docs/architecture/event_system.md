@@ -91,6 +91,44 @@ flowchart TB
 | `APP_*` | `process_app_event()` | `AppEventManager` |
 | `TEXTEDITING`, `TEXTINPUT` | `process_text_event()` | none: passed to the scene manager (the active scene's `on_text_*_event`) |
 
+### Scenes change between events
+
+One event can call several of a scene's handlers: a key's release calls `on_key_up_event`, then
+`on_key_chord_up_event`; a mouse button's release calls the button's own handler, then
+`on_mouse_button_up_event`, then the drop after a drag. They all run on the scene that was active
+when the event began (`SceneManager.deliver_event`, which `GameEngine.process_events` delivers
+every event through, raw `process_event()` scenes included):
+
+- **`switch_to_scene` in an event handler waits until that event is over.** The code after the call,
+  and the event's other handlers, still see the old scene as `scene_manager.active_scene`. Don't
+  write code after it that expects the new scene:
+
+    ```python
+    def on_key_up_event(self, event):
+        self.scene_manager.switch_to_scene(next_level)
+        self.scene_manager.active_scene  # still this scene, not next_level
+    ```
+
+  The frame's next event goes to the new scene. Work the new scene needs belongs in its own
+  `setup()`.
+- **Asked for twice in one event, the last switch wins.** The earlier scene is never set up (a debug
+  record names both).
+- **A handler that raises after asking drops the switch**, and nothing is left for the next event.
+  If the new scene's `setup()` raises, the error comes out of the engine's event loop, so a
+  `try` around `switch_to_scene` in a handler does not catch it.
+- **Outside an event it switches at once**: in `dt_tick`, or in code that runs outside the frame.
+- **`next_scene` switches at the end of the frame, with one exception.** A takeover (below) that
+  hands back to the scene waiting behind it does so as the event that closed it ends, so the
+  frame's later events reach that scene: a quick Escape that closes a dialog cannot also quit the
+  game (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
+  Asked for in `dt_tick`, it happens after the frame's first event, or at the frame's end if none
+  arrives. Opening a takeover always waits for the frame's end, because the pause screen shows that
+  frame's picture.
+
+One call still reaches the old scene after a switch: the mouse manager remembers the sprite under
+the pointer, so the next motion calls that old sprite's `on_mouse_unfocus_event`. A to-do in
+plans/future-work.md.
+
 ### What a scene handed back after a takeover receives
 
 Events go to the active scene only. A takeover scene (one with `PAUSES_PREVIOUS_SCENE = True`:
@@ -3014,7 +3052,9 @@ flowchart LR
 ### Scene transitions in Bitmappy
 
 The `active_scene` pointer determines which scene receives all events. A scene
-asks for a switch by setting `self.next_scene`; after the frame, the SceneManager
+asks for a switch by setting `self.next_scene`; after the frame (or, for a dialog going back to
+the scene it paused, right after the event that closed it: see
+[Scenes change between events](#scenes-change-between-events)), the SceneManager
 calls `switch_to_scene(next_scene)`, which:
 
 1. Calls `cleanup()` on the current scene

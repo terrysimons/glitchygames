@@ -4972,29 +4972,39 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 self.process_sprite_spawn_event(pygame_event)
                 continue
 
-            # Support scenes processing pygame raw events, bypassing
-            # the glitchygames.engine event processing altogether. The scene manager's active
-            # scene is the only one: the engine keeps no copy that could go stale
-            raw_event_handler = getattr(self.scene_manager.active_scene, 'process_event', None)
-            if raw_event_handler is not None:
-                raw_event_handler(pygame_event)
-                continue
-
-            event = events.HashableEvent.from_pygame(pygame_event)
-
-            # Decided per event: a type missing from the map is unhandled
-            event_was_handled = False
-            if event.type in self.event_handlers:
-                event_was_handled = bool(self.event_handlers[event.type](event))
-
-            # If an event is not in the event handler map, or the function
-            # called didn't handle the event in question, we'll process it
-            # as an unimplemented event
-            if not event_was_handled:
-                self.process_unimplemented_event(event)
+            # Scenes change between events, never during one
+            if not self.scene_manager.deliver_event(
+                deliver=self._dispatch_event, event=pygame_event
+            ):
                 every_event_was_handled = False
 
         return dispatched_event_count > 0 and every_event_was_handled
+
+    def _dispatch_event(self: Self, pygame_event: pygame.event.Event) -> bool:
+        """Send one event to its handlers: the active scene's, through the event's manager.
+
+        Args:
+            pygame_event: The event, as pygame gave it.
+
+        Returns:
+            bool: True if the event was handled (a raw-event scene's always is).
+
+        """
+        # Support scenes processing pygame raw events, bypassing
+        # the glitchygames.engine event processing altogether. The scene manager's active
+        # scene is the only one: the engine keeps no copy that could go stale
+        raw_event_handler = getattr(self.scene_manager.active_scene, 'process_event', None)
+        if raw_event_handler is not None:
+            raw_event_handler(pygame_event)
+            return True
+
+        event = events.HashableEvent.from_pygame(pygame_event)
+
+        # A type missing from the map is unhandled, as is one whose handler did not handle it
+        if event.type in self.event_handlers and self.event_handlers[event.type](event):
+            return True
+        self.process_unimplemented_event(event)
+        return False
 
     def _pump_events(self: Self) -> list[pygame.event.Event]:
         """Take the next batch from the active sources' event pump: the one place it is read.

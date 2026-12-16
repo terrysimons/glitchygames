@@ -431,9 +431,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self.active_scene: Scene | None = None
         self.next_scene: Scene | None = self.active_scene
         self.previous_scene: Scene | None = self.active_scene
-        # The scene behind the pause screen (Scene.PAUSES_PREVIOUS_SCENE): still set up, never
-        # cleaned up while it waits; cleaned up once if it is left without being unpaused
-        self._paused_scene: Scene | None = None
+        self._initialize_scene_switching()
         self.quit_requested: bool = False
         # Frames finished this run; the doors' end_frame receives each frame's number
         self.frame_number: int = 0
@@ -506,6 +504,16 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         # Mark as initialized to prevent re-initialization
         self._initialized = True
+
+    def _initialize_scene_switching(self: Self) -> None:
+        """Make the scene switching state (``__init__``): what waits, and what an event asked."""
+        # The scene behind the pause screen (Scene.PAUSES_PREVIOUS_SCENE): still set up, never
+        # cleaned up while it waits; cleaned up once if it is left without being unpaused
+        self._paused_scene: Scene | None = None
+        # Whether an event is being delivered (deliver_event), and the switch asked for during it:
+        # the scene in a tuple, because None is a scene to switch to (it ends the run)
+        self._delivering_event: bool = False
+        self._switch_asked_for_in_event: tuple[Scene | None] | None = None
 
     def _initialize_supervision(self: Self) -> None:
         """Make the supervision state (``__init__``): supervisors, handlers, control events."""
@@ -1782,7 +1790,17 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
     @override
     def switch_to_scene(self: Self, next_scene: SceneInterface | None) -> None:
-        """Switch to the next scene.
+        """Switch to the next scene: at once, or, inside an event handler, once the event is over.
+
+        Scenes change between events, never during one, so all of an event's handlers run on the
+        scene it began on (``deliver_event``). In an event handler this only asks for the switch:
+        the code after the call, and the event's other handlers, still see the old scene as
+        ``active_scene``, and the next event goes to the new one. Asked for twice in one event,
+        the last wins, and the earlier scene is never set up (asking for the active scene last
+        stays on it). A handler that raises after asking drops the switch. What the switch itself
+        raises (the new scene's ``setup``) comes out of the engine's event loop, not of this call.
+
+        Anywhere else (``dt_tick``, code outside the frame) it switches before it returns.
 
         The parameter keeps SceneInterface's signature, but the active scene must be a Scene
         (or None, which ends the run): the engine reads the attributes Scene declares.
@@ -1792,6 +1810,15 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         scene = required_scene(next_scene=next_scene)
+        if self._delivering_event:
+            if self._switch_asked_for_in_event is not None:
+                self.log.debug(
+                    'Switching to scene "%s" replaces "%s", asked for in the same event',
+                    scene,
+                    *self._switch_asked_for_in_event,
+                )
+            self._switch_asked_for_in_event = (scene,)
+            return
         if scene != self.active_scene:
             self.screen_shake.clear()  # Pause, game over and direct switches never inherit a shake
             self.rumble.clear_sustained()  # ...nor leave a controller buzzing
@@ -3067,6 +3094,65 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # Engine-owned, so a dt_tick override that skips super() still has game time
         active_scene.advance_game_time(seconds=scene_dt)
         active_scene.dt_tick(scene_dt)
+
+    def deliver_event[EventType](
+        self: Self, *, deliver: Callable[[EventType], bool], event: EventType
+    ) -> bool:
+        """Deliver one event to the active scene, then change scenes if it asked to.
+
+        ``GameEngine.process_events`` delivers every event of the frame through here. A manager
+        sends one event to several scene handlers (a release, then its chord), each looked up on
+        the active scene, so two rules hold (docs/architecture/event_system.md):
+
+        - Scenes change between events, never during one: a ``switch_to_scene`` call in a handler
+          is kept until the event is over, and made here.
+        - A takeover that asked (``next_scene``) to hand back to the scene waiting behind it does
+          so here, not at the frame's end, so the frame's later events reach that scene. Every
+          other ``next_scene`` waits for the frame's end: a pause screen needs its picture.
+
+        When delivering raises, the error goes on unchanged, with no switch made and none left for
+        the next event. An event delivered while another still is (a handler that has the engine
+        process events) belongs to the outer one, whose end makes the switch.
+
+        Args:
+            deliver: Runs the event's handlers; returns whether the event was handled.
+            event: The event.
+
+        Returns:
+            What ``deliver`` returned.
+
+        """
+        if self._delivering_event:
+            return deliver(event)
+        self._delivering_event = True
+        try:
+            was_handled = deliver(event)
+        finally:
+            # Before any switch: one that raises must not leave the next event a switch to make
+            self._delivering_event = False
+            switch_asked_for, self._switch_asked_for_in_event = (
+                self._switch_asked_for_in_event,
+                None,
+            )
+        if switch_asked_for is not None:
+            self.switch_to_scene(*switch_asked_for)
+        self._hand_back_to_paused_scene()
+        return was_handled
+
+    def _hand_back_to_paused_scene(self: Self) -> None:
+        """Switch to the scene waiting behind the active takeover, if the takeover asked to.
+
+        A transition goes first, as it does at the frame's end: one asked for replaces the plain
+        switch, and one running is not cut off.
+        """
+        if (
+            self._paused_scene is not None
+            and self.active_scene is not None
+            and self.active_scene.next_scene is self._paused_scene
+            and self._pending_transition is None
+            and self._active_transition is None
+        ):
+            self.switch_to_scene(self._paused_scene)
 
     def _process_events(self) -> None:
         """Process game engine events."""
@@ -5008,6 +5094,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     @property
     def next_scene(self: Self) -> Scene | None:
         """The scene to switch to at the end of this frame; None: stay (never self).
+
+        One switch comes sooner: a takeover handing back to the scene waiting behind it does so
+        as the current event ends (or the frame's next one), so the frame's later events reach
+        that scene (``SceneManager.deliver_event``).
 
         Set to a scene that takes over and hands this one back (``PAUSES_PREVIOUS_SCENE``: the
         pause screen ``pause()`` asks for, a dialog scene), it makes this scene wait behind it:

@@ -1,0 +1,801 @@
+"""One event stays with one scene, and a closing takeover hands back right after its event.
+
+Two rules (``SceneManager.deliver_event``, docs/architecture/event_system.md):
+
+- **Scenes change between events, never during one.** A manager sends one event to several scene
+  handlers (a release, then its chord), each looked up on the active scene. ``switch_to_scene``
+  called inside one of them waits until the event is over, so they all run on one scene
+  (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+- **A takeover that asked to hand back does so as that event ends**, not at the frame's end, so the
+  frame's later events reach the scene it hands back to
+  (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
+
+Real scenes run on the real SceneManager through the harness engine's frame loop, and the events
+are real posted ones.
+"""
+
+import logging
+from typing import TYPE_CHECKING, Any, Self, override
+
+import pygame
+import pytest
+
+from glitchygames.checks import required
+from glitchygames.replay.tools.golden_traces import GoldenTraceSceneManager
+from glitchygames.scenes import Scene
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
+from glitchygames.sprites import Sprite
+from glitchygames.transitions import FadeTransition
+from glitchygames.ui.dialogs import (
+    DeleteAnimationDialogScene,
+    DeleteFrameDialogScene,
+    InputConfirmationDialogScene,
+    LoadDialogScene,
+    NewCanvasDialogScene,
+    SaveDialogScene,
+)
+from tests.input.stand_in_devices import STAND_IN_STICK
+from tests.scenes.builtin_scenes.test_builtin_scenes_handle_every_event import (
+    EVENT_CASES,
+    GAME_EVENT_SUBTYPE,
+    _before,
+    _drag_then_drop,
+    _event,
+)
+from tests.scenes.builtin_scenes.test_pause_screen import (
+    WALK_ACTION,
+    DeviceTolerantGame,
+    HeldInputGame,
+    _confirmation_dialog,
+    _left_mouse_button,
+    _posted_key,
+    _space,
+    _start_held_input_game,
+)
+from tests.world.test_frame_integration import step
+from tests.world.test_transition_input import step_until_transition_ends
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from glitchygames.engine import GameEngine
+    from glitchygames.events.base import KeyEvent, MouseButtonEvent
+    from glitchygames.input.input_devices import InputDevice
+
+# Every handler an event can reach a scene through, from the base scene
+SCENE_HANDLERS = tuple(
+    sorted(name for name in dir(Scene) if name.startswith('on_') and name.endswith('_event'))
+)
+# The one handler call that may leave the scene an event belongs to: the mouse manager keeps the
+# sprite under the pointer past a scene switch, so the next motion tells that old sprite it lost
+# the focus. A known neighbor of this defect, not fixed (plans/future-work.md, "Mouse focus
+# outlives a scene switch"); fixing it removes this exception, and
+# test_the_old_sprite_is_told_it_lost_the_focus_by_the_next_event fails until it is removed
+OLD_SPRITE_LOSES_FOCUS = 'sprite.on_mouse_unfocus_event'
+
+
+class Journal:
+    """What the recording scenes' handlers were called, in order, and a switch to make there."""
+
+    def __init__(self) -> None:
+        """Start empty, with no switch planted."""
+        self.calls: list[tuple[str, str]] = []
+        self.switch_at_call: int | None = None
+        self.switch_target: Scene | None = None
+
+    def note(self, *, scene: RecordingScene, handler_name: str) -> None:
+        """Note one handler call; make the planted switch if this is its place."""
+        call_number = len(self.calls)
+        self.calls.append((scene.label, handler_name))
+        if call_number == self.switch_at_call:
+            scene.scene_manager.switch_to_scene(self.switch_target)
+
+    def start_over(self, *, switch_at_call: int | None, switch_target: Scene | None) -> None:
+        """Forget the calls, and plant a switch in the handler call with this number."""
+        self.calls.clear()
+        self.switch_at_call = switch_at_call
+        self.switch_target = switch_target
+
+
+class RecordingScene(Scene):
+    """A scene whose every event handler notes its call (``recording_handlers`` sets them)."""
+
+    NAME = 'Recording'
+    VERSION = '1.0'
+
+    def __init__(self: Self, *, label: str, journal: Journal, options: dict[str, Any]) -> None:
+        """Keep the label and journal, with a sprite in the corner the events point at."""
+        super().__init__(options=options)
+        self.label = label
+        self.journal = journal
+        self.background_color = (20, 60, 90)
+        self.spot = FocusSprite(scene=self)
+
+    @override
+    def on_input_device_added(self: Self, *, device: InputDevice) -> None:
+        """Note the call."""
+        self.journal.note(scene=self, handler_name='on_input_device_added')
+
+    @override
+    def on_input_device_removed(self: Self, *, device: InputDevice) -> None:
+        """Note the call."""
+        self.journal.note(scene=self, handler_name='on_input_device_removed')
+
+
+class FocusSprite(Sprite):
+    """A sprite under the pointer that notes when the mouse moves over it, comes and goes."""
+
+    def __init__(self: Self, *, scene: RecordingScene) -> None:
+        """Cover the window's corner."""
+        super().__init__(x=0, y=0, width=60, height=60, groups=scene.all_sprites)
+        self.recording_scene = scene
+        self.image.fill((200, 30, 30))
+
+    def _note(self: Self, handler_name: str) -> None:
+        self.recording_scene.journal.note(
+            scene=self.recording_scene, handler_name=f'sprite.{handler_name}'
+        )
+
+    @override
+    def on_mouse_motion_event(self: Self, event: Any) -> None:
+        """Note the call."""
+        self._note('on_mouse_motion_event')
+
+    @override
+    def on_mouse_focus_event(self: Self, event: Any, entering_focus: Any) -> None:
+        """Note the call."""
+        self._note('on_mouse_focus_event')
+
+    @override
+    def on_mouse_unfocus_event(self: Self, event: Any, leaving_focus: Any = None) -> None:
+        """Note the call (the mouse manager passes only the event)."""
+        self._note('on_mouse_unfocus_event')
+
+
+def _noting_handler(handler_name: str) -> Callable[..., None]:
+    """Return a scene handler that only notes its call.
+
+    Returns:
+        The handler.
+
+    """
+
+    def handler(scene: RecordingScene, *_arguments: object, **_keywords: object) -> None:
+        scene.journal.note(scene=scene, handler_name=handler_name)
+
+    return handler
+
+
+@pytest.fixture
+def recording_handlers(mocker):
+    """Make every event handler of RecordingScene note its call, whatever the family."""
+    for handler_name in SCENE_HANDLERS:
+        mocker.patch.object(RecordingScene, handler_name, new=_noting_handler(handler_name))
+
+
+@pytest.fixture
+def isolated_scene_manager(mocker, tmp_path):
+    """Give each test a fresh harness SceneManager and its own save directory.
+
+    Yields:
+        GoldenTraceSceneManager: The fresh scene manager.
+
+    """
+    mocker.patch(
+        'glitchygames.state.manager.get_save_directory',
+        side_effect=lambda app_name: tmp_path / app_name,
+    )
+    yield GoldenTraceSceneManager.install()
+    GoldenTraceSceneManager.uninstall()
+    pygame.event.clear()
+
+
+def _two_recording_scenes(
+    scene_manager: GoldenTraceSceneManager,
+) -> tuple[Journal, RecordingScene, RecordingScene]:
+    """Make the recording scene labeled 'first' active, with one labeled 'second' to switch to.
+
+    Returns:
+        The journal both write to, and the two scenes.
+
+    """
+    game = _start_held_input_game(scene_manager, game_class=DeviceTolerantGame)
+    scene_manager.register_game_event(event_type=GAME_EVENT_SUBTYPE, callback=lambda _: None)
+    journal = Journal()
+    first = RecordingScene(label='first', journal=journal, options=game.options)
+    second = RecordingScene(label='second', journal=journal, options=game.options)
+    scene_manager.switch_to_scene(first)
+    step(scene_manager)
+    return journal, first, second
+
+
+def _calls_of_one_event(
+    *, posted: tuple[pygame.event.Event, ...], event_number: int, switch_at_call: int | None
+) -> tuple[list[tuple[str, str]], Scene | None]:
+    """Run a fresh game up to one event, and return the handler calls that event makes.
+
+    Args:
+        posted: The events of the case, in order.
+        event_number: Which of them is looked at; those before it run in the frame before.
+        switch_at_call: The handler call that switches to the second scene (None: none does).
+
+    Returns:
+        The calls as (scene label, handler name), and the scene active after the event's frame.
+
+    """
+    GoldenTraceSceneManager.uninstall()
+    scene_manager = GoldenTraceSceneManager.install()
+    journal, _first, second = _two_recording_scenes(scene_manager)
+    step(scene_manager, *_before(posted[0].type), *posted[:event_number])
+    journal.start_over(switch_at_call=switch_at_call, switch_target=second)
+    step(scene_manager, posted[event_number])
+    return list(journal.calls), scene_manager.active_scene
+
+
+class TestOneEventStaysWithOneScene:
+    """Rule 1: scenes change between events, never during one."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('posted', EVENT_CASES)
+    @pytest.mark.usefixtures('isolated_scene_manager', 'recording_handlers')
+    def test_a_switch_in_any_handler_leaves_the_event_with_its_scene(self, posted):
+        """Every event type, button, drag and drop: a switch planted in each handler in turn.
+
+        The event's handlers are the same calls, on the same scene, as when nothing switches;
+        the second scene is active once the event is over. The types are the engine's own
+        (``test_the_event_types_are_the_engines_handler_map`` holds EVENT_CASES to its map).
+        """
+        for event_number in range(len(posted)):
+            undisturbed, _active = _calls_of_one_event(
+                posted=posted, event_number=event_number, switch_at_call=None
+            )
+            assert {label for label, _handler_name in undisturbed} <= {'first'}
+            for switch_at_call in range(len(undisturbed)):
+                calls, active_scene = _calls_of_one_event(
+                    posted=posted, event_number=event_number, switch_at_call=switch_at_call
+                )
+
+                assert calls == undisturbed, f'switching in {undisturbed[switch_at_call]}'
+                assert isinstance(active_scene, RecordingScene)
+                assert active_scene.label == 'second'
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('posted', 'expected_handlers'),
+        [
+            pytest.param(
+                (_event(pygame.KEYUP),), {'on_key_up_event', 'on_key_chord_up_event'}, id='key-up'
+            ),
+            pytest.param(
+                _drag_then_drop(1),
+                {
+                    'on_left_mouse_button_up_event',
+                    'on_mouse_button_up_event',
+                    'on_mouse_drop_event',
+                    'on_left_mouse_drop_event',
+                },
+                id='drop',
+            ),
+            pytest.param(
+                (_event(pygame.JOYDEVICEREMOVED),),
+                {'on_joy_device_removed_event', 'on_input_device_removed'},
+                id='device-removed',
+            ),
+        ],
+    )
+    @pytest.mark.usefixtures('isolated_scene_manager', 'recording_handlers')
+    def test_the_invariant_sees_events_with_several_handlers(self, posted, expected_handlers):
+        """The invariant's recording is not empty: these events do reach several handlers."""
+        calls, _active = _calls_of_one_event(
+            posted=posted, event_number=len(posted) - 1, switch_at_call=None
+        )
+
+        assert expected_handlers <= {handler_name for _label, handler_name in calls}
+
+    @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('recording_handlers')
+    def test_the_old_sprite_is_told_it_lost_the_focus_by_the_next_event(
+        self, isolated_scene_manager
+    ):
+        """The named exception, exactly: the next motion reaches one handler of the old scene."""
+        journal, _first, second = _two_recording_scenes(isolated_scene_manager)
+        step(isolated_scene_manager, _event(pygame.MOUSEMOTION))
+        journal.start_over(switch_at_call=0, switch_target=second)
+        step(isolated_scene_manager, _event(pygame.KEYUP))
+        journal.start_over(switch_at_call=None, switch_target=None)
+
+        step(isolated_scene_manager, _event(pygame.MOUSEMOTION))
+
+        of_the_old_scene = [handler for label, handler in journal.calls if label == 'first']
+        assert of_the_old_scene == [OLD_SPRITE_LOSES_FOCUS]
+        assert ('second', 'on_mouse_motion_event') in journal.calls
+
+    @pytest.mark.draws_frames
+    def test_code_after_the_switch_still_sees_the_old_scene(self, isolated_scene_manager):
+        """Inside a handler the switch has not happened yet; after the event it has."""
+        seen: list[Scene | None] = []
+
+        class SwitchesOnAKey(Scene):
+            @override
+            def on_key_down_event(self: Self, event: KeyEvent) -> None:
+                self.scene_manager.switch_to_scene(target)
+                seen.append(self.scene_manager.active_scene)
+
+        game = _start_held_input_game(isolated_scene_manager)
+        target = Scene(options=game.options)
+        switching = SwitchesOnAKey(options=game.options)
+        isolated_scene_manager.switch_to_scene(switching)
+
+        step(isolated_scene_manager, _space(pygame.KEYDOWN))
+
+        assert seen == [switching]
+        assert isolated_scene_manager.active_scene is target
+
+    @pytest.mark.draws_frames
+    def test_a_raw_event_scene_also_switches_between_events(self, isolated_scene_manager):
+        """A scene with ``process_event`` is active until its event is over, then never again."""
+        seen: list[tuple[int, Scene | None]] = []
+
+        class RawEventScene(Scene):
+            def process_event(self: Self, event: pygame.event.Event) -> None:
+                self.scene_manager.switch_to_scene(target)
+                seen.append((event.type, self.scene_manager.active_scene))
+
+        game = _start_held_input_game(isolated_scene_manager)
+        target = Scene(options=game.options)
+        raw_event_scene = RawEventScene(options=game.options)
+        isolated_scene_manager.switch_to_scene(raw_event_scene)
+
+        step(isolated_scene_manager, _space(pygame.KEYDOWN), _left_mouse_button(pygame.MOUSEMOTION))
+
+        assert seen == [(pygame.KEYDOWN, raw_event_scene)]
+        assert isolated_scene_manager.active_scene is target
+
+    @pytest.mark.draws_frames
+    def test_a_scene_switched_to_in_a_device_handler_learns_of_the_device(
+        self, isolated_scene_manager
+    ):
+        """It is set up after the registry followed the event, so it sees the devices left."""
+        devices_at_setup: list[set[int | None]] = []
+        told_to_the_old_scene: list[int | None] = []
+
+        class DeviceListingScene(Scene):
+            @override
+            def setup(self: Self) -> None:
+                super().setup()
+                devices_at_setup.append({device.instance_id for device in self.input_devices})
+
+        class LeavesWhenAStickGoes(Scene):
+            @override
+            def on_joy_device_removed_event(self: Self, event: Any) -> None:
+                self.scene_manager.switch_to_scene(DeviceListingScene(options=self.options))
+
+            @override
+            def on_input_device_removed(self: Self, *, device: InputDevice) -> None:
+                told_to_the_old_scene.append(device.instance_id)
+
+        game = _start_held_input_game(isolated_scene_manager)
+        if STAND_IN_STICK.instance_id not in game.device_ids:
+            pytest.fail('The stand-in stick was never plugged in')
+        isolated_scene_manager.switch_to_scene(LeavesWhenAStickGoes(options=game.options))
+
+        step(isolated_scene_manager, _event(pygame.JOYDEVICEREMOVED))
+
+        assert len(devices_at_setup) == 1
+        assert STAND_IN_STICK.instance_id not in devices_at_setup[0]
+        assert told_to_the_old_scene == [STAND_IN_STICK.instance_id]
+
+    @pytest.mark.draws_frames
+    def test_a_takeover_opened_at_once_inside_a_release(self, isolated_scene_manager):
+        """The game gets that release once from each handler, not again at the hand-back."""
+
+        class PausesAtOnceOnARelease(HeldInputGame):
+            @override
+            def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+                super().on_left_mouse_button_up_event(event)
+                self.scene_manager.switch_to_scene(PauseScene(options=self.options))
+
+        game = _start_held_input_game(isolated_scene_manager, game_class=PausesAtOnceOnARelease)
+        step(isolated_scene_manager, _left_mouse_button(pygame.MOUSEBUTTONDOWN))
+        step(isolated_scene_manager, _left_mouse_button(pygame.MOUSEBUTTONUP))
+        if not isinstance(isolated_scene_manager.active_scene, PauseScene):
+            pytest.fail('The release never paused the game')
+
+        game.unpause()
+        step(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is game
+        assert game.mouse_releases_by_handler == [('left', 1), ('generic', 1)]
+        assert game.mouse_buttons_held == set()
+
+
+class SetupCountingScene(Scene):
+    """A scene to switch to that counts its setups, and can fail in one."""
+
+    def __init__(self: Self, *, options: dict[str, Any], failure: Exception | None = None) -> None:
+        """Count from zero; ``failure`` is raised by every setup."""
+        super().__init__(options=options)
+        self.setup_count = 0
+        self.failure = failure
+
+    @override
+    def setup(self: Self) -> None:
+        """Count, then fail if asked to."""
+        super().setup()
+        self.setup_count += 1
+        if self.failure is not None:
+            raise self.failure
+
+
+class KeyActionScene(Scene):
+    """A scene that runs the test's action on each key press, and counts the releases it gets."""
+
+    def __init__(self: Self, *, options: dict[str, Any]) -> None:
+        """Do nothing on a key until the test sets ``action``."""
+        super().__init__(options=options)
+        self.action: Callable[[], None] = lambda: None
+        self.released_keys: list[int] = []
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Run the action."""
+        self.action()
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """Note the key."""
+        self.released_keys.append(event.key)
+
+
+def _key_action_scene(scene_manager: GoldenTraceSceneManager) -> KeyActionScene:
+    """Make a KeyActionScene active.
+
+    Returns:
+        The scene.
+
+    """
+    game = _start_held_input_game(scene_manager)
+    scene = KeyActionScene(options=game.options)
+    scene_manager.switch_to_scene(scene)
+    return scene
+
+
+class TestAskingForASwitch:
+    """What ``switch_to_scene`` does during an event, outside one, and when something fails."""
+
+    @pytest.mark.draws_frames
+    def test_outside_an_event_it_switches_at_once(self, isolated_scene_manager):
+        """A direct call, and one in ``dt_tick``, are no event: the next line sees the new scene."""
+        seen: list[Scene | None] = []
+
+        class SwitchesInItsTick(Scene):
+            @override
+            def dt_tick(self: Self, dt: float) -> None:
+                self.scene_manager.switch_to_scene(target)
+                seen.append(self.scene_manager.active_scene)
+
+        game = _start_held_input_game(isolated_scene_manager)
+        target = Scene(options=game.options)
+        ticking = SwitchesInItsTick(options=game.options)
+
+        isolated_scene_manager.switch_to_scene(ticking)
+        assert isolated_scene_manager.active_scene is ticking
+        step(isolated_scene_manager)
+
+        assert seen == [target]
+
+    @pytest.mark.draws_frames
+    def test_the_last_switch_asked_for_wins(self, isolated_scene_manager, caplog):
+        """The earlier target is never set up; a debug record names both."""
+        scene = _key_action_scene(isolated_scene_manager)
+        earlier = SetupCountingScene(options=scene.options)
+        later = SetupCountingScene(options=scene.options)
+
+        def ask_twice() -> None:
+            isolated_scene_manager.switch_to_scene(earlier)
+            isolated_scene_manager.switch_to_scene(later)
+
+        scene.action = ask_twice
+        with caplog.at_level(logging.DEBUG, logger=isolated_scene_manager.log.name):
+            step(isolated_scene_manager, _space(pygame.KEYDOWN))
+
+        assert isolated_scene_manager.active_scene is later
+        assert (earlier.setup_count, later.setup_count) == (0, 1)
+        replaced = [
+            record
+            for record in caplog.records
+            if record.levelno == logging.DEBUG and record.args == (later, earlier)
+        ]
+        assert len(replaced) == 1
+
+    @pytest.mark.draws_frames
+    def test_asking_for_the_active_scene_last_stays(self, isolated_scene_manager):
+        scene = _key_action_scene(isolated_scene_manager)
+        earlier = SetupCountingScene(options=scene.options)
+
+        def ask_then_stay() -> None:
+            isolated_scene_manager.switch_to_scene(earlier)
+            isolated_scene_manager.switch_to_scene(scene)
+
+        scene.action = ask_then_stay
+        step(isolated_scene_manager, _space(pygame.KEYDOWN))
+
+        assert isolated_scene_manager.active_scene is scene
+        assert earlier.setup_count == 0
+
+    @pytest.mark.draws_frames
+    def test_asking_for_no_scene_waits_for_the_events_end_too(self, isolated_scene_manager):
+        """None ends the run; the rest of the event still has its scene."""
+        scene = _key_action_scene(isolated_scene_manager)
+        seen: list[Scene | None] = []
+
+        def ask_for_none() -> None:
+            isolated_scene_manager.switch_to_scene(None)
+            seen.append(isolated_scene_manager.active_scene)
+
+        scene.action = ask_for_none
+        pygame.event.post(_space(pygame.KEYDOWN))
+        _engine_of(isolated_scene_manager).process_events()
+
+        assert seen == [scene]
+        assert isolated_scene_manager.active_scene is None
+
+    @pytest.mark.draws_frames
+    def test_the_wrong_type_raises_at_the_call(self, isolated_scene_manager):
+        """The error names the handler that asked, not the engine's event loop."""
+        scene = _key_action_scene(isolated_scene_manager)
+        raised_in_the_handler: list[TypeError] = []
+        not_a_scene: Any = object()
+
+        def ask_for_no_scene() -> None:
+            with pytest.raises(TypeError) as raised:
+                isolated_scene_manager.switch_to_scene(not_a_scene)
+            raised_in_the_handler.append(raised.value)
+
+        scene.action = ask_for_no_scene
+        step(isolated_scene_manager, _space(pygame.KEYDOWN))
+
+        assert len(raised_in_the_handler) == 1
+        assert isolated_scene_manager.active_scene is scene
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('error', [RuntimeError('planted'), KeyboardInterrupt(), SystemExit(3)])
+    def test_a_handler_that_raises_after_asking_leaves_nothing_behind(
+        self, isolated_scene_manager, error
+    ):
+        """The error gets out unchanged, no scene is set up, and the next event is ordinary."""
+        scene = _key_action_scene(isolated_scene_manager)
+        target = SetupCountingScene(options=scene.options)
+
+        def ask_then_raise() -> None:
+            isolated_scene_manager.switch_to_scene(target)
+            raise error
+
+        scene.action = ask_then_raise
+        pygame.event.post(_space(pygame.KEYDOWN))
+        with pytest.raises(type(error)) as raised:
+            _engine_of(isolated_scene_manager).process_events()
+
+        assert raised.value is error
+        assert isolated_scene_manager.active_scene is scene
+        step(isolated_scene_manager, _space(pygame.KEYUP))
+        assert scene.released_keys == [pygame.K_SPACE]
+        assert isolated_scene_manager.active_scene is scene
+        assert target.setup_count == 0
+        # No event is being delivered any more: a switch is immediate again
+        isolated_scene_manager.switch_to_scene(target)
+        assert isolated_scene_manager.active_scene is target
+
+    @pytest.mark.draws_frames
+    def test_a_switch_that_fails_is_not_tried_again(self, isolated_scene_manager):
+        """The target's setup raises: the error gets out, as from a direct switch, once."""
+        scene = _key_action_scene(isolated_scene_manager)
+        failure = RuntimeError('the setup failed')
+        failing = SetupCountingScene(options=scene.options, failure=failure)
+        scene.action = lambda: isolated_scene_manager.switch_to_scene(failing)
+        pygame.event.post(_space(pygame.KEYDOWN))
+        with pytest.raises(RuntimeError) as raised:
+            _engine_of(isolated_scene_manager).process_events()
+        assert raised.value is failure
+
+        step(isolated_scene_manager, _space(pygame.KEYUP))
+
+        assert failing.setup_count == 1
+        assert isolated_scene_manager.active_scene is scene
+        following = SetupCountingScene(options=scene.options)
+        isolated_scene_manager.switch_to_scene(following)
+        assert isolated_scene_manager.active_scene is following
+
+    @pytest.mark.draws_frames
+    def test_only_the_outermost_event_makes_the_switch(self, isolated_scene_manager):
+        """A handler that has the engine process events itself: the outer event keeps its scene."""
+        scene = _key_action_scene(isolated_scene_manager)
+        target = SetupCountingScene(options=scene.options)
+        seen: list[Scene | None] = []
+
+        def process_a_release_inside() -> None:
+            scene.action = lambda: isolated_scene_manager.switch_to_scene(target)
+            pygame.event.post(_posted_key(event_type=pygame.KEYDOWN, key=pygame.K_RIGHT))
+            _engine_of(isolated_scene_manager).process_events()
+            seen.append(isolated_scene_manager.active_scene)
+
+        scene.action = process_a_release_inside
+        step(isolated_scene_manager, _space(pygame.KEYDOWN))
+
+        assert seen == [scene]
+        assert isolated_scene_manager.active_scene is target
+        assert target.setup_count == 1
+
+
+def _engine_of(scene_manager: GoldenTraceSceneManager) -> GameEngine:
+    return required(scene_manager.game_engine, what="the scene manager's engine")
+
+
+def _delete_frame_dialog(game: HeldInputGame) -> Scene:
+    return DeleteFrameDialogScene(game, 'walk', 0, lambda: None, options=game.options)
+
+
+def _delete_animation_dialog(game: HeldInputGame) -> Scene:
+    return DeleteAnimationDialogScene(game, 'walk', lambda: None, options=game.options)
+
+
+def _choice_dialog(game: HeldInputGame) -> Scene:
+    return _confirmation_dialog(game, then=lambda: None)
+
+
+# Every takeover, with each key that dismisses it at once
+TAKEOVERS_AND_KEYS = [
+    pytest.param(lambda game: PauseScene(options=game.options), pygame.K_SPACE, id='pause-space'),
+    # Return in the New, Load and Save dialogs hands the text to a canvas, which no game here has
+    *(
+        pytest.param(
+            lambda game, dialog_class=dialog_class: dialog_class(game, options=game.options),
+            pygame.K_ESCAPE,
+            id=f'{dialog_class.__name__}-escape',
+        )
+        for dialog_class in (
+            InputConfirmationDialogScene,
+            NewCanvasDialogScene,
+            LoadDialogScene,
+            SaveDialogScene,
+        )
+    ),
+    pytest.param(
+        lambda game: InputConfirmationDialogScene(game, options=game.options),
+        pygame.K_RETURN,
+        id='InputConfirmationDialogScene-return',
+    ),
+    pytest.param(_delete_frame_dialog, pygame.K_ESCAPE, id='delete-frame-escape'),
+    pytest.param(_delete_animation_dialog, pygame.K_ESCAPE, id='delete-animation-escape'),
+    *(
+        pytest.param(_choice_dialog, key, id=f'confirmation-{pygame.key.name(key)}')
+        for key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE)
+    ),
+]
+
+
+class TestAClosingTakeoverHandsBackAsItsEventEnds:
+    """Rule 2: the events after the one that closed a takeover reach the scene it hands back to."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('takeover', 'key'), TAKEOVERS_AND_KEYS)
+    def test_a_key_pressed_and_let_go_in_one_frame_only_closes_it(
+        self, isolated_scene_manager, takeover, key
+    ):
+        """It never quits; a held key let go after it is cleared, and a new press arrives."""
+        game = _start_held_input_game(isolated_scene_manager)
+        step(isolated_scene_manager, _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_RIGHT))
+        game.next_scene = takeover(game)
+        step(isolated_scene_manager)
+        opened = isolated_scene_manager.active_scene
+        if opened is game or not game.actions.is_held(WALK_ACTION):
+            pytest.fail(f'The takeover never came up over a held key: {opened}')
+        received_before = len(game.arrivals)
+
+        step(
+            isolated_scene_manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=key),
+            _posted_key(event_type=pygame.KEYUP, key=key),
+            _posted_key(event_type=pygame.KEYUP, key=pygame.K_RIGHT),
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_LEFT),
+        )
+        active_after_the_frame = isolated_scene_manager.active_scene
+        step(isolated_scene_manager, frames=2)
+
+        assert active_after_the_frame is game
+        assert isolated_scene_manager.quit_requested is False
+        assert isolated_scene_manager.active_scene is game
+        assert not game.actions.is_held(WALK_ACTION)
+        pressed = pygame.event.event_name(pygame.KEYDOWN)
+        assert (pressed, pygame.K_LEFT) in game.arrivals[received_before:]
+        assert (pressed, key) not in game.arrivals[received_before:]
+
+    @pytest.mark.draws_frames
+    def test_a_press_in_the_resumes_frame_arrives(self, isolated_scene_manager):
+        """SPACE let go on the pause screen, then RIGHT pressed, in one batch: the game walks."""
+        game = _start_held_input_game(isolated_scene_manager)
+        game.pause()
+        step(isolated_scene_manager)
+        step(isolated_scene_manager, _space(pygame.KEYDOWN))
+
+        step(
+            isolated_scene_manager,
+            _space(pygame.KEYUP),
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_RIGHT),
+        )
+
+        assert isolated_scene_manager.active_scene is game
+        assert game.actions.is_held(WALK_ACTION)
+
+    @pytest.mark.draws_frames
+    def test_opening_a_takeover_waits_for_the_frames_picture(self, isolated_scene_manager):
+        """The pause screen freezes the frame the pause was asked for in, as the game drew it."""
+
+        class MovesOnAKeyThenPauses(HeldInputGame):
+            @override
+            def on_key_down_event(self: Self, event: KeyEvent) -> None:
+                marker.rect.topleft = (100, 100)
+                marker.dirty = 1
+                self.pause()
+                active_after_asking.append(self.scene_manager.active_scene)
+
+        active_after_asking: list[Scene | None] = []
+        game = _start_held_input_game(isolated_scene_manager, game_class=MovesOnAKeyThenPauses)
+        marker = Sprite(x=0, y=0, width=20, height=20, groups=game.all_sprites)
+        marker.image.fill((200, 40, 40))
+        step(isolated_scene_manager)
+
+        step(
+            isolated_scene_manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_LEFT),
+            _posted_key(event_type=pygame.KEYUP, key=pygame.K_LEFT),
+        )
+
+        assert active_after_asking == [game]
+        assert isinstance(isolated_scene_manager.active_scene, PauseScene)
+        # The release after the press that paused was still the game's
+        assert game.received[-1] == pygame.KEYUP
+        step(isolated_scene_manager)
+        display = required(pygame.display.get_surface(), what='the display')
+        # The overlay dims the picture: the marker is redder than blue, the background bluer
+        red, _green, blue, *_alpha = display.get_at((105, 105))
+        assert red > blue
+        red, _green, blue, *_alpha = display.get_at((5, 5))
+        assert red < blue
+
+    @pytest.mark.draws_frames
+    def test_a_transition_asked_for_still_goes_first(self, isolated_scene_manager):
+        """A takeover that asked for a ride and for the hand-back takes the ride, as before."""
+        game = _start_held_input_game(isolated_scene_manager)
+        takeover = InputConfirmationDialogScene(game, options=game.options)
+        game.next_scene = takeover
+        step(isolated_scene_manager)
+        takeover.transition_to(game, FadeTransition(duration=0.25))
+        takeover.next_scene = game
+
+        pygame.event.post(_left_mouse_button(pygame.MOUSEMOTION))
+        _engine_of(isolated_scene_manager).process_events()
+        assert isolated_scene_manager.active_scene is takeover
+
+        step(isolated_scene_manager)
+        step_until_transition_ends(isolated_scene_manager)
+        assert isolated_scene_manager.active_scene is game
+
+    @pytest.mark.draws_frames
+    def test_a_hand_back_asked_for_during_a_ride_waits_for_its_end(self, isolated_scene_manager):
+        """The arriving takeover asks to hand back while its ride runs: the ride is not cut off."""
+        game = _start_held_input_game(isolated_scene_manager)
+        takeover = InputConfirmationDialogScene(game, options=game.options)
+        game.transition_to(takeover, FadeTransition(duration=0.25))
+        step(isolated_scene_manager)
+        if isolated_scene_manager.active_scene is not takeover:
+            pytest.fail('The ride to the takeover never started')
+        takeover.next_scene = game
+
+        # A release is delivered during a ride; motion and presses are not
+        step(isolated_scene_manager, _space(pygame.KEYUP))
+        assert isolated_scene_manager.active_scene is takeover
+
+        step_until_transition_ends(isolated_scene_manager)
+        step(isolated_scene_manager)
+        assert isolated_scene_manager.active_scene is game

@@ -210,19 +210,26 @@ local branches are deleted. The decisions made on the way, for the record:
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
   the keys held at the hand-back as the game saw them (not one line), so it waits until a game
   listens to chord-ups (none does today). docs/architecture/event_system.md names the gap.
-- **A scene switching away at once mid-event sends the rest of that event to the next scene**
-  (2026-12-14, one item): a manager sends one event to several scene handlers through the scene
-  manager, which looks the active scene up again before each, so a scene that calls
-  `switch_to_scene` inside the first sends the rest to the scene it switched to. Found so far:
-  the pause screen's resume SPACE and the game-over screen's restart SPACE send their chord-up to
-  the game (`keyboard.py` `on_key_up_event`), and a delete dialog's Cancel or Confirm click sends
-  its generic release (and, after a drag, its drop) to the game (`mouse.py`
-  `on_mouse_button_up_event`). Pinned by strict xfails in
-  `tests/scenes/builtin_scenes/test_pause_screen.py`; the sweep table is in
-  bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md. Fix in the managers (take
-  the scene once per event) or have the scenes hand back through `next_scene`; decide with the
-  kept-release item above. No workspace game listens to chord-ups; what Bitmappy (the delete
-  dialogs' user) does with the stray release is not checked.
+- ~~**A scene switching away at once mid-event sends the rest of that event to the next scene**~~
+  Fixed 2026-12-15 (the owner): scenes change between events, never during one
+  (`SceneManager.deliver_event`), and a closing takeover hands back as its event ends. The kept-key
+  item above stays open.
+- **Mouse focus outlives a scene switch** (found 2026-12-15): the mouse manager keeps the sprite
+  under the pointer (`current_focus`, `events/mouse.py`) when the scene changes, so the next motion
+  calls `on_mouse_unfocus_event` on the old scene's sprite. Clearing it at a switch also removes the
+  named exception in `tests/scenes/test_one_event_one_scene.py` (`OLD_SPRITE_LOSES_FOCUS`).
+- **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
+  also outlives a switch, so a scene switched to with a button held gets the drag, the release and
+  the drop of a press it never saw. Decide whether a new scene should get only the release, as a
+  transition delivers it, or nothing.
+- **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
+  that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
+  in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
+  to the scene waiting behind it was fixed
+  (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
+  Measured: an input dialog opened over another dialog quits this way when Escape takes it back to
+  the first one (no workspace app opens one so). The games' own `next_scene` switches on a press are
+  not swept.
 - **Measure `--no-unhandled-events` for every real-engine test** (2026-12-14, its own item): the
   flag is on only in `tests/harness.py`'s `mock_game` and where a test passes it, so the harness
   engine (`GoldenTraceEngine`) runs without it, which hid

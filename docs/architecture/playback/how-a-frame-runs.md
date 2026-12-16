@@ -105,8 +105,8 @@ Points that matter for replay:
   services.
 - The supervisor slot runs after logic and events, before positioning, so what a supervisor
   changes is drawn this frame (`src/glitchygames/supervision.py`).
-- A scene switched to during the frame (resuming from the pause screen switches while events
-  are processed) ran no logic this frame, so its camera is neither aimed nor its still shake
+- A scene switched to during the frame (resuming from the pause screen, or closing a dialog,
+  switches between two of the frame's events) ran no logic this frame, so its camera is neither aimed nor its still shake
   advanced; its world sprites are still positioned for the render.
 - Presenting asks the doors (`presents_frames`): a watched replay's inner frames are not
   presented; the viewer's outer tick presents the latest one.

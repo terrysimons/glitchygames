@@ -101,24 +101,34 @@
   - Each of the 28 ignored handlers was removed in turn: each removal failed the invariant,
     naming the pairs (rerun for `BuiltInScene`'s `on_mouse_wheel_event`: 10 failed, every engine
     scene and `BuiltInScene` itself).
-- **Found and not fixed**: the resume key's release reaches the resumed game's
-  `on_key_chord_up_event`. `PauseScene.on_key_up_event` switches back to the game, and
-  `KeyboardEventManager` then sends the same release's chord to the scene now active. The game
-  gets the chord of a key whose press it never saw, against #383's rule. No workspace game
-  handles chords. It is pinned by the strict xfail
-  `test_the_resume_keys_release_never_reaches_the_games_chords`, and a to-do is in
-  plans/future-work.md.
-- **Its defect class, swept** (review round 1, M6): a manager sends one event to several scene
-  handlers through the scene manager, which looks the active scene up again before each, so a
-  scene that switches away at once (`switch_to_scene`, not `next_scene`) inside the first sends
-  the rest to the scene it switched to. Every such site (an AST walk of `glitchygames/events/`
-  for handlers calling `self.game.*` with another handler), and each built-in scene that
-  switches at once:
+- **Found here, fixed 2026-12-15** (`fix/one-event-stays-with-one-scene`): the resume key's release
+  reached the resumed game's `on_key_chord_up_event`. `PauseScene.on_key_up_event` switched back
+  to the game, and `KeyboardEventManager` then sent the same release's chord to the scene now
+  active. The game got the chord of a key whose press it never saw, against #383's rule.
+  - **What a player saw**: in Bitmappy, the Cancel or Confirm click of a delete dialog reached the
+    editor, which gave the keyboard to the AI prompt box. The next letters were typed there and
+    Ctrl+Z undid nothing (8 of 8 cases in the real editor).
+  - **Fix** (the owner's choice): scenes change between events, never during one. A
+    `switch_to_scene` call in an event handler waits until that event is over
+    (`SceneManager.deliver_event`, docs/architecture/event_system.md).
+  - **Invariant**: `tests/scenes/test_one_event_one_scene.py` sends every event type of the
+    engine's handler map, each mouse button, a drag and a drop, with a switch planted in each
+    handler in turn: all of one event's handlers run on one scene. 18 of its cases failed before
+    the fix. One exception is named there: the old scene's sprite is told by the next motion that it
+    lost the mouse focus (plans/future-work.md).
+  - The strict xfails named below are ordinary tests now, joined by
+    `test_the_prompt_box_stays_inactive_and_control_z_undoes` in Bitmappy's tests.
+- **Its defect class, swept** (review round 1, M6; the table is as found, before the fix of
+  2026-12-15): a manager sends one event to several scene handlers through the scene manager,
+  which looks the active scene up again before each, so a scene that switched away at once
+  (`switch_to_scene`, not `next_scene`) inside the first sent the rest to the scene it
+  switched to. Every such site (an AST walk of `glitchygames/events/` for handlers calling
+  `self.game.*` with another handler), and each built-in scene that switches at once:
 
   | Site | Handlers, in order | A built-in scene switching at once in the first | Status |
   | --- | --- | --- | --- |
-  | `keyboard.py` `on_key_up_event` | key up, then chord up | PauseScene (SPACE resumes); GameOverScene (SPACE, `play_again`) | **Bug**: strict xfails `test_the_resume_keys_release_never_reaches_the_games_chords`, `test_the_restart_keys_release_never_reaches_the_new_games_chords` (`assert [('up', 32)] == []`) |
-  | `mouse.py` `on_mouse_button_up_event` | button's own up, then generic up, then the drop after a drag | DeleteAnimationDialogScene, DeleteFrameDialogScene (Cancel and Confirm switch back inside the left release) | **Bug**: strict xfail `test_a_delete_dialogs_button_click_never_reaches_the_game`, 4 cases (`assert [('generic', 1)] == []`); the drop after a drag follows the same path, read not run |
+  | `keyboard.py` `on_key_up_event` | key up, then chord up | PauseScene (SPACE resumes); GameOverScene (SPACE, `play_again`) | **Bug**, fixed 2026-12-15: `test_the_resume_keys_release_never_reaches_the_games_chords`, `test_the_restart_keys_release_never_reaches_the_new_games_chords` (`assert [('up', 32)] == []`) |
+  | `mouse.py` `on_mouse_button_up_event` | button's own up, then generic up, then the drop after a drag | DeleteAnimationDialogScene, DeleteFrameDialogScene (Cancel and Confirm switch back inside the left release) | **Bug**, fixed 2026-12-15: `test_a_delete_dialogs_button_click_never_reaches_the_game`, 4 cases (`assert [('generic', 1)] == []`); the drop after a drag followed the same path |
   | `mouse.py` `on_mouse_button_up_event`, the other dialogs | as above | none: InputConfirmationDialogScene (`dismiss`) and ConfirmationDialogScene (`choose`) hand back through `next_scene`, at the frame's end | Covered (probed: the game got no release) |
   | `keyboard.py` `on_key_down_event` | key down, then chord down | none: no built-in scene switches on a press (GameOverScene's Esc and Q quit) | Not reached by an engine scene; a game switching at once on a press would leak its chord |
   | `mouse.py` `on_mouse_button_down_event` | generic down, then the button's own (or scroll) | none | Not reached by an engine scene |
@@ -126,4 +136,5 @@
   | Engine device add and remove (`_synchronizing_input_devices`) | raw device handler, then `on_input_device_added`/`_removed` | none: `Scene`'s raw handlers only log | Not reached by an engine scene |
   | Joystick, controller, touch, text, window, drop, app, MIDI and audio managers | one scene handler per event | n/a | Not in the class |
 
-  Not fixed on this branch: one item with the chord-up leak (plans/future-work.md).
+  Every row is covered by the invariant above since 2026-12-15, the rows no engine scene reached
+  included: the rule is in the one path every event takes, not in the managers.
