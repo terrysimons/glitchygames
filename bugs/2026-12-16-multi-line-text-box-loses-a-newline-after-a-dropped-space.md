@@ -44,6 +44,7 @@
   cuts counts up to the edge), the cursor's line and column, and where clicks, Up and Down go. Both
   boxes, the wrapped and the scrolled, are checked against it.
 - **Tests** (`tests/ui/test_multiline_textbox.py`): `TestANewlineAfterADroppedSpace`,
+  `TestWrappingByItsProperties` (the wrap rule, which the random test's oracle shares with the box),
   `TestTheBoxAgreesWithAPlainTextEditor` with five more planted highlight defects, and the saved
   seeds in `tests/ui/fixtures/regressed_seeds/multi_line_text_box_invariant.json`:
 

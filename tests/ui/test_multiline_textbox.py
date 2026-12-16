@@ -6,6 +6,7 @@ and navigation, on real surfaces with the real (FontManager) font and real event
 """
 
 import functools
+import itertools
 import logging
 import random
 
@@ -1344,9 +1345,9 @@ class TestANewlineAfterADroppedSpace:
         return (min(rows) - TEXT_BOX_PADDING) // textbox._get_line_height()
 
     @staticmethod
-    def _click(textbox, shown_line):
+    def _click(textbox, shown_line, *, x=TEXT_BOX_PADDING):
         y = TEXT_BOX_PADDING + shown_line * textbox._get_line_height() + 3
-        textbox.on_left_mouse_button_down_event(_mouse_down((TEXT_BOX_PADDING, y)))
+        textbox.on_left_mouse_button_down_event(_mouse_down((x, y)))
 
     @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
     def test_the_texts_do_drop_a_space_before_the_newline(self, text):
@@ -1384,6 +1385,35 @@ class TestANewlineAfterADroppedSpace:
         _press_with(textbox=textbox, key=pygame.K_z, modifiers=0, unicode_char='z')
 
         assert textbox.text == text.replace('\n\nb', '\nz\nb')
+
+    @pytest.mark.parametrize('spaces', [1, 3])
+    def test_a_click_past_the_end_of_the_line_goes_after_its_dropped_spaces(self, spaces):
+        """As in any text editor, and as at the text's last line: the end is the newline's place."""
+        line = 'c c cc c c c c cb'
+        textbox = _narrow_textbox(text=f'{line}{" " * spaces}\n\nb')
+        assert textbox.wrapped_text == f'{line}\n\nb'
+        past_the_end = NARROW_WIDTH - 2
+        assert TEXT_BOX_PADDING + sum(textbox._character_advances(line)) < past_the_end
+
+        self._click(textbox, 0, x=past_the_end)
+
+        assert textbox.cursor_pos == len(line) + spaces
+        assert textbox.text[textbox.cursor_pos] == '\n'
+
+    def test_the_second_of_two_overlong_words_starts_at_its_own_place(self):
+        """Each has a line to itself, with nothing but the break between them."""
+        text = f'{OVERLONG_WORD} {OVERLONG_WORD}\nb'
+        second_word = len(OVERLONG_WORD) + 1
+        textbox = _narrow_textbox(text=text)
+        assert textbox.wrapped_text == f'{OVERLONG_WORD}\n{OVERLONG_WORD}\nb'
+
+        self._click(textbox, 1)
+
+        assert textbox.cursor_pos == second_word
+        assert [
+            textbox._get_cursor_line_and_column_in_wrapped_text(second_word + column)
+            for column in range(len(OVERLONG_WORD) + 1)
+        ] == [(1, column) for column in range(len(OVERLONG_WORD) + 1)]
 
     @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
     def test_up_and_down_stop_on_the_empty_line(self, text):
@@ -2096,6 +2126,8 @@ class TestTheSelectionIsDrawn:
 INVARIANT_ALPHABET = 'ab c'
 INVARIANT_STEPS = 60
 INVARIANT_LONGEST_TEXT = 70
+# In pixels, and a little more: no character of the alphabet advances more than 9
+INVARIANT_WIDEST_LINE = 10 * INVARIANT_LONGEST_TEXT
 # Two boxes: a tall narrow one whose text wraps and never scrolls, and a short wide one whose lines
 # never wrap but which scrolls
 INVARIANT_LAYOUTS = ('wrapped', 'scrolled')
@@ -2211,6 +2243,10 @@ class _LayoutOracle:
     between two rows of a typed line the first is the break (a space wide) and the others are
     dropped, as are those before its first row and after its last, whose break is the typed
     newline. A dropped space is drawn nowhere.
+
+    It shares this rule, filling rows word by word, and the box's ``_get_text_width`` with the box:
+    it would not see a mistake in the rule or the measuring.
+    ``TestWrappingByItsProperties`` checks the drawn lines without either.
     """
 
     def __init__(self, box):
@@ -2417,12 +2453,14 @@ def _draw_arguments(*, generator, operation, model, box):
     if operation == 'type':
         return generator.choice(INVARIANT_ALPHABET)
     if operation == 'click':
-        # Inside the box and left of its scrollbar (a click outside is another test's subject),
-        # on any line shown and, now and then, on the padding below them
-        return (
-            generator.randrange(0, box.visible_lines + 1),
-            generator.randrange(0, min(box.width - 12, 200)),
-        )
+        # Inside the box and left of a scrollbar (a click outside is another test's subject), on
+        # any line shown and, now and then, on the padding below them
+        shown_line = generator.randrange(0, box.visible_lines + 1)
+        # The place along the line is drawn from the range the saved seeds were found with, so
+        # they still do what they did, and spread over all the width a line can take
+        places = min(box.width - 12, 200)
+        reach = min(box.width, INVARIANT_WIDEST_LINE)
+        return shown_line, generator.randrange(0, places) * reach // places
     if operation == 'set_text':
         return ''.join(
             generator.choice(INVARIANT_ALPHABET + '\n') for _ in range(generator.randrange(0, 40))
@@ -2647,6 +2685,42 @@ PLANTED_DEFECTS = [
     ('a_highlight_cut_by_the_edge_is_a_pixel_short', 'wrapped'),
     ('a_line_with_nothing_selected_is_highlighted', 'wrapped'),
 ]
+
+
+def _drawn_lines(*, text, width):
+    box = MultiLineTextBox(x=0, y=0, width=width, height=TEST_TEXTBOX_HEIGHT, text=text)
+    return box.wrapped_text.split('\n')
+
+
+class TestWrappingByItsProperties:
+    """What any right wrap is like, checked without wrapping the text a second time."""
+
+    @pytest.mark.parametrize('width', [20, NARROW_WIDTH, 300])
+    def test_drawn_lines_fit_and_give_back_the_typed_text(self, width):
+        """Lines fit unless one word, none ends early, and no word or typed newline is lost."""
+        generator = random.Random(width)
+        measuring_font = FontManager.get_font()
+        available_width = width - 2 * TEXT_BOX_PADDING
+
+        def fits(line):
+            return measuring_font.get_rect(line).width <= available_width
+
+        for _ in range(300):
+            length = generator.randrange(0, 120)
+            text = ''.join(generator.choices('abc  \n', weights=[6, 6, 6, 3, 3, 1], k=length))
+            drawn_lines = _drawn_lines(text=text, width=width)
+
+            assert all(fits(line) or ' ' not in line for line in drawn_lines), repr(text)
+            for typed_line in text.split('\n'):
+                # Each typed line is the next drawn line, and more until its words are all there
+                own_lines = [drawn_lines.pop(0)]
+                while ' '.join(own_lines).split() != typed_line.split():
+                    assert drawn_lines, repr(text)
+                    own_lines.append(drawn_lines.pop(0))
+                assert len(own_lines) == 1 or all(line.split() for line in own_lines), repr(text)
+                for line, following in itertools.pairwise(own_lines):
+                    assert not fits(f'{line} {following.split()[0]}'), repr(text)
+            assert drawn_lines == [], repr(text)
 
 
 INVARIANT_TEST_NAME = 'multi_line_text_box_invariant'

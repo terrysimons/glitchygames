@@ -1150,6 +1150,16 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   cursor and the click still use unshaped measurements for it; per-character places need the
   helper to report them. A glyph that overhangs its advance (a `j`'s hook) sticks one pixel out of
   its highlight.
+- **Multi-line text box: wrapping leftovers** (2026-12-16, from the review of
+  bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md; not approved yet;
+  all in `src/glitchygames/ui/text_widgets.py`, `MultiLineTextBox`):
+  - A typed line loses its indent once it wraps: `'    indented text that wraps'` is drawn as
+    `indented text` and `that wraps`, while a line that fits keeps it.
+  - Changing the box's width or font does not wrap its text again until the text changes.
+  - `tests/ui/test_widgets.py`'s `test_map_cursor_pos_stops_at_the_end_of_a_shorter_wrapped_text`
+    sets `_text` by hand to a state no wrap makes, and is the only reason for the `min(...)` in
+    `_map_cursor_pos_to_wrapped_text`: the record is always as long as the drawn text. Retire the
+    two together (changing the test is the owner's call).
 - **Tell the player when a save may not survive a reload in the browser** (2026-12-13, from
   bugs/2026-12-13-browser-failed-file-open-is-silent.md). `browser/browser_storage.py` `flush()`
   now logs a write-back IndexedDB refuses (a warning on `game.browser`), but the player is not
