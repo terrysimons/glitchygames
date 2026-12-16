@@ -1087,21 +1087,6 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
     ) -> None:
         self._transition_no_scene_holds = pending_transition
 
-    def is_paused(self: Self, *, scene: Scene) -> bool:
-        """Say whether a scene waits behind the active takeover (a pause screen, a dialog).
-
-        The engine's own: games never call it. It is public only because the ``Scene.next_scene``
-        setter calls it.
-
-        Args:
-            scene: The scene.
-
-        Returns:
-            Whether it does.
-
-        """
-        return scene is self._paused_scene
-
     def _scene_whose_code_runs(self: Self) -> Scene | None:
         """The scene a sound played or a scene change asked for now belongs to.
 
@@ -3536,6 +3521,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self.log.info('Pausing scene %s.', self.active_scene)
             self._keep_screenshot(scene=self.active_scene)
             self._paused_scene = self.active_scene
+            self._paused_scene.waits_behind_shown_takeover = True
             # Made: the scene must not pause again as it is handed back
             self._paused_scene.takeover_asked_for = None
             # It is cleaned up when it is left for good, whatever cleaned it up before (it was
@@ -3553,6 +3539,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         paused_scene, self._paused_scene = self._paused_scene, None
         if paused_scene is not None:
             self.log.info('Cleaning up paused scene %s.', paused_scene)
+            paused_scene.waits_behind_shown_takeover = False
             self._clean_up(scene=paused_scene)
 
     def _unpause_scene(self: Self, *, scene: Scene | None) -> None:
@@ -3564,6 +3551,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         unpaused = required(scene, what='the paused scene')
         self._paused_scene = None
+        unpaused.waits_behind_shown_takeover = False
         # A press recorded before the pause (the key that paused it, released in the pause
         # scene) must not let a later release quit
         unpaused.forget_key_presses()
@@ -3807,9 +3795,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # The scene changes asked for, each as its scene and its transition (None: a plain switch):
     # a takeover (a pause screen, a dialog), and the change made once any takeover has handed back.
     # Never to the scene itself, a reference cycle that only the cycle collector frees. Defaults of
-    # the class, as are the two below: a scene whose __init__ never ran can still ask and be left
+    # the class, as are the three below: a scene whose __init__ never ran can still ask and be left
     takeover_asked_for: tuple[Scene | None, Transition | None] | None = None
     change_after_takeover: tuple[Scene | None, Transition | None] | None = None
+    # Whether this scene is paused: the takeover it waits behind was shown, not only asked for
+    # (_waits_for_hand_back). The engine's own: SceneManager sets it, and games never do
+    waits_behind_shown_takeover: bool = False
     # The scene waiting behind this one, and whether this one waits (_start_with_no_takeover)
     _scene_behind: Scene | None = None
     _waits_for_hand_back: bool = False
@@ -5498,7 +5489,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         if (
             self.change_after_takeover is not None
             and self.change_after_takeover[1] is None
-            and not SceneManager().is_paused(scene=self)
+            and not self.waits_behind_shown_takeover
         ):
             self.change_after_takeover = None
 

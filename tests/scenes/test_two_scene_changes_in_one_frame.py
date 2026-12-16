@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Self, override
 import pygame
 import pytest
 
+from glitchygames.engine_context import EngineContext
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     GoldenTraceSceneManager,
@@ -28,6 +29,7 @@ from glitchygames.replay.tools.golden_traces import (
 )
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
+from glitchygames.scenes.scene import SCENE_MANAGERS_SLOT
 from glitchygames.sprites import Sprite
 from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
@@ -534,6 +536,22 @@ class TestWhileAChangeWaits:
         return menu
 
     @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('menu')
+    def test_none_from_another_engine_context_cancels_nothing(self, scene_manager, target):
+        """The scene itself knows that it waits: no other game's scene manager is asked or made."""
+        game = scene_manager._paused_scene
+        departure = game.change_after_takeover
+        other = EngineContext(name='other')
+
+        with other.active():
+            game.next_scene = None
+
+        assert other.value(slot=SCENE_MANAGERS_SLOT) == {}
+        assert departure is not None
+        assert departure[0] is target
+        assert game.change_after_takeover == departure
+
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         'hand_back', [_unpause, _hand_back_by_next_scene, _hand_back_by_a_ride]
     )
@@ -894,6 +912,54 @@ class TestWhoHoldsTheRequest:
 
         assert [name for name in shown if name != 'first'] == ['pause', 'target']
         assert (first.setups, first.cleanups) == (1, 1)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('left_for_the_title', [False, True])
+    def test_none_cancels_a_departure_again_once_the_pause_is_over(
+        self, scene_manager, game, left_for_the_title
+    ):
+        """Handed back, or left for the title from the menu and shown again."""
+        title = TalliedScene(label='title', options=game.options)
+        target = TalliedScene(label='target', options=game.options)
+        menu = PauseMenu(options=game.options)
+        game.next_scene = menu
+        step(scene_manager, frames=2)
+        assert scene_manager.active_scene is menu
+        if left_for_the_title:
+            menu.next_scene = title
+            step(scene_manager, frames=2)
+            assert scene_manager.active_scene is title
+            title.next_scene = game
+        else:
+            menu.next_scene = game
+        step(scene_manager, frames=2)
+        assert scene_manager.active_scene is game
+
+        game.next_scene = target
+        game.next_scene = None
+        step(scene_manager, frames=2)
+
+        assert scene_manager.active_scene is game
+        assert target.setups == 0
+
+    @pytest.mark.draws_frames
+    def test_the_first_scene_takes_over_a_ride_to_a_pause_as_its_takeover(
+        self, scene_manager, game
+    ):
+        """A departure it asks for does not replace the pause, but follows it."""
+        target = TalliedScene(label='target', options=game.options)
+        scene_manager.end_frames()
+        scene_manager.begin_run()
+        scene_manager.request_transition(
+            PauseScene(options=game.options), FadeTransition(duration=RIDE_SECONDS)
+        )
+        first = TalliedScene(label='first', options=game.options)
+        scene_manager.switch_to_scene(first)
+        first.next_scene = target
+
+        shown = shown_until_settled(scene_manager)
+
+        assert [name for name in shown if name != 'first'] == ['pause', 'target']
 
     @pytest.mark.draws_frames
     def test_the_first_scene_can_replace_the_transition_it_took_over(self, scene_manager, game):
