@@ -620,6 +620,13 @@ def end_with_the_parent(
     so it is only for a child whose work is worth nothing without its parent. The thread logs
     nothing: a log nobody reads can block, and the process would then stay.
 
+    Two limits:
+
+    - The child's own children are not ended: one still running goes on without a parent.
+    - With the ``fork`` start method, a sibling forked after this child holds a copy of the pipe
+      that shows the parent's end, so this child stays until that sibling has ended too. ``spawn``
+      and ``forkserver`` give a sibling no copy.
+
     A parent that is only suspended has not ended. A normal quit is unchanged: the child ends
     before its parent does.
 

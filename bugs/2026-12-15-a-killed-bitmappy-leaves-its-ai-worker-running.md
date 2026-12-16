@@ -2,8 +2,9 @@
 
 - **Description**: force-killing the editor leaves its AI worker process running, with nothing to stop
   it but the user.
-- **Status**: Fixed (2026-12-16, `fix/ai-worker-outlives-bitmappy`). Not run on Windows or Linux, nor in
-  the packaged app.
+- **Status**: Fixed (2026-12-16, `fix/ai-worker-outlives-bitmappy`). Not run on Windows or Linux. The
+  packaged app was run on macOS with an idle worker: after a SIGKILL of the editor's process, all its
+  processes were gone within 0.2 s. Not run there: a busy worker.
 - **Priority**: Low. It takes a kill or a crash outside Python, but each one left two more processes:
   the worker, and the resource tracker Python keeps beside it.
 - **Reproduction**: 2026-12-16, macOS, Python 3.15.1: the whole editor (`bitmappy.main()` on the dummy

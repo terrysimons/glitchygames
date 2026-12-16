@@ -3282,11 +3282,36 @@ class WatchedWorker:
         assert not remaining
 
     def stop(self) -> None:
-        """End it if it still runs: the open connection says the process id is still its own."""
-        if not self.has_ended:
-            os.kill(self.pid, signal.SIGTERM)
-        self.lines.close()
-        self.connection.close()
+        """End it if it still runs, and close the connection, whatever happened to the worker.
+
+        Its end is looked for first, as a test that failed early has not waited for it, and the
+        system may have given its process id to another process since. It may still end between
+        the look and the signal, which is then no error: a failing test's own error must show.
+        """
+        with self.connection, self.lines:
+            if not self.has_ended and not self._connection_has_ended():
+                # Windows has more than one error for a process that has gone
+                with contextlib.suppress(OSError):
+                    os.kill(self.pid, signal.SIGTERM)
+
+    def _connection_has_ended(self) -> bool:
+        """Look, without waiting, whether the worker's end of the connection is closed.
+
+        Returns:
+            True when it is; False while the worker holds it open.
+
+        """
+        self.connection.settimeout(0)
+        try:
+            while self.connection.recv(1024):
+                # Lines the test did not read
+                pass
+        except BlockingIOError:
+            return False
+        except ConnectionResetError:
+            # How Windows closes it
+            pass
+        return True
 
 
 @contextlib.contextmanager
@@ -3354,6 +3379,43 @@ def tell_to_end(*, editor: subprocess.Popen[str]) -> None:
     standard_input = required(editor.stdin, what="the editor's standard input")
     standard_input.write('end\n')
     standard_input.flush()
+
+
+class TestStoppingAWatchedWorker:
+    """The tests' own cleanup signals only a worker that still runs, and raises nothing."""
+
+    @staticmethod
+    def watched_worker() -> tuple[socket.socket, WatchedWorker]:
+        """Connect a stand-in worker, whose process id is never signaled for real.
+
+        Returns:
+            The worker's end of the connection, and the test's.
+
+        """
+        workers_end, tests_end = socket.socketpair()
+        workers_end.sendall(b'123456789\n')
+        return workers_end, WatchedWorker(connection=tests_end)
+
+    def test_one_that_ended_unnoticed_is_not_signaled(self, mocker):
+        """Its process id may be another process's by now."""
+        kill = mocker.patch.object(os, 'kill')
+        workers_end, worker = self.watched_worker()
+        workers_end.sendall(f'{ASKED}\n'.encode())
+        workers_end.close()
+
+        worker.stop()
+
+        kill.assert_not_called()
+        assert worker.connection.fileno() == -1
+
+    def test_one_that_ends_before_the_signal_is_no_error(self, mocker):
+        kill = mocker.patch.object(os, 'kill', side_effect=ProcessLookupError)
+        workers_end, worker = self.watched_worker()
+        with workers_end:
+            worker.stop()
+
+        kill.assert_called_once_with(123456789, signal.SIGTERM)
+        assert worker.connection.fileno() == -1
 
 
 class TestRealWorker:
