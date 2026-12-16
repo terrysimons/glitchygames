@@ -4,7 +4,7 @@
   cursor changes by anything but Left, Right, Cut, Delete or Ctrl+D. A selection made earlier, and
   seen nowhere, then decides what the next Delete, Cut or Copy takes. In Bitmappy's AI prompt box,
   Delete removes words far from the cursor.
-- **Status**: Fixed (2026-12-16, branch `fix/text-box-selection-and-clicks`; the PR number goes here)
+- **Status**: Fixed (2026-12-16, branch `fix/text-box-selection-and-clicks`)
 - **Priority**: Medium. It loses typed text with nothing on screen to warn of it, but only after a
   selection.
 - **Reproduction** (2026-12-15, macOS, dummy drivers, key and mouse events through the running

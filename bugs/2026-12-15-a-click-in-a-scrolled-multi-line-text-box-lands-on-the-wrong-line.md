@@ -3,7 +3,7 @@
 - **Description**: in a `MultiLineTextBox` scrolled down, a click puts the cursor as many lines too
   high as the box is scrolled. The view then jumps up to the cursor, and typing goes into the wrong
   line. In Bitmappy, this is any AI prompt or sprite description taller than the prompt box.
-- **Status**: Fixed (2026-12-16, branch `fix/text-box-selection-and-clicks`; the PR number goes here)
+- **Status**: Fixed (2026-12-16, branch `fix/text-box-selection-and-clicks`)
 - **Priority**: Medium. Every click on the text of a scrolled box; the jump shows it.
 - **Reproduction** (2026-12-15, macOS, dummy drivers, key and mouse events through the running
   editor's frame loop): type 20 lines, `line 0` to `line 19`, in the prompt box. It shows 10 and is

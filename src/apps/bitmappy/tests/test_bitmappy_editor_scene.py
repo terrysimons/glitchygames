@@ -4823,6 +4823,30 @@ class TestThePromptBoxSelection:
             expected_width,
         )
 
+    def test_cutting_a_selection_of_nothing_leaves_the_text_and_the_clipboard(
+        self, prompt_editor, in_process_clipboard
+    ):
+        """Shift+Right then Shift+Left selects nothing, so Ctrl+X takes nothing (not everything)."""
+        editor = prompt_editor
+        in_process_clipboard.text = 'before'
+        editor.shift_right(1)
+        editor.press(pygame.K_LEFT, modifiers=pygame.KMOD_SHIFT)
+
+        editor.press_with_control(pygame.K_x)
+
+        assert editor.box.text == PROMPT_TEXT
+        assert in_process_clipboard.text == 'before'
+
+    def test_escape_ends_the_selection_and_its_highlight(self, prompt_editor):
+        editor = prompt_editor
+        editor.shift_right(5)
+        assert editor.highlighted_spans() != []
+
+        editor.press(pygame.K_ESCAPE)
+
+        assert editor.box.is_active is False
+        assert editor.highlighted_spans() == []
+
     def test_a_click_removes_the_highlight(self, prompt_editor):
         editor = prompt_editor
         editor.shift_right(5)

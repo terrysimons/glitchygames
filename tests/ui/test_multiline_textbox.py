@@ -5,10 +5,9 @@ mouse wheel scrolling, and regular key input including backspace, delete,
 and navigation, on real surfaces with the real (FontManager) font and real events.
 """
 
-import json
+import functools
 import logging
 import random
-from pathlib import Path
 
 import pygame
 import pygame.freetype
@@ -31,6 +30,7 @@ from tests.fonts.font_fixtures import (
     patch_shaping_capabilities,
     surface_pixels,
 )
+from tests.ui import regressed_seeds
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
 
 # Test constants
@@ -1536,12 +1536,66 @@ class TestTheSelectionEndsAndIsReplaced:
 
         _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
         assert in_process_clipboard.text == 'all of it'
-        textbox.selection_start, textbox.selection_end = 3, 3
         in_process_clipboard.text = ''
         _press_with(textbox=textbox, key=pygame.K_x, modifiers=pygame.KMOD_CTRL)
 
         assert in_process_clipboard.text == 'all of it'
         assert not textbox.text
+
+    @pytest.mark.parametrize('key', [pygame.K_x, pygame.K_c])
+    def test_copy_and_cut_of_an_emptied_selection_change_neither_text_nor_clipboard(
+        self, key, in_process_clipboard
+    ):
+        """Shift+Right then Shift+Left selects nothing: cutting it must not empty the box."""
+        textbox = _narrow_textbox(text='all of it')
+        textbox.cursor_pos = 3
+        in_process_clipboard.text = 'before'
+
+        _press_with(textbox=textbox, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
+        _press_with(textbox=textbox, key=pygame.K_LEFT, modifiers=pygame.KMOD_SHIFT)
+        assert (textbox.selection_start, textbox.selection_end) == (3, 3)
+        _press_with(textbox=textbox, key=key, modifiers=pygame.KMOD_CTRL)
+
+        assert textbox.text == 'all of it'
+        assert in_process_clipboard.text == 'before'
+
+    @pytest.mark.parametrize('how', ['escape', 'deactivate', 'focus-lost', 'focus-lost-twice'])
+    def test_the_end_of_editing_ends_the_selection(self, how):
+        textbox = self._selected_hello()
+        textbox._selection_highlight_rectangles()
+
+        if how == 'escape':
+            _press_with(textbox=textbox, key=pygame.K_ESCAPE, modifiers=0)
+        elif how == 'deactivate':
+            textbox.deactivate()
+        else:
+            textbox.is_active = False
+            textbox.on_focus_lost()
+            if how == 'focus-lost-twice':
+                textbox.on_focus_lost()
+
+        assert (textbox.selection_start, textbox.selection_end) == (None, None)
+        assert textbox.is_active is False
+        assert _drawn_spans(textbox) == []
+
+    def test_a_click_elsewhere_ends_the_selection(self):
+        textbox = self._selected_hello()
+
+        textbox.on_left_mouse_button_down_event(_mouse_down(OUTSIDE_POSITION))
+        textbox.on_mouse_up_event(_mouse_up(OUTSIDE_POSITION))
+
+        assert (textbox.selection_start, textbox.selection_end) == (None, None)
+        assert textbox.is_active is False
+
+    def test_submit_gives_up_the_focus_and_hands_over_the_text_whatever_is_selected(self):
+        submitted = []
+        textbox = self._selected_hello()
+        textbox.on_submit = submitted.append
+
+        _press_with(textbox=textbox, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
+
+        assert submitted == ['hello brave world']
+        assert textbox.is_active is False
 
     def test_a_selection_that_starts_where_it_ends_selects_nothing(self):
         textbox = _narrow_textbox(text='abc')
@@ -1852,9 +1906,11 @@ class TestTheSelectionIsDrawn:
 INVARIANT_ALPHABET = 'ab c'
 INVARIANT_STEPS = 60
 INVARIANT_LONGEST_TEXT = 70
-INVARIANT_SEED_FIXTURE = (
-    Path(__file__).parent / 'fixtures' / 'regressed_seeds' / 'multi_line_text_box_invariant.json'
-)
+# Two boxes: a tall narrow one whose text wraps and never scrolls, and a short wide one whose lines
+# never wrap but which scrolls, so the model can work out lines, clicks and columns by itself
+INVARIANT_LAYOUTS = ('wrapped', 'scrolled')
+SCROLLED_BOX_WIDTH = 1200
+SCROLLED_BOX_HEIGHT = 80
 INVARIANT_OPERATIONS = (
     'type',
     'type',
@@ -1871,17 +1927,13 @@ INVARIANT_OPERATIONS = (
     'copy',
     'cut',
     'paste',
+    'copy_paste',
     'up',
     'down',
     'click',
     'set_text',
     'set_cursor',
 )
-
-
-def _saved_invariant_seeds():
-    """Return the seeds that once failed the invariant test, oldest first."""
-    return json.loads(INVARIANT_SEED_FIXTURE.read_text(encoding='utf-8'))['default']
 
 
 class _EditorModel:
@@ -1945,16 +1997,121 @@ class _EditorModel:
     def copy_or_cut(self, *, cut):
         if not self.text:
             return
-        start, end = self.selected_range() or (0, len(self.text))
+        if self.selection is None:
+            start, end = 0, len(self.text)
+        elif self.selected_range() is None:
+            return  # An emptied selection is a selection: it takes nothing
+        else:
+            start, end = self.selected_range()
         self.clipboard = self.text[start:end]
         if cut:
             self.replace(start, end, '')
 
 
-def _apply_to_the_model(*, model, operation, argument, box):
-    """Do what a text editor does for an operation; ``box`` says where a click or Up/Down lands."""
-    # Where the box puts the cursor for a click or Up/Down is the box's own layout; the editor's
-    # rule is that the selection ends and the cursor stays inside the text
+class _UnwrappedLayoutOracle:
+    """Works out, from the typed text alone, where a short, wide box puts clicks and the highlight.
+
+    The box is wide enough that no line wraps, so its drawn lines are the text's lines, and short
+    enough that it scrolls. Nothing here asks the widget where something went: it uses the font's
+    measurements (advances and left bearing) and the rules of a text editor, so the box's own
+    answers (``cursor_pos`` after a click, ``scroll_offset``, its rectangles) are checked against
+    it.
+    """
+
+    def __init__(self, box):
+        self.box = box
+        self.scroll = 0
+
+    @staticmethod
+    def lines(model):
+        return model.text.split('\n')
+
+    @staticmethod
+    def line_start(lines, line):
+        return sum(len(text) + 1 for text in lines[:line])
+
+    def cursor_line_and_column(self, model):
+        lines = self.lines(model)
+        line = model.text[: model.cursor].count('\n')
+        return line, model.cursor - self.line_start(lines, line)
+
+    def position(self, operation, argument, model):
+        """Return where the cursor goes for a click, Up or Down."""
+        lines = self.lines(model)
+        line, column = self.cursor_line_and_column(model)
+        if operation == 'up':
+            if line == 0:
+                return 0
+            return self.line_start(lines, line - 1) + min(column, len(lines[line - 1]))
+        if operation == 'down':
+            if line == len(lines) - 1:
+                return len(model.text)
+            return self.line_start(lines, line + 1) + min(column, len(lines[line + 1]))
+        shown_line, x = argument
+        # The padding above and below the lines shown counts as the first and the last shown
+        shown_line = max(0, min(shown_line, self.box.visible_lines - 1))
+        clicked = min(self.scroll + shown_line, len(lines) - 1)
+        text = lines[clicked]
+        left = -self.box._left_bearing(text)
+        clicked_column = len(text)
+        for index, advance in enumerate(self.box._character_advances(text)):
+            if left + advance / 2 >= x - 5:
+                clicked_column = index
+                break
+            left += advance
+        return self.line_start(lines, clicked) + clicked_column
+
+    def after_step(self, *, model, text_changed):
+        """Follow the view: a text that changed shows its end; the cursor is always in view."""
+        lines = self.lines(model)
+        visible = self.box.visible_lines
+        if text_changed:
+            self.scroll = max(0, len(lines) - visible)
+        if model.text:
+            cursor_line, _ = self.cursor_line_and_column(model)
+            if cursor_line - self.scroll >= visible:
+                self.scroll = cursor_line - visible + 1
+            elif cursor_line < self.scroll:
+                self.scroll = cursor_line
+
+    def highlighted_columns(self, model):
+        """Return the columns the selection fills on each shown line: {shown line: columns}."""
+        selected = model.selected_range()
+        lines = self.lines(model)
+        columns = {shown: set() for shown in range(self.box.visible_lines)}
+        if selected is None:
+            return columns
+        for shown in range(self.box.visible_lines):
+            line = self.scroll + shown
+            if line >= len(lines):
+                break
+            start = self.line_start(lines, line)
+            columns[shown] = self.columns_of_line(text=lines[line], start=start, selected=selected)
+        return columns
+
+    def columns_of_line(self, *, text, start, selected):
+        """Return the columns one line fills: the selected characters, and a break it holds."""
+        low, high = selected
+        end = start + len(text)
+        first, last = max(low, start) - start, min(high, end) - start
+        holds_break = low <= end < high
+        if last <= first and not holds_break:
+            return set()
+        advances = self.box._character_advances(text)
+        pen = 5 - self.box._left_bearing(text)
+        left = pen + sum(advances[:first])
+        right = pen + sum(advances[:last])
+        if holds_break:
+            right += self.box._character_advances(' ')[0]
+        return set(range(max(left, 1), min(right, self.box.width - 1)))
+
+
+def _apply_to_the_model(*, model, operation, argument, where_the_cursor_goes):
+    """Do what a text editor does for an operation.
+
+    ``where_the_cursor_goes`` is the cursor position a click, Up or Down leads to: the oracle's
+    answer for the scrolled box, the box's own for the wrapped one (whose layout it alone knows).
+    """
     editor_rules = {
         'type': lambda: model.replace_selection_with(argument),
         'return': lambda: model.replace_selection_with('\n'),
@@ -1968,9 +2125,10 @@ def _apply_to_the_model(*, model, operation, argument, box):
         'copy': lambda: model.copy_or_cut(cut=False),
         'cut': lambda: model.copy_or_cut(cut=True),
         'paste': model.paste,
-        'up': lambda: model.move(box.cursor_pos),
-        'down': lambda: model.move(box.cursor_pos),
-        'click': lambda: model.move(box.cursor_pos),
+        'copy_paste': lambda: (model.copy_or_cut(cut=False), model.paste()),
+        'up': lambda: model.move(where_the_cursor_goes()),
+        'down': lambda: model.move(where_the_cursor_goes()),
+        'click': lambda: model.move(where_the_cursor_goes()),
         'set_text': lambda: model.set_text(argument),
         'set_cursor': lambda: model.set_cursor(argument),
     }
@@ -1998,6 +2156,9 @@ def _do_to_the_box(*, box, operation, argument):
         _press_with(
             textbox=box, key=pygame.key.key_code(argument), modifiers=0, unicode_char=argument
         )
+    elif operation == 'copy_paste':
+        _press_with(textbox=box, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+        _press_with(textbox=box, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
     elif operation in keys:
         key, modifiers, unicode_char = keys[operation]
         _press_with(textbox=box, key=key, modifiers=modifiers, unicode_char=unicode_char)
@@ -2011,13 +2172,17 @@ def _do_to_the_box(*, box, operation, argument):
         box.cursor_pos = argument
 
 
-def _draw_arguments(*, generator, operation, model):
+def _draw_arguments(*, generator, operation, model, box):
     """Draw an operation's argument (a character, a click's place, new text, a cursor position)."""
     if operation == 'type':
         return generator.choice(INVARIANT_ALPHABET)
     if operation == 'click':
-        # Inside the box and left of its scrollbar: a click outside is another test's subject
-        return (generator.randrange(0, 12), generator.randrange(0, NARROW_WIDTH - 12))
+        # Inside the box and left of its scrollbar (a click outside is another test's subject),
+        # on any line shown and, now and then, on the padding below them
+        return (
+            generator.randrange(0, box.visible_lines + 1),
+            generator.randrange(0, min(box.width - 12, 200)),
+        )
     if operation == 'set_text':
         return ''.join(
             generator.choice(INVARIANT_ALPHABET + '\n') for _ in range(generator.randrange(0, 40))
@@ -2027,7 +2192,22 @@ def _draw_arguments(*, generator, operation, model):
     return None
 
 
-def _check_the_box_agrees_with_the_model(*, box, model, clipboard, where):
+def _shown_row(box, shown_line):
+    """Return the pixel row along the top of a shown line."""
+    return 5 + shown_line * box._get_line_height()
+
+
+def _drawn_columns(box, shown_line):
+    """Return the columns inside the border whose pixel on the line's top row is the selection's."""
+    row = _shown_row(box, shown_line)
+    return {
+        x
+        for x in range(1, box.width - 1)
+        if tuple(box.image.get_at((x, row)))[:3] == SELECTION_COLOR
+    }
+
+
+def _check_the_box_agrees_with_the_model(*, box, model, clipboard, oracle, where):
     """Assert the text, cursor, selection, clipboard and highlight all agree with the model."""
     assert box.text == model.text, where
     assert box.cursor_pos == model.cursor, where
@@ -2038,101 +2218,196 @@ def _check_the_box_agrees_with_the_model(*, box, model, clipboard, where):
     assert clipboard.text == model.clipboard, where
     assert 0 <= box.cursor_pos <= len(box.text), where
 
+    box.cursor_visible = False
+    box.update()
+    selected = model.selected_range()
+    rectangles = box._selection_highlight_rectangles()
+    if oracle is not None:
+        # The model's own view and columns: the scroll, and what each shown line fills
+        assert box.scroll_offset == oracle.scroll, where
+        expected_columns = oracle.highlighted_columns(model)
+        assert (rectangles == []) == (not any(expected_columns.values())), where
+        for shown_line in range(box.visible_lines):
+            assert _drawn_columns(box, shown_line) == expected_columns[shown_line], where
+        return
+
     # What is highlighted is exactly the selection (spaces and line breaks aside, which are
     # drawn as widths): by the rectangles, and by the pixels
-    selected = model.selected_range()
+    assert (rectangles == []) == (selected is None), where
     expected = '' if selected is None else ''.join(model.text[slice(*selected)].split())
     assert box.scroll_offset == 0, where
     assert _covered_characters(box) == expected, where
-    rectangles = box._selection_highlight_rectangles()
-    assert (rectangles == []) == (selected is None), where
-    box.cursor_visible = False
-    box.update()
-    line_height = box._get_line_height()
     for shown_line in range(len(box.wrapped_text.split('\n'))):
-        row = 5 + shown_line * line_height
-        drawn = {
-            x
-            for x in range(1, box.width - 1)
-            if tuple(box.image.get_at((x, row)))[:3] == SELECTION_COLOR
-        }
+        row = _shown_row(box, shown_line)
         wanted = {
             x
             for rectangle in rectangles
             if rectangle.y == row
             for x in range(rectangle.left, rectangle.right)
         }
-        assert drawn == wanted, where
+        assert _drawn_columns(box, shown_line) == wanted, where
 
 
-def _run_the_invariant(*, seed, clipboard):
+def _one_step(*, box, model, oracle, generator, history):
+    """Do one random operation to the box and the model."""
+    operation = generator.choice(INVARIANT_OPERATIONS)
+    if operation in {'type', 'return', 'paste', 'copy_paste'} and (
+        len(model.text) + len(model.clipboard) > INVARIANT_LONGEST_TEXT
+    ):
+        operation = 'backspace'
+    argument = _draw_arguments(generator=generator, operation=operation, model=model, box=box)
+    history.append((operation, argument))
+    text_before = model.text
+    _do_to_the_box(box=box, operation=operation, argument=argument)
+    where_the_cursor_goes = (
+        functools.partial(oracle.position, operation, argument, model)
+        if oracle is not None
+        else lambda: box.cursor_pos
+    )
+    _apply_to_the_model(
+        model=model,
+        operation=operation,
+        argument=argument,
+        where_the_cursor_goes=where_the_cursor_goes,
+    )
+    if oracle is not None:
+        oracle.after_step(model=model, text_changed=model.text != text_before)
+
+
+def _run_the_invariant(*, seed, clipboard, layout):
     """Do seeded random input to a box and a model of a text editor, checking after each step."""
     generator = random.Random(seed)
-    box = MultiLineTextBox(x=0, y=0, width=NARROW_WIDTH, height=600)
+    if layout == 'scrolled':
+        box = MultiLineTextBox(x=0, y=0, width=SCROLLED_BOX_WIDTH, height=SCROLLED_BOX_HEIGHT)
+        oracle = _UnwrappedLayoutOracle(box)
+    else:
+        box = MultiLineTextBox(x=0, y=0, width=NARROW_WIDTH, height=1500)
+        oracle = None
     box.is_active = True
     model = _EditorModel()
     history = []
     try:
         for step in range(INVARIANT_STEPS):
-            operation = generator.choice(INVARIANT_OPERATIONS)
-            if operation in {'type', 'return', 'paste'} and (
-                len(model.text) + len(model.clipboard) > INVARIANT_LONGEST_TEXT
-            ):
-                operation = 'backspace'
-            argument = _draw_arguments(generator=generator, operation=operation, model=model)
-            history.append((operation, argument))
-            _do_to_the_box(box=box, operation=operation, argument=argument)
-            _apply_to_the_model(model=model, operation=operation, argument=argument, box=box)
+            _one_step(box=box, model=model, oracle=oracle, generator=generator, history=history)
             _check_the_box_agrees_with_the_model(
                 box=box,
                 model=model,
                 clipboard=clipboard,
-                where=f'seed {seed}, step {step}: {history[-6:]}',
+                oracle=oracle,
+                where=f'{layout} box, seed {seed}, step {step}: {history[-6:]}',
             )
     finally:
         box.deactivate()
 
 
+def _plant_an_edit_that_changes_nothing_keeping_the_selection(mocker):
+    original = MultiLineTextBox._replace_range
+
+    def replace_without_clearing_first(self, start, end, replacement):
+        selection = (self.selection_start, self.selection_end)
+        text_before = self.text
+        original(self, start, end, replacement)
+        if self.text == text_before:
+            self.selection_start, self.selection_end = selection
+
+    mocker.patch.object(MultiLineTextBox, '_replace_range', replace_without_clearing_first)
+
+
+# Defects planted in the widget, each with the layout whose invariant must catch it
+PLANTED_DEFECT_PLANTERS = {
+    'selection_survives_edits': lambda mocker: mocker.patch.object(
+        MultiLineTextBox, '_clear_selection'
+    ),
+    'selection_not_drawn': lambda mocker: mocker.patch.object(
+        MultiLineTextBox, '_selection_highlight_rectangles', return_value=[]
+    ),
+    'selection_is_always_the_first_character': lambda mocker: mocker.patch.object(
+        MultiLineTextBox, '_selected_range', side_effect=lambda: (0, 1)
+    ),
+    'an_emptied_selection_cuts_everything': lambda mocker: mocker.patch.object(
+        MultiLineTextBox, '_selected_range', side_effect=lambda: (0, 0)
+    ),
+    'an_edit_that_changes_nothing_keeps_the_selection': (
+        _plant_an_edit_that_changes_nothing_keeping_the_selection
+    ),
+}
+PLANTED_DEFECTS = [
+    ('selection_survives_edits', 'wrapped'),
+    ('selection_not_drawn', 'wrapped'),
+    ('selection_is_always_the_first_character', 'wrapped'),
+    ('an_emptied_selection_cuts_everything', 'wrapped'),
+    ('an_edit_that_changes_nothing_keeps_the_selection', 'wrapped'),
+]
+
+
+INVARIANT_TEST_NAME = 'multi_line_text_box_invariant'
+
+
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestTheBoxAgreesWithAPlainTextEditor:
-    """Over seeded random input, the text, cursor, selection, clipboard and highlight agree."""
+    """Over seeded random input, the text, cursor, selection, clipboard and highlight agree.
 
-    @pytest.mark.parametrize('seed', ['random', *_saved_invariant_seeds()])
-    def test_after_every_step(self, seed, in_process_clipboard):
-        """A fresh seed each run, then every seed that once failed (its fixture is JSON beside)."""
-        if seed == 'random':
-            seed = random.SystemRandom().randrange(2**31)
+    The tall box wraps; the short, wide one scrolls, and its clicks, Up and Down, scroll and
+    highlighted columns are worked out by an oracle that never asks the widget.
+    """
 
-        _run_the_invariant(seed=seed, clipboard=in_process_clipboard)
-
-    @pytest.mark.parametrize('seed', range(20))
-    def test_after_every_step_for_fixed_seeds(self, seed, in_process_clipboard):
-        _run_the_invariant(seed=seed, clipboard=in_process_clipboard)
-
+    @pytest.mark.parametrize('layout', INVARIANT_LAYOUTS)
     @pytest.mark.parametrize(
-        'defect',
+        'seed_case',
         [
-            'selection_survives_edits',
-            'selection_not_drawn',
-            'selection_is_always_the_first_character',
+            pytest.param(case, id=str(case))
+            for case in regressed_seeds.seed_cases(test=INVARIANT_TEST_NAME, vector='default')
         ],
     )
+    def test_after_every_step(self, seed_case, layout, request, in_process_clipboard):
+        """A fresh seed each run, then every seed that once failed (a failure reports its seed)."""
+        seed = regressed_seeds.resolve_seed(
+            seed_case, node=request.node, test=INVARIANT_TEST_NAME, vector='default'
+        )
+
+        _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
+
+    @pytest.mark.parametrize('layout', INVARIANT_LAYOUTS)
+    @pytest.mark.parametrize('seed', range(20))
+    def test_after_every_step_for_fixed_seeds(self, seed, layout, in_process_clipboard):
+        _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
+
+    def test_a_failure_reports_its_seed_and_where_to_save_it(self, request):
+        regressed_seeds.resolve_seed(
+            regressed_seeds.RANDOM_CASE,
+            node=request.node,
+            test=INVARIANT_TEST_NAME,
+            vector='default',
+        )
+
+        note = regressed_seeds.seed_report(request.node)
+
+        assert note is not None
+        assert note.startswith('seed ')
+        assert f'regressed_seeds/{INVARIANT_TEST_NAME}.json' in note
+        assert regressed_seeds.seed_report(object()) is None
+
+    def test_a_test_without_a_fixture_file_has_no_saved_seeds(self):
+        assert regressed_seeds.saved_seeds(test='a_test_that_never_failed', vector='default') == []
+
+    def test_saved_seeds_come_from_the_fixture_file_by_vector(self, mocker, tmp_path):
+        (tmp_path / 'a_test.json').write_text('{"default": [7, 9], "other": [1]}', encoding='utf-8')
+        mocker.patch.object(regressed_seeds, 'FIXTURE_DIRECTORY', tmp_path)
+
+        assert regressed_seeds.saved_seeds(test='a_test', vector='default') == [7, 9]
+        assert regressed_seeds.seed_cases(test='a_test', vector='other') == ['random', 1]
+        assert regressed_seeds.saved_seeds(test='a_test', vector='none') == []
+
+    @pytest.mark.parametrize(('defect', 'layout'), PLANTED_DEFECTS)
     def test_the_invariant_fails_when_a_defect_is_planted(
-        self, defect, mocker, in_process_clipboard
+        self, defect, layout, mocker, in_process_clipboard
     ):
         """A planted defect is found: a pass here would otherwise mean nothing was measured."""
-        if defect == 'selection_survives_edits':
-            mocker.patch.object(MultiLineTextBox, '_clear_selection')
-        elif defect == 'selection_not_drawn':
-            mocker.patch.object(
-                MultiLineTextBox, '_selection_highlight_rectangles', return_value=[]
-            )
-        else:
-            mocker.patch.object(MultiLineTextBox, '_selected_range', side_effect=lambda: (0, 1))
+        PLANTED_DEFECT_PLANTERS[defect](mocker)
 
         def run_twenty_seeds():
             for seed in range(20):
-                _run_the_invariant(seed=seed, clipboard=in_process_clipboard)
+                _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
 
         with pytest.raises(AssertionError):
             run_twenty_seeds()
