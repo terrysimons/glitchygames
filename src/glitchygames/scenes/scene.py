@@ -1802,7 +1802,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         the last wins, and the earlier scene is never set up (asking for the active scene last
         stays on it). Asked for after ``Scene.unpause``, it is made from the resumed scene, as
         outside an event. It never replaces a ``stop`` asked for in the event. None is a plain
-        switch, so a later one in the event replaces it: to end the run, call ``stop``. A handler
+        switch, so a later one in the event replaces it: to end the run, call ``quit``. A handler
         that raises after asking drops the switch. What the switch itself raises (the new scene's
         ``setup``) comes out of the engine's event loop, not of this call.
 

@@ -117,7 +117,7 @@ every event through, raw `process_event()` scenes included):
   `super().unpause()` finds it there only when it was called outside an event.
 - **Asked for twice in one event, the last switch wins.** The earlier scene is never set up (a debug
   record names both). `switch_to_scene(None)` is a plain switch, so a later one replaces it too: to
-  end the run, call `stop()`.
+  end the run, call `scene_manager.quit()`, as the pause and game-over screens do.
 - **A switch after `unpause()` is made after it.** For "Give up" on a pause screen, call
   `game.unpause()`, then `game.game_over()`: the game gets its kept input, is resumed, then left, and
   is the `previous_scene` the game-over screen restarts. Nothing is drawn in between. With
@@ -129,7 +129,8 @@ every event through, raw `process_event()` scenes included):
 - **A `stop()` is never replaced**, with one exception. Whatever scene the same handler or a later one
   asks for, the run ends once the event is over. The exception is a `stop()` asked for by the handler
   of a kept release (below) as a dialog closes: the game goes on ("A scene change asked for by a kept
-  release is lost" in plans/future-work.md).
+  release is lost" in plans/future-work.md). In a handler `stop()` also ends that frame with an error
+  (a to-do there), so prefer `scene_manager.quit()`.
 - **A handler that raises after asking drops the switch**, and nothing is left for the next event.
   If the new scene's `setup()` raises, the error comes out of the engine's event loop, so a
   `try` around `switch_to_scene` in a handler does not catch it.

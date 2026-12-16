@@ -259,7 +259,8 @@ local branches are deleted. The decisions made on the way, for the record:
 - **`stop()` in an event handler ends a real frame with `MissingValueError`** (found 2026-12-15 in
   review, older than that): the scene manager then has no scene, but the frame goes on to draw one
   ("the scene manager's active scene is missing"). In an instant replay it is logged as "Playback
-  failed" and the run still ends. So `stop()` is not a clean quit from a handler; `quit_requested` is.
+  failed" and the run still ends. So `stop()` is not a clean quit from a handler;
+  `scene_manager.quit()` is.
 - **The game-over screen guesses which game to restart** (found 2026-12-15 in review, older than
   that): `GameOverScene.play_again` (`scenes/builtin_scenes/game_over_scene.py`) makes a new
   instance of `previous_scene`'s class. A pause screen that calls `game.game_over()` without
