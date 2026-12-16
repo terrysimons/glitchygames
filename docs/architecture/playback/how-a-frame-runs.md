@@ -68,7 +68,9 @@ asked to exit.
 4. Begin the game-frame clock (`src/glitchygames/game_frames.py`), which pairs onion-skin frames.
 5. Run the frame's contents (`_run_frame_contents`, inside the playback scope when one is in
    progress): a transition frame (the transition's update and render, its events, the
-   supervisor slot and frame services), or a scene frame (`_run_scene_frame`, below).
+   supervisor slot and frame services; the last one ends by delivering the stick, trigger and hat
+   motion held during the transition, `_finalize_transition`), or a scene frame
+   (`_run_scene_frame`, below).
 6. The processing time the doors get is the work since step 1, less the time spent presenting
    (`_frame_present_seconds`); the audio engine's account of the frame is taken with it.
 7. End the frame at the doors (`_end_frame_at_doors` -> `end_frame`): a recorder samples the

@@ -34,7 +34,6 @@ from glitchygames.events.mouse import (
 )
 from glitchygames.exit_codes import BUG_REPORT_HINT
 from glitchygames.game_frames import game_frame_clock, restart_game_frame_clock
-from glitchygames.input.action_map import DEFAULT_DEADZONE, normalized_axis_value
 from glitchygames.input.input_devices import (
     InputDevices,
     recorded_devices,
@@ -130,11 +129,13 @@ GAME_ENGINE = "the scene manager's game engine"
 MANAGER_SCREEN = "the scene manager's screen"
 SCENE_SCREEN = "the scene's display surface"
 
-# Input dropped while a transition plays (SceneManager._process_transition_events): presses
+# Input not delivered while a transition plays (SceneManager._process_transition_events): presses
 # and motion, so nothing pressed during a ride acts when it ends. Releases (KEYUP,
 # MOUSEBUTTONUP, JOYBUTTONUP, CONTROLLERBUTTONUP, FINGERUP), quit, window, focus and device
-# events are still delivered, so held-input state (ActionMap) is never left stuck. Motion back
-# to rest is a release too and is delivered: see is_discarded_during_transition.
+# events are still delivered, so held-input state (ActionMap) is never left stuck. Stick, trigger
+# and hat motion is neither a press nor a release but the control's new state: the latest value of
+# each axis and hat is held and delivered as the ride ends (the owner, 2026-12-15;
+# bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md). The rest is dropped.
 # CONTROLLERTOUCHPADUP is a release and is delivered. DROPFILE and DROPTEXT are deliberately
 # delivered too, to the arriving scene: a file or text dropped during a ride should land.
 TRANSITION_DISCARDED_EVENT_TYPES: frozenset[int] = frozenset({
@@ -158,37 +159,27 @@ TRANSITION_DISCARDED_EVENT_TYPES: frozenset[int] = frozenset({
 })
 
 
-# Axis motions whose value is neutral (a stick back at rest) are releases
-_AXIS_MOTION_EVENT_TYPES: frozenset[int] = frozenset({
-    pygame.JOYAXISMOTION,
-    pygame.CONTROLLERAXISMOTION,
+_DEVICE_REMOVED_EVENT_TYPES: frozenset[int] = frozenset({
+    pygame.JOYDEVICEREMOVED,
+    pygame.CONTROLLERDEVICEREMOVED,
 })
-_HAT_CENTERED: tuple[int, int] = (0, 0)
 
 
 def is_discarded_during_transition(event: pygame.event.Event) -> bool:
-    """Report whether a transition frame drops this event.
+    """Report whether a transition frame keeps this event from the scene, by its type alone.
 
-    Presses and motion (TRANSITION_DISCARDED_EVENT_TYPES) are dropped, except motion back to
-    rest, which releases a held stick or hat: an axis inside ActionMap's DEFAULT_DEADZONE (the
-    value ActionMap treats as zero) or a hat at (0, 0). A playback scope sorts motion its own way
-    (``replay/playback.py``: the latest value of each axis and hat is held).
+    True for presses and motion (``TRANSITION_DISCARDED_EVENT_TYPES``). Stick, trigger and hat
+    motion is not lost: ``SceneManager._takes_event_during_transition`` holds its latest value for
+    the transition's end before it asks this.
 
     Args:
         event: A raw pygame event.
 
     Returns:
-        True if the event is dropped, False if it is delivered.
+        True if the event is not delivered while the transition plays, False if it is.
 
     """
-    if event.type not in TRANSITION_DISCARDED_EVENT_TYPES:
-        return False
-    if event.type in _AXIS_MOTION_EVENT_TYPES:
-        position = normalized_axis_value(event_type=event.type, value=event.value)
-        return abs(position) >= DEFAULT_DEADZONE
-    if event.type == pygame.JOYHATMOTION:
-        return tuple(event.value) != _HAT_CENTERED
-    return True
+    return event.type in TRANSITION_DISCARDED_EVENT_TYPES
 
 
 # A scene that takes over and hands back (Scene.PAUSES_PREVIOUS_SCENE: the pause screen, the
@@ -517,6 +508,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._unpause_asked_for_in_event: Scene | None = None
         self._switch_asked_for_in_event: tuple[Scene | None] | None = None
         self._stop_asked_for_in_event: bool = False
+        # While a transition plays: the latest motion of each stick axis, trigger and hat, with
+        # its origin (hold_latest_control), delivered as the transition ends
+        self._motion_held_during_transition: list[tuple[pygame.event.Event, str]] = []
 
     def _initialize_supervision(self: Self) -> None:
         """Make the supervision state (``__init__``): supervisors, handlers, control events."""
@@ -1244,13 +1238,32 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         return self.screen.copy() if self.screen else pygame.Surface((800, 600))
 
     def _finalize_transition(self: Self) -> None:
-        """Complete a transition and resume normal scene rendering."""
+        """Complete a transition and resume normal scene rendering.
+
+        Last, the stick, trigger and hat motion held during it is delivered, so the scene knows
+        where each control is before its first frame.
+        """
         self._active_transition = None
         # Force a full redraw of the active scene (the frame loop stops when there is none, so
         # a transition never finishes without one)
         if self.active_scene:  # pragma: no branch - see above
             for sprite in self.active_scene.all_sprites:
                 mark_dirty_for_redraw(sprite)
+        held_motion, self._motion_held_during_transition = self._motion_held_during_transition, []
+        self._deliver_held_motion(motions=[motion for motion, _origin in held_motion])
+
+    def _deliver_held_motion(self: Self, *, motions: Sequence[pygame.event.Event]) -> None:
+        """Deliver motion held during a transition, each as an event of its own.
+
+        Each goes to the scene active then, as a frame's events do: a takeover keeps it for the
+        scene behind, and one that hands back on it leaves the rest to that scene.
+
+        Args:
+            motions: The motions, in order.
+
+        """
+        for motion in motions:
+            required(self.game_engine, what=GAME_ENGINE).deliver_pygame_event(pygame_event=motion)
 
     @property
     def in_playback_scope(self: Self) -> bool:
@@ -2692,6 +2705,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             # a scope begins only between transitions)
             self._active_transition = None
             self._pending_transition = None
+            # The motion it held is the playback's too: the live game's next ride must not give it
+            self._motion_held_during_transition = []
             # Supervisors and handlers the scope's code added (its cleanup above included) end
             # with it (rule 4); the live ones stay
             self._remove_scope_supervision()
@@ -3243,16 +3258,52 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
     def _process_transition_events(self) -> None:
         """Drain the event queue during a transition frame.
 
-        Presses and motion (``TRANSITION_DISCARDED_EVENT_TYPES``) are discarded, so input
-        pressed during a ride never acts when it ends; motion back to neutral is delivered
-        (``is_discarded_during_transition``). Everything else goes through the normal
-        GameEngine dispatch: releases (so held keys, including ActionMap state, are never left
-        stuck), quit, window, focus and device events. ``_start_transition`` has already made
-        the incoming scene the active scene, so the delivered events reach the scene that will
-        be active after the transition; the outgoing scene has been cleaned up.
+        Presses (``TRANSITION_DISCARDED_EVENT_TYPES``) are discarded, so input pressed during a
+        ride never acts when it ends. Of stick, trigger and hat motion the latest value of each
+        axis and hat is held until then (``_takes_event_during_transition``). Everything else
+        goes through the normal GameEngine dispatch: releases (so held keys, including ActionMap
+        state, are never left stuck), quit, window, focus and device events.
+        ``_start_transition`` has already made the incoming scene the active scene, so the
+        delivered events reach the scene that will be active after the transition; the outgoing
+        scene has been cleaned up.
         """
         if self.game_engine is not None:
-            self.game_engine.process_events(should_discard=is_discarded_during_transition)
+            self.game_engine.process_events(should_discard=self._takes_event_during_transition)
+
+    def _takes_event_during_transition(self: Self, event: pygame.event.Event) -> bool:
+        """Report whether a transition frame keeps this event from the scene: held, or dropped.
+
+        Only the game knows what an axis value means (a stick rests at 0.0, a trigger on the
+        joystick layer at -1.0, and the threshold is the binding's), so the engine does not judge
+        it: it holds the latest value of each axis and hat by a playback scope's and a takeover's
+        rule (``hold_latest_control``), which ``_finalize_transition`` delivers. A device's are
+        delivered just before its removal, so nothing of a device comes after it.
+
+        Args:
+            event: A raw pygame event.
+
+        Returns:
+            True if the event is held or dropped, False if it is delivered now.
+
+        """
+        # Function-level import, for layering (see play_recording)
+        from glitchygames.replay.playback import (
+            PLAYBACK_LATEST_HELD_EVENT_TYPES,
+            hold_latest_control,
+            take_held_controls_of_device,
+        )
+
+        # Asked by type first: the rule also holds MIDI controls, which a ride delivers at once
+        if event.type in PLAYBACK_LATEST_HELD_EVENT_TYPES:
+            return hold_latest_control(event=event, held_events=self._motion_held_during_transition)
+        if event.type in _DEVICE_REMOVED_EVENT_TYPES:
+            self._deliver_held_motion(
+                motions=take_held_controls_of_device(
+                    instance_id=event.dict.get('instance_id'),
+                    held_events=self._motion_held_during_transition,
+                )
+            )
+        return is_discarded_during_transition(event)
 
     def _render_scene(self) -> None:
         """Render the active scene."""

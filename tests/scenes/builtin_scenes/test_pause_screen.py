@@ -18,12 +18,14 @@ from glitchygames import events
 from glitchygames.checks import MissingValueError, required
 from glitchygames.input import ActionMap
 from glitchygames.input.devices import DeviceDescriptor
+from glitchygames.input.input_devices import InputMode
 from glitchygames.replay.tools.golden_traces import (
     RANDOM_SEED,
     GoldenTraceEngine,
     GoldenTraceSceneManager,
     InputScript,
     command_line,
+    golden_game,
     record_trace,
     replay_golden_recording,
 )
@@ -33,6 +35,7 @@ from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
 from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
+from glitchygames.ui.buttons import CheckboxSprite
 from glitchygames.ui.dialogs import (
     ConfirmationChoice,
     ConfirmationDialogScene,
@@ -697,6 +700,9 @@ WALK_ACTION = 'walk'  # A key: RIGHT
 FIRE_ACTION = 'fire'  # A joystick-layer button
 BLOCK_ACTION = 'block'  # A controller-layer button
 MOVE_ACTION = 'move_right'  # A stick's x axis, on either layer
+ACCELERATE_ACTION = 'accelerate'  # A trigger, on the stand-in joystick's last axis
+TRIGGER_AXIS = 2
+TRIGGER_THRESHOLD = 0.5
 HELD_JOYSTICK_BUTTON = pygame.CONTROLLER_BUTTON_Y
 HELD_CONTROLLER_BUTTON = pygame.CONTROLLER_BUTTON_X
 MOVE_THRESHOLD = 0.3
@@ -729,6 +735,9 @@ class HeldInputGame(Game):
         self.actions.bind(BLOCK_ACTION, controller_layer_button=HELD_CONTROLLER_BUTTON)
         self.actions.bind(
             MOVE_ACTION, controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, MOVE_THRESHOLD)
+        )
+        self.actions.bind(
+            ACCELERATE_ACTION, controller_axis=(TRIGGER_AXIS, TRIGGER_THRESHOLD), trigger=True
         )
         self.hat_position = HAT_CENTERED
         self.received: list[int] = []
@@ -981,6 +990,13 @@ def _joystick_stick_x(value: float) -> pygame.event.Event:
         instance_id=STAND_IN_STICK.instance_id,
         axis=pygame.CONTROLLER_AXIS_LEFTX,
         value=value,
+    )
+
+
+def _joystick_trigger(value: float) -> pygame.event.Event:
+    """Return a joystick-layer trigger motion: -1.0 at rest, 0.0 half way, 1.0 fully pressed."""
+    return pygame.event.Event(
+        pygame.JOYAXISMOTION, instance_id=STAND_IN_STICK.instance_id, axis=TRIGGER_AXIS, value=value
     )
 
 
@@ -1334,20 +1350,21 @@ def _removal_of(*, descriptor: DeviceDescriptor) -> list[pygame.event.Event]:
     return removals
 
 
-ALL_ACTIONS = (WALK_ACTION, FIRE_ACTION, BLOCK_ACTION, MOVE_ACTION)
+ALL_ACTIONS = (WALK_ACTION, FIRE_ACTION, BLOCK_ACTION, MOVE_ACTION, ACCELERATE_ACTION)
 
 
 def _view(game: HeldInputGame) -> dict[str, object]:
     """Return the game's view of the devices: what it holds and every value it kept.
 
     Returns:
-        Its held actions, its stick action's value, each stick axis's and hat's value as the
-        events gave it, its hat, its mouse buttons held and its devices.
+        Its held actions, its stick and trigger actions' values, each stick axis's and hat's
+        value as the events gave it, its hat, its mouse buttons held and its devices.
 
     """
     return {
         'held': sorted(action for action in ALL_ACTIONS if game.actions.is_held(action)),
         'move_axis_value': game.actions.axis_value(MOVE_ACTION),
+        'trigger_value': game.actions.axis_value(ACCELERATE_ACTION),
         'control_values': dict(game.control_values),
         'hat_position': game.hat_position,
         'mouse_buttons_held': sorted(game.mouse_buttons_held),
@@ -1490,6 +1507,14 @@ INPUT_KINDS = {
         moved_before_unplugged=tuple(_controller_stick_x(value) for value in (16000, -8000)),
         device=STAND_IN_PAD,
     ),
+    # A trigger rests at -1.0 on this layer, and passes a stick's rest half way (BUGS.md #248)
+    'joystick-trigger': InputKind(
+        before=(_joystick_trigger(1.0),),
+        let_go_during=tuple(_joystick_trigger(value) for value in (0.5, 0.0, -0.5, -1.0)),
+        pushed_during=tuple(_joystick_trigger(value) for value in (-0.5, 0.0, 0.5, 0.75)),
+        moved_before_unplugged=tuple(_joystick_trigger(value) for value in (0.5, 0.0, -0.4)),
+        device=STAND_IN_STICK,
+    ),
     'hat': InputKind(
         before=(_hat(HAT_PUSHED_RIGHT),),
         let_go_during=tuple(_hat(position) for position in ((0, 1), (-1, 1), HAT_CENTERED)),
@@ -1616,6 +1641,341 @@ class TestEveryHandBackEndsInTheDevicesRealState:
 
         assert STAND_IN_STICK.instance_id in game.device_ids
         assert game.device_ids == {device.instance_id for device in game.input_devices}
+
+
+# Long enough for every change made during a ride, one a frame, before it ends
+RIDE_SECONDS = 0.4
+
+
+def _ride(
+    scene_manager: GoldenTraceSceneManager,
+    *,
+    leaving: Scene,
+    arriving: Scene,
+    during: Sequence[pygame.event.Event] = (),
+) -> None:
+    """Fade from one scene to another, each event in a frame of its own while the fade plays."""
+    leaving.transition_to(arriving, FadeTransition(duration=RIDE_SECONDS))
+    step(scene_manager)
+    for event in during:
+        step(scene_manager, event)
+    if scene_manager._active_transition is None:
+        pytest.fail('The fade was over before its input was')
+    step_until_transition_ends(scene_manager)
+
+
+def _view_without_devices(view: dict[str, object]) -> dict[str, object]:
+    """Return a view without its devices: a scene is not told of those there before it."""
+    return {name: value for name, value in view.items() if name != 'device_ids'}
+
+
+class TestEveryRideEndsInTheDevicesRealState:
+    """The class invariant for transitions: the arriving game's view is the devices' real state.
+
+    The sibling of ``TestEveryHandBackEndsInTheDevicesRealState``. Whatever moved during a ride
+    (every kind of input, let go, pushed or unplugged), the arriving game's view as the ride ends,
+    before its first frame, is the view of a game that never rode and got the same input, but for
+    the presses made during the ride and their releases. A control still pushed is pushed there
+    (the owner, 2026-12-15). Bug record:
+    bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('ride_to', ['another-game', 'the-pause-screen', 'the-paused-game'])
+    @pytest.mark.parametrize(('kind_name', 'change'), INPUT_CHANGES)
+    def test_the_games_view_is_a_game_that_never_rode(
+        self, isolated_scene_manager, ride_to, kind_name, change
+    ):
+        kind = INPUT_KINDS[kind_name]
+        if change == PUSHED_DURING and kind.before[0].type in PRESS_TYPES:
+            # A key or button pressed again with no release between is no real input: not held
+            # before, so it is first pressed during the ride
+            before: tuple[pygame.event.Event, ...] = ()
+        else:
+            before = kind.before
+        during = _changes_during(kind=kind, change=change)
+        game = _start_held_input_game(isolated_scene_manager)
+        for event in before:
+            step(isolated_scene_manager, event)
+
+        if ride_to == 'another-game':
+            arriving = HeldInputGame(options=game.options)
+            # What a game keeps for all its scenes
+            arriving.actions = game.actions
+            arriving.control_values = game.control_values
+            arriving.mouse_buttons_held = game.mouse_buttons_held
+            arriving.hat_position = game.hat_position
+            _ride(isolated_scene_manager, leaving=game, arriving=arriving, during=during)
+        else:
+            arriving = game
+            is_riding_in = ride_to == 'the-pause-screen'
+            screen = PauseScene(options=game.options)
+            _ride(
+                isolated_scene_manager,
+                leaving=game,
+                arriving=screen,
+                during=during if is_riding_in else (),
+            )
+            _ride(
+                isolated_scene_manager,
+                leaving=screen,
+                arriving=game,
+                during=() if is_riding_in else during,
+            )
+        assert isolated_scene_manager.active_scene is arriving
+        view_after_the_ride = _view(arriving)
+
+        expected = _view_of_a_game_that_never_paused(
+            isolated_scene_manager, before=before, during=during
+        )
+
+        assert _view_without_devices(view_after_the_ride) == _view_without_devices(expected)
+
+    @pytest.mark.draws_frames
+    def test_unplugging_one_device_leaves_anothers_motion_for_the_rides_end(
+        self, isolated_scene_manager
+    ):
+        """The stick's motion arrives before its removal; the pad's waits for the ride's end."""
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = HeldInputGame(options=game.options)
+        game.transition_to(arriving, FadeTransition(duration=RIDE_SECONDS))
+        step(isolated_scene_manager)
+        step(
+            isolated_scene_manager,
+            _controller_stick_x(CONTROLLER_STICK_FULL_RIGHT),
+            _joystick_stick_x(0.5),
+        )
+        step(isolated_scene_manager, *_removal_of(descriptor=STAND_IN_STICK))
+        assert isolated_scene_manager._active_transition is not None
+        arrived_at_the_removal = [
+            ('JoyAxisMotion', 0.5),
+            ('device removed', STAND_IN_STICK.instance_id),
+        ]
+        assert arriving.arrivals == arrived_at_the_removal
+
+        step_until_transition_ends(isolated_scene_manager)
+        assert arriving.arrivals == [
+            *arrived_at_the_removal,
+            ('ControllerAxisMotion', CONTROLLER_STICK_FULL_RIGHT),
+        ]
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('is_controller_layer_first', [False, True])
+    def test_a_mapped_pads_motion_arrives_before_its_removal_on_either_layer(
+        self, isolated_scene_manager, is_controller_layer_first
+    ):
+        """A mapped pad is removed on both layers: the first removal brings its motion."""
+        removals = _removal_of(descriptor=STAND_IN_PAD)
+        if is_controller_layer_first:
+            removals.reverse()
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = HeldInputGame(options=game.options)
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=arriving,
+            during=[_controller_stick_x(CONTROLLER_STICK_FULL_RIGHT), *removals],
+        )
+
+        assert arriving.arrivals == [
+            ('ControllerAxisMotion', CONTROLLER_STICK_FULL_RIGHT),
+            ('device removed', STAND_IN_PAD.instance_id),
+        ]
+
+
+# A press made during a ride is dropped, but its release is delivered
+LONE_RELEASE_AFTER_A_RIDE = pytest.mark.xfail(
+    strict=True,
+    reason=(
+        'A transition drops the press and delivers its release '
+        '(bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md)'
+    ),
+)
+
+
+class TestAPressMadeAndLetGoDuringARide:
+    """Nothing of a press made and let go during a ride should act in the scenes after it."""
+
+    @LONE_RELEASE_AFTER_A_RIDE
+    @pytest.mark.draws_frames
+    def test_a_click_does_not_tick_the_arriving_scenes_checkbox(self, isolated_scene_manager):
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = Scene(options=game.options)
+        checkbox = CheckboxSprite(x=0, y=0, width=10, height=10, groups=arriving.all_sprites)
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=arriving,
+            during=[
+                _left_mouse_button(pygame.MOUSEBUTTONDOWN),
+                _left_mouse_button(pygame.MOUSEBUTTONUP),
+            ],
+        )
+
+        assert not checkbox.checked
+
+    @LONE_RELEASE_AFTER_A_RIDE
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('rides_to_the_pause_screen', [False, True])
+    @pytest.mark.parametrize(
+        'kind_name', ['key', 'mouse-button', 'joystick-button', 'controller-button']
+    )
+    def test_the_game_gets_nothing(
+        self, isolated_scene_manager, kind_name, rides_to_the_pause_screen
+    ):
+        """Neither the game ridden to, nor the one behind the pause screen ridden to."""
+        press, release, *_rest = INPUT_KINDS[kind_name].pushed_during
+        game = _start_held_input_game(isolated_scene_manager)
+        receiving = game if rides_to_the_pause_screen else HeldInputGame(options=game.options)
+        screen = PauseScene(options=game.options)
+        receiving.arrivals.clear()
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=screen if rides_to_the_pause_screen else receiving,
+            during=[press, release],
+        )
+        if rides_to_the_pause_screen:
+            _resume_from_the_pause_screen(isolated_scene_manager, screen)
+        if isolated_scene_manager.active_scene is not receiving:
+            pytest.fail('The game is not active after the ride')
+
+        assert receiving.arrivals == []
+
+
+class TestARideAroundAPause:
+    """A ride and a takeover each hand input on: each value arrives once, the latest last."""
+
+    @pytest.mark.draws_frames
+    def test_motion_in_a_ride_to_the_pause_screen_reaches_the_game_once_at_the_resume(
+        self, isolated_scene_manager
+    ):
+        game = _start_held_input_game(isolated_scene_manager)
+        screen = PauseScene(options=game.options)
+        game.arrivals.clear()
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=screen,
+            during=[_joystick_stick_x(0.5), _joystick_stick_x(1.0)],
+        )
+        assert game.arrivals == []
+
+        _resume_from_the_pause_screen(isolated_scene_manager, screen)
+        step(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is game
+        assert game.arrivals == [('JoyAxisMotion', 1.0)]
+
+    @pytest.mark.draws_frames
+    def test_motion_on_the_pause_screen_arrives_before_the_motion_of_the_ride_back(
+        self, isolated_scene_manager
+    ):
+        game = _start_held_input_game(isolated_scene_manager)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        screen = required(isolated_scene_manager.active_scene, what='the pause screen')
+        game.arrivals.clear()
+        step(isolated_scene_manager, _joystick_stick_x(0.5), _hat(HAT_PUSHED_RIGHT))
+
+        _ride(
+            isolated_scene_manager,
+            leaving=screen,
+            arriving=game,
+            during=[_joystick_stick_x(0.25), _joystick_stick_x(1.0)],
+        )
+        step(isolated_scene_manager)
+
+        assert game.arrivals == [
+            ('JoyAxisMotion', 0.5),
+            ('JoyHatMotion', HAT_PUSHED_RIGHT),
+            ('JoyAxisMotion', 1.0),
+        ]
+
+    @pytest.mark.draws_frames
+    def test_a_takeover_that_hands_back_on_the_rides_motion_gives_each_value_once(
+        self, isolated_scene_manager
+    ):
+        """The ride's stick motion resumes the game; the hat, held after it, goes to the game."""
+
+        class StickResumedPauseScreen(PauseScene):
+            """A pause screen any stick motion resumes."""
+
+            @override
+            def on_joy_axis_motion_event(self: Self, event: JoyAxisEvent) -> None:
+                """Resume the game."""
+                del event
+                game.unpause()
+
+        game = _start_held_input_game(isolated_scene_manager)
+        screen = StickResumedPauseScreen(options=game.options)
+        game.arrivals.clear()
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=screen,
+            during=[_joystick_stick_x(1.0), _hat(HAT_PUSHED_RIGHT)],
+        )
+        step(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is game
+        assert game.arrivals == [('JoyAxisMotion', 1.0), ('JoyHatMotion', HAT_PUSHED_RIGHT)]
+
+    @pytest.mark.draws_frames
+    def test_a_hand_back_asked_for_in_the_ride_gives_each_value_once(self, isolated_scene_manager):
+        """A dialog that asked to hand back while its ride ran does so as the ride's input ends."""
+        game = _start_held_input_game(isolated_scene_manager)
+        dialog = InputConfirmationDialogScene(game, options=game.options)
+        game.arrivals.clear()
+        game.transition_to(dialog, FadeTransition(duration=RIDE_SECONDS))
+        step(isolated_scene_manager)
+        dialog.next_scene = game
+        step(isolated_scene_manager, _joystick_stick_x(0.5), _hat(HAT_PUSHED_RIGHT))
+        step(isolated_scene_manager, _joystick_stick_x(1.0))
+        assert isolated_scene_manager.active_scene is dialog
+
+        step_until_transition_ends(isolated_scene_manager)
+        # The ride is over before its motion is delivered, so the first one hands back
+        assert isolated_scene_manager.active_scene is game
+        step(isolated_scene_manager)
+
+        assert isolated_scene_manager.active_scene is game
+        assert game.arrivals == [('JoyHatMotion', HAT_PUSHED_RIGHT), ('JoyAxisMotion', 1.0)]
+
+    @pytest.mark.draws_frames
+    def test_a_game_that_pauses_on_the_rides_motion_is_not_given_it_again(
+        self, isolated_scene_manager
+    ):
+        """The arriving game pauses as the ride's motion reaches it, and resumes."""
+
+        class StickPausedGame(HeldInputGame):
+            """A game any stick motion pauses."""
+
+            @override
+            def on_joy_axis_motion_event(self: Self, event: JoyAxisEvent) -> None:
+                """Take the motion, then pause."""
+                super().on_joy_axis_motion_event(event)
+                self.pause()
+
+        game = _start_held_input_game(isolated_scene_manager)
+        arriving = StickPausedGame(options=game.options)
+        _ride(
+            isolated_scene_manager,
+            leaving=game,
+            arriving=arriving,
+            during=[_joystick_stick_x(1.0), _hat(HAT_PUSHED_RIGHT)],
+        )
+        step(isolated_scene_manager)
+        screen = isolated_scene_manager.active_scene
+        assert isinstance(screen, PauseScene)
+        step(isolated_scene_manager, _hat(HAT_CENTERED))
+        _resume_from_the_pause_screen(isolated_scene_manager, screen)
+
+        assert isolated_scene_manager.active_scene is arriving
+        assert arriving.arrivals == [
+            ('JoyAxisMotion', 1.0),
+            ('JoyHatMotion', HAT_PUSHED_RIGHT),
+            ('JoyHatMotion', HAT_CENTERED),
+        ]
 
 
 class PausesOnRightRelease(HeldInputGame):
@@ -2041,6 +2401,75 @@ class TestAHandBackReplays:
 
         assert result.divergence is None
         assert result.frames_replayed == RECORDED_SESSION_FRAMES
+
+
+# The ridden session's frames: the ride is asked for on the third tick, and the stick pushed in it
+RIDE_ASKED_FOR_TICK = 3
+STICK_PUSHED_FRAMES = {8: 0.5, 9: 1.0}
+RIDDEN_SESSION_FRAMES = 40
+
+
+class StickWalkingGame(WalkingMarkerGame):
+    """Its marker walks while the stick is pushed."""
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Walk while the stick is pushed (and while WALK is held)."""
+        super().dt_tick(dt)
+        if self.actions.is_held(MOVE_ACTION):
+            self.marker.rect.x += MARKER_PIXELS_PER_FRAME
+            self.marker.dirty = 1
+
+
+class RidingGame(StickWalkingGame):
+    """Fades to a StickWalkingGame on its third tick."""
+
+    def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
+        """Start with no tick counted."""
+        super().__init__(options=options)
+        self.ticks = 0
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Ask for the ride once."""
+        super().dt_tick(dt)
+        self.ticks += 1
+        if self.ticks == RIDE_ASKED_FOR_TICK:
+            self.transition_to(
+                StickWalkingGame(options=self.options), FadeTransition(duration=0.25)
+            )
+
+
+class TestARideReplays:
+    """What a ride delivers comes from the recorded events, so it replays at the same frame."""
+
+    @pytest.mark.draws_frames
+    def test_a_stick_pushed_in_a_ride_replays_without_divergence(self, tmp_path):
+        recording_path = tmp_path / 'ride.jsonl.gz'
+        with golden_game(
+            scene_class=RidingGame,
+            random_seed=RANDOM_SEED,
+            input_mode=InputMode.AUTO,
+            stand_in_devices=[STAND_IN_STICK],
+        ) as scene_manager:
+            engine = required(scene_manager.game_engine, what='the engine')
+            engine.start_trace_recording(path=recording_path)
+            for frame in range(RIDDEN_SESSION_FRAMES):
+                value = STICK_PUSHED_FRAMES.get(frame)
+                if value is not None and scene_manager._active_transition is None:
+                    pytest.fail('The stick is not pushed during the ride')
+                step(scene_manager, *([] if value is None else [_joystick_stick_x(value)]))
+            arrived_game = scene_manager.active_scene
+            assert type(arrived_game) is StickWalkingGame
+            # Pushed as the ride ended, and never moved since: the marker walks
+            assert arrived_game.marker.rect.x > 0
+
+        result = replay_golden_recording(
+            scene_class=RidingGame, script=InputScript(), path=recording_path
+        )
+
+        assert result.divergence is None, result.report()
+        assert result.frames_replayed == RIDDEN_SESSION_FRAMES
 
 
 # Engine wishlist #10 (plans/2026-11-14-zombies-aint-my-neighbors.md): the pause screen left raw
