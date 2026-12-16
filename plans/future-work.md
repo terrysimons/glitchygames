@@ -229,12 +229,9 @@ local branches are deleted. The decisions made on the way, for the record:
 - **A press made and let go during a transition reaches the new scene as a lone release** (found
   2026-12-15, older than the latest-value rule): a click during a fade ticks a checkbox in the new
   scene. The sibling of the item above; decide them together (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
-- **A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run on
-  the same scene manager** (found 2026-12-16 in review): `SceneManager.begin_run` does not clear
-  `_motion_held_during_transition`, so the next run's first transition would deliver it. By reading,
-  no game reuses a scene manager this way; tests and tools that run two engines in one process do.
-  Clear it in `begin_run`, beside the leftover transition itself, which the fix for a run stopped
-  during a frame (`fix/stop-and-restart-from-a-handler`) clears.
+- ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run
+  on the same scene manager**~~ Fixed 2026-12-16: `SceneManager.begin_run` clears it, with the
+  leftover transition (`test_a_run_ended_during_a_transition_leaves_no_motion_for_the_next_run`).
 - **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
   that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
   in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back

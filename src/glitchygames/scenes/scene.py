@@ -1373,9 +1373,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         its replay, shares this scene manager): frames are numbered from 0 (as
         ``reset_sources()`` restarted the frame clock), supervision is reset
         (``reset_supervision``), and the quit request, the pacing deadline, the SCREEN shake,
-        the stale-display flag, a transition the last run ended in, a requested or finished
-        playback scope's state and the instant-replay journal are cleared, and the game-frame
-        clock starts afresh (glitchygames/game_frames.py).
+        the stale-display flag, a transition the last run ended in and the motion it held, a
+        requested or finished playback scope's state and the instant-replay journal are cleared,
+        and the game-frame clock starts afresh (glitchygames/game_frames.py).
         """
         self.frame_number = 0
         restart_game_frame_clock()
@@ -1386,6 +1386,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._display_is_stale = False
         self._active_transition = None
         self._pending_transition = None
+        self._motion_held_during_transition = []
         self._requested_playback = None
         self._playback_requesting_scene = None
         self._last_playback_result = None
