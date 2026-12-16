@@ -58,9 +58,9 @@ Rules:
    previous frame's end posted, a post of the scene left) the frame's first pump delivers
    (``earlier_internal_event_count``; counted from the internal-post tracker, so exact while
    posts are tracked: while recording or replaying, and from the first setup of a scene that
-   keeps an instant-replay journal, glitchygames/instant_replay.py), and whether the scene
-   arrived by a
-   transition. A playback starts there (glitchygames/replay/playback.py): it sets the scene up,
+   keeps an instant-replay journal, glitchygames/instant_replay.py), whether the scene
+   arrived by a transition, and which keys and buttons are still down that a transition dropped
+   the press of. A playback starts there (glitchygames/replay/playback.py): it sets the scene up,
    repeats the transition's arrival step for a scene that arrived by one, then restores that
    state, and serves those earlier events from the recording instead of comparing them.
 
@@ -76,7 +76,7 @@ import copy
 import json
 from typing import TYPE_CHECKING, Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from glitchygames.logical_names import logical_name
 from glitchygames.randomness import capture_stream_states, restore_stream_states
@@ -113,6 +113,10 @@ class FirstLogicFrame(BaseModel):
             logic).
         arrived_by_transition: True when the scene arrived by a transition (its arrival step
             ran a ``dt_tick`` on it and snapped its camera).
+        presses_dropped_before: The keys and buttons still down whose press a transition dropped
+            (each as its layer, device and number: ``PressesAroundTransitions``,
+            glitchygames/scenes/scene.py): the scene does not get their releases, so a playback
+            that starts here does not give them to it either. None in an older recording.
 
     """
 
@@ -123,6 +127,19 @@ class FirstLogicFrame(BaseModel):
     fps_event_seconds: float
     earlier_internal_event_count: int = Field(ge=0)
     arrived_by_transition: bool
+    presses_dropped_before: tuple[tuple[str, int | None, int], ...] = ()
+
+    @field_serializer('presses_dropped_before')
+    def _presses_as_json_lists(
+        self: Self, presses: tuple[tuple[str, int | None, int], ...]
+    ) -> list[list[str | int | None]]:
+        """Write the presses as JSON holds them, so a start equals itself read back.
+
+        Returns:
+            Each control as a list.
+
+        """
+        return [list(control) for control in presses]
 
 
 class ResumeBridge(BaseModel):
@@ -331,7 +348,11 @@ class SceneStartCapture:
         return self.start
 
     def begin_first_logic_frame(
-        self: Self, *, fps_event_seconds: float, earlier_internal_event_count: int
+        self: Self,
+        *,
+        fps_event_seconds: float,
+        earlier_internal_event_count: int,
+        presses_dropped_before: tuple[tuple[str, int | None, int], ...],
     ) -> None:
         """Complete the start with the state its first logic frame begins in (rule 7).
 
@@ -341,6 +362,7 @@ class SceneStartCapture:
         Args:
             fps_event_seconds: When the last FPS event was posted, on the frame clock.
             earlier_internal_event_count: How many code-posted events are pending now.
+            presses_dropped_before: The controls still down whose press a transition dropped.
 
         """
         if self.start is None or self.start.first_logic_frame is not None:
@@ -353,6 +375,7 @@ class SceneStartCapture:
                     fps_event_seconds=fps_event_seconds,
                     earlier_internal_event_count=earlier_internal_event_count,
                     arrived_by_transition=self.arrived_by_transition,
+                    presses_dropped_before=presses_dropped_before,
                 )
             }
         )

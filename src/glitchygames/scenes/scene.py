@@ -132,7 +132,8 @@ SCENE_SCREEN = "the scene's display surface"
 # Input not delivered while a transition plays (SceneManager._process_transition_events): presses
 # and motion, so nothing pressed during a ride acts when it ends. Releases (KEYUP,
 # MOUSEBUTTONUP, JOYBUTTONUP, CONTROLLERBUTTONUP, FINGERUP), quit, window, focus and device
-# events are still delivered, so held-input state (ActionMap) is never left stuck. Stick, trigger
+# events are still delivered, so held-input state (ActionMap) is never left stuck; but a key's or
+# button's release goes where its press went (PressesAroundTransitions). Stick, trigger
 # and hat motion is neither a press nor a release but the control's new state: the latest value of
 # each axis and hat is held and delivered as the ride ends (the owner, 2026-12-15;
 # bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md). The rest is dropped.
@@ -222,23 +223,88 @@ _TAKEOVER_INPUT_EVENT_CLASSES: tuple[type[TakeoverInputEvent], ...] = (
 )
 
 
-def _pressed_control(*, event: TakeoverInputEvent) -> tuple[str, int | None, int]:
+def _pressed_control(
+    *, event: TakeoverInputEvent | pygame.event.Event
+) -> tuple[str, int | None, int]:
     """Return which key or button a press or release is: its layer, its device and its number.
 
     A press and its release give the same answer, so a takeover tells the releases of presses it
-    saw itself from those of presses the scene behind it saw.
+    saw itself from those of presses the scene behind it saw, and a transition those of presses
+    it dropped from those of presses a scene got.
 
     Returns:
         ``('key', None, key)`` for a key, ``('mouse', None, button)`` for a mouse button,
         ``('joystick' or 'controller', instance id, button)`` for a gamepad button.
 
     """
-    if isinstance(event, events.KeyEvent):
+    if event.type in {pygame.KEYDOWN, pygame.KEYUP}:
         return 'key', None, event.dict.get('key', 0)
-    if isinstance(event, events.MouseButtonEvent):
+    if event.type in {pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP}:
         return 'mouse', None, event.dict.get('button', 0)
-    layer = 'joystick' if isinstance(event, events.JoyButtonEvent) else 'controller'
+    is_joystick = event.type in {pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP}
+    layer = 'joystick' if is_joystick else 'controller'
     return layer, event.dict.get('instance_id', event.dict.get('joy')), event.dict.get('button', 0)
+
+
+class PressesAroundTransitions:
+    """Which keys and buttons are down, and whether a scene was given the press.
+
+    A transition drops presses, so it drops their releases too, however late they come: a scene
+    never gets a release with no press. The release of a press a scene was given always arrives,
+    or the control would stay held (BUGS.md #55). Bug record:
+    bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md.
+
+    Every key, mouse button and gamepad button event of a run goes through ``drops``, in order.
+    A control whose device is unplugged may stay noted: SDL never gives an instance id twice.
+    """
+
+    def __init__(self: Self, *, dropped: Sequence[tuple[str, int | None, int]] = ()) -> None:
+        """Start with nothing down but what a transition dropped the press of.
+
+        Args:
+            dropped: Those controls (a playback starts at a scene that began with them down).
+
+        """
+        self._given_to_a_scene: set[tuple[str, int | None, int]] = set()
+        self._dropped: set[tuple[str, int | None, int]] = set(dropped)
+
+    @property
+    def dropped(self: Self) -> tuple[tuple[str, int | None, int], ...]:
+        """The controls still down whose press a transition dropped, in a fixed order."""
+        return tuple(sorted(self._dropped, key=str))
+
+    def drops(self: Self, *, event: pygame.event.Event, is_transition_playing: bool) -> bool:
+        """Note a press or release, and report whether the scene must not get it.
+
+        A press of a control a scene holds is key repeat, not a new press: its release is still
+        the scene's. A key pressed during a transition that repeats after it is pressed in the
+        scene by that repeat, so the scene gets the release.
+
+        Args:
+            event: A raw pygame event.
+            is_transition_playing: Whether the frame is a transition's.
+
+        Returns:
+            True for a press during a transition and for the release of one, False for anything
+            else (an event that is no press or release included).
+
+        """
+        if event.type in TAKEOVER_PRESS_EVENT_TYPES:
+            control = _pressed_control(event=event)
+            if not is_transition_playing:
+                self._dropped.discard(control)
+                self._given_to_a_scene.add(control)
+            elif control not in self._given_to_a_scene:
+                self._dropped.add(control)
+            return is_transition_playing
+        if event.type not in TAKEOVER_RELEASE_EVENT_TYPES:
+            return False
+        control = _pressed_control(event=event)
+        self._given_to_a_scene.discard(control)
+        if control not in self._dropped:
+            return False
+        self._dropped.discard(control)
+        return True
 
 
 def _keeping_input_for_scene_behind(
@@ -511,6 +577,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # While a transition plays: the latest motion of each stick axis, trigger and hat, with
         # its origin (hold_latest_control), delivered as the transition ends
         self._motion_held_during_transition: list[tuple[pygame.event.Event, str]] = []
+        # Whose each held key and button is, a scene's or a transition's; and the live game's,
+        # set aside while a playback scope plays
+        self._presses_around_transitions = PressesAroundTransitions()
+        self._live_presses_behind_scope: PressesAroundTransitions | None = None
 
     def _initialize_supervision(self: Self) -> None:
         """Make the supervision state (``__init__``): supervisors, handlers, control events."""
@@ -1376,6 +1446,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self.frame_number = 0
         restart_game_frame_clock()
         self.reset_supervision()
+        self._presses_around_transitions = PressesAroundTransitions()
         self.quit_requested = False
         self._timer_prev_deadline_ns = None
         self.screen_shake.clear()
@@ -2461,6 +2532,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             start_capture.begin_first_logic_frame(
                 fps_event_seconds=self._previous_fps_event_seconds,
                 earlier_internal_event_count=pending_code_post_count(),
+                presses_dropped_before=self._presses_around_transitions.dropped,
             )
 
     def _enter_requested_playback(self: Self) -> None:
@@ -2608,6 +2680,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # First of all: _exit_playback needs it back whatever fails below (the devices' opening)
         self._live_paused_scene_behind_scope = self._paused_scene
         self._paused_scene = None
+        # The recording's presses are not the player's
+        self._live_presses_behind_scope = self._presses_around_transitions
+        self._presses_around_transitions = PressesAroundTransitions(
+            dropped=request.first_logic_frame.presses_dropped_before
+        )
         self._live_rumble_behind_scope = self.rumble
         self.rumble = RumbleController(intensity=self.rumble.intensity)
         # The played scene sees the recording's devices, opened through the scope's devices
@@ -2721,6 +2798,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             # The playback's own scene switches set it to playback scenes
             self.previous_scene = session.saved_previous_scene
             self._restore_live_paused_scene()
+            self._presses_around_transitions = required(
+                self._live_presses_behind_scope,
+                what='the live presses the playback set aside',
+            )
+            self._live_presses_behind_scope = None
             # _enter_playback sets it right after the session, before anything that can fail (the
             # devices' opening comes after)
             self.rumble = required(
@@ -3253,16 +3335,29 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
     def _process_events(self) -> None:
         """Process game engine events."""
         if self.game_engine is not None:
-            self.game_engine.process_events()
+            self.game_engine.process_events(should_discard=self._drops_outside_transition)
+
+    def _drops_outside_transition(self: Self, event: pygame.event.Event) -> bool:
+        """Report whether an ordinary frame keeps this event from the scene.
+
+        Args:
+            event: A raw pygame event.
+
+        Returns:
+            True only for the release of a press a transition dropped.
+
+        """
+        return self._presses_around_transitions.drops(event=event, is_transition_playing=False)
 
     def _process_transition_events(self) -> None:
         """Drain the event queue during a transition frame.
 
         Presses (``TRANSITION_DISCARDED_EVENT_TYPES``) are discarded, so input pressed during a
-        ride never acts when it ends. Of stick, trigger and hat motion the latest value of each
+        ride never acts when it ends, and so are their releases, also after it
+        (``PressesAroundTransitions``). Of stick, trigger and hat motion the latest value of each
         axis and hat is held until then (``_takes_event_during_transition``). Everything else
-        goes through the normal GameEngine dispatch: releases (so held keys, including ActionMap
-        state, are never left stuck), quit, window, focus and device events.
+        goes through the normal GameEngine dispatch: releases of what was held before (so held keys,
+        including ActionMap state, are never left stuck), quit, window, focus and device events.
         ``_start_transition`` has already made the incoming scene the active scene, so the
         delivered events reach the scene that will be active after the transition; the outgoing
         scene has been cleaned up.
@@ -3303,7 +3398,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                     held_events=self._motion_held_during_transition,
                 )
             )
-        return is_discarded_during_transition(event)
+        is_dropped_release_or_press = self._presses_around_transitions.drops(
+            event=event, is_transition_playing=True
+        )
+        return is_dropped_release_or_press or is_discarded_during_transition(event)
 
     def _render_scene(self) -> None:
         """Render the active scene."""

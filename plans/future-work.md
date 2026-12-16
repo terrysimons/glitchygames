@@ -226,9 +226,19 @@ local branches are deleted. The decisions made on the way, for the record:
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
   transition delivers it, or nothing.
-- **A press made and let go during a transition reaches the new scene as a lone release** (found
-  2026-12-15, older than the latest-value rule): a click during a fade ticks a checkbox in the new
-  scene. The sibling of the item above; decide them together (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).
+- ~~**A press made and let go during a transition reaches the new scene as a lone release**~~ Fixed
+  2026-12-16 (the owner): a transition drops the release of a press it dropped (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md). Left open
+  there, for the owner:
+  - Widgets act on a release alone: a `CheckboxSprite` ticks on any left button release over it.
+  - A finger or touchpad press made during a transition still arrives as a lone release (`FINGERUP`
+    reproduced; `CONTROLLERTOUCHPADUP` by reading).
+  - A key pressed and let go during a demo or instant replay reaches the live game as a lone release at
+    its end (reproduced): the playback scope drops the press and holds the release.
+- **Key repeat on a pause screen or dialog leaves the game's key held** (found 2026-12-16, reproduced): a
+  takeover takes the repeat of a key the game held for a press of its own, so it never keeps the
+  release, and the game walks on after the resume. It needs `pygame.key.set_repeat` on, which a focused
+  text input turns on. `SceneManager` knows which presses a scene got (`PressesAroundTransitions`), so
+  `Scene.keep_input_for_scene_behind` could ask it.
 - **A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run on
   the same scene manager** (found 2026-12-16 in review): `SceneManager.begin_run` does not clear
   `_motion_held_during_transition`, so the next run's first transition would deliver it. By reading,
