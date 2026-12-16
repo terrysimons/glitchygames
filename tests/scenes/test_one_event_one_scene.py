@@ -24,6 +24,7 @@ import pytest
 from glitchygames.checks import required
 from glitchygames.replay.tools.golden_traces import GoldenTraceSceneManager
 from glitchygames.scenes import Scene
+from glitchygames.scenes.builtin_scene import BuiltInScene
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
@@ -515,7 +516,7 @@ class TestOneEventStaysWithOneScene:
                 seen.append((event.type, self.scene_manager.active_scene))
 
         game = _start_held_input_game(isolated_scene_manager)
-        target = Scene(options=game.options)
+        target = BuiltInScene(options=game.options)  # It takes the motion: it ignores the mouse
         raw_event_scene = RawEventScene(options=game.options)
         isolated_scene_manager.switch_to_scene(raw_event_scene)
 

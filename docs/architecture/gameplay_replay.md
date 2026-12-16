@@ -304,7 +304,11 @@ Draw random numbers only after `super().__init__()`: the capture begins there.
 ## Replay (`--replay-trace PATH`)
 
 At startup the replay reads the recording, applies its recorded options and seeds the random
-streams with its seed. A recorded `font_system: freetype` replays as `auto` unless the header
+streams with its seed. The options that decide how a run is watched, logged or checked, not what
+the game does, stay the replay's own (`REPLAY_LOCAL_OPTIONS`, `src/glitchygames/replay/driver.py`):
+`--no-unhandled-events` is one, so `--replay-trace PATH --no-unhandled-events` ends the replay at
+the first event its scene does not handle, whatever the recorded run had, and without it (the
+default) no recording turns that check on. A recorded `font_system: freetype` replays as `auto` unless the header
 holds `font_system_meaning: three-value` (recordings made before `--font-system` had `auto`
 record `freetype` for what is now `auto`; `recording-file.md` has the field). It refuses, logging the reason and exiting with one of the
 [exit codes](#exit-codes), when:

@@ -47,3 +47,19 @@ A replay's frames still take the recording's dt, and a test's own pin goes over 
   the harness puts its own door back after each test, so a module- or session-scoped fixture's
   pin would be dropped after its first test, and the harness fails the test that leaves one.
 - Not covered: a game a test runs in a child process measures its own frames.
+
+## Unhandled events raise
+
+The harness runs every game a test starts with `--no-unhandled-events`
+(`tests/unhandled_events_raise.py`), from the test's setup's start to its teardown's end: an event
+no handler took raises `UnhandledEventError`, as it never does for a player (the flag is off by
+default). It covers every engine in the test's process, and the child of a headless replay
+(`children.HEADLESS_REPLAY_OPTIONS`) or of `record_stand_in_game`.
+
+- When a test raises it, the scene handles the event, declares that it ignores it (a no-op
+  handler saying why), or has a bug. Never opt the test out to get past it.
+- A test about a run without the flag says so:
+  `@pytest.mark.unhandled_events_allowed(reason=...)`. The reason is required.
+- Options a test hands to a scene itself are its own: the harness leaves them alone.
+- Not covered: a game a test starts in a child process with a command of its own. Give that
+  command `--no-unhandled-events`.

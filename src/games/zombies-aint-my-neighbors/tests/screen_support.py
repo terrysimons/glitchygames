@@ -142,6 +142,32 @@ def joystick_start(scene: Scene, *, instance_id: int) -> None:
     )
 
 
+def _click(button: int) -> list[pygame.event.Event]:
+    """Return a mouse button pressed and released in the middle of the window.
+
+    Returns:
+        The two events.
+
+    """
+    return [
+        pygame.event.Event(event_type, pos=(400, 240), button=button)
+        for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP)
+    ]
+
+
+# What a player's mouse sends. The wheel comes as MOUSEWHEEL and also as button 4 (up) or 5 (down)
+MOUSE_INPUTS = {
+    'motion': [
+        pygame.event.Event(pygame.MOUSEMOTION, pos=(400, 240), rel=(1, 1), buttons=(0, 0, 0))
+    ],
+    'left-click': _click(1),
+    'right-click': _click(3),
+    'wheel': [pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1, flipped=False)],
+    'wheel-as-button-4': _click(4),
+    'wheel-as-button-5': _click(5),
+}
+
+
 @contextlib.contextmanager
 def running_game(
     *,

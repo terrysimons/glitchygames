@@ -29,6 +29,10 @@ from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import font_manager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from tests.input.stand_in_devices import STAND_IN_PAD
+from zombies_aint_my_neighbors.feature_card import FeatureCardScene
+from zombies_aint_my_neighbors.game_over import GameOverScene
+from zombies_aint_my_neighbors.intro import IntroScene
+from zombies_aint_my_neighbors.neighborhood import NeighborhoodScene
 from zombies_aint_my_neighbors.roster import (
     MAXIMUM_PLAYERS,
     PLAYER_COLOURS,
@@ -314,6 +318,29 @@ def test_raw_device_events_are_handled_under_no_unhandled_events(input_mode):
         )
 
         assert joined_devices(title) == [None, None, None, None]
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('mouse_events', support.MOUSE_INPUTS.values(), ids=support.MOUSE_INPUTS)
+@pytest.mark.parametrize(
+    'scene_class',
+    [TitleScene, IntroScene, FeatureCardScene, NeighborhoodScene, GameOverScene],
+)
+def test_every_screen_ignores_the_mouse(scene_class, mouse_events):
+    """The game has no mouse control, and every screen says so: nothing raises, nothing changes.
+
+    The attract screen, which needs an inner game's channels, is in its own test file.
+
+    Through the real engine with unhandled events raising
+    (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md).
+    """
+    with support.running_game(scene_class=scene_class) as (engine, scene):
+        pygame.event.clear()
+        for event in mouse_events:
+            pygame.event.post(event)
+
+        assert engine.process_events() is True
+        assert engine.scene_manager.active_scene is scene
 
 
 def test_sticks_hats_trackballs_touchpads_and_sensors_are_ignored():
