@@ -17,6 +17,7 @@ from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.scenes import Scene
+from glitchygames.sprites import Sprite
 from glitchygames.testing.input_focus import InputFocusLeftHeldError, widgets_let_go_of_the_focus
 from glitchygames.ui import InputBox
 from glitchygames.ui.dialogs import InputConfirmationDialogScene
@@ -47,16 +48,9 @@ PRESENTED_COLOR = (10, 20, 30)
 
 
 class Widget:
-    """A stand-in for a widget that takes the focus (or a parent of one: it has a rect)."""
+    """A stand-in for a widget that takes the focus."""
 
     parent: object | None = None
-    rect: pygame.Rect
-    x: int = 0
-    y: int = 0
-
-    def __init__(self):
-        """Give it the rect a box's parent exposes."""
-        self.rect = pygame.Rect(0, 0, 1, 1)
 
 
 class FailingWidget(Widget):
@@ -74,15 +68,22 @@ class FailingWidget(Widget):
         raise RuntimeError(message)
 
 
-class SceneWithABoxParentsRect(Scene):
-    """A scene as the parent of a box, which wants a rect and a position of it."""
+def _sprite():
+    """Build a real sprite, as the parent of a box.
 
-    x: int = 0
-    y: int = 0
+    Returns:
+        Sprite: The sprite.
+    """
+    return Sprite(x=0, y=0, width=1, height=1)
+
+
+class SceneWithBoxes(Scene):
+    """A scene as the parent of its boxes."""
+
     boxes: list[InputBox]
 
 
-class CarefulScene(SceneWithABoxParentsRect):
+class CarefulScene(SceneWithBoxes):
     """A scene whose cleanup deactivates the box it opened."""
 
     cleanups_run = 0
@@ -94,14 +95,14 @@ class CarefulScene(SceneWithABoxParentsRect):
             box.deactivate()
 
 
-class ForgetfulScene(SceneWithABoxParentsRect):
+class ForgetfulScene(SceneWithBoxes):
     """A scene whose cleanup forgets the box it opened (the editor's debug box, once)."""
 
     def cleanup(self):
         """Do nothing about the box."""
 
 
-class BoxDroppingScene(SceneWithABoxParentsRect):
+class BoxDroppingScene(SceneWithBoxes):
     """A scene whose cleanup lets go of its box and forgets it, so a second one can't let go."""
 
     def cleanup(self):
@@ -141,7 +142,7 @@ class CleanupFailsTwiceScene(CarefulScene):
         super().cleanup()
 
 
-class CleanupAlwaysFailsScene(SceneWithABoxParentsRect):
+class CleanupAlwaysFailsScene(SceneWithBoxes):
     """A scene whose cleanup raises before it lets go of its box, every time."""
 
     def cleanup(self):
@@ -154,7 +155,7 @@ class CleanupAlwaysFailsScene(SceneWithABoxParentsRect):
         raise RuntimeError(message)
 
 
-class StoppedScene(SceneWithABoxParentsRect):
+class StoppedScene(SceneWithBoxes):
     """A scene whose cleanup is stopped by what must end the run (Ctrl-C), before it lets go."""
 
     stopped_by: type[BaseException]
@@ -477,7 +478,7 @@ class TestTheCleanUpHelper:
         assert scene.cleanups_run == 1
 
     def test_a_widget_without_a_scene_in_its_parent_chain_is_released(self, game_input):
-        box = InputBox(x=1, y=1, width=50, height=20, name='no-scene', parent=Widget())
+        box = InputBox(x=1, y=1, width=50, height=20, name='no-scene', parent=_sprite())
         box.activate()
         cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
@@ -531,7 +532,7 @@ class TestTheCleanUpHelper:
 
     def test_a_widget_reached_through_another_widget_finds_its_scene(self, game_input):
         scene = ForgetfulScene()
-        outer = Widget()
+        outer = _sprite()
         outer.parent = scene
         box = InputBox(x=1, y=1, width=50, height=20, name='nested', parent=outer)
         box.activate()
@@ -709,7 +710,7 @@ class TestAWidgetOfASceneThatIsGone:
         assert game_input.current_scenario() == game_input.scenario
 
     def test_a_box_made_after_its_scene_was_gone_took_the_focus_late(self, game_input):
-        scene = SceneWithABoxParentsRect()
+        scene = SceneWithBoxes()
         scene.scene_manager.switch_to_scene(scene)
         cleanup = widgets_let_go_of_the_focus()
         next(cleanup)
@@ -719,7 +720,7 @@ class TestAWidgetOfASceneThatIsGone:
 
         with pytest.raises(
             InputFocusLeftHeldError,
-            match=r"taken after .*: InputBox 'made-late' of SceneWithABoxParentsRect",
+            match=r"taken after .*: InputBox 'made-late' of SceneWithBoxes",
         ):
             list(cleanup)
 
