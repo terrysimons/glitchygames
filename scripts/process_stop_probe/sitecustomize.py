@@ -24,10 +24,12 @@ Without ``PROCESS_STOP_PROBE_LOG`` it does nothing. Used by
 
 Each Python-level handler is installed inside a ``LoggedHandler``, SIGINT's own from the start, and
 one read back (``signal.getsignal``) and put back is the same object: the test harness puts every
-handler back after each test and fails a test that leaves another one. One difference remains: code
-that asks whether SIGINT's handler is ``signal.default_int_handler`` is told no, so ``asyncio.run``
-does not put its own Ctrl-C handling in place in a probed process (KeyboardInterrupt is raised where
-the code is, instead of the main task being cancelled).
+handler back after each test and fails a test that leaves another one. But what is read back is the
+wrapper, so code that compares it with a handler named in the code is told they differ, whichever
+handler that is. ``asyncio.run`` asks so about ``signal.default_int_handler``, so in a probed
+process it does not put its own Ctrl-C handling in place (KeyboardInterrupt is raised where the code
+is, instead of the main task being cancelled). The tests that fail under the probe for this are
+named in bugs/2026-12-15-the-process-stop-probe-fails-every-test-of-its-rounds.md.
 """
 
 from __future__ import annotations

@@ -86,6 +86,19 @@ except KeyboardInterrupt:
 SHOWS_WHETHER_SIGINT_IS_IGNORED = (
     'import signal; print(signal.getsignal(signal.SIGINT) == signal.SIG_IGN)'
 )
+# Prints whether the probe's file was loaded, then whether each thing it replaces is Python's own
+SHOWS_WHAT_THE_PROBE_REPLACED = """
+import os
+import posix
+import signal
+import sys
+
+print(sys.modules['sitecustomize'].__file__ == sys.argv[1])
+print(signal.signal.__module__ == 'signal')
+print(os.kill is posix.kill, os.killpg is posix.killpg)
+# Ignored when the whole run was started so (a shell's cmd &)
+print(signal.getsignal(signal.SIGINT) in {signal.default_int_handler, signal.SIG_IGN})
+"""
 # Two quick tests of the harness's own, run whole through its conftest and leaked-state guard
 HARNESS_TEST_FILE = 'tests/test_signal_handler_isolation.py'
 
@@ -168,21 +181,27 @@ def test_the_probe_logs_the_send_before_the_receipt_it_caused(tmp_path: Path):
 
 @needs_posix
 def test_the_probe_does_nothing_without_its_log_variable(tmp_path: Path):
-    """With no PROCESS_STOP_PROBE_LOG the processes run unprobed and nothing is written."""
+    """With no PROCESS_STOP_PROBE_LOG nothing is written, and nothing of Python's is replaced."""
     assert probed_run(tmp_path=tmp_path, log=None) == []
     assert list(tmp_path.iterdir()) in ([], [tmp_path / 'ready'])
+
+    probe_file = str(reproducer.PROBE_DIRECTORY / 'sitecustomize.py')
+    printed, _ = run_under_the_probe(
+        command=[sys.executable, '-c', SHOWS_WHAT_THE_PROBE_REPLACED, probe_file], log=None
+    )
+    assert printed.split() == ['True'] * 5
 
 
 @needs_posix
 @pytest.mark.parametrize(
-    'arguments',
+    ('arguments', 'handler_name'),
     [
-        pytest.param(['SIGINT'], id='pythons-own-handler'),
-        pytest.param(['SIGTERM', 'own'], id='a-handler-installed-under-the-probe'),
+        pytest.param(['SIGINT'], 'default_int_handler', id='pythons-own-handler'),
+        pytest.param(['SIGTERM', 'own'], '<lambda>', id='a-handler-installed-under-the-probe'),
     ],
 )
 def test_a_handler_put_back_under_the_probe_is_the_same_object(
-    tmp_path: Path, arguments: list[str]
+    tmp_path: Path, arguments: list[str], handler_name: str
 ):
     """The leaked-state guard compares handlers so: another object there fails the test."""
     printed, events = run_under_the_probe(
@@ -191,8 +210,9 @@ def test_a_handler_put_back_under_the_probe_is_the_same_object(
     )
 
     assert printed == 'True\n'
-    # The probe was there, and logged the handler put back
+    # The probe was there, and logged the handler put back by its own name, not the wrapper's
     assert events[-2]['kind'] == 'handler'
+    assert handler_name in str(events[-2]['handler'])
 
 
 @needs_posix

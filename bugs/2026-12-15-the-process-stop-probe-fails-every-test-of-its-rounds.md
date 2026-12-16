@@ -32,19 +32,32 @@
   - It wraps the current SIGINT handler as it starts, so that one is a wrapper too. An ignored SIGINT
     (a shell's `cmd &`) stays ignored.
   - Not chosen: the tool counts only failures in a test's call. That hides real teardown errors.
-- **Known limit**: in a probed process, code that asks whether SIGINT's handler is
-  `signal.default_int_handler` is told no. `asyncio.run` asks (so does anyio's asyncio backend), and then
-  leaves Ctrl-C to raise KeyboardInterrupt where the code is, instead of cancelling the main task.
-  Nothing in a round asks: every `signal.getsignal(SIGINT)` call of one round was logged, and
-  each came from the harness or `src/glitchygames/process.py`, which compare it with the handler read
-  before or with `SIG_IGN`. It matters if the probe is ever loaded in the whole suite (the passive
-  capture proposed in bugs/2026-11-20-process-stop-tests-failed-under-load.md).
+- **Known limit**: in a probed process `signal.getsignal` returns the probe's wrapper, so a handler
+  compared with the function installed, by name, always differs. That was so before the fix for every
+  handler installed through `signal.signal`; now it is for Python's own SIGINT handler too.
+  - `asyncio.run` asks whether SIGINT's handler is `signal.default_int_handler` (so does anyio's asyncio
+    backend). Told no, it leaves Ctrl-C to raise KeyboardInterrupt where the code is, instead of
+    cancelling the main task.
+  - Five tests outside the rounds fail under the probe for this, of seven files that read handlers
+    (2026-12-16: 5 failed, 728 passed; without the probe 733 passed). The rest of the suite was not run
+    under it.
+    - `tests/test_process.py`: `test_a_start_that_succeeds_ignores_the_stop_signals_here_again`
+    - `tests/world/test_gameplay_recording.py`: `test_existing_signal_handler_is_left_alone`, for SIGTERM
+      and for SIGHUP
+    - `tests/world/test_gameplay_replay.py`: `test_step_back_from_a_divergence_relaunches_the_replay` and
+      `test_a_terminating_signal_during_the_audit_ends_it_through_systemexit`
+  - No round is affected: its 52 tests pass, and every `signal.getsignal(SIGINT)` call of one round was
+    logged. Each came from the harness or `src/glitchygames/process.py`, which compare it with the handler
+    read before or with `SIG_IGN`.
+  - It matters if the probe is ever loaded in the whole suite (the passive capture proposed in
+    bugs/2026-11-20-process-stop-tests-failed-under-load.md).
 - **Tests**: in `tests/test_reproduce_process_stop_under_load.py`:
   `test_a_handler_put_back_under_the_probe_is_the_same_object` (two cases),
   `test_one_signal_logs_one_receipt_after_many_save_and_restore_rounds` and
   `test_the_harness_accepts_its_tests_run_under_the_probe` (a nested run of two harness tests, under a
   second), which all fail without the fix; and
-  `test_a_process_started_with_ctrl_c_ignored_still_ignores_it_under_the_probe`.
+  `test_a_process_started_with_ctrl_c_ignored_still_ignores_it_under_the_probe`. The existing
+  `test_the_probe_does_nothing_without_its_log_variable` now also checks that nothing is replaced.
 - **Seen with it, fixed with the guard**: the tool's check that the probe reached a nested pytest run
   also matched the round's own command, whose `--basetemp` names the folder it looks for. It said
   "probe in the nested runs" while the first version of the guard kept the probe out of every child
