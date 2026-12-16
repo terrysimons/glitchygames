@@ -1143,3 +1143,33 @@ def test_no_bitmappy_slot_value_leaks_between_two_contexts(slot_name):
 
 if __name__ == '__main__':
     pytest.main([__file__])
+
+
+class TestOnionSkinningRename:
+    """A renamed animation keeps its marks (by hand or default) and the frames they are on."""
+
+    def test_the_marks_move_to_the_new_name(self):
+        manager = switched_on_manager()
+        manager.toggle_frame_onion_skinning('walk', 1)
+        manager.set_animation_onion_state('run', {0: True})
+        manager._frames_seen['walk'] = [object()]
+
+        manager.rename_animation(old_name='walk', new_name='stroll')
+
+        assert manager.is_frame_onion_skinned('stroll', 1)
+        assert not manager.is_frame_onion_skinned('walk', 1)
+        assert 'walk' not in manager.onion_skinning_enabled
+        assert 'walk' not in manager._hand_marked
+        assert 'walk' not in manager._frames_seen
+        assert manager._hand_marked['stroll'] == {1}
+        assert len(manager._frames_seen['stroll']) == 1
+        assert manager.is_frame_onion_skinned('run', 0)
+
+    def test_an_animation_without_marks_is_left_alone(self):
+        manager = switched_on_manager()
+
+        manager.rename_animation(old_name='walk', new_name='stroll')
+
+        assert manager.onion_skinning_enabled == {}
+        assert manager._hand_marked == {}
+        assert manager._frames_seen == {}

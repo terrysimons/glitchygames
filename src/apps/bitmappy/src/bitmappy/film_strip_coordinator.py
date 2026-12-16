@@ -21,6 +21,7 @@ from .constants import (
 )
 from .film_strip import FilmStripWidget
 from .film_strip_sprite import FilmStripSprite
+from .onion_skinning import get_onion_skinning_manager
 from .scroll_arrow import ScrollArrowSprite
 
 if TYPE_CHECKING:
@@ -110,11 +111,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Create a separate film strip for each animation
         LOG.debug('DEBUG: Starting film strip creation loop')
-        for strip_index, (anim_name, frames) in enumerate(animated_sprite.animation_data.items()):
+        for strip_index, anim_name in enumerate(animated_sprite.animation_data):
             self._create_single_film_strip(  # type: ignore[arg-type]
                 strip_index=strip_index,
                 anim_name=anim_name,
-                frames=frames,
                 film_strip_x=film_strip_x,
                 film_strip_y_start=int(film_strip_y_start),
                 film_strip_width=film_strip_width,
@@ -152,7 +152,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         *,
         strip_index: int,
         anim_name: str,
-        frames: list[SpriteFrame],
         film_strip_x: int,
         film_strip_y_start: int,
         film_strip_width: int,
@@ -164,8 +163,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         Args:
             strip_index: Index of this strip in the animation list
-            anim_name: Name of the animation
-            frames: List of animation frames
+            anim_name: Name of the animation, already in the canvas sprite: the strip shows the
+                sprite's own frame list for it, read here and never handed in, so a second list
+                cannot exist
+                (bugs/2026-12-16-a-new-animations-added-frames-were-only-in-its-film-strip.md)
             film_strip_x: X position for the film strip
             film_strip_y_start: Starting Y position for film strips
             film_strip_width: Width of each film strip
@@ -174,6 +175,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             groups: Sprite groups to add the film strip sprite to
 
         """
+        frames = self.editor.canvas.animated_sprite.animation_data[anim_name]
         LOG.debug(
             f'DEBUG: Creating film strip {strip_index} for animation {anim_name} with'
             f' {len(frames)} frames',
@@ -555,7 +557,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         )
 
         # Add just the new strip incrementally instead of rebuilding all strips
-        self._add_single_film_strip(new_animation_name, [animated_frame])
+        self._add_single_film_strip(new_animation_name)
 
         # Select, scroll to, and activate the new animation
         self._activate_new_animation(new_animation_name)
@@ -577,16 +579,15 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         """
         return list(self.editor.canvas.animated_sprite.animation_data)
 
-    def _add_single_film_strip(
-        self,
-        anim_name: str,
-        frames: list[SpriteFrame],
-    ) -> None:
+    def _add_single_film_strip(self, anim_name: str) -> None:
         """Add a single film strip incrementally without rebuilding all existing strips.
 
+        The strip reads the sprite's own frame list for the animation (see
+        ``_create_single_film_strip``): a copy took frames added through the strip out of the
+        sprite, the saved file and the undo history.
+
         Args:
-            anim_name: Name of the new animation.
-            frames: List of frames for the new animation.
+            anim_name: Name of the new animation, already in the canvas sprite.
 
         """
         film_strip_x, film_strip_width = self._calculate_film_strip_dimensions()
@@ -598,7 +599,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self._create_single_film_strip(  # pyright: ignore[reportUnknownMemberType]
             strip_index=strip_index,
             anim_name=anim_name,
-            frames=frames,
             film_strip_x=film_strip_x,
             film_strip_y_start=int(film_strip_y_start),
             film_strip_width=film_strip_width,
@@ -1319,6 +1319,28 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         self._update_film_strip_layout_after_rename(strip_widget, new_name)
 
+    def _move_name_keyed_state(self, *, old_name: str, new_name: str) -> None:
+        """Move everything the editor keeps under an animation's name to its new name.
+
+        The one place for that: the rename, its undo and its redo all come through
+        ``on_animation_rename``. State that follows the animation by name is moved here, as it is;
+        state that is rebuilt from the sprite (the strips' layouts, the controllers' derived
+        film strip selections) is not. The record of the bug that led here is
+        bugs/2026-12-16-a-renamed-animation-left-its-name-keyed-state-behind.md
+        (with the whole list).
+
+        Args:
+            old_name: The animation's name before the rename.
+            new_name: The animation's name after it.
+
+        """
+        strip_widget = self.editor.film_strips.get(new_name)
+        if strip_widget is not None:
+            strip_widget.rename_animation_state(old_name=old_name, new_name=new_name)
+        get_onion_skinning_manager().rename_animation(old_name=old_name, new_name=new_name)
+        for controller_selection in self.editor.controller_selections.values():
+            controller_selection.rename_animation(old_name=old_name, new_name=new_name)
+
     def _mark_all_film_strips_dirty(self) -> None:
         """Mark all film strips and their sprites as dirty for redraw."""
         for strip_name, strip_widget in self.editor.film_strips.items():
@@ -1373,9 +1395,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 canvas.show_frame(new_name, canvas.current_frame)
 
             self._rename_in_film_strips_dict(old_name, new_name)
-
-            # Force redraw of all film strips
-            self.update_film_strips_for_animated_sprite_update()
+            self._move_name_keyed_state(old_name=old_name, new_name=new_name)
 
             self.log.debug(
                 "BitmapEditorScene: Successfully renamed animation '%s' to '%s'",
@@ -1809,6 +1829,17 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             film_strip.mark_dirty()
 
         # Film strip animated sprites should use original animation frames, not canvas content
+
+    def update_film_strips_for_pasted_frame(self) -> None:
+        """Update the film strips when a frame's pixels and duration are replaced.
+
+        A paste, a dropped picture and their undo and redo come here (the frame paste command's
+        one write): the pictures redraw as a painted pixel's do, and the previews play the new
+        duration (bugs/2026-12-16-pasting-a-frame-left-its-film-strip-picture-stale.md).
+        """
+        self.update_film_strips_for_pixel_update()
+        for film_strip in self.editor.film_strips.values():
+            film_strip.animation.refresh_preview_frame_durations()
 
     def update_film_strips_for_animated_sprite_update(self) -> None:
         """Update visible film strips when animated sprite frame data changes."""

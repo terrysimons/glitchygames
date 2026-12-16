@@ -169,7 +169,7 @@ class TestDecorationFailuresAreLogged:
         surface = pygame.Surface((32, 32), pygame.SRCALPHA)
         pixels_before = surface_pixels(surface)
 
-        film_strip_with_two_frames.renderer._draw_frame_number(surface, 0)
+        film_strip_with_two_frames.renderer._draw_frame_number(surface, 'idle', 0)
 
         assert surface_pixels(surface) == pixels_before
         assert 'Font rendering failed' in caplog.text
@@ -226,7 +226,7 @@ class TestCounterFollowsTheFontSystem:
         FontManager.set_font_system(font_system=font_system)
         surface = pygame.Surface((64, 64), pygame.SRCALPHA)
 
-        film_strip_with_two_frames.renderer._draw_frame_number(surface, 0)
+        film_strip_with_two_frames.renderer._draw_frame_number(surface, 'idle', 0)
 
         assert surface_contains_color(surface=surface, color=(255, 255, 255))
         assert _counter_font(12).is_freetype is (font_system == 'freetype')
@@ -430,8 +430,8 @@ class TestCounterFont:
         font_constructor = mocker.spy(pygame.font, 'Font')
         surface = pygame.Surface((32, 32), pygame.SRCALPHA)
 
-        film_strip_with_two_frames.renderer._draw_frame_number(surface, 0)
-        film_strip_with_two_frames.renderer._draw_frame_number(surface, 1)
+        film_strip_with_two_frames.renderer._draw_frame_number(surface, 'idle', 0)
+        film_strip_with_two_frames.renderer._draw_frame_number(surface, 'idle', 1)
 
         assert font_constructor.call_count <= 1
 
@@ -780,7 +780,7 @@ class TestFrameNumberClearsTheBorder:
         widget = film_strip_with_two_frames
         surface = pygame.Surface((widget.frame_width, widget.frame_height), pygame.SRCALPHA)
 
-        widget.renderer._draw_frame_number(surface, 0)
+        widget.renderer._draw_frame_number(surface, 'idle', 0)
 
         ink_rows = [
             y

@@ -6,6 +6,7 @@ import pygame
 import pytest
 
 from bitmappy.film_strip import FilmStripWidget
+from glitchygames.checks import required
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 FRAME_SIZE = 2
@@ -82,3 +83,29 @@ class TestDumpAnimatedSpriteDebug:
         messages = [record.getMessage() for record in caplog.records]
         assert not any(message.startswith("  Animation '") for message in messages)
         assert '  FrameManager debug info:' in messages
+
+
+class TestRefreshPreviewFrameDurations:
+    """Test FilmStripAnimation.refresh_preview_frame_durations."""
+
+    def test_a_changed_duration_is_read_again_without_restarting_the_preview(self):
+        """The durations follow the frames; the preview keeps its place in the animation."""
+        film_strip = make_film_strip()
+        film_strip.animation.initialize_preview_animations()
+        film_strip.preview_animation_times['idle'] = 0.25
+        required(film_strip.animated_sprite, what='the strip sprite').animation_data['idle'][
+            0
+        ].duration = 2.0
+
+        film_strip.animation.refresh_preview_frame_durations()
+
+        assert film_strip.preview_frame_durations['idle'] == [2.0, 0.5]
+        assert film_strip.preview_animation_times['idle'] == pytest.approx(0.25)
+
+    def test_a_strip_with_no_sprite_has_no_durations_to_read(self):
+        """Nothing to read, nothing set, no error."""
+        film_strip = FilmStripWidget(x=0, y=0, width=400, height=120)
+
+        film_strip.animation.refresh_preview_frame_durations()
+
+        assert film_strip.preview_frame_durations == {}

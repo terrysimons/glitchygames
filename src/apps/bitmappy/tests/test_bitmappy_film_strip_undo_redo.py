@@ -9,6 +9,8 @@ Tests complex scenarios involving:
 - Mixed undo/redo operations
 """
 
+import hashlib
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +22,8 @@ from src.apps.bitmappy.tests.running_editor_support import (
     running_editor_manager,
 )
 
+from bitmappy.onion_skinning import get_onion_skinning_manager
+from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.events import ControllerButtonEvent
 
@@ -496,3 +500,336 @@ class TestAFramesOwnHistoryFollowsTheFrame:
 
         assert editor.canvas_screen_rgb(x=cell[0], y=cell[1]) != PAINT_COLOR
         assert not editor.painted(painted)
+
+
+# A new animation's film strip shows the sprite's own frame list, as a loaded animation's does:
+# a frame added through the strip is in the sprite, the saved file and the undo history
+# (bugs/2026-12-16-a-new-animations-added-frames-were-only-in-its-film-strip.md).
+
+
+def _saved_frame_counts(editor: _UndoingEditor, path: Path) -> dict[str, int]:
+    """Save the sprite as the editor does and read how many frames each animation has there.
+
+    Returns:
+        dict[str, int]: Frame count by animation name, from the saved file.
+
+    """
+    editor.scene.canvas.on_save_file_event(str(path))
+    document = tomllib.loads(path.read_text(encoding='utf-8'))
+    return {animation['namespace']: len(animation['frame']) for animation in document['animation']}
+
+
+class TestANewAnimationsStripSharesTheSpritesFrames:
+    """The strip of an animation made with the add-animation tab edits the sprite's frames."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('renamed', [False, True], ids=['as created', 'renamed'])
+    def test_a_frame_added_through_the_strip_is_in_the_sprite_and_the_saved_file(
+        self, renamed, tmp_path
+    ):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+            name = 'strip_2'
+            if renamed:
+                editor.scene.film_strip_coordinator.on_animation_rename('strip_2', 'walk')
+                editor.settle()
+                name = 'walk'
+
+            editor.click_tab(animation=name, tab_class_name='FilmTabWidget')
+
+            sprite_frames = editor.scene.canvas.animated_sprite.animation_data[name]
+            strip_frames = editor.strip_sprite(
+                name
+            ).film_strip_widget.animated_sprite.animation_data[name]
+            assert len(sprite_frames) == 2
+            assert strip_frames is sprite_frames
+            assert _saved_frame_counts(editor, tmp_path / 'saved.toml')[name] == 2
+
+    @pytest.mark.draws_frames
+    def test_undo_takes_the_added_frame_out_and_every_older_step_is_still_reachable(self):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.paint(x=0, y=0, color=(200, 20, 20))
+            state_before_the_animation = editor.state()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+            editor.click_tab(animation='strip_2', tab_class_name='FilmTabWidget')
+
+            editor.press_with_control(pygame.K_z)
+            assert len(editor.scene.canvas.animated_sprite.animation_data['strip_2']) == 1
+            editor.press_with_control(pygame.K_z)
+            assert 'strip_2' not in editor.scene.canvas.animated_sprite.animation_data
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() != state_before_the_animation
+            editor.press_with_control(pygame.K_y)
+            assert editor.state() == state_before_the_animation
+
+
+# Ctrl+V changes a frame's pixels, so its film strip picture is drawn again at once, as a painted
+# pixel's is (bugs/2026-12-16-pasting-a-frame-left-its-film-strip-picture-stale.md).
+
+
+class TestPastingAFrameRefreshesItsFilmStripPicture:
+    """The thumbnail shows the pasted pixels in the frame of the paste, not at the next redraw."""
+
+    @staticmethod
+    def _thumbnail_digest(editor: _UndoingEditor, *, animation: str, frame: int) -> str:
+        screen = required(pygame.display.get_surface(), what='the display surface')
+        sprite = editor.strip_sprite(animation)
+        rect = sprite.film_strip_widget.frame_layouts[animation, frame]
+        area = rect.move(sprite.rect.topleft).clip(screen.get_rect())
+        return hashlib.sha256(pygame.image.tobytes(screen.subsurface(area), 'RGB')).hexdigest()
+
+    @pytest.mark.draws_frames
+    def test_the_pasted_frames_thumbnail_is_drawn_with_the_pasted_pixels(self):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.paint(x=3, y=3, color=(200, 20, 20))
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            editor.click_frame(animation='strip_1', frame=0)
+            editor.press_with_control(pygame.K_c)
+            editor.click_frame(animation='strip_1', frame=1)
+
+            editor.press_with_control(pygame.K_v)
+
+            pasted = self._thumbnail_digest(editor, animation='strip_1', frame=1)
+            # What the strip draws once something else makes it redraw (a click on another frame)
+            editor.click_frame(animation='strip_1', frame=0)
+            editor.click_frame(animation='strip_1', frame=1)
+            assert pasted == self._thumbnail_digest(editor, animation='strip_1', frame=1)
+
+    @pytest.mark.draws_frames
+    def test_the_previews_frame_durations_follow_a_paste_and_its_undo_and_redo(self):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+            strip_1 = editor.strip_sprite('strip_1').film_strip_widget
+            copied_duration = editor.scene.canvas.animated_sprite.animation_data['strip_2'][
+                0
+            ].duration
+            replaced_duration = strip_1.preview_frame_durations['strip_1'][0]
+            assert copied_duration != replaced_duration
+            editor.click_frame(animation='strip_2', frame=0)
+            editor.press_with_control(pygame.K_c)
+            editor.click_frame(animation='strip_1', frame=0)
+
+            editor.press_with_control(pygame.K_v)
+            assert strip_1.preview_frame_durations['strip_1'] == [copied_duration]
+
+            editor.press_with_control(pygame.K_z)
+            assert strip_1.preview_frame_durations['strip_1'] == [replaced_duration]
+
+            editor.press_with_control(pygame.K_y)
+            assert strip_1.preview_frame_durations['strip_1'] == [copied_duration]
+
+
+class TestARenameMovesWhatIsKeptUnderTheName:
+    """A rename, its undo and its redo move every piece of name-keyed state with the animation.
+
+    The one place is ``FilmStripCoordinator._move_name_keyed_state``; the list of what it moves
+    is in bugs/2026-12-16-a-renamed-animation-left-its-name-keyed-state-behind.md.
+    """
+
+    NEW_NAME = 'renamed'
+
+    @staticmethod
+    def _renamed_editor_steps(editor: _UndoingEditor):
+        """Rename strip_1, then undo, then redo it: yields after each, with the name it has.
+
+        Yields:
+            str: The animation's name at that point (renamed, strip_1, renamed).
+        """
+        editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'renamed')
+        editor.settle()
+        yield 'renamed'
+        editor.press_with_control(pygame.K_z)
+        yield 'strip_1'
+        editor.press_with_control(pygame.K_y)
+        yield 'renamed'
+
+    @pytest.mark.draws_frames
+    def test_a_playing_preview_keeps_its_place_and_keeps_playing(self):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            editor.strip_sprite('strip_1').film_strip_widget.update_animations(0.25)
+            played = 0.25
+
+            for name in self._renamed_editor_steps(editor):
+                widget = editor.strip_sprite(name).film_strip_widget
+                other = 'strip_1' if name == 'renamed' else 'renamed'
+                assert widget.preview_animation_times[name] == pytest.approx(played)
+                assert widget.preview_frame_durations[name] == [0.5, 0.5]
+                assert widget.preview_animation_speeds[name] == 1.0
+                assert other not in widget.preview_animation_times
+                assert other not in widget.preview_animation_speeds
+                assert other not in widget.preview_frame_durations
+                widget.update_animations(0.5)
+                played = (played + 0.5) % 1.0
+                assert widget.preview_animation_times[name] == pytest.approx(played)
+                assert widget.animation.get_current_preview_frame(name) == (
+                    0 if played <= 0.5 else 1
+                )
+
+    @pytest.mark.draws_frames
+    def test_an_onion_mark_stays_on_its_frame(self):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            onion = get_onion_skinning_manager()
+            onion.toggle_global_onion_skinning()
+            onion.toggle_frame_onion_skinning('strip_1', 1)
+
+            for name in self._renamed_editor_steps(editor):
+                other = 'strip_1' if name == 'renamed' else 'renamed'
+                assert onion.is_frame_onion_skinned(name, 1)
+                assert not onion.is_frame_onion_skinned(name, 0)
+                assert not onion.is_frame_onion_skinned(other, 1)
+                assert other not in onion.onion_skinning_enabled
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('presses', 'name'),
+        [
+            pytest.param([], 'renamed', id='after the rename'),
+            pytest.param([pygame.K_z], 'strip_1', id='after its undo'),
+            pytest.param([pygame.K_z, pygame.K_y], 'renamed', id='after its redo'),
+        ],
+    )
+    def test_a_controllers_selection_and_its_a_press_follow_the_animation(
+        self, mocker, presses, name
+    ):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor_sees_stand_in_pads(mocker, instance_ids=[CONTROLLER_INSTANCE])
+            handler = editor.scene.controller_handler
+            # The first press finds the pad and gives it slot 0 (B undoes: nothing is done yet)
+            handler.on_controller_button_down_event(
+                ControllerButtonEvent(
+                    pygame.CONTROLLERBUTTONDOWN,
+                    instance_id=CONTROLLER_INSTANCE,
+                    button=pygame.CONTROLLER_BUTTON_B,
+                )
+            )
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            selection = editor.scene.controller_selections[0]
+            selection.set_selection('strip_1', 1)
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'renamed')
+            editor.settle()
+            for key in presses:
+                editor.press_with_control(key)
+
+            assert selection.get_selection() == (name, 1)
+            # The editor is on the animation's first frame; the pad's A press shows its frame
+            with editor.scene.selection_not_recorded():
+                editor.click_frame(animation=name, frame=0)
+            assert (editor.scene.selected_animation, editor.scene.selected_frame) == (name, 0)
+            handler.on_controller_button_down_event(
+                ControllerButtonEvent(
+                    pygame.CONTROLLERBUTTONDOWN,
+                    instance_id=CONTROLLER_INSTANCE,
+                    button=pygame.CONTROLLER_BUTTON_A,
+                )
+            )
+            editor.settle()
+            assert (editor.scene.selected_animation, editor.scene.selected_frame) == (name, 1)
+
+
+# A film strip's frame counters ("1/2") count its own animation's frames, selected or not
+# (bugs/2026-12-16-a-strip-after-a-delete-counted-its-frames-as-one.md).
+
+
+class TestAnUnselectedStripShowsItsOwnFrameCount:
+    """The counters on a strip's thumbnails do not depend on which strip is selected."""
+
+    @pytest.mark.draws_frames
+    def test_a_delete_elsewhere_leaves_the_strips_counters_as_they_were(self, mocker):
+        from bitmappy import film_strip_rendering
+
+        counters: list[str] = []
+
+        def recording_font(size: int):
+            font = mocker.Mock()
+
+            def render(text: str, **_kwargs: object) -> pygame.Surface:
+                counters.append(text)
+                return pygame.Surface((1, 1))
+
+            font.render.side_effect = render
+            return font
+
+        mocker.patch.object(film_strip_rendering, '_counter_font', side_effect=recording_font)
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+            editor.click_tab(animation='strip_2', tab_class_name='FilmStripTab')
+            editor.click_tab(animation='strip_2', tab_class_name='FilmTabWidget')
+            # The deleted animation's selected frame is its second: the delete selects the frame
+            # before it in the first animation, by the path that blanks the other strips
+            editor.click_tab(animation='strip_2', tab_class_name='FilmStripTab')
+            editor.click_tab(animation='strip_4', tab_class_name='FilmTabWidget')
+
+            editor.scene.film_strip_coordinator.delete_animation('strip_4', confirmed=True)
+
+            # strip_2 has two frames and is not the selected strip (strip_1 is): after the delete
+            # its widget has no current animation of its own
+            assert editor.scene.selected_animation == 'strip_1'
+            strip = editor.strip_sprite('strip_2').film_strip_widget
+            assert not strip.current_animation
+            frames = strip.animated_sprite.animation_data['strip_2']
+            counters.clear()
+            for index, frame in enumerate(frames):
+                strip.renderer.render_frame_thumbnail(
+                    frame, frame_index=index, animation_name='strip_2'
+                )
+            assert counters == ['1/2', '2/2']
+
+
+def _every_strip_shares_the_sprites_frames(editor: _UndoingEditor) -> bool:
+    sprite_frames = editor.scene.canvas.animated_sprite.animation_data
+    return set(editor.scene.film_strip_sprites) == set(sprite_frames) and all(
+        strip.film_strip_widget.animated_sprite.animation_data[name] is sprite_frames[name]
+        for name, strip in editor.scene.film_strip_sprites.items()
+    )
+
+
+class TestEveryFilmStripSharesItsSpritesFrames:
+    """The sweep behind the new-animation bug: no way of building or refreshing strips copies."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'action',
+        [
+            pytest.param(lambda editor: None, id='at start'),
+            pytest.param(
+                lambda editor: editor.scene.load_opened_file(FLAME), id='a file opened (Load, AI)'
+            ),
+            pytest.param(
+                lambda editor: editor.drop_picture(editor.strip_position_off_the_frames('strip_1')),
+                id='a picture dropped on a strip',
+            ),
+            pytest.param(_add_animation, id='an animation added'),
+            pytest.param(_rename_animation, id='an animation renamed'),
+        ],
+    )
+    def test_after_the_action_and_its_undo_and_redo(self, action, tmp_path):
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.files_directory = tmp_path
+            editor.settle()
+            action(editor)
+            editor.settle()
+            assert _every_strip_shares_the_sprites_frames(editor)
+
+            editor.press_with_control(pygame.K_z)
+            assert _every_strip_shares_the_sprites_frames(editor)
+            editor.press_with_control(pygame.K_y)
+            assert _every_strip_shares_the_sprites_frames(editor)
