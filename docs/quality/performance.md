@@ -81,14 +81,15 @@ changes". They stay in the pending file after a deploy, so they remain visible l
 1. **New rows are no longer committed** (the owner, 2026-11-22: about 19 more files per commit,
    7,368 of them by then, were too many for git). They go to the performance store in S3 instead
    (`plans/2026-12-12-performance-data-in-s3.md`). The rows already in `quality/replay-ledger/`
-   stay, and the site still shows them. Until then a commit carried the measurements of its code: a pre-commit hook
-   (`scripts/measure_staged_replays.py`) worked out the *code tree* of what was being committed
-   (`src/glitchygames/code_tree.py`: only what can change how the replays run, the engine, games,
-   demos, apps, recordings, `uv.lock` and `pyproject.toml`) and, when this machine had not
-   measured that code yet, measured every golden replay and bundled demo on it, adding one small
-   file per recording to the commit. A pre-push hook (`scripts/measure_on_raspberry_pi.py`) did
-   the same on the Raspberry Pis (a Pi 4 and three Pi 5s, `ansible/inventory.yml`'s
-   `raspberry_pis`), all at once, one push at a time per Pi, and copied their rows here, staged.
+   stay, and the site still shows them. Before that change, a commit carried the measurements of
+   its code: a pre-commit hook (`scripts/measure_staged_replays.py`) worked out the *code tree*
+   of what was being committed (`src/glitchygames/code_tree.py`: only what can change how the
+   replays run, the engine, games, demos, apps, recordings, `uv.lock` and `pyproject.toml`) and,
+   when this machine had not measured that code yet, measured every golden replay and bundled
+   demo on it, adding one small file per recording to the commit. A pre-push hook
+   (`scripts/measure_on_raspberry_pi.py`) did the same on the Raspberry Pis (a Pi 4 and three
+   Pi 5s, `ansible/inventory.yml`'s `raspberry_pis`), all at once, one push at a time per Pi, and
+   copied their rows here, staged.
    `nox -s measure-staged` still runs by hand but stages nothing now: it uploads its rows to the
    performance store (below). `nox -s measure-on-raspberry-pi` runs by hand too: each Pi measures
    with `--no-upload` (a Pi never holds a credential), the rows come back into this machine's
