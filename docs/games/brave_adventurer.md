@@ -161,7 +161,7 @@ flowchart TB
         direction TB
         start(["main#40;#41;: GameEngine#40;game=BraveAdventurerScene#41;.start#40;#41;"])
         play["BraveAdventurerScene<br/>the gameplay scene"]
-        fresh["a new BraveAdventurerScene<br/>type#40;previous_scene#41;#40;options=...#41;"]
+        fresh["a new BraveAdventurerScene<br/>the class that ended, same options"]
     end
     subgraph ENGINE_SCENES["Engine"]
         direction TB
@@ -185,7 +185,7 @@ where it stopped; a paused scene stays set up, so its `setup()` does not run aga
 so the debug overlay keeps showing the game's hitboxes over the frozen picture.
 
 The game-over screen does not resume the old scene: `GameOverScene.play_again()` builds a new
-instance of the previous scene's class with the same options, so a restart is a clean game
+instance of the ended game's class with the same options, so a restart is a clean game
 (and the Papyrus Edition restarts as the Papyrus Edition).
 
 ## The world

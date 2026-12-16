@@ -312,6 +312,8 @@ class StandInFrameActions(BaseModel):
         live_voice_on_frame: The frame its scene creates and starts a live synth voice on.
         spawn_on_frame: The frame its scene posts a sprite spawn on, as the AI console's
             ``/sprite`` does (``STAND_IN_SPAWNED_TEXT`` centered at ``STAND_IN_SPAWN_POINT``).
+        stops_at_its_end: Its last frame ends the run with ``SceneManager.stop()``, not with
+            ``quit_game()``.
 
     """
 
@@ -320,6 +322,7 @@ class StandInFrameActions(BaseModel):
     chime_on_frame: int | None = None
     live_voice_on_frame: int | None = None
     spawn_on_frame: int | None = None
+    stops_at_its_end: bool = False
 
 
 def stand_in_game_source(
@@ -343,6 +346,7 @@ def stand_in_game_source(
     chime_on_frame = actions.chime_on_frame
     live_voice_on_frame = actions.live_voice_on_frame
     spawn_on_frame = actions.spawn_on_frame
+    ends_run = 'self.scene_manager.stop' if actions.stops_at_its_end else 'GameEngine.quit_game'
     sound_constants = ''
     sound_attributes = ''
     sound_lines = ''
@@ -446,7 +450,7 @@ class {scene_name}(Scene):
         self.frames += 1
         self.mover.rect.x += self.steps.randint(1, MOVER_LARGEST_STEP)
 {sound_lines}        if self.frames == FRAMES_BEFORE_QUIT:
-            GameEngine.quit_game()
+            {ends_run}()
 
 
 def main():
@@ -613,6 +617,35 @@ def write_live_voice_stand_in_game(
             frames_before_quit=STAND_IN_GAME_FRAMES,
             layer=None,
             frame_actions=StandInFrameActions(live_voice_on_frame=live_voice_on_frame),
+        ),
+        layer=None,
+    )
+
+
+def write_stopping_stand_in_game(*, directory: Path, package: str) -> StandInGame:
+    """Write a stand-in game whose scene ends its run with ``SceneManager.stop()``.
+
+    Otherwise it is ``write_stand_in_game``'s with the defaults (no layer, its console script
+    named after its package).
+
+    Args:
+        directory: The install directory (it holds the package and the dist-info).
+        package: The import package's name.
+
+    Returns:
+        The stand-in game.
+
+    """
+    return install_stand_in_game(
+        directory=directory,
+        package=package,
+        console_script=None,
+        source=stand_in_game_source(
+            package=package,
+            scene_name=stand_in_scene_name(package=package),
+            frames_before_quit=STAND_IN_GAME_FRAMES,
+            layer=None,
+            frame_actions=StandInFrameActions(stops_at_its_end=True),
         ),
         layer=None,
     )

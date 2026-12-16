@@ -17,7 +17,8 @@ unpaced (`GameHost.run_async`, `src/glitchygames/host.py`).
   it unpaced (`paced=False`): its wait for the next tick is the pacing, measured into the next
   frame's `dt`.
 - `should_run_frames` goes on while a scene is active, no quit was requested and the doors do
-  not ask to stop (`stop_requested`: a replay reached its end).
+  not ask to stop (`stop_requested`: a replay reached its end). `SceneManager.stop()` during a
+  frame requests the quit too, so the frame that asked runs, and is recorded, to its end.
 
 ## Before the first frame
 
