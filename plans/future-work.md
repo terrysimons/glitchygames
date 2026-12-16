@@ -1089,6 +1089,11 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   or the scan misreading a valid response (a pixel row starting with `[` reads as a section).
   Needs the prompt and the model's response: Bitmappy's AI worker logs only to its terminal,
   and nothing on disk keeps the response.
+- ~~**Quitting can hang for good when the AI worker is stopped with requests unread**~~ (found and
+  fixed 2026-12-15; bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md).
+- **Force-killing the editor leaves its AI worker running** (found 2026-12-15;
+  bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md). Likely fix: the worker
+  watches its parent process. Not tried.
 
 ## AI (Lucid Circuit; plans/lucid-circuit.md)
 
