@@ -829,7 +829,8 @@ class MultiLineTextBox(BitmappySprite):
     Moving a game to the callback: the box once looked up ``on_text_submit_event`` on its parent,
     and no longer does, with no error for a parent that still defines it. Pass it to the box
     instead: ``on_submit=self.on_text_submit_event``. It is called with a positional argument.
-    Every ``Scene`` has that method (it logs the text), so a box whose parent was a scene gave up
+    ``Scene`` once had that method too (it logged the text) and no longer does: a game's own one
+    drops its ``@override`` and any call to ``super()``'s. A box whose parent was a scene gave up
     the focus at Ctrl+Enter even when the game defined no handler; it now needs an ``on_submit``
     to do so. The old name was looked up at each Ctrl+Enter, so a handler replaced on the parent,
     or a ``parent`` set later, took effect; the box keeps the callback it was given.

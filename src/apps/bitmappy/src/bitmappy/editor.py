@@ -819,7 +819,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     # AI integration delegation (methods extracted to ai_integration.py)
     # ──────────────────────────────────────────────────────────────────────
 
-    @override
     def on_text_submit_event(self, text: str) -> None:
         """Handle text submission by delegating to AIManager."""
         self._ai_integration.on_text_submit_event(text)

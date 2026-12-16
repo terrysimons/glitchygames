@@ -5219,18 +5219,6 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
 
-    def on_text_submit_event(self, text: str) -> None:
-        """Log a submitted text: a handler to give a MultiLineTextBox as its ``on_submit``.
-
-        Nothing calls it by itself: a box no longer looks it up on its parent, so a scene that
-        overrides it passes it to the box (``on_submit=self.on_text_submit_event``).
-
-        Args:
-            text (str): The submitted text.
-
-        """
-        self.log.info("Text submitted: '%s'", text)
-
     def _start_with_no_takeover(self: Self) -> None:
         """Set up the state a takeover keeps: this scene neither takes over nor waits behind one."""
         # Taking over (PAUSES_PREVIOUS_SCENE): the scene that waits behind this one, for which
