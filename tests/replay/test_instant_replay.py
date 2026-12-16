@@ -152,6 +152,18 @@ class InstantCountingScene(CountingScene):
         super().on_key_down_event(event)
 
 
+class InstantLeavingScene(InstantCountingScene):
+    """Ends on E: it leaves for a CountingScene in the frame P pauses it, when both are posted."""
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Ask to leave on E."""
+        if event.key == pygame.K_e:
+            self.next_scene = CountingScene(options=self.options)
+            return
+        super().on_key_down_event(event)
+
+
 class SwitchingToInstantScene(CountingScene):
     """Switches to an InstantCountingScene with next_scene on a tick (at the frame's end)."""
 
@@ -917,6 +929,37 @@ class TestThePauseScreen:
             step(manager)
             # Paused behind the scope, then played on: never released (which stops for good)
             assert voice.is_playing
+
+    @pytest.mark.draws_frames
+    def test_the_games_end_waits_through_an_instant_replay_from_the_pause_screen(self):
+        """The replay plays the end frame too: its own scene's end is dropped, the game's kept.
+
+        bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md
+        """
+        with running_scene(InstantLeavingScene) as manager:
+            game = active_counting_scene(manager)
+            step(manager, frames=2)
+            step(manager, press(pygame.K_e), press(pygame.K_p))
+            step(manager, release(pygame.K_p), frames=2)
+            pause_scene = manager.active_scene
+            assert isinstance(pause_scene, PauseScene)
+            change = game.change_after_takeover
+            assert change is not None
+
+            assert manager.instant_replay()
+            step(manager)
+            assert manager.playback_session is not None
+            step_until_the_scope_ends(manager=manager, stepper=step)
+
+            assert required(manager.last_playback_outcome, what='the outcome').reason == (
+                'end_of_recording'
+            )
+            assert manager.active_scene is pause_scene
+            assert game.change_after_takeover is change
+            step(manager, press(pygame.K_SPACE))
+            step(manager, release(pygame.K_SPACE))
+            assert manager.active_scene is change[0]
+            assert active_counting_scene(manager).setup_calls == 1
 
 
 class TestPlaybackScopesAndTheJournal:

@@ -92,7 +92,7 @@ flowchart TD
     render["update_screen, then _render_scene:<br/>Scene.update(), Scene.light_sprites(),<br/>Scene.render(screen)"]
     shake["advance a still camera's shake"]
     present["_present_frame:<br/>presents_frames door"]
-    switch["start a pending transition,<br/>or the requested scene switch"]
+    switch["make the scene change asked for:<br/>a takeover (next_scene), else a pending<br/>transition, else next_scene"]
 
     cam --> tick --> events --> sup --> services --> aim --> render --> shake --> present --> switch
 ```
@@ -111,6 +111,12 @@ Points that matter for replay:
 - A scene switched to during the frame (resuming from the pause screen, or closing a dialog,
   switches between two of the frame's events) ran no logic this frame, so its camera is neither
   aimed nor its still shake advanced; its world sprites are still positioned for the render.
+- The frame's last step makes one scene change (`SceneManager._switch_to_requested_scene`). A
+  takeover (a pause screen, a dialog) goes first, and a change asked for beside it waits on the
+  scene for the resume
+  ([Two scene changes in one frame](../event_system.md#two-scene-changes-in-one-frame)). A scene
+  handed back in this step with such a change waiting leaves in the same step. All of it follows
+  from the events and the logic, so nothing more is recorded.
 - Presenting asks the doors (`presents_frames`): a watched replay's inner frames are not
   presented; the viewer's outer tick presents the latest one.
 - Lighting is one step of the render phase (`Scene.light_sprites()`, after `Scene.update()`,

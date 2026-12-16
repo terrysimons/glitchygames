@@ -165,6 +165,59 @@ One call still reaches the old scene after a switch: the mouse manager remembers
 the pointer, so the next motion calls that old sprite's `on_mouse_unfocus_event`. A to-do in
 plans/future-work.md.
 
+### Two scene changes in one frame
+
+A frame can ask for two scene changes: the last life is lost in `dt_tick`, and the player presses
+Esc in the same frame. There are two kinds:
+
+- a **takeover** hands back: a pause screen, a dialog, any scene with `PAUSES_PREVIOUS_SCENE = True`;
+- a **departure** does not: any other scene, by `next_scene` or by `transition_to`.
+
+The rules hold wherever in the frame each is asked for, and whichever comes first
+(`tests/scenes/test_two_scene_changes_in_one_frame.py`):
+
+- **One of each: both are made.** The takeover shows first. Once it hands back, the scene leaves as it
+  asked to, without running another frame of logic. So PAUSED shows, and the game over follows the
+  resume; Clockwork Keep's elevator waits for it, its motor paused.
+- **Two of one kind: the later is made, alone.** A plain `next_scene` replaces an earlier fade, and a
+  fade replaces an earlier `next_scene`.
+- **`next_scene = None`** (or the scene itself) cancels the takeover and the departure asked for
+  through `next_scene` this frame. It never cancels a transition.
+
+Each scene holds what it asked for: the takeover in `takeover_asked_for`, the departure in
+`change_after_takeover`. The scene manager makes the takeover if there is one, else the departure. Both
+are forgotten when the scene is cleaned up, so nothing asked for in a `cleanup()` is made, and no other
+scene meets them.
+
+**Read, `next_scene` is the plain change made next**: the pause screen once both are asked for, whichever
+came first, then, while the scene waits behind it, the departure. It is None for a change with a
+transition. So `if self.next_scene is not None` still means "a plain change is asked for", but
+`self.next_scene is game_over` is False in a frame that also pauses.
+
+While the departure waits:
+
+- What the scene asks for as it is resumed is the later request: another scene replaces the waiting
+  one, and another pause shows first.
+- `next_scene = None` set on the waiting scene doesn't cancel it, because a dialog clears the
+  request for itself that way. Setting another scene replaces it.
+- It goes with the scene. Quitting from the pause screen, leaving it for the title, a `stop()` or the
+  end of a demo drops it.
+- A transition back to a scene that is leaving is skipped: the scene is handed back plainly, then
+  leaves.
+
+Two edges. `unpause()` called while a transition *to* the takeover still plays, or from code outside
+a frame, gives the scene one more frame of logic before it leaves. And a fade that follows a hand-back
+at the frame's end starts from the takeover's last picture, unless the scene has a `player`.
+
+**`switch_to_scene` is not part of this.** It acts at once, or as its event ends, and leaves the scene
+then: a takeover asked for earlier in the frame is dropped, and so is anything the same handler asks
+for after the call. Use `next_scene` where a pause can fall in the same frame. A to-do in
+plans/future-work.md.
+
+A scene may ask to go on as it arrives, in its `setup()`, its first `dt_tick`, or on a release during
+the transition in: `next_scene`, `transition_to` and `pause()` work there. `switch_to_scene` in a
+`setup()` is ignored, also a to-do there.
+
 ### What an arriving scene receives after a transition
 
 A transition (`transition_to` with a fade, a slide, an elevator ride) makes the new scene the active
@@ -3198,7 +3251,7 @@ calls `switch_to_scene(next_scene)`, which:
 4. All subsequent events flow to the new scene
 
 A `next_scene` of `None` means no switch is pending; it never ends the game. A scene that
-names itself is treated the same way and reset to `None` (a scene referring to itself is a
+names itself is treated the same way and stored as `None` (a scene referring to itself is a
 reference cycle, which only the cycle collector frees). A scene ends the run with `self.scene_manager.quit()`, which posts a QUIT event.
 
 A scene whose class sets `PAUSES_PREVIOUS_SCENE = True` (the shared pause screen, and every dialog

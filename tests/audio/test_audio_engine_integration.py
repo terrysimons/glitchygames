@@ -197,6 +197,40 @@ class TestSoundOptions:
             motor.cancel()
             manager._pending_transition = None
 
+    @pytest.mark.parametrize('waits_behind', ['the pause screen', 'a demo on the pause screen'])
+    def test_the_motor_of_a_ride_waiting_behind_a_pause_is_paused_not_stopped(
+        self, mocker, waits_behind
+    ):
+        """Clockwork Keep's elevator, paused in the frame it starts, rides with its motor."""
+        from glitchygames.audio.live import LiveAudio
+
+        engine = build_engine(mocker, game=SoundingGame)
+        manager = engine.scene_manager
+        manager._live_audio = LiveAudio(channel_indices=(0,))
+        ride = Transition()
+        waiting_game = SoundingGame(options=engine.OPTIONS)
+        waiting_game.change_after_takeover = (None, ride)
+        if waits_behind == 'the pause screen':
+            manager._paused_scene = waiting_game
+        else:
+            manager._live_paused_scene_behind_scope = waiting_game
+        audio = manager.audio_for(game_engine=engine)
+        motor = audio.sound(Instrument(wave='saw', live=True), pitch='A1').start(owner=ride)
+        try:
+            manager._update_frame_services()
+            assert motor.is_playing
+            assert motor.is_paused
+
+            manager._paused_scene = manager._live_paused_scene_behind_scope = None
+            manager._pending_transition = (None, ride)
+            manager._update_frame_services()
+            assert motor.is_playing
+            assert not motor.is_paused
+        finally:
+            motor.cancel()
+            manager._paused_scene = manager._live_paused_scene_behind_scope = None
+            manager._pending_transition = None
+
     def test_a_games_sounds_go_in_its_own_cache_folder(self, mocker, tmp_path, monkeypatch):
         """The scene manager names the game's package as the audio engine's cache folder."""
         from glitchygames.audio.disk_cache import SOUND_CACHE_ROOT_VARIABLE

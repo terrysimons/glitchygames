@@ -326,6 +326,19 @@ def _keeping_input_for_scene_behind(
     return keep_then_handle
 
 
+def is_takeover(*, scene: Scene | None) -> bool:
+    """Say whether a scene takes over and hands back (a pause screen, a dialog).
+
+    Args:
+        scene: The scene, or None.
+
+    Returns:
+        Whether it does. (``is True``: a test's Mock scene reports a truthy Mock.)
+
+    """
+    return scene is not None and scene.PAUSES_PREVIOUS_SCENE is True
+
+
 def required_scene(*, next_scene: object) -> Scene | None:
     """Return the scene to switch or transition to, refusing anything that is not a Scene.
 
@@ -501,8 +514,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         # Scene transition support
         self._active_transition: Transition | None = None  # Transition object during effect
-        # The requested switch, as its next scene and its transition
-        self._pending_transition: tuple[Scene | None, Transition] | None = None
+        # The transition being started, as its next scene and itself, or one asked for before any
+        # scene was on screen, which the first one then holds (_pending_transition)
+        self._transition_no_scene_holds: tuple[Scene | None, Transition] | None = None
 
         # Paces a frame when the engine has no timer (a bare manager, or the engine's timer
         # failed to start): the pygame backend, which reads time through glitchygames.clock
@@ -1111,12 +1125,48 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         The transition starts on the next frame. During the transition,
         normal scene updates and rendering are paused.
 
+        The scene whose code runs holds the request (``Scene.ask_for_change``), as it does the one
+        ``Scene.transition_to`` makes.
+
         Args:
             next_scene: The scene to transition to.
             transition: A Transition object (FadeTransition, SlideTransition, etc.).
 
         """
-        self._pending_transition = (required_scene(next_scene=next_scene), transition)
+        scene = required_scene(next_scene=next_scene)
+        asking_scene = self._scene_whose_code_runs()
+        if asking_scene is None:
+            self._pending_transition = (scene, transition)
+        else:
+            asking_scene.ask_for_change(next_scene=scene, transition=transition)
+
+    @property
+    def _pending_transition(self: Self) -> tuple[Scene | None, Transition] | None:
+        """The transition asked for or being started, as its next scene and itself, or None.
+
+        Set only here, for one that no scene holds.
+        """
+        if self._transition_no_scene_holds is not None:
+            return self._transition_no_scene_holds
+        change = self.active_scene.change_asked_for if self.active_scene is not None else None
+        if change is None or change[1] is None:
+            return None
+        return (change[0], change[1])
+
+    @_pending_transition.setter
+    def _pending_transition(
+        self: Self, pending_transition: tuple[Scene | None, Transition] | None
+    ) -> None:
+        self._transition_no_scene_holds = pending_transition
+
+    def _scene_whose_code_runs(self: Self) -> Scene | None:
+        """The scene a sound played or a scene change asked for now belongs to.
+
+        Returns:
+            The one in ``setup()``, else the active scene, or None.
+
+        """
+        return self._scene_in_setup if self._scene_in_setup is not None else self.active_scene
 
     def _start_transition(self: Self, next_scene: Scene | None, transition: Transition) -> None:
         """Capture screenshots and begin a transition effect.
@@ -1126,11 +1176,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             transition: The Transition object.
 
         """
+        self._pending_transition = (next_scene, transition)
         old_surface = self._capture_outgoing_scene()
 
         # Set up the new scene (off-screen) so we can capture it
         self.previous_scene = self.active_scene
-        self._clear_outgoing_scene_pending_switch()
         scene = next_scene
         self._leave_current_scene(next_scene=scene)
         unpausing = scene is not None and scene is self._paused_scene
@@ -1155,6 +1205,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # Start the transition effect with both screenshots
         transition.start(old_surface, new_surface)
         self._active_transition = transition
+        self._pending_transition = None
 
     def _capture_outgoing_scene(self: Self) -> pygame.Surface:
         """Screenshot the scene being left, without its player and without a WORLD shake.
@@ -1459,6 +1510,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._display_is_stale = False
         self._active_transition = None
         self._pending_transition = None
+        if self.active_scene is not None:
+            # A run that ended in an error can leave its scene here
+            self.active_scene.forget_changes_asked_for()
         self._motion_held_during_transition = []
         self._requested_playback = None
         self._playback_requesting_scene = None
@@ -1561,7 +1615,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # it: their voices pause, then play on (never released for good). The playback's own
         # scene switches set previous_scene to playback scenes, so the live one is the saved
         session = self._playback_session
-        paused_owners = (
+        paused_owners: list[Scene | Transition] = (
             []
             if session is None
             else [
@@ -1570,6 +1624,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                 if owner is not None
             ]
         )
+        # A transition that waits for a takeover's end keeps its sounds, paused, as the scene does
+        paused_owners.extend(self._transitions_waiting_behind_takeovers())
         # The live voices and the library's follow the owner rules, the library's moved by the
         # frame's served dt (glitchygames/audio/engine.py; sound engine impl spec 4.2)
         audio_engine.update(
@@ -1579,6 +1635,22 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             active_transitions=active_transitions,
             paused_owners=paused_owners,
         )
+
+    def _transitions_waiting_behind_takeovers(self: Self) -> list[Transition]:
+        """Return the transitions kept for after a takeover (``Scene.change_after_takeover``).
+
+        Returns:
+            Those of the active scene (a takeover was asked for this frame), of the scene waiting
+            behind one, and of the one waiting behind a playback scope's live scene.
+
+        """
+        waiting_scenes = (
+            self.active_scene,
+            self._paused_scene,
+            self._live_paused_scene_behind_scope,
+        )
+        changes = [scene.change_after_takeover for scene in waiting_scenes if scene is not None]
+        return [change[1] for change in changes if change is not None and change[1] is not None]
 
     def _rumble_devices(self: Self) -> list[RumbleDevice]:
         """Return every device the game sees (``input_devices``): each can be rumbled.
@@ -1650,20 +1722,12 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                     options.get('sound_cache_memory', DEFAULT_CACHE_MEMORY_MEGABYTES)
                 )
                 * BYTES_PER_MEGABYTE,
-                scene_source=self._scene_for_audio,
+                scene_source=self._scene_whose_code_runs,
                 frame_number=self.frame_number,
                 # Made in gameplay (a first audio call in dt_tick), its compiles are the frame's
                 setup_mode=self._scene_in_setup is not None or self._awaiting_first_logic_frame,
             )
         )
-
-    def _scene_for_audio(self: Self) -> Scene | None:
-        """The scene audio plays belong to: the one in ``setup()``, else the active scene.
-
-        Returns:
-            The scene, or None.
-        """
-        return self._scene_in_setup if self._scene_in_setup is not None else self.active_scene
 
     def _live_pool(self: Self) -> LiveAudio:
         """The live pool ``Sound.start()`` plays on, made on first use from the engine's channels.
@@ -1930,7 +1994,6 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self.rumble.clear_sustained()  # ...nor leave a controller buzzing
             # Track the previous scene BEFORE any cleanup or setup
             self.previous_scene = self.active_scene
-            self._clear_outgoing_scene_pending_switch()
             self._reset_scene_timers()
             self._log_scene_switch(scene)
             was_in_progress, self._switch_in_progress = self._switch_in_progress, True
@@ -2030,32 +2093,23 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if scene:  # Only track performance for real scenes, not None
             AdaptiveClamping().set_current_scene(scene.NAME)
 
-    def _clear_outgoing_scene_pending_switch(self: Self) -> None:
-        """Clear the pending switch of the scene being switched away from.
-
-        Its pending switch has been honoured (or superseded by a transition): without this,
-        a game that paused via next_scene would pause again one frame after resuming, and a
-        scene left through a transition would switch back to a stale next_scene when it is
-        returned to. The incoming scene's next_scene is left alone, because bootstrap scenes
-        request their real scene from __init__.
-        """
-        if self.active_scene is not None:
-            self.active_scene.next_scene = None
-
     def _switch_to_requested_scene(self: Self) -> None:
-        """Perform the plain scene switch the active scene requested via next_scene.
-
-        Runs at the end of a frame, after rendering. A next_scene of None or of the active
-        scene itself means no switch is pending; the scene itself is reset to None, so a game
-        that still says "stay" that way leaves no scene in a reference cycle with itself.
-        """
-        if self.active_scene is None:
+        """Make the change asked for, at the frame's end (``Scene.change_asked_for``)."""
+        change = self.active_scene.change_asked_for if self.active_scene is not None else None
+        if change is None:
             return
-        requested_scene = self.active_scene.next_scene
-        if requested_scene is self.active_scene:
-            self.active_scene.next_scene = None
-        elif requested_scene is not None:
-            self.switch_to_scene(requested_scene)
+        next_scene, transition = change
+        is_handed_back_to_leave = (
+            next_scene is not None
+            and next_scene is self._paused_scene
+            and next_scene.change_after_takeover is not None
+        )
+        # A transition back to a scene that is leaving would run the scene's logic for its
+        # picture: it is handed back plainly
+        if transition is None or is_handed_back_to_leave:
+            self.switch_to_scene(next_scene)
+        else:
+            self._start_transition(next_scene, transition)
 
     @override
     def play(self: Self) -> None:
@@ -2996,12 +3050,12 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self._advance_still_camera_shake(scene_dt=scene_dt)
         self._present_frame(full_update=False)
 
-        # Check for pending transition (set by Scene.transition_to)
-        if self._pending_transition is not None:
-            self._start_transition(*self._pending_transition)
-            self._pending_transition = None
-        # Check for plain scene switch (no transition, backward compatible)
-        else:
+        waiting_scene = self._paused_scene
+        is_leaving = waiting_scene is not None and waiting_scene.change_after_takeover is not None
+        self._switch_to_requested_scene()
+        if is_leaving and self.active_scene is waiting_scene:
+            # Handed back only now, with a change of its own kept: made at once, or the scene would
+            # run another frame's logic after it asked to leave (PaddleSlap saves its score there)
             self._switch_to_requested_scene()
 
     def _active_camera(self: Self) -> Camera2D | None:
@@ -3384,14 +3438,13 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
     def _hand_back_to_paused_scene(self: Self) -> None:
         """Switch to the scene waiting behind the active takeover, if the takeover asked to.
 
-        A transition goes first, as it does at the frame's end: one asked for replaces the plain
-        switch, and one running is not cut off.
+        Not while a transition runs, which is not cut off. (One the takeover asked for is made at
+        the frame's end: ``next_scene`` then says nothing.)
         """
         if (
             self._paused_scene is not None
             and self.active_scene is not None
             and self.active_scene.next_scene is self._paused_scene
-            and self._pending_transition is None
             and self._active_transition is None
         ):
             self.switch_to_scene(self._paused_scene)
@@ -3539,6 +3592,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             scene.cleanup()
         finally:
             scene.input_focus_holds_at_cleanup = input_focus_holds_begun()
+            # What it asked for is made, replaced, or was asked for as it was left: it goes with
+            # the scene, or the scene shown again would leave at once
+            scene.forget_changes_asked_for()
 
     def _cleanup_current_scene(self) -> None:
         """Cleanup the current active scene."""
@@ -3567,6 +3623,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self.log.info('Pausing scene %s.', self.active_scene)
             self._keep_screenshot(scene=self.active_scene)
             self._paused_scene = self.active_scene
+            self._paused_scene.waits_behind_shown_takeover = True
+            # Made: the scene must not pause again as it is handed back
+            self._paused_scene.takeover_asked_for = None
             # It is cleaned up when it is left for good, whatever cleaned it up before (it was
             # still active after a switch to a scene whose setup() raised)
             self._paused_scene.input_focus_holds_at_cleanup = None
@@ -3582,6 +3641,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         paused_scene, self._paused_scene = self._paused_scene, None
         if paused_scene is not None:
             self.log.info('Cleaning up paused scene %s.', paused_scene)
+            paused_scene.waits_behind_shown_takeover = False
             self._clean_up(scene=paused_scene)
 
     def _unpause_scene(self: Self, *, scene: Scene | None) -> None:
@@ -3593,6 +3653,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         unpaused = required(scene, what='the paused scene')
         self._paused_scene = None
+        unpaused.waits_behind_shown_takeover = False
         # A press recorded before the pause (the key that paused it, released in the pause
         # scene) must not let a later release quit
         unpaused.forget_key_presses()
@@ -3610,6 +3671,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         if next_scene:
             self.log.info('Setting up new scene %s.', next_scene)
+            if self.active_scene is None and self._transition_no_scene_holds is not None:
+                first_scene_goes_to, transition = self._transition_no_scene_holds
+                next_scene.ask_for_change(next_scene=first_scene_goes_to, transition=transition)
+                self._transition_no_scene_holds = None
             next_scene.input_focus_holds_at_cleanup = None
             # A press recorded before the scene was left must not let a later release quit
             next_scene.forget_key_presses()
@@ -3829,6 +3894,18 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # package directory (an absolute path is used as is), or None for no short names
     # (glitchygames/audio/engine.py; sound engine feature spec 3.2)
     SOUND_DIRECTORY: ClassVar[str | None] = 'sounds'
+    # The scene changes asked for, each as its scene and its transition (None: a plain switch):
+    # a takeover (a pause screen, a dialog), and the change made once any takeover has handed back.
+    # Never to the scene itself, a reference cycle that only the cycle collector frees. Defaults of
+    # the class, as are the three below: a scene whose __init__ never ran can still ask and be left
+    takeover_asked_for: tuple[Scene | None, Transition | None] | None = None
+    change_after_takeover: tuple[Scene | None, Transition | None] | None = None
+    # Whether this scene is paused: the takeover it waits behind was shown, not only asked for
+    # (_waits_for_hand_back). The engine's own: SceneManager sets it, and games never do
+    waits_behind_shown_takeover: bool = False
+    # The scene waiting behind this one, and whether this one waits (_start_with_no_takeover)
+    _scene_behind: Scene | None = None
+    _waits_for_hand_back: bool = False
     # Every sound the game plays, on the class it hands GameEngine: compiled when the game
     # starts, in the CRT power-on's idle time, so none compiles mid-frame (and under
     # --sound-cache disk a later launch reads them back). Complete sounds only: effects, a sound
@@ -3929,9 +4006,6 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # frame's scene dt before dt_tick
         self._game_time_seconds: float = 0.0
         self._start_with_no_takeover()
-        # The scene to switch to at the end of this frame; None: stay (never self, which would
-        # make every scene a reference cycle that only the cycle collector frees)
-        self._next_scene: Scene | None = None
         # What this frame's present sends to the window (SceneManager._update_display): None
         # sends the whole screen (a scene drawing outside its sprites sets it every frame: Brave
         # Adventurer's parallax and pits, Drawing Fire's world); a list sends those rects, and an
@@ -4183,7 +4257,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             transition: A Transition object (FadeTransition, SlideTransition, etc.).
 
         """
-        self.scene_manager.request_transition(next_scene, transition)
+        if self._waits_for_hand_back:
+            # Called on the scene behind a takeover, which sends the player on from where they
+            # are: the request is the takeover's
+            self.scene_manager.request_transition(next_scene, transition)
+        else:
+            self.ask_for_change(
+                next_scene=required_scene(next_scene=next_scene), transition=transition
+            )
 
     def setup(self: Self) -> None:
         """Set up the scene."""
@@ -5469,7 +5550,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # Taking over (PAUSES_PREVIOUS_SCENE): the scene that waits behind this one, for which
         # the input this scene is handed is kept, and the presses this scene saw meanwhile, whose
         # releases are its own (next_scene, keep_input_for_scene_behind)
-        self._scene_behind: Scene | None = None
+        self._scene_behind = None
         # What a game-over screen restarts unless it was told (keep_game_class_shown_before)
         self._game_class_shown_before: type[Scene] | None = None
         self._presses_seen_while_taking_over: set[PressedControl] = set()
@@ -5478,7 +5559,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._input_last_seen_while_taking_over: object = None
         # Waiting behind a takeover: what is kept for this scene, which
         # receive_input_kept_while_away delivers once at the hand-back
-        self._waits_for_hand_back: bool = False
+        self._waits_for_hand_back = False
         self._input_kept_while_away: list[tuple[TakeoverInputEvent, str]] = []
         # Device changes with their place among the input (_kept_arrival_order): delivered in
         # arrival order, so nothing of a device comes after its removal
@@ -5505,14 +5586,75 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         (``receive_input_kept_while_away``). A scene that took over and asks for another
         takeover (a dialog opening the next) passes the waiting scene on: the new one keeps for
         it too. Any other value is only the switch.
+
+        A takeover and a departure (any other scene, by ``next_scene`` or ``transition_to``) asked
+        for in one frame are both made, whichever came first: the takeover, then, once it has
+        handed back, the departure. Of two of one kind the later is made. None, or this scene
+        itself, cancels what was asked for through ``next_scene``, except the departure of a scene
+        already waiting behind a takeover, as a takeover clears only the request for itself.
+
+        Read, it is the plain change made next: the takeover if both were asked for, then, while
+        this scene waits behind it, the departure. None: none, or one with a transition. A
+        subclass that overrides it goes through ``super()``: the scene manager makes the changes
+        this setter keeps.
         """
-        return self._next_scene
+        for change in (self.takeover_asked_for, self.change_after_takeover):
+            if change is not None and change[1] is None:
+                return change[0]
+        return None
 
     @next_scene.setter
     def next_scene(self: Self, scene: Scene | None) -> None:
-        self._next_scene = scene
-        if scene is not None:
+        if scene is not None and scene is not self:
+            asked_for_transition = (
+                self.change_after_takeover is not None and self.change_after_takeover[1] is not None
+            )
+            # Going back to the scene behind never replaces a transition asked for
+            if scene is not self._scene_behind or not asked_for_transition:
+                self.ask_for_change(next_scene=scene, transition=None)
             self.wait_behind_takeover(takeover=scene)
+            return
+        if self.takeover_asked_for is not None and self.takeover_asked_for[1] is None:
+            self.takeover_asked_for = None
+        if (
+            self.change_after_takeover is not None
+            and self.change_after_takeover[1] is None
+            and not self.waits_behind_shown_takeover
+        ):
+            self.change_after_takeover = None
+
+    def ask_for_change(
+        self: Self, *, next_scene: Scene | None, transition: Transition | None
+    ) -> None:
+        """Keep a scene change to make at the frame's end, in place of an earlier one of its kind.
+
+        The engine's own: games never call it, but set ``next_scene`` or call ``transition_to``. It
+        is public only because SceneManager calls it. A scene that takes over itself has one
+        change, whatever its kind: it hands back, or is left for good.
+
+        Args:
+            next_scene: The scene to change to.
+            transition: How, or None for a plain switch.
+
+        """
+        if is_takeover(scene=next_scene) and not is_takeover(scene=self):
+            self.takeover_asked_for = (next_scene, transition)
+        else:
+            self.change_after_takeover = (next_scene, transition)
+
+    def forget_changes_asked_for(self: Self) -> None:
+        """Forget both the takeover and the departure, as the scene is left for good.
+
+        The engine's own: games never call it, but set ``next_scene = None`` to stay. It is public
+        only because SceneManager calls it.
+        """
+        self.takeover_asked_for = None
+        self.change_after_takeover = None
+
+    @property
+    def change_asked_for(self: Self) -> tuple[Scene | None, Transition | None] | None:
+        """The change made first: the takeover asked for, else the departure (None: stay)."""
+        return self.takeover_asked_for or self.change_after_takeover
 
     def on_takeover_begins(self: Self) -> None:
         """A takeover (a dialog, the pause screen) was asked for over this scene: it now waits.
@@ -5541,8 +5683,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             takeover: The scene about to take over.
 
         """
-        # `is not True`: a test's Mock scene reports a truthy Mock for any attribute
-        if takeover is self or takeover.PAUSES_PREVIOUS_SCENE is not True:
+        if takeover is self or not is_takeover(scene=takeover):
             return
         passing_on = self.takes_over_input
         scene_behind = self._scene_behind if passing_on and self._scene_behind else self

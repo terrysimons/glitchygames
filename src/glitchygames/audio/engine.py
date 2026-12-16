@@ -745,7 +745,8 @@ class AudioEngine:
             previous_scene: The previous scene; held only while the active scene's
                 ``debug_subject`` is it (a pause screen over it).
             active_transitions: The running and the pending transition (either may be None).
-            paused_owners: Other owners whose voices pause (a playback scope's).
+            paused_owners: Other owners whose voices pause (a playback scope's, a transition
+                waiting for a takeover's end).
         """
         fades, self._fades_at_next_update = self._fades_at_next_update, []
         for handle, fade in fades:

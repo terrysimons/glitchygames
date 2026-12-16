@@ -71,6 +71,9 @@ ENGINE_PLUMBING = frozenset({
     'animation_data',
     'blendmode',
     'callbacks',
+    # A scene's records of the changes it asked for, beside next_scene and takeover_asked_for
+    'change_after_takeover',
+    'change_asked_for',
     'collisions',
     'debug_subject',
     'dirty',
@@ -98,6 +101,7 @@ ENGINE_PLUMBING = frozenset({
     'screen_width',
     'snd',
     'source_rect',
+    'takeover_asked_for',
     'timer',
     'tweens',
     'use_gfxdraw',

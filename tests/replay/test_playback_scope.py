@@ -96,6 +96,7 @@ from tests.replay.playback_fixtures import (
     DemoLoopScene,
     InputReadingScene,
     KeyReleaseCountingScene,
+    PausingAsItLeavesCountingScene,
     PostingCountingScene,
     QuittingCountingScene,
     SavingCountingScene,
@@ -4482,6 +4483,29 @@ class TestScopeHousekeeping:
         'The demo playback was not started: the scene that asked for it has gon',
     )
     @pytest.mark.draws_frames
+    def test_a_playback_waits_for_a_transition_the_scene_asked_for(self, tmp_path):
+        """The ride goes first, and takes the scene that asked for the playback with it."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            arriving_scene = CountingScene(options=live_scene.options)
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            live_scene.transition_to(arriving_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+            step(manager)
+            assert manager.playback_session is None
+            assert manager.active_scene is arriving_scene
+
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 2)
+
+            assert manager.playback_session is None
+            assert manager.active_scene is arriving_scene
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'The demo playback was not started: the scene that asked for it has gon',
+    )
+    @pytest.mark.draws_frames
     def test_the_requesting_scene_is_forgotten(self, tmp_path):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         with running_scene(CountingScene) as manager:
@@ -4880,6 +4904,33 @@ class TestPlayRecordingDemos:
             assert manager.active_scene is game
             setup.assert_not_called()
             cleanup.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_a_demo_that_ends_with_a_change_waiting_takes_it_along(self, tmp_path):
+        """The played game pauses in the frame it ends, and the demo stops there.
+
+        Nothing of it reaches the live game
+        (bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md).
+        """
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path, frames=RECORDED_FRAMES, scene_class=PausingAsItLeavesCountingScene
+        )
+        with running_scene(KeyReleaseCountingScene) as manager:
+            live_game = active_counting_scene(manager)
+            manager.play_recording(path=recording_path, then=live_game)
+            step(manager, frames=RECORDED_FRAMES - 1)
+            assert isinstance(manager.active_scene, PauseScene)
+            played_game = required(manager._paused_scene, what='the played game')
+            assert played_game.change_after_takeover is not None
+
+            step(manager, frames=3)
+
+            assert outcome_reason(manager) == 'end_of_recording'
+            assert manager.active_scene is live_game
+            assert played_game.change_after_takeover is None
+            assert live_game.change_after_takeover is None
+            assert live_game.next_scene is None
+            assert live_game.setup_calls == 1
 
     @pytest.mark.expected_log(
         'WARNING', 'game.scenes', 'A playback is already starting or playing; demo not started'

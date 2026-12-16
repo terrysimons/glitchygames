@@ -202,6 +202,18 @@ class TransitioningCountingScene(CountingScene):
             )
 
 
+class PausingAsItLeavesCountingScene(CountingScene):
+    """Asks for a new CountingScene and for a pause in one tick, and is never resumed."""
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Ask for both on SWITCHING_TICK."""
+        super().dt_tick(dt)
+        if self.frames_ticked == SWITCHING_TICK:
+            self.next_scene = CountingScene(options=self.options)
+            self.pause()
+
+
 class KeyReleaseCountingScene(CountingScene):
     """Moves its marker down a pixel per key release (so a lost or extra release diverges)."""
 

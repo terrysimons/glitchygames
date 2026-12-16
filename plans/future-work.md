@@ -299,12 +299,25 @@ local branches are deleted. The decisions made on the way, for the record:
   out: make the change the release asked for once the hand-back is done. `switch_to_scene(None)`
   asked for during an `unpause()` in an event is lost the same way; a `stop()` is not, however the
   takeover closes (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
-- **A transition asked for in the `setup()` of a scene a transition leads to is lost** (found
-  2026-12-15, older than that): a title screen fades to an intro whose `setup()` fades on to the
-  level (a player who turned intros off), and the intro stays (run). `_run_scene_frame`
-  (`scenes/scene.py`) clears `_pending_transition` after `_start_transition` ran that `setup()`, so
-  it clears the new request. One way out: clear it before starting the transition. No workspace game
-  does it.
+- ~~**A transition asked for in the `setup()` of a scene a transition leads to is lost**~~ Fixed
+  2026-12-16 (bugs/2026-12-16-a-transition-asked-for-on-arrival-is-lost.md).
+- **`switch_to_scene` in a scene's `setup()` is ignored** (found 2026-12-16, older than that): a title
+  switches to an intro whose `setup()` calls `scene_manager.switch_to_scene(level)`, and the intro
+  stays. Reproduced on the real engine for each way to arrive (`next_scene`, a fade,
+  `switch_to_scene`). `next_scene = level` and `transition_to(level, ...)` in the same `setup()` work.
+  Nothing is logged, and the level was set up and is never cleaned up (run): the switch being made
+  sets its own scene active after the `setup()`, over the level. What to decide: make that switch once
+  the first one is done (`SceneManager._switch_in_progress` knows), or raise an error that names
+  `next_scene`. No workspace game does it.
+- **A direct switch drops a pause asked for in the same frame** (found 2026-12-16): `switch_to_scene`
+  acts at once, or as its event ends. So PAUSED never shows if `pause()` or a dialog was asked for
+  earlier in the frame, and whatever a handler asks for after calling it is lost (16 of the 125 pairs
+  in the triage; pinned by `test_a_direct_switch_is_made_at_once_and_alone` and
+  `test_what_a_handler_asks_for_after_a_direct_switch_is_lost` in
+  `tests/scenes/test_two_scene_changes_in_one_frame.py`). With `next_scene` or `transition_to` both
+  changes are kept (docs/architecture/event_system.md, "Two scene changes in one frame"). What to
+  decide: hold a direct switch back too when a takeover was asked for in its frame, or leave it as
+  documented.
 - **`sys.exit()` in a game skips its scenes' `cleanup()`** (found 2026-12-15, older than that): the
   `SystemExit` leaves the frame loop, and `GameEngine.start` shuts pygame down without
   `end_frames`, so no scene is cleaned up (run from 17 places; none was cleaned up). BUGS.md #52
