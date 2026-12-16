@@ -27,6 +27,7 @@ from glitchygames.events import (
 )
 from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import font_manager
+from glitchygames.replay.tools.golden_traces import golden_game, press, release
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from tests.input.stand_in_devices import STAND_IN_PAD
 from zombies_aint_my_neighbors.feature_card import FeatureCardScene
@@ -47,7 +48,10 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
+    from glitchygames.replay.tools.golden_traces import (
+        GoldenTraceEngine,
+        GoldenTraceSceneManager,
+    )
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
 SCREEN_SIZE = support.SCREEN_SIZE
@@ -466,6 +470,71 @@ def test_pausing_and_resuming_keeps_every_connected_player():
         rendered(title)
 
         assert joined_devices(title) == [gamepad(STAND_IN_PAD.instance_id), None, None, None]
+
+
+def run_frame_with(manager: GoldenTraceSceneManager, *posted: pygame.event.Event) -> None:
+    """Run one whole frame with these events posted."""
+    for event in posted:
+        pygame.event.post(event)
+    manager.dt = FRAME_SECONDS
+    manager.run_frame()
+
+
+def resume(manager: GoldenTraceSceneManager) -> None:
+    """Let SPACE go on the pause screen, which must be up."""
+    assert isinstance(manager.active_scene, PauseScene)
+    run_frame_with(manager, press(pygame.K_SPACE))
+    run_frame_with(manager, release(pygame.K_SPACE))
+
+
+@pytest.mark.draws_frames
+def test_a_start_and_a_pause_in_one_frame_are_both_kept():
+    """On the title, then on the card: the pause shows, and the start follows the resume.
+
+    The start was lost, and had to be pressed again
+    (bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md).
+    """
+    with golden_game(scene_class=TitleScene, random_seed=1) as manager:
+        run_frame_with(manager, press(pygame.K_RETURN))
+        run_frame_with(manager, release(pygame.K_RETURN))
+
+        run_frame_with(manager, press(pygame.K_RETURN), press(pygame.K_p))
+        resume(manager)
+        assert isinstance(manager.active_scene, FeatureCardScene)
+
+        run_frame_with(manager, release(pygame.K_RETURN), release(pygame.K_p))
+        run_frame_with(manager, press(pygame.K_RETURN), press(pygame.K_p))
+        resume(manager)
+        assert isinstance(manager.active_scene, NeighborhoodScene)
+
+
+@pytest.mark.draws_frames
+def test_the_last_pad_unplugged_as_the_game_is_paused_still_goes_back_to_the_title():
+    """The yard played on with nobody in it, until every neighbor was lost.
+
+    bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md
+    """
+    with support.running_game(scene_class=NeighborhoodScene, plugged_in_at_start=False) as (
+        engine,
+        yard,
+    ):
+        assert isinstance(yard, NeighborhoodScene)
+        manager = engine.scene_manager
+        plug_in_the_pad(engine)
+        yard.roster = JoinRoster.empty().join(device=gamepad(STAND_IN_PAD.instance_id))
+        instance_id = STAND_IN_PAD.instance_id
+
+        run_frame_with(
+            manager,
+            pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id),
+            pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id),
+            press(pygame.K_p),
+        )
+        resume(manager)
+
+        assert isinstance(manager.active_scene, TitleScene)
+        # Draw it: the switch left the screen black
+        run_frame_with(manager)
 
 
 # The launch showing (feature plan 12, task 4): the opening title hands over to the intro on its

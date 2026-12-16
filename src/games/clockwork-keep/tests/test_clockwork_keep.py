@@ -1339,6 +1339,58 @@ class TestHud:
         assert clockwork_scene.lives_label.text == 'Lives: 2'
 
 
+class TestPausingAsTheElevatorLeaves:
+    """A pause in the frame the ride is asked for: the elevator waits for the resume.
+
+    bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md
+    """
+
+    @staticmethod
+    def _run_frame_with(manager, *posted):
+        for event in posted:
+            pygame.event.post(event)
+        manager.dt = FRAME_TIME
+        manager.run_frame()
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'pausing',
+        [
+            (press(pygame.K_ESCAPE), release(pygame.K_ESCAPE)),
+            (pygame.event.Event(pygame.WINDOWFOCUSLOST),),
+        ],
+        ids=['Esc', 'the window loses focus'],
+    )
+    def test_the_pause_shows_and_the_ride_follows_the_resume(self, pausing):
+        """The pause was lost: the next floor played on with the player away."""
+        with golden_game(scene_class=ClockworkKeepScene, random_seed=1) as manager:
+            floor = manager.active_scene
+            assert isinstance(floor, ClockworkKeepScene)
+            _stand_on_first_elevator(floor)
+            # Held now, so the next frame's logic asks for the ride
+            self._run_frame_with(manager, press(pygame.K_w))
+
+            self._run_frame_with(manager, *pausing)
+
+            motor = floor._elevator_motor
+            assert motor is not None
+            assert isinstance(manager.active_scene, PauseScene)
+            _next_floor, ride = floor.change_after_takeover
+            for _ in range(10):
+                self._run_frame_with(manager)
+            assert isinstance(manager.active_scene, PauseScene)
+            assert motor.is_playing
+            assert motor.is_paused
+            self._run_frame_with(manager, press(pygame.K_SPACE))
+            self._run_frame_with(manager, release(pygame.K_SPACE))
+            next_floor = manager.active_scene
+            assert isinstance(next_floor, ClockworkKeepScene)
+            assert next_floor.floor_index == floor.floor_index + 1
+            assert manager._active_transition is ride
+            self._run_frame_with(manager)
+            assert not motor.is_paused
+
+
 class TestFloorInput:
     """Pause, quit, focus loss and gamepad input on a floor."""
 

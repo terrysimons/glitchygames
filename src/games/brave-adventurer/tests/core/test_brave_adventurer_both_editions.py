@@ -5,6 +5,7 @@ Each test runs on the classic edition (BraveAdventurerScene) and the Papyrus Edi
 hitboxes, world space, input, saves, the HUD, each game's main() and its level manager.
 """
 
+import itertools
 import math
 import os
 import types
@@ -1475,6 +1476,58 @@ def _run_idle_frames(manager):
     for _ in range(IDLE_FRAMES):
         manager.dt = FRAME_SECONDS
         manager.run_frame()
+
+
+def _run_frame_with(manager, *posted):
+    for event in posted:
+        pygame.event.post(event)
+    manager.dt = FRAME_SECONDS
+    manager.run_frame()
+
+
+class TestPausingAsTheGameEnds:
+    """Esc in the frame of the last death: the game over follows the pause.
+
+    bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES)
+    def test_the_game_over_screen_follows_the_resume(self, scene_class):
+        """It once froze on "Lives: 0", and only quitting got the player out."""
+        with golden_game(scene_class=scene_class, random_seed=1) as manager:
+            _run_idle_frames(manager)
+            scene = manager.active_scene
+            # The last life, at the bottom of a pit: the next frame's logic ends the game
+            scene.player.lives = 1
+            ground = sorted(scene.ground_sprites, key=lambda segment: segment.world_x)
+            pit_left = next(
+                segment.world_x + segment.segment_width
+                for segment, following in itertools.pairwise(ground)
+                if following.world_x > segment.world_x + segment.segment_width
+            )
+            scene.player.world_x = pit_left + 10
+            scene.player.on_ground = False
+            scene.player.world_y = scene.screen_height + PIT_DEATH_THRESHOLD + 100
+
+            _run_frame_with(manager, press(pygame.K_ESCAPE), release(pygame.K_ESCAPE))
+
+            assert scene.game_over_triggered
+            assert isinstance(manager.active_scene, PauseScene)
+            _run_idle_frames(manager)
+            _run_frame_with(manager, press(pygame.K_SPACE))
+            _run_frame_with(manager, release(pygame.K_SPACE))
+            game_over = manager.active_scene
+            assert isinstance(game_over, GameOverScene)
+            assert game_over.high_scores == [{'score': game_over.final_score}]
+            _run_idle_frames(manager)
+            assert manager.active_scene is game_over
+            _run_frame_with(manager, press(pygame.K_SPACE))
+            _run_frame_with(manager, release(pygame.K_SPACE))
+            restarted = manager.active_scene
+            assert type(restarted) is scene_class
+            assert restarted is not scene
+            _run_idle_frames(manager)
 
 
 class TestTheEngineScreens:

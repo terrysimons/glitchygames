@@ -776,6 +776,53 @@ def test_a_transition_the_last_run_only_asked_for_is_dropped(mocker):
     assert manager._pending_transition is None
 
 
+class QuittingFromThePauseScreen:
+    """A supervisor that quits once the pause screen is up, as Esc there does."""
+
+    def on_frame(self: Self, *, frame_number: int, scene: Scene | None) -> None:
+        """Quit on the pause screen."""
+        if isinstance(scene, PauseScene):
+            scene.scene_manager.quit()
+
+
+class PausingAsItEndsGame(FirstFrameGame):
+    """Asks to leave (``way``) and pauses in its first frame, and is quit from the pause screen."""
+
+    way: ClassVar[str] = 'next_scene'
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Ask for both."""
+        next_scene = StoppingWhileArrivingScene(options=self.options)
+        if self.way == 'next_scene':
+            self.next_scene = next_scene
+        else:
+            self.transition_to(next_scene, FadeTransition())
+        self.pause()
+        self.scene_manager.add_supervisor(supervisor=QuittingFromThePauseScreen())
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.parametrize('way', ['next_scene', 'transition_to'])
+def test_a_change_waiting_behind_the_pause_screen_ends_with_its_run(mocker, way):
+    """The player quits from the pause screen: the run ends, and the next one plays its own game.
+
+    bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md
+    """
+    mocker.patch.object(PausingAsItEndsGame, 'way', way)
+    left_for = mocker.spy(StoppingWhileArrivingScene, 'setup')
+    first_engine = build_engine(mocker, game=PausingAsItEndsGame)
+    first_engine.start()
+    assert first_engine.running_game.instance.change_after_takeover is None
+    engine = build_engine(mocker, game=first_frame_game())
+
+    engine.start()
+
+    assert engine.running_game.instance.frames_run == 1
+    left_for.assert_not_called()
+
+
 @pytest.mark.draws_frames
 @pytest.mark.usefixtures('engine_run_environment')
 def test_a_run_ended_during_a_transition_leaves_none_for_the_next_run(mocker):
