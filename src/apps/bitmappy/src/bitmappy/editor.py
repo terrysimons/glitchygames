@@ -690,9 +690,13 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if clicked_slider is not None:
             clicked_slider.on_left_mouse_button_down_event(event)
 
-        # Handle other sprite clicks
-        for sprite in sprites:
-            sprite.on_left_mouse_button_down_event(event)
+        # Handle other sprite clicks: their release follows them (pointer capture)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=sprites,
+            press_handler='on_left_mouse_button_down_event',
+            release_handler='on_left_mouse_button_up_event',
+        )
 
         # Check if click is in film strip area for drag scrolling (only if no sprite handled it)
         if self.film_strip_coordinator.is_mouse_in_film_strip_area(event.pos):
@@ -747,10 +751,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.film_strip_drag_start_offset = None
             self.log.debug('Stopped film strip drag scrolling')
 
-        sprites = self.sprites_at_position(pos=event.pos)
-
-        for sprite in sprites:
-            sprite.on_left_mouse_button_up_event(event)
+        # The sprites the press was handed to get its release, wherever it is let go of: the prompt
+        # box's scrollbar stops dragging, a menu item lets go of the keyboard
+        # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        sprites = self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_left_mouse_button_up_event'
+        )
 
         # A canvas drag released outside the canvas must still finish: flush the stroke, submit
         # it to undo and clear _drag_active (BUGS.md #120). The canvas ignores a release when no

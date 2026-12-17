@@ -14,6 +14,7 @@ display's pixel format (per-pixel alpha or not) depends on the video driver.
 
 import importlib
 import pkgutil
+import random
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pygame
@@ -39,6 +40,7 @@ from glitchygames.input.state import (
     InputSnapshot,
     set_current_input,
 )
+from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.sources import advance_frame_clock
 from glitchygames.sprites import Sprite
@@ -73,6 +75,15 @@ from tests.fonts.font_fixtures import (
     ink_pixels,
     patch_shaping_capabilities,
     surface_pixels,
+)
+from tests.ui import regressed_seeds
+from tests.ui.mouse_capture_support import (
+    EMPTY_PLACE,
+    WidgetsGame,
+    move,
+    press,
+    release,
+    scrollbar_thumb_center,
 )
 
 if TYPE_CHECKING:
@@ -5167,3 +5178,192 @@ class TestEveryWidgetTakesTheWholeMouse:
                 manager.run_frame()
 
             assert (press.call_count, release.call_count, wheel.call_count) == (1, 1, 1)
+
+
+def _rgb_on_screen(position):
+    """Return the display's color at a position, RGB only.
+
+    Returns:
+        tuple[int, int, int]: The color.
+    """
+    screen = pygame.display.get_surface()
+    assert screen is not None
+    return tuple(screen.get_at(position))[:3]
+
+
+def _inside(sprite):
+    """Return a point inside a widget, clear of its border and of a centered label.
+
+    Returns:
+        tuple[int, int]: The point.
+    """
+    return (sprite.rect.x + 3, sprite.rect.y + 3)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestAWidgetPressedAndLetGoOfElsewhere:
+    """A widget gets the release of its own press wherever it is let go of, and no other release.
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md: a button and a text
+    box stayed drawn pressed, and a checkbox ticked on a release whose press it never got.
+    """
+
+    @pytest.mark.parametrize('widget_name', ['button', 'text_box'])
+    @pytest.mark.parametrize('let_go_over', ['an empty place', 'the checkbox'])
+    def test_it_is_drawn_unpressed_again(self, widget_name, let_go_over):
+        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, WidgetsGame)
+            widget = getattr(scene, widget_name)
+            manager.run_frame()
+            unpressed = _rgb_on_screen(_inside(widget))
+            press(manager, widget.rect.center)
+            assert _rgb_on_screen(_inside(widget)) != unpressed
+
+            release(
+                manager,
+                EMPTY_PLACE if let_go_over == 'an empty place' else scene.checkbox.rect.center,
+            )
+            manager.run_frame()
+
+            assert _rgb_on_screen(_inside(widget)) == unpressed
+            assert scene.widgets_held() == []
+            assert (scene.clicks, scene.checkbox.checked) == ([], False)
+
+    def test_a_button_let_go_of_over_itself_is_a_click(self):
+        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, WidgetsGame)
+
+            press(manager, scene.button.rect.center)
+            release(manager, (scene.button.rect.right - 2, scene.button.rect.centery))
+
+            assert scene.clicks == ['button']
+            assert scene.widgets_held() == []
+
+    @pytest.mark.parametrize(
+        ('pressed_on', 'let_go_over', 'ticked'),
+        [
+            ('checkbox', 'checkbox', True),
+            ('checkbox', 'an empty place', False),
+            ('button', 'checkbox', False),
+            ('an empty place', 'checkbox', False),
+        ],
+    )
+    def test_a_checkbox_ticks_only_when_pressed_and_let_go_of_over_it(
+        self, pressed_on, let_go_over, ticked
+    ):
+        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, WidgetsGame)
+            places = {
+                'checkbox': scene.checkbox.rect.center,
+                'button': scene.button.rect.center,
+                'an empty place': EMPTY_PLACE,
+            }
+
+            press(manager, places[pressed_on])
+            release(manager, places[let_go_over])
+
+            assert scene.checkbox.checked is ticked
+            assert scene.clicks == []
+
+
+POINTER_CAPTURE_INVARIANT = 'pointer_capture_invariant'
+# Each mouse button with its own release handler's name
+RELEASE_HANDLERS = {
+    1: 'on_left_mouse_button_up_event',
+    2: 'on_middle_mouse_button_up_event',
+    3: 'on_right_mouse_button_up_event',
+}
+POINTER_CAPTURE_STEPS = 60
+
+
+def _places_over_the_widgets(scene):
+    """Return where the invariant presses, moves and lets go: each widget, its edges, and nowhere.
+
+    Returns:
+        list[tuple[int, int]]: The places.
+    """
+    places = [EMPTY_PLACE, scrollbar_thumb_center(scene.notes)]
+    for widget in (scene.slider, scene.button, scene.checkbox, scene.text_box, scene.notes):
+        places.extend([widget.rect.center, widget.rect.topleft, (widget.rect.right + 1, 5)])
+    return places
+
+
+def _run_the_pointer_capture_invariant(*, seed, mocker):
+    """Press, move and let go of buttons 1 to 3 at random over the widgets, in real frames.
+
+    Each press's sprites (those under it) get its release exactly once, through the button's own
+    handler and the generic one, and no other sprite gets one; once every button is up, no widget
+    is dragging or drawn pressed.
+    """
+    generator = random.Random(seed)
+    with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
+        scene = manager.active_scene
+        assert isinstance(scene, WidgetsGame)
+        manager.run_frame()
+        places = _places_over_the_widgets(scene)
+        handler_names = [*RELEASE_HANDLERS.values(), 'on_mouse_button_up_event']
+        spies = {
+            (sprite, name): mocker.spy(sprite, name)
+            for sprite in scene.all_sprites.sprites()
+            for name in handler_names
+        }
+        expected = dict.fromkeys(spies, 0)
+        held: dict[int, list[object]] = {}
+        for _ in range(POINTER_CAPTURE_STEPS):
+            place = generator.choice(places)
+            action = generator.choice(['press', 'move', 'release'])
+            if action == 'press' and len(held) < len(RELEASE_HANDLERS):
+                button = generator.choice([b for b in RELEASE_HANDLERS if b not in held])
+                held[button] = scene.sprites_at_position(pos=place)
+                press(manager, place, button=button)
+            elif action == 'release' and held:
+                button = generator.choice(sorted(held))
+                for sprite in held.pop(button):
+                    expected[sprite, RELEASE_HANDLERS[button]] += 1
+                    expected[sprite, 'on_mouse_button_up_event'] += 1
+                release(manager, place, button=button)
+            else:
+                buttons_held = tuple(int(b in held) for b in RELEASE_HANDLERS)
+                move(manager, place, buttons_held=buttons_held)
+        for button in sorted(held):
+            for sprite in held.pop(button):
+                expected[sprite, RELEASE_HANDLERS[button]] += 1
+                expected[sprite, 'on_mouse_button_up_event'] += 1
+            release(manager, generator.choice(places), button=button)
+        manager.run_frame()
+
+        received = {key: spy.call_count for key, spy in spies.items()}
+        assert received == expected
+        assert scene.widgets_held() == []
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestEveryPressGetsItsReleaseOnce:
+    """Over seeded random presses, moves and releases of buttons 1 to 3, capture holds.
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
+    """
+
+    @pytest.mark.parametrize(
+        'seed_case',
+        [
+            pytest.param(case, id=str(case))
+            for case in regressed_seeds.seed_cases(test=POINTER_CAPTURE_INVARIANT, vector='default')
+        ],
+    )
+    def test_after_every_run(self, seed_case, request, mocker):
+        """A fresh seed each run, then every seed that once failed (a failure reports its seed)."""
+        seed = regressed_seeds.resolve_seed(
+            seed_case, node=request.node, test=POINTER_CAPTURE_INVARIANT, vector='default'
+        )
+
+        _run_the_pointer_capture_invariant(seed=seed, mocker=mocker)
+
+    @pytest.mark.parametrize('seed', range(10))
+    def test_after_every_run_for_fixed_seeds(self, seed, mocker):
+        _run_the_pointer_capture_invariant(seed=seed, mocker=mocker)

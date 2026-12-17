@@ -371,7 +371,9 @@ class Sprite(RootSprite, metaclass=ReadOnlyViewsABC):  # ruff: ignore[too-many-p
 
         if self.callbacks:
             callback = self.callbacks.get('on_left_mouse_button_up_event', None)
-            if callback:
+            # A click is a press and its release over the sprite: one let go of elsewhere only
+            # ends the press (the scene hands the sprite its release wherever it is)
+            if callback and self.is_release_over_sprite(event=event):
                 callback(event=event, trigger=self)
         else:
             super().on_left_mouse_button_up_event(event)
@@ -387,7 +389,9 @@ class Sprite(RootSprite, metaclass=ReadOnlyViewsABC):  # ruff: ignore[too-many-p
         # MOUSEBUTTONUP    pos, button
         if self.callbacks:
             callback = self.callbacks.get('on_right_mouse_button_up_event', None)
-            if callback:
+            # A click is a press and its release over the sprite: one let go of elsewhere only
+            # ends the press (the scene hands the sprite its release wherever it is)
+            if callback and self.is_release_over_sprite(event=event):
                 callback(event=event, trigger=self)
         else:
             super().on_right_mouse_button_up_event(event)

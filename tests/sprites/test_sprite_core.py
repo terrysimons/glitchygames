@@ -25,6 +25,7 @@ import pytest
 
 from glitchygames.checks import MissingValueError
 from glitchygames.engine_context import EngineContext, default_context
+from glitchygames.events import MouseButtonEvent
 from glitchygames.sprites import (
     BitmappySprite,
     FocusableSingletonBitmappySprite,
@@ -609,7 +610,8 @@ class TestSpriteCallbackHandlers:
         sprite = Sprite(x=0, y=0, width=10, height=10)
         callback = mocker.Mock()
         sprite.callbacks['on_left_mouse_button_up_event'] = callback
-        event = mocker.Mock()
+        # Over the sprite: a click (a release let go of elsewhere only ends the press)
+        event = mocker.Mock(pos=(5, 5))
         sprite.on_left_mouse_button_up_event(event)
         callback.assert_called_once_with(event=event, trigger=sprite)
 
@@ -625,9 +627,28 @@ class TestSpriteCallbackHandlers:
         sprite = Sprite(x=0, y=0, width=10, height=10)
         callback = mocker.Mock()
         sprite.callbacks['on_right_mouse_button_up_event'] = callback
-        event = mocker.Mock()
+        # Over the sprite: a click (a release let go of elsewhere only ends the press)
+        event = mocker.Mock(pos=(5, 5))
         sprite.on_right_mouse_button_up_event(event)
         callback.assert_called_once_with(event=event, trigger=sprite)
+
+    @pytest.mark.parametrize(
+        'handler_name', ['on_left_mouse_button_up_event', 'on_right_mouse_button_up_event']
+    )
+    def test_a_release_let_go_of_elsewhere_is_no_click(self, mocker, handler_name):
+        """The scene hands a sprite the release of its press anywhere: only one over it clicks.
+
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
+        """
+        sprite = Sprite(x=0, y=0, width=10, height=10)
+        callback = mocker.Mock()
+        sprite.callbacks[handler_name] = callback
+
+        getattr(sprite, handler_name)(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(50, 50), button=1)
+        )
+
+        callback.assert_not_called()
 
     def test_on_right_mouse_button_up_without_callback(self, mocker):
         """Test on_right_mouse_button_up_event without callback logs."""

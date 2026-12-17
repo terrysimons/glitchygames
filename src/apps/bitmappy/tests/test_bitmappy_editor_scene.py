@@ -47,6 +47,7 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.ui import MenuItem
 from glitchygames.ui.checkerboard import (
     CHECKERBOARD_DARK,
     CHECKERBOARD_LIGHT,
@@ -199,6 +200,9 @@ def _setup_editor_state(editor, mocker):
     editor.game_engine.scene_manager = mocker.Mock()
     editor.next_scene = None
     editor.sprites_at_position = mocker.Mock(return_value=[])
+    # Scene's pointer capture, as Scene.__init__ starts it: no press noted, no kept release
+    editor._sprites_given_press = {}
+    editor._kept_event_being_delivered = None
 
     editor._last_debug_controller_animation = ''
     editor._last_debug_controller_frame = -1
@@ -1767,7 +1771,7 @@ class TestOnLeftMouseButtonUpEvent:
     def test_stops_film_strip_dragging(self, mock_editor, mocker):
         """Stops film strip drag scrolling."""
         mock_editor.is_dragging_film_strips = True
-        event = _make_event(pos=(100, 100))
+        event = _make_event(pos=(100, 100), button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         assert mock_editor.is_dragging_film_strips is False
         assert mock_editor.film_strip_drag_start_y is None
@@ -1776,7 +1780,9 @@ class TestOnLeftMouseButtonUpEvent:
         """Delegates event to sprites at position."""
         mock_sprite = mocker.Mock()
         mock_editor.sprites_at_position.return_value = [mock_sprite]
-        event = _make_event(pos=(100, 100))
+        # A release with no press noted goes to the scene's sprites under it
+        mock_editor.all_sprites = [mock_sprite]
+        event = _make_event(pos=(100, 100), button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         mock_sprite.on_left_mouse_button_up_event.assert_called_once_with(event)
 
@@ -2814,7 +2820,7 @@ class TestOnLeftMouseButtonDownEvent:
         other_sprite = mocker.Mock(spec=['on_left_mouse_button_down_event'])
         mock_editor.sprites_at_position = mocker.Mock(return_value=[other_sprite])
         mock_editor.film_strip_scroll_offset = 3
-        event = _make_event(pos=(15, 562))
+        event = _make_event(pos=(15, 562), button=1)
 
         mock_editor.on_left_mouse_button_down_event(event)
 
@@ -5237,3 +5243,60 @@ class TestAClickInAScrolledPromptBox:
         editor.click_text(line=5, x_offset=editor.box.width - 14)
 
         assert editor.box.cursor_pos == len('one\ntwo')
+
+
+def _mouse(event_type: int, position: tuple[int, int], *, button: int = 1) -> pygame.event.Event:
+    """Return a real mouse press, release or motion (no button held) at a position.
+
+    Returns:
+        pygame.event.Event: The event.
+
+    """
+    if event_type == pygame.MOUSEMOTION:
+        return pygame.event.Event(event_type, pos=position, rel=(0, 0), buttons=(0, 0, 0))
+    return pygame.event.Event(event_type, pos=position, button=button)
+
+
+@pytest.mark.draws_frames
+class TestAWidgetPressedInTheEditorAndLetGoOfElsewhere:
+    """The widget that got a press gets its release wherever it is let go of (pointer capture).
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
+    """
+
+    def test_the_prompt_boxs_scrollbar_stops_dragging(self, prompt_editor):
+        """Let go of over the color well, the thumb no longer follows a move over the box."""
+        editor = prompt_editor
+        box = editor.box
+        box.text = '\n'.join(f'line {number}' for number in range(40))
+        editor.settle()
+        thumb = box.scrollbar.get_thumb_rect()
+        thumb_center = (box.rect.x + thumb.centerx, box.rect.y + thumb.centery)
+        editor.run_frame(_mouse(pygame.MOUSEBUTTONDOWN, thumb_center))
+        assert box.scrollbar.is_dragging
+        offset = box.scroll_offset
+
+        editor.run_frame(_mouse(pygame.MOUSEBUTTONUP, editor.scene.color_well.rect.center))
+        editor.run_frame(_mouse(pygame.MOUSEMOTION, (thumb_center[0], box.rect.top + 2)))
+
+        assert (box.scrollbar.is_dragging, box.scroll_offset) == (False, offset)
+
+    def test_a_menu_item_lets_go_of_the_keyboard(self):
+        """Pressed and let go of over the color well: the item is up, and nothing has the focus."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            new_item = next(
+                sprite
+                for sprite in editor.scene.all_sprites
+                if isinstance(sprite, MenuItem) and sprite.name == 'New'
+            )
+            editor.run_frame(_mouse(pygame.MOUSEBUTTONDOWN, new_item.rect.center))
+            assert new_item.is_active
+
+            editor.run_frame(_mouse(pygame.MOUSEBUTTONUP, editor.scene.color_well.rect.center))
+            editor.settle()
+
+            assert new_item.is_active is False
+            assert editor.scene.has_keyboard_focus() is False
+            assert editor.scene.next_scene is None

@@ -4136,9 +4136,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._keys_pressed_in_scene: set[int] = set()
         # The mouse press whose focus change is done (_settle_focus_once)
         self._press_with_settled_focus: events.MouseButtonEvent | None = None
-        # The release its button's own handler hit-tested, and the sprites under it, kept for the
-        # generic handler the same release goes to next (on_mouse_button_up_event)
-        self._release_handed_out: tuple[events.MouseButtonEvent, list[Any]] | None = None
+        # Pointer capture: the sprites under each mouse button's press, by the button and the
+        # release handler paired with the press handler they got; the release goes to them, as
+        # hand_press_to_sprites and hand_release_to_pressed_sprites say
+        self._sprites_given_press: dict[tuple[int, str], list[Any]] = {}
         self._world_shake_warning_logged: bool = False
         # Logic seconds since this scene started (game_time); the scene manager adds each
         # frame's scene dt before dt_tick
@@ -4561,31 +4562,75 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.all_sprites.clear(screen, self.background)
         self.rects = self.all_sprites.draw(screen)
 
-    def _sprites_under_release(self: Self, *, event: events.MouseButtonEvent) -> list[Any]:
-        """Return the sprites a mouse release is over: none for one kept during a takeover.
+    def hand_press_to_sprites(
+        self: Self,
+        *,
+        event: events.MouseButtonEvent,
+        sprites: Sequence[Any],
+        press_handler: str,
+        release_handler: str,
+    ) -> None:
+        """Hand a mouse press to sprites, and note them as the ones its release goes to.
 
-        A kept release (``receive_input_kept_while_away``) is not hit-tested: where the pointer
-        was belonged to the takeover's screen.
+        Pointer capture, as desktop toolkits do it: the sprites under a press get its release,
+        wherever the pointer is then (``hand_release_to_pressed_sprites``;
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md). Scene's own
+        press handlers call it; a scene that hands out presses itself calls it too, so its
+        releases follow them.
 
-        Returns:
-            The sprites at the release's position, or none.
+        A new press of the button replaces what an earlier one noted for the same release handler.
+        Every sprite is noted, and gets the press if it has the handler: one with only a release
+        handler still gets the release, as it did when releases were hit-tested.
+
+        Args:
+            event: The press.
+            sprites: The sprites under it, in order.
+            press_handler: The sprites' handler for it (``on_left_mouse_button_down_event``, ...).
+            release_handler: The handler its release is handed to, from the same family.
 
         """
+        self._sprites_given_press[event.button, release_handler] = list(sprites)
+        for sprite in sprites:
+            if hasattr(sprite, press_handler):
+                getattr(sprite, press_handler)(event)
+
+    def hand_release_to_pressed_sprites(
+        self: Self, *, event: events.MouseButtonEvent, release_handler: str
+    ) -> list[Any]:
+        """Hand a mouse release to the sprites its press was handed to, and to no other.
+
+        Wherever the pointer is: a slider let go of beside itself stops dragging, and a button
+        pressed elsewhere and let go over another gives that one no release. Each gets it once:
+        the record is gone after it. A sprite no longer in ``all_sprites`` gets none (it was
+        removed, perhaps by a sprite that took the release before it); a hidden one still does, so
+        it can end what the press began.
+
+        Two releases have no press noted, and go to the sprites under them, as every release did
+        before: one whose press this scene's press handler did not hand out (a scene that
+        overrides it and hands presses out itself without ``hand_press_to_sprites``), and one
+        pressed before this scene began. A release kept while a takeover was up goes to none.
+
+        Args:
+            event: The release.
+            release_handler: The sprites' handler for it (``on_left_mouse_button_up_event``, ...).
+
+        Returns:
+            The sprites it went to (those without the handler included): empty for none.
+
+        """
+        noted = self._sprites_given_press.pop((event.button, release_handler), None)
         if event is self._kept_event_being_delivered:
+            # A release kept while a takeover was up reaches no sprite: where the pointer was
+            # belonged to the takeover's screen (the owner, 2026-12-13). Its capture ends unused
             return []
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        return self.sprites_at_position(pos=event_pos)
-
-    def _sprites_taking_button_release(self: Self, *, event: events.MouseButtonEvent) -> list[Any]:
-        """Return the sprites under a release, for its button's own handler, and remember them.
-
-        Returns:
-            The sprites at the release's position, or none.
-
-        """
-        sprites = self._sprites_under_release(event=event)
-        self._release_handed_out = (event, sprites)
-        return sprites
+        if noted is None:
+            event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
+            noted = self.sprites_at_position(pos=event_pos)
+        for sprite in noted:
+            # Asked as each is reached: an earlier one's release may have removed it
+            if sprite in self.all_sprites and hasattr(sprite, release_handler):
+                getattr(sprite, release_handler)(event)
+        return noted
 
     def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
         """Answer the mouse manager as ``SceneManager.withholds_wheel_notch`` does, for this scene.
@@ -5012,10 +5057,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # Handle focus management
         self._settle_focus_once(event=event, collided_sprites=collided_sprites)
 
-        # Process the click for collided sprites
-        for sprite in collided_sprites:
-            if hasattr(sprite, 'on_mouse_button_down_event'):
-                sprite.on_mouse_button_down_event(event)
+        # Process the click for collided sprites: their release follows them (pointer capture)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=collided_sprites,
+            press_handler='on_mouse_button_down_event',
+            release_handler='on_mouse_button_up_event',
+        )
 
     @override
     def on_mouse_drag_event(self: Self, event: events.MouseMotionEvent, trigger: object) -> None:
@@ -5177,20 +5225,17 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
     @override
     def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
-        """Hand any button's release to the sprites under it, as a press is.
+        """Hand any button's release to the sprites its press was handed to (pointer capture).
 
         The mouse manager calls it after the left, middle or right button's own handler
-        (``on_left_mouse_button_up_event``, ...). Those two calls are one release, hit-tested once,
-        by the first: the second goes to the same sprites, without any that left the scene in
-        between. So a widget a button's callback opens under the pointer does not get the release
-        of the click that opened it, and a sprite that leaves as it takes the release has taken it.
+        (``on_left_mouse_button_up_event``, ...), with the same release. Each goes to the sprites
+        the matching press handler was handed to (``on_mouse_button_down_event`` here), wherever
+        the pointer is now (``hand_release_to_pressed_sprites``): a sprite under the release that
+        did not get the press gets nothing, so a widget a button's callback opens under the pointer
+        does not get the release of the click that opened it.
 
-        The release is hit-tested here when the button's own handler did not do it: for any other
-        button (4 and 5 are the wheel's), and in a scene that overrides the button's handler
-        without calling ``Scene``'s. A widget such an override opens under the pointer is found.
-
-        A release over nothing goes on to the stub, which reports it: the mouse stays strict, so a
-        game that means to ignore it says so.
+        A release whose press went to no sprite goes on to the stub, which reports it: the mouse
+        stays strict, so a game that means to ignore it says so.
 
         A scene that overrides this and calls it must not also hand the release to its sprites
         itself, or they get it twice.
@@ -5201,17 +5246,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Mouse Button Up Event: %s', type(self), event)
-        handed_out, self._release_handed_out = self._release_handed_out, None
-        if handed_out is not None and handed_out[0] is event:
-            sprites = handed_out[1]
-        else:
-            sprites = self._sprites_under_release(event=event)
-        if not sprites:
+        if not self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_mouse_button_up_event'
+        ):
             super().on_mouse_button_up_event(event)
-            return
-        for sprite in [sprite for sprite in sprites if sprite in self.all_sprites]:
-            if hasattr(sprite, 'on_mouse_button_up_event'):
-                sprite.on_mouse_button_up_event(event)
 
     @override
     def on_left_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -5223,8 +5261,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Left Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_taking_button_release(event=event):
-            sprite.on_left_mouse_button_up_event(event)
+        self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_left_mouse_button_up_event'
+        )
 
     @override
     def on_middle_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -5236,8 +5275,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Middle Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_taking_button_release(event=event):
-            sprite.on_middle_mouse_button_up_event(event)
+        self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_middle_mouse_button_up_event'
+        )
 
     @override
     def on_right_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -5249,8 +5289,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.info('%s: Right Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_taking_button_release(event=event):
-            sprite.on_right_mouse_button_up_event(event)
+        self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_right_mouse_button_up_event'
+        )
 
     @override
     def on_left_mouse_button_down_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -5277,10 +5318,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # Handle focus management
         self._settle_focus_once(event=event, collided_sprites=collided_sprites)
 
-        # Process the click for collided sprites
-        for sprite in collided_sprites:
-            if hasattr(sprite, 'on_left_mouse_button_down_event'):
-                sprite.on_left_mouse_button_down_event(event)
+        # Process the click for collided sprites: their release follows them (pointer capture)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=collided_sprites,
+            press_handler='on_left_mouse_button_down_event',
+            release_handler='on_left_mouse_button_up_event',
+        )
 
     @override
     def on_middle_mouse_button_down_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -5294,10 +5338,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('%s: Middle Mouse Button Down Event: %s', type(self), event)
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
 
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_middle_mouse_button_down_event(event)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=self.sprites_at_position(pos=event_pos),
+            press_handler='on_middle_mouse_button_down_event',
+            release_handler='on_middle_mouse_button_up_event',
+        )
 
     @override
     def on_right_mouse_button_down_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -5311,10 +5357,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.info('%s: Right Mouse Button Down Event: %s', type(self), event)
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
 
-        collided_sprites = self._get_collided_sprites(event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_right_mouse_button_down_event(event)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=self._get_collided_sprites(event_pos),
+            press_handler='on_right_mouse_button_down_event',
+            release_handler='on_right_mouse_button_up_event',
+        )
 
     @override
     def on_sys_wm_event(self: Self, event: events.HashableEvent) -> None:
@@ -5768,7 +5816,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._kept_arrival_count: int = 0
         # The takeover this scene waits behind (the latest of a chain of dialogs)
         self._takeover_waited_behind: Scene | None = None
-        # The kept event being delivered: the base scene's mouse handlers do not hit-test it
+        # The kept event being delivered: the base scene's mouse handlers hand it to no sprite
         self._kept_event_being_delivered: object = None
 
     @property
@@ -6089,8 +6137,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         The released button's own handler first, then the generic one (MouseEventManager's
         order). The base scene's button handlers do not hit-test it against this scene's
-        sprites: where the pointer was belonged to the takeover's screen (the owner,
-        2026-12-13). That is the ruling's boundary: a scene that overrides a button-up handler
+        sprites, nor hand it to the sprites its press went to (``hand_release_to_pressed_sprites``):
+        where the pointer was belonged to the takeover's screen (the owner, 2026-12-13). That is
+        the ruling's boundary: a scene that overrides a button-up handler
         and hit-tests by itself still does so for a kept release. No drop event either: a drag
         this scene began and the player ended over the takeover ends here as the button's
         release only.

@@ -273,11 +273,22 @@ local branches are deleted. The decisions made on the way, for the record:
 - **The wheel never scrolls a `MultiLineTextBox`** (found 2026-12-16): the box has
   `on_mouse_wheel_event`, but no scene hands a sprite the wheel, so Bitmappy's prompt box scrolls
   only with its scrollbar. Decide whether the editor should hand it on, instead of ignoring the wheel.
-- **A widget pressed and let go elsewhere stays dragging or pressed** (found 2026-12-16 in review;
-  older than that day's release change): a scene hands a release only to the sprites under it, so the
-  pressed widget never learns of it. A `SliderSprite` goes on dragging (a later move over it changed
-  its value from 13 to 196), and so does a `MultiLineTextBox`'s scrollbar; a button and a text box stay
-  drawn pressed. Decide whether a scene should also tell the sprites that got the press.
+- ~~**A widget pressed and let go elsewhere stays dragging or pressed**~~ Fixed 2026-12-16: pointer
+  capture, the sprites under a press get its release wherever it is, once, and no other sprite does
+  (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md). Left open there, for the
+  owner:
+  - A release kept while a takeover was up reaches no sprite (the owner's ruling of 2026-12-13), so a
+    slider pressed, paused while held and let go of on the pause screen still drags after the resume.
+  - A release with no press noted is still hit-tested: one pressed before the scene began (a checkbox
+    still ticks on it), and one whose press a scene's override handed out without
+    `Scene.hand_press_to_sprites`. Making them reach no sprite changes six existing test cases'
+    expectations (`test_delegates_to_collided_sprites` for buttons 1 to 3 in
+    `tests/scenes/test_scene_mouse_events.py`, and three in `TestTheHandBackDelivery` in
+    `tests/scenes/builtin_scenes/test_pause_screen.py`, whose games override the press handlers).
+  - `ConfirmationDialogScene` chooses the button under any left release, wherever its press was.
+  - Bitmappy's right release samples a color or toggles onion skin on the film strip under it,
+    wherever its press was; its editor's own `on_mouse_button_up_event` still hit-tests.
+  - Motion is not captured: a slider dragged off its track stops following until the pointer is back.
 - **A mouse release or drag over a replay's ghost raises `AttributeError`** (found 2026-12-16, with
   `--no-unhandled-events` or not): `GhostSprite` is a plain pygame sprite with no event handlers, and
   `Scene`'s handlers for the left and middle buttons' releases and for drags call them unguarded (the
@@ -291,6 +302,8 @@ local branches are deleted. The decisions made on the way, for the record:
   2026-12-16 (the owner): a transition drops the release of a press it dropped (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md). Left open
   there, for the owner:
   - Widgets act on a release alone: a `CheckboxSprite` ticks on any left button release over it.
+    Since 2026-12-16 only on the release of its own press, or of one pressed before the scene began
+    (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
   - A finger or touchpad press made during a transition still arrives as a lone release (`FINGERUP`
     reproduced; `CONTROLLERTOUCHPADUP` by reading).
   - A key pressed and let go during a demo or instant replay reaches the live game as a lone release at

@@ -244,6 +244,10 @@ class CheckboxSprite(ButtonSprite):
             event (MouseButtonEvent): The event to handle.
 
         """
+        # A click ticks it: the release of its own press, over it (the scene hands it the
+        # release wherever it is let go of)
+        if not self.is_release_over_sprite(event=event):
+            return
         self.checked = not self.checked
         # The base handlers dispatch the on_left_mouse_button_up_event callback, so a callback
         # can react to the toggle (BUGS.md #165)

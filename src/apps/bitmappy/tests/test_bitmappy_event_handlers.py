@@ -214,6 +214,9 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
 
     # -- All sprites --
     editor.all_sprites = pygame.sprite.LayeredDirty()
+    # Scene's pointer capture, as Scene.__init__ starts it: no press noted, no kept release
+    editor._sprites_given_press = {}
+    editor._kept_event_being_delivered = None
 
     # -- Scene manager --
     editor.scene_manager = mocker.Mock()
@@ -478,7 +481,7 @@ class TestOnLeftMouseButtonDownEvent:
             'is_mouse_in_film_strip_area',
             return_value=True,
         )
-        event = _make_event(pos=(500, 200))
+        event = _make_event(pos=(500, 200), button=1)
         mock_editor.on_left_mouse_button_down_event(event)
         assert mock_editor.is_dragging_film_strips is True
         assert mock_editor.film_strip_drag_start_y == 200
@@ -507,7 +510,7 @@ class TestOnLeftMouseButtonUpEvent:
         mock_editor.film_strip_drag_start_y = 200
         mock_editor.film_strip_drag_start_offset = 0
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[])
-        event = _make_event(pos=(500, 250))
+        event = _make_event(pos=(500, 250), button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         assert mock_editor.is_dragging_film_strips is False
         assert mock_editor.film_strip_drag_start_y is None
@@ -516,7 +519,9 @@ class TestOnLeftMouseButtonUpEvent:
         """Mouse up event is forwarded to sprites at position."""
         sprite_mock = mocker.Mock()
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[sprite_mock])
-        event = _make_event(pos=(100, 100))
+        # A release with no press noted goes to the scene's sprites under it
+        mock_editor.all_sprites = [sprite_mock]
+        event = _make_event(pos=(100, 100), button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         sprite_mock.on_left_mouse_button_up_event.assert_called_once_with(event)
 
