@@ -560,7 +560,7 @@ class TestOnMouseButtonUpEvent:
     """Tests for on_mouse_button_up_event."""
 
     def test_submits_pixel_changes(self, mock_editor, mocker):
-        """The left button's release submits pixel changes and resets the drag flag."""
+        """The left button's release submits pixel changes."""
         mock_editor.debug_text = mocker.Mock()
         mock_editor.debug_text.rect = pygame.Rect(0, 0, 10, 10)
         mock_editor.all_sprites = []
