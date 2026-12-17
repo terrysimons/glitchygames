@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from glitchygames import events
 from glitchygames.checks import required
+from glitchygames.events.mouse import MOUSE_WHEEL_BUTTONS
 from glitchygames.input.devices import ReplayController, ReplayJoystick
 from glitchygames.input.input_devices import ConnectedInputDevice, InputMode
 from glitchygames.recording import post_input_event
@@ -38,10 +39,6 @@ if TYPE_CHECKING:
 IDLE_FRAMES = 5
 # Hex digits of a screen digest: enough to tell two pictures apart in a test
 SCREEN_DIGEST_LENGTH = 16
-
-
-# The mouse wheel's buttons: a notch is a press and a release of one (pygame numbers them 4, 5)
-WHEEL_BUTTONS = frozenset({4, 5})
 
 
 class ExpectedDiscards(BaseModel):
@@ -286,13 +283,13 @@ class RunningEditor:
         """
         return (
             event.type == pygame.MOUSEBUTTONUP
-            and event.dict.get('button') in WHEEL_BUTTONS
+            and event.dict.get('button') in MOUSE_WHEEL_BUTTONS
             and event.button in self._pressed_wheel_buttons
         )
 
     def _note_wheel_notch(self, event: pygame.event.Event) -> None:
         """Note a posted press or release of a wheel button (4 or 5)."""
-        if event.dict.get('button') not in WHEEL_BUTTONS:
+        if event.dict.get('button') not in MOUSE_WHEEL_BUTTONS:
             return
         if event.type == pygame.MOUSEBUTTONDOWN:
             self._pressed_wheel_buttons.add(event.button)

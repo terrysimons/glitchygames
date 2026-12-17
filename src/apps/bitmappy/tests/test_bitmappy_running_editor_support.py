@@ -168,20 +168,29 @@ class TestTheDeliveryCheck:
             )
 
     def test_the_release_of_a_wheel_notch_the_editor_pressed_passes(self, editor, mocker):
-        """A wheel release discarded after the editor posted its press is accepted unsaid."""
+        """A wheel release the engine's own rule discards, its press posted, is accepted unsaid.
+
+        The editor takes no notch as a click (``WHEEL_NOTCHES_ARE_CLICKS``), so no scene owns the
+        press, and the engine drops its release (``HeldPresses``): no rule is patched.
+        """
         position = editor.mouse_position
         editor.run_frame(
             pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=WHEEL_UP_BUTTON)
         )
-        mocker.patch.object(
-            editor.manager,
-            '_drops_outside_transition',
-            side_effect=discarding(matches=lambda event: event.type == pygame.MOUSEBUTTONUP),
-        )
+        frame_rule = mocker.spy(editor.manager, '_drops_outside_transition')
 
         editor.run_frame(
             pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=WHEEL_UP_BUTTON)
         )
+
+        # Precondition: the engine's rule did discard the release
+        assert [
+            (call.args[0].dict.get('button'), answer)
+            for call, answer in zip(
+                frame_rule.call_args_list, frame_rule.spy_return_list, strict=True
+            )
+            if call.args[0].type == pygame.MOUSEBUTTONUP
+        ] == [(WHEEL_UP_BUTTON, True)]
 
     def test_a_wheel_release_with_no_press_posted_fails(self, editor, mocker):
         """A discarded wheel release whose press the editor never posted is not accepted."""
