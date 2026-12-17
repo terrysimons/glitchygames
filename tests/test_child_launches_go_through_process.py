@@ -16,6 +16,13 @@ call ``process.end_with_the_parent`` first, or a killed parent leaves it running
 whose ``NAME`` is a function of its own module or of one beside it: any other kind is refused, as
 nothing here could tell what it runs.
 
+``start_command``'s child is the long-lived kind, and outlives a killed starter unless it is started
+with ``options=StartOptions(ends_with_this_process=True)``. So each start without it is refused too,
+unless OUTLIVING_STARTS lists it with what else ends the child
+(bugs/2026-12-16-hand-run-tools-leave-their-children-running.md). ``start_command`` under another
+name is seen, and any use of it but a call (``partial``, a variable) is refused, as the options that
+reach it cannot be read. So is a ``WatchedChild`` made directly, which has no watcher.
+
 The tests (``tests/``, each member's ``tests/``) start processes as they need to; the AI service
 (``services/ai-service/``) is its own project that shares no code with the engine.
 """
@@ -128,6 +135,44 @@ ALLOWED_LAUNCHES: dict[str, tuple[frozenset[str], str]] = {
         'ssh fed through its standard input',
     ),
 }
+# The launcher whose child outlives a killed starter, the option with which it does not, and the
+# class only the launcher makes
+LONG_LIVED_LAUNCHER = 'glitchygames.process.start_command'
+ENDS_WITH_ITS_STARTER = 'ends_with_this_process'
+WATCHED_CHILD = 'glitchygames.process.WatchedChild'
+LAUNCHER_MODULES = frozenset({'glitchygames', 'glitchygames.process'})
+# How many starts each file makes without the option, and why they may
+OUTLIVING_STARTS: dict[str, tuple[int, str]] = {
+    'src/glitchygames/replay/tools/compare.py': (
+        1,
+        (
+            "the onion skin's replay of OLD: its next frame write fails and it stops; and the "
+            'option needs sys.executable to be Python, which it is not in a frozen app'
+        ),
+    ),
+    'scripts/ai_behaviour/paired.py': (
+        1,
+        'a paired worker: its input ends, and then it does, after at most the question in hand',
+    ),
+    'scripts/reproduce_killpg_fork_race.py': (
+        1,
+        (
+            'reproduces the stop of a child leading its own group, which the option changes; its '
+            'members sleep 30 s'
+        ),
+    ),
+    'scripts/reproduce_orphaned_test_processes.py': (
+        1,
+        'reproduces what a stopped pytest run leaves; the run is one test and ends by itself',
+    ),
+    'scripts/reproduce_process_stop_under_load.py': (
+        1,
+        (
+            'counts what a stopped pytest run leaves running: the option kills its group with no '
+            'grace, which would change the count'
+        ),
+    ),
+}
 # A file that starts a process each way the scan must see
 LAUNCHING_SOURCE = (
     'import os\n'
@@ -173,6 +218,53 @@ def launching_calls(*, tree: ast.Module) -> list[tuple[ast.Call, str]]:
         )
         in LAUNCHING_CALLS
     ]
+
+
+def has_the_option(*, call: ast.Call) -> bool:
+    """Tell whether a ``start_command`` call says, there in the call, that its child ends with it.
+
+    Returns:
+        True for ``options=StartOptions(..., ends_with_this_process=True)``.
+
+    """
+    return any(
+        keyword.arg == 'options'
+        and isinstance(keyword.value, ast.Call)
+        and any(
+            option.arg == ENDS_WITH_ITS_STARTER and ast.unparse(option.value) == 'True'
+            for option in keyword.value.keywords
+        )
+        for keyword in call.keywords
+    )
+
+
+def starts_that_may_outlive_their_starter(*, source: str) -> list[int]:
+    """Find each use of ``start_command`` whose child may outlive a killed starter.
+
+    Returns:
+        The line of each use that is not a call with the option (``has_the_option``), and of each
+        ``WatchedChild`` made directly.
+
+    """
+    tree = ast.parse(source)
+    bindings = import_bindings(tree=tree, watched_modules=LAUNCHER_MODULES)
+
+    def is_a(node: ast.expr, name: str) -> bool:
+        return name == qualified_name(
+            node=node, bindings=bindings, watched_modules=LAUNCHER_MODULES
+        )
+
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    with_the_option = {id(call.func) for call in calls if has_the_option(call=call)}
+    launchers = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Name, ast.Attribute))
+        and is_a(node, LONG_LIVED_LAUNCHER)
+        and id(node) not in with_the_option
+    ]
+    made_directly = [call for call in calls if is_a(call.func, WATCHED_CHILD)]
+    return sorted(node.lineno for node in (*launchers, *made_directly))
 
 
 def function_named(*, name: str, module: Path) -> ast.FunctionDef | None:
@@ -286,6 +378,66 @@ def test_every_worker_ends_with_its_parent():
     }
 
     assert found == {}, f'these workers may outlive a killed parent (file: line: call): {found}'
+
+
+def test_every_long_lived_child_ends_with_its_starter():
+    """Give ``start_command`` ``options=StartOptions(ends_with_this_process=True)``.
+
+    A listed file's start that has gone, or has the option now, is taken off the list.
+    """
+    found = {
+        name: len(starts)
+        for name in scanned_files(project_root=PROJECT_ROOT)
+        if (
+            starts := starts_that_may_outlive_their_starter(
+                source=(PROJECT_ROOT / name).read_text(encoding='utf-8')
+            )
+        )
+    }
+
+    assert found == {name: count for name, (count, _reason) in OUTLIVING_STARTS.items()}
+
+
+@pytest.mark.parametrize(
+    ('options', 'found'),
+    [
+        pytest.param('', [2], id='no-options'),
+        pytest.param(', options=StartOptions(input_piped=True)', [2], id='another-option'),
+        pytest.param(', options=StartOptions(ends_with_this_process=False)', [2], id='off'),
+        pytest.param(', options=made_elsewhere', [2], id='not-readable-here'),
+        pytest.param(', options=StartOptions(ends_with_this_process=True)', [], id='on'),
+    ],
+)
+@pytest.mark.parametrize(
+    ('imported', 'launcher'),
+    [
+        ('from glitchygames.process import start_command', 'start_command'),
+        ('from glitchygames.process import start_command as begin', 'begin'),
+        ('from glitchygames import process', 'process.start_command'),
+        ('import glitchygames.process', 'glitchygames.process.start_command'),
+        ('import glitchygames.process as launchers', 'launchers.start_command'),
+    ],
+)
+def test_a_start_that_may_outlive_its_starter_is_found(imported, launcher, options, found):
+    """Under any name, and only the option, readable in the call itself, is enough."""
+    source = f'{imported}\n{launcher}(command=[]{options})'
+
+    assert starts_that_may_outlive_their_starter(source=source) == found
+
+
+@pytest.mark.parametrize(
+    'use',
+    [
+        'partial(start_command, options=StartOptions(ends_with_this_process=True))',
+        'begin = start_command',
+        'WatchedChild(["game"])',
+    ],
+)
+def test_a_start_whose_options_cannot_be_read_is_found(use):
+    """A start handed on, or a child made without its launcher."""
+    source = f'from glitchygames.process import WatchedChild, start_command\n{use}'
+
+    assert starts_that_may_outlive_their_starter(source=source) == [2]
 
 
 @pytest.mark.parametrize(

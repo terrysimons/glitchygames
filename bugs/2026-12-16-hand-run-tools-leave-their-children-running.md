@@ -62,7 +62,9 @@
   `tests/test_ansible_ai_service.py`, each failing before the fix. The mechanism:
   `TestAChildThatEndsWithThisProcess` in `tests/test_process.py`, `tests/test_child_watcher.py` (both
   copies of the watcher) and `tests/test_windows_job.py`.
-- **Invariant**: every long-lived child ends when its parent has ended, however the parent ended.
+- **Invariant**: every long-lived child ends when its parent has ended, however the parent ended. The
+  guard: `tests/test_child_launches_go_through_process.py` refuses a `start_command` without the option,
+  unless it is one of the five below, each listed with its reason.
 - **Sweep**: the other `start_command` children end without it: the onion skin's replay
   (`replay/tools/compare.py`), the paired workers (`scripts/ai_behaviour/paired.py`) and the pytest runs
   and shell groups of three `scripts/reproduce_*.py`. Read, not run. Not settled: ssh in

@@ -1270,12 +1270,6 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   streamed (Bitmappy's) is held until the model answers, up to 900 s. Watch for the client's
   disconnect while the model works, and drop the request to it.
 
-- **Make a new long-lived child end with its starter, or say why not** (2026-12-16;
-  bugs/2026-12-16-hand-run-tools-leave-their-children-running.md): the four hand-run tools do, through
-  `StartOptions.ends_with_this_process`. A rule in `tests/test_child_launches_go_through_process.py`
-  that refuses a `start_command` without it is written, and waits for the owner's yes to its list of
-  five files that do without.
-
 - **Ctrl-C is slow to end a browser measurement whose Chrome never starts listening** (found
   2026-12-16): `scripts/measure_browser_frames.py` reads Chrome's standard error in a thread, and
   `asyncio.run` waits for that thread before the `finally` that stops Chrome runs. `--timeout` waits
