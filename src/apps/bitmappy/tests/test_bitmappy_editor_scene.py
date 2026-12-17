@@ -11,6 +11,7 @@ Covers uncovered regions including:
 """
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import json
@@ -27,6 +28,7 @@ import pytest
 from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
+    IDLE_FRAMES,
     RunningEditor,
     UndoingEditor,
     running_editor_manager,
@@ -214,7 +216,6 @@ def _setup_editor_state(editor, mocker):
     editor.current_pixel_changes_dict = {}
     editor.applying_undo_redo = False
     editor.selection_recording_paused = False
-    editor.pixel_change_timer = None
 
     editor.controller_handler = ControllerEventHandler(editor)
     # Controller handler code references self.editor.* for state
@@ -1059,36 +1060,636 @@ class TestSynchronizeCanvasState:
         assert widget.force_redraw is True
 
 
-class TestSingleClickTimer:
-    """Tests for FrameOperationManager.check_single_click_timer (frame-clock debounce)."""
+class _FramedEditor(UndoingEditor):
+    """The running editor driven as a player's input, on frames whose clock advances.
 
-    def test_click_on_the_first_frame_is_submitted_after_the_debounce(self, mock_editor, mocker):
-        """A timer started while the frame clock still reads 0.0 is a real timer, not 'unset'."""
-        from bitmappy.constants import PIXEL_CHANGE_DEBOUNCE_SECONDS
+    Every event is posted with ``recording.post_input_event`` and followed by the session's
+    ``PostedPolledInput``, so the frame's snapshot (``current_input()``) shows the keys held, as
+    a real keyboard's does (Ctrl held for a fill). The harness's frame clock stands still unless
+    a test advances it, so each frame first adds one frame's dt, as
+    ``SceneManager._finish_frame`` does in a live run.
+    """
+
+    def __init__(self, manager, *, posted_input) -> None:
+        """Hold the frame manager, its editor and the posted input the snapshots show."""
+        super().__init__(manager)
+        self.posted_input = posted_input
+
+    def post_frame(self, *frame_events: pygame.event.Event) -> None:
+        """Close one frame's clock, post the events as a player's input, then run the frame."""
         from glitchygames import sources
+        from glitchygames.recording import post_input_event
 
-        frame_operations = mock_editor._frame_operations
-        submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
-        mock_editor.pixel_change_timer = 0.0
+        sources.advance_frame_clock(seconds=1 / 60)
+        for event in frame_events:
+            self.posted_input.follow(event)
+            post_input_event(event)
+        self.manager.run_frame()
 
-        sources.advance_frame_clock(seconds=PIXEL_CHANGE_DEBOUNCE_SECONDS * 2)
-        frame_operations.check_single_click_timer()
+    def still_frames(self, count: int) -> None:
+        """Run frames with no input."""
+        for _ in range(count):
+            self.post_frame()
 
-        submit.assert_called_once_with()
-        assert mock_editor.pixel_change_timer is None
+    def key_down(self, key: int) -> None:
+        """Press a key (held until ``key_up``), then run a frame."""
+        self.post_frame(_held_key_event(event_type=pygame.KEYDOWN, key=key))
 
-    def test_click_is_held_until_the_debounce_passes(self, mock_editor, mocker):
-        """Within the debounce the single pixel waits (it may become a drag)."""
-        frame_operations = mock_editor._frame_operations
-        submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
-        mock_editor.pixel_change_timer = 0.0
+    def key_up(self, key: int) -> None:
+        """Release a key, then run a frame."""
+        self.post_frame(_held_key_event(event_type=pygame.KEYUP, key=key))
 
-        frame_operations.check_single_click_timer()
+    def tap_key(self, key: int) -> None:
+        """Press a key, then release it in the next frame."""
+        self.key_down(key)
+        self.key_up(key)
 
-        submit.assert_not_called()
-        assert mock_editor.pixel_change_timer == 0.0
+    def tap_with_control(self, key: int) -> None:
+        """Hold Ctrl, tap a key (Ctrl+Z undoes, Ctrl+Y redoes), then let go of Ctrl."""
+        self.key_down(pygame.K_LCTRL)
+        self.post_frame(_held_key_event(event_type=pygame.KEYDOWN, key=key, control=True))
+        self.post_frame(_held_key_event(event_type=pygame.KEYUP, key=key, control=True))
+        self.key_up(pygame.K_LCTRL)
+
+    def press_at(self, *, x: int, y: int) -> tuple[int, int]:
+        """Press the left button on a canvas pixel.
+
+        Returns:
+            tuple[int, int]: The screen position pressed.
+
+        """
+        point = self.canvas_point(x=x, y=y)
+        self.post_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=point, button=1))
+        return point
+
+    def move_to(self, *, x: int, y: int, start: tuple[int, int]) -> tuple[int, int]:
+        """Move the mouse, left button held, from ``start`` to a canvas pixel.
+
+        Returns:
+            tuple[int, int]: The screen position moved to.
+
+        """
+        point = self.canvas_point(x=x, y=y)
+        self.post_frame(
+            pygame.event.Event(
+                pygame.MOUSEMOTION,
+                pos=point,
+                rel=(point[0] - start[0], point[1] - start[1]),
+                buttons=(1, 0, 0),
+            )
+        )
+        return point
+
+    def release_at(self, point: tuple[int, int]) -> None:
+        """Release the left button at a screen position."""
+        self.post_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=point, button=1))
+
+    def stroke(
+        self,
+        *,
+        pixels: list[tuple[int, int]],
+        still_frames_after_press: int,
+        still_frames_before_release: int = 0,
+    ) -> None:
+        """Press on the first pixel, hold, move over the rest and release."""
+        (start_x, start_y), *rest = pixels
+        point = self.press_at(x=start_x, y=start_y)
+        self.still_frames(still_frames_after_press)
+        for x, y in rest:
+            point = self.move_to(x=x, y=y, start=point)
+        self.still_frames(still_frames_before_release)
+        self.release_at(point)
+
+    def add_frame(self) -> None:
+        """Add a frame to the canvas's animation with its film strip's tab, then settle."""
+        animation = self.scene.canvas.current_animation
+        sprite = self.strip_sprite(animation)
+        (tab,) = [
+            tab
+            for tab in sprite.film_strip_widget.film_tabs
+            if type(tab).__name__ == 'FilmTabWidget'
+        ][:1]
+        position = (sprite.rect.x + tab.rect.centerx, sprite.rect.y + tab.rect.centery)
+        for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+            self.post_frame(pygame.event.Event(event_type, pos=position, button=1))
+        self.still_frames(IDLE_FRAMES)
+
+    def show_first_frame(self) -> None:
+        """Step the canvas to its animation's first frame with the left arrow."""
+        canvas = self.scene.canvas
+        for _ in range(len(canvas.animated_sprite.animation_data[canvas.current_animation])):
+            if canvas.current_frame == 0:
+                return
+            self.tap_key(pygame.K_LEFT)
+        assert canvas.current_frame == 0
+
+    def undo_all_since(self, steps_before: int) -> None:
+        """Undo every step taken since the history held ``steps_before`` steps."""
+        for _ in range(self.undo_steps() - steps_before):
+            self.press_with_control(pygame.K_z)
+
+    def frame_pixel(self, *, frame: int, x: int, y: int) -> tuple[int, int, int]:
+        """The RGB of a pixel of a frame of the canvas's animation.
+
+        Returns:
+            tuple[int, int, int]: The color.
+
+        """
+        canvas = self.scene.canvas
+        frames = canvas.animated_sprite.animation_data[canvas.current_animation]
+        red, green, blue, *_ = frames[frame].get_pixel_data()[y * canvas.pixels_across + x]
+        return (red, green, blue)
+
+
+def _held_key_event(*, event_type: int, key: int, control: bool = False) -> pygame.event.Event:
+    """A key's press or release, as SDL reports it (Ctrl's, or one with Ctrl held, has its flag).
+
+    Returns:
+        pygame.event.Event: The event.
+
+    """
+    modifiers = pygame.KMOD_LCTRL if control or key == pygame.K_LCTRL else 0
+    return pygame.event.Event(
+        event_type, key=key, mod=modifiers, unicode='', scancode=_KEY_SCANCODES[key]
+    )
+
+
+# The scancodes of the keys these strokes use (on a US layout), as SDL reports them
+_KEY_SCANCODES = {
+    pygame.K_LCTRL: pygame.KSCAN_LCTRL,
+    pygame.K_LEFT: pygame.KSCAN_LEFT,
+    pygame.K_RIGHT: pygame.KSCAN_RIGHT,
+    pygame.K_y: pygame.KSCAN_Y,
+    pygame.K_z: pygame.KSCAN_Z,
+}
+
+
+@contextlib.contextmanager
+def _framed_editor():
+    """The running editor, driven as a player's input on frames whose clock advances.
+
+    Yields:
+        _FramedEditor: The editor, settled.
+
+    """
+    from glitchygames.replay.tools.scripted_sessions import (
+        PostedPolledInput,
+        polled_input_follows,
+    )
+
+    posted_input = PostedPolledInput()
+    with running_editor_manager() as manager, polled_input_follows(posted_input):
+        editor = _FramedEditor(manager, posted_input=posted_input)
+        editor.settle()
+        yield editor
+
+
+class TestAStrokeIsOneUndoStepHoweverLongItLasts:
+    """One left press to its release is one undo step, on real frames whose clock advances.
+
+    bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: the single
+    click timer submitted the press's pixel 0.1 s after the press, with the button still down,
+    so the rest of the stroke became a second step at the release.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('still_frames', [0, 3, 6, 7, 10])
+    def test_a_press_held_still_then_dragged_is_one_undo_step(self, still_frames):
+        """The owner's reproduction: press (2, 3), hold N frames, drag to (4, 3), release."""
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+
+            editor.stroke(pixels=[(2, 3), (3, 3), (4, 3)], still_frames_after_press=still_frames)
+            editor.settle()
+
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert [editor.pixel_at(x=x, y=3) for x in (2, 3, 4)] == [(10, 200, 30)] * 3
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('pixels_crossed', [8, 12])
+    def test_a_long_drag_with_no_pause_is_one_undo_step(self, pixels_crossed):
+        """A drag that never stops but lasts over 0.1 s is one step too (the timer's own case)."""
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((200, 30, 10))
+
+            editor.stroke(
+                pixels=[(x, 5) for x in range(pixels_crossed)], still_frames_after_press=0
+            )
+            editor.settle()
+
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('still_frames', [0, 3, 10])
+    def test_a_lone_click_held_any_time_is_its_own_undo_step(self, still_frames):
+        """A press and release on one pixel is one step, however long it is held."""
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((30, 10, 200))
+
+            editor.stroke(pixels=[(5, 5)], still_frames_after_press=still_frames)
+            editor.settle()
+
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert editor.pixel_at(x=5, y=5) == (30, 10, 200)
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('still_frames', [0, 10])
+    def test_a_fill_and_the_drag_after_it_in_one_press_are_one_undo_step(self, still_frames):
+        """Ctrl held at the press fills; the drag that follows in the same press joins its step."""
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            editor.key_down(pygame.K_LCTRL)
+
+            point = editor.press_at(x=2, y=3)
+            editor.key_up(pygame.K_LCTRL)
+            editor.still_frames(still_frames)
+            editor.choose_color((200, 30, 10))
+            point = editor.move_to(x=3, y=3, start=point)
+            point = editor.move_to(x=4, y=3, start=point)
+            editor.release_at(point)
+            editor.settle()
+
+            # The fill reached the far corner; the drag painted its two pixels over it
+            assert editor.pixel_at(x=0, y=0) == (10, 200, 30)
+            assert [editor.pixel_at(x=x, y=3) for x in (3, 4)] == [(200, 30, 10)] * 2
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    def test_a_drag_over_pixels_already_its_color_is_no_undo_step(self):
+        """A stroke that changes nothing adds no step (found by the random-strokes invariant)."""
+        with _framed_editor() as editor:
+            editor.choose_color((10, 200, 30))
+            editor.stroke(pixels=[(x, 3) for x in range(2, 6)], still_frames_after_press=0)
+            editor.settle()
+            painted, undo_steps_after_painting = editor.state(), editor.undo_steps()
+
+            editor.stroke(pixels=[(x, 3) for x in range(2, 6)], still_frames_after_press=0)
+            editor.settle()
+
+            assert editor.state() == painted
+            assert editor.undo_steps() == undo_steps_after_painting
+
+
+class TestAStrokeStaysOnTheFrameItPainted:
+    """A stroke's step is on the frame it painted, whatever frame is shown at its release.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: the
+    pixels collected were submitted on the frame shown at the release, so a frame change
+    (an arrow key) with the button held put the step on the other frame, and undo never took the
+    paint back. A frame change now ends the stroke on its own frame first.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('still_frames', 'moves_before_the_change'),
+        [(0, 0), (10, 0), (0, 2), (10, 2)],
+        ids=['quick click', 'held click', 'quick drag', 'held drag'],
+    )
+    def test_undo_takes_back_what_was_painted_before_the_frame_changed(
+        self, still_frames, moves_before_the_change
+    ):
+        """Press on frame 0, (drag,) Right arrow, (drag on frame 1,) release; undo it all."""
+        with _framed_editor() as editor:
+            editor.add_frame()
+            editor.show_first_frame()
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(still_frames)
+            for x in range(3, 3 + moves_before_the_change):
+                point = editor.move_to(x=x, y=3, start=point)
+            editor.tap_key(pygame.K_RIGHT)
+            assert editor.scene.canvas.current_frame == 1
+            point = editor.move_to(x=2, y=5, start=point)
+            editor.release_at(point)
+            editor.settle()
+
+            painted_on_frame_0 = [(x, 3) for x in range(2, 3 + moves_before_the_change)]
+            for x, y in painted_on_frame_0:
+                assert editor.frame_pixel(frame=0, x=x, y=y) == (10, 200, 30)
+                assert editor.frame_pixel(frame=1, x=x, y=y) != (10, 200, 30)
+            assert editor.frame_pixel(frame=1, x=2, y=5) == (10, 200, 30)
+            assert editor.frame_pixel(frame=0, x=2, y=5) != (10, 200, 30)
+
+            editor.undo_all_since(undo_steps_before)
+            assert editor.state() == before
+
+
+class TestAStrokeWhoseFrameMovedUnseenIsRecordedOnItsFrame:
+    """A frame writer that does not end a held stroke first still costs the player nothing.
+
+    Second review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md:
+    the stroke holds its frame, and a stroke whose frame is no longer shown at its end is
+    recorded on that frame, wherever it is now, with a warning. No input does this today; a
+    frame inserted straight into the sprite stands in for a future writer that would.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', '[1], which the canvas no longer shows'
+    )
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_undo_takes_back_the_stroke_on_the_frame_it_painted(self, moves):
+        with _framed_editor() as editor:
+            editor.add_frame()
+            editor.show_first_frame()
+            canvas = editor.scene.canvas
+            frames = canvas.animated_sprite.animation_data[canvas.current_animation]
+            painted_frame = frames[0]
+            pixels_before = list(painted_frame.get_pixel_data())
+            undo_steps_before = editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+            inserted_frame = SpriteFrame(
+                pygame.Surface((canvas.pixels_across, canvas.pixels_tall), pygame.SRCALPHA)
+            )
+            inserted_frame.set_pixel_data(list(frames[1].get_pixel_data()))
+            canvas.animated_sprite.add_frame(canvas.current_animation, inserted_frame, 0)
+
+            editor.release_at(point)
+            editor.settle()
+
+            assert frames[1] is painted_frame
+            for x in range(2, 3 + moves):
+                assert editor.frame_pixel(frame=1, x=x, y=3) == (10, 200, 30)
+                assert editor.frame_pixel(frame=0, x=x, y=3) != (10, 200, 30)
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.undo_all_since(undo_steps_before)
+            assert painted_frame.get_pixel_data() == pixels_before
+
+
+class TestUndoAndRedoDuringAStrokeEndItFirst:
+    """Ctrl+Z or Ctrl+Y pressed with the button held ends the stroke first, as its own step.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: undo
+    and redo did not end a held stroke. An undone frame selection ended it inside the undo, where
+    nothing is recorded, so its paint was never undoable; an undone frame add removed the frame
+    it painted, and its pixels went onto the frame left in that place, and the release's step
+    wiped the redo. Undo and redo now end the stroke first, as they finish a pan gesture
+    (BUGS.md #152), so Ctrl+Z takes back the stroke itself.
+    """
+
+    @staticmethod
+    def _set_up(editor: _FramedEditor, *, latest_step: str) -> None:
+        editor.add_frame()
+        if latest_step == 'a frame selection':
+            frame_before = editor.scene.canvas.current_frame
+            editor.tap_key(pygame.K_RIGHT)
+            assert editor.scene.canvas.current_frame != frame_before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    @pytest.mark.parametrize('latest_step', ['a frame selection', 'a frame added'])
+    def test_undo_with_the_button_held_takes_back_the_stroke(self, latest_step, moves):
+        with _framed_editor() as editor:
+            self._set_up(editor, latest_step=latest_step)
+            before = editor.state()
+            painted_frame = editor.scene.canvas.current_frame
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+
+            editor.tap_with_control(pygame.K_z)
+            editor.release_at(point)
+            editor.settle()
+
+            assert editor.state() == before
+            editor.tap_with_control(pygame.K_y)
+            editor.settle()
+            for x in range(2, 3 + moves):
+                assert editor.frame_pixel(frame=painted_frame, x=x, y=3) == (10, 200, 30)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_redo_with_the_button_held_leaves_the_stroke_undoable(self, moves):
+        """The stroke is a new step, so it ends the redo; one Ctrl+Z then takes it back."""
+        with _framed_editor() as editor:
+            self._set_up(editor, latest_step='a frame selection')
+            editor.tap_with_control(pygame.K_z)
+            editor.settle()
+            before = editor.state()
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+
+            editor.tap_with_control(pygame.K_y)
+            editor.release_at(point)
+            editor.settle()
+
+            assert editor.pixel_at(x=2, y=3) == (10, 200, 30)
+            editor.tap_with_control(pygame.K_z)
+            editor.settle()
+            assert editor.state() == before
+
+
+class TestALostReleaseStillEndsTheStroke:
+    """A stroke whose release never comes ends as the window loses the focus or the editor is left.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: SDL
+    sends no release for a button held as the window loses the focus, and a scene transition
+    drops the releases of presses made before it (``HeldPresses``,
+    glitchygames/scenes/scene.py). The click stayed pending, and the next click's release
+    submitted both as one step.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_losing_the_focus_ends_the_stroke_as_its_own_step(self, moves):
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+
+            editor.post_frame(pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None))
+            editor.settle()
+
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert editor.scene.current_pixel_changes_dict == {}
+            after_the_stroke = editor.state()
+
+            # The next click is a step of its own, and one undo takes back only it
+            editor.choose_color((200, 30, 10))
+            editor.stroke(pixels=[(6, 6)], still_frames_after_press=0)
+            editor.settle()
+            assert editor.undo_steps() == undo_steps_before + 2
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == after_the_stroke
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    def test_leaving_the_editor_ends_the_stroke_as_its_own_step(self):
+        from glitchygames.scenes import Scene
+
+        with _framed_editor() as editor:
+            scene = editor.scene
+            undo_steps_before = editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+
+            # A transition away: the scene manager cleans the editor up
+            editor.manager.switch_to_scene(Scene())
+            editor.post_frame()
+
+            assert editor.manager.active_scene is not scene
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert scene.current_pixel_changes_dict == {}
+
+
+STROKE_LENGTH_SAVED_SEEDS_FILE = (
+    Path(__file__).parent / 'fixtures' / 'regressed_seeds' / 'strokes_of_any_length.json'
+)
+STROKE_LENGTH_FRESH_RUNS = 3
+# Strokes in one random run, and the most still frames and moves in each part of one
+STROKE_LENGTH_STROKES = 6
+STROKE_LENGTH_MOST_STILL_FRAMES = 15
+STROKE_LENGTH_MOST_MOVES = 10
+# Few colors, so some strokes paint pixels already their color and change nothing
+STROKE_LENGTH_COLORS = ((10, 200, 30), (200, 30, 10), (30, 10, 200))
+# How often a stroke starts with Ctrl held (a fill), and changes the frame shown while held
+STROKE_LENGTH_FILL_CHANCE = 0.25
+STROKE_LENGTH_FRAME_CHANGE_CHANCE = 0.25
+
+
+def _saved_stroke_length_seeds() -> list[int]:
+    if not STROKE_LENGTH_SAVED_SEEDS_FILE.exists():
+        return []
+    return list(json.loads(STROKE_LENGTH_SAVED_SEEDS_FILE.read_text(encoding='utf-8')))
+
+
+class _RandomStrokesRun:
+    """Random left-button strokes of random length on frames whose clock advances.
+
+    Each stroke presses (a fill when Ctrl is held), holds still, moves, holds still again and
+    releases, in random amounts; some change the frame shown (an arrow key) while held. The
+    invariant, one stroke = one undo step:
+
+    - no step is added before the release, unless the frame shown changes (which ends the
+      stroke on its own frame and is a step itself);
+    - a stroke on one frame adds one step at its release when it changed the drawing, none when
+      it did not;
+    - undoing the steps a stroke added restores the drawing and selection from before its press
+      (each paint was recorded on the frame it painted), and redoing them restores the stroke's.
+    """
+
+    def __init__(self, editor: _FramedEditor, *, chooser: random.Random) -> None:
+        self.editor = editor
+        self.chooser = chooser
+
+    def a_canvas_pixel(self) -> tuple[int, int]:
+        canvas = self.editor.scene.canvas
+        return (
+            self.chooser.randrange(canvas.pixels_across),
+            self.chooser.randrange(canvas.pixels_tall),
+        )
+
+    def hold_still(self, *, steps_before: int) -> None:
+        for _ in range(self.chooser.randint(0, STROKE_LENGTH_MOST_STILL_FRAMES)):
+            self.editor.still_frames(1)
+            assert self.editor.undo_steps() == steps_before, 'a step was added inside a stroke'
+
+    def stroke(self) -> None:
+        editor = self.editor
+        editor.choose_color(self.chooser.choice(STROKE_LENGTH_COLORS))
+        before, steps_before = editor.state(), editor.undo_steps()
+        fills = self.chooser.random() < STROKE_LENGTH_FILL_CHANCE
+        changes_frame = self.chooser.random() < STROKE_LENGTH_FRAME_CHANGE_CHANCE
+        if fills:
+            editor.key_down(pygame.K_LCTRL)
+        start_x, start_y = self.a_canvas_pixel()
+        point = editor.press_at(x=start_x, y=start_y)
+        if fills:
+            editor.key_up(pygame.K_LCTRL)
+        assert editor.undo_steps() == steps_before, 'the press added a step'
+        self.hold_still(steps_before=steps_before)
+        moves = self.chooser.randint(0, STROKE_LENGTH_MOST_MOVES)
+        change_after = self.chooser.randint(0, moves)
+        for move in range(moves):
+            if changes_frame and move == change_after:
+                editor.tap_key(self.chooser.choice([pygame.K_LEFT, pygame.K_RIGHT]))
+            x, y = self.a_canvas_pixel()
+            point = editor.move_to(x=x, y=y, start=point)
+            if not changes_frame:
+                assert editor.undo_steps() == steps_before, 'a move added a step'
+        if not changes_frame:
+            self.hold_still(steps_before=steps_before)
+        editor.release_at(point)
+        editor.settle()
+
+        after = editor.state()
+        added = editor.undo_steps() - steps_before
+        if not changes_frame:
+            if after == before:
+                assert added == 0, 'a stroke that changed nothing is a step'
+                return
+            assert added == 1, 'a stroke is not one step'
+        editor.undo_all_since(steps_before)
+        assert editor.state() == before, 'undo did not take back the whole stroke'
+        for _ in range(added):
+            editor.press_with_control(pygame.K_y)
+        assert editor.state() == after, 'redo did not repeat the whole stroke'
+
+    def run(self) -> None:
+        self.editor.add_frame()
+        for _ in range(STROKE_LENGTH_STROKES):
+            self.stroke()
+
+
+class TestRandomStrokesAreOneUndoStepEach:
+    """The invariant "one stroke = one undo step", over strokes of random hold and length.
+
+    A fresh seed each run, and every seed saved in fixtures/regressed_seeds/
+    strokes_of_any_length.json (a missing file means none). A failure names its seed and where to
+    save it (glitchygames/testing/regressed_seeds.py).
+    """
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'seed',
+        [
+            *[
+                pytest.param(
+                    regressed_seeds.FRESH_CASE, id=f'{regressed_seeds.FRESH_CASE} {number}'
+                )
+                for number in range(1, STROKE_LENGTH_FRESH_RUNS + 1)
+            ],
+            *_saved_stroke_length_seeds(),
+        ],
+    )
+    def test_every_stroke_is_one_undo_step(seed, request):
+        """No step inside a stroke; one at its release if it changed the drawing; undo takes it."""
+        run_seed = regressed_seeds.resolve_seed(
+            seed,
+            node=request.node,
+            saved_in=f'in {STROKE_LENGTH_SAVED_SEEDS_FILE.name} (a JSON list)',
+            bits=32,
+        )
+        with _framed_editor() as editor:
+            _RandomStrokesRun(editor, chooser=random.Random(run_seed)).run()
 
 
 # ===========================================================================
@@ -3196,7 +3797,7 @@ class TestSceneLifecycleAndUpdate:
         mock_editor.canvas.update_animation.assert_called_with(mock_editor.dt)
 
     def test_update_runs_every_per_frame_service(self, mock_editor, mocker):
-        """A scene update animates the canvas and runs the controller, click and AI checks."""
+        """A scene update animates the canvas and runs the controller and AI checks."""
         from glitchygames.scenes.scene import Scene
 
         mocker.patch.object(Scene, 'update')
@@ -3207,7 +3808,6 @@ class TestSceneLifecycleAndUpdate:
         movements = mocker.patch.object(
             mock_editor.controller_handler, 'update_continuous_movements'
         )
-        click_timer = mocker.patch.object(mock_editor._frame_operations, 'check_single_click_timer')
         ai_responses = mocker.patch.object(mock_editor._ai_integration, 'check_responses')
 
         mock_editor.update()
@@ -3215,7 +3815,6 @@ class TestSceneLifecycleAndUpdate:
         update_canvas.assert_called_once()
         adjustments.assert_called_once()
         movements.assert_called_once()
-        click_timer.assert_called_once()
         ai_responses.assert_called_once()
 
     def test_update_animates_the_canvas_once_a_frame(self, mock_editor, mocker):
@@ -4561,7 +5160,7 @@ class TestEveryCanvasChangeRepaintsOnce:
 
     A change made before the canvas updates (an event: a click, undo, redo, a load) is repainted
     by the canvas's own update(); one asked for after it (the editor's late steps: controller
-    moves, the click timer, AI responses) by the editor's last step of the frame. Either way the
+    moves and AI responses) by the editor's last step of the frame. Either way the
     change reaches the screen in its own frame, with one repaint. Read on the screen.
     """
 

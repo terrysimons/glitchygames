@@ -68,6 +68,10 @@ class CanvasEditorServices(Protocol):
         """Submit the pending pixel changes as one undo step, if any are pending."""
         ...
 
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Submit the pending pixel changes as one undo step on the frame at that place."""
+        ...
+
     def update_ai_sprite_position(self) -> None:
         """Place the AI panel again after the canvas changed size."""
         ...
@@ -137,7 +141,6 @@ class EditorContext(CanvasEditorServices, Protocol):
 
     # ── Pixel change tracking ────────────────────────────────────────────
 
-    pixel_change_timer: float | None
     # True while an undo or redo applies its change, so the change is not tracked as a new one
     applying_undo_redo: bool
     # True while an action (adding or deleting an animation, adding a frame, start-up) selects a

@@ -2269,3 +2269,59 @@ class TestButtonsHeldOnTheControllerLayer:
 
             assert handler.is_controller_button_held(slot, button) is True
             assert current_input().controller_button(device_id=pad, button=button) is True
+
+
+@runs_the_editor_on_devices
+class TestAControllerStrokeIsOneUndoStepHoweverLongItLasts:
+    """A press of A to its release is one undo step of the frame's, however long it is held.
+
+    The controller's sibling of the mouse's bug
+    (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md): a controller
+    stroke records its own pixels and submits them at A's release, and the canvas records none
+    of them, so no timer can split it. Each frame's clock is advanced by one frame's dt.
+    """
+
+    @pytest.mark.parametrize('still_frames', [0, 10])
+    def test_a_held_then_moved_is_one_step_on_the_frame(self, still_frames):
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            scene = editor.scene
+            pad = STAND_IN_PAD.instance_id
+            slot = _assign_pad(editor)
+            scene.mode_switcher.register_controller(slot, ControllerMode.CANVAS)
+            scene.mode_switcher.save_controller_position(slot, (2, 3))
+            scene.apply_color(red=10, green=200, blue=30, alpha=255)
+            history = scene.undo_redo_manager
+
+            def frame_steps() -> int:
+                return sum(len(stack) for stack in history.frame_undo_stacks.values())
+
+            steps_before = frame_steps()
+
+            def frame(*frame_events: pygame.event.Event) -> None:
+                advance_frame_clock(seconds=1 / 60)
+                editor.run_frame(*frame_events)
+
+            frame(
+                controller_button(instance_id=pad, button=pygame.CONTROLLER_BUTTON_A, pressed=True)
+            )
+            for _ in range(still_frames):
+                frame()
+            for _ in range(2):
+                for pressed in (True, False):
+                    frame(
+                        controller_button(
+                            instance_id=pad,
+                            button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT,
+                            pressed=pressed,
+                        )
+                    )
+            for _ in range(still_frames):
+                frame()
+            frame(
+                controller_button(instance_id=pad, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            )
+
+            canvas = scene.canvas.canvas_interface
+            assert [canvas.get_pixel_at(x, 3)[:3] for x in (2, 3, 4)] == [(10, 200, 30)] * 3
+            assert frame_steps() == steps_before + 1
+            assert scene.current_pixel_changes_dict == {}

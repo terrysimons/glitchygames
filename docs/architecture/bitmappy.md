@@ -536,7 +536,7 @@ fader) asks with `AnimatedCanvasSprite.request_redraw`, which marks it and notes
 is repainted once that frame, however many changes asked, by `AnimatedCanvasSprite.force_redraw`
 (which repaints and marks it, so every repaint reaches the screen). A request made before the
 canvas updates (from an event) is repainted by the canvas's own `update()`; one made after it (the
-editor's late steps: controller moves, the click timer, AI responses) by the editor's last step
+editor's late steps: controller moves and AI responses) by the editor's last step
 of the frame, `AnimatedCanvasSprite.repaint_if_requested`, so it still shows in its own frame. Only
 the canvas's first picture, in its constructor, is painted at once. An idle frame redraws nothing,
 and mouse
@@ -641,6 +641,19 @@ one redo repeats it and selects what it selected. The first selection at start-u
 all. Undoing a frame selection moves the whole selection (canvas, editor and film strips) through
 `FilmStripCoordinator.select_frame_without_an_undo_step`
 (bugs/2026-11-26-adding-an-animation-took-two-undos.md).
+
+A stroke is one undo step however long it lasts: what one left press paints, up to its release,
+is submitted at the release and never before, whether a click, a drag or a Ctrl-click fill and the
+drag after it. No timer or frame count ends a step; a controller's stroke is likewise A's press to
+its release. The step is on the frame the stroke painted, noted at its press (the frame itself,
+not its place). A stroke also ends, as its own step, when the frame shown changes while it is held
+(a drag going on then paints the new frame as a stroke of its own), before an undo or redo, when
+the window loses the focus and when the editor is left, as no release comes then; one path does
+all of it, `AnimatedCanvasSprite.end_stroke`. A stroke whose frame is no longer shown at its end
+(a frame writer that did not end it first) is still recorded on its own frame, with a warning,
+or dropped with one when its frame has left the sprite. A stroke
+that changes nothing is no step
+(bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
 
 A frame's own undo history (its paints, pans and pastes) belongs to the frame, not to its place:
 `UndoRedoManager.follow_frames` reads an animation and index as the frame object there now, the

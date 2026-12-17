@@ -113,7 +113,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     canvas_operation_tracker: CanvasOperationTracker
     film_strip_operation_tracker: FilmStripOperationTracker
     controller_position_operation_tracker: ControllerPositionOperationTracker
-    pixel_change_timer: float | None
     applying_undo_redo: bool
     # See selection_not_recorded
     selection_recording_paused: bool
@@ -407,6 +406,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self.dirty = 1
                 return
 
+            # A stroke of the previous sprite is dropped before the new one is shown, as a load
+            # drops it (AnimatedCanvasSprite._load_file_into_canvas)
+            self.canvas.forget_stroke()
             self._reset_canvas_for_new_file(width, height, new_pixel_size)
             self._create_fresh_animated_sprite(width, height, new_pixel_size)
             self.film_strip_coordinator.clear_film_strips_for_new_canvas()
@@ -813,7 +815,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         lands, the AI box included.
         """
         if event.button == MOUSE_BUTTON_LEFT:
-            # Submit collected pixel changes for undo/redo tracking
+            # Submit collected pixel changes for undo/redo tracking (the canvas's release has
+            # ended its stroke already, AnimatedCanvasSprite.end_stroke: this submits anything
+            # else left pending)
             self._frame_operations.submit_pixel_changes_if_ready()
 
             # Release every slider at the left release, wherever it is, so none sticks
@@ -972,9 +976,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Update continuous canvas movements
         self.controller_handler.update_continuous_movements()
 
-        # Check for single click timer
-        self._frame_operations.check_single_click_timer()
-
         # Check for AI responses
         self._ai_integration.check_responses()
 
@@ -1025,6 +1026,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Clean up resources."""
         self.log.info('Starting cleanup...')
         self.canvas.end_hover()
+        # Left with a stroke held: the transition drops its release, so it ends here
+        self.canvas.end_stroke()
         # A focused debug text box holds SDL's key repeat and text input
         self.debug_text.deactivate()
 
@@ -1054,7 +1057,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     @override
     def on_window_focus_lost_event(self, event: events.WindowEvent) -> None:
-        """Show transparency as the checkerboard again: a key held now never sends its key-up."""
+        """End the stroke, and show transparency as the checkerboard again.
+
+        A button or key held as the focus goes never sends its release, so the stroke in progress
+        ends here, as its own undo step, and M's magenta view goes back.
+        """
+        self.canvas.end_stroke()
         self.show_transparency_as_magenta(magenta=False)
         super().on_window_focus_lost_event(event)
 
@@ -1387,7 +1395,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self.undo_redo_manager.clear_history()
         self.current_pixel_changes_dict.clear()
-        self.pixel_change_timer = None
         self.log.debug('Started a new undo history')
 
     def _finish_pan_gesture_in_progress(self) -> None:
@@ -1476,6 +1483,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         selections) are undone in the order they were done, never the canvas frame's own first.
         """
         self._finish_pan_gesture_in_progress()
+        # A stroke still held ends first too, as its own step: ended inside the undo, its paint
+        # was never recorded or went onto the frame left in its place
+        # (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        self.canvas.end_stroke()
 
         frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.undo_latest_step():
@@ -1591,6 +1602,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         selections) are redone in the order they were done, never the canvas frame's own first.
         """
         self._finish_pan_gesture_in_progress()
+        # A stroke still held ends first too, as its own step: ended inside the redo, its paint
+        # was never recorded or went onto the frame left in its place
+        # (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        self.canvas.end_stroke()
 
         frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.redo_latest_step():
@@ -1705,6 +1720,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def submit_pixel_changes_if_ready(self) -> None:
         """Delegate to FrameOperationManager."""
         self._frame_operations.submit_pixel_changes_if_ready()
+
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Delegate to FrameOperationManager."""
+        self._frame_operations.submit_pixel_changes_for_frame(animation=animation, frame=frame)
 
     # ──────────────────────────────────────────────────────────────────────
     # Color state methods (used by both keyboard and controller handlers)

@@ -1112,10 +1112,20 @@ class ParentSceneStandIn:
         # The editor's pending pixel changes and how many times they were submitted
         self.current_pixel_changes_dict: dict[tuple[int, int], tuple[object, ...]] = {}
         self.pixel_change_submits = 0
+        # No controller drag is going on (the editor's controller handler, as the canvas reads
+        # it)
+        self.controller_handler = type('ControllerHandler', (), {'controller_drags': {}})()
+        # The submits on a given frame: its animation, its index, and the changes submitted
+        self.frame_submits: list[tuple[str, int, dict[tuple[int, int], tuple[object, ...]]]] = []
 
     def submit_pixel_changes_if_ready(self) -> None:
         """Count a submit of the pending pixel changes (the editor makes them an undo step)."""
         self.pixel_change_submits += 1
+
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Note a submit of the pending changes on a given frame; take them, as the editor does."""
+        self.frame_submits.append((animation, frame, dict(self.current_pixel_changes_dict)))
+        self.current_pixel_changes_dict.clear()
 
     def update_ai_sprite_position(self) -> None:
         """Count AI sprite position updates."""
@@ -1679,6 +1689,144 @@ class TestMouseEditing:
             assert not canvas.is_hovered
             assert canvas.hovered_pixel is None
             assert pygame.mouse.get_visible() is True
+
+
+class TestAStrokeKeepsItsOwnFrame:
+    """A stroke holds the frame it paints itself, not its place in the animation.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: the
+    stroke noted its frame's place, so a frame inserted at or before it moved the stroke onto
+    another frame unnoticed. A stroke whose frame is not shown at its end (a frame writer that
+    did not end it first) is recorded on its own frame at its place now, with a warning; if its
+    frame left the sprite, it is dropped, with a warning.
+    """
+
+    @staticmethod
+    def _stroke(canvas, *, moves):
+        canvas.on_left_mouse_button_down_event(
+            pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN,
+                pos=_canvas_position(canvas, pixel_x=0, pixel_y=0),
+            ),
+        )
+        for pixel_x in range(1, 1 + moves):
+            screen_x, screen_y = _canvas_position(canvas, pixel_x=pixel_x, pixel_y=0)
+            canvas.on_left_mouse_drag_event(_event_at(x=screen_x, y=screen_y), None)
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'idle[1], which the canvas no longer shows'
+    )
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_a_stroke_whose_frame_moved_unseen_is_recorded_on_its_own_frame(self, moves):
+        canvas, animated_sprite = _make_real_canvas()
+        parent_scene = ParentSceneStandIn()
+        canvas.parent_scene = parent_scene
+        canvas.active_color = RED_RGBA
+        painted_frame = animated_sprite.animation_data['idle'][0]
+        self._stroke(canvas, moves=moves)
+        # A frame writer that does not end the stroke first: the painted frame moves to 1
+        inserted_frame = SpriteFrame(pygame.Surface((CANVAS_SIZE, CANVAS_SIZE)))
+        inserted_frame.set_pixel_data([BLACK_RGBA] * PIXEL_COUNT)
+        animated_sprite.add_frame('idle', inserted_frame, 0)
+
+        canvas.end_stroke()
+
+        assert parent_scene.pixel_change_submits == 0
+        assert len(parent_scene.frame_submits) == 1
+        animation, frame_index, pending = parent_scene.frame_submits[0]
+        assert (animation, frame_index) == ('idle', 1)
+        assert sorted(pending) == [(x, 0) for x in range(1 + moves)]
+        assert all(change[3] == RED_RGBA for change in pending.values())
+        assert painted_frame.get_pixel_data()[: 1 + moves] == [RED_RGBA] * (1 + moves)
+        assert inserted_frame.get_pixel_data()[: 1 + moves] == [BLACK_RGBA] * (1 + moves)
+        # The stroke has ended: ending strokes again records nothing more
+        canvas.end_stroke()
+        assert len(parent_scene.frame_submits) == 1
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'left the sprite unseen; it is dropped'
+    )
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_a_stroke_whose_frame_left_the_sprite_unseen_is_dropped(self, moves):
+        canvas, animated_sprite = _make_real_canvas()
+        parent_scene = ParentSceneStandIn()
+        canvas.parent_scene = parent_scene
+        canvas.active_color = RED_RGBA
+        self._stroke(canvas, moves=moves)
+        remaining_frames = animated_sprite.animation_data['idle'][1:]
+        remaining_pixels = [list(frame.get_pixel_data()) for frame in remaining_frames]
+        # A frame writer that does not end the stroke first: the painted frame is removed
+        del animated_sprite.animation_data['idle'][0]
+
+        canvas.end_stroke()
+
+        assert parent_scene.pixel_change_submits == 0
+        assert parent_scene.frame_submits == []
+        assert parent_scene.current_pixel_changes_dict == {}
+        assert [frame.get_pixel_data() for frame in remaining_frames] == remaining_pixels
+        # The stroke has ended: ending strokes again records nothing
+        canvas.end_stroke()
+        assert parent_scene.frame_submits == []
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'idle[1], which the canvas no longer shows'
+    )
+    def test_without_an_editor_a_moved_stroke_still_paints_only_its_own_frame(self):
+        """A canvas with no editor (a test's, or one being built) records nothing, but paints."""
+        canvas, animated_sprite = _make_real_canvas()
+        canvas.parent_scene = None
+        canvas.active_color = RED_RGBA
+        painted_frame = animated_sprite.animation_data['idle'][0]
+        self._stroke(canvas, moves=2)
+        inserted_frame = SpriteFrame(pygame.Surface((CANVAS_SIZE, CANVAS_SIZE)))
+        inserted_frame.set_pixel_data([BLACK_RGBA] * PIXEL_COUNT)
+        animated_sprite.add_frame('idle', inserted_frame, 0)
+
+        canvas.end_stroke()
+
+        assert painted_frame.get_pixel_data()[1:3] == [RED_RGBA] * 2
+        assert inserted_frame.get_pixel_data()[:3] == [BLACK_RGBA] * 3
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'left the sprite unseen; it is dropped'
+    )
+    def test_without_an_editor_a_stroke_whose_frame_left_is_dropped(self):
+        canvas, animated_sprite = _make_real_canvas()
+        canvas.parent_scene = None
+        canvas.active_color = RED_RGBA
+        self._stroke(canvas, moves=2)
+        remaining_frames = animated_sprite.animation_data['idle'][1:]
+        remaining_pixels = [list(frame.get_pixel_data()) for frame in remaining_frames]
+        del animated_sprite.animation_data['idle'][0]
+
+        canvas.end_stroke()
+
+        assert [frame.get_pixel_data() for frame in remaining_frames] == remaining_pixels
+
+    def test_a_frame_inserted_at_the_strokes_place_and_shown_ends_the_stroke(self, mocker):
+        """The frame at the stroke's place is another frame, so showing it ends the stroke."""
+        canvas, animated_sprite = _make_real_canvas()
+        canvas.parent_scene = None
+        self._stroke(canvas, moves=0)
+        ends = mocker.patch.object(canvas, 'end_stroke')
+        animated_sprite.add_frame(
+            'idle', SpriteFrame(pygame.Surface((CANVAS_SIZE, CANVAS_SIZE))), 0
+        )
+
+        canvas.show_frame('idle', 0)
+
+        ends.assert_called_once_with()
+
+    @pytest.mark.parametrize(('animation', 'frame'), [('missing', 0), ('idle', 3), ('idle', -1)])
+    def test_a_place_with_no_frame_is_not_the_strokes_frame(self, mocker, animation, frame):
+        canvas, _ = _make_real_canvas()
+        canvas.parent_scene = None
+        self._stroke(canvas, moves=0)
+        ends = mocker.patch.object(canvas, 'end_stroke')
+
+        canvas._end_stroke_before_showing(animation=animation, frame=frame)
+
+        ends.assert_called_once_with()
 
 
 class TestDragFrameHelpers:
