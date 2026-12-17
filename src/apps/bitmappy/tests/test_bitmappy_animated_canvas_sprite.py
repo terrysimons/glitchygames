@@ -1703,15 +1703,26 @@ class TestAStrokeKeepsItsOwnFrame:
 
     @staticmethod
     def _stroke(canvas, *, moves):
+        """Press on the canvas's first pixel, then drag right ``moves`` pixels along its top row.
+
+        It calls the canvas's handlers itself: these tests need a canvas with no editor, or a
+        stand-in scene that records what the stroke submits, and a frame writer that does not end
+        the stroke first, which the running editor has none of (ALLOWED_HANDLER_CALLS).
+        """
+
+        def pixel_center(pixel_x: int) -> tuple[int, int]:
+            return (
+                canvas.rect.x + pixel_x * canvas.pixel_width + canvas.pixel_width // 2,
+                canvas.rect.y + canvas.pixel_height // 2,
+            )
+
         canvas.on_left_mouse_button_down_event(
-            pygame.event.Event(
-                pygame.MOUSEBUTTONDOWN,
-                pos=_canvas_position(canvas, pixel_x=0, pixel_y=0),
-            ),
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=pixel_center(0)),
         )
         for pixel_x in range(1, 1 + moves):
-            screen_x, screen_y = _canvas_position(canvas, pixel_x=pixel_x, pixel_y=0)
-            canvas.on_left_mouse_drag_event(_event_at(x=screen_x, y=screen_y), None)
+            canvas.on_left_mouse_drag_event(
+                pygame.event.Event(pygame.MOUSEMOTION, pos=pixel_center(pixel_x)), None
+            )
 
     @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy', 'idle[1], which the canvas no longer shows'

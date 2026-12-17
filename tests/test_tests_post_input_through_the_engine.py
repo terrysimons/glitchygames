@@ -498,10 +498,19 @@ NOT_A_DEVICE = 'an instance that is not a device: the engine drops its events'
 # Each frame the editor sets up a selection again for every known controller
 SELECTION_SET_UP_AGAIN = 'an unassigned controller with no selection: each frame makes one'
 # The running editor does not meet the test's expectation: the owner's decision
+NO_EDITOR_OR_A_STAND_IN_SCENE = (
+    'a canvas with no editor, or a stand-in scene recording what a stroke submits, and a frame'
+    ' writer that does not end the stroke: the running editor has none (merged with the undo fix)'
+)
+
 EXPECTATION_TO_DECIDE = 'the running editor does not meet its expectation: the owner decides'
 
 # (file under BITMAPPY_TESTS, test) -> (its handler calls, why it calls the handler itself)
 ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
+    (
+        'test_bitmappy_animated_canvas_sprite.py',
+        'TestAStrokeKeepsItsOwnFrame._stroke',
+    ): (2, NO_EDITOR_OR_A_STAND_IN_SCENE),
     (
         'test_bitmappy_animated_canvas_sprite.py',
         'TestMouseEditing.test_click_outside_the_canvas_paints_nothing',
