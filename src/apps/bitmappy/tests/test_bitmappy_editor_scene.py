@@ -3487,14 +3487,18 @@ class TestUndoRedoFallbacks:
 class TestEventHandlingAndDropFiles:
     """Tests for file drops."""
 
-    def test_drop_file_goes_to_file_io(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_drop_file_goes_to_file_io(self, idle_editor, mocker, tmp_path):
         """A dropped file is handed to the file I/O manager."""
-        mock_editor._file_io = mocker.Mock()
-        event = _make_event(file='sprite.toml')
+        file_io_drop = mocker.spy(idle_editor.scene._file_io, 'on_drop_file_event')
+        path = tmp_path / 'sprite.toml'
+        path.write_text('# dropped off the canvas: not read\n', encoding='utf-8')
 
-        mock_editor.on_drop_file_event(event)
+        idle_editor.drop_file_at(path, position=idle_editor.empty_place())
 
-        mock_editor._file_io.on_drop_file_event.assert_called_once_with(event)
+        file_io_drop.assert_called_once()
+        (event,) = file_io_drop.call_args.args
+        assert event.file == str(path)
 
 
 # ===========================================================================
