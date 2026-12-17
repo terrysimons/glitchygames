@@ -1198,13 +1198,17 @@ player pressed last.
   `MultiLineTextBox` and `InputBox` end their editing. It is a callback and not a subclass for the
   recordings' sake: see `TextSprite`. Never rely on a scene's own press handler to ask who was
   editing: by then nobody is.
+- A press in the box being edited keeps what was typed.
+- A text box that is only part of a sprite gives the sprite the focus while it is open, and the
+  sprite takes a press on itself but off the box as a press elsewhere, in its own
+  `on_mouse_button_down_event` (Bitmappy's film strip, whose rename box is the name drawn on it:
+  `FilmStripSprite`).
 
 **A key pressed while a sprite has the focus never quits.** Esc and Q quit on their release, and
 only if `Scene.record_key_press` noted the press. It does not while `Scene.has_keyboard_focus()` is
 True, so the Esc that ends the typing is the box's alone, and the next one quits. The same goes for
 a menu item while the mouse button is held on it. A scene that takes keys in something that is no
-sprite with `is_active` overrides `has_keyboard_focus` (Bitmappy does, for the film strip's rename
-box).
+sprite with `is_active` overrides `has_keyboard_focus`.
 
 ## A widget restores what it changes
 
