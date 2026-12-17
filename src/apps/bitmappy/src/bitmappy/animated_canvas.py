@@ -1146,6 +1146,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if parent_scene is None or parent_scene.applying_undo_redo or not self._drag_pixels:
             return
 
+        self._merge_drag_pixels_into_pending_changes(parent_scene)
+        parent_scene.submit_pixel_changes_if_ready()
+
+    def _merge_drag_pixels_into_pending_changes(self, parent_scene: EditorContext) -> None:
+        """Add the drag's pixels to the editor's pending changes, the stroke's one collection."""
         # Merge into the pending changes dict the click's pixel went into (through
         # canvas_interface.set_pixel_at), keeping each pixel's first old colour, so the click
         # and the drag become one stroke. The scene's submit takes the dict and drops the list
@@ -1156,8 +1161,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 pending_changes[pixel_key][2] if pixel_key in pending_changes else drag_old_color
             )
             pending_changes[pixel_key] = (x, y, first_old_color, new_color)
-
-        parent_scene.submit_pixel_changes_if_ready()
 
     def _cleanup_drag_state(self) -> None:
         """Clear all drag-related state (the button-up flush or sync has rebuilt the frame)."""
@@ -1182,24 +1185,15 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         stroke in progress nothing happens
         (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
 
-        Raises:
-            RuntimeError: The stroke's frame is not the frame shown. Its step would go on the
-                frame shown, which it never painted: every change of the frame shown, undo and
-                redo end the stroke first, so a frame writer that does not has been added.
-
+        A stroke whose frame is no longer the frame shown still goes on its own frame
+        (``_end_stroke_off_the_frame_shown``).
         """
         if (
             self._stroke_frame is not None
             and self._stroke_frame is not self._current_sprite_frame()
         ):
-            message = (
-                'The stroke in progress paints a frame the canvas no longer shows: whatever'
-                ' changed the frame shown, or moved the frame, did not end the stroke first'
-            )
-            # Dropped first, so the editor's own ending of strokes (leaving it) does not raise
-            # again
-            self.forget_stroke()
-            raise RuntimeError(message)
+            self._end_stroke_off_the_frame_shown(self._stroke_frame)
+            return
         if self._drag_active:
             if self._drag_pixels:
                 self._flush_batched_drag_pixels()
@@ -1225,6 +1219,63 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.parent_scene.submit_pixel_changes_if_ready()
         self._stroke_frame = None
 
+    def _end_stroke_off_the_frame_shown(self, stroke_frame: SpriteFrame) -> None:
+        """End a stroke whose frame is not the frame shown: its step goes on its own frame.
+
+        Every change of the frame shown, undo and redo end the stroke first, so reaching this
+        means a frame writer that does not (a frame moved, removed or shown under a held stroke).
+        It is logged as a warning so the defect is seen, and the stroke is still recorded where
+        it was painted: on its frame, found by identity at its place now. A frame no longer in
+        the sprite takes the stroke with it: there is nowhere to put its step, and its paint went
+        to a frame that is gone, so the stroke is dropped.
+
+        Args:
+            stroke_frame: The frame the stroke painted.
+
+        """
+        parent_scene = self.parent_scene
+        place = self._place_of_frame(stroke_frame)
+        if place is None:
+            LOG.warning(
+                'A stroke ended after its frame left the sprite unseen; it is dropped (whatever'
+                ' removed the frame did not end the stroke first)'
+            )
+            if parent_scene is not None:
+                parent_scene.current_pixel_changes_dict.clear()
+            self.forget_stroke()
+            return
+        animation, frame_index = place
+        LOG.warning(
+            'A stroke ended on %s[%s], which the canvas no longer shows; it is recorded there'
+            ' (whatever moved or changed the frame did not end the stroke first)',
+            animation,
+            frame_index,
+        )
+        if self._drag_active and self._drag_pixels:
+            # The flush writes to the stroke's own frame (_painted_frame)
+            self._flush_batched_drag_pixels()
+            if parent_scene is not None and not parent_scene.applying_undo_redo:
+                self._merge_drag_pixels_into_pending_changes(parent_scene)
+        self._cleanup_drag_state()
+        self.dirty = 1
+        if parent_scene is not None:
+            parent_scene.submit_pixel_changes_for_frame(animation=animation, frame=frame_index)
+        self._stroke_frame = None
+
+    def _place_of_frame(self, frame: SpriteFrame) -> tuple[str, int] | None:
+        """Where a frame is in the sprite now, found by identity.
+
+        Returns:
+            tuple[str, int] | None: Its animation and index, or None when the sprite has it no
+            longer.
+
+        """
+        for animation, frames in self.animated_sprite.animation_data.items():
+            for frame_index, candidate in enumerate(frames):
+                if candidate is frame:
+                    return animation, frame_index
+        return None
+
     def forget_stroke(self) -> None:
         """Drop the stroke in progress unrecorded: the canvas got another sprite under it."""
         self._cleanup_drag_state()
@@ -1234,12 +1285,13 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """End the stroke in progress if the frame about to be shown is not the one it paints.
 
         The frames are compared themselves, not their places: a frame inserted where the
-        stroke's frame was is another frame at the same place.
+        stroke's frame was is another frame at the same place. Every caller has checked that
+        the place exists; a place that does not cannot be the stroke's frame, so it ends the
+        stroke too.
         """
-        if (
-            self._stroke_frame is not None
-            and self._stroke_frame is not self.animated_sprite.animation_data[animation][frame]
-        ):
+        frames = self.animated_sprite.animation_data.get(animation, [])
+        frame_about_to_show = frames[frame] if 0 <= frame < len(frames) else None
+        if self._stroke_frame is not None and self._stroke_frame is not frame_about_to_show:
             self.end_stroke()
 
     def hide_mouse_cursor(self) -> None:

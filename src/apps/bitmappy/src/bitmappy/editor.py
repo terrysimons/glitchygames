@@ -1721,6 +1721,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Delegate to FrameOperationManager."""
         self._frame_operations.submit_pixel_changes_if_ready()
 
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Delegate to FrameOperationManager."""
+        self._frame_operations.submit_pixel_changes_for_frame(animation=animation, frame=frame)
+
     # ──────────────────────────────────────────────────────────────────────
     # Color state methods (used by both keyboard and controller handlers)
     # ──────────────────────────────────────────────────────────────────────

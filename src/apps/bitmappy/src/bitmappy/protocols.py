@@ -68,6 +68,10 @@ class CanvasEditorServices(Protocol):
         """Submit the pending pixel changes as one undo step, if any are pending."""
         ...
 
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Submit the pending pixel changes as one undo step on the frame at that place."""
+        ...
+
     def update_ai_sprite_position(self) -> None:
         """Place the AI panel again after the canvas changed size."""
         ...

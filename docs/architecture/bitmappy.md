@@ -604,8 +604,9 @@ its release. The step is on the frame the stroke painted, noted at its press (th
 not its place). A stroke also ends, as its own step, when the frame shown changes while it is held
 (a drag going on then paints the new frame as a stroke of its own), before an undo or redo, when
 the window loses the focus and when the editor is left, as no release comes then; one path does
-all of it, `AnimatedCanvasSprite.end_stroke`, which refuses to record a stroke whose frame is no
-longer shown. A stroke
+all of it, `AnimatedCanvasSprite.end_stroke`. A stroke whose frame is no longer shown at its end
+(a frame writer that did not end it first) is still recorded on its own frame, with a warning,
+or dropped with one when its frame has left the sprite. A stroke
 that changes nothing is no step
 (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
 

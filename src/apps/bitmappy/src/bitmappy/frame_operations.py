@@ -213,6 +213,24 @@ class FrameOperationManager:
         stroke longer than that in two
         (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
         """
+        # The changes are the canvas frame's own: every canvas shows an animation and frame
+        canvas = self.editor.canvas
+        self.submit_pixel_changes_for_frame(
+            animation=canvas.current_animation, frame=canvas.current_frame
+        )
+
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Submit the collected pixel changes as one undo step on the given frame.
+
+        ``submit_pixel_changes_if_ready`` submits them on the frame shown. The canvas calls this
+        one for a stroke whose frame is no longer shown (``AnimatedCanvasSprite.end_stroke``),
+        with the place its frame is at now.
+
+        Args:
+            animation: The animation of the frame the changes were painted on.
+            frame: The frame's index in it now.
+
+        """
         # Convert dict to list format for submission (dict is used for efficient O(1) deduplication
         # during drag)
         # The dict is the only collection: every painter (canvas_interfaces, the canvas's drag)
@@ -227,16 +245,14 @@ class FrameOperationManager:
         self.editor.current_pixel_changes_dict.clear()
 
         if pixel_changes_list:
-            # The changes are the canvas frame's own: every canvas shows an animation and frame
-            canvas = self.editor.canvas
             self.editor.canvas_operation_tracker.add_frame_pixel_changes(
-                canvas.current_animation,
-                canvas.current_frame,
+                animation,
+                frame,
                 pixel_changes_list,
             )
             self.log.debug(
                 'Submitted %s pixel changes for frame %s[%s] undo/redo tracking',
                 len(pixel_changes_list),
-                canvas.current_animation,
-                canvas.current_frame,
+                animation,
+                frame,
             )

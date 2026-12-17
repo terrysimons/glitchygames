@@ -67,11 +67,14 @@
     - The stroke holds its frame itself, not the frame's place (second review round): a frame
       inserted or removed before it no longer moves the stroke onto another frame. A change of
       the frame shown compares the frames themselves, so a frame inserted at the stroke's place
-      and shown ends the stroke. The stroke's step still goes on the frame shown, so
-      `end_stroke` raises when the stroke's frame is not the frame shown, rather than record the
-      step on a frame it never painted. No input reaches that today: frames are inserted and
-      removed by mouse clicks, drops and the undo history, and undo and redo end the stroke
-      first. It guards against a future frame writer that does not end the stroke first.
+      and shown ends the stroke. A stroke whose frame is not the frame shown at its end is still
+      recorded on its own frame, found by identity at its place now
+      (`FrameOperationManager.submit_pixel_changes_for_frame`), with a warning logged; if its
+      frame has left the sprite, it is dropped with a warning (its paint went to a frame that is
+      gone). No input reaches that today: frames are inserted and removed by mouse clicks, drops
+      and the undo history, and undo and redo end the stroke first. It covers a future frame
+      writer that does not end the stroke first. (The third review round chose this over the
+      second round's raise, which would have closed the editor with unsaved work.)
 - **Second fix, on the same branch: a stroke that changes nothing is no undo step.** A drag over
   pixels already the brush's color recorded a step whose undo changed nothing, and that step
   cleared the redo stack. The submit (`FrameOperationManager.submit_pixel_changes_if_ready`) now
@@ -104,16 +107,21 @@
     `TestAStrokeStaysOnTheFrameItPainted` (quick and held clicks and drags, with the Right arrow
     pressed before the release: undoing the steps restores both frames);
     `TestALostReleaseStillEndsTheStroke` (focus lost during a click and a drag, and the editor
-    left mid-stroke: one step, and the next click is a step of its own).
-    Second review round: `TestUndoAndRedoDuringAStrokeEndItFirst` (Ctrl+Z with the button held,
-    after a frame selection and after a frame added, for a click and a drag: the undo takes back
-    the stroke and the redo repeats it on its frame; Ctrl+Y with the button held: one Ctrl+Z
-    takes the stroke back). All 6 failed before the fix. And
-    `test_bitmappy_animated_canvas_sprite.py::TestAStrokeKeepsItsOwnFrame` (a frame inserted
-    before a stroke's frame unseen: the stroke's end raises and paints no other frame; a frame
-    inserted at the stroke's place and shown ends the stroke). All 3 failed before the change. All drive the editor with
+    left mid-stroke: one step, and the next click is a step of its own). All drive the editor with
     `post_input_event`, the posted input followed in the snapshot (`PostedPolledInput`), so Ctrl
     reads as held. The invariant now also Ctrl-clicks and changes the frame mid-stroke.
+  - Second and third review rounds: `TestUndoAndRedoDuringAStrokeEndItFirst` (Ctrl+Z with the
+    button held, after a frame selection and after a frame added, for a click and a drag: the
+    undo takes back the stroke and the redo repeats it on its frame; Ctrl+Y with the button
+    held: one Ctrl+Z takes the stroke back). All 6 failed before the fix. And
+    `TestAStrokeWhoseFrameMovedUnseenIsRecordedOnItsFrame` (a frame inserted before a held
+    stroke's frame straight into the sprite, for a click and a drag: the stroke is one step on
+    its own frame, and its undo restores that frame);
+    `test_bitmappy_animated_canvas_sprite.py::TestAStrokeKeepsItsOwnFrame` (that stroke is
+    submitted at its frame's place now and paints no other frame; one whose frame was removed is
+    dropped; a frame inserted at the stroke's place and shown ends the stroke; a place with no
+    frame ends it). Planted defects each fail them: submitting on the frame shown (4 tests),
+    keeping a dropped stroke's pending pixels (2), and indexing the place unguarded (2).
   - `test_bitmappy_controller_event_handler.py::TestAControllerStrokeIsOneUndoStepHoweverLongItLasts`:
     A held for 0 or 10 frames, then moved with the D-pad. It gives one step on the frame and leaves
     nothing pending. It passed before the fix too, and fails when the canvas is made to record
