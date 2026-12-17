@@ -24,6 +24,7 @@ from glitchygames.input.devices import ReplayController, ReplayJoystick
 from glitchygames.input.input_devices import ConnectedInputDevice, InputMode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.recording import post_input_event
+from glitchygames.testing.keys import qwerty_scancode
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -42,10 +43,20 @@ SCREEN_DIGEST_LENGTH = 16
 class RunningEditor:
     """The running editor: its frame manager and scene, and posting events to a frame."""
 
-    def __init__(self, manager) -> None:
-        """Hold the frame manager and its active scene, the editor."""
+    def __init__(self, manager, *, posted_input: PostedPolledInput | None = None) -> None:
+        """Hold the frame manager, its active scene (the editor) and what the snapshots follow.
+
+        Args:
+            manager: The frame manager.
+            posted_input: The posted input the frame's snapshots show (``running_editor``), or
+                None when the snapshots are the live doors' own.
+
+        """
         self.manager = manager
         self.scene = manager.active_scene
+        self.posted_input = posted_input
+        # Where the last posted motion or button left the mouse (a motion's ``rel`` is from it)
+        self.mouse_position: tuple[int, int] = (0, 0)
 
     def undo_steps(self) -> int:
         """Every step undo can take: the global stack and every frame's own stack.
@@ -67,8 +78,18 @@ class RunningEditor:
         through ``HeldPresses``): never ``pygame.event.post``, and never a handler called by hand.
         """
         for event in frame_events:
+            if self.posted_input is not None:
+                self.posted_input.follow(event)
             post_input_event(event)
         self.manager.run_frame()
+
+    def key_down_with(self, key: int, *, modifiers: int) -> None:
+        """Press a key with modifiers held (held until ``key_up_with``), then run a frame."""
+        self.run_frame(_key_event(event_type=pygame.KEYDOWN, key=key, modifiers=modifiers))
+
+    def key_up_with(self, key: int, *, modifiers: int) -> None:
+        """Release a key pressed with modifiers, then run a frame."""
+        self.run_frame(_key_event(event_type=pygame.KEYUP, key=key, modifiers=modifiers))
 
     def key_down(self, key: int) -> None:
         """Press a key (held until ``key_up``), then run a frame."""
@@ -229,11 +250,80 @@ class UndoingEditor(RunningEditor):
         self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1))
         self.settle()
 
+    def move_mouse(
+        self, position: tuple[int, int], *, buttons: tuple[int, int, int] = (0, 0, 0)
+    ) -> None:
+        """Move the mouse to a screen position (buttons held as ``buttons`` says), in one frame."""
+        self.run_frame(
+            pygame.event.Event(
+                pygame.MOUSEMOTION,
+                pos=position,
+                rel=(position[0] - self.mouse_position[0], position[1] - self.mouse_position[1]),
+                buttons=buttons,
+            )
+        )
+        self.mouse_position = position
+
+    def mouse_down(self, position: tuple[int, int], *, button: int = 1) -> None:
+        """Press a mouse button at a screen position (held until ``mouse_up``), in one frame."""
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=button))
+        self.mouse_position = position
+
+    def mouse_up(self, position: tuple[int, int], *, button: int = 1) -> None:
+        """Release a mouse button at a screen position, in one frame."""
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=button))
+        self.mouse_position = position
+
     def press_button(self, position: tuple[int, int], *, button: int) -> None:
         """Press and release a mouse button at a screen position, then settle."""
         for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
             self.run_frame(pygame.event.Event(event_type, pos=position, button=button))
         self.settle()
+
+    def preview_position(self, animation: str) -> tuple[int, int]:
+        """The screen position of the center of an animation's live preview in its film strip.
+
+        Returns:
+            tuple[int, int]: The position.
+
+        """
+        sprite = self.strip_sprite(animation)
+        preview_rect = sprite.film_strip_widget.preview_rects[animation]
+        return (sprite.rect.x + preview_rect.centerx, sprite.rect.y + preview_rect.centery)
+
+    def strip_position_off_frames_and_previews(self, animation: str) -> tuple[int, int]:
+        """A screen position on a film strip that is on none of its frames, nor its preview.
+
+        Returns:
+            tuple[int, int]: The position.
+
+        Raises:
+            LookupError: Every position of the strip is on a frame or the preview.
+
+        """
+        sprite = self.strip_sprite(animation)
+        widget = sprite.film_strip_widget
+        for strip_y in range(sprite.rect.height // 2, sprite.rect.height):
+            for strip_x in range(sprite.rect.width - 1, 0, -1):
+                strip_position = (strip_x, strip_y)
+                if (
+                    widget.get_frame_at_position(strip_position) is None
+                    and widget.get_preview_at_position(strip_position) is None
+                ):
+                    return (sprite.rect.x + strip_x, sprite.rect.y + strip_y)
+        raise LookupError(animation)
+
+    def strip_screen_digest(self, animation: str) -> str:
+        """A short digest of the screen over a film strip (what the player sees of it).
+
+        Returns:
+            str: The digest.
+
+        """
+        screen = required(pygame.display.get_surface(), what='the display surface')
+        area = self.strip_sprite(animation).rect.clip(screen.get_rect())
+        screen_bytes = pygame.image.tobytes(screen.subsurface(area), 'RGB')
+        return hashlib.sha256(screen_bytes).hexdigest()[:SCREEN_DIGEST_LENGTH]
 
     def press_and_settle(self, key: int) -> None:
         """Press and release a key, then settle (a quit is asked for on the next frame)."""
@@ -350,14 +440,23 @@ class UndoingEditor(RunningEditor):
         return frames_by_animation, (self.scene.selected_animation, self.scene.selected_frame)
 
 
-def _key_event(*, event_type: int, key: int) -> pygame.event.Event:
-    """Return a key event for a key with no modifier held.
+def _key_event(*, event_type: int, key: int, modifiers: int = 0) -> pygame.event.Event:
+    """Return a key event for a key, with these modifiers held (none by default).
+
+    The scancode is the key's US QWERTY position (``qwerty_scancode``), so the frame's
+    snapshot can follow the key held (``PostedPolledInput``).
 
     Returns:
         pygame.event.Event: The event.
 
     """
-    return pygame.event.Event(event_type, key=key, mod=0, unicode=pygame.key.name(key), scancode=0)
+    return pygame.event.Event(
+        event_type,
+        key=key,
+        mod=modifiers,
+        unicode=pygame.key.name(key),
+        scancode=qwerty_scancode(key=key),
+    )
 
 
 @contextlib.contextmanager
@@ -410,21 +509,23 @@ class DeviceDrivenEditor(RunningEditor):
     in auto mode a mapped pad's joystick-layer copy is dropped, rule 1).
     """
 
-    def __init__(self, manager, *, posted_input: PostedPolledInput) -> None:
-        """Hold the frame manager, its editor and the posted input the snapshots show."""
-        super().__init__(manager)
-        self.posted_input = posted_input
+    def __init__(self, manager, *, posted_input: PostedPolledInput | None = None) -> None:
+        """Hold the frame manager, its editor and the posted input the snapshots show.
+
+        Raises:
+            ValueError: No posted input is given: this editor's snapshots must follow it.
+
+        """
+        if posted_input is None:
+            message = 'A device-driven editor needs the posted input its snapshots follow'
+            raise ValueError(message)
+        super().__init__(manager, posted_input=posted_input)
+        self.posted_input: PostedPolledInput = posted_input
 
     @property
     def engine(self) -> GoldenTraceEngine:
         """The running engine (the harness's)."""
         return required(self.manager.game_engine, what="the running editor's engine")
-
-    def run_frame(self, *frame_events: pygame.event.Event) -> None:
-        """Follow and post the events, then run one frame of the editor."""
-        for event in frame_events:
-            self.posted_input.follow(event)
-        super().run_frame(*frame_events)
 
     def controller_press(self, *, instance_id: int, button: int) -> None:
         """Press and release a controller-layer button in one frame."""
@@ -508,6 +609,44 @@ def controller_button(*, instance_id: int, button: int, pressed: bool) -> pygame
 
 
 @contextlib.contextmanager
+def running_editor[EditorT: RunningEditor](
+    editor_class: type[EditorT],
+    *,
+    descriptors: Sequence[DeviceDescriptor] | None = None,
+    input_mode: InputMode = InputMode.JOYSTICK,
+) -> Generator[EditorT]:
+    """Run the real editor, driven by posted input that its frames' snapshots show.
+
+    Every event the editor's ``run_frame`` posts goes through ``post_input_event`` and is
+    followed (``PostedPolledInput``), so the frame's snapshot (``current_input()``) agrees with
+    the events as a real player's does: a key posted down is held, the mouse is where its last
+    event put it. The engine's own frame delivers each event (``process_events``, through
+    ``HeldPresses``), as it does a player's.
+
+    Args:
+        editor_class: The running editor to drive it with (``UndoingEditor`` for the mouse).
+        descriptors: Stand-in devices plugged in from the start (tests/input/
+            stand_in_devices.py names the usual ones), or None for the run's own live doors.
+        input_mode: The run's ``--input-mode`` (the golden harness's default, joystick).
+
+    Yields:
+        The running editor.
+
+    """
+    from glitchygames.replay.tools.scripted_sessions import (
+        PostedPolledInput,
+        polled_input_follows,
+    )
+
+    posted_input = PostedPolledInput(descriptors=descriptors or ())
+    with (
+        running_editor_manager(input_mode=input_mode, stand_in_devices=descriptors) as manager,
+        polled_input_follows(posted_input),
+    ):
+        yield editor_class(manager, posted_input=posted_input)
+
+
+@contextlib.contextmanager
 def running_editor_with_devices(
     *,
     descriptors: Sequence[DeviceDescriptor],
@@ -524,17 +663,10 @@ def running_editor_with_devices(
         The running editor.
 
     """
-    from glitchygames.replay.tools.scripted_sessions import (
-        PostedPolledInput,
-        polled_input_follows,
-    )
-
-    posted_input = PostedPolledInput(descriptors=descriptors)
-    with (
-        running_editor_manager(input_mode=input_mode, stand_in_devices=descriptors) as manager,
-        polled_input_follows(posted_input),
-    ):
-        yield DeviceDrivenEditor(manager, posted_input=posted_input)
+    with running_editor(
+        DeviceDrivenEditor, descriptors=descriptors, input_mode=input_mode
+    ) as editor:
+        yield editor
 
 
 def connected(descriptor: DeviceDescriptor) -> ConnectedInputDevice:

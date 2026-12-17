@@ -12,6 +12,7 @@ from src.apps.bitmappy.tests.real_editor_support import (
     make_sprite_of_pixel_rows,
     open_sprite,
 )
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor
 from src.apps.bitmappy.tests.training_library_support import (
     HAS_ALPHA_ANIMATED,
     HAS_ALPHA_STATIC,
@@ -1516,76 +1517,78 @@ class TestFilmStripSpriteHoverEffects:
 
 
 class TestFilmStripSpriteOnMouseMotionEvent:
-    """Tests for FilmStripSprite.on_mouse_motion_event method."""
+    """FilmStripSprite's hover, from mouse motion the running editor's frames deliver.
 
-    def _make_film_strip_sprite(self, mock_groups, mocker):
-        from bitmappy.film_strip_sprite import FilmStripSprite
+    The real editor, each motion posted as a player's input (``post_input_event``) and delivered
+    by the engine's own frame (``process_events``), on the editor's one film strip at start.
+    """
 
-        widget = mocker.MagicMock()
-        widget.get_frame_at_position.return_value = None
-        widget.get_preview_at_position.return_value = None
-        widget.hovered_preview = None
-        return FilmStripSprite(
-            film_strip_widget=widget,
-            x=0,
-            y=0,
-            width=200,
-            height=50,
-            groups=mock_groups,
-        )
+    @pytest.mark.draws_frames
+    def test_motion_over_frame(self):
+        """Mouse over a frame sets frame hover, and the strip is drawn again."""
+        with running_editor(UndoingEditor) as editor:
+            editor.move_mouse(editor.empty_place())
+            editor.settle()
+            animation = editor.scene.selected_animation
+            strip_before = editor.strip_screen_digest(animation)
 
-    def test_motion_over_frame(self, mock_groups, mocker):
-        """Mouse over a frame sets frame hover."""
-        sprite = self._make_film_strip_sprite(mock_groups, mocker)
-        sprite.film_strip_widget.get_frame_at_position.return_value = ('idle', 0)
-        event = mocker.MagicMock()
-        event.pos = (50, 25)
-        sprite.on_mouse_motion_event(event)
-        assert sprite.film_strip_widget.hovered_frame == ('idle', 0)
-        assert sprite.dirty == 1
+            editor.move_mouse(editor.frame_position(animation=animation, frame=0))
+            editor.settle()
 
-    def test_motion_over_preview(self, mock_groups, mocker):
+            assert editor.strip_sprite(animation).film_strip_widget.hovered_frame == (animation, 0)
+            assert editor.strip_screen_digest(animation) != strip_before
+
+    @pytest.mark.draws_frames
+    def test_motion_over_preview(self):
         """Mouse over preview area sets preview hover."""
-        sprite = self._make_film_strip_sprite(mock_groups, mocker)
-        sprite.film_strip_widget.get_frame_at_position.return_value = None
-        sprite.film_strip_widget.get_preview_at_position.return_value = 'idle'
-        event = mocker.MagicMock()
-        event.pos = (50, 25)
-        sprite.on_mouse_motion_event(event)
-        assert sprite.film_strip_widget.hovered_preview == 'idle'
+        with running_editor(UndoingEditor) as editor:
+            editor.settle()
+            animation = editor.scene.selected_animation
 
-    def test_motion_over_strip_area(self, mock_groups, mocker):
+            editor.move_mouse(editor.preview_position(animation))
+
+            assert editor.strip_sprite(animation).film_strip_widget.hovered_preview == animation
+
+    @pytest.mark.draws_frames
+    def test_motion_over_strip_area(self):
         """Mouse over strip area (not frame/preview) sets strip hover."""
-        sprite = self._make_film_strip_sprite(mock_groups, mocker)
-        sprite.film_strip_widget.get_frame_at_position.return_value = None
-        sprite.film_strip_widget.get_preview_at_position.return_value = None
-        sprite.film_strip_widget.hovered_preview = None
-        event = mocker.MagicMock()
-        event.pos = (50, 25)
-        sprite.on_mouse_motion_event(event)
-        assert sprite.film_strip_widget.is_hovering_strip is True
+        with running_editor(UndoingEditor) as editor:
+            editor.settle()
+            animation = editor.scene.selected_animation
 
-    def test_motion_outside_strip(self, mock_groups, mocker):
+            editor.move_mouse(editor.strip_position_off_frames_and_previews(animation))
+
+            assert editor.strip_sprite(animation).film_strip_widget.is_hovering_strip is True
+
+    @pytest.mark.draws_frames
+    def test_motion_outside_strip(self):
         """Mouse outside film strip clears hover effects."""
-        sprite = self._make_film_strip_sprite(mock_groups, mocker)
-        event = mocker.MagicMock()
-        event.pos = (500, 500)  # Outside the 200x50 rect
-        sprite.on_mouse_motion_event(event)
-        assert sprite.film_strip_widget.hovered_frame is None
-        assert sprite.film_strip_widget.hovered_preview is None
-        assert sprite.film_strip_widget.is_hovering_strip is False
+        with running_editor(UndoingEditor) as editor:
+            editor.settle()
+            animation = editor.scene.selected_animation
+            widget = editor.strip_sprite(animation).film_strip_widget
+            editor.move_mouse(editor.frame_position(animation=animation, frame=0))
+            assert widget.hovered_frame == (animation, 0)
 
-    def test_motion_clears_preview_hover_when_leaving_preview(self, mock_groups, mocker):
+            editor.move_mouse(editor.canvas_point(x=4, y=4))
+
+            assert widget.hovered_frame is None
+            assert widget.hovered_preview is None
+            assert widget.is_hovering_strip is False
+
+    @pytest.mark.draws_frames
+    def test_motion_clears_preview_hover_when_leaving_preview(self):
         """Leaving preview area clears preview hover."""
-        sprite = self._make_film_strip_sprite(mock_groups, mocker)
-        sprite.film_strip_widget.get_frame_at_position.return_value = None
-        sprite.film_strip_widget.get_preview_at_position.return_value = None
-        # Simulate that we were previously hovering over a preview
-        sprite.film_strip_widget.hovered_preview = 'idle'
-        event = mocker.MagicMock()
-        event.pos = (50, 25)
-        sprite.on_mouse_motion_event(event)
-        assert sprite.film_strip_widget.hovered_preview is None
+        with running_editor(UndoingEditor) as editor:
+            editor.settle()
+            animation = editor.scene.selected_animation
+            widget = editor.strip_sprite(animation).film_strip_widget
+            editor.move_mouse(editor.preview_position(animation))
+            assert widget.hovered_preview == animation
+
+            editor.move_mouse(editor.strip_position_off_frames_and_previews(animation))
+
+            assert widget.hovered_preview is None
 
 
 # ---------------------------------------------------------------------------
