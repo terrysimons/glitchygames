@@ -1168,12 +1168,12 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
             assert {pixel[:3] for pixel in editor.scene.canvas.pixels} == {PICTURE_COLOR}
 
         # The frame harness's own save folder, made as the run starts, is the run's, not the
-        # editor's; so is the null device
+        # editor's; so is the null device. Only the folder's making is skipped: a write into it
+        # is still seen
         assert [
             path
             for path in opened
-            if path != os.devnull
-            and not any(part.startswith(HARNESS_SAVE_FOLDER_PREFIX) for part in Path(path).parts)
+            if path != os.devnull and not Path(path).name.startswith(HARNESS_SAVE_FOLDER_PREFIX)
         ] == []
         _assert_nothing_written_for(
             picture=picture_beside_a_sprite, temporary_folder=temporary_folder
