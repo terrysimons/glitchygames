@@ -1063,28 +1063,20 @@ class TestSynchronizeCanvasState:
 class _FramedEditor(UndoingEditor):
     """The running editor driven as a player's input, on frames whose clock advances.
 
-    Every event is posted with ``recording.post_input_event`` and followed by the session's
-    ``PostedPolledInput``, so the frame's snapshot (``current_input()``) shows the keys held, as
-    a real keyboard's does (Ctrl held for a fill). The harness's frame clock stands still unless
-    a test advances it, so each frame first adds one frame's dt, as
-    ``SceneManager._finish_frame`` does in a live run.
+    Every event goes through ``RunningEditor.run_frame``: posted with
+    ``recording.post_input_event``, followed by the session's ``PostedPolledInput``, so the
+    frame's snapshot (``current_input()``) shows the keys held, as a real keyboard's does (Ctrl
+    held for a fill), and checked as delivered. The harness's frame clock stands still unless a
+    test advances it, so each frame first adds one frame's dt, as ``SceneManager._finish_frame``
+    does in a live run.
     """
 
-    def __init__(self, manager, *, posted_input) -> None:
-        """Hold the frame manager, its editor and the posted input the snapshots show."""
-        super().__init__(manager)
-        self.posted_input = posted_input
-
     def post_frame(self, *frame_events: pygame.event.Event) -> None:
-        """Close one frame's clock, post the events as a player's input, then run the frame."""
+        """Close one frame's clock, then run the frame on the events as a player's input."""
         from glitchygames import sources
-        from glitchygames.recording import post_input_event
 
         sources.advance_frame_clock(seconds=1 / 60)
-        for event in frame_events:
-            self.posted_input.follow(event)
-            post_input_event(event)
-        self.manager.run_frame()
+        self.run_frame(*frame_events)
 
     def still_frames(self, count: int) -> None:
         """Run frames with no input."""
@@ -1232,14 +1224,7 @@ def _framed_editor():
         _FramedEditor: The editor, settled.
 
     """
-    from glitchygames.replay.tools.scripted_sessions import (
-        PostedPolledInput,
-        polled_input_follows,
-    )
-
-    posted_input = PostedPolledInput()
-    with running_editor_manager() as manager, polled_input_follows(posted_input):
-        editor = _FramedEditor(manager, posted_input=posted_input)
+    with running_editor_with_posted_input(_FramedEditor) as editor:
         editor.settle()
         yield editor
 
