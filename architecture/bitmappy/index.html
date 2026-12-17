@@ -3850,6 +3850,12 @@ Canvas operations are batched per drag with 0.1s debounce for efficiency.</p>
     STACK_U -.-&gt;|"each step's place"| TIMELINE
     TIMELINE --&gt;|"Ctrl+Z: the latest step, on whichever stack"| STACK_R
     STACK_R --&gt;|"Ctrl+Y / Ctrl+Shift+Z: the step undone last"| STACK_U</code></pre>
+<p>A click on an animation's name on its film strip opens its rename box. Enter renames the animation,
+and so does a press anywhere else, which then does its own work (paints, selects, opens a menu) as a
+step of its own; Escape cancels. An empty, unchanged or used name closes the box and renames nothing.
+A click on the name being typed, or in a slider's box being edited, keeps what was typed. The strip's
+sprite has the keyboard focus while the box is open (docs/architecture/event_system.md, "A press takes
+the keyboard focus").</p>
 <p>One user action is one undo step. Adding, deleting or renaming an animation, and adding or
 deleting a frame, select a frame as part of themselves: they run inside
 <code>BitmapEditorScene.selection_not_recorded()</code>, so the canvas records no selection step of its own,
@@ -3996,7 +4002,7 @@ workarounds are in <code>CONTROLLER_CONTROLS_README.md</code> at the repository 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 19:04:51 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 00:27:01 UTC">December 17, 2026</span>
   </span>
 
     
