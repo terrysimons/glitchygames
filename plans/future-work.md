@@ -314,7 +314,8 @@ local branches are deleted. The decisions made on the way, for the record:
   - Three hit tests that should agree: `RootSprite.is_release_over_sprite`, `Scene.sprites_at_position`
     and the replay-ghost fix's `sprites_under_pointer` (#408, landed): phrase the click test through
     its rule.
-  - `ConfirmationDialogScene` chooses the button under any left release, wherever its press was.
+  - ~~`ConfirmationDialogScene` chooses the button under any left release, wherever its press was.~~
+    Fixed 2026-12-17 (bugs/2026-12-17-a-confirmation-dialog-chooses-the-button-under-any-release.md).
   - Bitmappy's right release samples a color or toggles onion skin on the film strip under it,
     wherever its press was; its editor's own `on_mouse_button_up_event` still hit-tests.
   - Motion is not captured: a slider dragged off its track stops following until the pointer is back.

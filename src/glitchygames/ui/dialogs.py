@@ -965,6 +965,7 @@ class ConfirmationDialogPanel(BitmappySprite):
         labels: Sequence[str],
         center: tuple[int, int],
         groups: pygame.sprite.LayeredDirty[Any],
+        on_button_clicked: Callable[[int], None] | None = None,
     ) -> None:
         """Lay out and draw the panel.
 
@@ -974,8 +975,13 @@ class ConfirmationDialogPanel(BitmappySprite):
             labels: The buttons' labels, left to right.
             center: The screen position the panel is centered on.
             groups: The sprite group to join.
+            on_button_clicked: Called with a button's index when a left click began and ended
+                on that button, or None for no one to tell.
 
         """
+        self.on_button_clicked = on_button_clicked
+        # The button the left press that is down landed on, or None (off every button)
+        self.button_pressed: int | None = None
         self.title_surface = render_label(
             font=relative_font(size=CONFIRMATION_TITLE_FONT_SIZE),
             text=title,
@@ -1049,6 +1055,28 @@ class ConfirmationDialogPanel(BitmappySprite):
                 return index
         return None
 
+    @override
+    def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the button the press landed on (the scene hands the panel the press under it)."""
+        self.button_pressed = self.button_at(position=event.pos)
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Click the button this release landed on, if the press landed on it too.
+
+        The scene hands the panel this release because it got the press (pointer capture,
+        ``Scene.hand_press_to_sprites``), wherever the pointer is now. A press on one button
+        let go of over another, or off every button, chooses neither.
+        """
+        pressed = self.button_pressed
+        self.button_pressed = None
+        if (
+            pressed is not None
+            and pressed == self.button_at(position=event.pos)
+            and self.on_button_clicked is not None
+        ):
+            self.on_button_clicked(pressed)
+
     def focus(self: Self, *, index: int) -> None:
         """Focus a button and draw the change."""
         self.focused_index = index
@@ -1095,7 +1123,8 @@ class ConfirmationDialogScene(BuiltInScene):
     - Keyboard: Left and Right (or Tab) move the focus round the row, Enter or Space chooses the
       focused button, Esc chooses the cancel button. No key release quits from here.
     - Controller: D-pad Left and Right move the focus, A chooses it, B cancels.
-    - Mouse: a left click released on a button chooses it.
+    - Mouse: a left click pressed and released on the same button chooses it (the panel is
+      handed the press under it, so its release follows it: ``Scene.hand_press_to_sprites``).
 
     Choosing runs the choice's ``on_choose`` and goes to the scene it returns, or back to the
     scene below when it returns None. A quit request (a window close) is passed on to the scene
@@ -1156,6 +1185,7 @@ class ConfirmationDialogScene(BuiltInScene):
             labels=[choice.label for choice in self.choices],
             center=(self.screen_width // 2, self.screen_height // 2),
             groups=self.all_sprites,
+            on_button_clicked=lambda index: self.choose(index=index),
         )
         self.panel.focus(index=default_choice)
 
@@ -1223,10 +1253,3 @@ class ConfirmationDialogScene(BuiltInScene):
             self.choose(index=self.focused_choice)
         elif event.button == pygame.CONTROLLER_BUTTON_B:
             self.choose(index=self.cancel_choice)
-
-    @override
-    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
-        """Choose the button the click was released on, if any."""
-        index = self.panel.button_at(position=event.pos)
-        if index is not None:
-            self.choose(index=index)
