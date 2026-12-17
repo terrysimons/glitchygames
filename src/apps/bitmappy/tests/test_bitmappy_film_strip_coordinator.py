@@ -2362,6 +2362,15 @@ class TestEnsureDefaultAnimationExists:
         assert default_frame.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
         assert animated_sprite.frame_manager.current_animation == 'default'
 
+    def test_the_default_animation_is_saved_as_a_still_picture(self, bitmap_editor, tmp_path):
+        """Nobody chose the name 'default', so it is not written down."""
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1})
+        animated_sprite = AnimatedSprite()
+
+        coordinator._ensure_default_animation_exists(animated_sprite)
+
+        assert '[[animation]]' not in animated_sprite.to_text()
+
     def test_sprite_with_animations_is_kept(self, bitmap_editor, tmp_path):
         """A sprite that has animations keeps them."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 2})

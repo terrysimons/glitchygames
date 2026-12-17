@@ -356,6 +356,25 @@ class TestAnimationTimings:
                 sprite_file=sprite_file, directory=tmp_path
             )
 
+    def test_a_lost_interval_of_a_one_frame_animation_fails(self, tmp_path, mocker):
+        """A one-frame animation keeps its [[animation]] table, so its timing is checked too."""
+        sprite_file = write_sprite(
+            directory=tmp_path, name='blinker.toml', text=ONE_FRAME_ANIMATED_SPRITE
+        )
+        saved_directory = tmp_path / 'saved'
+        saved_directory.mkdir()
+        try:
+            sprite_files.check_animation_timings_survive_a_save_round_trip(
+                sprite_file=sprite_file, directory=saved_directory
+            )
+        except pytest.skip.Exception as skipped:
+            pytest.fail(f'the check skipped it: {skipped}')
+        save_altered(mocker=mocker, find='frame_interval = 0.1', replace='frame_interval = 0.5')
+        with pytest.raises(AssertionError, match=r'blinker\.toml'):
+            sprite_files.check_animation_timings_survive_a_save_round_trip(
+                sprite_file=sprite_file, directory=saved_directory
+            )
+
     def test_a_lost_frame_interval_fails(self, tmp_path, mocker):
         """A writer that hard-codes frame_interval = 0.5 fails the comparison."""
         sprite_file = write_sprite(directory=tmp_path, name='walker.toml', text=ANIMATED_SPRITE)

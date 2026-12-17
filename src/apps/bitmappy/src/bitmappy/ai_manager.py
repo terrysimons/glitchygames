@@ -1046,6 +1046,9 @@ class AIManager:
         new_sprite.animation_data = {current_animation: current_frames}
         # A still picture stays one in the AI's example, as in the saved file
         new_sprite.unchosen_animation_name = animated_sprite.unchosen_animation_name
+        # With no loop flag, it loops in the example as it would in the saved file
+        new_sprite.is_looping = animated_sprite.is_looping
+        new_sprite.looping_to_save = animated_sprite.looping_to_save
         # Set the animation order to only include this animation
         new_sprite._animation_order = [current_animation]  # type: ignore[reportPrivateUsage]
         # The sprite will automatically play the first (and only) animation

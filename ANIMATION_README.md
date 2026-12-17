@@ -1129,7 +1129,7 @@ green = 255
 blue = 255
 ```
 
-Note that an animated file with one animation of one frame is saved back in the static format.
+A one-frame file with an `[[animation]]` table is saved back with it; a still picture is saved back in the static format.
 
 ### Code Changes
 

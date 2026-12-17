@@ -4494,16 +4494,18 @@ class TestStillPictureForm:
     def what_a_file_holds(sprite: AnimatedSprite) -> list[tuple[object, ...]]:
         """Each animation's name and looping, and each frame's duration, hitbox and pixels.
 
-        An animation with no loop flag counts as looping, as every writer of one says.
+        With no loop flag, one animation of one frame loops as the sprite does now; any other
+        animation counts as looping, as every save of one has written it.
 
         Returns:
             list[tuple[object, ...]]: One entry per frame, in order.
 
         """
+        loops_without_a_flag = sprite.get_total_frame_count() != 1 or sprite.is_looping
         return [
             (
                 name,
-                sprite._loop_flags.get(name, True),
+                sprite._loop_flags.get(name, loops_without_a_flag),
                 frame.duration,
                 tuple(sprite._native_frame_hitbox(frame)),
                 [pixel if len(pixel) == 4 else (*pixel, 255) for pixel in frame.get_pixel_data()],
@@ -4541,7 +4543,8 @@ class TestStillPictureForm:
     def test_save_then_load_gives_every_sprite_back(self):
         """Every mix of name, duration, looping, hitboxes and frame counts survives a save."""
         mixes = itertools.product(
-            ('lamp', 'idle'),
+            ('lamp', ''),
+            ('lamp', 'idle', ''),
             (0.5, 3.0),
             (None, True, False),
             (None, self.SPRITE_HITBOX),
@@ -4550,9 +4553,10 @@ class TestStillPictureForm:
         )
         still_forms = 0
         for mix in mixes:
-            name, duration, loop_flag, sprite_hitbox, frame_hitbox, counts = mix
+            sprite_name, name, duration, loop_flag, sprite_hitbox, frame_hitbox, counts = mix
             animation_count, frame_count = counts
             sprite = self.make_sprite(animation=name, duration=duration)
+            sprite.name = sprite_name
             sprite.default_hitbox = sprite_hitbox
             sprite.animations[name][0].hitbox = frame_hitbox
             if loop_flag is not None:
@@ -4564,17 +4568,56 @@ class TestStillPictureForm:
 
             is_still_form, loaded = self.saved_and_loaded(sprite)
 
+            assert loaded.name == sprite_name, mix
             assert self.what_a_file_holds(loaded) == self.what_a_file_holds(sprite), mix
             has_one_hitbox = (
                 sprite_hitbox is None or frame_hitbox is None or sprite_hitbox == frame_hitbox
             )
             assert is_still_form == (
-                (name, duration, loop_flag, counts) == ('lamp', 0.5, None, (1, 1))
+                (name, duration, loop_flag, counts) == (sprite_name, 0.5, None, (1, 1))
                 and has_one_hitbox
             ), mix
             still_forms += is_still_form
-        # No hitbox, the sprite's, the frame's (either one), or the same on both
-        assert still_forms == 5
+        # For each sprite name: no hitbox, the sprite's, the frame's (either one), or one on both
+        assert still_forms == 2 * 5
+
+    @pytest.mark.parametrize('is_looping', [False, True])
+    def test_a_renamed_still_keeps_looping_or_not(self, is_looping):
+        """With no loop flag of its own, it loads doing what it did: stopping, or playing on."""
+        sprite = self.load_still()
+        assert sprite.is_looping is False
+        sprite.is_looping = is_looping
+        sprite.rename_animation(old_name='lamp', new_name='idle')
+
+        _, loaded = self.saved_and_loaded(sprite)
+
+        loaded.play()
+        loaded.update(10.0)
+        assert loaded.is_looping is is_looping
+        assert loaded.is_playing is is_looping
+
+    def test_copied_metadata_decides_the_same_form_and_looping(self):
+        """A sprite built from another's frames and metadata is saved as that one is."""
+        source = self.load_still()
+        source.looping_to_save = True
+        copied = AnimatedSprite()
+        copied.copy_sprite_metadata_from(source)
+        copied.name = 'lantern'
+        copied.add_animation('lamp', source.animations['lamp'])
+        still_text = copied.to_text()
+        copied.rename_animation(old_name='lamp', new_name='idle')
+
+        assert '[[animation]]' not in still_text
+        assert 'loop = true' in copied.to_text()
+
+    def test_loading_again_forgets_how_the_last_sprite_looped(self):
+        """What an editor noted about one loaded sprite says nothing about the next."""
+        sprite = self.load_still()
+        sprite.looping_to_save = True
+
+        sprite.load_text(text=self.STILL_TEXT, source_name='lamp.toml')
+
+        assert sprite.looping_to_save is None
 
     def test_an_animation_interval_of_its_own_is_kept(self):
         """An animation's interval its frame overrides: the still form has no place for it."""
@@ -4661,6 +4704,7 @@ class TestStillPictureForm:
     def test_a_one_frame_animation_file_is_saved_as_one(self):
         """A file with an [[animation]] table keeps it: its loop flag is the file's own."""
         sprite = self.make_sprite(animation='idle')
+        sprite.is_looping = True
         _, loaded = self.saved_and_loaded(sprite)
         loaded.rename_animation(old_name='idle', new_name='lamp')
 

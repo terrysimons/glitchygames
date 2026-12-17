@@ -1630,6 +1630,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Start the animation after loading
         if loaded_sprite.current_animation:
+            # The preview loops whatever the file says; a save must not write that down
+            loaded_sprite.looping_to_save = loaded_sprite.is_looping
             # Ensure looping is enabled before starting
             loaded_sprite._is_looping = True  # type: ignore[reportPrivateUsage]
             loaded_sprite.play()

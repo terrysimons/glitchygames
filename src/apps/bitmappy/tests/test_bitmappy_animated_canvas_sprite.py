@@ -2114,6 +2114,27 @@ class TestSavingOneFrameInTheRunningEditor:
         assert new_canvas == (True, {'new_canvas': [0.5]})
 
     @pytest.mark.draws_frames
+    def test_an_opened_still_renamed_still_does_not_loop(self, tmp_path):
+        """The editor loops what it previews; the saved file says what the opened one did."""
+        still_file = tmp_path / 'still.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            self._save(editor, still_file)
+            editor.scene.load_opened_file(still_file)
+            editor.settle()
+            previewed_looping = editor.scene.canvas.animated_sprite.is_looping
+            editor.scene.film_strip_coordinator.on_animation_rename('animated_sprite', 'idle')
+            renamed = self._save(editor, tmp_path / 'renamed.toml')
+            strip = editor.scene._ai_integration._build_current_strip_sprite()
+
+        assert AnimatedSprite(str(still_file)).is_looping is False
+        assert previewed_looping is True
+        assert renamed == (False, {'idle': [0.5]})
+        assert AnimatedSprite(str(tmp_path / 'renamed.toml')).is_looping is False
+        assert 'loop = false' in strip.to_text()
+
+    @pytest.mark.draws_frames
     def test_the_strip_given_to_the_ai_has_the_form_the_file_has(self):
         """A still canvas is a still example; a renamed animation keeps its name there."""
         with running_editor_manager() as manager:
@@ -2126,6 +2147,8 @@ class TestSavingOneFrameInTheRunningEditor:
 
         assert '[[animation]]' not in still
         assert '[[animation]]\nnamespace = "idle"' in renamed
+        # The start canvas loops, and so does its example
+        assert 'loop = true' in renamed
 
 
 class TestContentFingerprint:

@@ -191,7 +191,9 @@ def sprite_text_from_frames(
 
     Args:
         frames: The frames, all the same size.
-        frame_intervals: Each frame's display time in seconds, one per frame.
+        frame_intervals: Each frame's display time in seconds, one per frame. A single frame's
+            is ignored, whatever it is: it loads showing for 0.5 seconds. To keep one, build the
+            sprite with ``add_animation`` and write it with ``sprite_to_text``.
         name: The sprite's name, also its animation's name.
 
     Returns:
