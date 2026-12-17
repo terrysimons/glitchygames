@@ -83,7 +83,9 @@ workers in any order, the re-runs that save images, the Linux container), and ne
 next comparison, which draws a new key. A plain run draws from the system. The key travels as:
 
 - `GLITCHYGAMES_FRESH_SEED_KEY`: a local run's comparison sets it in its environment, which its
-  workers and child runs inherit (the key the run was given, else a new one);
+  workers and child runs inherit. Only that: a local run's comparison takes the key from
+  `--fresh-seed-key`, else draws a new one, never from the variable (one exported in a shell
+  would fix every comparison's games);
 - `--fresh-seed-key KEY`: `nox -s compare-drivers` passes it to every run (an environment
   variable would not reach the container). It wins over the variable.
 

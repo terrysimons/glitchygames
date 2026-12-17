@@ -349,11 +349,12 @@ def pytest_runtest_makereport(
     note = seed_report(item)
     raised = None if call.excinfo is None else call.excinfo.value
     # An Exception or pytest.fail's (a BaseException), not pytest's other outcomes (a skip, an
-    # xfail); once, should it be raised again (an exception has __notes__ only once a note was
-    # added)
+    # xfail, whose exception is a kind of pytest.fail's); once, should it be raised again (an
+    # exception has __notes__ only once a note was added)
     if (
         note is not None
         and isinstance(raised, (Exception, pytest.fail.Exception))
+        and not isinstance(raised, pytest.xfail.Exception)
         and not (hasattr(raised, '__notes__') and note in raised.__notes__)
     ):
         raised.add_note(note)

@@ -438,6 +438,21 @@ class TestEndToEnd:
         # Nothing differs: no test to replay
         assert 'Replay a differing test' not in result.stdout.str()
 
+    def test_a_comparison_draws_a_new_key_whatever_the_environment_holds(
+        self, inner_project, monkeypatch
+    ):
+        """Only ``--fresh-seed-key`` sets a comparison's key; the variable carries it to children.
+
+        A key exported in a shell would otherwise fix every comparison's fresh games for good.
+        """
+        monkeypatch.setenv(FRESH_SEED_KEY_VARIABLE, 'exported')
+
+        result = inner_project.runpytest_subprocess(timeout=SUBPROCESS_TIMEOUT_SECONDS)
+
+        key_line = re.search(r'Fresh seed key: (?P<key>\S+) ', result.stdout.str())
+        assert key_line is not None, result.stdout.str()
+        assert re.fullmatch(r'[0-9a-f]{16}', key_line['key']), key_line['key']
+
     def test_a_differing_fresh_case_names_the_command_that_replays_its_game(
         self, inner_project, monkeypatch
     ):

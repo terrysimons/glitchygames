@@ -45,8 +45,9 @@
     compare-drivers` draws one per comparison and passes it as an option to every run, the
     re-runs and the Linux container's included (the container gets no host environment). Both
     summaries name the key and, for each differing test, the command replaying its game
-    (`pytest --no-cov --fresh-seed-key=KEY 'NODE ID'`). Given a key, the local comparison keeps
-    it for all its runs and its summary (a replay shows the game it compared).
+    (`pytest --no-cov --fresh-seed-key=KEY 'NODE ID'`). Given a key as `--fresh-seed-key`, the local
+    comparison keeps it for all its runs and its summary (a replay shows the game it compared);
+    the variable only carries the key to its children.
   - Moved to the helper: the pause screen, `tests/test_host.py`'s jitter test, the multi-line text
     box invariant, Bitmappy's random walks, the mascot demo's firefly and flight tests,
     `tests/lighting/test_distance.py` and `test_shape.py`, and Zombies' six seeded tests.

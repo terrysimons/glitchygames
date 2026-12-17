@@ -29,9 +29,10 @@ the test, where a review sees it, and moves with the test; a list kept apart wou
 A seeded test's fresh case (glitchygames/testing/regressed_seeds.py) would draw its own seed in
 each run and so play another game on each driver (417 frames against 402,
 bugs/2026-12-16-driver-comparison-compared-two-different-games.md). The comparison takes one key
-as it starts, the one this run was given (``--fresh-seed-key``, a summary's replay command) or
+as it starts, the one this run was given as ``--fresh-seed-key`` (a summary's replay command) or
 else a new one, and puts it in this process's environment (GLITCHYGAMES_FRESH_SEED_KEY), which
-this run's workers, the native run and the image re-runs inherit. Each fresh seed is derived from
+this run's workers, the native run and the image re-runs inherit; the variable only carries the
+key to those children and is never read as a comparison's key. Each fresh seed is derived from
 the key and the test's node id: the same in every run of this comparison, new in the next one
 unless a key is given.
 
@@ -85,8 +86,8 @@ from glitchygames.testing.frame_fingerprints import (
     FrameImageRequest,
 )
 from glitchygames.testing.regressed_seeds import (
+    FRESH_SEED_KEY_OPTION,
     FRESH_SEED_KEY_VARIABLE,
-    fresh_seed_key,
     replay_lines,
 )
 from tests.child_process_guard import sweep_processes_naming
@@ -695,8 +696,12 @@ def pytest_configure(config: pytest.Config) -> None:
     # the native run, the image re-runs: all inherit it) plays the same game
     # (glitchygames/testing/regressed_seeds.py;
     # bugs/2026-12-16-driver-comparison-compared-two-different-games.md). The key this run was
-    # given (a summary's replay command), else a new one, so new games each comparison
-    comparison_key = fresh_seed_key(config) or new_fresh_seed_key()
+    # given as an option (a summary's replay command), else a new one, so new games each
+    # comparison. Never the variable: it is only how this comparison's children get the key (one
+    # exported in a shell would fix every comparison's games)
+    comparison_key: str = (
+        config.getoption(FRESH_SEED_KEY_OPTION, default=None) or new_fresh_seed_key()
+    )
     comparison = DriverComparison(
         config=config,
         native=native,

@@ -257,6 +257,38 @@ class TestReport:
         assert REPORT_SECTION not in sections['test_report.py::test_seeded[False]']
         assert REPORT_SECTION not in sections['test_report.py::test_unseeded_failure']
 
+    def test_an_expected_failure_carries_no_note(self, pytester):
+        """``pytest.xfail`` is an outcome, not a failure: no seed to save, so no note.
+
+        Its exception is a kind of ``pytest.fail``'s, which does get one.
+        """
+        pytester.makepyfile(
+            test_xfail=textwrap.dedent(
+                """
+                import pytest
+
+                from glitchygames.testing import regressed_seeds
+
+
+                def test_seeded_expected_failure(request):
+                    regressed_seeds.resolve_seed(5, node=request.node, saved_in='SAVED in here')
+                    pytest.xfail('known')
+                """
+            )
+        )
+
+        result = pytester.runpytest_inprocess('-p', PLUGIN_MODULE)
+
+        result.assert_outcomes(xfailed=1)
+        (report,) = [
+            report
+            for report in result.reprec.getreports('pytest_runtest_logreport')
+            if report.when == 'call'
+        ]
+        assert report.wasxfail == 'known'
+        assert 'save it' not in str(report.longrepr)
+        assert REPORT_SECTION not in dict(report.sections)
+
     def test_the_seed_reaches_the_junit_failure(self, pytester, tmp_path):
         """CI's test results show the junit failure, not the console's sections: the seed is in it.
 
