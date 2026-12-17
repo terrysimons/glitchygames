@@ -1336,7 +1336,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         return digest.hexdigest()
 
     def _save_to_file(self, filename: str) -> None:
-        """Save the animated sprite to a file, as a static sprite when it has one frame.
+        """Save the animated sprite to a file, through the engine's one save.
 
         Args:
             filename: The file to save to; its extension picks the format.
@@ -1351,17 +1351,13 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         file_format = detect_file_format(filename)
         self.log.info('Detected file format: %s', file_format)
 
-        # Check if this is a single-frame animation (converted from static sprite)
-        if self._is_single_frame_animation():
-            self.log.info('Detected single-frame animation, saving as static sprite')
-            self._save_as_static_sprite(filename, file_format)
-        else:
-            # Use the interface-based save method for multi-frame animations
-            self.sprite_serializer.save(
-                self.animated_sprite,  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
-                filename=filename,
-                file_format=file_format,
-            )
+        # The sprite itself decides between a still picture and [[animation]] tables, so a save
+        # from here and one from any other code write the same file (AnimatedSprite.to_text)
+        self.sprite_serializer.save(
+            self.animated_sprite,  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+            filename=filename,
+            file_format=file_format,
+        )
 
     def get_canvas_interface(self) -> AnimatedCanvasInterface:
         """Get the canvas interface for external access.
@@ -1634,6 +1630,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Start the animation after loading
         if loaded_sprite.current_animation:
+            # The preview loops whatever the file says; a save must not write that down
+            loaded_sprite.looping_to_save = loaded_sprite.is_looping
+            # Frames added to one frame make an animation that loops, whatever the one frame did
+            loaded_sprite.was_one_frame = loaded_sprite.get_total_frame_count() == 1
             # Ensure looping is enabled before starting
             loaded_sprite._is_looping = True  # type: ignore[reportPrivateUsage]
             loaded_sprite.play()
@@ -1807,49 +1807,22 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         return len(animation_data) == 1 and len(next(iter(animation_data.values()))) == 1
 
     def _save_as_static_sprite(self, filename: str, file_format: str) -> None:
-        """Save a single-frame animation as a static sprite.
+        """Save a one-frame sprite, refusing one with nothing to save.
+
+        Nothing in the app calls it since every save goes through ``_save_to_file``; its tests do.
 
         Raises:
             ValueError: If there are no animations, or no frames to save.
 
         """
-        # Get the single frame
-        animations = list(self.animated_sprite.animation_data.keys())
+        animations = list(self.animated_sprite.animation_data)
         if not animations:
             msg = 'No animations found'
             raise ValueError(msg)
-
-        animation_name = animations[0]
-        frames = self.animated_sprite.animation_data[animation_name]
-        if not frames:
+        if not self.animated_sprite.animation_data[animations[0]]:
             msg = 'No frames found in animation'
             raise ValueError(msg)
-
-        frame = frames[0]  # Get the first (and only) frame
-
-        # Create an AnimatedSprite from the frame (since everything is AnimatedSprite now)
-        # Create a new AnimatedSprite with the frame data
-        animated_sprite = AnimatedSprite()
-
-        # One animation, named 'frame' (a static sprite file writes no animation name). It read
-        # the frame's name, which a SpriteFrame does not have, so it was always 'frame'
-        static_animation_name = 'frame'
-        animated_sprite.animation_data = {static_animation_name: [frame]}
-        animated_sprite.frame_manager.current_animation = static_animation_name
-        animated_sprite.frame_manager.current_frame = 0
-
-        # Preserve every sprite-level field the writer saves: name, description, frame_anchor,
-        # the sprite-level hitbox, transitions and the original color glyphs
-        animated_sprite.copy_sprite_metadata_from(self.animated_sprite)
-
-        # Update the sprite's image to match the frame
-        # One copy: frame.image would copy a shared surface before this copy did
-        animated_sprite.image = frame.read_only_image.copy()
-        animated_sprite.rect = animated_sprite.image.get_rect()
-
-        # Save using the animated sprite's save method
-        animated_sprite.save(filename, file_format)
-        self.log.info('Saved single-frame animation as static sprite to %s', filename)
+        self.animated_sprite.save(filename, file_format)
 
     def _copy_sprite_to_canvas(self) -> None:
         """Copy the current frame of the animated sprite to the canvas."""

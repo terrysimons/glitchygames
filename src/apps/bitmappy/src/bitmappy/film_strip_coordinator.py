@@ -307,6 +307,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         default_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (frame_width * frame_height))
 
         animated_sprite.animation_data = {'default': [default_frame]}
+        # Nobody chose it: until a rename, one frame of it is saved as a still picture
+        animated_sprite.unchosen_animation_name = 'default'
         animated_sprite._animation_order = ['default']  # type: ignore[reportPrivateUsage]
         animated_sprite.frame_manager.current_animation = 'default'
         animated_sprite.frame_manager.current_frame = 0

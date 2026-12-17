@@ -31,6 +31,7 @@ from glitchygames.events.mouse import (
     MOUSE_BUTTON_LEFT,
     MOUSE_BUTTON_RIGHT,
     MOUSE_BUTTON_WHEEL,
+    MOUSE_WHEEL_BUTTONS,
     MousePointer,
 )
 from glitchygames.exit_codes import BUG_REPORT_HINT
@@ -280,7 +281,7 @@ class PressGivenTo(IntEnum):
     """Who was given the press of a key or button that is down, from least to most.
 
     Attributes:
-        NOBODY: A transition dropped it.
+        NOBODY: A transition dropped it, or it is a wheel notch the scene takes as no click.
         TAKEOVER: A scene taking over for the one waiting behind it (the pause screen, a dialog).
         SCENE: Any other scene.
 
@@ -297,7 +298,8 @@ class HeldPresses:
     The one record for transitions and takeovers:
 
     - A transition drops presses, so it drops their releases too, however late they come: a scene
-      never gets a release with no press.
+      never gets a release with no press. So it is with a wheel notch pressed in a scene that takes
+      none as a click (``Scene.WHEEL_NOTCHES_ARE_CLICKS``).
     - A release on a takeover is kept for the scene behind it, unless only a takeover was given the
       press (``Scene.keep_input_for_scene_behind``).
     - The release of a press a scene was given always arrives, or the control would stay held
@@ -322,7 +324,7 @@ class HeldPresses:
         Args:
             down: The controls that were down: a scene's, unless dropped. One a takeover was given
                 is not told apart (plans/future-work.md, "A key held since a pause screen").
-            dropped: Those whose press a transition dropped.
+            dropped: Those whose press no scene was given (``PressGivenTo.NOBODY``).
 
         """
         self._given_to: dict[PressedControl, PressGivenTo] = {
@@ -334,7 +336,7 @@ class HeldPresses:
 
     @property
     def dropped(self: Self) -> tuple[PressedControl, ...]:
-        """The controls still down whose press a transition dropped, in a fixed order."""
+        """The controls still down whose press no scene was given, in a fixed order."""
         dropped = [
             control
             for control, given_to in self._given_to.items()
@@ -358,7 +360,7 @@ class HeldPresses:
             press_goes_to: Who gets the event, if it is a press.
 
         Returns:
-            True for the release of a press a transition dropped, False for anything else.
+            True for the release of a press no scene was given, False for anything else.
 
         """
         if event.type in TAKEOVER_PRESS_EVENT_TYPES:
@@ -795,6 +797,34 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             return self.active_scene.all_sprites
 
         return None
+
+    def takes_wheel_notches_as_clicks(self: Self) -> bool:
+        """Answer for the active scene.
+
+        Returns:
+            bool: The active scene's WHEEL_NOTCHES_ARE_CLICKS, or True without a scene.
+
+        """
+        return self.active_scene is None or self.active_scene.WHEEL_NOTCHES_ARE_CLICKS
+
+    def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
+        """Say whether the active scene must not get this press or release of button 4 or 5.
+
+        The mouse manager asks it, as its events go to the active scene. A release withheld from a
+        takeover is kept for the scene behind it first, if that scene was given the press: a notch
+        that opened a dialog is let go in the game (``Scene.keep_input_for_scene_behind``).
+
+        Args:
+            event: The press or release.
+
+        Returns:
+            bool: True when the active scene takes no notch as a click.
+
+        """
+        if self.active_scene is None or self.takes_wheel_notches_as_clicks():
+            return False
+        self.active_scene.keep_input_for_scene_behind(event=event)
+        return True
 
     @property
     def active_scene_start(self: Self) -> SceneStart | None:
@@ -3537,14 +3567,19 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             event: A raw pygame event.
 
         Returns:
-            True only for the release of a press a transition dropped.
+            True only for the release of a press no scene was given.
 
         """
         is_taking_over = self.active_scene is not None and self.active_scene.takes_over_input
-        return self._held_presses.drops_release(
-            event=event,
-            press_goes_to=PressGivenTo.TAKEOVER if is_taking_over else PressGivenTo.SCENE,
-        )
+        press_goes_to = PressGivenTo.TAKEOVER if is_taking_over else PressGivenTo.SCENE
+        if (
+            event.type == pygame.MOUSEBUTTONDOWN
+            and event.dict.get('button') in MOUSE_WHEEL_BUTTONS
+            and not self.takes_wheel_notches_as_clicks()
+        ):
+            # The mouse manager withholds the press, which still comes to it (withholds_wheel_notch)
+            press_goes_to = PressGivenTo.NOBODY
+        return self._held_presses.drops_release(event=event, press_goes_to=press_goes_to)
 
     def is_release_of_takeover_press(self: Self, *, event: TakeoverInputEvent) -> bool:
         """Report whether the release being delivered is of a press only a takeover was given.
@@ -3971,6 +4006,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # True for a pause screen: the scene it is switched to from is paused, still set up, rather
     # than left (SceneManager._leave_current_scene)
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = False
+    # Whether a notch of the mouse wheel is also a click here. pygame sends each notch twice: as a
+    # MOUSEWHEEL (on_mouse_wheel_event), and as a press and release of button 4 (up) or 5 (down).
+    # True, the default, hands those on as any button's (and as on_mouse_scroll_up_event and
+    # on_mouse_scroll_down_event). False drops them before any handler, so a notch ends no drag and
+    # takes no keyboard focus: the scene hears of the wheel from on_mouse_wheel_event alone. The
+    # engine's dialogs (glitchygames/ui/dialogs.py) say False, so a game that opens one gets no
+    # notch as a click there, and its own subclass of one gets none either, unless it says True
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = True
     # Seconds an instant replay of this scene shows, or None for no instant replay. Set, the
     # scene manager keeps the scene's frames in memory from its start (glitchygames/
     # instant_replay.py) and its start is captured in plain live play too
@@ -4093,6 +4136,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._keys_pressed_in_scene: set[int] = set()
         # The mouse press whose focus change is done (_settle_focus_once)
         self._press_with_settled_focus: events.MouseButtonEvent | None = None
+        # The release its button's own handler hit-tested, and the sprites under it, kept for the
+        # generic handler the same release goes to next (on_mouse_button_up_event)
+        self._release_handed_out: tuple[events.MouseButtonEvent, list[Any]] | None = None
         self._world_shake_warning_logged: bool = False
         # Logic seconds since this scene started (game_time); the scene manager adds each
         # frame's scene dt before dt_tick
@@ -4529,6 +4575,32 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             return []
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
         return self.sprites_at_position(pos=event_pos)
+
+    def _sprites_taking_button_release(self: Self, *, event: events.MouseButtonEvent) -> list[Any]:
+        """Return the sprites under a release, for its button's own handler, and remember them.
+
+        Returns:
+            The sprites at the release's position, or none.
+
+        """
+        sprites = self._sprites_under_release(event=event)
+        self._release_handed_out = (event, sprites)
+        return sprites
+
+    def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
+        """Answer the mouse manager as ``SceneManager.withholds_wheel_notch`` does, for this scene.
+
+        For a mouse manager given a scene, not a scene manager. Nothing waits behind it then.
+
+        Args:
+            event: The press or release.
+
+        Returns:
+            bool: True unless WHEEL_NOTCHES_ARE_CLICKS.
+
+        """
+        self.log.debug('%s: Wheel Notch: %s', type(self), event)
+        return not self.WHEEL_NOTCHES_ARE_CLICKS
 
     def sprites_at_position(self: Self, pos: tuple[int, int]) -> list[Any]:
         """Return the sprites at a given position.
@@ -5104,6 +5176,44 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             sprite.on_right_mouse_drop_event(event, trigger)
 
     @override
+    def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
+        """Hand any button's release to the sprites under it, as a press is.
+
+        The mouse manager calls it after the left, middle or right button's own handler
+        (``on_left_mouse_button_up_event``, ...). Those two calls are one release, hit-tested once,
+        by the first: the second goes to the same sprites, without any that left the scene in
+        between. So a widget a button's callback opens under the pointer does not get the release
+        of the click that opened it, and a sprite that leaves as it takes the release has taken it.
+
+        The release is hit-tested here when the button's own handler did not do it: for any other
+        button (4 and 5 are the wheel's), and in a scene that overrides the button's handler
+        without calling ``Scene``'s. A widget such an override opens under the pointer is found.
+
+        A release over nothing goes on to the stub, which reports it: the mouse stays strict, so a
+        game that means to ignore it says so.
+
+        A scene that overrides this and calls it must not also hand the release to its sprites
+        itself, or they get it twice.
+
+        Args:
+            event (MouseButtonEvent): The event to handle.
+
+        """
+        # MOUSEBUTTONUP    pos, button
+        self.log.debug('%s: Mouse Button Up Event: %s', type(self), event)
+        handed_out, self._release_handed_out = self._release_handed_out, None
+        if handed_out is not None and handed_out[0] is event:
+            sprites = handed_out[1]
+        else:
+            sprites = self._sprites_under_release(event=event)
+        if not sprites:
+            super().on_mouse_button_up_event(event)
+            return
+        for sprite in [sprite for sprite in sprites if sprite in self.all_sprites]:
+            if hasattr(sprite, 'on_mouse_button_up_event'):
+                sprite.on_mouse_button_up_event(event)
+
+    @override
     def on_left_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
         """Handle left mouse button up events.
 
@@ -5113,7 +5223,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Left Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_under_release(event=event):
+        for sprite in self._sprites_taking_button_release(event=event):
             sprite.on_left_mouse_button_up_event(event)
 
     @override
@@ -5126,7 +5236,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Middle Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_under_release(event=event):
+        for sprite in self._sprites_taking_button_release(event=event):
             sprite.on_middle_mouse_button_up_event(event)
 
     @override
@@ -5139,7 +5249,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.info('%s: Right Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_under_release(event=event):
+        for sprite in self._sprites_taking_button_release(event=event):
             sprite.on_right_mouse_button_up_event(event)
 
     @override
@@ -5832,7 +5942,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         it does nothing unless this scene takes over (``takes_over_input``), and looks at each
         event once (a mouse release reaches it through several handlers). Kept: the release of
         a key, mouse or gamepad button, unless only a takeover was given its press
-        (``HeldPresses``), and the latest value of each stick axis and hat
+        (``HeldPresses``) or it is a wheel notch's and the scene behind takes none
+        (``WHEEL_NOTCHES_ARE_CLICKS``), and the latest value of each stick axis and hat
         (``hold_latest_control``, the playback scope's rule: glitchygames/replay/playback.py). A
         press is never kept. Games never call it; it is public only because the scene manager
         calls it.
@@ -5853,7 +5964,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         if event.type in TAKEOVER_PRESS_EVENT_TYPES:
             return
         if event.type in TAKEOVER_RELEASE_EVENT_TYPES:
-            if not self.scene_manager.is_release_of_takeover_press(event=event):
+            is_notch_it_ignores = (
+                isinstance(event, events.MouseButtonEvent)
+                and event.button in MOUSE_WHEEL_BUTTONS
+                and not scene_behind.WHEEL_NOTCHES_ARE_CLICKS
+            )
+            if not is_notch_it_ignores and not self.scene_manager.is_release_of_takeover_press(
+                event=event
+            ):
                 scene_behind._input_kept_while_away.append((event, EXTERNAL_ORIGIN))
                 scene_behind._note_arrival(event=event)
         else:

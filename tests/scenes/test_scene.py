@@ -310,6 +310,7 @@ class TestScene:
         """Test Scene on_mouse_button_up_event method."""
         scene = Scene()
         mock_event = mocker.Mock()
+        mock_event.pos = (100, 100)  # Provide proper position
 
         # Test mouse button up event handling
         scene.on_mouse_button_up_event(mock_event)

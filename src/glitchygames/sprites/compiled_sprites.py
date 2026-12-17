@@ -62,6 +62,7 @@ SHARED_SPRITE_FIELDS: Final = (
     '_animation_frame_intervals',
     '_loop_flags',
     '_animations_without_frame_index',
+    'unchosen_animation_name',
     '_game_tables',
     '_loaded_text',
     'transition_data',
@@ -123,6 +124,7 @@ class CompiledSprite(BaseModel):
     animation_frame_intervals: MappingProxyType[str, float]
     loop_flags: MappingProxyType[str, bool]
     animations_without_frame_index: frozenset[str]
+    unchosen_animation_name: str | None = None
     game_tables: MappingProxyType[str, Any]
     # The text itself, one string every sprite of the compile shares: a save to a new file keeps
     # its comments

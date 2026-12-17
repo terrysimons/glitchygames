@@ -7,7 +7,7 @@ import contextlib
 import multiprocessing
 import signal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 import pygame
 
@@ -126,6 +126,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     # Set your game name/version here.
     NAME = 'Bitmappy'
     VERSION = '1.0'
+    # A turn of the wheel is no click: it ended a stroke and committed a name being typed
+    # (bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md)
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = False
 
     def update_ai_sprite_position(self) -> None:
         """Update AI sprite positioning when canvas changes (a load or a new canvas)."""
@@ -335,6 +338,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
 
         fresh_sprite.animation_data['default'] = [fresh_frame]
+        # Nobody chose it: until a rename, one frame of it is saved as a still picture
+        fresh_sprite.unchosen_animation_name = 'default'
         fresh_sprite.frame_manager.current_animation = 'default'
         fresh_sprite.frame_manager.current_frame = 0
 
@@ -450,7 +455,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def on_new_canvas_dialog_event(self: Self, event: events.HashableEvent) -> None:  # ruff: ignore[unused-method-argument]
         """Handle the new canvas dialog event."""
         # Create a fresh dialog scene each time
-        new_canvas_dialog_scene = NewCanvasDialogScene(options=self.options, previous_scene=self)
+        new_canvas_dialog_scene = NewCanvasDialogScene(
+            options=self.options, previous_scene=self, on_new_canvas=self.on_new_file_event
+        )
         # Set the dialog's background to the screenshot
         new_canvas_dialog_scene.background = self.screenshot
         self.next_scene = new_canvas_dialog_scene
@@ -471,11 +478,40 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             )
             return
         # Create a fresh dialog scene each time
-        load_dialog_scene = LoadDialogScene(options=self.options, previous_scene=self)
+        load_dialog_scene = LoadDialogScene(
+            options=self.options, previous_scene=self, on_load=self.load_named_file
+        )
         # Set the dialog's background to the screenshot
         load_dialog_scene.background = self.screenshot
         self.next_scene = load_dialog_scene
         self.dirty = 1
+
+    def load_named_file(self: Self, file_name: str) -> None:
+        """Load the file named in the Load dialog into the canvas.
+
+        Args:
+            file_name: The file's path.
+
+        """
+        self.canvas.on_load_file_event(file_name)
+
+    def save_to_named_file(self: Self, file_name: str) -> None:
+        """Save the canvas to the file named in the Save dialog, which reports what it raises.
+
+        Args:
+            file_name: The file's path.
+
+        """
+        self.canvas.on_save_file_event(file_name)
+
+    def show_save_error(self: Self, message: str) -> None:
+        """Show why a save failed in the debug text box, where a load error shows too.
+
+        Args:
+            message: The message.
+
+        """
+        self.debug_text.text = message
 
     def load_opened_file(self: Self, path: Path) -> None:
         """Load a file the player opened through the installed user files into the canvas.
@@ -504,7 +540,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Create a fresh dialog scene each time. The drawing counts as saved only once the dialog
         # says the whole save worked: written and, in a browser, handed to the player
         save_dialog_scene = SaveDialogScene(
-            options=self.options, previous_scene=self, on_saved=self.remember_content_as_saved
+            options=self.options,
+            previous_scene=self,
+            on_save=self.save_to_named_file,
+            on_saved=self.remember_content_as_saved,
+            on_error=self.show_save_error,
         )
         # Set the dialog's background to the screenshot
         save_dialog_scene.background = self.screenshot
@@ -783,6 +823,13 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         for sprite in self.all_sprites:
             if sprite.visible and sprite.rect.collidepoint(event.pos):
                 sprite.on_mouse_button_up_event(event)
+
+    @override
+    def on_mouse_wheel_event(self: Self, event: events.MouseWheelEvent) -> None:
+        """Ignore a turn of the wheel: the film strips scroll with their arrows and a drag.
+
+        The press and release pygame sends with it never come (WHEEL_NOTCHES_ARE_CLICKS).
+        """
 
     @override
     def on_mouse_drag_event(self: Self, event: events.MouseMotionEvent, trigger: object) -> None:
@@ -1290,7 +1337,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         """
         save_dialog_scene = SaveDialogScene(
-            options=self.options, previous_scene=self, on_saved=self._remember_saved_then_quit
+            options=self.options,
+            previous_scene=self,
+            on_save=self.save_to_named_file,
+            on_saved=self._remember_saved_then_quit,
+            on_error=self.show_save_error,
         )
         save_dialog_scene.background = self.screenshot
         return save_dialog_scene
