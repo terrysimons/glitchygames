@@ -56,6 +56,7 @@ from glitchygames.ui.dialogs import (
     ConfirmationDialogScene,
     DeleteAnimationDialogScene,
     DeleteFrameDialogScene,
+    NewCanvasDialogScene,
 )
 
 
@@ -4795,6 +4796,82 @@ class TestTheNewDialogSaysWhyASizeIsRefused:
             assert 'too large' in message
             assert 'e.g. 32x32' in message
             assert _debug_box_screen_digest(editor) != before
+
+
+class TestTheNewDialogMakesTheCanvas:
+    """File > New, opened and confirmed as the user does it, reaches the canvas."""
+
+    @pytest.mark.draws_frames
+    def test_a_confirmed_size_is_the_canvass_size(self):
+        """A size typed in the dialog and its Create clicked: the canvas has that size."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            size_before = (editor.scene.canvas.pixels_across, editor.scene.canvas.pixels_tall)
+            editor.scene.on_new_canvas_dialog_event(pygame.event.Event(pygame.USEREVENT))
+            editor.settle()
+            new_canvas_dialog = editor.manager.active_scene
+            assert isinstance(new_canvas_dialog, NewCanvasDialogScene)
+            new_canvas_dialog.dialog.input_box.text = '8x12'
+
+            editor.click(new_canvas_dialog.dialog.confirm_button.rect.center)
+            editor.settle()
+
+            assert size_before != (8, 12)
+            assert editor.manager.active_scene is editor.scene
+            canvas = editor.scene.canvas
+            assert (canvas.pixels_across, canvas.pixels_tall) == (8, 12)
+
+
+def _wheel_turn_events(*, position: tuple[int, int], button: int) -> list[pygame.event.Event]:
+    """What SDL posts for one notch of the wheel: the turn, and a press and release of 4 or 5.
+
+    Returns:
+        list[pygame.event.Event]: The events, in order.
+
+    """
+    return [
+        pygame.event.Event(
+            pygame.MOUSEWHEEL,
+            x=0,
+            y=1 if button == pygame.BUTTON_WHEELUP else -1,
+            flipped=False,
+            which=0,
+            precise_x=0.0,
+            precise_y=0.0,
+            touch=False,
+        ),
+        pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=button),
+        pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=button),
+    ]
+
+
+@pytest.mark.draws_frames
+class TestTheEditorIgnoresTheWheel:
+    """The editor says it has no use for the wheel, so --no-unhandled-events never raises on it.
+
+    The harness turns the flag on for every running editor (tests/unhandled_events_raise.py).
+    """
+
+    @pytest.mark.parametrize(
+        'button', [pygame.BUTTON_WHEELUP, pygame.BUTTON_WHEELDOWN], ids=['up', 'down']
+    )
+    @pytest.mark.parametrize('event_index', [0, 1, 2], ids=['turn', 'press', 'release'])
+    def test_each_event_of_a_notch_over_the_canvas_changes_nothing(self, button, event_index):
+        """Each event alone: nothing raises, and the drawing and the undo history are as before."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            assert editor.scene.options['no_unhandled_events'] is True
+            position = editor.canvas_point(x=1, y=1)
+            before = editor.state()
+            undo_steps_before = editor.undo_steps()
+
+            editor.run_frame(_wheel_turn_events(position=position, button=button)[event_index])
+            editor.settle()
+
+            assert editor.manager.active_scene is editor.scene
+            assert editor.state() == before
+            assert editor.undo_steps() == undo_steps_before
 
 
 # The Bitmappy modules not yet free of getattr (the probe with a default, which hid a misspelled

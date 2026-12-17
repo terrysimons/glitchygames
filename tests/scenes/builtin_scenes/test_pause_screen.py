@@ -2571,6 +2571,41 @@ class ClickableGame(HeldInputGame):
         Scene.on_left_mouse_button_up_event(self, event)
 
 
+class AnyReleaseTouchableSprite(Sprite):
+    """A sprite that lists the releases it gets through the handler every button shares."""
+
+    def __init__(self: Self, **kwargs: Any) -> None:
+        """Make the sprite, with no release handed to it."""
+        super().__init__(**kwargs)
+        self.releases: list[int] = []
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the release."""
+        self.releases.append(event.button)
+
+
+class AnyButtonClickableGame(HeldInputGame):
+    """A game whose releases go on to the base scene's handler for any button.
+
+    The left button's own handler keeps the release (HeldInputGame's), so the base scene's generic
+    one hit-tests it itself.
+    """
+
+    def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
+        """Put a touchable sprite under the mouse's corner."""
+        super().__init__(options=options)
+        self.touchable = AnyReleaseTouchableSprite(
+            x=0, y=0, width=8, height=8, groups=self.all_sprites
+        )
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the release, then hand it to the base scene."""
+        super().on_mouse_button_up_event(event)
+        Scene.on_mouse_button_up_event(self, event)
+
+
 # Each way a takeover can start other than next_scene: a direct switch, and a transition
 def _switch_to_pause_screen(scene_manager: GoldenTraceSceneManager, game: HeldInputGame) -> None:
     scene_manager.switch_to_scene(PauseScene(options=game.options))
@@ -2836,6 +2871,33 @@ class TestTheHandBackDelivery:
         assert 1 not in game.mouse_buttons_held
         assert game.mouse_releases_by_handler[-2:] == [('left', 1), ('generic', 1)]
         assert game.touchable.releases == [1]
+
+    @pytest.mark.draws_frames
+    @pytest.mark.unhandled_events_allowed(
+        reason='with the flag a kept release raises, as no sprite gets it; this is who gets it'
+    )
+    @pytest.mark.parametrize('button', [1, 6], ids=['left', 'extra-button'])
+    def test_the_generic_handler_does_not_hit_test_a_kept_release_either(
+        self, isolated_scene_manager, button
+    ):
+        """The same ruling for ``Scene.on_mouse_button_up_event``: no sprite gets the release."""
+        game = _start_held_input_game(isolated_scene_manager, game_class=AnyButtonClickableGame)
+        assert isinstance(game, AnyButtonClickableGame)
+        # Live, a release over the sprite reaches it: the hit test can be seen
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN, button=button))
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP, button=button))
+        if game.touchable.releases != [button]:
+            pytest.fail(f'A live release never reached the sprite: {game.touchable.releases}')
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN, button=button))
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP, button=button))
+        _resume_from_the_pause_screen(isolated_scene_manager, isolated_scene_manager.active_scene)
+        step(isolated_scene_manager)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        releases_told = [told for told in game.mouse_releases_by_handler if told[0] == 'generic']
+        assert releases_told == [('generic', button)] * 2
+        assert game.touchable.releases == [button]
 
 
 # Each mouse button's own release handler, as the mouse manager calls it (none: only the generic)

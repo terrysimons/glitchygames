@@ -255,11 +255,31 @@ local branches are deleted. The decisions made on the way, for the record:
   typed name is lost: the box is gone from the screen, still holds the keys, and renames nothing.
   `FilmStripEventHandler.handle_keyboard_input` returns False for a key it does not use, so the editor
   goes on to its shortcuts.
-- **A plain scene raises on a mouse release over a text sprite under `--no-unhandled-events`**
-  (found 2026-12-16): `TextSprite` has no `on_mouse_button_up_event`, and `Scene` hands it the
-  release. The wheel's presses (buttons 4 and 5) raise in every scene without
-  `on_mouse_scroll_up_event`, Bitmappy's editor included. Off by default for players. The same class
-  as bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md.
+- ~~A plain scene raises on a mouse release under `--no-unhandled-events`, even one a widget took~~
+  Fixed 2026-12-16 (the owner's choice: `Scene` hands it to the sprites under it, and one over
+  nothing still raises): bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md.
+- ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed 2026-12-16
+  (`fix/plain-scenes-crash-on-dialogs-and-wheel`): the editor says it ignores the wheel (the turn,
+  and SDL's presses of buttons 4 and 5). The engine's own scenes already did; a game's plain scene
+  still raises, by design. `tests/ui/test_widgets.py` and `tests/sprites/test_sprite_events.py` hold
+  every widget and sprite class to taking a press, its release and the wheel.
+- **A wheel notch in Bitmappy acts as a mouse release** (found 2026-12-16, reproduced): SDL also
+  sends a notch as a press and release of button 4 or 5, and `BitmapEditorScene.on_mouse_button_up_event`
+  does not look at the button. A notch during a stroke splits it into two undo steps, and one over
+  the prompt box gives the box the keyboard focus. Fix: act on the left button's release only.
+- **The wheel never scrolls a `MultiLineTextBox`** (found 2026-12-16): the box has
+  `on_mouse_wheel_event`, but no scene hands a sprite the wheel, so Bitmappy's prompt box scrolls
+  only with its scrollbar. Decide whether the editor should hand it on, instead of ignoring the wheel.
+- **A widget pressed and let go elsewhere stays dragging or pressed** (found 2026-12-16 in review;
+  older than that day's release change): a scene hands a release only to the sprites under it, so the
+  pressed widget never learns of it. A `SliderSprite` goes on dragging (a later move over it changed
+  its value from 13 to 196), and so does a `MultiLineTextBox`'s scrollbar; a button and a text box stay
+  drawn pressed. Decide whether a scene should also tell the sprites that got the press.
+- **A mouse release or drag over a replay's ghost raises `AttributeError`** (found 2026-12-16, with
+  `--no-unhandled-events` or not): `GhostSprite` is a plain pygame sprite with no event handlers, and
+  `Scene`'s handlers for the left and middle buttons' releases and for drags call them unguarded (the
+  right button's release and the drops are written the same way; not run). Only
+  `Scene.on_mouse_button_up_event` skips such a sprite.
 - **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
@@ -480,7 +500,7 @@ local branches are deleted. The decisions made on the way, for the record:
 | CoreAudio flake: `AudioQueueStart -66681` stalled two of three full `uv run pytest` runs on the native (cocoa + coreaudio) driver on 2026-11-11, in `test_crt_power_on_sound` and `test_sound_cache`; the named tests pass alone | `tests/` (native driver child run), SDL's coreaudio driver | Found during Arcade sub-plan 2's verification. Same error as BUGS.md #266 (a held audio device), but no orphaned process was found this time; find what holds or starves the device under the full parallel run. |
 | ~~The channel-fade device tests' live recordings can merge two trials under load: `test_the_crt_skip_fade_on_the_device_is_a_plateau_or_two_then_a_halt` failed `assert 5 == 6` (`len(recorded_trials) == TRIAL_COUNT`) on CircleCI's Windows job for #179, 2026-11-11; the bus-fade test has the same check~~ | `tests/audio/test_channel_fades.py` (the `recordings` fixture, `trial_chunks` in `tests/audio/channel_fade_analysis.py`) | The exact count is deliberate (a merged trial would be analysed as one), so the fix belongs in the recording, not the assertion: a gap between trials that survives a stalled real-time disk-driver run (longer, or detected by marker tones rather than silence length), or a re-record when the count is short. Present since the tests landed in #147; #179 loosened only the report test, whose subject is the report. **Done** 2026-11-13, after the bus-fade test failed the same way (CircleCI job 3303, Windows, `feat/instrument-catalog-batch-9`: trials 4 and 5 recorded as one 30-chunk trial; a re-run passed): `record` records a case again when a trial was lost, up to `RECORDING_ATTEMPTS` (3), and only a recording of every trial is moved into place; three short ones fail it naming each count. The exact count assertions stay. |
 | `TextSprite.update_text` renders with `FontManager.get_font()` and ignores `self.font`, so the `.font` Bitmappy sets on its slider labels does nothing | `src/glitchygames/ui/text_widgets.py` (`TextSprite.update_text`), Bitmappy's slider labels | Found in Arcade sub-plan 2 (Task 6, Bitmappy's demo). Use `self.font` when set, or stop setting it. |
-| The New Canvas, Load and Save dialogs call `on_new_file_event`, `canvas.on_load_file_event` and `canvas.on_save_file_event` on an untyped `previous_scene`, and Save looks up `debug_text` on it by name | `src/glitchygames/ui/dialogs.py` (`previous_scene: Any`) | Give each dialog a typed callback for its confirmed value (Save has `on_saved` already), as the sliders, the tab control and `MultiLineTextBox` have, and type `previous_scene` as `Scene`. Over any other scene they raise: bugs/2026-12-15-file-dialogs-raise-over-a-scene-without-a-canvas.md. Found 2026-12-15 in the widget callbacks review. |
+| ~~The New Canvas, Load and Save dialogs call `on_new_file_event`, `canvas.on_load_file_event` and `canvas.on_save_file_event` on an untyped `previous_scene`, and Save looks up `debug_text` on it by name~~ | `src/glitchygames/ui/dialogs.py` (`previous_scene: Any`) | Give each dialog a typed callback for its confirmed value (Save has `on_saved` already), as the sliders, the tab control and `MultiLineTextBox` have, and type `previous_scene` as `Scene`. Over any other scene they raise: bugs/2026-12-15-file-dialogs-raise-over-a-scene-without-a-canvas.md. Found 2026-12-15 in the widget callbacks review. **Done** 2026-12-16: typed callbacks (`on_new_canvas`, `on_load`, `on_save`, `on_error`). |
 | `sprite.callbacks` is an untyped dict keyed by handler names: a misspelled key is never called and nothing says so, and a dict with any key also stops the sprite's default handling of the mouse buttons it does not name | `src/glitchygames/sprites/sprite.py` (`callbacks: dict[str, Any]`), read there for four mouse events, in `ui/menus.py` (`on_menu_item_event`) and in Bitmappy's `pixel_sprite.py` (`on_pixel_update_event`); the dialogs' buttons are wired with it | Replace it with typed, keyword-only callbacks on the widgets that use it (`ButtonSprite` first). Found 2026-12-15 in the widget callbacks review. |
 | `MultiLineTextBox` never draws its selection and keeps it after typing, pasting, Backspace, a click or a new text, so a later Delete, Cut or Copy takes the wrong text | `src/glitchygames/ui/text_widgets.py` (`MultiLineTextBox`) | Draw the selection, replace it when typing or pasting, and clear it when the cursor moves or the text is assigned: bugs/2026-12-15-multi-line-text-box-keeps-a-stale-selection-it-never-draws.md. Found 2026-12-15 in the widget callbacks review. |
 | A click in a scrolled `MultiLineTextBox` puts the cursor too high by the lines scrolled | `src/glitchygames/ui/text_widgets.py` (`on_left_mouse_button_down_event`) | Add `scroll_offset` to the clicked line: bugs/2026-12-15-a-click-in-a-scrolled-multi-line-text-box-lands-on-the-wrong-line.md. Found 2026-12-15 in the widget callbacks review. |

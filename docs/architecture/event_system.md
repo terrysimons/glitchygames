@@ -949,7 +949,13 @@ manager sends every key press and release a second time as a chord), each with a
 (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Mouse, MIDI, stick and
 hat events stay strict: a game that ignores those may have a real gap, so it says so with a
 no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
-ignores their events that way). A game learns of devices from `on_input_device_added` and
+ignores their events that way, and Bitmappy's editor ignores the wheel). Every sprite has a silent
+handler for the whole mouse (`RootSprite`), so a widget never raises. `Scene` passes the presses,
+the releases, the drags and the drops on to the sprites under them, and reports a release over
+nothing. A release is hit-tested once for both its calls (the button's own handler, then
+`on_mouse_button_up_event`), so a widget a click opens does not get that click's release. A game
+with widgets still declares the motion and the wheel itself.
+A game learns of devices from `on_input_device_added` and
 `on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
 receives the event.
 
@@ -3326,7 +3332,9 @@ stateDiagram-v2
 
 Every transition goes through `SceneManager.switch_to_scene()`. Dialog scenes
 (`src/glitchygames/ui/dialogs.py`) store a reference to `previous_scene` so they can
-return to the editor when the user confirms or cancels. The SceneManager itself is one per engine context — there is only
+return to the editor when the user confirms or cancels. They ask nothing else of it: a confirmed
+value goes to the callback the dialog was given (`on_new_canvas`, `on_load`, `on_save`), so they work
+over any scene, and without a callback a confirm only closes the dialog. The SceneManager itself is one per engine context — there is only
 one `active_scene` at a time, and only that scene receives events.
 
 ## EVENT_HANDLERS Dict Construction

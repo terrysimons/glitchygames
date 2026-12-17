@@ -4112,6 +4112,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._keys_pressed_in_scene: set[int] = set()
         # The mouse press whose focus change is done (_settle_focus_once)
         self._press_with_settled_focus: events.MouseButtonEvent | None = None
+        # The release its button's own handler hit-tested, and the sprites under it, kept for the
+        # generic handler the same release goes to next (on_mouse_button_up_event)
+        self._release_handed_out: tuple[events.MouseButtonEvent, list[Any]] | None = None
         self._world_shake_warning_logged: bool = False
         # Logic seconds since this scene started (game_time); the scene manager adds each
         # frame's scene dt before dt_tick
@@ -4548,6 +4551,17 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             return []
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
         return self.sprites_at_position(pos=event_pos)
+
+    def _sprites_taking_button_release(self: Self, *, event: events.MouseButtonEvent) -> list[Any]:
+        """Return the sprites under a release, for its button's own handler, and remember them.
+
+        Returns:
+            The sprites at the release's position, or none.
+
+        """
+        sprites = self._sprites_under_release(event=event)
+        self._release_handed_out = (event, sprites)
+        return sprites
 
     def takes_wheel_notches_as_clicks(self: Self) -> bool:
         """Say whether this scene takes a wheel notch as a click, as the scene manager says it.
@@ -5132,6 +5146,44 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             sprite.on_right_mouse_drop_event(event, trigger)
 
     @override
+    def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
+        """Hand any button's release to the sprites under it, as a press is.
+
+        The mouse manager calls it after the left, middle or right button's own handler
+        (``on_left_mouse_button_up_event``, ...). Those two calls are one release, hit-tested once,
+        by the first: the second goes to the same sprites, without any that left the scene in
+        between. So a widget a button's callback opens under the pointer does not get the release
+        of the click that opened it, and a sprite that leaves as it takes the release has taken it.
+
+        The release is hit-tested here when the button's own handler did not do it: for any other
+        button (4 and 5 are the wheel's), and in a scene that overrides the button's handler
+        without calling ``Scene``'s. A widget such an override opens under the pointer is found.
+
+        A release over nothing goes on to the stub, which reports it: the mouse stays strict, so a
+        game that means to ignore it says so.
+
+        A scene that overrides this and calls it must not also hand the release to its sprites
+        itself, or they get it twice.
+
+        Args:
+            event (MouseButtonEvent): The event to handle.
+
+        """
+        # MOUSEBUTTONUP    pos, button
+        self.log.debug('%s: Mouse Button Up Event: %s', type(self), event)
+        handed_out, self._release_handed_out = self._release_handed_out, None
+        if handed_out is not None and handed_out[0] is event:
+            sprites = handed_out[1]
+        else:
+            sprites = self._sprites_under_release(event=event)
+        if not sprites:
+            super().on_mouse_button_up_event(event)
+            return
+        for sprite in [sprite for sprite in sprites if sprite in self.all_sprites]:
+            if hasattr(sprite, 'on_mouse_button_up_event'):
+                sprite.on_mouse_button_up_event(event)
+
+    @override
     def on_left_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
         """Handle left mouse button up events.
 
@@ -5141,7 +5193,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Left Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_under_release(event=event):
+        for sprite in self._sprites_taking_button_release(event=event):
             sprite.on_left_mouse_button_up_event(event)
 
     @override
@@ -5154,7 +5206,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Middle Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_under_release(event=event):
+        for sprite in self._sprites_taking_button_release(event=event):
             sprite.on_middle_mouse_button_up_event(event)
 
     @override
@@ -5167,7 +5219,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.info('%s: Right Mouse Button Up Event: %s', type(self), event)
-        for sprite in self._sprites_under_release(event=event):
+        for sprite in self._sprites_taking_button_release(event=event):
             sprite.on_right_mouse_button_up_event(event)
 
     @override

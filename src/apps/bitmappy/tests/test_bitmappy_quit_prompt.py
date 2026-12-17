@@ -575,6 +575,29 @@ class TestThePromptWithUnsavedChanges:
             assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == PAINT_COLOR
 
     @pytest.mark.draws_frames
+    @pytest.mark.expected_log('ERROR', SAVE_LOGGER, SAVE_FAILED_MESSAGE)
+    @pytest.mark.parametrize('opened_from', ['menu', 'quit prompt'])
+    def test_a_failed_save_says_why_in_the_debug_box(self, tmp_path, monkeypatch, opened_from):
+        """Either Save dialog the editor opens tells the user why nothing was saved."""
+        monkeypatch.chdir(tmp_path)
+        blocking_file = tmp_path / 'not-a-folder'
+        blocking_file.write_text('', encoding='utf-8')
+        with running_editor_manager() as manager:
+            editor = _painted(UndoingEditor(manager))
+            if opened_from == 'menu':
+                _open_the_save_dialog(editor)
+            else:
+                _request_quit(editor, 'escape')
+                _choose(editor, keys=[pygame.K_RETURN])
+
+            _confirm_the_save_dialog(editor, file_name='not-a-folder/face.toml')
+
+            assert editor.manager.active_scene is editor.scene
+            # The box wraps its text: compare the words
+            message = ' '.join(editor.scene.debug_text.text.split())
+            assert message.startswith('Error saving not-a-folder')
+
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('route', QUIT_ROUTES)
     def test_another_quit_while_the_prompt_is_open_keeps_it_open(self, route):
         """A second Esc, Q or window close does not quit without saving: the prompt stays."""
