@@ -3234,6 +3234,42 @@ class TestTheHandBackDelivery:
         assert scene.touchable.releases == [('left', 1), ('generic', 1)]
 
     @pytest.mark.draws_frames
+    def test_a_press_the_game_had_before_the_pause_is_let_go_of_to_its_sprite_after_the_resume(
+        self, isolated_scene_manager
+    ):
+        """Pressed on the game's sprite, paused, resumed, then let go of: the sprite gets it.
+
+        Not a lone release: the press was the game's, and a scene waiting behind a takeover keeps
+        its presses (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
+        Nothing raises under --no-unhandled-events, and the next click is the sprite's too.
+        """
+        game = _start_held_input_game(isolated_scene_manager, game_class=EveryReleaseCapturingGame)
+        if not isinstance(game, EveryReleaseCapturingGame):
+            pytest.fail(f'The game is a {type(game)}')
+        if game.options.get('no_unhandled_events') is not True:
+            pytest.fail('The game runs without --no-unhandled-events: nothing here could raise')
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+        _open_the_pause_screen(isolated_scene_manager, game)
+        _resume_from_the_pause_screen(
+            isolated_scene_manager, required(isolated_scene_manager.active_scene, what='pause')
+        )
+        step(isolated_scene_manager)
+        if isolated_scene_manager.active_scene is not game:
+            pytest.fail(f'The game was not resumed: {isolated_scene_manager.active_scene}')
+
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP))
+        let_go_of_held = list(game.touchable.releases)
+        step(
+            isolated_scene_manager,
+            _mouse_button(pygame.MOUSEBUTTONDOWN),
+            _mouse_button(pygame.MOUSEBUTTONUP),
+        )
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert let_go_of_held == [('left', 1), ('generic', 1)]
+        assert game.touchable.releases == [('left', 1), ('generic', 1)] * 2
+
+    @pytest.mark.draws_frames
     @pytest.mark.unhandled_events_allowed(
         reason='with the flag a kept release raises, as no sprite gets it; this is who gets it'
     )

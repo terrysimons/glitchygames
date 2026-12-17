@@ -263,6 +263,14 @@ local branches are deleted. The decisions made on the way, for the record:
   `switch_to_scene`, so the button is let go on the dialog. The release is kept for the scene, and at the
   hand-back `Scene.on_mouse_button_up_event` reports it as over nothing, since a kept release is not
   hit-tested. Off by default for players. Fix: don't report a kept release.
+  - The same with no dialog (found 2026-12-17 in the review of
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md; on main too): a press made
+    in the game and let go while the pause screen is up is a kept release. No sprite gets it, so at
+    the resume it falls to the stub and raises (`Scene._receive_kept_mouse_release` in
+    `src/glitchygames/scenes/scene.py`; `test_the_generic_handler_does_not_hit_test_a_kept_release_either`
+    in `tests/scenes/builtin_scenes/test_pause_screen.py` is marked `unhandled_events_allowed` for
+    it). Letting go during a pause is a normal player action, so a kept release should count as
+    consumed, as a lone release does (`Scene.release_is_lone`).
 - ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed
   2026-12-16: the editor says it ignores the wheel's turn, and is given no press of buttons 4 and 5
   (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). The engine's own scenes already did; a game's plain scene
