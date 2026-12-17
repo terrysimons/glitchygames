@@ -492,31 +492,41 @@ class TestEndToEnd:
         key_line = re.search(r'Fresh seed key: (?P<key>[0-9a-f]+) ', output)
         assert key_line is not None, output
         key = key_line['key']
-        command = f"pytest --fresh-seed-key={key} '{fresh_test}'"
+        command = f"pytest --no-cov --fresh-seed-key={key} '{fresh_test}'"
         # As regular expressions: fnmatch would read the node id's brackets as a set
         result.stdout.re_match_lines([
             rf'.*{re.escape(fresh_test)}: present 0 differs \(pixels\)',
             r'Replay a differing test with this comparison',
             rf'\s*{re.escape(command)}$',
         ])
-        compared_seeds = set(seeds_path.read_text(encoding='utf-8').split())
+        compared_seeds = seeds_path.read_text(encoding='utf-8').split()
         # The dummy run, the second run and both image re-runs: one game
-        assert len(compared_seeds) == 1
+        assert len(compared_seeds) == 4
+        assert len(set(compared_seeds)) == 1
         seeds_path.unlink()
 
-        # The repository's root conftest loads the seeds plugin (so its --fresh-seed-key); this
+        # The command as printed, so a comparison again (both drivers, the image re-runs); the
+        # repository's root conftest loads the seeds plugin (so its --fresh-seed-key), this
         # inner project's does not
         replay = inner_project.runpytest_subprocess(
             '-p',
             'glitchygames.testing.regressed_seeds',
-            DUMMY_ONLY_OPTION,
+            '--no-cov',
             f'--fresh-seed-key={key}',
             fresh_test,
             timeout=SUBPROCESS_TIMEOUT_SECONDS,
         )
 
+        # It differs again, as compared: the same game in every run, under the same key
+        assert replay.ret == pytest.ExitCode.TESTS_FAILED
         replay.assert_outcomes(passed=1)
-        assert set(seeds_path.read_text(encoding='utf-8').split()) == compared_seeds
+        assert seeds_path.read_text(encoding='utf-8').split() == compared_seeds
+        replay.stdout.re_match_lines([
+            rf'.*{re.escape(fresh_test)}: present 0 differs \(pixels\)',
+            rf'Fresh seed key: {key} ',
+            rf'\s*{re.escape(command)}$',
+            r'Re-run of 1 tests',
+        ])
 
     def test_a_failure_in_the_second_run_fails_this_run(self, inner_project):
         """A test failing only in the comparison's second run is listed, and fails the run."""

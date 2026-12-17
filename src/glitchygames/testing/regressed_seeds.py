@@ -200,7 +200,8 @@ def replay_lines(*, key: str, differing_nodeids: Sequence[str]) -> list[str]:
     only handle on its game. Its command plays it again (``--fresh-seed-key`` draws the same
     fresh seed from the key and the node id); a differing test without a fresh case replays
     the same way, the key changing nothing for it, since a node id does not say which tests
-    drew a fresh seed.
+    drew a fresh seed. ``--no-cov``: one test never reaches the suite's coverage floor, so the
+    command's exit status is the test's.
 
     Args:
         key: The comparison's fresh seed key.
@@ -214,7 +215,7 @@ def replay_lines(*, key: str, differing_nodeids: Sequence[str]) -> list[str]:
     if differing_nodeids:
         lines.append("Replay a differing test with this comparison's fresh seeds:")
         lines.extend(
-            f'  pytest {FRESH_SEED_KEY_OPTION}={key} {shlex.quote(nodeid)}'
+            f'  pytest --no-cov {FRESH_SEED_KEY_OPTION}={key} {shlex.quote(nodeid)}'
             for nodeid in sorted(set(differing_nodeids))
         )
     return lines
@@ -347,11 +348,12 @@ def pytest_runtest_makereport(
     """
     note = seed_report(item)
     raised = None if call.excinfo is None else call.excinfo.value
-    # An Exception, not pytest's outcomes (a skip, an xfail); once, should it be raised again
-    # (an exception has __notes__ only once a note was added)
+    # An Exception or pytest.fail's (a BaseException), not pytest's other outcomes (a skip, an
+    # xfail); once, should it be raised again (an exception has __notes__ only once a note was
+    # added)
     if (
         note is not None
-        and isinstance(raised, Exception)
+        and isinstance(raised, (Exception, pytest.fail.Exception))
         and not (hasattr(raised, '__notes__') and note in raised.__notes__)
     ):
         raised.add_note(note)

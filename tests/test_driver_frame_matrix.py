@@ -452,7 +452,7 @@ class TestSummary:
                 'Fresh seed key: 0123abcd (every run of this comparison)',
                 "Replay a differing test with this comparison's fresh seeds:",
                 *(
-                    f'  pytest --fresh-seed-key=0123abcd {shlex.quote(test.nodeid)}'
+                    f'  pytest --no-cov --fresh-seed-key=0123abcd {shlex.quote(test.nodeid)}'
                     for test in matrix.tests
                 ),
                 '',
@@ -506,7 +506,7 @@ class TestCommandLine:
         printed = capsys.readouterr().out
         assert printed.endswith(f'Report: {output / MATRIX_MARKDOWN_NAME}\n')
         assert 'Fresh seed key: 0123abcd (every run of this comparison)\n' in printed
-        assert f"  pytest --fresh-seed-key=0123abcd '{NODE_B}'\n" in printed
+        assert f"  pytest --no-cov --fresh-seed-key=0123abcd '{NODE_B}'\n" in printed
 
     def test_the_second_pass_compares_the_reruns(self, runs, reruns, tmp_path):
         output = tmp_path / 'report'

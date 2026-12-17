@@ -45,7 +45,8 @@
     compare-drivers` draws one per comparison and passes it as an option to every run, the
     re-runs and the Linux container's included (the container gets no host environment). Both
     summaries name the key and, for each differing test, the command replaying its game
-    (`pytest --fresh-seed-key=KEY 'NODE ID'`).
+    (`pytest --no-cov --fresh-seed-key=KEY 'NODE ID'`). Given a key, the local comparison keeps
+    it for all its runs and its summary (a replay shows the game it compared).
   - Moved to the helper: the pause screen, `tests/test_host.py`'s jitter test, the multi-line text
     box invariant, Bitmappy's random walks, the mascot demo's firefly and flight tests,
     `tests/lighting/test_distance.py` and `test_shape.py`, and Zombies' six seeded tests.
@@ -59,8 +60,9 @@
 - **Tests**: `TestEndToEnd::test_a_drawing_test_with_a_fresh_seed_plays_the_same_game_in_both_runs`
   in `tests/test_driver_comparison.py` (failed before the fix with `Driver differences: 1`);
   `TestEndToEnd::test_a_differing_fresh_case_names_the_command_that_replays_its_game` (the
-  printed command, run, draws the seed both runs drew); `tests/testing/test_regressed_seeds.py`
-  (the seed in the JUnit failure included); the key in every nox run and the matrix summary in
+  printed command, run as a comparison, plays the compared seed in both drivers' runs and both
+  image re-runs, and its summary keeps the key); `tests/testing/test_regressed_seeds.py` (the
+  seed in the JUnit failure, `pytest.fail`'s included); the key in every nox run and the matrix summary in
   `tests/test_ci_config.py` and `tests/test_driver_frame_matrix.py`.
 - **Test gap**: the comparison's own tests drew no seed, and the seeded tests were never run
   through a comparison of two processes; the nox matrix's dummy-against-dummy runs file a test

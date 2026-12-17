@@ -270,11 +270,14 @@ class TestReport:
                 from glitchygames.testing import regressed_seeds
 
 
-                @pytest.mark.parametrize('how', ['raises', 'asserts', 'noted', 'passes'])
+                @pytest.mark.parametrize('how', ['raises', 'asserts', 'fails', 'noted', 'passes'])
                 def test_seeded(how, request):
                     regressed_seeds.resolve_seed(5, node=request.node, saved_in='SAVED in here')
                     if how == 'raises':
                         raise RuntimeError('broke')
+                    if how == 'fails':
+                        # pytest.fail raises a BaseException, not an Exception
+                        pytest.fail('broke by pytest.fail')
                     if how == 'noted':
                         # Carrying the note already (raised again from an earlier phase)
                         error = RuntimeError('broke again')
@@ -288,14 +291,19 @@ class TestReport:
 
         result = pytester.runpytest_inprocess('-p', PLUGIN_MODULE, f'--junitxml={junit_path}')
 
-        result.assert_outcomes(passed=1, failed=3)
+        result.assert_outcomes(passed=1, failed=4)
         note = 'seed 5: save it SAVED in here, and keep it once the fix is in'
         # Read as text, one chunk per test case: no XML parser for one file this test wrote
         cases = {
             chunk.split(' name="', 1)[1].split('"', 1)[0]: chunk
             for chunk in junit_path.read_text(encoding='utf-8').split('<testcase ')[1:]
         }
-        for name in ('test_seeded[raises]', 'test_seeded[asserts]', 'test_seeded[noted]'):
+        for name in (
+            'test_seeded[raises]',
+            'test_seeded[asserts]',
+            'test_seeded[fails]',
+            'test_seeded[noted]',
+        ):
             assert '<failure' in cases[name], name
             # The failure's traceback holds it once, however the report is made (its message
             # attribute, the exception's text, holds it too)
@@ -327,6 +335,6 @@ class TestReplayLines:
         assert lines == [
             'Fresh seed key: 0123abcd (every run of this comparison)',
             "Replay a differing test with this comparison's fresh seeds:",
-            '  pytest --fresh-seed-key=0123abcd tests/test_a.py::test_plain',
-            "  pytest --fresh-seed-key=0123abcd 'tests/test_b.py::test_walk[random 1]'",
+            '  pytest --no-cov --fresh-seed-key=0123abcd tests/test_a.py::test_plain',
+            "  pytest --no-cov --fresh-seed-key=0123abcd 'tests/test_b.py::test_walk[random 1]'",
         ]
