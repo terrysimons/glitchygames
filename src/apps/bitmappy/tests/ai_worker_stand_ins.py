@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     from bitmappy.models import AIRequest, AIResponse
 
-# The loopback port of the test that stands in for the AI service (TestsServiceClient)
+# The loopback port of the test that stands in for the AI service (StandInServiceClient)
 SERVICE_PORT_ENVIRONMENT_VARIABLE = 'GLITCHYGAMES_TEST_AI_SERVICE_PORT'
 # What the worker sends for each request it starts on
 ASKED = 'asked'
@@ -32,7 +32,7 @@ def read_nothing(_request_queue: object, _response_queue: object) -> None:
     threading.Event().wait()
 
 
-class TestsServiceClient:
+class StandInServiceClient:
     """An AI client whose service is the test, over one loopback connection.
 
     It sends the worker's process id as it connects, and ``ASKED`` for each request, then waits
@@ -74,10 +74,10 @@ def run_with_the_test_as_its_service(
     request_queue: multiprocessing.Queue[AIRequest | None],
     response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
 ) -> None:
-    """Run the real worker, whose AI client asks the test (TestsServiceClient)."""
+    """Run the real worker, whose AI client asks the test (StandInServiceClient)."""
 
-    def connect_to_the_test(_log: logging.Logger) -> TestsServiceClient:
-        return TestsServiceClient()
+    def connect_to_the_test(_log: logging.Logger) -> StandInServiceClient:
+        return StandInServiceClient()
 
     with pytest.MonkeyPatch.context() as patches:
         patches.setattr(ai_worker, '_initialize_ai_client', connect_to_the_test)
