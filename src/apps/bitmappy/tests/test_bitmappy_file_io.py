@@ -965,16 +965,18 @@ def _open_from_the_browser(editor: UndoingEditor, path: Path) -> None:
     The click is posted as the player's input; the picker's answer is its own callback, called
     between frames as the browser calls it.
     """
-    from glitchygames.user_files import install_user_files
+    from glitchygames.user_files import install_user_files, installed_user_files
 
     picker = _BrowserFilePicker()
+    installed_before = installed_user_files()
     install_user_files(user_files=picker)
     try:
         _click_the_menu_item(editor, 'Load')
         ((_extensions, on_opened, _on_failed),) = picker.open_requests
         on_opened(path)
     finally:
-        install_user_files(user_files=None)
+        # Whatever was installed before comes back (None, the desktop's way, in these tests)
+        install_user_files(user_files=installed_before)
     editor.settle()
 
 
