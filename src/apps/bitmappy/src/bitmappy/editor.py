@@ -972,18 +972,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         super().cleanup()
 
     @override
-    def has_keyboard_focus(self) -> bool:
-        """Whether something has the keyboard focus: a film strip's rename box is not a sprite.
-
-        Returns:
-            bool: True while a sprite has the focus or an animation is being renamed.
-
-        """
-        return super().has_keyboard_focus() or any(
-            film_strip.editing_animation is not None for film_strip in self.film_strips.values()
-        )
-
-    @override
     def on_key_up_event(self, event: events.KeyEvent) -> None:
         """Handle key release events.
 

@@ -1137,6 +1137,28 @@ class TestATypedValueInAnyScene:
             assert [sprite for sprite in scene.all_sprites if sprite.is_active] == [box]
             scene.notes.deactivate()
 
+    @pytest.mark.parametrize('ending', ['Enter', 'Escape'])
+    def test_a_press_in_the_box_being_edited_keeps_what_was_typed(self, ending):
+        """Each press in the box started the edit again, with no text."""
+        with golden_game(scene_class=_SlidersGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SlidersGame)
+            scene.red.value = 9
+            _type_in_red(manager, '20')
+
+            _post_press(manager, scene.red.text_sprite.rect.center)
+
+            assert (scene.red.text_sprite.is_active, scene.red.text_sprite.text) == (True, '20')
+            assert scene.changes == []
+            _post_key(manager, pygame.K_0, unicode='0')
+            if ending == 'Enter':
+                _post_key(manager, pygame.K_RETURN, unicode='\r')
+            else:
+                _post_key(manager, pygame.K_ESCAPE, unicode='\x1b')
+            assert scene.red.value == (200 if ending == 'Enter' else 9)
+            assert scene.red.text_sprite.text == str(scene.red.value)
+            assert scene.changes == ([('R', 200)] if ending == 'Enter' else [])
+
     @pytest.mark.parametrize('box', ['red', 'notes'])
     def test_escape_cancels_the_edit_and_the_next_one_quits(self, box):
         """Escape in a box is the box's; with nothing focused it quits the game, as always.

@@ -557,6 +557,13 @@ flowchart LR
     STACK_R -->|"Ctrl+Y / Ctrl+Shift+Z: the step undone last"| STACK_U
 ```
 
+A click on an animation's name on its film strip opens its rename box. Enter renames the animation,
+and so does a press anywhere else, which then does its own work (paints, selects, opens a menu) as a
+step of its own; Escape cancels. An empty, unchanged or used name closes the box and renames nothing.
+A click on the name being typed, or in a slider's box being edited, keeps what was typed. The strip's
+sprite has the keyboard focus while the box is open (docs/architecture/event_system.md, "A press takes
+the keyboard focus").
+
 One user action is one undo step. Adding, deleting or renaming an animation, and adding or
 deleting a frame, select a frame as part of themselves: they run inside
 `BitmapEditorScene.selection_not_recorded()`, so the canvas records no selection step of its own,

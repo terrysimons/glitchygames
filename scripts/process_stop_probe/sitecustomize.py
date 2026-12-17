@@ -21,6 +21,15 @@ events instead: every process that can send one is a Python process of the run. 
 Without ``PROCESS_STOP_PROBE_LOG`` it does nothing. Used by
 ``scripts/reproduce_process_stop_under_load.py``
 (bugs/2026-11-20-process-stop-tests-failed-under-load.md).
+
+Each Python-level handler is installed inside a ``LoggedHandler``, SIGINT's own from the start, and
+one read back (``signal.getsignal``) and put back is the same object: the test harness puts every
+handler back after each test and fails a test that leaves another one. But what is read back is the
+wrapper, so code that compares it with a handler named in the code is told they differ, whichever
+handler that is. ``asyncio.run`` asks so about ``signal.default_int_handler``, so in a probed
+process it does not put its own Ctrl-C handling in place (KeyboardInterrupt is raised where the code
+is, instead of the main task being cancelled). The tests that fail under the probe for this are
+named in bugs/2026-12-15-the-process-stop-probe-fails-every-test-of-its-rounds.md.
 """
 
 from __future__ import annotations
@@ -48,6 +57,54 @@ SENDER_STACK_DEPTH = 6
 COMMAND_WORDS = 12
 
 
+class LoggedHandler:
+    """A signal handler that logs each signal it receives, then does what the one inside does."""
+
+    def __init__(
+        self, *, handler: Callable[[int, FrameType | None], Any], record: Callable[..., None]
+    ) -> None:
+        """Keep the handler and the probe's way to log an event."""
+        self.handler = handler
+        self.record = record
+
+    def __call__(self, received: int, frame: FrameType | None, /) -> object:
+        """Log the receipt and call the handler.
+
+        Returns:
+            What the handler returns (Python ignores it).
+
+        """
+        self.record('receive', signal=received, handler=repr(self.handler))
+        return self.handler(received, frame)
+
+
+def _log_handlers(*, record: Callable[..., None]) -> None:
+    """Wrap ``signal.signal``, so each handler it installs logs its receipts, and SIGINT's own.
+
+    Args:
+        record: Logs an event: its kind, then its fields by keyword.
+
+    """
+    original_signal = signal.signal
+
+    def install_handler(signal_number: int, handler: SignalHandler, /) -> SignalHandler:
+        # One put back is installed as it is: the same object, never a wrapper in a wrapper
+        put_back = isinstance(handler, LoggedHandler)
+        shown = handler.handler if put_back else handler
+        record('handler', signal=int(signal_number), handler=repr(shown))
+        if callable(handler) and not put_back:
+            handler = LoggedHandler(handler=handler, record=record)
+        return original_signal(signal_number, handler)
+
+    # Through the module's namespace, as _install replaces os.kill
+    signal.__dict__['signal'] = install_handler
+    # Python's own handler, installed before this ran: the first one put back is then a wrapper too.
+    # An ignored SIGINT (a shell's ``cmd &``) has no handler, and stays ignored
+    sigint_handler = signal.getsignal(signal.SIGINT)
+    if callable(sigint_handler):
+        original_signal(signal.SIGINT, LoggedHandler(handler=sigint_handler, record=record))
+
+
 def _install(*, log_path: str) -> None:
     """Wrap the signal functions and log this process's start and exit.
 
@@ -67,7 +124,6 @@ def _install(*, log_path: str) -> None:
 
     original_kill = os.kill
     original_killpg = os.killpg
-    original_signal = signal.signal
 
     def kill(pid: int, signal_number: int, /) -> None:
         # Logged before the call, so the send is never after the receipt it caused
@@ -86,23 +142,10 @@ def _install(*, log_path: str) -> None:
             record('send-failed', call='killpg', target=group, error=type(error).__name__)
             raise
 
-    def install_handler(signal_number: int, handler: SignalHandler, /) -> SignalHandler:
-        record('handler', signal=int(signal_number), handler=repr(handler))
-        if not callable(handler):
-            return original_signal(signal_number, handler)
-        inner = handler
-
-        def logged(received: int, frame: FrameType | None, /) -> object:
-            record('receive', signal=received, handler=repr(inner))
-            return inner(received, frame)
-
-        return original_signal(signal_number, logged)
-
     # Through the modules' namespaces: a type checker reads a plain assignment as replacing a
     # function with another of a different declared type, which this deliberately does
     os.__dict__['kill'] = kill
     os.__dict__['killpg'] = killpg
-    signal.__dict__['signal'] = install_handler
     record(
         'start',
         parent=os.getppid(),
@@ -112,6 +155,7 @@ def _install(*, log_path: str) -> None:
         command=sys.orig_argv[:COMMAND_WORDS],
     )
     atexit.register(lambda: record('exit'))
+    _log_handlers(record=record)
 
 
 if sys.platform != 'win32' and os.environ.get(PROBE_LOG_VARIABLE):
