@@ -1123,7 +1123,7 @@ Button-specific variants are generated for the left, middle and right buttons
 
 pygame sends each notch of the wheel twice: as a `MOUSEWHEEL` (`on_mouse_wheel_event`), and as a press
 and release of button 4 (up) or 5 (down). By default a scene gets both, so a notch is also a click to
-every handler that takes any button. A scene with `WHEEL_NOTCHES_ARE_CLICKS = False` gets the
+every handler that takes any button (but over a sprite that takes the wheel: see below). A scene with `WHEEL_NOTCHES_ARE_CLICKS = False` gets the
 `MOUSEWHEEL` alone: the mouse manager drops the press and release before any handler
 (`on_mouse_scroll_up_event` and `on_mouse_scroll_down_event` included), so a notch ends no drag and
 takes no focus. Bitmappy's editor and the engine's dialogs (`glitchygames.ui.dialogs`) say so
@@ -1138,8 +1138,10 @@ let go nowhere.
 `TAKES_MOUSE_WHEEL = True` (`RootSprite`'s is False; `MultiLineTextBox`'s is True). The mouse manager
 gives a `MOUSEWHEEL` to the `on_mouse_wheel_event` of the topmost shown such sprite at the frame's mouse
 position (`sprite_taking_the_wheel`), whether or not it has the keyboard focus, and then not to the
-scene, nor the same notch's `on_mouse_scroll_up_event` or `on_mouse_scroll_down_event`. The scene gets
-every other turn. So a scene writes nothing for its text boxes to scroll, must not pass the wheel on to
+scene. Nor does the scene get the same notch's press and release of button 4 or 5, whatever its
+`WHEEL_NOTCHES_ARE_CLICKS`: no `on_mouse_button_down_event`, `on_mouse_scroll_up_event` or
+`on_mouse_scroll_down_event`, so scrolling one box moves no focus from another being edited. The scene
+gets every other turn. So a scene writes nothing for its text boxes to scroll, must not pass the wheel on to
 them itself, and its own use of the wheel (a zoom) stops over a box, at the ends of the box's text too.
 Sprites that do not scroll are looked through, so a game's own pointer sprite, or a panel drawn over a
 box, does not stop the box from scrolling. A panel or popup that must stop it sets `TAKES_MOUSE_WHEEL = True`

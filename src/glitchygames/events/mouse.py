@@ -67,10 +67,14 @@ class MouseEventManager(ResourceManager):
             self.proxies = [self.game, pygame.mouse]
 
         def _is_notch_the_scene_ignores(self: Self, *, event: MouseButtonEvent) -> bool:
-            """Whether a press or release is a wheel notch, for a scene that takes it as no click.
+            """Whether a press or release is a wheel notch the scene must not get.
 
             The one place ``Scene.WHEEL_NOTCHES_ARE_CLICKS`` is asked: such a scene gets no press,
-            release, drag or drop of buttons 4 and 5, and a drag it has going on stays one.
+            release, drag or drop of buttons 4 and 5, and a drag it has going on stays one. Nor
+            does any scene get the notch over a sprite that takes the wheel (``TAKES_MOUSE_WHEEL``):
+            the notch is that sprite's, so it moves no focus and scrolls nothing of the scene's.
+            Both halves of a notch go by the frame's pointer, as its turn has no position of its
+            own: one notch never reaches both a sprite and the scene, nor neither.
 
             Args:
                 event: The press or release.
@@ -79,9 +83,13 @@ class MouseEventManager(ResourceManager):
                 bool: True when the active scene must not get it.
 
             """
-            return event.button in MOUSE_WHEEL_BUTTONS and self.game.withholds_wheel_notch(
-                event=event
-            )
+            if event.button not in MOUSE_WHEEL_BUTTONS:
+                return False
+            # Asked first: a release it withholds from a takeover is kept for the scene behind
+            if self.game.withholds_wheel_notch(event=event):
+                return True
+            position = current_input().mouse_position
+            return sprite_taking_the_wheel(self.game, position=position) is not None
 
         @override
         def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:
@@ -441,11 +449,7 @@ class MouseEventManager(ResourceManager):
                 event (MouseButtonEvent): The event to handle.
 
             """
-            # The same notch comes as a MOUSEWHEEL too, which a sprite that scrolls takes. Both
-            # halves go by the frame's pointer (the turn has no position of its own), so a notch
-            # never scrolls both the sprite and the scene, nor neither
-            if sprite_taking_the_wheel(self.game, position=current_input().mouse_position) is None:
-                self.game.on_mouse_scroll_down_event(event)
+            self.game.on_mouse_scroll_down_event(event)
 
         @override
         def on_mouse_scroll_up_event(self: Self, event: MouseButtonEvent) -> None:
@@ -455,11 +459,7 @@ class MouseEventManager(ResourceManager):
                 event (MouseButtonEvent): The event to handle.
 
             """
-            # The same notch comes as a MOUSEWHEEL too, which a sprite that scrolls takes. Both
-            # halves go by the frame's pointer (the turn has no position of its own), so a notch
-            # never scrolls both the sprite and the scene, nor neither
-            if sprite_taking_the_wheel(self.game, position=current_input().mouse_position) is None:
-                self.game.on_mouse_scroll_up_event(event)
+            self.game.on_mouse_scroll_up_event(event)
 
         @override
         def on_mouse_wheel_event(self: Self, event: MouseWheelEvent) -> None:

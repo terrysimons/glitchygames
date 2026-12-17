@@ -36,8 +36,8 @@ class RootSprite(MouseEvents, KeyboardEvents, SpriteInterface, pygame.sprite.Dir
 
     log = LOG
     # Whether a turn of the wheel over this sprite is its own: the mouse manager then gives it to
-    # the sprite's on_mouse_wheel_event and not to the scene (events/mouse.py). A sprite that
-    # scrolls says True
+    # the sprite's on_mouse_wheel_event and not to the scene, nor the notch's press and release of
+    # button 4 or 5 (events/mouse.py). A sprite that scrolls says True
     TAKES_MOUSE_WHEEL: ClassVar[bool] = False
 
     # Override pygame's optional property typing — GlitchyGames sprites always

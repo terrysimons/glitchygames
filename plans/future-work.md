@@ -270,14 +270,16 @@ local branches are deleted. The decisions made on the way, for the record:
   every widget and sprite class to taking a press, its release and the wheel.
 - ~~A wheel notch in Bitmappy acts as a mouse release~~ Fixed 2026-12-16
   (`Scene.WHEEL_NOTCHES_ARE_CLICKS`): bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md.
-- **The wheel never scrolls a `MultiLineTextBox`** (found 2026-12-16): the box has
-  `on_mouse_wheel_event`, but no scene hands a sprite the wheel, so Bitmappy's prompt box scrolls
-  only with its scrollbar. Decide whether the editor should hand it on, instead of ignoring the wheel.
+- ~~**The wheel never scrolls a `MultiLineTextBox`**~~ Fixed 2026-12-16: the mouse manager gives the
+  turn to the box under the pointer in every scene (`TAKES_MOUSE_WHEEL`), and its notch's press and
+  release reach no scene: bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md.
 - **A widget pressed and let go elsewhere stays dragging or pressed** (found 2026-12-16 in review;
   older than that day's release change): a scene hands a release only to the sprites under it, so the
   pressed widget never learns of it. A `SliderSprite` goes on dragging (a later move over it changed
   its value from 13 to 196), and so does a `MultiLineTextBox`'s scrollbar; a button and a text box stay
-  drawn pressed. Decide whether a scene should also tell the sprites that got the press.
+  drawn pressed. Decide whether a scene should also tell the sprites that got the press. The
+  `MultiLineTextBox`'s scrollbar now ends its drag at the next motion with the left button up
+  (bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md); the rest is open.
 - **A mouse release or drag over a replay's ghost raises `AttributeError`** (found 2026-12-16, with
   `--no-unhandled-events` or not): `GhostSprite` is a plain pygame sprite with no event handlers, and
   `Scene`'s handlers for the left and middle buttons' releases and for drags call them unguarded (the

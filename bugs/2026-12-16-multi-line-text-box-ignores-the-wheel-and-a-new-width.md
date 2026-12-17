@@ -52,6 +52,11 @@
   (`docs/architecture/event_system.md`, with a test); a thumb let go of outside the box stops
   dragging at the next motion with the left button up (it dragged the view again as the pointer
   next passed over the box); a font changed in place is not seen, which the class docstring says.
+- **After #407**: a notch's press and release over a sprite that takes the wheel reach no scene
+  either (`_is_notch_the_scene_ignores` asks `sprite_taking_the_wheel`), whatever the scene's
+  `WHEEL_NOTCHES_ARE_CLICKS`. Before, in a scene that takes notches as clicks (the default), the press
+  reached `Scene.on_mouse_button_down_event`, so scrolling a chat log ended editing in the entry box
+  below it and its selection. The scroll handlers' own checks went, as no such press reaches them.
 - **Left open** (plans/future-work.md): the scrollbar covers the ends of long lines, as the text wraps
   to the box's whole width.
 - **Reporter**: The review of

@@ -5145,9 +5145,15 @@ class TestEveryWidgetTakesTheWholeMouse:
     @pytest.mark.parametrize('button', MOUSE_BUTTONS.values(), ids=MOUSE_BUTTONS.keys())
     @pytest.mark.parametrize('widget_name', WIDGET_BUILDERS)
     def test_a_press_its_release_and_the_wheel_raise_nothing(self, widget_name, button, mocker):
-        """Real events through the real frame loop: the widget under the pointer gets each."""
+        """Real events through the real frame loop: the widget under the pointer gets each.
+
+        But for a widget that takes the wheel (``TAKES_MOUSE_WHEEL``): a notch's press and release
+        are its turn's, so they reach nobody.
+        """
         from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
 
+        # The pointer is where the events are, as on a real display
+        mocker.patch('pygame.mouse.get_pos', return_value=POINT_OVER_EVERY_WIDGET)
         with golden_game(scene_class=_SceneHandingOverTheWheel, random_seed=1) as manager:
             scene = manager.active_scene
             assert isinstance(scene, _SceneHandingOverTheWheel)
@@ -5171,4 +5177,5 @@ class TestEveryWidgetTakesTheWholeMouse:
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
 
-            assert (press.call_count, release.call_count, wheel.call_count) == (1, 1, 1)
+            clicks = 0 if widget.TAKES_MOUSE_WHEEL and button in {4, 5} else 1
+            assert (press.call_count, release.call_count, wheel.call_count) == (clicks, clicks, 1)

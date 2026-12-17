@@ -1799,13 +1799,14 @@ class TestTheWheelGoesToTheSpriteThatScrolls:
             pytest.param(MOUSE_WHEEL_SCROLL_DOWN, 'on_mouse_scroll_down_event', id='down'),
         ],
     )
-    def test_the_same_notch_as_a_button_is_no_scroll_of_the_scenes(
+    def test_the_same_notch_as_a_button_is_none_of_the_scenes(
         self, mouse_scene, button, handler_name
     ):
-        """Both halves of a notch go by the frame's pointer, as the turn has no position of its own.
+        """Neither its press nor its release: the notch is the sprite's, and moves no focus.
 
+        Both halves of a notch go by the frame's pointer, as the turn has no position of its own.
         The press's own position is the other side of the sprite's edge here: one notch must not
-        scroll the sprite and the scene both, nor neither.
+        reach the sprite and the scene both, nor neither.
         """
         ScrollingSprite(groups=mouse_scene.all_sprites)
         manager = MouseEventManager(game=mouse_scene)
@@ -1813,15 +1814,22 @@ class TestTheWheelGoesToTheSpriteThatScrolls:
         manager.on_mouse_button_down_event(
             MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=button, pos=(99, 110))
         )
-        assert mouse_scene.called_handler_names() == ['on_mouse_button_down_event']
+        manager.on_mouse_button_up_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, button=button, pos=(99, 110))
+        )
+        assert mouse_scene.called_handler_names() == []
 
         self._move_the_pointer((99, 110))
         manager.on_mouse_button_down_event(
             MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=button, pos=(110, 110))
         )
-        assert mouse_scene.called_handler_names()[1:] == [
+        manager.on_mouse_button_up_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, button=button, pos=(110, 110))
+        )
+        assert mouse_scene.called_handler_names() == [
             'on_mouse_button_down_event',
             handler_name,
+            'on_mouse_button_up_event',
         ]
 
     def test_without_a_scene_there_is_no_sprite(self):

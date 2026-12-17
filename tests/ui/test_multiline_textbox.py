@@ -2160,6 +2160,9 @@ class _SceneUsingTheWheel(_SceneWithTwoBoxes):
     def on_mouse_scroll_down_event(self, event):
         self.turns.append(('down', event.button))
 
+    def on_mouse_button_up_event(self, event):
+        self.turns.append(('release', event.button))
+
 
 class _PanelThatStopsTheWheel(Sprite):
     """A panel drawn over a box, which keeps the wheel from it: it takes the turn and ignores it."""
@@ -2188,14 +2191,15 @@ def _turn_the_wheel(*, manager, mocker, position, notches):
     """Turn the wheel with the pointer at a position, as pygame sends it, and run a frame.
 
     The pointer is hardware (on a real display it is wherever the player left it), so what pygame
-    says of it is patched. A notch comes as a MOUSEWHEEL and as a press of button 4 or 5; the
-    press's release is a click's, not the wheel's, so it is not sent.
+    says of it is patched. A notch comes as a MOUSEWHEEL and as a press and release of button 4
+    or 5.
     """
     mocker.patch('pygame.mouse.get_pos', return_value=position)
     button = pygame.BUTTON_WHEELUP if notches > 0 else pygame.BUTTON_WHEELDOWN
     for _ in range(abs(notches)):
         pygame.event.post(_wheel_event(1 if notches > 0 else -1))
-        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=button))
+        for press_or_release in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+            pygame.event.post(pygame.event.Event(press_or_release, pos=position, button=button))
     manager.run_frame()
 
 
@@ -2247,6 +2251,27 @@ class TestTheWheelScrollsTheBoxUnderThePointer:
             assert box.text.endswith('line 29a')
             assert box.scroll_offset == bottom
             box.deactivate()
+
+    @pytest.mark.parametrize('notches_are_clicks', [True, False])
+    def test_scrolling_one_box_leaves_another_being_edited(self, mocker, notches_are_clicks):
+        """The notch's press and release are the box's too: the scene moves no focus for them."""
+        mocker.patch.object(_SceneWithTwoBoxes, 'WHEEL_NOTCHES_ARE_CLICKS', new=notches_are_clicks)
+        with golden_game(scene_class=_SceneWithTwoBoxes, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneWithTwoBoxes)
+            entry = scene.entry_box
+            entry.selection_start, entry.selection_end = 2, 9
+            manager.run_frame()
+            bottom = scene.log_box.scroll_offset
+
+            _turn_the_wheel(
+                manager=manager, mocker=mocker, position=scene.log_box.rect.center, notches=2
+            )
+
+            assert scene.log_box.scroll_offset == bottom - 6
+            assert entry.is_active is True
+            assert (entry.selection_start, entry.selection_end) == (2, 9)
+            entry.deactivate()
 
     def test_a_box_made_smaller_leaves_nothing_of_itself_on_the_screen(self):
         with golden_game(scene_class=_SceneWithTwoBoxes, random_seed=1) as manager:
@@ -2300,8 +2325,9 @@ class TestTheWheelScrollsTheBoxUnderThePointer:
 
             _turn_the_wheel(manager=manager, mocker=mocker, position=(400, 400), notches=notches)
 
-            heard = ('up', 4) if notches > 0 else ('down', 5)
-            assert scene.turns == [('turn', notches), heard]
+            button = 4 if notches > 0 else 5
+            heard = ('up', button) if notches > 0 else ('down', button)
+            assert scene.turns == [('turn', notches), heard, ('release', button)]
             scene.entry_box.deactivate()
 
 
