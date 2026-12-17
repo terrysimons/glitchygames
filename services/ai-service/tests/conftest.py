@@ -21,6 +21,9 @@ from glitchygames_ai_service.settings import ModelEntry, ModelRole, Settings
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from anyio.from_thread import BlockingPortal
+    from starlette.datastructures import State
+
 SERVICE_KEY = 'service-token'
 WORKER_KEY = 'worker-token'
 AUTHORIZED = {'Authorization': f'Bearer {SERVICE_KEY}'}
@@ -81,6 +84,18 @@ def fake_worker_app(*, worker: FakeWorker) -> FastAPI:
         return {'data': [{'embedding': [0.0] * DIMENSIONS}], 'model': body['model']}
 
     return application
+
+
+def state_of(client: TestClient) -> State:
+    """What the running service keeps: the client types its app as any ASGI callable."""
+    assert isinstance(client.app, FastAPI)
+    return client.app.state
+
+
+def portal_of(client: TestClient) -> BlockingPortal:
+    """The way into the running service's event loop, which an entered client has."""
+    assert client.portal is not None
+    return client.portal
 
 
 def free_port() -> int:

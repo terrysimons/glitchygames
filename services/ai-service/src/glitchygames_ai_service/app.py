@@ -6,7 +6,7 @@ import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, TypeIs, override
 
 import httpx2
 from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect, status
@@ -29,7 +29,7 @@ from glitchygames_ai_service.settings import ModelEntry, ModelRole, Settings
 from glitchygames_ai_service.workers import ModelUnavailableError, Workers
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Coroutine
+    from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine
 
     from starlette.types import Receive, Scope, Send
 
@@ -287,6 +287,7 @@ class ClaimedStreamingResponse(StreamingResponse):
         self.upstream = upstream
         self.claim = claim
 
+    @override
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Send the response, then close the model's stream and give the claim back."""
         try:
@@ -457,6 +458,19 @@ async def answer_from_a_model(
     return response
 
 
+def is_json_object(value: object) -> TypeIs[dict[str, Any]]:
+    """Say whether a value parsed from JSON is an object, whose keys JSON makes strings.
+
+    Args:
+        value: What ``json.loads`` returned.
+
+    Returns:
+        Whether it is an object.
+
+    """
+    return isinstance(value, dict)
+
+
 async def serve_session(*, websocket: WebSocket, maximum_message_bytes: int) -> None:
     """Answer a session's messages until it closes. Agents join this in a later stage.
 
@@ -475,7 +489,7 @@ async def serve_session(*, websocket: WebSocket, maximum_message_bytes: int) -> 
         except json.JSONDecodeError:
             await websocket.send_json({'type': 'error', 'code': 'invalid_json'})
             continue
-        if isinstance(message, dict) and message.get('type') == 'ping':
+        if is_json_object(message) and message.get('type') == 'ping':
             await websocket.send_json({'type': 'pong', 'sequence': message.get('sequence')})
         else:
             await websocket.send_json({'type': 'error', 'code': 'unknown_message'})
@@ -498,7 +512,7 @@ async def read_hello(*, websocket: WebSocket) -> dict[str, Any] | None:
         LOG.info('A session opened with something other than JSON')
     except WebSocketDisconnect:
         return None
-    if isinstance(hello, dict) and hello.get('type') == 'hello':
+    if is_json_object(hello) and hello.get('type') == 'hello':
         return hello
     await websocket.close(code=CLOSE_BAD_HELLO, reason='Expected a hello')
     return None
@@ -573,7 +587,7 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
             LOG.warning('ai-service.sh stop exited with %s', returncode)
 
     @asynccontextmanager
-    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         application.state.workers = Workers(settings=settings)
         application.state.sessions = SessionTracker(
             grace_seconds=settings.shutdown_grace_seconds,

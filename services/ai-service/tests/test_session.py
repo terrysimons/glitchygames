@@ -27,7 +27,7 @@ from glitchygames_ai_service.app import (
 from glitchygames_ai_service.schemas import ModelDescription, ModelState
 from glitchygames_ai_service.sessions import SessionTracker
 from glitchygames_ai_service.settings import UNCLAIMED_MODELS_SECONDS
-from tests.conftest import AUTHORIZED
+from tests.conftest import AUTHORIZED, portal_of, state_of
 
 READY = ModelState.READY
 STOPPED = ModelState.STOPPED
@@ -136,7 +136,7 @@ def test_another_protocol_version_is_refused_clearly(client):
         with pytest.raises(WebSocketDisconnect) as closed:
             session.receive_json()
     assert closed.value.code == CLOSE_PROTOCOL_MISMATCH
-    assert client.app.state.sessions.count == 0
+    assert state_of(client).sessions.count == 0
 
 
 @pytest.mark.parametrize('first', ['not json', '[1]', json.dumps({'type': 'ping'})])
@@ -147,14 +147,14 @@ def test_anything_but_a_hello_first_is_refused(client, first):
             session.receive_json()
 
     assert closed.value.code == CLOSE_BAD_HELLO
-    assert client.app.state.sessions.count == 0
+    assert state_of(client).sessions.count == 0
 
 
 def test_leaving_before_a_hello_counts_nothing(client):
     with client.websocket_connect('/v1/session', headers=AUTHORIZED):
         pass
 
-    assert client.app.state.sessions.count == 0
+    assert state_of(client).sessions.count == 0
 
 
 def test_sessions_are_counted(client, worker):
@@ -251,7 +251,7 @@ def test_a_game_returning_in_the_grace_period_keeps_the_models(settings, worker,
     timers = ManualTimers()
     stops = []
     with TestClient(create_app(settings=patient)) as client:
-        sessions = client.app.state.sessions
+        sessions = state_of(client).sessions
         stop_models = sessions.on_last_session_gone
 
         async def recorded_stop():
@@ -267,12 +267,12 @@ def test_a_game_returning_in_the_grace_period_keeps_the_models(settings, worker,
         with client.websocket_connect('/v1/session', headers=AUTHORIZED) as first:
             first.send_json(HELLO)
             first.receive_json()
-        client.portal.call(timers.settle)
+        portal_of(client).call(timers.settle)
         assert timers.pending_seconds() == [30.0]
         with client.websocket_connect('/v1/session', headers=AUTHORIZED) as second:
             second.send_json(HELLO)
             second.receive_json()
-            client.portal.call(the_grace_ends)
+            portal_of(client).call(the_grace_ends)
 
             assert stops == []
             assert not control_log.exists()
@@ -887,8 +887,11 @@ def test_the_watcher_goes_on_after_a_failed_check(caplog):
 
 
 def test_request_slots_tell_the_tracker_what_is_in_flight():
+    async def unload():
+        """Never reached: the tracker is closed within its grace."""
+
     async def scenario():
-        tracker = SessionTracker(grace_seconds=30.0, on_last_session_gone=asyncio.sleep)
+        tracker = SessionTracker(grace_seconds=30.0, on_last_session_gone=unload)
         slots = RequestSlots(limit=1, tracker=tracker)
 
         claim = slots.take()
@@ -929,22 +932,22 @@ def test_the_service_arms_the_window_when_its_models_answer(settings, worker, co
     with TestClient(create_app(settings=settings)) as client:
 
         def pass_time(*, seconds):
-            client.portal.call(functools.partial(timers.pass_time, seconds=seconds))
+            portal_of(client).call(functools.partial(timers.pass_time, seconds=seconds))
 
         async def unloaded():
-            await client.app.state.sessions.shutdown_task
+            await state_of(client).sessions.shutdown_task
 
         wait_for_checks(count=1)
         pass_time(seconds=poll_seconds)
         wait_for_checks(count=2)
-        client.portal.call(timers.settle)
+        portal_of(client).call(timers.settle)
         # One window ever started, which the second check left alone; nothing stopped before its end
         windows = [seconds for seconds, _ in timers.waits if seconds != poll_seconds]
         assert windows == [UNCLAIMED_MODELS_SECONDS]
         assert not control_log.exists()
 
         pass_time(seconds=UNCLAIMED_MODELS_SECONDS)
-        client.portal.call(unloaded)
+        portal_of(client).call(unloaded)
 
     assert control_log.read_text(encoding='utf-8').splitlines() == ['stop']
 
@@ -961,7 +964,7 @@ def test_a_game_connecting_claims_the_models_of_a_started_service(settings, work
         session.send_json(HELLO)
         session.receive_json()
 
-        assert client.app.state.sessions.shutdown_task is None
+        assert state_of(client).sessions.shutdown_task is None
         assert not control_log.exists()
 
 
@@ -971,11 +974,11 @@ def test_a_service_that_ends_leaves_no_wait_and_no_watcher_behind(settings, work
     )
     with TestClient(create_app(settings=patient)) as client:
         deadline = time.monotonic() + 5.0
-        while client.app.state.sessions.shutdown_task is None and time.monotonic() < deadline:
+        while state_of(client).sessions.shutdown_task is None and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert client.app.state.sessions.shutdown_task is not None
-        sessions = client.app.state.sessions
-        watcher = client.app.state.watcher
+        assert state_of(client).sessions.shutdown_task is not None
+        sessions = state_of(client).sessions
+        watcher = state_of(client).watcher
 
     assert sessions.shutdown_task is None
     assert watcher.done()
@@ -1050,10 +1053,10 @@ def test_a_client_gone_before_the_first_byte_of_a_stream_still_gives_its_claim_b
         with pytest.raises(Exception):  # noqa: B017, PT011 - OSError or ClientDisconnect by spec
             await client.app(chat_scope(spec_version=spec_version), receive, send)
 
-    client.portal.call(drive)
+    portal_of(client).call(drive)
 
-    assert client.app.state.slots.in_use == 0
-    assert client.app.state.sessions.requests == 0
+    assert state_of(client).slots.in_use == 0
+    assert state_of(client).sessions.requests == 0
 
 
 def test_claims_balance_on_every_way_a_request_can_end(client, worker):
@@ -1072,8 +1075,8 @@ def test_claims_balance_on_every_way_a_request_can_end(client, worker):
     worker.health_status = 503
     client.post('/v1/chat/completions', headers=AUTHORIZED, json=ok)
 
-    assert client.app.state.slots.in_use == 0
-    assert client.app.state.sessions.requests == 0
+    assert state_of(client).slots.in_use == 0
+    assert state_of(client).sessions.requests == 0
 
 
 def test_a_request_in_flight_holds_the_models_through_the_app(settings, worker, control_log):
@@ -1096,22 +1099,22 @@ def test_a_request_in_flight_holds_the_models_through_the_app(settings, worker, 
         asking.start()
         try:
             deadline = time.monotonic() + 5.0
-            while client.app.state.sessions.requests == 0 and time.monotonic() < deadline:
+            while state_of(client).sessions.requests == 0 and time.monotonic() < deadline:
                 time.sleep(0.01)
             # In flight, and the polls have had their chances to arm a wait: none is pending
             time.sleep(0.2)
-            assert client.app.state.sessions.requests == 1
-            assert client.app.state.sessions.shutdown_task is None
+            assert state_of(client).sessions.requests == 1
+            assert state_of(client).sessions.shutdown_task is None
         finally:
             worker.chat_released.set()
             asking.join(timeout=10)
         deadline = time.monotonic() + 5.0
-        while client.app.state.sessions.shutdown_task is None and time.monotonic() < deadline:
+        while state_of(client).sessions.shutdown_task is None and time.monotonic() < deadline:
             time.sleep(0.01)
 
         assert outcome['response'].status_code == 200
         # The window starts again when the request ends
-        assert client.app.state.sessions.shutdown_task is not None
+        assert state_of(client).sessions.shutdown_task is not None
         assert not control_log.exists()
 
 
@@ -1281,26 +1284,26 @@ def test_a_streamed_request_holds_the_models_until_its_body_ends(settings, worke
             assert worker.stream_started.wait(timeout=10)
             # Mid-stream, the route long since returned, and the polls have had their chances
             time.sleep(0.3)
-            assert client.app.state.sessions.requests == 1
-            assert client.app.state.sessions.shutdown_task is None
+            assert state_of(client).sessions.requests == 1
+            assert state_of(client).sessions.shutdown_task is None
         finally:
             worker.stream_released.set()
             asking.join(timeout=10)
         deadline = time.monotonic() + 5.0
-        while client.app.state.sessions.shutdown_task is None and time.monotonic() < deadline:
+        while state_of(client).sessions.shutdown_task is None and time.monotonic() < deadline:
             time.sleep(0.01)
 
         assert '[DONE]' in outcome['response'].text
-        assert client.app.state.sessions.requests == 0
+        assert state_of(client).sessions.requests == 0
         # Released after the last chunk: the window starts then
-        assert client.app.state.sessions.shutdown_task is not None
+        assert state_of(client).sessions.shutdown_task is not None
         assert not control_log.exists()
 
 
 def record_upstream_streams(*, client, mocker):
     """Wrap the service's HTTP client so a test sees every upstream stream it opened."""
     opened = []
-    workers = client.app.state.workers
+    workers = state_of(client).workers
     real_send = workers.client.send
 
     async def recording_send(*args, **kwargs):
@@ -1358,13 +1361,13 @@ def test_every_upstream_stream_opened_is_closed(client, worker, mocker, leaves_a
             await client.app(chat_scope(spec_version=spec_version), receive, send)
 
     try:
-        client.portal.call(drive)
+        portal_of(client).call(drive)
     finally:
         worker.stream_released.set()
 
     assert opened
     assert all(response.is_closed for response in opened)
-    assert client.app.state.slots.in_use == 0
+    assert state_of(client).slots.in_use == 0
 
 
 def test_the_claim_is_released_even_when_closing_the_upstream_raises(client, worker, mocker):
@@ -1400,8 +1403,8 @@ def test_the_claim_is_released_even_when_closing_the_upstream_raises(client, wor
         with contextlib.suppress(Exception):
             await client.app(chat_scope(spec_version='2.4'), receive, send)
 
-    client.portal.call(drive)
+    portal_of(client).call(drive)
 
     opened[0].aclose.assert_awaited()
-    assert client.app.state.slots.in_use == 0
-    assert client.app.state.sessions.requests == 0
+    assert state_of(client).slots.in_use == 0
+    assert state_of(client).sessions.requests == 0

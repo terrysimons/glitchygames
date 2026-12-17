@@ -8,7 +8,14 @@ requires-python = ">=3.14,<4.0"
 dependencies = ["fastapi", "httpx2", "pydantic", "uvicorn", "websockets"]
 
 [dependency-groups]
-dev = ["pytest", "pytest-cov", "pytest-mock>=3.17.0", "ruff"]
+dev = [
+  "basedpyright",
+  "pytest",
+  "pytest-cov",
+  "pytest-mock>=3.17.0",
+  "ruff",
+  "ty",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -41,3 +48,20 @@ ignore = ["COM812", "CPY001", "D203", "D213", "Q000", "Q003"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+# ty's settings are the repository's too (its pyproject.toml; tests/test_ci_config.py keeps them
+# equal). basedpyright's are in pyrightconfig.json
+[tool.ty.environment]
+python-version = "3.14"
+root = ["src", "."]
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.ty.rules]
+# type: ignore comments are shared with basedpyright
+unused-type-ignore-comment = "ignore"
+
+[tool.ty.terminal]
+output-format = "full"
+error-on-warning = false
