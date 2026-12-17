@@ -218,15 +218,37 @@ local branches are deleted. The decisions made on the way, for the record:
   Fixed 2026-12-15 (the owner): scenes change between events, never during one
   (`SceneManager.deliver_event`), and a closing takeover hands back as its event ends. The kept-key
   item above stays open.
-- **Any mouse button ends a stroke in Bitmappy** (found 2026-12-16, reproduced with the middle, right
-  and side buttons): its press and release inside a left-button stroke make two undo steps, and
-  inside a slider drag end the drag. The release handler (`BitmapEditorScene.on_mouse_button_up_event`)
-  does not look at the button. The same of the wheel is fixed
-  (bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md). Decide: end a stroke on the left
-  button's release only. That any button's press commits typed text is by design.
-  - In the Delete Animation and Delete Frame dialogs a press of any such button beside the text box
-    takes its focus and no release gives it back, as New, Save and Load do: typing goes nowhere, and
-    Escape does not close Delete Frame.
+- ~~Any mouse button ends a stroke in Bitmappy~~ Fixed 2026-12-16 (a stroke and a slider drag end at
+  the left button's release only), with its sub-item:
+  bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md.
+  - ~~In the Delete Animation and Delete Frame dialogs a click beside the text box takes its keys for
+    good~~ Fixed 2026-12-16: the five dialogs with a text box give it back at any release, one path.
+- **A press held still before a drag makes the stroke two undo steps in Bitmappy** (found
+  2026-12-16, on main too): press on the canvas, hold still more than 0.1 s, then drag: the press's
+  pixel is one undo step and the drag another. The single click timer
+  (`FrameOperationManager.check_single_click_timer`, `PIXEL_CHANGE_DEBOUNCE_SECONDS`) submits a
+  lone pixel while the button is still down. Reproduction on real frames (running editor, dummy
+  driver): left press on canvas pixel (2, 3); N still frames, each after
+  `glitchygames.sources.advance_frame_clock(seconds=1 / 60)`; moves to (3, 3) and (4, 3), each
+  after the same advance; left release. N = 0 or 3 gives 1 undo step; N = 6, 7 or 10 gives 2. The
+  harness's frame clock stands still unless a test advances it, so no test shows it yet.
+- **A left drag with another button's click in it gets no drop** (found 2026-12-16): the mouse
+  manager keeps one `mouse_dragging` flag and ends it, with a drop, at any button's release, so the
+  left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a
+  drop. Belongs with the mouse manager's release work (who gets a release).
+- **Bitmappy's input tests skip the engine's input path** (the owner, 2026-12-17): most of them call
+  the editor's handlers directly, on stand-in editors: 154 test functions in 15 files call an
+  `on_*_event` handler of the mouse, keyboard, controller or joystick themselves (an AST count,
+  2026-12-17). Those never reach `GameEngine.process_events` or `HeldPresses`. The one file that
+  posts events, `src/apps/bitmappy/tests/running_editor_support.py` (`RunningEditor.run_frame`),
+  posts straight to pygame (`pygame.event.post`): its events do reach `process_events` and
+  `HeldPresses`, but not `recording.post_input_event`, so a recording does not mark them as input
+  and an inner game's private queue never sees them. The fix: move the mouse, keyboard, controller
+  and joystick tests onto `post_input_event` and the real editor, delivered by the engine's own
+  frame; then add a guard that fails any test posting straight to pygame (`pygame.event.post`)
+  outside the engine's own recording and replay tools. The first example of the pattern:
+  `TestOnMouseButtonUpEvent.test_another_buttons_release_leaves_the_stroke_and_the_sliders_to_the_left_one`
+  in `src/apps/bitmappy/tests/test_bitmappy_editor_scene.py`.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game
@@ -530,6 +552,7 @@ local branches are deleted. The decisions made on the way, for the record:
 | `namespace` is written unescaped by the sprite writers, so a namespace containing `"` or `\` writes broken TOML | `src/glitchygames/sprites/animated.py`, `src/apps/bitmappy/src/bitmappy/ai_manager.py`, `src/glitchygames/ai/sprite_generator.py` | Found 2026-10-30 by the pixel-rows final review (minor; predates the branch). Use `toml_basic_string`. |
 | Bitmappy's repair notice counts a palette-key problem as a "block" ("Repaired the pixel rows of 2 block(s)") | `src/apps/bitmappy/src/bitmappy/animated_canvas.py` (`pixel_row_repair_notice`) | Found 2026-10-30 by the pixel-rows final review (minor; wording only). |
 | Each AI response runs `_prepare_ai_content` twice (the pixel-row check, then the load), repeating its parse, rewrite and logs | `src/apps/bitmappy/src/bitmappy/ai_manager.py` | Found 2026-10-30 by the pixel-rows final review (minor). |
+| A refused or failed AI sprite request logs only the reason ("the response is not valid TOML: ... line 10, column 3", "Max retries (2) reached", "error/apology message"), never what was asked or what came back, so the line and column point into text nobody can see; the service logs only the reply's length, at debug | `src/apps/bitmappy/src/bitmappy/ai_manager.py` (`self.log.warning('AI response validation failed: ...')`, `_handle_ai_error_response`), `src/glitchygames/services/sprite_generation_service.py` | The owner, 2026-12-17, from a real run (three invalid replies, then an apology): each failed attempt, retries included, must also log the request sent to the AI, the whole reply received and the seed each attempt used. No seed reaches the AI today: draw it from a named stream (`random_stream`, so `--random-seed` repeats a request), send it with each attempt (a retry's own seed derived from it), and add `seed` to the AI service's request (`services/ai-service/.../schemas.py`) and to the fields `app.py` forwards to the model server, which today are `max_tokens`, `temperature`, `top_p` and `response_format`; then check the model server really repeats an answer for one seed and say so where it doesn't. |
 | ~~`qlmanage -t -s 256 -o <dir> <sprite.toml>...` hangs with no output and the sprite thumbnail extension never launches~~ | `src/quicklook/tools/make_thumbnails.swift` | Found 2026-10-29 (`feat/sprite-quicklook`, plan Task 7). **Done** (explained, not an extension bug): on this macOS `qlmanage -t` only uses old generator plug-ins (its log says "missing or invalid generator for thumbnail" and its `com.apple.quicklook.thumbnail` discovery finds 0 extensions), and it hangs on any type without one (an unknown `.qqqzz` file hangs too). Through `QLThumbnailGenerator`, the API Finder uses, the extension draws sprites and declines other `.toml` files, which keep the plain document icon they had before (checked with the extension switched off). Check thumbnails with `swift tools/make_thumbnails.swift`. |
 | The multi-ball simulation tests write `ball.rect.x/y` for start positions and separations, which never took effect (the ball's position is `world_x`/`world_y`; rect was rebuilt from it, now by the engine), so every ball starts at its `reset()` serve position, not the drawn random one | `tests/game_objects/test_multi_ball_*.py` | Pre-existing test weakness found in feature/engine-world-space Task 9; set `world_x`/`world_y` instead and re-check the thresholds. |
 | CoreAudio flake: `AudioQueueStart -66681` stalled two of three full `uv run pytest` runs on the native (cocoa + coreaudio) driver on 2026-11-11, in `test_crt_power_on_sound` and `test_sound_cache`; the named tests pass alone | `tests/` (native driver child run), SDL's coreaudio driver | Found during Arcade sub-plan 2's verification. Same error as BUGS.md #266 (a held audio device), but no orphaned process was found this time; find what holds or starves the device under the full parallel run. |

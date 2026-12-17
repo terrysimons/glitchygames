@@ -161,7 +161,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.canvas_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
     editor.current_pixel_changes_dict = {}
-    editor._is_drag_operation = False
     editor.applying_undo_redo = False
     editor.selection_recording_paused = False
 
@@ -568,7 +567,7 @@ class TestOnMouseButtonUpEvent:
     """Tests for on_mouse_button_up_event."""
 
     def test_submits_pixel_changes(self, mock_editor, mocker):
-        """Mouse button up submits pixel changes and resets drag flag."""
+        """The left button's release submits pixel changes."""
         mock_editor.debug_text = mocker.Mock()
         mock_editor.debug_text.rect = pygame.Rect(0, 0, 10, 10)
         mock_editor.all_sprites = []
@@ -576,13 +575,12 @@ class TestOnMouseButtonUpEvent:
             mock_editor._frame_operations,
             'submit_pixel_changes_if_ready',
         )
-        event = _make_event(pos=(400, 300))
+        event = _make_event(pos=(400, 300), button=1)
         mock_editor.on_mouse_button_up_event(event)
         mock_editor._frame_operations.submit_pixel_changes_if_ready.assert_called_once()
-        assert mock_editor._is_drag_operation is False
 
     def test_releases_stuck_sliders(self, mock_editor, mocker):
-        """Mouse button up releases sliders that are in dragging state."""
+        """The left button's release releases sliders that are in dragging state."""
         mock_editor.debug_text = mocker.Mock()
         mock_editor.debug_text.rect = pygame.Rect(0, 0, 10, 10)
         mock_editor.all_sprites = []
@@ -593,7 +591,7 @@ class TestOnMouseButtonUpEvent:
             mock_editor._frame_operations,
             'submit_pixel_changes_if_ready',
         )
-        event = _make_event(pos=(400, 300))
+        event = _make_event(pos=(400, 300), button=1)
         mock_editor.on_mouse_button_up_event(event)
         assert mock_editor.red_slider.dragging is False
         assert mock_editor.green_slider.dragging is False
