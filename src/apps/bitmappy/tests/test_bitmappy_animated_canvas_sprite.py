@@ -5,7 +5,7 @@ of testable methods including initialization, frame navigation, panning, pixel
 operations, and rendering state management.
 """
 
-from typing import NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 import pygame
 import pytest
@@ -15,6 +15,7 @@ from src.apps.bitmappy.tests.real_editor_support import (
 )
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
+    UndoingEditor,
     running_editor_manager,
 )
 
@@ -33,6 +34,9 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.sprites.animated import MIRRORED_CACHE_KEY, AnimatedSprite, SpriteFrame
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # Constants
 CANVAS_SIZE = 4
@@ -2053,6 +2057,75 @@ class TestSaving:
             canvas.on_save_file_event(str(tmp_path / 'missing' / 'sprite.toml'))
 
         assert parent_scene.contents_remembered_as_saved == 0
+
+
+class TestSavingOneFrameInTheRunningEditor:
+    """One animation of one frame, changed, saved and loaded in the real editor.
+
+    bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md
+    """
+
+    @staticmethod
+    def _save(editor: UndoingEditor, path: Path) -> tuple[bool, dict[str, list[float]]]:
+        """Save the canvas and read the file back.
+
+        Returns:
+            tuple[bool, dict[str, list[float]]]: Whether the file is in the still form, and
+            each loaded animation's frame durations.
+
+        """
+        editor.scene.canvas.on_save_file_event(str(path))
+        loaded = AnimatedSprite(str(path))
+        return '[[animation]]' not in path.read_text(encoding='utf-8'), {
+            name: [frame.duration for frame in frames] for name, frames in loaded.animations.items()
+        }
+
+    @pytest.mark.draws_frames
+    def test_a_renamed_animation_keeps_its_name_and_duration(self, tmp_path):
+        """Renamed to idle with a 3.0 second frame, it loads as that."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'idle')
+            editor.scene.canvas.animated_sprite.animations['idle'][0].duration = 3.0
+
+            saved = self._save(editor, tmp_path / 'saved.toml')
+
+        assert saved == (False, {'idle': [3.0]})
+
+    @pytest.mark.draws_frames
+    def test_a_new_canvas_is_a_still_picture_until_renamed_and_after_an_undo(self, tmp_path):
+        """The editor's own names are nobody's choice; Ctrl+Z after a rename is still again."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            at_start = self._save(editor, tmp_path / 'start.toml')
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'idle')
+            editor.settle()
+            renamed = self._save(editor, tmp_path / 'renamed.toml')
+            editor.press_with_control(pygame.K_z)
+            undone = self._save(editor, tmp_path / 'undone.toml')
+            editor.scene.on_new_file_event('8x8')
+            new_canvas = self._save(editor, tmp_path / 'new.toml')
+
+        assert at_start == (True, {'animated_sprite': [0.5]})
+        assert renamed == (False, {'idle': [0.5]})
+        assert undone == at_start
+        assert new_canvas == (True, {'new_canvas': [0.5]})
+
+    @pytest.mark.draws_frames
+    def test_the_strip_given_to_the_ai_has_the_form_the_file_has(self):
+        """A still canvas is a still example; a renamed animation keeps its name there."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            ai_manager = editor.scene._ai_integration
+            still = ai_manager._build_current_strip_sprite().to_text()
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'idle')
+            renamed = ai_manager._build_current_strip_sprite().to_text()
+
+        assert '[[animation]]' not in still
+        assert '[[animation]]\nnamespace = "idle"' in renamed
 
 
 class TestContentFingerprint:

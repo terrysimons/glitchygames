@@ -15,7 +15,7 @@ import pygame
 
 from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 
-from .animated import AnimatedSprite
+from .animated import STILL_PICTURE_DURATION, AnimatedSprite
 from .frame import SpriteFrame
 from .glyphs import sprite_glyphs
 from .sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
@@ -110,9 +110,10 @@ def pixel_row_repairs_of_text(*, text: str, source_name: str) -> tuple[str, ...]
 def sprite_to_text(*, sprite: AnimatedSprite, version: int = CURRENT_SPRITE_FORMAT_VERSION) -> str:
     """Write a sprite as the text of a sprite file.
 
-    This is the text ``AnimatedSprite.save`` writes to its file: a single animation with one
-    frame in the static layout (pixels in ``[sprite]``), anything else with its ``[[animation]]``
-    tables. No temporary file is involved. ``sprite.to_text()`` is the same text as a method.
+    This is the text ``AnimatedSprite.save`` writes to its file: a still picture in the static
+    layout (pixels in ``[sprite]``), anything else, a one-frame animation with a chosen name, a
+    duration or a loop flag of its own included, with its ``[[animation]]`` tables. No temporary
+    file is involved. ``sprite.to_text()`` is the same text as a method.
 
     Args:
         sprite: The sprite to write.
@@ -179,12 +180,12 @@ def sprite_text_from_frames(
 ) -> str:
     """Write an image's frames as the text of a sprite file.
 
-    The frames become one animation named ``name``, each with its own interval; a single frame
-    is written in the static layout. Pixels, including partial alpha, are kept exactly, with
-    one exception that comes from the format's transparency key (magenta at alpha 0, the glyph
-    ``█``): every fully transparent pixel (alpha 0) is written as the key, whatever its RGB. An
-    opaque magenta pixel is a visible color like any other (sprite format version 2), with a
-    glyph of its own.
+    The frames become one animation named ``name``, each with its own interval; a single frame is
+    a still picture, written in the static layout, which has no interval (its own is not used).
+    Pixels, including partial alpha, are kept exactly, with one exception that comes from the
+    format's transparency key (magenta at alpha 0, the glyph ``█``): every fully transparent pixel
+    (alpha 0) is written as the key, whatever its RGB. An opaque magenta pixel is a visible color
+    like any other (sprite format version 2), with a glyph of its own.
 
     This touches no files: the caller decodes the image and passes the surfaces.
 
@@ -234,7 +235,9 @@ def sprite_text_from_frames(
     sprite = AnimatedSprite(groups=None)
     sprite.name = name
     sprite_frames: list[SpriteFrame] = []
-    for pixels, interval in zip(frame_pixels, frame_intervals, strict=True):
+    is_still_picture = len(frame_pixels) == 1
+    intervals = [STILL_PICTURE_DURATION] if is_still_picture else frame_intervals
+    for pixels, interval in zip(frame_pixels, intervals, strict=True):
         frame = SpriteFrame(pygame.Surface(first_size, pygame.SRCALPHA), duration=interval)
         frame.set_pixel_data(pixels)
         sprite_frames.append(frame)

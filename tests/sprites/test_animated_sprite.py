@@ -2,6 +2,7 @@
 
 import gc
 import hashlib
+import itertools
 import logging
 import math
 import os
@@ -4438,6 +4439,263 @@ class TestStaticSaveHitbox:
             'height': 4,
         }
         assert AnimatedSprite(str(saved_file)).hitbox == pygame.Rect(1, 0, 2, 4)
+
+
+class TestStillPictureForm:
+    """A save writes the still form only when loading it gives the sprite back.
+
+    bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md
+    """
+
+    PIXELS = ((200, 20, 20, 255), (20, 200, 20, 90), (255, 0, 255, 0), (255, 0, 255, 255))
+    SPRITE_HITBOX = pygame.Rect(0, 0, 1, 2)
+    FRAME_HITBOX = pygame.Rect(1, 1, 1, 1)
+    STILL_TEXT = (
+        '# kept comment\n[sprite]\nname = "lamp"\npixels = """\n#.\n.#\n"""\n\n'
+        '[colors."#"]\nred = 1\ngreen = 2\nblue = 3\n\n'
+        '[colors."."]\nred = 4\ngreen = 5\nblue = 6\n'
+    )
+
+    def make_frame(self, *, duration: float = 0.5) -> SpriteFrame:
+        """A 2x2 frame with an opaque, a translucent, a transparent and a magenta pixel.
+
+        Returns:
+            SpriteFrame: The frame.
+
+        """
+        frame = SpriteFrame(pygame.Surface((2, 2), pygame.SRCALPHA), duration=duration)
+        frame.set_pixel_data(list(self.PIXELS))
+        return frame
+
+    def make_sprite(self, *, animation: str = 'lamp', duration: float = 0.5) -> AnimatedSprite:
+        """A sprite named lamp, of one animation of one frame.
+
+        Returns:
+            AnimatedSprite: The sprite.
+
+        """
+        sprite = AnimatedSprite()
+        sprite.name = 'lamp'
+        sprite.add_animation(animation, [self.make_frame(duration=duration)])
+        return sprite
+
+    def load_still(self) -> AnimatedSprite:
+        """The still picture STILL_TEXT, loaded.
+
+        Returns:
+            AnimatedSprite: The sprite.
+
+        """
+        sprite = AnimatedSprite()
+        sprite.load_text(text=self.STILL_TEXT, source_name='lamp.toml')
+        return sprite
+
+    @staticmethod
+    def what_a_file_holds(sprite: AnimatedSprite) -> list[tuple[object, ...]]:
+        """Each animation's name and looping, and each frame's duration, hitbox and pixels.
+
+        An animation with no loop flag counts as looping, as every writer of one says.
+
+        Returns:
+            list[tuple[object, ...]]: One entry per frame, in order.
+
+        """
+        return [
+            (
+                name,
+                sprite._loop_flags.get(name, True),
+                frame.duration,
+                tuple(sprite._native_frame_hitbox(frame)),
+                [pixel if len(pixel) == 4 else (*pixel, 255) for pixel in frame.get_pixel_data()],
+            )
+            for name, frames in sprite.animations.items()
+            for frame in frames
+        ]
+
+    def saved_and_loaded(self, sprite: AnimatedSprite) -> tuple[bool, AnimatedSprite]:
+        """Write the sprite and load the text.
+
+        Returns:
+            tuple[bool, AnimatedSprite]: Whether it was the still form, and the loaded sprite.
+
+        """
+        text = sprite.to_text()
+        loaded = AnimatedSprite()
+        loaded.load_text(text=text, source_name='saved.toml')
+        return '[[animation]]' not in text, loaded
+
+    def test_a_renamed_one_frame_animation_keeps_its_name_and_duration(self, tmp_path):
+        """The reported case: renamed to idle, 3.0 seconds, saved and loaded."""
+        sprite = self.load_still()
+        sprite.rename_animation(old_name='lamp', new_name='idle')
+        sprite.animations['idle'][0].duration = 3.0
+        saved_file = tmp_path / 'saved.toml'
+
+        sprite.save(str(saved_file))
+
+        loaded = AnimatedSprite(str(saved_file))
+        assert {
+            name: [frame.duration for frame in frames] for name, frames in loaded.animations.items()
+        } == {'idle': [3.0]}
+
+    def test_save_then_load_gives_every_sprite_back(self):
+        """Every mix of name, duration, looping, hitboxes and frame counts survives a save."""
+        mixes = itertools.product(
+            ('lamp', 'idle'),
+            (0.5, 3.0),
+            (None, True, False),
+            (None, self.SPRITE_HITBOX),
+            (None, self.SPRITE_HITBOX, self.FRAME_HITBOX),
+            ((1, 1), (1, 2), (2, 1)),
+        )
+        still_forms = 0
+        for mix in mixes:
+            name, duration, loop_flag, sprite_hitbox, frame_hitbox, counts = mix
+            animation_count, frame_count = counts
+            sprite = self.make_sprite(animation=name, duration=duration)
+            sprite.default_hitbox = sprite_hitbox
+            sprite.animations[name][0].hitbox = frame_hitbox
+            if loop_flag is not None:
+                sprite.set_animation_metadata(name, {'is_looping': loop_flag})
+            for _ in range(frame_count - 1):
+                sprite.add_frame(name, self.make_frame())
+            for _ in range(animation_count - 1):
+                sprite.add_animation('other', [self.make_frame()])
+
+            is_still_form, loaded = self.saved_and_loaded(sprite)
+
+            assert self.what_a_file_holds(loaded) == self.what_a_file_holds(sprite), mix
+            has_one_hitbox = (
+                sprite_hitbox is None or frame_hitbox is None or sprite_hitbox == frame_hitbox
+            )
+            assert is_still_form == (
+                (name, duration, loop_flag, counts) == ('lamp', 0.5, None, (1, 1))
+                and has_one_hitbox
+            ), mix
+            still_forms += is_still_form
+        # No hitbox, the sprite's, the frame's (either one), or the same on both
+        assert still_forms == 5
+
+    def test_an_animation_interval_of_its_own_is_kept(self):
+        """An animation's interval its frame overrides: the still form has no place for it."""
+        sprite = self.make_sprite()
+        sprite.restore_animation_settings('lamp', position=0, loop_flag=None, frame_interval=2.0)
+
+        is_still_form, loaded = self.saved_and_loaded(sprite)
+
+        assert not is_still_form
+        assert loaded._animation_frame_intervals == {'lamp': 2.0}
+        assert loaded.animations['lamp'][0].duration == 0.5
+
+    def test_undoing_the_changes_gives_the_still_form_again(self):
+        """Back at the still picture's own name and duration, the save is the first one again."""
+        sprite = self.load_still()
+        unchanged = sprite.to_text()
+        sprite.rename_animation(old_name='lamp', new_name='idle')
+        sprite.animations['idle'][0].duration = 3.0
+        changed = sprite.to_text()
+
+        sprite.rename_animation(old_name='idle', new_name='lamp')
+        sprite.animations['lamp'][0].duration = 0.5
+
+        assert '[[animation]]' in changed
+        assert '[[animation]]' not in unchanged
+        assert sprite.to_text() == unchanged
+
+    def test_a_still_picture_keeps_what_belongs_to_the_sprite(self):
+        """The still form holds the sprite's own description, tags and frame anchor."""
+        sprite = self.load_still()
+        sprite.description = 'A lamp'
+        sprite.tags = ['light']
+        sprite.frame_anchor = FrameAnchor.BOTTOM
+
+        is_still_form, loaded = self.saved_and_loaded(sprite)
+
+        assert is_still_form
+        assert (loaded.description, loaded.tags) == ('A lamp', ['light'])
+        assert loaded.frame_anchor is FrameAnchor.BOTTOM
+
+    def test_a_still_picture_whose_sprite_is_renamed_stays_still(self):
+        """Nobody chose its animation's name, so another sprite name loses nothing."""
+        sprite = self.load_still()
+        sprite.name = 'lantern'
+
+        is_still_form, loaded = self.saved_and_loaded(sprite)
+
+        assert is_still_form
+        assert (loaded.name, list(loaded.animations)) == ('lantern', ['lantern'])
+
+    def test_a_still_picture_without_a_name_stays_still(self):
+        """The loader names its animation idle itself: unchanged, it is still a still picture."""
+        sprite = AnimatedSprite()
+        sprite.load_text(
+            text=self.STILL_TEXT.replace('name = "lamp"\n', ''), source_name='nameless.toml'
+        )
+
+        assert list(sprite.animations) == ['idle']
+        assert '[[animation]]' not in sprite.to_text()
+
+    def test_a_second_load_of_a_still_picture_stays_still_too(self):
+        """A load from the sprite cache knows the name nobody chose, as the first load does."""
+        nameless = self.STILL_TEXT.replace('name = "lamp"\n', '')
+        sprites = [AnimatedSprite(), AnimatedSprite()]
+        for sprite in sprites:
+            sprite.load_text(text=nameless, source_name='nameless.toml')
+
+        assert [sprite.unchosen_animation_name for sprite in sprites] == ['idle', 'idle']
+        assert sprites[0].to_text() == sprites[1].to_text()
+
+    def test_pixels_saved_by_a_nameless_bitmappy_sprite_stay_still(self, tmp_path):
+        """A sprite built from pixels, with no name, is a still picture."""
+        saved_file = tmp_path / 'saved.toml'
+        sprite = BitmappySprite(x=0, y=0, width=2, height=2)
+        # An empty name given to the constructor becomes the class's name
+        sprite.name = ''
+        sprite.pixels = list(self.PIXELS)
+        sprite.pixels_across = sprite.pixels_tall = 2
+
+        sprite.save(str(saved_file))
+
+        assert '[[animation]]' not in saved_file.read_text(encoding='utf-8')
+
+    def test_a_one_frame_animation_file_is_saved_as_one(self):
+        """A file with an [[animation]] table keeps it: its loop flag is the file's own."""
+        sprite = self.make_sprite(animation='idle')
+        _, loaded = self.saved_and_loaded(sprite)
+        loaded.rename_animation(old_name='idle', new_name='lamp')
+
+        is_still_form, loaded_again = self.saved_and_loaded(loaded)
+
+        assert not is_still_form
+        assert loaded_again.is_looping is loaded.is_looping is True
+
+    def test_saving_over_the_still_file_and_back_keeps_its_comment(self, tmp_path):
+        """The file changes form in place, both ways, and keeps its comment."""
+        sprite_file = tmp_path / 'lamp.toml'
+        sprite_file.write_text(self.STILL_TEXT, encoding='utf-8')
+        sprite = AnimatedSprite(str(sprite_file))
+        sprite.save(str(sprite_file))
+        still_text = sprite_file.read_text(encoding='utf-8')
+        sprite.rename_animation(old_name='lamp', new_name='idle')
+        sprite.save(str(sprite_file))
+        animated_text = sprite_file.read_text(encoding='utf-8')
+        loaded = AnimatedSprite(str(sprite_file))
+        sprite.rename_animation(old_name='idle', new_name='lamp')
+        sprite.save(str(sprite_file))
+
+        assert animated_text.startswith('# kept comment\n')
+        assert list(loaded.animations) == ['idle']
+        assert sprite_file.read_text(encoding='utf-8') == still_text
+
+    def test_a_bitmappy_sprite_loads_a_one_frame_animation(self, tmp_path):
+        """The other reader of sprite files reads the [[animation]] form of one frame too."""
+        saved_file = tmp_path / 'saved.toml'
+        self.make_sprite(animation='idle').save(str(saved_file))
+
+        sprite = BitmappySprite(x=0, y=0, filename=str(saved_file))
+
+        assert (sprite.pixels_across, sprite.pixels_tall) == (2, 2)
+        assert list(AnimatedSprite(str(saved_file)).animations) == ['idle']
 
 
 # Two one-frame animations of different colors: walk is red ('#'), jump is blue ('@')

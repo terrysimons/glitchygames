@@ -152,9 +152,9 @@ raises for anything but `toml`.
 **Location:** `AnimatedSprite.load` and `AnimatedSprite.save` (`src/glitchygames/sprites/animated.py`)
 
 `load(filename)` takes no format argument; it detects the format itself. `save(filename,
-file_format)` writes `to_text()` (also `sprite_to_text(sprite=...)`) to the file: a single-frame
-sprite in the static layout and anything else with its `[[animation]]` tables; add your format
-there.
+file_format)` writes `to_text()` (also `sprite_to_text(sprite=...)`) to the file: a still picture
+(one frame, and nothing the static layout would lose) in the static layout and anything else with
+its `[[animation]]` tables; add your format there.
 
 ```python
 @override
