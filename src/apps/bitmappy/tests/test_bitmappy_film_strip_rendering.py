@@ -7,8 +7,10 @@ import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
+    UndoingEditor,
     editor_sees_stand_in_pads,
     running_editor_manager,
+    running_editor_with_posted_input,
 )
 
 from bitmappy import onion_skinning
@@ -800,11 +802,9 @@ class TestThumbnailsShowTransparencyByAlpha:
     """
 
     @staticmethod
-    def _paint_whole_frame(editor: BitmapEditorScene, color: tuple[int, int, int, int]) -> None:
-        """Paint every pixel of the 2x2 canvas with real mouse clicks."""
-        from glitchygames import events
-
-        canvas = editor.canvas
+    def _paint_whole_frame(editor: UndoingEditor, color: tuple[int, int, int, int]) -> None:
+        """Paint every pixel of the 2x2 canvas with mouse clicks, posted as the player's input."""
+        canvas = editor.scene.canvas
         canvas.active_color = color
         for x in range(2):
             for y in range(2):
@@ -812,12 +812,8 @@ class TestThumbnailsShowTransparencyByAlpha:
                     canvas.rect.x + x * canvas.pixel_width + 1,
                     canvas.rect.y + y * canvas.pixel_height + 1,
                 )
-                editor.on_left_mouse_button_down_event(
-                    events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
-                )
-                editor.on_mouse_button_up_event(
-                    events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
-                )
+                editor.mouse_down(position)
+                editor.mouse_up(position)
 
     @staticmethod
     def _thumbnail_center_color(editor: BitmapEditorScene) -> tuple[int, ...]:
@@ -833,26 +829,32 @@ class TestThumbnailsShowTransparencyByAlpha:
         frame_rect = editor.film_strips[animation].frame_layouts[animation, 0]
         return tuple(film_strip_sprite.image.get_at(frame_rect.center))[:3]
 
-    def test_an_opaque_magenta_frame_shows_magenta(self, real_editor):
+    @pytest.mark.draws_frames
+    def test_an_opaque_magenta_frame_shows_magenta(self):
         """A frame painted opaque magenta shows magenta in its thumbnail."""
-        real_editor.on_new_file_event('2x2')
-        self._paint_whole_frame(real_editor, (255, 0, 255, 255))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.scene.on_new_file_event('2x2')
+            editor.settle()
+            self._paint_whole_frame(editor, (255, 0, 255, 255))
 
-        assert self._thumbnail_center_color(real_editor) == (255, 0, 255)
+            assert self._thumbnail_center_color(editor.scene) == (255, 0, 255)
 
-    def test_a_translucent_frame_blends_over_the_checkerboard(self, real_editor):
+    @pytest.mark.draws_frames
+    def test_a_translucent_frame_blends_over_the_checkerboard(self):
         """A frame painted at alpha 128 shows its color over the checks, opaque in the thumbnail."""
         from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
         color = (10, 200, 10, 128)
-        real_editor.on_new_file_event('2x2')
-        self._paint_whole_frame(real_editor, color)
-        animation = real_editor.canvas.current_animation
-        film_strip_sprite = real_editor.film_strip_sprites[animation]
-        film_strip_sprite.force_redraw()
-        center = real_editor.film_strips[animation].frame_layouts[animation, 0].center
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.scene.on_new_file_event('2x2')
+            editor.settle()
+            self._paint_whole_frame(editor, color)
+            animation = editor.scene.canvas.current_animation
+            film_strip_sprite = editor.scene.film_strip_sprites[animation]
+            film_strip_sprite.force_redraw()
+            center = editor.scene.film_strips[animation].frame_layouts[animation, 0].center
 
-        drawn = tuple(film_strip_sprite.image.get_at(center))
+            drawn = tuple(film_strip_sprite.image.get_at(center))
         blends = [
             tuple(round((top * 128 + under * 127) / 255) for top, under in zip(color[:3], check))
             for check in (CHECKERBOARD_LIGHT, CHECKERBOARD_DARK)
