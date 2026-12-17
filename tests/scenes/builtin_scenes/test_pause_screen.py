@@ -1099,10 +1099,10 @@ HELD_INPUT_KINDS = [
 class TestInputChangedWhileThePauseScreenIsUp:
     """After the pause screen the game's held input is the devices' real state.
 
-    The pause screen takes every event while it is active; the paused game, still set up
-    behind it, gets what changed meanwhile as it is handed back, before its next frame: releases,
-    the latest stick and hat values (bugs/2026-12-13-input-changed-during-the-pause-screen-is-
-    lost.md; these were strict xfails until the fix).
+    The pause screen takes every event while it is active; the paused game, still set up behind it,
+    gets what changed meanwhile as it is handed back, before its next frame: releases, the latest
+    stick and hat values (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md; these
+    were strict xfails until the fix).
     """
 
     @pytest.mark.draws_frames
@@ -1376,6 +1376,8 @@ def _key_right(event_type: int) -> pygame.event.Event:
 
 # Where the mouse button is pressed: the window's corner, on no dialog's button
 MOUSE_CORNER = (2, 2)
+# Over none of a game's sprites, and none of a dialog's buttons
+AWAY_FROM_THE_CORNER = (40, 40)
 
 
 def _mouse_button(event_type: int, *, button: int = 1) -> pygame.event.Event:
@@ -2850,6 +2852,133 @@ class ClickableGame(HeldInputGame):
         Scene.on_left_mouse_button_up_event(self, event)
 
 
+class CapturingClickableGame(ClickableGame):
+    """The clickable game, handing the left press to its sprites as the base scene does."""
+
+    @override
+    def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the press, then hand it to the sprites under it as the base scene does."""
+        super().on_left_mouse_button_down_event(event)
+        Scene.on_left_mouse_button_down_event(self, event)
+
+
+class EveryReleaseTouchableSprite(Sprite):
+    """A sprite that lists each release handed to it, by the handler it came through."""
+
+    def __init__(self: Self, **kwargs: Any) -> None:
+        """Make the sprite, with no release handed to it."""
+        super().__init__(**kwargs)
+        self.releases: list[tuple[str, int]] = []
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the release."""
+        self.releases.append(('left', event.button))
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the release."""
+        self.releases.append(('generic', event.button))
+
+
+class EveryReleaseCapturingGame(HeldInputGame):
+    """A game handing the left button's presses and releases to its sprites as the base scene does.
+
+    Both halves of each, the left button's own handler and the generic one, go on to the base
+    scene, which hands them to the sprite under the mouse's corner, and reports a release it
+    should have handed out but could not.
+    """
+
+    def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
+        """Put a touchable sprite under the mouse's corner."""
+        super().__init__(options=options)
+        self.touchable = EveryReleaseTouchableSprite(
+            x=0, y=0, width=8, height=8, groups=self.all_sprites
+        )
+
+    @override
+    def on_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the press, then hand it to the base scene."""
+        super().on_mouse_button_down_event(event)
+        Scene.on_mouse_button_down_event(self, event)
+
+    @override
+    def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the press, then hand it to the base scene."""
+        super().on_left_mouse_button_down_event(event)
+        Scene.on_left_mouse_button_down_event(self, event)
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the release, then hand it to the base scene."""
+        super().on_mouse_button_up_event(event)
+        Scene.on_mouse_button_up_event(self, event)
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the release, then hand it to the base scene."""
+        super().on_left_mouse_button_up_event(event)
+        Scene.on_left_mouse_button_up_event(self, event)
+
+
+def _held_through_a_switch(scene_manager: GoldenTraceSceneManager) -> EveryReleaseCapturingGame:
+    """Press in the game, then switch to another; the other gets the release.
+
+    Returns:
+        The scene the release goes to.
+
+    """
+    game = _start_held_input_game(scene_manager, game_class=EveryReleaseCapturingGame)
+    step(scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+    next_game = EveryReleaseCapturingGame(options=game.options)
+    scene_manager.switch_to_scene(next_game)
+    step(scene_manager)
+    return next_game
+
+
+def _held_through_a_fade(scene_manager: GoldenTraceSceneManager) -> EveryReleaseCapturingGame:
+    """Press in the game, then fade to another; the other gets the release.
+
+    Returns:
+        The scene the release goes to.
+
+    """
+    game = _start_held_input_game(scene_manager, game_class=EveryReleaseCapturingGame)
+    step(scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+    next_game = EveryReleaseCapturingGame(options=game.options)
+    game.transition_to(next_game, FadeTransition(duration=0.25))
+    step(scene_manager)
+    step_until_transition_ends(scene_manager)
+    return next_game
+
+
+def _held_through_a_pause_and_resume(
+    scene_manager: GoldenTraceSceneManager,
+) -> EveryReleaseCapturingGame:
+    """Press on the pause screen, then resume; the game gets the release.
+
+    Returns:
+        The scene the release goes to.
+
+    """
+    game = _start_held_input_game(scene_manager, game_class=EveryReleaseCapturingGame)
+    _open_the_pause_screen(scene_manager, game)
+    step(scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+    _resume_from_the_pause_screen(scene_manager, required(scene_manager.active_scene, what='pause'))
+    step(scene_manager)
+    if not isinstance(game, EveryReleaseCapturingGame):
+        pytest.fail(f'The game is a {type(game)}')
+    return game
+
+
+# Each way a button can be held into a scene that never saw its press
+HELD_INTO_A_SCENE = [
+    pytest.param(_held_through_a_switch, id='switch'),
+    pytest.param(_held_through_a_fade, id='fade'),
+    pytest.param(_held_through_a_pause_and_resume, id='pause-and-resume'),
+]
+
+
 class AnyReleaseTouchableSprite(Sprite):
     """A sprite that lists the releases it gets through the handler every button shares."""
 
@@ -3150,6 +3279,100 @@ class TestTheHandBackDelivery:
         assert 1 not in game.mouse_buttons_held
         assert game.mouse_releases_by_handler[-2:] == [('left', 1), ('generic', 1)]
         assert game.touchable.releases == [1]
+
+    @pytest.mark.draws_frames
+    def test_a_kept_mouse_release_ends_the_capture_of_its_press(self, isolated_scene_manager):
+        """The sprite under the press gets none of it, and no later release, after the resume.
+
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md: a later release
+        whose press the game never got is not the sprite's (its press was given to it once).
+        """
+        game = _start_held_input_game(isolated_scene_manager, game_class=CapturingClickableGame)
+        assert isinstance(game, CapturingClickableGame)
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, isolated_scene_manager.active_scene)
+        step(isolated_scene_manager)
+
+        step(
+            isolated_scene_manager,
+            pygame.event.Event(
+                pygame.MOUSEBUTTONUP, pos=AWAY_FROM_THE_CORNER, button=1, touch=False
+            ),
+        )
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert game.mouse_releases_by_handler[-2:] == [('left', 1), ('generic', 1)]
+        assert game.touchable.releases == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('hold_into_a_scene', HELD_INTO_A_SCENE)
+    def test_a_release_whose_press_the_scene_never_saw_goes_nowhere_quietly(
+        self, isolated_scene_manager, hold_into_a_scene
+    ):
+        """A button held into a scene, let go of over its sprite: no sprite gets it, nothing raises.
+
+        The scene never saw the press, so it goes nowhere, quietly even under
+        --no-unhandled-events, as a key-up whose press never reached the scene does (the owner,
+        2026-12-17; bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md). The
+        game's own handlers still hear of it, and nothing stays held: the next click is the
+        sprite's.
+        """
+        scene = hold_into_a_scene(isolated_scene_manager)
+        if isolated_scene_manager.active_scene is not scene:
+            pytest.fail(f'The release would go to {isolated_scene_manager.active_scene}')
+        if scene.options.get('no_unhandled_events') is not True:
+            pytest.fail('The scene runs without --no-unhandled-events: nothing here could raise')
+
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP))
+        let_go_of_held = list(scene.touchable.releases)
+        step(
+            isolated_scene_manager,
+            _mouse_button(pygame.MOUSEBUTTONDOWN),
+            _mouse_button(pygame.MOUSEBUTTONUP),
+        )
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert scene.mouse_releases_by_handler[:2] == [('left', 1), ('generic', 1)]
+        assert let_go_of_held == []
+        assert scene.touchable.releases == [('left', 1), ('generic', 1)]
+
+    @pytest.mark.draws_frames
+    def test_a_press_the_game_had_before_the_pause_is_let_go_of_to_its_sprite_after_the_resume(
+        self, isolated_scene_manager
+    ):
+        """Pressed on the game's sprite, paused, resumed, then let go of: the sprite gets it.
+
+        Not a lone release: the press was the game's, and a scene waiting behind a takeover keeps
+        its presses (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
+        Nothing raises under --no-unhandled-events, and the next click is the sprite's too.
+        """
+        game = _start_held_input_game(isolated_scene_manager, game_class=EveryReleaseCapturingGame)
+        if not isinstance(game, EveryReleaseCapturingGame):
+            pytest.fail(f'The game is a {type(game)}')
+        if game.options.get('no_unhandled_events') is not True:
+            pytest.fail('The game runs without --no-unhandled-events: nothing here could raise')
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+        _open_the_pause_screen(isolated_scene_manager, game)
+        _resume_from_the_pause_screen(
+            isolated_scene_manager, required(isolated_scene_manager.active_scene, what='pause')
+        )
+        step(isolated_scene_manager)
+        if isolated_scene_manager.active_scene is not game:
+            pytest.fail(f'The game was not resumed: {isolated_scene_manager.active_scene}')
+
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP))
+        let_go_of_held = list(game.touchable.releases)
+        step(
+            isolated_scene_manager,
+            _mouse_button(pygame.MOUSEBUTTONDOWN),
+            _mouse_button(pygame.MOUSEBUTTONUP),
+        )
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert let_go_of_held == [('left', 1), ('generic', 1)]
+        assert game.touchable.releases == [('left', 1), ('generic', 1)] * 2
 
     @pytest.mark.draws_frames
     @pytest.mark.unhandled_events_allowed(

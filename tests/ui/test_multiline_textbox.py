@@ -36,6 +36,14 @@ from tests.fonts.font_fixtures import (
     surface_pixels,
 )
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
+from tests.ui.mouse_capture_support import (
+    EMPTY_PLACE,
+    WidgetsGame,
+    move,
+    press,
+    release,
+    scrollbar_thumb_center,
+)
 
 # Test constants
 # The cursor's height before it followed the font's line height
@@ -3594,3 +3602,35 @@ class TestTheBoxAgreesWithAPlainTextEditor:
 
         with pytest.raises(AssertionError):
             run_fixed_seeds()
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestAScrollbarLetGoOfOutsideTheBox:
+    """The thumb dragged out of the box and let go of there stops dragging (pointer capture).
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md: it went on dragging,
+    and a later move over the box scrolled it.
+    """
+
+    @pytest.mark.parametrize('let_go_over', ['an empty place', 'the slider'])
+    def test_a_later_move_over_the_box_scrolls_nothing(self, let_go_over):
+        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, WidgetsGame)
+            notes = scene.notes
+            manager.run_frame()
+            assert notes.scrollbar.is_visible
+            thumb = scrollbar_thumb_center(notes)
+            press(manager, thumb)
+            assert notes.scrollbar.is_dragging
+            offset = notes.scroll_offset
+
+            release(
+                manager,
+                EMPTY_PLACE if let_go_over == 'an empty place' else scene.slider.rect.center,
+            )
+            move(manager, (thumb[0], notes.rect.top + 2))
+
+            assert notes.scrollbar.is_dragging is False
+            assert notes.scroll_offset == offset > 0

@@ -125,6 +125,22 @@ class RootSprite(MouseEvents, KeyboardEvents, SpriteInterface, pygame.sprite.Dir
         # Custom Event
         self.log.debug('Mouse Unfocus Event: %s: %s', type(self), event)
 
+    def is_release_over_sprite(self: Self, *, event: MouseButtonEvent) -> bool:
+        """Whether a mouse release is over this sprite, as the scene's hit test finds it.
+
+        A sprite gets the release of its own press wherever the pointer is then (pointer capture,
+        ``Scene.hand_release_to_pressed_sprites``), so one that acts on a click asks this first: a
+        press let go of elsewhere only ends the press, as a desktop toolkit's button does.
+
+        Args:
+            event: The release.
+
+        Returns:
+            bool: True when the release's position is inside the sprite's rect.
+
+        """
+        return self.rect.collidepoint(event.pos)
+
     @override
     def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
         """Handle a mouse button up event.

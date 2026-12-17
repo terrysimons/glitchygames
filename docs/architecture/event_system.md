@@ -299,8 +299,9 @@ it once as it is handed back, before its next frame
   in their place among the input, through the scene's usual handlers (`on_key_up_event`,
   `on_joy_button_up_event`, ...). A mouse release reaches the button's own handler
   (`on_left_mouse_button_up_event`, ...), then `on_mouse_button_up_event`, as the mouse manager
-  gives it, but the base scene does not hit-test it against its sprites: the pointer's position
-  belonged to the takeover's screen. No drop event is made: a drag the scene began and the
+  gives it, but the base scene does not hit-test it against its sprites, nor hand it to the
+  sprites its press went to: the pointer's position belonged to the takeover's screen. No drop
+  event is made: a drag the scene began and the
   player ended over the takeover ends as the button's release only. The ruling covers the base
   scene's handlers: a game that overrides a mouse-up handler and hit-tests by itself still does
   so for a kept release.
@@ -951,10 +952,43 @@ hat events stay strict: a game that ignores those may have a real gap, so it say
 no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
 ignores their events that way, and Bitmappy's editor ignores the wheel). Every sprite has a silent
 handler for the whole mouse (`RootSprite`), so a widget never raises. `Scene` passes the presses,
-the releases, the drags and the drops on to the sprites under them, and reports a release over
-nothing. A release is hit-tested once for both its calls (the button's own handler, then
-`on_mouse_button_up_event`), so a widget a click opens does not get that click's release. A game
-with widgets still declares the motion and the wheel itself.
+the drags and the drops on to the sprites under them. A release goes where its press went, as a
+desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md):
+
+- **The sprites under a press get its release, wherever the pointer is then, once.** A slider let
+  go of beside itself stops dragging, a text box's scrollbar stops following the pointer, and a
+  button is drawn up again. Each of the button's own handler (`on_left_mouse_button_up_event`, ...)
+  and `on_mouse_button_up_event` goes to the sprites its press handler was given, so a widget a
+  click opens does not get that click's release.
+- **A sprite under the release that did not get the press gets nothing from it.** A click is a
+  press and its release over the same sprite: a sprite with a click callback and a checkbox ask
+  `RootSprite.is_release_over_sprite`, and only end the press when it is let go of elsewhere.
+- **A sprite removed before the release gets none; a hidden one still does**, so it can end what
+  the press began. A release whose press reached the scene but went to no sprite goes to the
+  stub, which reports it.
+- **A menu chooses the item let go of over.** A `MenuItem` is chosen by a press and its release
+  over it; pressed on one item (or on the bar) and let go of over another, the `MenuBar` hands
+  that one the release, so it is chosen, as a desktop menu does. No item stays held, and each
+  choice is made once in whatever order the bar and its items were made.
+- **A scene that hands out presses itself** calls `Scene.hand_press_to_sprites` and
+  `hand_release_to_pressed_sprites`, as Bitmappy's editor does for the left button. The scene
+  manager notes each press the active scene gets (`Scene.record_mouse_press`, as
+  `record_key_press` does for keys) and forgets it after the release. A release with no sprites
+  noted for its handler goes, in this order: where the other half of the same release went (the
+  button's own handler, then the generic one); to the sprites under it, when its press reached
+  the scene but an override handed it out without `hand_press_to_sprites`; and, when its press
+  never reached the scene (pressed before it began, on a scene left since, or on a takeover gone
+  since), nowhere, quietly: to no sprite, and not to the stub, so it raises nothing under
+  `--no-unhandled-events`, as a key release whose press never reached the scene
+  (`Scene.release_is_lone`).
+  A release kept while a takeover was up goes to no sprite (below), and its capture ends unused.
+- **A scene left for good forgets its presses** (`Scene.forget_mouse_presses`, at its cleanup):
+  the release goes to the next scene, and no widget stays held by the scene that is gone. One
+  waiting behind a takeover keeps them: a button held through a pause screen is still its.
+- **Not captured:** motion and drags still go to the sprites under the pointer, and a drop to the
+  sprites under the release.
+
+A game with widgets still declares the motion and the wheel itself.
 A game learns of devices from `on_input_device_added` and
 `on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
 receives the event.

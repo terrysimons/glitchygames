@@ -239,11 +239,12 @@ def test_an_inner_run_that_imports_a_project_module_first_leaves_no_second_copy(
 ) -> None:
     """The module an inner run imported first is still the one its package holds, for the next run.
 
-    Windows job of #348: pytester's restore of ``sys.modules`` after an in-process inner run
-    dropped the module the run had imported, while its package kept it as an attribute; the next
-    inner run's start found two copies and stopped (bugs/2026-12-12-a-restore-of-sys-modules-
-    dropped-a-module-its-package-kept.md). The module is taken out of this process first, so the
-    first inner run is the one that imports it, whatever ran before.
+    Windows job of #348: pytester's restore of ``sys.modules`` after an in-process inner run dropped
+    the module the run had imported, while its package kept it as an attribute; the next inner run's
+    start found two copies and stopped
+    (bugs/2026-12-12-a-restore-of-sys-modules-dropped-a-module-its-package-kept.md). The module is
+    taken out of this process first, so the first inner run is the one that imports it, whatever ran
+    before.
     """
     package_name, _, module_name = LAZILY_IMPORTED_MODULE.rpartition('.')
     monkeypatch.delitem(sys.modules, LAZILY_IMPORTED_MODULE, raising=False)

@@ -380,9 +380,10 @@ def check_trials_start_where_the_probe_starts_them(samples: np.ndarray, *, case:
     assert sounding_chunks <= {chunk for chunks in recorded_trials for chunk in chunks}
 
 
-# CircleCI job 7461's shape (bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-
-# trial.md), one of the two causes its table fits: trial 4's halt followed by 10 silent chunks, the
-# silence after trial 2 shortened to 9
+# CircleCI job 7461's shape
+# (bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md), one of the two causes
+# its table fits: trial 4's halt followed by 10 silent chunks, the silence after trial 2 shortened
+# to 9
 JOB_7461_TRIALS = (
     MadeUpTrial(lead_chunks=9),
     MadeUpTrial(lead_chunks=10, separator_chunks=9),

@@ -1009,10 +1009,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             frame: The frame whose image is rebuilt from its pixels.
 
         """
-        # A frame built from a surface keeps no pixel list: its image is its pixels, and
-        # rebuilding it from the empty list would erase it to the key (a drag write past the end
-        # of a smaller frame leaves it so; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-
-        # list-erased-it.md)
+        # A frame built from a surface keeps no pixel list: its image is its pixels, and rebuilding
+        # it from the empty list would erase it to the key (a drag write past the end of a smaller
+        # frame leaves it so; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md)
         if not frame.pixels:
             return
         # A new surface of the frame's own, built as a loaded frame's is, so it draws exactly
@@ -1391,8 +1390,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         _trigger: object = None,
         *,
         counts_as_saved: bool = True,
-    ) -> None:
+    ) -> bool:
         """Handle load file event for animated sprites (its ``text`` is the file, or the file).
+
+        A load that fails is shown to the user here, and answers False: the caller must do
+        nothing more with it (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). A file
+        the canvas refuses (unreadable, of an unknown format version, with nothing to draw, a
+        picture that can't be converted) fails before the canvas takes its sprite, so the canvas
+        keeps everything it held. A step that fails after that (none should) leaves the canvas
+        with the file's sprite, part set up, and answers False too: the caller must not take it
+        as loaded either, whatever sprite the canvas holds now.
 
         Args:
             event: The load event (its ``text`` is the filename), or the filename itself.
@@ -1400,6 +1407,13 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             counts_as_saved: Whether the loaded sprite is what a file of the user's holds (a
                 file opened, dropped or named with --file), so quitting needs no prompt. An AI
                 answer passes False: its temp file is deleted, so the sprite is unsaved.
+
+        Returns:
+            bool: True once the file's sprite is the canvas's, wholly set up; False when the load
+            failed and the user was shown why. Only the load errors are caught (OSError,
+            ValueError, KeyError, TypeError, AttributeError, pygame.error): any other error
+            propagates and gives no answer, as a RuntimeError from a canvas with no screen
+            (``_resize_canvas_to_sprite_size``), an IndexError or a ZeroDivisionError would.
 
         """
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
@@ -1415,6 +1429,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # One record: log.exception already carries the type and traceback (BUGS.md #178 item 5)
             self.log.exception('Error in on_load_file_event for animated sprite')
             self.report_load_failure(file_name=_named_file(event), error=e)
+        else:
+            return True
+        return False
 
     def report_load_failure(self, *, file_name: str, error: Exception) -> None:
         """Tell the player a sprite file could not be loaded; the canvas keeps its sprite.
@@ -1464,6 +1481,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.end_panning()
 
         self._loading_sprite = True
+        finished = False
         try:
             # Check if canvas needs resizing and resize if necessary
             self._check_and_resize_canvas(loaded_sprite)
@@ -1476,6 +1494,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
             # Finalize the loading process
             self._finalize_sprite_loading(loaded_sprite, filename)
+            finished = True
         finally:
             self._loading_sprite = False
             # The undo history belongs to the previous sprite: its steps (keyed by animation
@@ -1484,8 +1503,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # go too, and whenever the sprite was replaced, even if a later step failed.
             if self.parent_scene:
                 self.parent_scene.start_new_undo_history()
-                # A file of the user's: the loaded sprite is what it holds, nothing to save yet
-                if counts_as_saved:
+                # A file of the user's: the loaded sprite is what it holds, nothing to save yet.
+                # Only a load that finished: one that failed late holds neither the file nor the
+                # earlier work, so a quit must still ask, as
+                # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
+                if counts_as_saved and finished:
                     self.parent_scene.remember_content_as_saved()
 
     def _show_load_message(self, message: str) -> None:

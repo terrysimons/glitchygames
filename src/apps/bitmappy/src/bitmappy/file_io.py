@@ -357,16 +357,24 @@ class FileIOManager:
             self.log.warning('Could not find canvas sprite to load the dropped file')
             return
 
-        self._load_sprite_into_canvas(canvas_sprite, file_path)
+        if not self._load_sprite_into_canvas(canvas_sprite, file_path):
+            # The canvas has shown why, and a file it refused left it as it was: nothing more runs,
+            # or the kept sprite's first frame would be copied into the canvas's pixel list,
+            # whichever frame is shown, as
+            # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
+            return
         self._transfer_loaded_sprite_pixels(canvas_sprite)
         self._finalize_sprite_load(canvas_sprite)
 
-    def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, file_path: str) -> None:
+    def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, file_path: str) -> bool:
         """Load a sprite file or picture into the canvas sprite (the canvas converts a picture).
 
         Args:
             canvas_sprite: The canvas sprite to load into.
             file_path: The sprite file or picture.
+
+        Returns:
+            bool: True when the canvas loaded it; False when its load failed (shown by the canvas).
 
         """
         self.log.info('Loading dropped file: %s', file_path)
@@ -374,7 +382,9 @@ class FileIOManager:
 
         # The canvas's load handler takes the file itself, as it takes an event naming it
         self.log.info('Calling on_load_file_event...')
-        canvas_sprite.on_load_file_event(file_path)
+        if not canvas_sprite.on_load_file_event(file_path):
+            self.log.info('The canvas did not load %s', file_path)
+            return False
         self.log.info('on_load_file_event completed')
 
         # Update border thickness after loading (in case canvas was resized)
@@ -384,6 +394,7 @@ class FileIOManager:
         # Force a complete redraw to apply the new border settings
         self.log.info('Forcing canvas redraw with new border settings...')
         canvas_sprite.request_redraw()
+        return True
 
     def _transfer_loaded_sprite_pixels(self, canvas_sprite: LoadingCanvas) -> None:
         """Transfer pixel data from a loaded animated sprite to the canvas.

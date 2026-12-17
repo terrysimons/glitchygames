@@ -39,8 +39,9 @@
   between a notch's press and its release.
 - **Test gap**: no test of the editor posted any button but 1, 2 and 3.
 - **Defect class**: code that acts on a press or release without looking at the button. Left open,
-  with what each does: the middle, right and side buttons in Bitmappy, and scenes that keep the
-  default (plans/future-work.md, "Any mouse button ends a stroke in Bitmappy").
+  with what each does: the middle, right and side buttons in Bitmappy (since fixed:
+  bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md), and scenes that keep the
+  default (plans/future-work.md).
 - **Reporter**: Found while fixing the editor's crash on the wheel
 - **Date Reported**: 2026-12-16
 - **Files**: `src/glitchygames/events/mouse.py`, `src/glitchygames/scenes/scene.py`,

@@ -559,10 +559,9 @@ class EditorSetup:
             editor=self.editor,
         )
 
-        # The delegate initializes private editor attributes here because they are
+        # The delegate initializes the editor's undo/redo state here because it is
         # logically part of the undo/redo system setup. The delegate is tightly coupled
         # to BitmapEditorScene by design.
-        self.editor._is_drag_operation = False  # pyright: ignore[reportPrivateUsage]
         self.editor.pixel_change_timer = None
         self.editor.applying_undo_redo = False
         self.editor.selection_recording_paused = False

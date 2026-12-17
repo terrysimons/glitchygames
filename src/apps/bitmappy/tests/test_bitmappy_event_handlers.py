@@ -161,7 +161,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.canvas_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
     editor.current_pixel_changes_dict = {}
-    editor._is_drag_operation = False
     editor.applying_undo_redo = False
     editor.selection_recording_paused = False
 
@@ -214,6 +213,9 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
 
     # -- All sprites --
     editor.all_sprites = pygame.sprite.LayeredDirty()
+    # Scene's pointer capture, as Scene.__init__ starts it: no press noted, no kept release
+    editor.forget_mouse_presses()
+    editor._kept_event_being_delivered = None
 
     # -- Scene manager --
     editor.scene_manager = mocker.Mock()
@@ -478,7 +480,7 @@ class TestOnLeftMouseButtonDownEvent:
             'is_mouse_in_film_strip_area',
             return_value=True,
         )
-        event = _make_event(pos=(500, 200))
+        event = _make_event(pos=(500, 200), button=1)
         mock_editor.on_left_mouse_button_down_event(event)
         assert mock_editor.is_dragging_film_strips is True
         assert mock_editor.film_strip_drag_start_y == 200
@@ -507,7 +509,7 @@ class TestOnLeftMouseButtonUpEvent:
         mock_editor.film_strip_drag_start_y = 200
         mock_editor.film_strip_drag_start_offset = 0
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[])
-        event = _make_event(pos=(500, 250))
+        event = _make_event(pos=(500, 250), button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         assert mock_editor.is_dragging_film_strips is False
         assert mock_editor.film_strip_drag_start_y is None
@@ -516,7 +518,11 @@ class TestOnLeftMouseButtonUpEvent:
         """Mouse up event is forwarded to sprites at position."""
         sprite_mock = mocker.Mock()
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[sprite_mock])
-        event = _make_event(pos=(100, 100))
+        # Its press reached the scene (the scene manager notes it) and was handed out by no press
+        # handler, so the release goes to the scene's sprites under it
+        mock_editor.all_sprites = [sprite_mock]
+        event = _make_event(pos=(100, 100), button=1)
+        mock_editor.record_mouse_press(button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         sprite_mock.on_left_mouse_button_up_event.assert_called_once_with(event)
 
@@ -561,7 +567,7 @@ class TestOnMouseButtonUpEvent:
     """Tests for on_mouse_button_up_event."""
 
     def test_submits_pixel_changes(self, mock_editor, mocker):
-        """Mouse button up submits pixel changes and resets drag flag."""
+        """The left button's release submits pixel changes."""
         mock_editor.debug_text = mocker.Mock()
         mock_editor.debug_text.rect = pygame.Rect(0, 0, 10, 10)
         mock_editor.all_sprites = []
@@ -569,13 +575,12 @@ class TestOnMouseButtonUpEvent:
             mock_editor._frame_operations,
             'submit_pixel_changes_if_ready',
         )
-        event = _make_event(pos=(400, 300))
+        event = _make_event(pos=(400, 300), button=1)
         mock_editor.on_mouse_button_up_event(event)
         mock_editor._frame_operations.submit_pixel_changes_if_ready.assert_called_once()
-        assert mock_editor._is_drag_operation is False
 
     def test_releases_stuck_sliders(self, mock_editor, mocker):
-        """Mouse button up releases sliders that are in dragging state."""
+        """The left button's release releases sliders that are in dragging state."""
         mock_editor.debug_text = mocker.Mock()
         mock_editor.debug_text.rect = pygame.Rect(0, 0, 10, 10)
         mock_editor.all_sprites = []
@@ -586,7 +591,7 @@ class TestOnMouseButtonUpEvent:
             mock_editor._frame_operations,
             'submit_pixel_changes_if_ready',
         )
-        event = _make_event(pos=(400, 300))
+        event = _make_event(pos=(400, 300), button=1)
         mock_editor.on_mouse_button_up_event(event)
         assert mock_editor.red_slider.dragging is False
         assert mock_editor.green_slider.dragging is False

@@ -191,6 +191,28 @@ def _get_load_path(filename: str) -> Path:
     return load_path
 
 
+def _give_the_box_back_the_keys(*, dialog_scene: Scene, dialog: InputDialog) -> None:
+    """At any button's release, wherever it is, give a dialog's text box the keys again.
+
+    The one path of every dialog with a text box (New, Save, Load, Delete Animation and Delete
+    Frame), called from its ``on_mouse_button_up_event``. A press of any button takes the keys
+    (``Scene.on_mouse_button_down_event``), and the release gives them back. Delete Animation and
+    Delete Frame did not, so after a click beside the box the next keys went nowhere and Escape did
+    not close them (bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md).
+
+    A release handed to a dialog already left gives its box nothing: no scene is left to take the
+    keys back. The click that closes the dialog (Cancel, Confirm) ends here with the dialog still
+    active (scenes change between events), and its ``cleanup()`` takes them back.
+
+    Args:
+        dialog_scene: The dialog's scene.
+        dialog: Its dialog, whose text box gets the keys.
+
+    """
+    if dialog_scene.scene_manager.active_scene is dialog_scene:
+        dialog.input_box.activate()
+
+
 class InputConfirmationDialogScene(BuiltInScene):
     """Input Confirmation Dialog Scene.
 
@@ -341,11 +363,7 @@ class InputConfirmationDialogScene(BuiltInScene):
 
 
         """
-        # A release handed to a dialog already left must not give its box the focus: no scene is
-        # left to give it up. The click that closes the dialog (Cancel, Confirm) ends here with
-        # the dialog still active (scenes change between events), and cleanup() gives it up
-        if self.scene_manager.active_scene is self:
-            self.dialog.input_box.activate()
+        _give_the_box_back_the_keys(dialog_scene=self, dialog=self.dialog)
 
     @override
     def on_key_up_event(self: Self, event: KeyEvent) -> None:
@@ -785,6 +803,11 @@ class DeleteAnimationDialogScene(BuiltInScene):
         self.scene_manager.switch_to_scene(self.previous_scene)
 
     @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        """Give the box the keys back at any button's release (``_give_the_box_back_the_keys``)."""
+        _give_the_box_back_the_keys(dialog_scene=self, dialog=self.dialog)
+
+    @override
     def on_key_down_event(self, event: KeyEvent) -> None:
         """Handle the key down event."""
         if self.dialog.input_box.is_active:
@@ -945,6 +968,11 @@ class DeleteFrameDialogScene(BuiltInScene):
         # Return to previous scene
         self.dialog.input_box.deactivate()
         self.scene_manager.switch_to_scene(self.previous_scene)
+
+    @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        """Give the box the keys back at any button's release (``_give_the_box_back_the_keys``)."""
+        _give_the_box_back_the_keys(dialog_scene=self, dialog=self.dialog)
 
     @override
     def on_key_down_event(self, event: KeyEvent) -> None:

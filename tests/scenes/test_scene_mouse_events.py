@@ -9,6 +9,7 @@ import pygame
 import pytest
 
 from glitchygames import events
+from glitchygames.events.base import UnhandledEventError
 from glitchygames.events.mouse import MouseEventManager, takes_mouse_events
 from glitchygames.replay.ghosts import GhostSample, GhostSprite, GhostTrack
 from glitchygames.scenes import Scene
@@ -483,6 +484,9 @@ class TestOnLeftMouseButtonUpEvent:
         scene.all_sprites.add(first_sprite, second_sprite, elsewhere_sprite)
         event = _mouse_event((100, 100))
 
+        # Its press reached the scene, as the scene manager notes it: a lone release reaches no
+        # sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=event.button)
         scene.on_left_mouse_button_up_event(event)
 
         assert first_sprite.received == [('on_left_mouse_button_up_event', (event,))]
@@ -512,6 +516,9 @@ class TestOnMiddleMouseButtonUpEvent:
         scene.all_sprites.add(first_sprite, second_sprite, elsewhere_sprite)
         event = _mouse_event((200, 200))
 
+        # Its press reached the scene, as the scene manager notes it: a lone release reaches no
+        # sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=event.button)
         scene.on_middle_mouse_button_up_event(event)
 
         assert first_sprite.received == [('on_middle_mouse_button_up_event', (event,))]
@@ -541,6 +548,9 @@ class TestOnRightMouseButtonUpEvent:
         scene.all_sprites.add(first_sprite, second_sprite, elsewhere_sprite)
         event = _mouse_event((300, 300))
 
+        # Its press reached the scene, as the scene manager notes it: a lone release reaches no
+        # sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=event.button)
         scene.on_right_mouse_button_up_event(event)
 
         assert first_sprite.received == [('on_right_mouse_button_up_event', (event,))]
@@ -724,6 +734,190 @@ class TestOnMouseButtonDownEvent:
         assert clicked_sprite.received == [('on_mouse_button_down_event', (event,))]
 
 
+# Each mouse button with its own handlers' names
+BUTTON_HANDLERS = {
+    1: 'on_left_mouse_button_up_event',
+    2: 'on_middle_mouse_button_up_event',
+    3: 'on_right_mouse_button_up_event',
+}
+
+
+class ReleaseRecordingSprite(MouseSprite):
+    """A MouseSprite that also records the release handler every button shares."""
+
+    def on_mouse_button_up_event(self, event: events.MouseButtonEvent) -> None:
+        """Record the call."""
+        self.received.append(('on_mouse_button_up_event', (event,)))
+
+
+class RemovingSprite(ReleaseRecordingSprite):
+    """A ReleaseRecordingSprite whose left release removes another sprite from its groups."""
+
+    def __init__(self, *, rect: tuple[int, int, int, int], removes: pygame.sprite.Sprite):
+        """Make the sprite covering rect, removing ``removes`` on its left release."""
+        super().__init__(rect=rect)
+        self.removes = removes
+
+    def on_left_mouse_button_up_event(self, event: events.MouseButtonEvent) -> None:
+        """Record the call, then remove the other sprite."""
+        self.received.append(('on_left_mouse_button_up_event', (event,)))
+        self.removes.kill()
+
+
+def _capturing_sprite_around(pos: tuple[int, int], *, layer: int = 0) -> ReleaseRecordingSprite:
+    """Return a 20x20 ReleaseRecordingSprite centered on pos.
+
+    Returns:
+        ReleaseRecordingSprite: The sprite.
+
+    """
+    return ReleaseRecordingSprite(rect=(pos[0] - 10, pos[1] - 10, 20, 20), layer=layer)
+
+
+def _release_event(pos: tuple[int, int], *, button: int) -> events.MouseButtonEvent:
+    """Return a real mouse-button release at pos.
+
+    Returns:
+        events.MouseButtonEvent: The event.
+
+    """
+    return events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=pos, button=button)
+
+
+def _strict_scene_with_its_mouse() -> tuple[Scene, MouseEventManager]:
+    """Return a scene that reports unhandled events, and a mouse manager handing it the mouse.
+
+    Returns:
+        The scene and its mouse manager.
+
+    """
+    scene = Scene(options={'debug_events': False, 'no_unhandled_events': True})
+    return scene, MouseEventManager(game=scene)
+
+
+def _releases(sprite: MouseSprite) -> list[str]:
+    """Return the names of the release handlers a sprite was called on, in order.
+
+    Returns:
+        The names.
+
+    """
+    return [name for name, _arguments in sprite.received if name.endswith('_up_event')]
+
+
+class TestPointerCapture:
+    """The sprites a press was handed to get its release, wherever it is; no other sprite does.
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md. Through the real mouse
+    manager, which calls the button's own handler, then the generic one.
+    """
+
+    @pytest.mark.parametrize('button', BUTTON_HANDLERS)
+    def test_the_pressed_sprite_gets_the_release_let_go_of_elsewhere_once(self, button):
+        scene, mouse = _strict_scene_with_its_mouse()
+        pressed = _capturing_sprite_around((100, 100))
+        under_the_release = _capturing_sprite_around((300, 300))
+        scene.all_sprites.add(pressed, under_the_release)
+
+        mouse.on_mouse_button_down_event(_mouse_event((100, 100), button=button))
+        mouse.on_mouse_button_up_event(_release_event((300, 300), button=button))
+
+        assert _releases(pressed) == [BUTTON_HANDLERS[button], 'on_mouse_button_up_event']
+        assert under_the_release.received == []
+
+    @pytest.mark.parametrize('button', BUTTON_HANDLERS)
+    def test_a_release_whose_press_went_to_no_sprite_is_reported(self, button):
+        """It goes to the stub, as a release over nothing did: the sprite under it gets nothing."""
+        scene, mouse = _strict_scene_with_its_mouse()
+        under_the_release = _capturing_sprite_around((300, 300))
+        scene.all_sprites.add(under_the_release)
+        # Its press reached the scene, as the scene manager notes it: a release whose press never
+        # did goes nowhere, quietly, the next test
+        scene.record_mouse_press(button=button)
+        mouse.on_mouse_button_down_event(_mouse_event((100, 100), button=button))
+
+        with pytest.raises(UnhandledEventError):
+            mouse.on_mouse_button_up_event(_release_event((300, 300), button=button))
+
+        assert under_the_release.received == []
+
+    @pytest.mark.parametrize('button', BUTTON_HANDLERS)
+    def test_a_release_whose_press_never_reached_the_scene_goes_nowhere_quietly(self, button):
+        """No sprite gets it, even over one, and nothing is reported (the owner, 2026-12-17)."""
+        scene, mouse = _strict_scene_with_its_mouse()
+        under_the_release = _capturing_sprite_around((300, 300))
+        scene.all_sprites.add(under_the_release)
+
+        mouse.on_mouse_button_up_event(_release_event((300, 300), button=button))
+
+        assert under_the_release.received == []
+
+    def test_a_sprite_removed_before_the_release_gets_none_and_a_hidden_one_does(self):
+        scene, mouse = _strict_scene_with_its_mouse()
+        removed = _capturing_sprite_around((100, 100))
+        hidden = _capturing_sprite_around((100, 100), layer=1)
+        scene.all_sprites.add(removed, hidden)
+        mouse.on_mouse_button_down_event(_mouse_event((100, 100)))
+
+        scene.all_sprites.remove(removed)
+        hidden.visible = 0
+        mouse.on_mouse_button_up_event(_release_event((300, 300), button=1))
+
+        assert _releases(removed) == []
+        assert _releases(hidden) == ['on_left_mouse_button_up_event', 'on_mouse_button_up_event']
+
+    def test_a_sprite_one_release_removes_gets_none_of_it(self):
+        """The first sprite's release handler removes the second: the second gets no release."""
+        scene, mouse = _strict_scene_with_its_mouse()
+        second = _capturing_sprite_around((100, 100), layer=1)
+        first = RemovingSprite(rect=(90, 90, 20, 20), removes=second)
+        scene.all_sprites.add(first, second)
+        mouse.on_mouse_button_down_event(_mouse_event((100, 100)))
+
+        mouse.on_mouse_button_up_event(_release_event((100, 100), button=1))
+
+        assert _releases(first) == ['on_left_mouse_button_up_event', 'on_mouse_button_up_event']
+        assert _releases(second) == []
+
+    def test_each_button_releases_its_own_press(self):
+        """Left held on one sprite, right pressed and let go on another: each its own release."""
+        scene, mouse = _strict_scene_with_its_mouse()
+        left_one = _capturing_sprite_around((100, 100))
+        right_one = _capturing_sprite_around((300, 300))
+        scene.all_sprites.add(left_one, right_one)
+
+        mouse.on_mouse_button_down_event(_mouse_event((100, 100), button=1))
+        mouse.on_mouse_button_down_event(_mouse_event((300, 300), button=3))
+        mouse.on_mouse_button_up_event(_release_event((100, 100), button=3))
+        mouse.on_mouse_button_up_event(_release_event((300, 300), button=1))
+
+        assert _releases(left_one) == ['on_left_mouse_button_up_event', 'on_mouse_button_up_event']
+        assert _releases(right_one) == [
+            'on_right_mouse_button_up_event',
+            'on_mouse_button_up_event',
+        ]
+
+    def test_a_press_the_scene_hands_out_itself_is_captured_too(self):
+        """A scene that overrides a press handler hands the press out through the same record."""
+        scene, _mouse = _strict_scene_with_its_mouse()
+        pressed = _capturing_sprite_around((100, 100))
+        under_the_release = _capturing_sprite_around((300, 300))
+        scene.all_sprites.add(pressed, under_the_release)
+        press = _mouse_event((100, 100))
+
+        scene.hand_press_to_sprites(
+            event=press,
+            sprites=[pressed],
+            press_handler='on_left_mouse_button_down_event',
+            release_handler='on_left_mouse_button_up_event',
+        )
+        scene.on_left_mouse_button_up_event(_release_event((300, 300), button=1))
+
+        assert pressed.received[0] == ('on_left_mouse_button_down_event', (press,))
+        assert _releases(pressed) == ['on_left_mouse_button_up_event']
+        assert under_the_release.received == []
+
+
 # Where the sprite under test is, and a point beside it
 OVER_THE_SPRITE = (100, 100)
 BESIDE_THE_SPRITE = (300, 300)
@@ -851,6 +1045,11 @@ class TestAnySpriteUnderThePointer:
             arguments = (_mouse_event(OVER_THE_SPRITE), _mouse_event(OVER_THE_SPRITE))
         else:
             arguments = (_mouse_event(OVER_THE_SPRITE),)
+        if '_up_' in handler_name:
+            # Its press reached the scene, as the scene manager notes it: a release whose press
+            # never did goes nowhere
+            # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+            scene.record_mouse_press(button=1)
 
         getattr(scene, handler_name)(*arguments)
 

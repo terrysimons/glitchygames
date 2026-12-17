@@ -6821,9 +6821,9 @@ def _walker_on_green() -> AnimatedSprite:
 class TestCachedSurfacesBelongToTheirFrame:
     """A cached surface is its frame's, wherever the frame is: never another frame's at its place.
 
-    The cache was keyed '<animation>_<frame index>': after a frame went in or out before the
-    shown one, the sprite drew the frame that used to be there (bugs/2026-11-27-a-frames-undo-
-    history-stayed-at-its-position.md's sweep).
+    The cache was keyed '<animation>_<frame index>': after a frame went in or out before the shown
+    one, the sprite drew the frame that used to be there
+    (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md's sweep).
     """
 
     def test_removing_a_frame_before_the_shown_one_draws_the_frame_now_shown(self):

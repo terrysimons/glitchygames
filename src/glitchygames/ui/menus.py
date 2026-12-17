@@ -344,6 +344,14 @@ class MenuBar(FocusableSingletonBitmappySprite):
                     self.name,
                     mouse,
                 )
+                if sprite.ended_its_press_with(event=event):
+                    # It came before the bar in the group, and this release ended its press and
+                    # made its choice: nothing is left for the bar to do with it
+                    continue
+                # Whether the item got this press: if not, the scene hands it no release (pointer
+                # capture), so the bar does, below. Asked of the item's press, not of the release:
+                # an item after the bar in the group has not had the release yet
+                held_the_press = sprite.is_active
                 # The item takes the release as a press on purpose: its dropdown stays open for a
                 # choice after the click that opened it. Its sub-items take the release, which is
                 # how a choice is made (BUGS.md #165: not a bug; tests/ui/test_menubar_events.py
@@ -352,6 +360,12 @@ class MenuBar(FocusableSingletonBitmappySprite):
 
                 for menu_item in sprite.menu_items:
                     sprite.menu_items[menu_item].on_left_mouse_button_up_event(event)
+
+                if not held_the_press:
+                    # Pressed on another item, or on the bar, and let go of over this one: it is
+                    # chosen, as a desktop menu chooses the item under the release
+                    # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+                    sprite.on_left_mouse_button_up_event(event)
 
     @override
     def on_right_mouse_drag_event(
@@ -466,6 +480,8 @@ class MenuItem(BitmappySprite):
         self.menu_up_image: pygame.Surface = pygame.Surface((0, 0))
         self.menu_up_rect: pygame.FRect | pygame.Rect = pygame.Rect(0, 0, 0, 0)
         self.is_active: bool = False
+        # The release that ended this item's last press (ended_its_press_with)
+        self._release_ending_press: MouseButtonEvent | None = None
         self.name = name
         self.parent = parent
 
@@ -790,11 +806,22 @@ class MenuItem(BitmappySprite):
 
         """
         self.log.debug('%s Mouse Up %s', type(self), self.name)
+        # Pressed: the release ends it, wherever it is
+        held_the_press = self.is_active
+        if held_the_press:
+            self._release_ending_press = event
         self.image = self.menu_up_image
         self.rect = self.menu_up_rect
         self.is_active = False
         self.dirty = 2
         self.update()
+
+        if not (held_the_press and self.is_release_over_sprite(event=event)):
+            # A choice is a press and its release over the item. Pointer capture hands an item
+            # the release of its press wherever it is let go of
+            # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md); the item
+            # let go of over is chosen by its menu bar (MenuBar.on_left_mouse_button_up_event)
+            return
 
         # Figure out which item was clicked.
         mouse = MousePointer(pos=event.pos)
@@ -836,6 +863,21 @@ class MenuItem(BitmappySprite):
                 post_event(
                     pygame.event.Event(events.MENUEVENT, {'menu': self, 'menu_item': sprite}),
                 )
+
+    def ended_its_press_with(self: Self, *, event: MouseButtonEvent) -> bool:
+        """Say whether this release already ended the item's press (and so made its choice).
+
+        The menu bar asks it: the scene hands a release to the bar and the item in their group's
+        order, so the item may have taken it before the bar sees it.
+
+        Args:
+            event: The release.
+
+        Returns:
+            True if the item held a press and this release ended it.
+
+        """
+        return self._release_ending_press is event
 
     @override
     def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
