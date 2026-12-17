@@ -2,9 +2,11 @@
 
 - **Description**: force-killing the editor leaves its AI worker process running, with nothing to stop
   it but the user.
-- **Status**: Fixed (2026-12-16, `fix/ai-worker-outlives-bitmappy`). Not run on Windows or Linux. The
-  packaged app was run on macOS with an idle worker: after a SIGKILL of the editor's process, all its
-  processes were gone within 0.2 s. Not run there: a busy worker.
+- **Status**: Fixed (2026-12-16, PR #406). Its tests passed on Linux and macOS in CI. Windows has not
+  exercised it yet: in PR #406's first Windows run the three tests of an editor that ends without
+  cleanup stopped before their editor ended, at a fault of their own (see Tests). The packaged app was
+  run on macOS with an idle worker: after a SIGKILL of the editor's process, all its processes were gone
+  within 0.2 s. Not run there: a busy worker.
 - **Priority**: Low. It takes a kill or a crash outside Python, but each one left two more processes:
   the worker, and the resource tracker Python keeps beside it.
 - **Reproduction**: 2026-12-16, macOS, Python 3.15.1: the whole editor (`bitmappy.main()` on the dummy
@@ -43,6 +45,15 @@
   with `os._exit`, with its worker idle, busy, and holding an unread answer. Each failed before the fix.
   A suspended editor keeps its worker, which goes on answering. `TestEndWithTheParent` in
   `tests/test_process.py`.
+  - Their first Windows run timed out with no worker connected. The test's editor waited for its order in
+    `sys.stdin.readline()`, on a pipe, while its worker started. On Windows a process gets its parent's
+    standard input, and Python looks at it before it runs any code; a pipe does one operation at a time,
+    so the worker waited for the read to end. [CPython issue
+    78961](https://github.com/python/cpython/issues/78961) is the same hang, still open, and [Microsoft's
+    blog](https://devblogs.microsoft.com/oldnewthing/20111202-00/?p=8983) explains it. This cause is from
+    those sources and the run's log: it was not reproduced on a Windows machine. The order now comes over
+    the loopback connection, and a worker that never connects fails with what runs and where it waits.
+  - Bitmappy itself is not affected: nothing in the engine or the editor reads standard input.
 - **Invariant**: every long-lived child ends when its parent has ended, however the parent ended and
   whatever the child was doing.
 - **Sweep**: the worker was the only `multiprocessing` child in the product. Covered already: the onion
