@@ -3069,3 +3069,14 @@ class TestConfirmationDialogButtonsTakeOnlyTheirOwnClick:
                     ]
                 else:
                     assert recording.chosen == before
+
+    def test_a_panel_with_no_one_to_tell_ignores_a_click(self, previous_scene):
+        """A panel built without a callback takes a click on a button without error."""
+        dialog, _ = _confirmation_dialog(previous_scene)
+        dialog.panel.on_button_clicked = None
+        center = dialog.panel.button_rects_on_screen()[0].center
+
+        dialog.panel.on_left_mouse_button_down_event(_mouse_down(center))
+        dialog.panel.on_left_mouse_button_up_event(_mouse_up(center))
+
+        assert dialog.next_scene is None
