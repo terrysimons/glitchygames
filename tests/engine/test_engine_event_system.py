@@ -914,15 +914,15 @@ class TestAPlainSceneWithUnhandledEventsRaising:
 
 
 class ReleaseCountingSprite(Sprite):
-    """A widget that counts the releases it gets: any button's, and the left button's own."""
+    """A widget that counts the releases it gets: from the generic handler, and a button's own."""
 
     def __init__(self, *, x: int, groups) -> None:
         """Stand at the top of the scene, with no release counted."""
         super().__init__(x=x, y=0, width=20, height=20, groups=groups)
         self.releases: list[HashableEvent] = []
-        self.left_releases: list[HashableEvent] = []
-        # Run as the left button's release arrives, as a button runs its callback
-        self.on_its_left_release: Callable[[], None] | None = None
+        self.own_releases: list[HashableEvent] = []
+        # Run as a button's own release arrives, as a button widget runs its callback
+        self.on_its_own_release: Callable[[], None] | None = None
 
     @override
     def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
@@ -930,9 +930,20 @@ class ReleaseCountingSprite(Sprite):
 
     @override
     def on_left_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
-        self.left_releases.append(event)
-        if self.on_its_left_release is not None:
-            self.on_its_left_release()
+        self._take_its_own_release(event)
+
+    @override
+    def on_middle_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self._take_its_own_release(event)
+
+    @override
+    def on_right_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self._take_its_own_release(event)
+
+    def _take_its_own_release(self, event: MouseButtonEvent) -> None:
+        self.own_releases.append(event)
+        if self.on_its_own_release is not None:
+            self.on_its_own_release()
 
 
 class TwoWidgetScene(Scene):
@@ -987,8 +998,10 @@ NO_WIDGET = (60, 60)
 BETWEEN_THE_WIDGETS = (60, 5)
 
 
-def _left_button(event_type: int, *, pos: tuple[int, int]) -> pygame.event.Event:
-    return pygame.event.Event(event_type, pos=pos, button=1)
+def _mouse_button(
+    event_type: int, *, pos: tuple[int, int], button: int = pygame.BUTTON_LEFT
+) -> pygame.event.Event:
+    return pygame.event.Event(event_type, pos=pos, button=button)
 
 
 class TestAPlainSceneHandsOverAMouseRelease:
@@ -1020,13 +1033,13 @@ class TestAPlainSceneHandsOverAMouseRelease:
         process_posted(
             quiet_engine,
             [
-                _left_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
-                _left_button(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET),
             ],
         )
 
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (1, 1)
-        assert (len(scene.second.releases), len(scene.second.left_releases)) == (0, 0)
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
         if isinstance(scene, ReleaseOverridingScene):
             assert scene.releases_noted == 1
 
@@ -1037,54 +1050,61 @@ class TestAPlainSceneHandsOverAMouseRelease:
         process_posted(
             quiet_engine,
             [
-                _left_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
-                _left_button(pygame.MOUSEBUTTONUP, pos=SECOND_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=SECOND_WIDGET),
             ],
         )
 
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (0, 0)
-        assert (len(scene.second.releases), len(scene.second.left_releases)) == (1, 1)
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (0, 0)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (1, 1)
 
     def test_a_widget_that_leaves_on_its_release_has_still_taken_it(self, quiet_engine):
         """A button that removes itself as it is let go: nothing is under the release by then."""
         scene = self._open(quiet_engine, TwoWidgetScene)
-        scene.first.on_its_left_release = scene.first.kill
+        scene.first.on_its_own_release = scene.first.kill
 
         process_posted(
             quiet_engine,
             [
-                _left_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
-                _left_button(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET),
             ],
         )
 
         assert scene.first not in scene.all_sprites
-        assert len(scene.first.left_releases) == 1
+        assert len(scene.first.own_releases) == 1
 
     @staticmethod
-    def _click(engine, *, pos):
-        """Press and let go the left button at one place."""
+    def _click(engine, *, pos, button=pygame.BUTTON_LEFT):
+        """Press and let go a button at one place."""
         process_posted(
             engine,
             [
-                _left_button(pygame.MOUSEBUTTONDOWN, pos=pos),
-                _left_button(pygame.MOUSEBUTTONUP, pos=pos),
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=pos, button=button),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=pos, button=button),
             ],
         )
 
+    @pytest.mark.parametrize(
+        'button',
+        [pygame.BUTTON_LEFT, pygame.BUTTON_MIDDLE, pygame.BUTTON_RIGHT],
+        ids=['left', 'middle', 'right'],
+    )
     @pytest.mark.parametrize('scene_class', [TwoWidgetScene, ReleaseOverridingScene])
-    def test_a_widget_the_click_opens_does_not_get_its_release(self, quiet_engine, scene_class):
+    def test_a_widget_the_click_opens_does_not_get_its_release(
+        self, quiet_engine, scene_class, button
+    ):
         """A button opens a widget under the pointer: it never saw the press, so no release."""
         scene = self._open(quiet_engine, scene_class)
         opened = []
-        scene.first.on_its_left_release = lambda: opened.append(
+        scene.first.on_its_own_release = lambda: opened.append(
             ReleaseCountingSprite(x=0, groups=scene.all_sprites)
         )
 
-        self._click(quiet_engine, pos=FIRST_WIDGET)
+        self._click(quiet_engine, pos=FIRST_WIDGET, button=button)
 
-        assert [(len(widget.releases), len(widget.left_releases)) for widget in opened] == [(0, 0)]
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (1, 1)
+        assert [(len(widget.releases), len(widget.own_releases)) for widget in opened] == [(0, 0)]
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
 
     def test_an_input_dialog_the_click_opens_keeps_the_keyboard(self, quiet_engine):
         """Its box is active when it opens, and stays so: a release beside the box ends that."""
@@ -1096,7 +1116,7 @@ class TestAPlainSceneHandsOverAMouseRelease:
             dialog.input_box.activate()
             opened.append(dialog)
 
-        scene.first.on_its_left_release = open_the_dialog
+        scene.first.on_its_own_release = open_the_dialog
 
         self._click(quiet_engine, pos=FIRST_WIDGET)
 
@@ -1112,23 +1132,23 @@ class TestAPlainSceneHandsOverAMouseRelease:
             opened.append(ReleaseCountingSprite(x=0, groups=scene.all_sprites))
             scene.first.kill()
 
-        scene.first.on_its_left_release = open_a_widget_and_leave
+        scene.first.on_its_own_release = open_a_widget_and_leave
 
         self._click(quiet_engine, pos=FIRST_WIDGET)
 
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (0, 1)
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (0, 1)
         assert [len(widget.releases) for widget in opened] == [0]
 
     def test_overlapping_widgets_get_the_release_once_each(self, quiet_engine):
         """Also when one of them leaves as it takes it: the other still gets both its calls."""
         scene = self._open(quiet_engine, TwoWidgetScene)
         over_the_first = ReleaseCountingSprite(x=0, groups=scene.all_sprites)
-        over_the_first.on_its_left_release = over_the_first.kill
+        over_the_first.on_its_own_release = over_the_first.kill
 
         self._click(quiet_engine, pos=FIRST_WIDGET)
 
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (1, 1)
-        assert (len(over_the_first.releases), len(over_the_first.left_releases)) == (0, 1)
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(over_the_first.releases), len(over_the_first.own_releases)) == (0, 1)
 
     def test_a_widget_that_moves_as_it_takes_the_release_gets_both_calls(self, quiet_engine):
         """It swaps places with another as it takes it: the release stays the first one's."""
@@ -1137,12 +1157,12 @@ class TestAPlainSceneHandsOverAMouseRelease:
         def swap_places() -> None:
             scene.first.rect.x, scene.second.rect.x = scene.second.rect.x, scene.first.rect.x
 
-        scene.first.on_its_left_release = swap_places
+        scene.first.on_its_own_release = swap_places
 
         self._click(quiet_engine, pos=FIRST_WIDGET)
 
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (1, 1)
-        assert (len(scene.second.releases), len(scene.second.left_releases)) == (0, 0)
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
 
     def test_a_scene_that_opens_a_widget_on_the_left_release(self, quiet_engine, mocker):
         """After Scene's own handler: the new widget gets nothing, over a widget or not."""
@@ -1150,7 +1170,7 @@ class TestAPlainSceneHandsOverAMouseRelease:
 
         self._click(quiet_engine, pos=FIRST_WIDGET)
 
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (1, 1)
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
         assert [len(widget.releases) for widget in scene.opened] == [0]
 
         # Silence the expected error log
@@ -1170,8 +1190,8 @@ class TestAPlainSceneHandsOverAMouseRelease:
         self._click(quiet_engine, pos=FIRST_WIDGET)
         self._click(quiet_engine, pos=SECOND_WIDGET)
 
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (1, 0)
-        assert (len(scene.second.releases), len(scene.second.left_releases)) == (1, 0)
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 0)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (1, 0)
 
     def test_a_release_kept_from_the_generic_handler_does_not_steer_the_next_one(
         self, quiet_engine
@@ -1194,16 +1214,16 @@ class TestAPlainSceneHandsOverAMouseRelease:
         opened = []
 
         def open_a_widget_once() -> None:
-            scene.first.on_its_left_release = None
+            scene.first.on_its_own_release = None
             opened.append(ReleaseCountingSprite(x=0, groups=scene.all_sprites))
 
-        scene.first.on_its_left_release = open_a_widget_once
+        scene.first.on_its_own_release = open_a_widget_once
 
         self._click(quiet_engine, pos=FIRST_WIDGET)
         self._click(quiet_engine, pos=FIRST_WIDGET)
 
-        assert (len(scene.first.releases), len(scene.first.left_releases)) == (2, 2)
-        assert [(len(widget.releases), len(widget.left_releases)) for widget in opened] == [(1, 1)]
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (2, 2)
+        assert [(len(widget.releases), len(widget.own_releases)) for widget in opened] == [(1, 1)]
 
     def test_a_release_over_a_sprite_with_no_handlers_skips_it(self, quiet_engine):
         """A plain pygame sprite, as a replay's ghost is, lies over the widget: only it is skipped.
@@ -1234,8 +1254,8 @@ class TestAPlainSceneHandsOverAMouseRelease:
             process_posted(
                 quiet_engine,
                 [
-                    _left_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
-                    _left_button(pygame.MOUSEBUTTONUP, pos=NO_WIDGET),
+                    _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                    _mouse_button(pygame.MOUSEBUTTONUP, pos=NO_WIDGET),
                 ],
             )
 
