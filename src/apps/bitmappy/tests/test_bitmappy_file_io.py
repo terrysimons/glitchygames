@@ -7,7 +7,9 @@ first frame into the canvas.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,13 +21,19 @@ from src.apps.bitmappy.tests.running_editor_support import RunningEditor, runnin
 from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
+from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.recording import post_input_event
+from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.ui.dialogs import LoadDialogScene, SaveDialogScene
+from glitchygames.ui.menus import MenuItem
+from glitchygames.user_files import install_user_files
 from tests.interrupted_writes import cut_writes_short
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator, Sequence
 
     from bitmappy.protocols import DropTarget
 
@@ -744,3 +752,355 @@ class TestAFailedDropIsShownInTheRealEditor:
                 f'Error loading sprite: Failed to convert PNG to bitmappy format ({broken_png})'
             )
             assert editor.scene.canvas.animated_sprite is sprite_before
+
+
+# A picture opened in the real editor writes nothing beside it: see the bug record
+# bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md
+
+PICTURE_COLOR = (40, 120, 200)
+# A sprite of the picture's name that the player drew by hand, beside the picture
+HAND_DRAWN_SPRITE = '# Drawn by hand: no conversion may replace it\n' + CONVERTED_TOML
+
+
+class PlayerDrivenEditor(RunningEditor):
+    """The running editor driven as a player drives it: every event goes through the engine.
+
+    Each event is posted with ``post_input_event`` and reaches the editor in the engine's frame;
+    the frame's input snapshot follows the posted events (``PostedPolledInput``), so a drop reads
+    the mouse position the posted motion left, as on the desktop.
+    """
+
+    def __init__(self, manager, *, posted_input: PostedPolledInput) -> None:
+        """Hold the frame manager, its editor and the posted input the snapshots show."""
+        super().__init__(manager)
+        self.posted_input = posted_input
+
+    def run_frame(self, *frame_events: pygame.event.Event) -> None:
+        """Post the events as the player's input, then run one frame of the editor."""
+        for event in frame_events:
+            self.posted_input.follow(event)
+            post_input_event(event)
+        self.manager.run_frame()
+
+    def move_mouse(self, position: tuple[int, int]) -> None:
+        """Move the mouse to a screen position, no button held."""
+        self.run_frame(
+            pygame.event.Event(pygame.MOUSEMOTION, pos=position, rel=(0, 0), buttons=(0, 0, 0))
+        )
+
+    def drop(self, path: Path, *, position: tuple[int, int]) -> None:
+        """Drop a file with the mouse at a screen position, then settle."""
+        self.move_mouse(position)
+        self.run_frame(pygame.event.Event(pygame.DROPFILE, file=str(path)))
+        self.settle()
+
+    def click(self, position: tuple[int, int]) -> None:
+        """Click the left mouse button at a screen position, then settle."""
+        self.move_mouse(position)
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1))
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1))
+        self.settle()
+
+    def click_menu(self, name: str) -> None:
+        """Click the menu bar's item of that name (New, Save, Load)."""
+        (item,) = [
+            sprite
+            for sprite in self.scene.all_sprites
+            if isinstance(sprite, MenuItem) and sprite.name == name
+        ]
+        self.click(item.rect.center)
+
+    def type_text(self, text: str) -> None:
+        """Type the text, one key press per character, in one frame."""
+        self.run_frame(
+            *(
+                pygame.event.Event(
+                    event_type, key=ord(character), mod=0, unicode=character, scancode=0
+                )
+                for character in text
+                for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+            )
+        )
+
+    def press_and_settle(self, key: int) -> None:
+        """Press and release a key, then settle."""
+        self.press_key(key)
+        self.settle()
+
+
+@contextlib.contextmanager
+def player_driven_editor(*, extra_arguments: Sequence[str] = ()) -> Generator[PlayerDrivenEditor]:
+    """Run the real editor, driven through the engine's input path, and stop it afterwards.
+
+    Args:
+        extra_arguments: More command-line arguments for the editor (``--file PATH``).
+
+    Yields:
+        The running editor, settled.
+
+    """
+    posted_input = PostedPolledInput()
+    with (
+        running_editor_manager(extra_arguments=extra_arguments) as manager,
+        polled_input_follows(posted_input),
+    ):
+        editor = PlayerDrivenEditor(manager, posted_input=posted_input)
+        editor.settle()
+        yield editor
+
+
+class BrowserUserFiles:
+    """Stands in for a browser's user files: keeps what the editor asks the player for."""
+
+    def __init__(self) -> None:
+        """Start with no request."""
+        self.open_requests: list[Callable[[Path], None]] = []
+
+    def open_file(
+        self,
+        *,
+        accepted_extensions: Sequence[str],
+        on_opened: Callable[[Path], None],
+        on_failed: Callable[[str, Exception], None],
+    ) -> None:
+        """Keep the request: the page answers it between frames."""
+        self.open_requests.append(on_opened)
+
+    def save_file(self, *, path: Path) -> None:
+        """Nothing in these tests saves.
+
+        Raises:
+            AssertionError: Always, naming the file a save would have handed over.
+
+        """
+        raise AssertionError(path)
+
+
+def _drop_on_the_canvas(editor: PlayerDrivenEditor, picture: Path) -> None:
+    """Drop the picture on the canvas."""
+    editor.drop(picture, position=required(editor.scene.canvas.rect, what='the canvas').center)
+
+
+def _type_in_the_load_dialog(editor: PlayerDrivenEditor, picture: Path) -> None:
+    """Choose Load in the menu, type the picture's name and press Enter.
+
+    The name alone, as the working folder is the picture's (``picture_beside_a_sprite``): the
+    dialog shows what is typed, and a test folder's path differs from run to run, so the frames
+    of the two drivers' runs would differ.
+    """
+    editor.click_menu('Load')
+    assert isinstance(editor.manager.active_scene, LoadDialogScene)
+    editor.type_text(picture.name)
+    editor.press_and_settle(pygame.K_RETURN)
+    assert editor.manager.active_scene is editor.scene
+
+
+def _choose_in_the_browsers_picker(editor: PlayerDrivenEditor, picture: Path) -> None:
+    """Choose Load in the menu of the browser's page; the page hands over its copy of the file.
+
+    The page's picker offers sprite files, but a player can still choose any file; its copy in
+    the page's file system is what the editor gets (here the picture itself).
+    """
+    user_files = BrowserUserFiles()
+    install_user_files(user_files=user_files)
+    editor.click_menu('Load')
+    (on_opened,) = user_files.open_requests
+    # The page calls it between frames, as it does once the browser has read the chosen file
+    on_opened(picture)
+    editor.settle()
+
+
+def _named_with_the_file_option(editor: PlayerDrivenEditor, picture: Path) -> None:
+    """Nothing to do: the editor opened the picture as it started (``--file``)."""
+
+
+# Every way a picture reaches the canvas as the sprite to edit
+WAYS_IN = {
+    'dropped on the canvas': _drop_on_the_canvas,
+    'the Load dialog': _type_in_the_load_dialog,
+    "the browser's file picker": _choose_in_the_browsers_picker,
+    'the --file option': _named_with_the_file_option,
+}
+
+
+@contextlib.contextmanager
+def _editor_with_the_picture_opened(*, way: str, picture: Path) -> Generator[PlayerDrivenEditor]:
+    """Run the real editor and open the picture the given way.
+
+    Yields:
+        The running editor, after the picture was opened.
+
+    """
+    extra_arguments = ['--file', str(picture)] if way == 'the --file option' else []
+    with player_driven_editor(extra_arguments=extra_arguments) as editor:
+        WAYS_IN[way](editor, picture)
+        yield editor
+
+
+@pytest.fixture
+def picture_beside_a_sprite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A one-color picture the canvas's size, beside a hand-drawn sprite of the same name.
+
+    The working folder is the picture's, so the Load dialog can be given its name alone.
+
+    Returns:
+        Path: The picture, ``pictures/hero.png``; ``pictures/hero.toml`` is the sprite.
+
+    """
+    folder = tmp_path / 'pictures'
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    (folder / 'hero.toml').write_text(HAND_DRAWN_SPRITE, encoding='utf-8')
+    return _write_png(path=folder / 'hero.png', size=(32, 32), fill=PICTURE_COLOR)
+
+
+@pytest.fixture
+def temporary_folder(tmp_path: Path, mocker) -> Path:
+    """The folder Python's temporary files go to for the test, so what is left there is seen.
+
+    Returns:
+        Path: The folder, empty.
+
+    """
+    folder = tmp_path / 'temporary'
+    folder.mkdir()
+    mocker.patch.object(tempfile, 'tempdir', str(folder))
+    return folder
+
+
+# The frame harness's own save folder for the run (golden_traces.golden_game), not the editor's
+HARNESS_SAVE_FOLDER_PREFIX = 'golden-trace-saves-'
+
+
+def _left_in(temporary_folder: Path) -> list[str]:
+    """What is in the temporary folder besides the frame harness's save folder.
+
+    Returns:
+        list[str]: The names, sorted.
+
+    """
+    return sorted(
+        path.name
+        for path in temporary_folder.iterdir()
+        if not path.name.startswith(HARNESS_SAVE_FOLDER_PREFIX)
+    )
+
+
+def _assert_nothing_written_for(*, picture: Path, temporary_folder: Path) -> None:
+    """The sprite beside the picture is as drawn, nothing is new beside it, nothing is left."""
+    assert (picture.parent / 'hero.toml').read_bytes() == HAND_DRAWN_SPRITE.encode('utf-8')
+    assert sorted(path.name for path in picture.parent.iterdir()) == ['hero.png', 'hero.toml']
+    assert _left_in(temporary_folder) == []
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
+    """Opening a picture converts it outside the player's folders; it opens with no file name.
+
+    It used to be converted to ``<name>.toml`` beside the picture, replacing a sprite of that
+    name without a word and leaving a new file beside every picture opened
+    (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
+    """
+
+    @pytest.mark.parametrize('way', WAYS_IN)
+    def test_the_sprite_beside_it_is_untouched_and_the_picture_opens(
+        self, way, picture_beside_a_sprite, temporary_folder
+    ):
+        """The picture is the canvas's sprite; its folder and the temporary folder are unchanged."""
+        with _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor:
+            canvas = editor.scene.canvas
+            assert not editor.scene.debug_text.text.startswith('Error')
+            assert {pixel[:3] for pixel in canvas.pixels} == {PICTURE_COLOR}
+            assert len(canvas.pixels) == canvas.pixels_across * canvas.pixels_tall
+            assert editor.canvas_screen_rgb(x=1, y=1) == PICTURE_COLOR
+            # A fresh start, as after New: quitting loses nothing (the picture is still where
+            # it was), and no file name is kept (Save asks for one: the test below)
+            assert not editor.scene.has_unsaved_changes()
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    @pytest.mark.parametrize('way', WAYS_IN)
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_conversion_that_fails_after_writing_leaves_nothing(
+        self, way, picture_beside_a_sprite, temporary_folder, mocker
+    ):
+        """The converted file was written, then refused (injected): it is removed all the same."""
+        mocker.patch.object(
+            FileIOManager, '_validate_toml_content', side_effect=ValueError('refused (injected)')
+        )
+
+        # The file as the player named it: the Load dialog was given the name alone
+        named = (
+            picture_beside_a_sprite.name
+            if way == 'the Load dialog'
+            else str(picture_beside_a_sprite)
+        )
+
+        with _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor:
+            assert ' '.join(editor.scene.debug_text.text.split()) == (
+                f'Error loading sprite: Failed to convert PNG to bitmappy format ({named})'
+            )
+            assert not editor.scene.has_unsaved_changes()
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    @pytest.mark.parametrize('way', WAYS_IN)
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_picture_that_is_no_image_leaves_nothing(
+        self, way, picture_beside_a_sprite, temporary_folder
+    ):
+        """A .png that is not an image is refused; nothing is written anywhere."""
+        picture_beside_a_sprite.write_text('not a picture', encoding='utf-8')
+
+        with _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor:
+            assert editor.scene.debug_text.text.startswith('Error loading sprite')
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_a_picture_dropped_on_a_film_strip_frame_becomes_that_frame(
+        self, picture_beside_a_sprite, temporary_folder
+    ):
+        """Dropped on a frame's slot, the picture replaces that frame; nothing is written."""
+        with player_driven_editor() as editor:
+            animation = next(iter(editor.scene.film_strip_sprites))
+
+            editor.drop(
+                picture_beside_a_sprite,
+                position=editor.frame_position(animation=animation, frame=0),
+            )
+
+            frame = editor.scene.canvas.animated_sprite.animation_data[animation][0]
+            assert {pixel[:3] for pixel in frame.get_pixel_data()} == {PICTURE_COLOR}
+            assert editor.scene.has_unsaved_changes()
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_save_asks_for_a_name_after_a_picture(self, picture_beside_a_sprite, temporary_folder):
+        """The opened picture has no file name: Save's box starts empty, never the picture's."""
+        with player_driven_editor() as editor:
+            _drop_on_the_canvas(editor, picture_beside_a_sprite)
+
+            editor.click_menu('Save')
+
+            save_dialog = editor.manager.active_scene
+            assert isinstance(save_dialog, SaveDialogScene)
+            assert not save_dialog.dialog.input_box.text
+            editor.press_and_settle(pygame.K_ESCAPE)
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )

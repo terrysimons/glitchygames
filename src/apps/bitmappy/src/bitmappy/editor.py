@@ -56,6 +56,7 @@ from .sprite_inspection import load_ai_training_data
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Generator, Mapping, Sequence
+    from contextlib import AbstractContextManager
 
     from glitchygames import events
     from glitchygames.events.voice import VoiceEventManager
@@ -1626,17 +1627,19 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Handle drop file event by delegating to FileIOManager."""
         self._file_io.on_drop_file_event(event)
 
-    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
-        """Convert a PNG to our sprite format, through the file I/O delegate (a canvas load).
+    def converted_picture(self, file_path: str) -> AbstractContextManager[str]:
+        """Convert a picture to our sprite format in a temporary file, through the file I/O.
 
         Args:
-            file_path: The PNG to convert.
+            file_path: The picture to convert.
 
         Returns:
-            str | None: The converted sprite file's path, or None when the conversion failed.
+            AbstractContextManager[str]: Gives the converted file's path, removed on leaving it;
+            entering it raises ValueError when the conversion failed
+            (``FileIOManager.converted_picture``).
 
         """
-        return self._file_io.convert_png_to_bitmappy(file_path)
+        return self._file_io.converted_picture(file_path)
 
     # ──────────────────────────────────────────────────────────────────────
     # Film strip delegation (methods extracted to film_strip_coordinator.py)

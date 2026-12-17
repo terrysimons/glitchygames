@@ -646,11 +646,24 @@ flowchart TD
     subgraph DragDrop["Drag and Drop (FileIOManager)"]
         DROP_FILE["Dropped file"] --> WHERE{"Where?"}
         WHERE -->|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
-        WHERE -->|"Canvas: .toml"| CLOAD
-        WHERE -->|"Canvas: .png"| CONVERT["convert_png_to_bitmappy()\nPNG -> TOML"]
-        CONVERT --> CLOAD
+        WHERE -->|"Canvas: .toml or .png"| CLOAD
+    end
+
+    subgraph Picture["A picture (.png), however it arrives"]
+        PNG_IN["Canvas drop, Load dialog,\nbrowser picker, --file"] --> CLOAD_PNG["AnimatedCanvasSprite._load_sprite_from_file()"]
+        CLOAD_PNG --> CONVERT["FileIOManager.converted_picture()\nPNG -> TOML in a temporary folder,\nremoved once read"]
+        CONVERT --> TEXT["AnimatedSprite().load_text()\nnamed by the picture"]
     end
 ```
+
+A picture is converted in a temporary folder outside the player's folders (Python's temporary
+folder, `FileIOManager.converted_picture`), read, and the folder removed, also when the conversion
+or the load fails. Nothing is written beside the picture, so a sprite of the same name there is
+never replaced. The sprite opens with no file name, as after File > New: quitting without a change
+asks nothing (the picture is still where it was), and Save asks for a name, its box empty. A
+picture dropped on a film strip frame is read straight into that frame and writes no file at all.
+The conversion used to be written beside the picture as `<name>.toml`
+(bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
 
 ## Multi-Controller System
 

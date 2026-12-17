@@ -3501,7 +3501,9 @@ canvas renderer's `canvas_sprite` is typed `AnimatedCanvasSprite` (its pixel typ
 canvas's `parent_scene` is `EditorContext | None`, so the editor link is typed one way everywhere and
 the coordinator's suppression on that assignment is gone. What the canvas asks of its editor joins the
 protocol as `CanvasEditorServices` (part of `EditorContext`), and the private methods it called
-became public: `start_new_undo_history`, `convert_png_to_bitmappy`, `submit_pixel_changes_if_ready`,
+became public: `start_new_undo_history`, `convert_png_to_bitmappy` (the editor's is
+`converted_picture` since 2026-12-17: bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md),
+`submit_pixel_changes_if_ready`,
 `update_ai_sprite_position` and the coordinator's `update_film_strips_for_pixel_update`. A drag
 past a smaller frame no longer erases it either (the same bug file). **Batch 3, mostly done**
 (2026-12-07): `frame_operations`, `history/commands`, `controllers/strategies`, `slider_manager`,
