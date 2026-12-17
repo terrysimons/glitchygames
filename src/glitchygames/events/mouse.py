@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 if TYPE_CHECKING:
     import argparse
 
+    from glitchygames.sprites.root_sprite import RootSprite
+
 import pygame
 
 from glitchygames.events import (
@@ -21,6 +23,7 @@ from glitchygames.events import (
     ResourceManager,
     set_event_types_allowed,
 )
+from glitchygames.input.state import current_input
 
 LOG = logging.getLogger('game.mouse')
 LOG.addHandler(logging.NullHandler())
@@ -409,7 +412,9 @@ class MouseEventManager(ResourceManager):
                 event (MouseButtonEvent): The event to handle.
 
             """
-            self.game.on_mouse_scroll_down_event(event)
+            # The same notch comes as a MOUSEWHEEL too, which a sprite that scrolls takes
+            if sprite_taking_the_wheel(self.game, position=event.pos) is None:
+                self.game.on_mouse_scroll_down_event(event)
 
         @override
         def on_mouse_scroll_up_event(self: Self, event: MouseButtonEvent) -> None:
@@ -419,17 +424,27 @@ class MouseEventManager(ResourceManager):
                 event (MouseButtonEvent): The event to handle.
 
             """
-            self.game.on_mouse_scroll_up_event(event)
+            # The same notch comes as a MOUSEWHEEL too, which a sprite that scrolls takes
+            if sprite_taking_the_wheel(self.game, position=event.pos) is None:
+                self.game.on_mouse_scroll_up_event(event)
 
         @override
         def on_mouse_wheel_event(self: Self, event: MouseWheelEvent) -> None:
-            """Handle the mouse wheel event.
+            """Give a turn of the wheel to the sprite under the pointer that scrolls, or the scene.
+
+            Never to both: over a text box the wheel scrolls the text, at its ends too, and the
+            scene does nothing with it (a zoom, say), nor need it know of the box.
 
             Args:
                 event (MouseWheelEvent): The event to handle.
 
             """
-            self.game.on_mouse_wheel_event(event)
+            # A wheel event holds no position: the pointer's is the frame's polled one
+            sprite = sprite_taking_the_wheel(self.game, position=current_input().mouse_position)
+            if sprite is None:
+                self.game.on_mouse_wheel_event(event)
+            else:
+                sprite.on_mouse_wheel_event(event)
 
     def __init__(self: Self, game: object = None) -> None:
         """Initialize the mouse manager.
@@ -536,6 +551,35 @@ def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -
     handler = getattr(sprite, handler_name, None)
     if handler is not None:
         handler(*arguments)
+
+
+def sprite_taking_the_wheel(scene: object, *, position: tuple[int, int]) -> RootSprite | None:
+    """Find the sprite a turn of the wheel belongs to: the topmost shown one that scrolls.
+
+    A sprite says it scrolls with ``RootSprite.TAKES_MOUSE_WHEEL``. One that does not is looked
+    through, as a click reaches every sprite under it: a game's own pointer sprite, or an effect
+    over the whole screen, would otherwise stop every box from scrolling.
+
+    Args:
+        scene: The scene, or the scene manager, for its active scene.
+        position: The pointer's position.
+
+    Returns:
+        The sprite, or None when the turn is the scene's (or there is no scene).
+
+    """
+    all_sprites = cast('Any', scene).all_sprites
+    if all_sprites is None:
+        return None
+    for sprite in reversed(all_sprites.sprites()):
+        # A scene may hold a plain pygame sprite (call_sprite_handler), which never scrolls
+        if (
+            getattr(sprite, 'TAKES_MOUSE_WHEEL', False)
+            and sprite.visible
+            and sprite.rect.collidepoint(position)
+        ):
+            return sprite
+    return None
 
 
 def collided_sprites(scene: object, event: HashableEvent, index: int | None = None) -> list[Any]:

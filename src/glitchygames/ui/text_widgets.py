@@ -58,6 +58,8 @@ ACTIVATE_KEY_REPEAT_MILLISECONDS = 200
 CURSOR_BLINK_HALF_SECOND = 0.5
 PYGAME_MOUSE_SCROLL_UP_BUTTON = 4
 PYGAME_MOUSE_SCROLL_DOWN_BUTTON = 5
+# How far a notch of the wheel scrolls a text box: what Windows and most text editors start with
+WHEEL_LINES_PER_NOTCH = 3
 # Where a character's horizontal advance is in its font metrics (pygame.freetype and pygame.font)
 ADVANCE_METRIC_INDEX = 4
 # A TextSprite's background while it is being edited
@@ -870,6 +872,17 @@ class MultiLineTextBox(BitmappySprite):
     was; one that sets ``selection_start`` or ``selection_end`` itself must keep them within the
     text (reading clamps them).
 
+    The wheel scrolls the box under the pointer, being edited or not, three lines a notch, and
+    stops at the text's ends (``TAKES_MOUSE_WHEEL``: the scene does nothing for it and does not
+    hear of the turn). Scrolling, by the wheel or the scrollbar, moves the view alone: the cursor
+    and the selection stay where they are, out of view if need be, and a key that types or moves
+    the cursor (or a program that sets it) brings the cursor back into view.
+
+    A new width, height or font (``width``, ``height``, ``rect``, ``font``) lays the same text out
+    again, at the next frame or input: ``text``, the cursor and the selection stay as they are. The
+    cursor of a box being edited is in view afterwards, as is one that was in view before; else the
+    line at the top still holds the character it started with.
+
     Moving a game to the callback: the box once looked up ``on_text_submit_event`` on its parent,
     and no longer does, with no error for a parent that still defines it. Pass it to the box
     instead: ``on_submit=self.on_text_submit_event``. It is called with a positional argument.
@@ -881,6 +894,7 @@ class MultiLineTextBox(BitmappySprite):
     """
 
     log = LOG
+    TAKES_MOUSE_WHEEL: ClassVar[bool] = True
 
     def __init__(
         self: Self,
@@ -971,10 +985,15 @@ class MultiLineTextBox(BitmappySprite):
 
         # Add scroll tracking
         self.scroll_offset: int = 0
+        # Whether the next frame scrolls to the cursor: it was placed, or used, since the last one
+        # (see _keep_cursor_in_view)
+        self._cursor_is_to_be_shown = True
         # The font the ink extent was measured for, and the extent (see _ink_extent)
         self._measured_ink_extent: tuple[GameFont, InkExtent] | None = None
         # Account for top/bottom padding (5px each = 10px total)
         self.visible_lines: int = int((self.height - 10) // self._get_line_height())
+        # What the text, the image and the scrollbar are laid out for (_lay_out_again_if_changed)
+        self._laid_out_for = (self.width, self.height, self.font)
 
         # Create scrollbar component
         scrollbar_width = 8
@@ -1112,6 +1131,45 @@ class MultiLineTextBox(BitmappySprite):
 
         return '\n'.join(wrapped_lines), typed_positions
 
+    def _wrap_to_the_width(self) -> None:
+        """Wrap the typed text to the box's width, in its font."""
+        available_width = self.width - 10  # 5px padding on each side
+        self._text, self._typed_positions = self._wrap_text(self._original_text, available_width)
+
+    def _lay_out_again_if_changed(self) -> None:
+        """Lay the text out again if the box's width, height or font has changed.
+
+        Asked before anything that reads the layout (a frame, an input, ``wrapped_text``) rather
+        than done as they are set: a program may change ``rect`` in place, which tells nobody.
+
+        The typed text, the cursor and the selection stay. The line at the top keeps the character
+        it started with, unless the cursor was in view, or the box is being edited: then the
+        cursor is in view.
+        """
+        layout = (self.width, self.height, self.font)
+        if layout == self._laid_out_for:
+            return
+        self._laid_out_for = layout
+
+        cursor_line, _ = self._get_cursor_line_and_column_in_wrapped_text(self.cursor_pos)
+        shows_cursor = self.is_active or (
+            0 <= cursor_line - self.scroll_offset < self.visible_lines
+        )
+        top_position = self._map_wrapped_position_to_original(int(self.scroll_offset), 0)
+
+        size = (max(0, int(self.width)), max(0, int(self.height)))
+        self.image = pygame.Surface(size, pygame.SRCALPHA).convert_alpha()
+        self.visible_lines = int((self.height - 10) // self._get_line_height())
+        self.scrollbar.x = self.width - self.scrollbar.width - 2
+        self.scrollbar.height = self.height - 4
+        self._wrap_to_the_width()
+
+        top_line, _ = self._get_cursor_line_and_column_in_wrapped_text(top_position)
+        self._scroll_to(top_line)
+        if shows_cursor:
+            self._scroll_to_the_cursor()
+        self.dirty = 2
+
     def _map_cursor_pos_to_wrapped_text(self, original_pos: int) -> int:
         """Map cursor position from original text to wrapped text position.
 
@@ -1225,14 +1283,13 @@ class MultiLineTextBox(BitmappySprite):
     @text.setter
     def text(self, value: str) -> None:
         """Set the text content with automatic wrapping and auto-scroll to bottom."""
+        self._lay_out_again_if_changed()
         if value != self._original_text:
             # The selection's positions point into the text that is going away
             self._clear_selection()
             # Store the original text before wrapping
             self._original_text = str(value)
-            # Calculate available width for text (accounting for padding)
-            available_width = self.width - 10  # 5px padding on each side
-            self._text, self._typed_positions = self._wrap_text(str(value), available_width)
+            self._wrap_to_the_width()
 
             # Move cursor to end of ORIGINAL text for auto-scroll to work
             self.cursor_pos = len(self._original_text)
@@ -1252,6 +1309,7 @@ class MultiLineTextBox(BitmappySprite):
     @property
     def wrapped_text(self) -> str:
         """The text as it is drawn: wrapped to the box's width, a newline at each wrap."""
+        self._lay_out_again_if_changed()
         return self._text
 
     @property
@@ -1265,9 +1323,11 @@ class MultiLineTextBox(BitmappySprite):
 
         Setting it does not touch the selection: a program that moves the cursor this way keeps
         the selection it had (Shift with an arrow key then extends it to the new position). The
-        keys and clicks go through ``_move_cursor``, which ends it.
+        keys and clicks go through ``_move_cursor``, which ends it. A box being edited scrolls to
+        the cursor at the next frame.
         """
         self._cursor_pos = max(0, min(value, len(self._original_text)))
+        self._cursor_is_to_be_shown = True
 
     def _clear_selection(self) -> None:
         """Select nothing."""
@@ -1465,9 +1525,18 @@ class MultiLineTextBox(BitmappySprite):
         return WHITE
 
     def _keep_cursor_in_view(self) -> None:
-        """Scroll to the cursor's line, only when the box is active (being edited)."""
-        if not self.is_active:
+        """Scroll to the cursor's line if it was placed or used since the last time.
+
+        Only when the box is active (being edited), and not at every frame: the wheel and the
+        scrollbar may leave the cursor out of view.
+        """
+        if not self.is_active or not self._cursor_is_to_be_shown:
             return
+        self._cursor_is_to_be_shown = False
+        self._scroll_to_the_cursor()
+
+    def _scroll_to_the_cursor(self) -> None:
+        """Scroll as little as brings the cursor's line into view."""
         cursor_line, _ = self._get_cursor_line_and_column_in_wrapped_text(self.cursor_pos)
         if cursor_line - self.scroll_offset >= self.visible_lines:
             self.scroll_offset = cursor_line - self.visible_lines + 1
@@ -1475,6 +1544,18 @@ class MultiLineTextBox(BitmappySprite):
         elif cursor_line < self.scroll_offset:
             self.scroll_offset = cursor_line
             self.scrollbar.scroll_offset = self.scroll_offset
+
+    def _scroll_to(self, line: int) -> None:
+        """Show a line of ``wrapped_text`` at the top, or as near it as the text's ends allow."""
+        total_lines = self._text.count('\n') + 1
+        self.scroll_offset = max(0, min(line, total_lines - self.visible_lines))
+        self.scrollbar.update(total_lines, self.visible_lines, self.scroll_offset)
+
+    def _take_the_scrollbars_place(self) -> None:
+        """Show what the scrollbar was moved to: the player's own scroll, so the cursor waits."""
+        self.scroll_offset = int(self.scrollbar.scroll_offset)
+        self._cursor_is_to_be_shown = False
+        self.dirty = 2
 
     def _render_visible_lines(self, text_color: tuple[int, ...], line_height: int) -> None:
         """Render visible text lines with scrolling."""
@@ -1578,6 +1659,7 @@ class MultiLineTextBox(BitmappySprite):
         """Update the multi-line text box."""
         self._frame_count += 1
         current_time = clock.frame_clock_milliseconds()
+        self._lay_out_again_if_changed()
         line_height = self._get_line_height()
 
         # update() runs every frame (dirty = 2), so skip the whole frame dump unless it is logged
@@ -1620,6 +1702,7 @@ class MultiLineTextBox(BitmappySprite):
     @override
     def on_left_mouse_button_down_event(self, event: MouseButtonEvent) -> None:
         """Handle left mouse button down events."""
+        self._lay_out_again_if_changed()
         self.log.debug('\n--- Mouse Event ---')
         self.log.debug('Mouse down at %s', event.pos)
         self.log.debug('Current rect: %s', self.rect)
@@ -1633,9 +1716,7 @@ class MultiLineTextBox(BitmappySprite):
 
             # Check if scrollbar handled the event
             if self.scrollbar.handle_mouse_down(relative_pos):
-                # Immediately sync scroll offset from scrollbar
-                self.scroll_offset = int(self.scrollbar.scroll_offset)
-                self.dirty = 2
+                self._take_the_scrollbars_place()
                 return
 
         if self.rect.collidepoint(event.pos):
@@ -1703,6 +1784,7 @@ class MultiLineTextBox(BitmappySprite):
         """Handle key down events."""
         if not self.is_active:
             return
+        self._lay_out_again_if_changed()
 
         # Handle Escape key to deactivate
         if event.key == pygame.K_ESCAPE:
@@ -1884,6 +1966,8 @@ class MultiLineTextBox(BitmappySprite):
 
     def _handle_backspace_key(self) -> None:
         """Delete the selected text, or the character before the cursor."""
+        # With nothing to delete too: the player sees where the key was pressed
+        self._cursor_is_to_be_shown = True
         selected = self._selected_range()
         if selected is not None:
             self._replace_range(*selected, '')
@@ -1892,6 +1976,8 @@ class MultiLineTextBox(BitmappySprite):
 
     def _handle_delete_key(self) -> None:
         """Delete the character at the cursor (Delete with a selection is handled before)."""
+        # With nothing to delete too: the player sees where the key was pressed
+        self._cursor_is_to_be_shown = True
         if self.cursor_pos < len(self._original_text):
             self._replace_range(self.cursor_pos, self.cursor_pos + 1, '')
 
@@ -1937,14 +2023,13 @@ class MultiLineTextBox(BitmappySprite):
     @override
     def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
         """Handle mouse motion events for hover effects and scrollbar."""
+        self._lay_out_again_if_changed()
         # Convert absolute mouse position to widget-relative coordinates
         relative_pos = (int(event.pos[0] - self.rect.x), int(event.pos[1] - self.rect.y))
 
         # Check if scrollbar handled the event
         if self.scrollbar.handle_mouse_motion(relative_pos):
-            # Sync scroll offset from scrollbar
-            self.scroll_offset = int(self.scrollbar.scroll_offset)
-            self.dirty = 2
+            self._take_the_scrollbars_place()
             return
 
         if self.rect.collidepoint(event.pos):
@@ -1965,9 +2050,7 @@ class MultiLineTextBox(BitmappySprite):
 
         # Check if scrollbar handled the event
         if self.scrollbar.handle_mouse_up(relative_pos):
-            # Sync scroll offset from scrollbar
-            self.scroll_offset = int(self.scrollbar.scroll_offset)
-            self.dirty = 2
+            self._take_the_scrollbars_place()
             return
 
     @override
@@ -1976,31 +2059,27 @@ class MultiLineTextBox(BitmappySprite):
         event: MouseWheelEvent,
         trigger: HashableEvent | None = None,
     ) -> None:
-        """Handle mouse wheel events for scrolling."""
+        """Scroll the view by three lines a notch, leaving the cursor where it is.
+
+        The mouse manager calls it for the box under the pointer (``TAKES_MOUSE_WHEEL``).
+        """
         if not self.rect.collidepoint(current_input().mouse_position):
             return
+        self._lay_out_again_if_changed()
+        # A key pressed since the last frame scrolls first, to the cursor, and then the wheel
+        self._keep_cursor_in_view()
+        self._cursor_is_to_be_shown = False
 
-        # Get total lines for boundary checking
-        total_lines = len(self._text.split('\n')) if self._text else 0
-        max_scroll = max(0, total_lines - self.visible_lines)
-
-        # Scroll by 3 lines per wheel notch
-        scroll_amount = 3
-
+        line = int(self.scroll_offset)
         if hasattr(event, 'y'):
             # pygame 2.0+ style
-            self.scroll_offset -= event.y * scroll_amount
+            line -= event.y * WHEEL_LINES_PER_NOTCH
         elif hasattr(event, 'button'):
             # pygame 1.9 style (button 4 = up, button 5 = down)
             if event.button == PYGAME_MOUSE_SCROLL_UP_BUTTON:  # Scroll up
-                self.scroll_offset -= scroll_amount
+                line -= WHEEL_LINES_PER_NOTCH
             elif event.button == PYGAME_MOUSE_SCROLL_DOWN_BUTTON:  # Scroll down
-                self.scroll_offset += scroll_amount
-
-        # Clamp scroll offset
-        self.scroll_offset = max(0, min(self.scroll_offset, max_scroll))
-
-        # Sync scrollbar
-        self.scrollbar.scroll_offset = self.scroll_offset
+                line += WHEEL_LINES_PER_NOTCH
+        self._scroll_to(line)
 
         self.dirty = 2

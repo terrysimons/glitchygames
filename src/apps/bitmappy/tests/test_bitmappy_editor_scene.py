@@ -11,6 +11,7 @@ Covers uncovered regions including:
 """
 
 import argparse
+import hashlib
 import logging
 import re
 import time
@@ -4710,6 +4711,12 @@ class _PromptBoxEditor(RunningEditor):
         red, green, blue, _ = screen.get_at((self.box.rect.x + x, self.box.rect.y + y))
         return (red, green, blue)
 
+    def box_screen_digest(self) -> str:
+        """A digest of what the screen shows of the box."""
+        screen = required(pygame.display.get_surface(), what='the display surface')
+        shown = screen.subsurface(self.box.rect.clip(screen.get_rect()))
+        return hashlib.sha256(pygame.image.tobytes(shown, 'RGB')).hexdigest()
+
     def highlighted_spans(self, *, line: int = 0) -> list[tuple[int, int]]:
         """Where the screen shows the selection's color along the top row of a shown line.
 
@@ -4854,6 +4861,46 @@ class TestThePromptBoxSelection:
         editor.click_after_the_text()
 
         assert editor.highlighted_spans() == []
+
+
+@pytest.mark.draws_frames
+class TestTheWheelOverThePromptBox:
+    """bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md."""
+
+    def test_it_scrolls_the_prompt_and_typing_goes_back_to_the_cursor(self, prompt_editor, mocker):
+        editor = prompt_editor
+        editor.box.text = '\n'.join(f'line {number}' for number in range(20))
+        editor.settle()
+        assert editor.box.scroll_offset == 10
+        screen_before = editor.box_screen_digest()
+        # The pointer is hardware: on a real display it is wherever the player left it
+        mocker.patch('pygame.mouse.get_pos', return_value=editor.box.rect.center)
+
+        editor.run_frame(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1, flipped=False))
+        editor.settle()
+
+        assert editor.box.scroll_offset == 7
+        assert editor.box.cursor_pos == len(editor.box.text)
+        assert editor.box_screen_digest() != screen_before
+
+        editor.type_text('x')
+
+        assert editor.box.text.endswith('line 19x')
+        assert editor.box.scroll_offset == 10
+
+    def test_the_prompt_wraps_again_when_the_editor_changes_the_boxs_rectangle(self, prompt_editor):
+        """As ``update_ai_sprite_position`` does, which tells the box nothing."""
+        editor = prompt_editor
+        editor.box.text = 'a small red cat with a very long tail ' * 5
+        editor.settle()
+        panel = editor.box.rect.copy()
+        rows_before = editor.box.wrapped_text.count('\n')
+
+        editor.box.rect.update(panel.x + panel.width // 2, panel.y, panel.width // 2, panel.height)
+        editor.settle()
+
+        assert editor.box.wrapped_text.count('\n') > rows_before
+        assert editor.box.image.get_size() == editor.box.rect.size
 
 
 @pytest.mark.draws_frames

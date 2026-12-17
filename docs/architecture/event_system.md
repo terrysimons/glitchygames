@@ -1115,6 +1115,16 @@ button-specific and drag/drop events from primitive pygame mouse events.
 Button-specific variants are generated for the left, middle and right buttons
 (and scroll down/up for the old wheel buttons 4 and 5 on button down).
 
+**A turn of the wheel belongs to what scrolls under the pointer.** A sprite that scrolls sets
+`TAKES_MOUSE_WHEEL = True` (`RootSprite`'s is False; `MultiLineTextBox`'s is True). The mouse manager
+gives a `MOUSEWHEEL` to the `on_mouse_wheel_event` of the topmost shown such sprite at the frame's mouse
+position (`sprite_taking_the_wheel`), whether or not it has the keyboard focus, and then not to the
+scene, nor the same notch's `on_mouse_scroll_up_event` or `on_mouse_scroll_down_event`. The scene gets
+every other turn. So a scene writes nothing for its text boxes to scroll, must not pass the wheel on to
+them itself, and its own use of the wheel (a zoom) stops over a box, at the ends of the box's text too.
+Sprites that do not scroll are looked through, so a game's own pointer sprite, or a panel drawn over a
+box, does not stop the box from scrolling.
+
 ```mermaid
 sequenceDiagram
     participant PG as pygame

@@ -1159,7 +1159,12 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   all in `src/glitchygames/ui/text_widgets.py`, `MultiLineTextBox`):
   - A typed line loses its indent once it wraps: `'    indented text that wraps'` is drawn as
     `indented text` and `that wraps`, while a line that fits keeps it.
-  - Changing the box's width or font does not wrap its text again until the text changes.
+  - ~~Changing the box's width or font does not wrap its text again until the text changes.~~ Fixed
+    2026-12-16, with the mouse wheel, which did nothing over the box
+    (bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md).
+  - The scrollbar covers the ends of long lines (found 2026-12-16): the text wraps to the box's whole
+    width, so in a box that scrolls up to 8 pixels of a full line are under the scrollbar, and a
+    click on them is the scrollbar's.
   - `tests/ui/test_widgets.py`'s `test_map_cursor_pos_stops_at_the_end_of_a_shorter_wrapped_text`
     sets `_text` by hand to a state no wrap makes, and is the only reason for the `min(...)` in
     `_map_cursor_pos_to_wrapped_text`: the record is always as long as the drawn text. Retire the

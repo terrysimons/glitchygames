@@ -15,6 +15,7 @@ import pygame.freetype
 import pytest
 
 from glitchygames import clock
+from glitchygames.checks import required
 from glitchygames.events import MouseButtonEvent
 from glitchygames.fonts import FontManager
 from glitchygames.fonts import font_manager as font_manager_module
@@ -1933,6 +1934,422 @@ class TestTheViewFollowsTheCursor:
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestTheViewStaysWhereThePlayerScrolledIt:
+    """Scrolling leaves the cursor; the view goes back to it when it is used, not at each frame."""
+
+    @staticmethod
+    def _active_box_scrolled_to_the_top():
+        """Return an active box whose cursor is at its end, wheeled to the top and drawn."""
+        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(30)), height=70)
+        textbox.update()
+        _install_frame_input(mouse_position=textbox.rect.center)
+        textbox.on_mouse_wheel_event(_wheel_event(20))
+        textbox.update()
+        return textbox
+
+    def test_the_wheel_moves_the_view_and_not_the_cursor_or_the_selection(self):
+        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(30)), height=70)
+        textbox.selection_start, textbox.selection_end = 3, 8
+        textbox.update()
+        bottom = textbox.scroll_offset
+        _install_frame_input(mouse_position=textbox.rect.center)
+
+        textbox.on_mouse_wheel_event(_wheel_event(1))
+        for _ in range(3):
+            textbox.update()
+
+        assert textbox.scroll_offset == bottom - 3
+        assert textbox.cursor_pos == len(textbox.text)
+        assert (textbox.selection_start, textbox.selection_end) == (3, 8)
+        assert textbox.is_active is True
+
+    @pytest.mark.parametrize(
+        ('key', 'unicode_char'),
+        [
+            pytest.param(pygame.K_x, 'x', id='a letter'),
+            pytest.param(pygame.K_RETURN, '', id='return'),
+            pytest.param(pygame.K_BACKSPACE, '', id='backspace'),
+            pytest.param(pygame.K_DELETE, '', id='delete with nothing after the cursor'),
+            pytest.param(pygame.K_LEFT, '', id='left'),
+            pytest.param(pygame.K_RIGHT, '', id='right with nothing after the cursor'),
+            pytest.param(pygame.K_UP, '', id='up'),
+        ],
+    )
+    def test_a_key_that_types_or_moves_brings_the_cursor_back_into_view(self, key, unicode_char):
+        textbox = self._active_box_scrolled_to_the_top()
+        assert textbox.scroll_offset == 0
+
+        _press_with(textbox=textbox, key=key, modifiers=0, unicode_char=unicode_char)
+        textbox.update()
+
+        row, _ = textbox._get_cursor_line_and_column_in_wrapped_text(textbox.cursor_pos)
+        assert textbox.scroll_offset <= row < textbox.scroll_offset + textbox.visible_lines
+
+    def test_backspace_with_nothing_before_the_cursor_brings_it_back_too(self):
+        textbox = self._active_box_scrolled_to_the_top()
+        textbox.cursor_pos = 0
+        textbox.update()
+        textbox.on_mouse_wheel_event(_wheel_event(-20))
+        textbox.update()
+        assert textbox.scroll_offset > 0
+
+        _press_with(textbox=textbox, key=pygame.K_BACKSPACE, modifiers=0)
+        textbox.update()
+
+        assert textbox.scroll_offset == 0
+
+    @pytest.mark.parametrize(
+        ('key', 'modifiers'),
+        [
+            pytest.param(pygame.K_c, pygame.KMOD_CTRL, id='copy'),
+            pytest.param(pygame.K_LSHIFT, pygame.KMOD_SHIFT, id='shift alone'),
+        ],
+    )
+    def test_a_key_that_neither_types_nor_moves_leaves_the_view(
+        self, key, modifiers, in_process_clipboard
+    ):
+        textbox = self._active_box_scrolled_to_the_top()
+
+        _press_with(textbox=textbox, key=key, modifiers=modifiers)
+        textbox.update()
+
+        assert textbox.scroll_offset == 0
+
+    def test_a_key_then_the_wheel_in_one_frame_scrolls_from_the_cursor(self):
+        """No frame is drawn between them: the key's scroll comes first, then the notch's."""
+        textbox = self._active_box_scrolled_to_the_top()
+        _press_with(textbox=textbox, key=pygame.K_RIGHT, modifiers=0)
+        _install_frame_input(mouse_position=textbox.rect.center)
+
+        textbox.on_mouse_wheel_event(_wheel_event(1))
+        textbox.update()
+
+        assert textbox.scroll_offset == 30 - textbox.visible_lines - 3
+
+    @pytest.mark.parametrize('way', ['a press on the track', 'a drag of the thumb'])
+    def test_the_scrollbar_leaves_the_view_where_it_was_put(self, way):
+        """The scrollbar of a box being edited snapped back to the cursor at the next frame."""
+        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(30)), height=70)
+        textbox.update()
+        bar = textbox.scrollbar
+        x = int(bar.x) + 2
+        if way == 'a press on the track':
+            textbox.on_left_mouse_button_down_event(_mouse_down((x, int(bar.y))))
+        else:
+            textbox.on_left_mouse_button_down_event(_mouse_down((x, int(bar.thumb_y) + 2)))
+            textbox.on_mouse_motion_event(
+                pygame.event.Event(pygame.MOUSEMOTION, pos=(x, 0), rel=(0, -9), buttons=(1, 0, 0))
+            )
+            textbox.on_left_mouse_button_up_event(_mouse_up((x, 0)))
+
+        textbox.update()
+
+        assert textbox.scroll_offset == 0
+        assert textbox.cursor_pos == len(textbox.text)
+
+    def test_giving_the_box_the_focus_again_leaves_the_view(self):
+        """Bitmappy activates its box at the release of every click on it, the scrollbar's too."""
+        textbox = self._active_box_scrolled_to_the_top()
+
+        textbox.activate()
+        textbox.update()
+
+        assert textbox.scroll_offset == 0
+
+
+class _SceneWithTwoBoxes(Scene):
+    """A game scene with a chat log and an entry box, which says nothing of the wheel."""
+
+    NAME = 'TwoBoxes'
+    VERSION = '1.0'
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.background_color = (20, 60, 90)
+        self.log_box, self.entry_box = (
+            MultiLineTextBox(
+                x=10,
+                y=top,
+                width=200,
+                height=80,
+                text='\n'.join(f'line {number}' for number in range(30)),
+                parent=self,
+                groups=self.all_sprites,
+            )
+            for top in (10, 110)
+        )
+
+    def setup(self):
+        self.entry_box.activate()
+
+    def cleanup(self):
+        self.entry_box.deactivate()
+        super().cleanup()
+
+
+class _SceneUsingTheWheel(_SceneWithTwoBoxes):
+    """The same, whose scene does something of its own with the wheel (a zoom, say)."""
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.turns = []
+
+    def on_mouse_wheel_event(self, event):
+        self.turns.append(('turn', event.y))
+
+    def on_mouse_scroll_up_event(self, event):
+        self.turns.append(('up', event.button))
+
+    def on_mouse_scroll_down_event(self, event):
+        self.turns.append(('down', event.button))
+
+
+def _turn_the_wheel(*, manager, mocker, position, notches):
+    """Turn the wheel with the pointer at a position, as pygame sends it, and run a frame.
+
+    The pointer is hardware (on a real display it is wherever the player left it), so what pygame
+    says of it is patched. A notch comes as a MOUSEWHEEL and as a press of button 4 or 5; the
+    press's release is a click's, not the wheel's, so it is not sent.
+    """
+    mocker.patch('pygame.mouse.get_pos', return_value=position)
+    button = pygame.BUTTON_WHEELUP if notches > 0 else pygame.BUTTON_WHEELDOWN
+    for _ in range(abs(notches)):
+        pygame.event.post(_wheel_event(1 if notches > 0 else -1))
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=button))
+    manager.run_frame()
+
+
+@pytest.mark.draws_frames
+class TestTheWheelScrollsTheBoxUnderThePointer:
+    """Through the engine's own frame loop, in a scene that does nothing for it.
+
+    bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md. The harness has every
+    unhandled event raise.
+    """
+
+    def test_a_box_that_is_not_being_edited_scrolls_three_lines_a_notch(self, mocker):
+        with golden_game(scene_class=_SceneWithTwoBoxes, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneWithTwoBoxes)
+            manager.run_frame()
+            bottom = scene.log_box.scroll_offset
+            area = pygame.Rect(scene.log_box.rect)
+            screen = required(pygame.display.get_surface(), what='the display surface')
+            before = pygame.image.tobytes(screen.subsurface(area), 'RGB')
+
+            _turn_the_wheel(
+                manager=manager, mocker=mocker, position=scene.log_box.rect.center, notches=2
+            )
+
+            assert scene.log_box.scroll_offset == bottom - 6
+            assert scene.log_box.is_active is False
+            assert scene.entry_box.scroll_offset == bottom
+            assert pygame.image.tobytes(screen.subsurface(area), 'RGB') != before
+            scene.entry_box.deactivate()
+
+    def test_a_box_being_edited_stays_scrolled_until_a_key_is_typed(self, mocker):
+        with golden_game(scene_class=_SceneWithTwoBoxes, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneWithTwoBoxes)
+            box = scene.entry_box
+            manager.run_frame()
+            bottom = box.scroll_offset
+
+            _turn_the_wheel(manager=manager, mocker=mocker, position=box.rect.center, notches=20)
+            manager.run_frame()
+
+            assert (box.scroll_offset, box.cursor_pos) == (0, len(box.text))
+            assert box.is_active is True
+
+            pygame.event.post(_make_key_event(pygame.K_a, unicode_char='a'))
+            manager.run_frame()
+
+            assert box.text.endswith('line 29a')
+            assert box.scroll_offset == bottom
+            box.deactivate()
+
+    def test_a_box_made_smaller_leaves_nothing_of_itself_on_the_screen(self):
+        with golden_game(scene_class=_SceneWithTwoBoxes, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneWithTwoBoxes)
+            for _ in range(3):
+                manager.run_frame()
+            beside = (scene.log_box.rect.right - 5, scene.log_box.rect.top + 5)
+            screen = required(pygame.display.get_surface(), what='the display surface')
+            assert tuple(screen.get_at(beside))[:3] != (20, 60, 90)
+
+            scene.log_box.width = 100
+            manager.run_frame()
+
+            assert tuple(screen.get_at(beside))[:3] == (20, 60, 90)
+            scene.entry_box.deactivate()
+
+    @pytest.mark.parametrize('notches', [1, -1])
+    def test_the_scene_hears_only_of_a_turn_no_box_takes(self, mocker, notches):
+        """At the box's end too: the turn is the box's, never the game's zoom all of a sudden."""
+        with golden_game(scene_class=_SceneUsingTheWheel, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneUsingTheWheel)
+            for _ in range(15):
+                _turn_the_wheel(
+                    manager=manager,
+                    mocker=mocker,
+                    position=scene.log_box.rect.center,
+                    notches=notches,
+                )
+            assert scene.turns == []
+
+            _turn_the_wheel(manager=manager, mocker=mocker, position=(400, 400), notches=notches)
+
+            heard = ('up', 4) if notches > 0 else ('down', 5)
+            assert scene.turns == [('turn', notches), heard]
+            scene.entry_box.deactivate()
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestTheTextWrapsAgain:
+    """A new width, height or font: the same text, cursor and selection, laid out for it."""
+
+    @staticmethod
+    def _box(*, height=70):
+        """Return an active box of three wrapped paragraphs, part of them selected."""
+        textbox = _narrow_textbox(text='\n'.join([LONG_LINE] * 3), height=height)
+        textbox.cursor_pos = 45
+        textbox.selection_start, textbox.selection_end = 41, 45
+        textbox.update()
+        return textbox
+
+    @staticmethod
+    def _state(textbox):
+        return (
+            textbox.text,
+            textbox.cursor_pos,
+            textbox.selection_start,
+            textbox.selection_end,
+            textbox.is_active,
+        )
+
+    @staticmethod
+    def _built_alike(*, textbox, mocker):
+        """Return the picture of a box built at this size, in this font, showing the same lines."""
+        mocker.patch.object(FontManager, 'get_font', return_value=textbox.font)
+        built = MultiLineTextBox(
+            x=0, y=0, width=textbox.width, height=textbox.height, text=textbox.text
+        )
+        built.is_active = True
+        built.cursor_pos = textbox.cursor_pos
+        built.selection_start, built.selection_end = textbox.selection_start, textbox.selection_end
+        built.update()
+        built.scroll_offset = textbox.scroll_offset
+        built.update()
+        return surface_pixels(surface=built.image)
+
+    @staticmethod
+    def _set_the_width(textbox):
+        textbox.width = 240
+
+    @staticmethod
+    def _update_the_rectangle(textbox):
+        """What Bitmappy does to its AI box when the canvas changes."""
+        textbox.rect.update(5, 5, 70, 90)
+
+    @staticmethod
+    def _set_the_height(textbox):
+        textbox.height = 130
+
+    @staticmethod
+    def _set_the_font(textbox):
+        textbox.font = FontManager.get_font(font_config={'font_size': 22})
+
+    @pytest.mark.parametrize(
+        'change', ['_set_the_width', '_update_the_rectangle', '_set_the_height', '_set_the_font']
+    )
+    def test_it_is_drawn_as_a_box_built_that_way(self, change, mocker):
+        textbox = self._box()
+        before = self._state(textbox)
+
+        getattr(self, change)(textbox)
+        textbox.update()
+
+        assert self._state(textbox) == before
+        assert textbox.image.get_size() == textbox.rect.size
+        row, _ = textbox._get_cursor_line_and_column_in_wrapped_text(textbox.cursor_pos)
+        assert textbox.scroll_offset <= row < textbox.scroll_offset + textbox.visible_lines
+        assert surface_pixels(surface=textbox.image) == self._built_alike(
+            textbox=textbox, mocker=mocker
+        )
+
+    def test_the_wrapped_text_is_new_before_the_next_frame(self):
+        textbox = self._box()
+        assert textbox.wrapped_text.count('\n') > 2
+
+        textbox.width = 600
+
+        assert textbox.wrapped_text == textbox.text
+
+    def test_a_click_before_the_next_frame_lands_in_the_new_layout(self):
+        textbox = self._box(height=TEST_TEXTBOX_HEIGHT)
+        textbox.width = 600
+
+        second_line = TEXT_BOX_PADDING + textbox._get_line_height() + 3
+        textbox.on_left_mouse_button_down_event(_mouse_down((TEXT_BOX_PADDING, second_line)))
+
+        assert textbox.cursor_pos == len(LONG_LINE) + 1
+
+    def test_down_before_the_next_frame_moves_in_the_new_layout(self):
+        textbox = self._box()
+        textbox.cursor_pos = 0
+        textbox.width = 600
+
+        _press_with(textbox=textbox, key=pygame.K_DOWN, modifiers=0)
+
+        assert textbox.cursor_pos == len(LONG_LINE) + 1
+
+    def test_a_box_not_being_edited_that_shows_its_end_still_does(self):
+        """A message box shows the newest text, at any width."""
+        textbox = self._box()
+        textbox.deactivate()
+        textbox.text = '\n'.join([LONG_LINE] * 4)
+        textbox.update()
+
+        textbox.width = 60
+        textbox.update()
+
+        rows = textbox.wrapped_text.count('\n') + 1
+        assert textbox.scroll_offset == rows - textbox.visible_lines
+
+    def test_a_box_not_being_edited_keeps_the_reader_s_place(self):
+        """Scrolled up to read: the line at the top still holds the character it started with."""
+        textbox = MultiLineTextBox(
+            x=0,
+            y=0,
+            width=NARROW_WIDTH,
+            height=70,
+            text='\n'.join(f'{number} {LONG_LINE}' for number in range(9)),
+        )
+        textbox.update()
+        _install_frame_input(mouse_position=textbox.rect.center)
+        textbox.on_mouse_wheel_event(_wheel_event(4))
+        textbox.update()
+        top = textbox._map_wrapped_position_to_original(textbox.scroll_offset, 0)
+        assert textbox.scroll_offset > 0
+
+        textbox.width = 60
+        textbox.update()
+
+        assert textbox._get_cursor_line_and_column_in_wrapped_text(top)[0] == textbox.scroll_offset
+
+    def test_a_box_too_small_to_hold_anything_is_drawn(self):
+        textbox = self._box()
+
+        textbox.rect.size = (0, 0)
+        textbox.update()
+
+        assert textbox.image.get_size() == (0, 0)
+        assert textbox.text == '\n'.join([LONG_LINE] * 3)
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestTheSelectionIsDrawn:
     """The highlight is where the selected characters are drawn, and under them."""
 
@@ -2156,6 +2573,29 @@ INVARIANT_OPERATIONS = (
     'set_text',
     'set_cursor',
 )
+# A third box, narrow and short, so its text both wraps and scrolls, which the player also scrolls
+# with the wheel and the program also resizes and gives other fonts. It has its own operations: one
+# more in INVARIANT_OPERATIONS would change every game the saved seeds of the other two play
+CHANGING_LAYOUT = 'changing'
+CHANGING_OPERATIONS = (
+    *INVARIANT_OPERATIONS,
+    *(['wheel'] * 4),
+    'width',
+    'height',
+    'font',
+)
+CHANGING_BOX_HEIGHT = 80
+# What an operation's argument is drawn from: for the wheel, the notches turned up
+CHANGING_ARGUMENTS = {
+    'wheel': (-2, -1, 0, 1, 2),
+    'width': (45, 70, 100, NARROW_WIDTH, 121, 180, 400),
+    # Each shows a line at least, in the largest font
+    'height': (50, 65, CHANGING_BOX_HEIGHT, 120, 300),
+    # pygame.freetype fonts and pygame.font ones, small and large
+    'font': (('freetype', 10), ('freetype', 20), ('pygame', 12), ('pygame', 22)),
+}
+# The lines a notch of the wheel scrolls
+LINES_PER_NOTCH = 3
 
 
 class _EditorModel:
@@ -2249,9 +2689,21 @@ class _LayoutOracle:
     ``TestWrappingByItsProperties`` checks the drawn lines without either.
     """
 
-    def __init__(self, box):
+    def __init__(self, box, *, layout):
         self.box = box
+        self.layout = layout
         self.scroll = 0
+        self.top_position = 0
+        self.shape = self.box_shape()
+
+    def box_shape(self):
+        """Return what the text is laid out for."""
+        return self.box.width, self.box.height, self.box.font
+
+    @property
+    def visible_rows(self):
+        """How many whole lines fit between the box's paddings."""
+        return (self.box.height - 2 * TEXT_BOX_PADDING) // ink_extent(font=self.box.font).height
 
     def rows(self, text):
         """Return each drawn row: its characters' typed positions, and its break's (or None)."""
@@ -2292,12 +2744,16 @@ class _LayoutOracle:
 
     def cursor_row_and_column(self, model):
         """Return where the cursor is drawn: before the first thing drawn that is not before it."""
-        rows = self.rows(model.text)
+        return self.row_and_column(text=model.text, typed_position=model.cursor)
+
+    def row_and_column(self, *, text, typed_position):
+        """Return the place of the first thing drawn that is not before a typed position."""
+        rows = self.rows(text)
         for number, (characters, row_break) in enumerate(rows):
             for column, position in enumerate(characters):
-                if position >= model.cursor:
+                if position >= typed_position:
                     return number, column
-            if row_break is not None and row_break >= model.cursor:
+            if row_break is not None and row_break >= typed_position:
                 return number, len(characters)
         return len(rows) - 1, len(rows[-1][0])
 
@@ -2325,7 +2781,7 @@ class _LayoutOracle:
             return self.typed_position(rows, number + 1, column, model.text)
         shown_row, x = argument
         # The padding above and below the rows shown counts as the first and the last shown
-        shown_row = max(0, min(shown_row, self.box.visible_lines - 1))
+        shown_row = max(0, min(shown_row, self.visible_rows - 1))
         clicked = min(self.scroll + shown_row, len(rows) - 1)
         row_text = self.row_text(model.text, rows[clicked])
         left = -self.box._left_bearing(row_text)
@@ -2337,22 +2793,46 @@ class _LayoutOracle:
             left += advance
         return self.typed_position(rows, clicked, clicked_column, model.text)
 
-    def after_step(self, *, model, text_changed):
-        """Follow the view: a text that changed shows its end; the cursor is always in view."""
-        visible = self.box.visible_lines
+    def before_step(self, model):
+        """Note the typed position the top row starts at, before the box may change its layout."""
+        rows = self.rows(model.text)
+        self.top_position = self.typed_position(rows, self.scroll, 0, model.text)
+        self.shape = self.box_shape()
+
+    def after_step(self, *, model, text_changed, operation, argument, uses_the_cursor):
+        """Follow the view: a text that changed shows its end; the wheel scrolls within the text.
+
+        The cursor is in view once it was used or the box was laid out again, and stays where it is
+        while the wheel scrolls.
+        """
+        visible = self.visible_rows
+        last_scroll = max(0, len(self.rows(model.text)) - visible)
         if text_changed:
-            self.scroll = max(0, len(self.rows(model.text)) - visible)
-        if model.text:
+            self.scroll = last_scroll
+        if operation == 'wheel':
+            self.scroll = max(0, min(self.scroll - LINES_PER_NOTCH * argument, last_scroll))
+        # The width, height or font the box already had changes nothing
+        is_laid_out_again = self.box_shape() != self.shape
+        if is_laid_out_again:
+            top_row, _ = self.row_and_column(text=model.text, typed_position=self.top_position)
+            self.scroll = min(top_row, last_scroll)
+        if model.text and (uses_the_cursor or is_laid_out_again):
             cursor_row, _ = self.cursor_row_and_column(model)
             if cursor_row - self.scroll >= visible:
                 self.scroll = cursor_row - visible + 1
             elif cursor_row < self.scroll:
                 self.scroll = cursor_row
 
+    def columns_under_the_scrollbar(self, model):
+        """Return the columns the scrollbar covers: 8 wide, 2 from the right edge, when shown."""
+        if len(self.rows(model.text)) <= self.visible_rows:
+            return set()
+        return set(range(self.box.width - 10, self.box.width - 2))
+
     def highlighted_columns(self, model):
         """Return the pixel columns the selection fills on each shown row, from the top one."""
         selected = model.selected_range()
-        shown_rows = self.rows(model.text)[self.scroll : self.scroll + self.box.visible_lines]
+        shown_rows = self.rows(model.text)[self.scroll : self.scroll + self.visible_rows]
         return [
             set()
             if selected is None
@@ -2407,6 +2887,8 @@ def _apply_to_the_model(*, model, operation, argument, where_the_cursor_goes):
         'click': lambda: model.move(where_the_cursor_goes()),
         'set_text': lambda: model.set_text(argument),
         'set_cursor': lambda: model.set_cursor(argument),
+        # How the text is shown changes nothing in it
+        **dict.fromkeys(('wheel', 'width', 'height', 'font'), lambda: None),
     }
     editor_rules[operation]()
 
@@ -2446,12 +2928,30 @@ def _do_to_the_box(*, box, operation, argument):
         box.text = argument
     elif operation == 'set_cursor':
         box.cursor_pos = argument
+    else:
+        _change_how_the_box_shows_its_text(box=box, operation=operation, argument=argument)
 
 
-def _draw_arguments(*, generator, operation, model, box):
+def _change_how_the_box_shows_its_text(*, box, operation, argument):
+    """Turn the wheel over the box, or give it a new width, height or font."""
+    if operation == 'wheel':
+        _install_frame_input(mouse_position=box.rect.center)
+        box.on_mouse_wheel_event(_wheel_event(argument))
+        _install_frame_input()
+    elif operation == 'font':
+        font_system, size = argument
+        box.font = FontManager.get_font(font_system, {'font_size': size})
+    elif operation == 'width':
+        box.width = argument
+    else:
+        box.height = argument
+
+
+def _draw_arguments(*, generator, operation, model, box, layout):
     """Draw an operation's argument (a character, a click's place, new text, a cursor position)."""
-    if operation == 'type':
-        return generator.choice(INVARIANT_ALPHABET)
+    choices = {'type': INVARIANT_ALPHABET, **CHANGING_ARGUMENTS}
+    if operation in choices:
+        return generator.choice(choices[operation])
     if operation == 'click':
         # Inside the box and left of a scrollbar (a click outside is another test's subject), on
         # any line shown and, now and then, on the padding below them
@@ -2460,6 +2960,9 @@ def _draw_arguments(*, generator, operation, model, box):
         # they still do what they did, and spread over all the width a line can take
         places = min(box.width - 12, 200)
         reach = min(box.width, INVARIANT_WIDEST_LINE)
+        if layout == CHANGING_LAYOUT:
+            # Its scrollbar shows
+            reach = box.width - 12
         return shown_line, generator.randrange(0, places) * reach // places
     if operation == 'set_text':
         return ''.join(
@@ -2498,6 +3001,8 @@ def _check_the_box_agrees_with_the_model(*, box, model, clipboard, oracle, where
 
     box.cursor_visible = False
     box.update()
+    assert box.image.get_size() == box.rect.size, where
+    assert box.visible_lines == oracle.visible_rows, where
     assert box.scroll_offset == oracle.scroll, where
     assert box.wrapped_text.split('\n') == [
         oracle.row_text(model.text, row) for row in oracle.rows(model.text)
@@ -2511,20 +3016,46 @@ def _check_the_box_agrees_with_the_model(*, box, model, clipboard, oracle, where
     # no highlight
     expected_columns = oracle.highlighted_columns(model)
     assert len(box._selection_highlight_rectangles()) == sum(map(bool, expected_columns)), where
+    covered = oracle.columns_under_the_scrollbar(model)
     for shown_line, expected in enumerate(expected_columns):
-        assert _drawn_columns(box, shown_line) == expected, where
+        assert _drawn_columns(box, shown_line) - covered == expected - covered, where
+
+
+def _uses_the_cursor(*, operation, argument, model):
+    """Whether an operation about to be done brings the cursor into view in a text editor.
+
+    Every one that types, deletes or moves the cursor, though nothing changes (Left at the start);
+    not a copy, a cut or a paste of nothing, the same text assigned again, or the wheel.
+    """
+    takes_text = bool(model.text) and (
+        model.selection is None or model.selected_range() is not None
+    )
+    sometimes = {
+        **dict.fromkeys(('copy', *CHANGING_ARGUMENTS), False),
+        'cut': takes_text,
+        'paste': bool(model.clipboard),
+        'copy_paste': bool(model.clipboard) or takes_text,
+        'set_text': argument != model.text,
+    }
+    return sometimes.get(operation, True)
 
 
 def _one_step(*, box, model, oracle, generator, history):
     """Do one random operation to the box and the model."""
-    operation = generator.choice(INVARIANT_OPERATIONS)
+    operation = generator.choice(
+        CHANGING_OPERATIONS if oracle.layout == CHANGING_LAYOUT else INVARIANT_OPERATIONS
+    )
     if operation in {'type', 'return', 'paste', 'copy_paste'} and (
         len(model.text) + len(model.clipboard) > INVARIANT_LONGEST_TEXT
     ):
         operation = 'backspace'
-    argument = _draw_arguments(generator=generator, operation=operation, model=model, box=box)
+    argument = _draw_arguments(
+        generator=generator, operation=operation, model=model, box=box, layout=oracle.layout
+    )
     history.append((operation, argument))
     text_before = model.text
+    uses_the_cursor = _uses_the_cursor(operation=operation, argument=argument, model=model)
+    oracle.before_step(model)
     _do_to_the_box(box=box, operation=operation, argument=argument)
     _apply_to_the_model(
         model=model,
@@ -2532,7 +3063,13 @@ def _one_step(*, box, model, oracle, generator, history):
         argument=argument,
         where_the_cursor_goes=functools.partial(oracle.position, operation, argument, model),
     )
-    oracle.after_step(model=model, text_changed=model.text != text_before)
+    oracle.after_step(
+        model=model,
+        text_changed=model.text != text_before,
+        operation=operation,
+        argument=argument,
+        uses_the_cursor=uses_the_cursor,
+    )
 
 
 def _run_the_invariant(*, seed, clipboard, layout):
@@ -2540,9 +3077,11 @@ def _run_the_invariant(*, seed, clipboard, layout):
     generator = random.Random(seed)
     if layout == 'scrolled':
         box = MultiLineTextBox(x=0, y=0, width=SCROLLED_BOX_WIDTH, height=SCROLLED_BOX_HEIGHT)
+    elif layout == CHANGING_LAYOUT:
+        box = MultiLineTextBox(x=0, y=0, width=NARROW_WIDTH, height=CHANGING_BOX_HEIGHT)
     else:
         box = MultiLineTextBox(x=0, y=0, width=NARROW_WIDTH, height=1500)
-    oracle = _LayoutOracle(box)
+    oracle = _LayoutOracle(box, layout=layout)
     box.is_active = True
     model = _EditorModel()
     history = []
@@ -2642,6 +3181,57 @@ def _with_a_line_that_has_nothing_selected(box, rectangles):
     ]
 
 
+def _plant_a_wheel_that_moves_the_cursor(mocker):
+    original = MultiLineTextBox.on_mouse_wheel_event
+
+    def turn(self, event, trigger=None):
+        original(self, event, trigger)
+        self.cursor_pos = self._map_wrapped_position_to_original(int(self.scroll_offset), 0)
+
+    mocker.patch.object(MultiLineTextBox, 'on_mouse_wheel_event', turn)
+
+
+def _plant_a_view_that_goes_back_to_the_cursor_at_every_frame(mocker):
+    """What the box did before the wheel reached it."""
+    original = MultiLineTextBox._keep_cursor_in_view
+
+    def keep(self):
+        self._cursor_is_to_be_shown = True
+        original(self)
+
+    mocker.patch.object(MultiLineTextBox, '_keep_cursor_in_view', keep)
+
+
+def _plant_a_new_layout_with_the_old_wrapping(mocker):
+    original = MultiLineTextBox._lay_out_again_if_changed
+
+    def lay_out(self):
+        wrapping = self._text, self._typed_positions
+        original(self)
+        self._text, self._typed_positions = wrapping
+
+    mocker.patch.object(MultiLineTextBox, '_lay_out_again_if_changed', lay_out)
+
+
+def _plant_a_layout_that_forgets(*, what):
+    """Return a planter whose box does not see that its ``what`` changed."""
+
+    def plant(mocker):
+        original = MultiLineTextBox._lay_out_again_if_changed
+
+        def lay_out(self):
+            width, height, font = self._laid_out_for
+            seen = {'width': width, 'height': height, 'font': font}
+            now = {'width': self.width, 'height': self.height, 'font': self.font}
+            if now != {**now, what: seen[what]}:
+                self._laid_out_for = tuple({**seen, what: now[what]}.values())
+            original(self)
+
+        mocker.patch.object(MultiLineTextBox, '_lay_out_again_if_changed', lay_out)
+
+    return plant
+
+
 # Defects planted in the widget, each with the layout whose invariant must catch it
 PLANTED_DEFECT_PLANTERS = {
     'selection_survives_edits': lambda mocker: mocker.patch.object(
@@ -2672,6 +3262,20 @@ PLANTED_DEFECT_PLANTERS = {
     'a_line_with_nothing_selected_is_highlighted': _plant_in_the_highlight(
         _with_a_line_that_has_nothing_selected
     ),
+    'the_wheel_does_nothing': lambda mocker: mocker.patch.object(
+        MultiLineTextBox, 'on_mouse_wheel_event'
+    ),
+    'the_wheel_moves_the_cursor': _plant_a_wheel_that_moves_the_cursor,
+    'the_view_goes_back_to_the_cursor_at_every_frame': (
+        _plant_a_view_that_goes_back_to_the_cursor_at_every_frame
+    ),
+    'typing_leaves_the_cursor_out_of_view': lambda mocker: mocker.patch.object(
+        MultiLineTextBox, '_keep_cursor_in_view'
+    ),
+    'a_new_layout_keeps_the_old_wrapping': _plant_a_new_layout_with_the_old_wrapping,
+    'a_new_width_is_not_seen': _plant_a_layout_that_forgets(what='width'),
+    'a_new_height_is_not_seen': _plant_a_layout_that_forgets(what='height'),
+    'a_new_font_is_not_seen': _plant_a_layout_that_forgets(what='font'),
 }
 PLANTED_DEFECTS = [
     ('selection_survives_edits', 'wrapped'),
@@ -2684,6 +3288,14 @@ PLANTED_DEFECTS = [
     ('a_wrapped_lines_last_character_is_not_highlighted', 'wrapped'),
     ('a_highlight_cut_by_the_edge_is_a_pixel_short', 'wrapped'),
     ('a_line_with_nothing_selected_is_highlighted', 'wrapped'),
+    ('the_wheel_does_nothing', CHANGING_LAYOUT),
+    ('the_wheel_moves_the_cursor', CHANGING_LAYOUT),
+    ('the_view_goes_back_to_the_cursor_at_every_frame', CHANGING_LAYOUT),
+    ('typing_leaves_the_cursor_out_of_view', CHANGING_LAYOUT),
+    ('a_new_layout_keeps_the_old_wrapping', CHANGING_LAYOUT),
+    ('a_new_width_is_not_seen', CHANGING_LAYOUT),
+    ('a_new_height_is_not_seen', CHANGING_LAYOUT),
+    ('a_new_font_is_not_seen', CHANGING_LAYOUT),
 ]
 
 
@@ -2730,9 +3342,11 @@ INVARIANT_TEST_NAME = 'multi_line_text_box_invariant'
 class TestTheBoxAgreesWithAPlainTextEditor:
     """Over seeded random input, the text, cursor, selection, clipboard and highlight agree.
 
-    The tall box wraps; the short, wide one scrolls. Their drawn lines, clicks, Up and Down, scroll
-    and highlighted columns are worked out by an oracle that never asks the widget. The saved
-    seeds: bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md.
+    The tall box wraps; the short, wide one scrolls; the narrow, short one does both, and has the
+    wheel turned over it and its width, height and font changed. Their drawn lines, clicks, Up and
+    Down, scroll and highlighted columns are worked out by an oracle that never asks the widget. The
+    saved seeds: bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md, and
+    the third box's 1101, where this test took a font given again for a new one.
     """
 
     @pytest.mark.parametrize('layout', INVARIANT_LAYOUTS)
@@ -2751,7 +3365,22 @@ class TestTheBoxAgreesWithAPlainTextEditor:
 
         _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
 
-    @pytest.mark.parametrize('layout', INVARIANT_LAYOUTS)
+    @pytest.mark.parametrize(
+        'seed_case',
+        [
+            pytest.param(case, id=str(case))
+            for case in regressed_seeds.seed_cases(test=INVARIANT_TEST_NAME, vector=CHANGING_LAYOUT)
+        ],
+    )
+    def test_after_every_step_of_a_box_that_changes(self, seed_case, request, in_process_clipboard):
+        """The wheel, a new width, height and font among the steps; its seeds are its own."""
+        seed = regressed_seeds.resolve_seed(
+            seed_case, node=request.node, test=INVARIANT_TEST_NAME, vector=CHANGING_LAYOUT
+        )
+
+        _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=CHANGING_LAYOUT)
+
+    @pytest.mark.parametrize('layout', [*INVARIANT_LAYOUTS, CHANGING_LAYOUT])
     @pytest.mark.parametrize('seed', range(20))
     def test_after_every_step_for_fixed_seeds(self, seed, layout, in_process_clipboard):
         _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
