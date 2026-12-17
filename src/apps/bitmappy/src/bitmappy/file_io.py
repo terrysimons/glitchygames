@@ -350,8 +350,11 @@ class FileIOManager:
 
         """
         canvas = self._canvas()
-        if canvas is not None:
-            canvas.report_load_failure(file_name=file_name, error=error)
+        # The editor's canvas is made in its __init__, before any event can reach it, and is
+        # never taken away: only the protocol (FileIOEditorContext) allows None
+        if canvas is None:  # pragma: no cover - no drop reaches an editor without its canvas
+            return
+        canvas.report_load_failure(file_name=file_name, error=error)
 
     def _load_toml_into_canvas(self, toml_path: str) -> None:
         """Load a TOML sprite into the editor's canvas sprite, if there is one.
