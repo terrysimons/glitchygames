@@ -35,7 +35,8 @@
 - **Defect class**: two paths decide the same question with their own formulas. Swept:
   `on_new_file_event` and `_resize_canvas_to_sprite_size` (now one rule); `editor_setup.py`'s
   start-up `--size` sizing (uncovered: same formula, forces 2, an invalid `--size` is the
-  user's command line, not a file); a PNG dropped on a film strip frame (uncovered: it resizes
-  a frame, not the canvas area).
+  user's command line, not a file); a PNG dropped on a film strip frame (covered by design: it is
+  scaled to the canvas, never enlarges it).
 - **Known limits**: A PNG is converted before the size is checked (a huge picture is read whole
-  first). The `--size` option can still ask for a canvas larger than the area.
+  first). The `--size` option can still ask for a canvas larger than the area. A picture dropped on a
+  film strip frame needs no check: it is scaled to the canvas's size, so it cannot exceed it.

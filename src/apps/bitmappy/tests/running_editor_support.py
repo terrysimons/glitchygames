@@ -22,7 +22,7 @@ from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.input.devices import ReplayController, ReplayJoystick
 from glitchygames.input.input_devices import ConnectedInputDevice, InputMode
-from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.recording import post_input_event
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -61,7 +61,7 @@ class RunningEditor:
     def run_frame(self, *frame_events: pygame.event.Event) -> None:
         """Post the events, then run one frame of the editor."""
         for event in frame_events:
-            pygame.event.post(event)
+            post_input_event(event)
         self.manager.run_frame()
 
     def key_down(self, key: int) -> None:
@@ -169,20 +169,15 @@ class RunningEditor:
     def drop_file_at(self, path: Path, *, position: tuple[int, int]) -> None:
         """Drop a file at a screen position, as from the desktop, then settle.
 
-        A drop carries no position: the handler reads the frame's polled mouse position (on a
-        real driver a posted motion does not move the pointer), so the position is installed and
-        the scene's drop handler called, as the desktop's drop reaches it.
+        A drop carries no position: the handler reads the frame's polled mouse position, so the
+        pointer is moved there (as the player's hand does) and the drop is posted as the player's
+        input (``post_input_event``), reaching the scene through the engine's own frame.
         """
-        set_current_input(
-            snapshot=InputSnapshot(
-                pressed_scancodes=frozenset(),
-                modifiers=0,
-                mouse_position=position,
-                mouse_buttons=(False, False, False),
-                mouse_focused=True,
-            )
-        )
-        self.scene.on_drop_file_event(events.DropFileEvent(pygame.DROPFILE, file=str(path)))
+        pointer_before = pygame.mouse.get_pos()
+        pygame.mouse.set_pos(position)
+        self.run_frame(pygame.event.Event(pygame.DROPFILE, file=str(path)))
+        # The hand moves away again: a pointer left over the canvas highlights it
+        pygame.mouse.set_pos(pointer_before)
         self.settle()
 
     def canvas_screen_rgb(self, *, x: int, y: int) -> tuple[int, int, int]:

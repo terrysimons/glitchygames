@@ -30,6 +30,8 @@ from glitchygames import events
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.ui.dialogs import NewCanvasDialogScene
+from glitchygames.ui.menus import MenuItem
 from tests.interrupted_writes import cut_writes_short
 
 if TYPE_CHECKING:
@@ -1101,6 +1103,35 @@ def _sprite_file_of_size(path: Path, *, width: int, height: int) -> Path:
     return path
 
 
+def _type_in_the_dialog(editor: UndoingEditor, text: str) -> None:
+    """Type text into the dialog's input box, a key at a time, as the player does."""
+    for character in text:
+        key = ord(character)
+        for event_type in (pygame.KEYDOWN, pygame.KEYUP):
+            editor.run_frame(
+                pygame.event.Event(event_type, key=key, mod=0, unicode=character, scancode=0)
+            )
+
+
+def _make_a_new_canvas_with_the_dialog(editor: UndoingEditor, size: str) -> None:
+    """File > New: click the menu item, type the size, click Create (refused: kept)."""
+    new_item = next(
+        sprite
+        for sprite in editor.scene.all_sprites
+        if isinstance(sprite, MenuItem) and sprite.name == 'New'
+    )
+    editor.click(new_item.rect.center)
+    dialog_scene = editor.manager.active_scene
+    assert isinstance(dialog_scene, NewCanvasDialogScene)
+    # The click that opened the dialog left its text box holding the keys
+    for _ in dialog_scene.dialog.input_box.text:
+        editor.press_key(pygame.K_BACKSPACE)
+    _type_in_the_dialog(editor, size)
+    assert dialog_scene.dialog.input_box.text == size
+    editor.click(dialog_scene.dialog.confirm_button.rect.center)
+    assert editor.manager.active_scene is editor.scene
+
+
 class TestTheCanvasAreaLimit:
     """A load and the New dialog refuse the same sizes: the ones too large for the canvas area.
 
@@ -1126,14 +1157,19 @@ class TestTheCanvasAreaLimit:
                 before = scene.canvas.animated_sprite
                 file = _sprite_file_of_size(tmp_path / 'size.toml', width=width, height=height)
 
-                scene.load_named_file(str(file))
-                editor.settle()
+                _drop_on_the_canvas(editor, file)
 
                 canvas = scene.canvas
                 if loads:
                     assert (canvas.pixels_across, canvas.pixels_tall) == (width, height)
                     assert canvas.pixel_width >= 1
                     assert canvas.rect.bottom <= scene.screen_height
+                    # What the player sees: the sprite's color at the canvas's corner and its last
+                    # pixel, both on the window
+                    assert editor.canvas_screen_rgb(x=0, y=0) == (9, 9, 9)
+                    assert editor.canvas_screen_rgb(
+                        x=canvas.rect.width - 1, y=canvas.rect.height - 1
+                    ) == (9, 9, 9)
                 else:
                     assert canvas.animated_sprite is before
                     assert 'too large to fit' in scene.debug_text.text
@@ -1156,16 +1192,15 @@ class TestTheCanvasAreaLimit:
             editor.settle()
             scene = editor.scene
             for width, height in sizes:
-                scene.on_new_file_event(f'{width}x{height}')
+                _make_a_new_canvas_with_the_dialog(editor, f'{width}x{height}')
                 new_took_it = (scene.canvas.pixels_across, scene.canvas.pixels_tall) == (
                     width,
                     height,
                 )
-                scene.on_new_file_event('5x5')
+                _make_a_new_canvas_with_the_dialog(editor, '5x5')
                 file = _sprite_file_of_size(tmp_path / 'size.toml', width=width, height=height)
 
-                scene.load_named_file(str(file))
-                editor.settle()
+                _drop_on_the_canvas(editor, file)
 
                 load_took_it = (scene.canvas.pixels_across, scene.canvas.pixels_tall) == (
                     width,
