@@ -614,6 +614,7 @@ def running_editor[EditorT: RunningEditor](
     *,
     descriptors: Sequence[DeviceDescriptor] | None = None,
     input_mode: InputMode = InputMode.JOYSTICK,
+    extra_arguments: Sequence[str] = (),
 ) -> Generator[EditorT]:
     """Run the real editor, driven by posted input that its frames' snapshots show.
 
@@ -628,6 +629,7 @@ def running_editor[EditorT: RunningEditor](
         descriptors: Stand-in devices plugged in from the start (tests/input/
             stand_in_devices.py names the usual ones), or None for the run's own live doors.
         input_mode: The run's ``--input-mode`` (the golden harness's default, joystick).
+        extra_arguments: More command-line arguments for the editor (``--size 8x8``).
 
     Yields:
         The running editor.
@@ -640,7 +642,9 @@ def running_editor[EditorT: RunningEditor](
 
     posted_input = PostedPolledInput(descriptors=descriptors or ())
     with (
-        running_editor_manager(input_mode=input_mode, stand_in_devices=descriptors) as manager,
+        running_editor_manager(
+            input_mode=input_mode, stand_in_devices=descriptors, extra_arguments=extra_arguments
+        ) as manager,
         polled_input_follows(posted_input),
     ):
         yield editor_class(manager, posted_input=posted_input)
