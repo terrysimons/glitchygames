@@ -1056,6 +1056,13 @@ class _FramedEditor(UndoingEditor):
         self.key_down(key)
         self.key_up(key)
 
+    def tap_with_control(self, key: int) -> None:
+        """Hold Ctrl, tap a key (Ctrl+Z undoes, Ctrl+Y redoes), then let go of Ctrl."""
+        self.key_down(pygame.K_LCTRL)
+        self.post_frame(_held_key_event(event_type=pygame.KEYDOWN, key=key, control=True))
+        self.post_frame(_held_key_event(event_type=pygame.KEYUP, key=key, control=True))
+        self.key_up(pygame.K_LCTRL)
+
     def press_at(self, *, x: int, y: int) -> tuple[int, int]:
         """Press the left button on a canvas pixel.
 
@@ -1146,14 +1153,14 @@ class _FramedEditor(UndoingEditor):
         return (red, green, blue)
 
 
-def _held_key_event(*, event_type: int, key: int) -> pygame.event.Event:
-    """A key's press or release, as SDL reports it (Ctrl's carries its own modifier).
+def _held_key_event(*, event_type: int, key: int, control: bool = False) -> pygame.event.Event:
+    """A key's press or release, as SDL reports it (Ctrl's, or one with Ctrl held, has its flag).
 
     Returns:
         pygame.event.Event: The event.
 
     """
-    modifiers = pygame.KMOD_LCTRL if key == pygame.K_LCTRL else 0
+    modifiers = pygame.KMOD_LCTRL if control or key == pygame.K_LCTRL else 0
     return pygame.event.Event(
         event_type, key=key, mod=modifiers, unicode='', scancode=_KEY_SCANCODES[key]
     )
@@ -1164,6 +1171,8 @@ _KEY_SCANCODES = {
     pygame.K_LCTRL: pygame.KSCAN_LCTRL,
     pygame.K_LEFT: pygame.KSCAN_LEFT,
     pygame.K_RIGHT: pygame.KSCAN_RIGHT,
+    pygame.K_y: pygame.KSCAN_Y,
+    pygame.K_z: pygame.KSCAN_Z,
 }
 
 
@@ -1328,6 +1337,74 @@ class TestAStrokeStaysOnTheFrameItPainted:
             assert editor.frame_pixel(frame=0, x=2, y=5) != (10, 200, 30)
 
             editor.undo_all_since(undo_steps_before)
+            assert editor.state() == before
+
+
+class TestUndoAndRedoDuringAStrokeEndItFirst:
+    """Ctrl+Z or Ctrl+Y pressed with the button held ends the stroke first, as its own step.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: undo
+    and redo did not end a held stroke. An undone frame selection ended it inside the undo, where
+    nothing is recorded, so its paint was never undoable; an undone frame add removed the frame
+    it painted, and its pixels went onto the frame left in that place, and the release's step
+    wiped the redo. Undo and redo now end the stroke first, as they finish a pan gesture
+    (BUGS.md #152), so Ctrl+Z takes back the stroke itself.
+    """
+
+    @staticmethod
+    def _set_up(editor: _FramedEditor, *, latest_step: str) -> None:
+        editor.add_frame()
+        if latest_step == 'a frame selection':
+            frame_before = editor.scene.canvas.current_frame
+            editor.tap_key(pygame.K_RIGHT)
+            assert editor.scene.canvas.current_frame != frame_before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    @pytest.mark.parametrize('latest_step', ['a frame selection', 'a frame added'])
+    def test_undo_with_the_button_held_takes_back_the_stroke(self, latest_step, moves):
+        with _framed_editor() as editor:
+            self._set_up(editor, latest_step=latest_step)
+            before = editor.state()
+            painted_frame = editor.scene.canvas.current_frame
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+
+            editor.tap_with_control(pygame.K_z)
+            editor.release_at(point)
+            editor.settle()
+
+            assert editor.state() == before
+            editor.tap_with_control(pygame.K_y)
+            editor.settle()
+            for x in range(2, 3 + moves):
+                assert editor.frame_pixel(frame=painted_frame, x=x, y=3) == (10, 200, 30)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_redo_with_the_button_held_leaves_the_stroke_undoable(self, moves):
+        """The stroke is a new step, so it ends the redo; one Ctrl+Z then takes it back."""
+        with _framed_editor() as editor:
+            self._set_up(editor, latest_step='a frame selection')
+            editor.tap_with_control(pygame.K_z)
+            editor.settle()
+            before = editor.state()
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+
+            editor.tap_with_control(pygame.K_y)
+            editor.release_at(point)
+            editor.settle()
+
+            assert editor.pixel_at(x=2, y=3) == (10, 200, 30)
+            editor.tap_with_control(pygame.K_z)
+            editor.settle()
             assert editor.state() == before
 
 

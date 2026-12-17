@@ -1667,6 +1667,63 @@ class TestMouseEditing:
         assert pygame.mouse.get_visible() is True
 
 
+class TestAStrokeKeepsItsOwnFrame:
+    """A stroke holds the frame it paints itself, not its place in the animation.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: the
+    stroke noted its frame's place, so a frame inserted at or before it moved the stroke onto
+    another frame unnoticed. Its step goes on the frame shown, so a stroke whose frame is not
+    shown at its end is refused loudly rather than recorded on a frame it never painted.
+    """
+
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_a_stroke_whose_frame_moved_unseen_is_refused_at_its_end(self, moves):
+        canvas, animated_sprite = _make_real_canvas()
+        canvas.parent_scene = None
+        canvas.active_color = RED_RGBA
+        painted_frame = animated_sprite.animation_data['idle'][0]
+        canvas.on_left_mouse_button_down_event(
+            pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN,
+                pos=_canvas_position(canvas, pixel_x=0, pixel_y=0),
+            ),
+        )
+        for pixel_x in range(1, 1 + moves):
+            screen_x, screen_y = _canvas_position(canvas, pixel_x=pixel_x, pixel_y=0)
+            canvas.on_left_mouse_drag_event(_event_at(x=screen_x, y=screen_y), None)
+        # A frame writer that does not end the stroke first: the painted frame moves to 1
+        inserted_frame = SpriteFrame(pygame.Surface((CANVAS_SIZE, CANVAS_SIZE)))
+        inserted_frame.set_pixel_data([BLACK_RGBA] * PIXEL_COUNT)
+        animated_sprite.add_frame('idle', inserted_frame, 0)
+
+        with pytest.raises(RuntimeError, match='no longer shows'):
+            canvas.end_stroke()
+
+        assert animated_sprite.animation_data['idle'][1] is painted_frame
+        assert inserted_frame.get_pixel_data()[: 1 + moves] == [BLACK_RGBA] * (1 + moves)
+        # The stroke was dropped: ending strokes again (the editor being left) is quiet
+        canvas.end_stroke()
+
+    def test_a_frame_inserted_at_the_strokes_place_and_shown_ends_the_stroke(self, mocker):
+        """The frame at the stroke's place is another frame, so showing it ends the stroke."""
+        canvas, animated_sprite = _make_real_canvas()
+        canvas.parent_scene = None
+        canvas.on_left_mouse_button_down_event(
+            pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN,
+                pos=_canvas_position(canvas, pixel_x=0, pixel_y=0),
+            ),
+        )
+        ends = mocker.patch.object(canvas, 'end_stroke')
+        animated_sprite.add_frame(
+            'idle', SpriteFrame(pygame.Surface((CANVAS_SIZE, CANVAS_SIZE))), 0
+        )
+
+        canvas.show_frame('idle', 0)
+
+        ends.assert_called_once_with()
+
+
 class TestDragFrameHelpers:
     """Test the drag fast-path helpers on frames with and without pixel lists."""
 
