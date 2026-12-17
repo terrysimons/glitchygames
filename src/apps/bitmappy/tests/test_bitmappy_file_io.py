@@ -23,11 +23,15 @@ from src.apps.bitmappy.tests.running_editor_support import (
     running_editor_with_posted_input,
 )
 
+from bitmappy.canvas_fit import CANVAS_AREA_MAXIMUM_WIDTH, available_canvas_height
+from bitmappy.constants import LARGE_SPRITE_DIMENSION
 from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.ui.dialogs import NewCanvasDialogScene
+from glitchygames.ui.menus import MenuItem
 from tests.interrupted_writes import cut_writes_short
 
 if TYPE_CHECKING:
@@ -839,6 +843,15 @@ REFUSED_SPRITE_FILES = {
         b'[colors."#"]\nred = 9\ngreen = 9\nblue = 9\n'
     ),
 }
+# Sprites too large for the canvas area (the New dialog refuses such sizes), by shape: one very
+# wide, one large each way
+_SPRITE_COLORS = '[colors."#"]\nred = 9\ngreen = 9\nblue = 9\n'
+REFUSED_SPRITE_FILES['too wide for the canvas area'] = (
+    '[sprite]\nname = "x"\npixels = """\n' + '#' * 40000 + '\n"""\n\n' + _SPRITE_COLORS
+).encode()
+REFUSED_SPRITE_FILES['large each way'] = (
+    '[sprite]\nname = "x"\npixels = """\n' + ('#' * 512 + '\n') * 512 + '"""\n\n' + _SPRITE_COLORS
+).encode()
 # Pictures nothing can read, by why
 REFUSED_PICTURES = {
     'png that is not an image': b'not a png',
@@ -1188,3 +1201,168 @@ class TestARefusedFileChangesNothing:
             canvas = editor.scene.canvas
             assert canvas.animated_sprite.name == 'x'
             assert list(canvas.pixels) == _shown_frame_pixels(editor) == [(9, 9, 9, 255)]
+
+
+def _sprite_file_of_size(path: Path, *, width: int, height: int) -> Path:
+    """Write a sprite file of one frame, width x height pixels, all one color.
+
+    Returns:
+        Path: The file.
+
+    """
+    rows = '\n'.join('#' * width for _ in range(height))
+    path.write_text(
+        f'[sprite]\nname = "x"\npixels = """\n{rows}\n"""\n\n{_SPRITE_COLORS}', encoding='utf-8'
+    )
+    return path
+
+
+def _type_in_the_dialog(editor: UndoingEditor, text: str) -> None:
+    """Type text into the dialog's input box, a key at a time, as the player does."""
+    for character in text:
+        key = ord(character)
+        for event_type in (pygame.KEYDOWN, pygame.KEYUP):
+            editor.run_frame(
+                pygame.event.Event(event_type, key=key, mod=0, unicode=character, scancode=0)
+            )
+
+
+def _make_a_new_canvas_with_the_dialog(editor: UndoingEditor, size: str) -> None:
+    """File > New: click the menu item, type the size, click Create (refused: kept)."""
+    new_item = next(
+        sprite
+        for sprite in editor.scene.all_sprites
+        if isinstance(sprite, MenuItem) and sprite.name == 'New'
+    )
+    editor.click(new_item.rect.center)
+    dialog_scene = editor.manager.active_scene
+    assert isinstance(dialog_scene, NewCanvasDialogScene)
+    # The click that opened the dialog left its text box holding the keys
+    for _ in dialog_scene.dialog.input_box.text:
+        editor.press_key(pygame.K_BACKSPACE)
+    _type_in_the_dialog(editor, size)
+    assert dialog_scene.dialog.input_box.text == size
+    editor.click(dialog_scene.dialog.confirm_button.rect.center)
+    assert editor.manager.active_scene is editor.scene
+
+
+class TestTheCanvasAreaLimit:
+    """A load and the New dialog refuse the same sizes: the ones too large for the canvas area.
+
+    The two used to compute it differently, and a load refused nothing
+    (bugs/2026-12-17-a-load-did-not-refuse-a-sprite-too-large-for-the-canvas-area.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(*_CANVAS_REFUSES, count=2)
+    def test_the_largest_size_that_fits_loads_and_one_more_is_refused(self, tmp_path):
+        """Widest (350) and tallest (the area's height) load; one more of either is refused."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            scene = editor.scene
+            tallest = available_canvas_height(screen_height=scene.screen_height)
+            for width, height, loads in (
+                (CANVAS_AREA_MAXIMUM_WIDTH, 1, True),
+                (CANVAS_AREA_MAXIMUM_WIDTH + 1, 1, False),
+                (1, tallest, True),
+                (1, tallest + 1, False),
+            ):
+                before = scene.canvas.animated_sprite
+                file = _sprite_file_of_size(tmp_path / 'size.toml', width=width, height=height)
+
+                _drop_on_the_canvas(editor, file)
+
+                canvas = scene.canvas
+                if loads:
+                    assert (canvas.pixels_across, canvas.pixels_tall) == (width, height)
+                    assert canvas.pixel_width >= 1
+                    assert canvas.rect.bottom <= scene.screen_height
+                    # What the player sees: the sprite's color at the canvas's corner and its last
+                    # pixel, both on the window
+                    assert editor.canvas_screen_rgb(x=0, y=0) == (9, 9, 9)
+                    assert editor.canvas_screen_rgb(
+                        x=canvas.rect.width - 1, y=canvas.rect.height - 1
+                    ) == (9, 9, 9)
+                else:
+                    assert canvas.animated_sprite is before
+                    assert 'too large to fit' in scene.debug_text.text
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(*_CANVAS_REFUSES, count=5)
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'too large to fit the canvas area', count=5
+    )
+    def test_a_load_refuses_exactly_the_sizes_the_new_dialog_refuses(self, tmp_path):
+        """The invariant: for every size, the New dialog takes it if and only if a load does.
+
+        The sizes straddle each edge: 320 and 330 wide (the old load rule's own edge was 320
+        each way, the New dialog's is 350 wide), 128 each way, and a 40000 wide one.
+        """
+        sizes = [(8, 8), (330, 4), (320, 330), (351, 2), (128, 128), (300, 300), (512, 512)]
+        sizes += [(40000, 1), (1, 40000), (350, 1), (2, 600)]
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            scene = editor.scene
+            for width, height in sizes:
+                _make_a_new_canvas_with_the_dialog(editor, f'{width}x{height}')
+                new_took_it = (scene.canvas.pixels_across, scene.canvas.pixels_tall) == (
+                    width,
+                    height,
+                )
+                _make_a_new_canvas_with_the_dialog(editor, '5x5')
+                file = _sprite_file_of_size(tmp_path / 'size.toml', width=width, height=height)
+
+                _drop_on_the_canvas(editor, file)
+
+                load_took_it = (scene.canvas.pixels_across, scene.canvas.pixels_tall) == (
+                    width,
+                    height,
+                )
+                assert load_took_it == new_took_it, f'{width}x{height}'
+                if load_took_it:
+                    # Whatever is taken is drawn at 1 screen pixel per pixel or more, inside the
+                    # window
+                    assert scene.canvas.pixel_width >= 1
+                    assert scene.canvas.rect.right <= scene.screen_width
+                    assert scene.canvas.rect.bottom <= scene.screen_height
+
+    @pytest.mark.draws_frames
+    def test_a_large_sprite_that_fits_only_at_one_pixel_is_not_forced_past_the_area(self, tmp_path):
+        """128 or more each way is drawn at 2 pixels when 2 fits the area, else at 1.
+
+        The widest size the New rule accepts, where the area's height allows it, would be drawn
+        700 screen pixels tall at 2: it was taken and drawn off the window.
+        """
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            scene = editor.scene
+            size = CANVAS_AREA_MAXIMUM_WIDTH
+            file = _sprite_file_of_size(tmp_path / 'size.toml', width=size, height=size)
+            assert size >= LARGE_SPRITE_DIMENSION
+            assert size <= available_canvas_height(screen_height=scene.screen_height)
+
+            scene.load_named_file(str(file))
+            editor.settle()
+
+            canvas = scene.canvas
+            assert (canvas.pixels_across, canvas.pixels_tall) == (size, size)
+            assert canvas.pixel_width == 1
+            assert canvas.rect.bottom <= scene.screen_height
+
+    @pytest.mark.draws_frames
+    def test_checking_a_loaded_sprite_with_no_screen_says_so(self, mocker):
+        """The size check needs the screen: none is an error naming it, as resizing says."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            canvas = editor.scene.canvas
+            mocker.patch('bitmappy.animated_canvas.display_surface', return_value=None)
+
+            with pytest.raises(RuntimeError, match='Bitmappy has no screen'):
+                canvas._refuse_a_sprite_too_large_for_the_canvas_area(canvas.animated_sprite)
+            # The editor's closing frames draw on the screen again
+            mocker.stopall()
+            editor.settle()

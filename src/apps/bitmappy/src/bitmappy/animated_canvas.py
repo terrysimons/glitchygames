@@ -19,6 +19,12 @@ from glitchygames.sprites import BitmappySprite, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.file_format import detect_file_format
 
+from .canvas_fit import (
+    available_canvas_height,
+    available_canvas_width,
+    pixel_size_that_fits,
+    too_large_message,
+)
 from .canvas_interfaces import (
     AnimatedCanvasInterface,
     AnimatedCanvasRenderer,
@@ -1610,6 +1616,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Load the sprite from file
         loaded_sprite = self._load_sprite_from_file(filename)
+        # A sprite too large for the canvas area is refused here, before the canvas takes it: the
+        # New dialog's rule
+        # (bugs/2026-12-17-a-load-did-not-refuse-a-sprite-too-large-for-the-canvas-area.md)
+        self._refuse_a_sprite_too_large_for_the_canvas_area(loaded_sprite)
 
         # Set the loaded sprite as the current animated sprite. A pan gesture or a stroke of
         # the previous sprite must not carry over: its frames are gone. The stroke is dropped
@@ -1648,6 +1658,38 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
                 if counts_as_saved and finished:
                     self.parent_scene.remember_content_as_saved()
+
+    def _refuse_a_sprite_too_large_for_the_canvas_area(self, loaded_sprite: AnimatedSprite) -> None:
+        """Refuse a loaded sprite with a frame too large to fit the canvas area.
+
+        Every frame is checked, not only the one that sizes the canvas, so no frame of an accepted
+        sprite is larger than the area. The same rule as the New dialog's (``canvas_fit``).
+
+        Args:
+            loaded_sprite: The sprite just read from the file.
+
+        Raises:
+            ValueError: A frame is too large to fit; its message is shown to the user.
+            RuntimeError: There is no screen yet (no display and no render target).
+
+        """
+        screen = display_surface()
+        if screen is None:
+            message = 'Bitmappy has no screen: display_surface() is None (no display, no target)'
+            raise RuntimeError(message)
+        for frames in loaded_sprite.animation_data.values():
+            for frame in frames:
+                frame_width, frame_height = frame.get_size()
+                if (
+                    pixel_size_that_fits(
+                        sprite_width=frame_width,
+                        sprite_height=frame_height,
+                        screen_width=screen.get_width(),
+                        screen_height=screen.get_height(),
+                    )
+                    < 1
+                ):
+                    raise ValueError(too_large_message(size=f'{frame_width}x{frame_height}'))
 
     def _show_load_message(self, message: str) -> None:
         """Show a load message in the editor's debug text box, where a successful load reports.
@@ -1892,18 +1934,27 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         screen_height = screen.get_height()
 
         # Recalculate pixel dimensions to fit the screen
-        available_height = screen_height - 80 - 24  # Adjust for bottom margin and menu bar
+        available_height = available_canvas_height(screen_height=screen_height)
         # ===== DEBUG: CANVAS SIZING CALCULATIONS =====
         LOG.debug('===== DEBUG: CANVAS SIZING CALCULATIONS =====')
         LOG.debug(f'Screen: {screen_width}x{screen_height}, Sprite: {sprite_width}x{sprite_height}')
+        available_width = available_canvas_width(screen_width=screen_width)
         LOG.debug(f'Available height: {available_height}')
         LOG.debug(f'Height constraint: {available_height // sprite_height}')
-        LOG.debug(f'Width constraint: {(screen_width * 1 // 2) // sprite_width}')
+        LOG.debug(
+            f'Width constraint: {available_canvas_width(screen_width=screen_width) // sprite_width}'
+        )
         LOG.debug(f'320x320 constraint: {320 // max(sprite_width, sprite_height)}')
 
         # For large sprites (128x128), ensure we get at least 2x2 pixel size
         if sprite_width >= LARGE_SPRITE_DIMENSION and sprite_height >= LARGE_SPRITE_DIMENSION:
-            pixel_size = MIN_PIXEL_DISPLAY_SIZE  # Force 2x2 pixel size for 128x128
+            # Force 2x2 pixel size for 128x128, unless even that overflows the area (a size the
+            # New rule still accepts, as 350x350 on an 800x600 window): then what fits, 1
+            pixel_size = min(
+                MIN_PIXEL_DISPLAY_SIZE,
+                available_height // sprite_height,
+                available_width // sprite_width,
+            )
             LOG.debug('*** FORCING 2x2 pixel size for 128x128 sprite ***')
         else:
             pixel_size = min(
