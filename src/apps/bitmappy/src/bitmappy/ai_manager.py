@@ -1469,6 +1469,11 @@ class AIManager:
 
         """
         self.log.error('Failed to load AI sprite', exc_info=sprite_error)
+        self._log_failed_attempt(
+            headline=f'AI sprite load failed: {sprite_error}',
+            request_state=self.pending_ai_requests.get(request_id),
+            reply=content,
+        )
         self._show_ai_sprite_load_error(
             f'Error loading AI sprite: {sprite_error}', request_id, content
         )
@@ -1570,6 +1575,11 @@ class AIManager:
             # load failing after the canvas took the answer counted as loaded, and the prompt
             # hid the error (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md)
             self.log.info('Kept the AI response the canvas refused: %s', tmp_path)
+            self._log_failed_attempt(
+                headline='AI sprite refused by the canvas',
+                request_state=self.pending_ai_requests.get(request_id),
+                reply=content,
+            )
             self._show_why_the_canvas_refused(request_id, content)
             return
 

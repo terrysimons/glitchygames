@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 
@@ -35,8 +35,7 @@ class AIRequestState:
     training_examples: list[dict[str, Any]] | None = None
     conversation_history: list[dict[str, str]] | None = None  # For multi-turn refinement
     last_sprite_content: str | None = None  # Last successfully generated sprite
-    # What the current attempt sent, kept to log a failed attempt (glitchygames.ai.request_log).
-    # Left out of comparisons: they are a record of the attempt, not part of the request's identity
-    first_seed: int | None = field(default=None, compare=False)
-    current_seed: int | None = field(default=None, compare=False)
-    current_messages: list[dict[str, str]] | None = field(default=None, compare=False)
+    # What the current attempt sent, kept to log a failed attempt (glitchygames.ai.request_log)
+    first_seed: int | None = None
+    current_seed: int | None = None
+    current_messages: list[dict[str, str]] | None = None

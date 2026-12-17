@@ -994,11 +994,15 @@ class TestOnTextSubmitEvent:
         manager = _manager_with_queues(editor)
         manager.ai_process = FakeProcess()
         _fake_process(manager).alive_answers.append(True)
+        randomness.reset_streams(seed=77)
+        expected_seed = draw_request_seed()
+        randomness.reset_streams(seed=77)
 
         manager.on_text_submit_event('  a red ball  ')
 
         request = _queued_requests(manager)[0]
         assert isinstance(request, AIRequest)
+        assert request.seed == expected_seed
         assert request.messages == build_sprite_generation_messages(
             user_request='a red ball',
             training_examples=training_examples,
@@ -1011,6 +1015,9 @@ class TestOnTextSubmitEvent:
             request.request_id: AIRequestState(
                 original_prompt='  a red ball  ',
                 training_examples=training_examples,
+                first_seed=expected_seed,
+                current_seed=expected_seed,
+                current_messages=request.messages,
             ),
         }
         assert _text_box(editor).text == f'Processing AI request... (ID: {request.request_id})'
@@ -1714,6 +1721,68 @@ class TestFailedAttemptRecords:
         )
 
     @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed: bad sprite'
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_reply_the_loader_refuses_logs_the_request_the_whole_reply_and_the_seed(self, caplog):
+        """A reply that validates but fails to load is a failed attempt like any other."""
+
+        class FailingCanvas(FakeCanvas):
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> bool:
+                msg = 'bad sprite'
+                raise ValueError(msg)
+
+        manager = _manager_with_queues(_editor(canvas=FailingCanvas()))
+        manager.on_text_submit_event('a marker_prompt_text ball')
+        request = _queued_requests(manager)[0]
+
+        manager._load_ai_sprite(request.request_id, ANIMATED_SPRITE_TOML)
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI sprite load failed')
+        )
+        assert f'seed: {request.seed}' in text
+        assert 'attempt: 1 of 3' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith(f'reply:\n{ANIMATED_SPRITE_TOML}')
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite refused by the canvas'
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_reply_the_canvas_refuses_logs_the_request_the_whole_reply_and_the_seed(self, caplog):
+        """A reply the canvas turns down (after its own error) is logged with request and seed."""
+
+        class RefusingCanvas(FakeCanvas):
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> bool:
+                return False
+
+        manager = _manager_with_queues(_editor(canvas=RefusingCanvas()))
+        manager.on_text_submit_event('a marker_prompt_text ball')
+        request = _queued_requests(manager)[0]
+
+        manager._load_ai_sprite(request.request_id, ANIMATED_SPRITE_TOML)
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI sprite refused by the canvas')
+        )
+        assert f'seed: {request.seed}' in text
+        assert 'attempt: 1 of 3' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith(f'reply:\n{ANIMATED_SPRITE_TOML}')
+
+    @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy.ai_integration',
         'AI response validation failed: AI returned error message instead of',
@@ -1905,6 +1974,9 @@ class TestLoadAiSprite:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed'
+    )
     def test_load_failure_shows_the_error_prompt_and_response(self):
         """A sprite the canvas cannot load shows the error, the prompt and the AI answer."""
 
@@ -1929,6 +2001,9 @@ class TestLoadAiSprite:
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed'
     )
     def test_a_response_that_fails_to_load_keeps_its_temp_file(
         self, temporary_files_in_tmp_path, caplog
@@ -1967,6 +2042,9 @@ class TestLoadAiSprite:
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite', count=2
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed', count=2
     )
     def test_load_failure_without_a_prompt_or_debug_text(self):
         """Without a pending prompt the error omits it; without a text box nothing is shown."""
@@ -2067,6 +2145,9 @@ class TestAnAnswerTheCanvasRefuses:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite refused by the canvas'
+    )
     def test_the_open_sprite_saves_as_before_and_the_user_is_told(self, answer, tmp_path, mocker):
         """Nothing of the answer is taken over: not a field, not into the next request."""
         before, after, manager, shown = self._answer_while_another_sprite_is_open(
@@ -2092,6 +2173,9 @@ class TestAnAnswerTheCanvasRefuses:
         'game.tools.bitmappy.ai_integration',
         'Failed to add description to TOML content',
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed'
+    )
     def test_an_unreadable_answer_changes_nothing_either(self, tmp_path, mocker):
         """An answer the sprite loader can't read fails before it reaches the canvas."""
         before, after, manager, shown = self._answer_while_another_sprite_is_open(
@@ -2105,6 +2189,9 @@ class TestAnAnswerTheCanvasRefuses:
     @pytest.mark.draws_frames
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite refused by the canvas'
     )
     def test_an_answer_whose_load_fails_late_is_not_taken_as_loaded(self, tmp_path, mocker):
         """The canvas takes the answer, then a later step fails: the error stays, nothing follows.
@@ -2127,6 +2214,9 @@ class TestAnAnswerTheCanvasRefuses:
         assert manager.last_conversation_history is None
         assert manager.last_successful_sprite_content is None
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite refused by the canvas'
+    )
     def test_an_editor_without_a_text_box_only_logs_it(self, caplog):
         """With nowhere to show the refusal, the answer is still not counted as loaded."""
 
@@ -2970,6 +3060,9 @@ class TestRemainingBranches:
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed'
     )
     def test_valid_response_that_fails_to_load_finishes_the_request(self):
         """A valid answer the canvas rejects is still removed from the pending requests."""

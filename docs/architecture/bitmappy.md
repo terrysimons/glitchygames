@@ -147,7 +147,9 @@ Every AI sprite request has a seed, and every failed attempt logs what it asked 
   random seed") and forwards it to the model server with `max_tokens`, `temperature`, `top_p`
   and `response_format`.
 - **Failure logs.** A reply that fails validation, an error or apology reply, and a reply whose
-  pixel rows need repair each log one warning, which a player sees at the default level, through
+  pixel rows need repair, and a reply that passes validation but is refused by the loader
+  (`AI sprite load failed: <error>`) or by the canvas (`AI sprite refused by the canvas`), each
+  log one warning, which a player sees at the default level, through
   `log_failed_attempt`. Its first line is the failure (`AI response validation failed: <reason>`),
   then `attempt: N of M`, `seed:`, `parameters:` (the model and output limit), `request:` (every
   message sent, whole) and `reply:` (the whole reply). When the retries run out, the error line
