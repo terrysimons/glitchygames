@@ -1132,6 +1132,127 @@ class TestAStrokeIsOneUndoStepHoweverLongItLasts:
             assert editor.state() == before
 
 
+STROKE_LENGTH_SAVED_SEEDS_FILE = (
+    Path(__file__).parent / 'fixtures' / 'regressed_seeds' / 'strokes_of_any_length.json'
+)
+STROKE_LENGTH_FRESH_RUNS = 3
+# Strokes in one random run, and the most still frames and moves in each part of one
+STROKE_LENGTH_STROKES = 6
+STROKE_LENGTH_MOST_STILL_FRAMES = 15
+STROKE_LENGTH_MOST_MOVES = 10
+# Few colors, so some strokes paint pixels already their color and change nothing
+STROKE_LENGTH_COLORS = ((10, 200, 30), (200, 30, 10), (30, 10, 200))
+
+
+def _saved_stroke_length_seeds() -> list[int]:
+    if not STROKE_LENGTH_SAVED_SEEDS_FILE.exists():
+        return []
+    return list(json.loads(STROKE_LENGTH_SAVED_SEEDS_FILE.read_text(encoding='utf-8')))
+
+
+class _RandomStrokesRun:
+    """Random left-button strokes of random length on frames whose clock advances.
+
+    Each stroke presses, holds still, moves, holds still again and releases, in random amounts.
+    The invariant, one stroke = one undo step: no step is added before the release; at the
+    release one step is added when the stroke changed the drawing, none when it did not; and that
+    step's undo restores the drawing as it was before the press, and its redo the stroke's.
+    """
+
+    def __init__(self, editor: UndoingEditor, *, chooser: random.Random) -> None:
+        self.editor = editor
+        self.chooser = chooser
+
+    def a_canvas_pixel(self) -> tuple[int, int]:
+        canvas = self.editor.scene.canvas
+        return (
+            self.chooser.randrange(canvas.pixels_across),
+            self.chooser.randrange(canvas.pixels_tall),
+        )
+
+    def hold_still(self, *, steps_before: int) -> None:
+        for _ in range(self.chooser.randint(0, STROKE_LENGTH_MOST_STILL_FRAMES)):
+            _run_still_frame(self.editor)
+            assert self.editor.undo_steps() == steps_before, 'a step was added inside a stroke'
+
+    def stroke(self) -> None:
+        editor = self.editor
+        editor.choose_color(self.chooser.choice(STROKE_LENGTH_COLORS))
+        before, steps_before = editor.state(), editor.undo_steps()
+        start_x, start_y = self.a_canvas_pixel()
+        point = editor.canvas_point(x=start_x, y=start_y)
+        _post_and_run_frame(editor, pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=point, button=1))
+        assert editor.undo_steps() == steps_before, 'the press added a step'
+        self.hold_still(steps_before=steps_before)
+        for _ in range(self.chooser.randint(0, STROKE_LENGTH_MOST_MOVES)):
+            x, y = self.a_canvas_pixel()
+            next_point = editor.canvas_point(x=x, y=y)
+            _post_and_run_frame(
+                editor,
+                pygame.event.Event(
+                    pygame.MOUSEMOTION,
+                    pos=next_point,
+                    rel=(next_point[0] - point[0], next_point[1] - point[1]),
+                    buttons=(1, 0, 0),
+                ),
+            )
+            point = next_point
+            assert editor.undo_steps() == steps_before, 'a move added a step'
+        self.hold_still(steps_before=steps_before)
+        _post_and_run_frame(editor, pygame.event.Event(pygame.MOUSEBUTTONUP, pos=point, button=1))
+        editor.settle()
+
+        after = editor.state()
+        if after == before:
+            assert editor.undo_steps() == steps_before, 'a stroke that changed nothing is a step'
+            return
+        assert editor.undo_steps() == steps_before + 1, 'a stroke is not one step'
+        editor.press_with_control(pygame.K_z)
+        assert editor.state() == before, 'one undo did not take back the whole stroke'
+        editor.press_with_control(pygame.K_y)
+        assert editor.state() == after, 'one redo did not repeat the whole stroke'
+
+    def run(self) -> None:
+        for _ in range(STROKE_LENGTH_STROKES):
+            self.stroke()
+
+
+class TestRandomStrokesAreOneUndoStepEach:
+    """The invariant "one stroke = one undo step", over strokes of random hold and length.
+
+    A fresh seed each run, and every seed saved in fixtures/regressed_seeds/
+    strokes_of_any_length.json (a missing file means none). A failure names its seed and where to
+    save it (glitchygames/testing/regressed_seeds.py).
+    """
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'seed',
+        [
+            *[
+                pytest.param(
+                    regressed_seeds.FRESH_CASE, id=f'{regressed_seeds.FRESH_CASE} {number}'
+                )
+                for number in range(1, STROKE_LENGTH_FRESH_RUNS + 1)
+            ],
+            *_saved_stroke_length_seeds(),
+        ],
+    )
+    def test_every_stroke_is_one_undo_step(seed, request):
+        """No step inside a stroke; one at its release if it changed the drawing; undo takes it."""
+        run_seed = regressed_seeds.resolve_seed(
+            seed,
+            node=request.node,
+            saved_in=f'in {STROKE_LENGTH_SAVED_SEEDS_FILE.name} (a JSON list)',
+            bits=32,
+        )
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            _RandomStrokesRun(editor, chooser=random.Random(run_seed)).run()
+
+
 # ===========================================================================
 # 18. Handle Copy/Paste Frame Operations
 # ===========================================================================

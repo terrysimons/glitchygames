@@ -223,15 +223,16 @@ local branches are deleted. The decisions made on the way, for the record:
   bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md.
   - ~~In the Delete Animation and Delete Frame dialogs a click beside the text box takes its keys for
     good~~ Fixed 2026-12-16: the five dialogs with a text box give it back at any release, one path.
-- **A press held still before a drag makes the stroke two undo steps in Bitmappy** (found
-  2026-12-16, on main too): press on the canvas, hold still more than 0.1 s, then drag: the press's
-  pixel is one undo step and the drag another. The single click timer
-  (`FrameOperationManager.check_single_click_timer`, `PIXEL_CHANGE_DEBOUNCE_SECONDS`) submits a
-  lone pixel while the button is still down. Reproduction on real frames (running editor, dummy
-  driver): left press on canvas pixel (2, 3); N still frames, each after
-  `glitchygames.sources.advance_frame_clock(seconds=1 / 60)`; moves to (3, 3) and (4, 3), each
-  after the same advance; left release. N = 0 or 3 gives 1 undo step; N = 6, 7 or 10 gives 2. The
-  harness's frame clock stands still unless a test advances it, so no test shows it yet.
+- ~~A press held still before a drag makes the stroke two undo steps in Bitmappy~~ Fixed 2026-12-17:
+  any stroke over 0.1 s was split (moving or not); the single click timer is removed, and one press
+  to its release is one undo step:
+  bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md.
+- **A mouse click while a controller holds A records its pixel in no undo step in Bitmappy** (found
+  2026-12-17, by reading, not reproduced): `AnimatedCanvasInterface._is_controller_drag_active` is
+  True while any controller holds A, and the canvas interface then records no pixel, the mouse
+  press's included. A mouse drag's later pixels still reach undo (the canvas's drag pixels), so the
+  stroke's first pixel is not undone with it. Reproduce first: a pad holding A on the canvas, then
+  a left click elsewhere on it, then Ctrl+Z.
 - **A left drag with another button's click in it gets no drop** (found 2026-12-16): the mouse
   manager keeps one `mouse_dragging` flag and ends it, with a drop, at any button's release, so the
   left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a
