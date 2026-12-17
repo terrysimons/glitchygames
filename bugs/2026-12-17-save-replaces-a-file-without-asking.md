@@ -27,7 +27,19 @@
     prompt's Save..., Replace saves, then the run ends.
   - The save itself moved, unchanged, into `SaveDialogScene._save`, shared by both paths.
   - A folder of that name asks nothing: the save fails and says so, as before.
-- **Tests**: `TestSaveAsksBeforeReplacingAFile` in `src/apps/bitmappy/tests/test_bitmappy_file_io.py`,
+  - In a browser (user files installed) it asks nothing: the file Save writes is the page's own
+    copy in Pyodide's in-memory file system, and the player gets a download, which the browser
+    names apart from an earlier one, so nothing of the player's is replaced. Asking there was
+    spurious for a name saved earlier in the same page (the review's R2-M4, read from
+    `browser/browser_user_files.py`: Save writes `~/<name>`, a picked file is copied to
+    `~/opened/<name>`).
+- **Tests**: `TestSaveDialogAsksBeforeReplacing` in `tests/ui/test_dialogs.py`, the engine's own,
+  a stand-in game in the frame harness driven through `post_input_event`: the question names the
+  choices with the focus on Cancel and writes nothing while it asks; Cancel writes nothing and
+  keeps the name; Replace writes once, runs `on_saved` and goes back to the game; a new name and
+  a folder of that name ask nothing; in a browser a name saved before asks nothing (fails with
+  the browser check removed). `TestSaveAsksBeforeReplacingAFile` in
+  `src/apps/bitmappy/tests/test_bitmappy_file_io.py`,
   the real editor driven through `post_input_event`: Esc on the question leaves the file
   byte-identical, and the Save dialog keeps the name; an Enter at once (the focus on Cancel) keeps
   the file; a click on Replace writes the drawing over it, and the drawing counts as saved; a new

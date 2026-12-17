@@ -222,7 +222,7 @@ class TestPNGConversionIntegration:
     """Integration tests for PNG conversion, run on real PNG files by the editor's file manager."""
 
     def test_png_conversion_generates_valid_toml(self, bitmap_editor: BitmapEditorScene, tmp_path):
-        """Test that PNG conversion writes a TOML sprite that decodes to the PNG's pixels."""
+        """PNG conversion gives a sprite's text, in memory, that decodes to the PNG's pixels."""
         png_path = write_blue_red_png(tmp_path)
 
         result = bitmap_editor._file_io.convert_png_to_bitmappy(str(png_path))

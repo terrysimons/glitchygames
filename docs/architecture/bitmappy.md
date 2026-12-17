@@ -54,8 +54,10 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   `<name>`?" with **Replace** and **Cancel**, the focus on Cancel, so an Enter pressed by habit
   keeps the file. Cancel (Esc, controller B) writes nothing and goes back to the Save dialog with
   the name kept; Replace saves, then goes back to the drawing, as a save that needed no question
-  does (from the quit prompt's Save..., the run then ends). It used to replace the file without a
-  word (bugs/2026-12-17-save-replaces-a-file-without-asking.md).
+  does (from the quit prompt's Save..., the run then ends). In a browser it asks nothing: Save
+  writes the page's own copy and hands the player a download, which replaces nothing of theirs.
+  It used to replace the file without a word
+  (bugs/2026-12-17-save-replaces-a-file-without-asking.md).
   | Browser (`emscripten`) | Allowed (Save is a download; the browser sanitizes the name) |
 
   Load is unchanged (a missing name is reported as "File not found").

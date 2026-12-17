@@ -570,8 +570,10 @@ class SaveDialogScene(InputConfirmationDialogScene):
             self.dismiss()
             return
         # A file there already is replaced only once the player says so; it used to be replaced
-        # without a word (bugs/2026-12-17-save-replaces-a-file-without-asking.md)
-        if save_path.is_file():
+        # without a word (bugs/2026-12-17-save-replaces-a-file-without-asking.md). Where the
+        # game's files are not the player's (a browser), the file here is the page's own copy and
+        # the player gets a download, which replaces nothing of theirs: nothing to ask
+        if installed_user_files() is None and save_path.is_file():
             self.log.info('Asking before replacing %s', save_path)
             self.next_scene = self._replace_question(on_save=on_save, save_path=save_path)
             return

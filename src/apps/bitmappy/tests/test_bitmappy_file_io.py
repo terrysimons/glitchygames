@@ -8,12 +8,13 @@ first frame into the canvas.
 from __future__ import annotations
 
 import contextlib
-import io
 import logging
 import os
+import sys
 import tempfile
 import tomllib
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar
 
 import pygame
 import pytest
@@ -34,7 +35,6 @@ from glitchygames.user_files import install_user_files
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
-    from pathlib import Path
 
     from bitmappy.protocols import DropTarget
 
@@ -402,12 +402,12 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
+        assert sprite_text is not None
         # In memory: nothing is written beside the picture
         assert sorted(path.name for path in tmp_path.iterdir()) == ['two.png']
-        data = tomllib.loads(output_path)
+        data = tomllib.loads(sprite_text)
         assert data['sprite']['name'] == 'imported_from_two'
         assert data['sprite']['pixels'] == '.a\n'
         assert data['colors'] == {
@@ -420,10 +420,10 @@ class TestConvertPngToBitmappy:
         """Without a canvas the image is scaled to 32x32."""
         png_path = _write_png(path=tmp_path / 'small.png', size=(4, 4), fill=(1, 2, 3))
 
-        output_path = FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        pixels = tomllib.loads(output_path)['sprite']['pixels']
+        assert sprite_text is not None
+        pixels = tomllib.loads(sprite_text)['sprite']['pixels']
         rows = pixels.rstrip('\n').split('\n')
         assert len(rows) == 32
         assert all(row == '.' * 32 for row in rows)
@@ -438,10 +438,10 @@ class TestConvertPngToBitmappy:
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
         caplog.set_level(logging.INFO, logger='game')
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        data = tomllib.loads(output_path)
+        assert sprite_text is not None
+        data = tomllib.loads(sprite_text)
         assert data['sprite']['pixels'] == '█.\n'
         assert data['colors'] == {
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
@@ -458,10 +458,10 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        data = tomllib.loads(output_path)
+        assert sprite_text is not None
+        data = tomllib.loads(sprite_text)
         assert data['sprite']['pixels'] == '.█\n'
         assert data['colors']['.'] == {'red': 255, 'green': 255, 'blue': 255}
 
@@ -474,10 +474,10 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        data = tomllib.loads(output_path)
+        assert sprite_text is not None
+        data = tomllib.loads(sprite_text)
         assert data['sprite']['pixels'] == '█.\n'
 
     def test_opaque_pixels_of_an_alpha_png_keep_their_color(self, tmp_path):
@@ -485,10 +485,10 @@ class TestConvertPngToBitmappy:
         png_path = _write_png(path=tmp_path / 'opaque.png', size=(1, 1), fill=(9, 8, 7, 255))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=1, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        data = tomllib.loads(output_path)
+        assert sprite_text is not None
+        data = tomllib.loads(sprite_text)
         assert data['colors'] == {
             '.': {'red': 9, 'green': 8, 'blue': 7},
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
@@ -509,10 +509,9 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=4, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        sprite_text = output_path
+        assert sprite_text is not None
         assert _drawn_colors(sprite_text=sprite_text) == [
             (255, 0, 255, 255),
             TRANSPARENCY_KEY_COLOR,
@@ -970,43 +969,68 @@ def _assert_nothing_written_for(*, picture: Path, temporary_folder: Path) -> Non
     assert _left_in(temporary_folder) == []
 
 
-# The flags of os.open that write: any of them opens the file to change it
+# The open flags that write: any of them opens the file to change it (or to create it)
 WRITING_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+# The audit events of a write, as their arguments name the path (docs.python.org/3/library/
+# audit_events.html): every Python-level open, whatever opened it (the builtin open, io.open,
+# pathlib, os.open, tempfile), carries its os-level flags; a folder made is os.mkdir
+OPEN_AUDIT_EVENT = 'open'
+MAKE_FOLDER_AUDIT_EVENT = 'os.mkdir'
+OPEN_AUDIT_FLAGS_INDEX = 2
+
+
+class WriteWatch:
+    """Where the audit hook notes writes: a list while a test watches, else None.
+
+    An audit hook cannot be removed (``sys.addaudithook``), so one hook is added per process,
+    the first time a test watches, and does nothing (one ``is None`` check) whenever no
+    ``with files_opened_for_writing()`` is running: watching is scoped to the ``with``, by
+    ``noted``, not by the hook's life.
+    """
+
+    noted: ClassVar[list[str] | None] = None
+    hook_added: ClassVar[bool] = False
+
+
+def _note_writes(event: str, arguments: tuple[object, ...]) -> None:
+    """The audit hook: note a file opened to write, or a folder made, while a test watches.
+
+    It never raises: an exception in an audit hook would fail the audited call itself.
+    """
+    noted = WriteWatch.noted
+    if noted is None or not arguments:
+        return
+    if event == OPEN_AUDIT_EVENT and len(arguments) > OPEN_AUDIT_FLAGS_INDEX:
+        flags = arguments[OPEN_AUDIT_FLAGS_INDEX]
+        if isinstance(flags, int) and flags & WRITING_OPEN_FLAGS:
+            noted.append(str(arguments[0]))
+    elif event == MAKE_FOLDER_AUDIT_EVENT:
+        noted.append(str(arguments[0]))
 
 
 @contextlib.contextmanager
-def files_opened_for_writing(mocker) -> Generator[list[str]]:
-    """Note every file Python opens to write, by any route, while the ``with`` runs.
+def files_opened_for_writing() -> Generator[list[str]]:
+    """Note every file Python opens to write, and every folder it makes, while the ``with`` runs.
 
-    Every file Python writes is opened by ``io.open`` (``open``, ``Path.open``, ``write_text``)
-    or ``os.open`` (``tempfile``, the engine's whole-or-nothing writes): both are wrapped, so a
-    write anywhere, in any folder, is noted. The wrappers call the real functions.
+    Through Python's ``open`` audit event, raised by every Python-level open whatever the route
+    (the builtin ``open``, ``io.open``, ``pathlib``, ``os.open``, ``tempfile``, the engine's
+    whole-or-nothing writes), with the os-level flags it opens with; and ``os.mkdir``. A file
+    written and removed again inside the ``with`` is noted too. Not seen: a file C code opens
+    itself (SDL, ``pygame.image.save``); a test's folder comparisons catch one that is left.
 
     Yields:
-        list[str]: The files opened to write, in order.
+        list[str]: The paths, in order.
 
     """
-    opened: list[str] = []
-    real_io_open = io.open
-    real_os_open = os.open
-
-    def io_open(file, mode='r', *arguments, **keywords):
-        if any(letter in mode for letter in 'wax+'):
-            opened.append(str(file))
-        return real_io_open(file, mode, *arguments, **keywords)
-
-    def os_open(path, flags, *arguments, **keywords):
-        if flags & WRITING_OPEN_FLAGS:
-            opened.append(str(path))
-        return real_os_open(path, flags, *arguments, **keywords)
-
-    io_open_patch = mocker.patch.object(io, 'open', side_effect=io_open)
-    os_open_patch = mocker.patch.object(os, 'open', side_effect=os_open)
+    if not WriteWatch.hook_added:
+        sys.addaudithook(_note_writes)
+        WriteWatch.hook_added = True
+    noted: list[str] = []
+    WriteWatch.noted = noted
     try:
-        yield opened
+        yield noted
     finally:
-        mocker.stop(os_open_patch)
-        mocker.stop(io_open_patch)
+        WriteWatch.noted = None
 
 
 @pytest.mark.draws_frames
@@ -1129,20 +1153,28 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
 
     @pytest.mark.parametrize('way', WAYS_IN)
     def test_opening_a_picture_writes_no_file_anywhere(
-        self, way, picture_beside_a_sprite, temporary_folder, mocker
+        self, way, picture_beside_a_sprite, temporary_folder
     ):
         """From the editor's start to the picture on its canvas, no file is opened to write.
 
-        In any folder at all, the system's temporary folder included; the null device, which
-        the run opens to write as it starts, holds nothing. The folders are compared too.
+        In any folder at all, the system's temporary folder included, by any route (the ``open``
+        audit event); the run's own (the null device, the frame harness's save folder) aside.
+        The folders are compared too.
         """
         with (
-            files_opened_for_writing(mocker) as opened,
+            files_opened_for_writing() as opened,
             _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor,
         ):
             assert {pixel[:3] for pixel in editor.scene.canvas.pixels} == {PICTURE_COLOR}
 
-        assert [path for path in opened if path != os.devnull] == []
+        # The frame harness's own save folder, made as the run starts, is the run's, not the
+        # editor's; so is the null device
+        assert [
+            path
+            for path in opened
+            if path != os.devnull
+            and not any(part.startswith(HARNESS_SAVE_FOLDER_PREFIX) for part in Path(path).parts)
+        ] == []
         _assert_nothing_written_for(
             picture=picture_beside_a_sprite, temporary_folder=temporary_folder
         )

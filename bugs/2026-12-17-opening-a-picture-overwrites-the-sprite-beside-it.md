@@ -36,8 +36,9 @@
   stays byte-identical, nothing new appears in its folder, the canvas shows the picture, and nothing
   is left in the temporary folder, also after a conversion its check refuses and after a `.png`
   that is no picture; from the editor's start to the picture on its canvas no file is opened to
-  write in any folder (`test_opening_a_picture_writes_no_file_anywhere`, every route Python writes
-  by: `io.open` and `os.open`); the loaded sprite has no `source_path` and is named by the
+  write and no folder made, in any folder (`test_opening_a_picture_writes_no_file_anywhere`,
+  through Python's `open` and `os.mkdir` audit events, which every Python-level open raises,
+  the builtin `open` included; a file written and removed again is caught too); the loaded sprite has no `source_path` and is named by the
   picture; the film strip drops, on a frame and off the frames; Save's box after a picture.
 - **Test gap**: the conversion tests asserted the beside-the-picture file as the intended result
   (`assert output_path == str(tmp_path / 'two.toml')`), each in an empty folder, so none had a sprite

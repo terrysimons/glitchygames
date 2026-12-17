@@ -37,6 +37,7 @@ from glitchygames.events import (
 from glitchygames.fonts.font_manager import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.opacity import shown_rgb_bytes
+from glitchygames.recording import post_input_event
 from glitchygames.scenes import Scene
 from glitchygames.ui import InputDialog, dialogs
 from glitchygames.ui.dialogs import (
@@ -44,7 +45,9 @@ from glitchygames.ui.dialogs import (
     CONFIRMATION_BUTTON_COLOR,
     CONFIRMATION_FOCUSED_BUTTON_COLOR,
     CONFIRMATION_PANEL_COLOR,
+    KEEP_CHOICE_LABEL,
     REFUSED_FILE_NAME_PROMPT,
+    REPLACE_CHOICE_LABEL,
     ConfirmationChoice,
     ConfirmationDialogScene,
     DeleteAnimationDialogScene,
@@ -2922,3 +2925,206 @@ class TestSaveDialogCallbacks:
             ['Error saving face.toml: no room for face.toml'] if has_on_error else []
         )
         assert dialog.next_scene is game
+
+
+# What the stand-in save writes, and what was there before it
+SAVED_TEXT = 'the drawing, saved\n'
+EARLIER_TEXT = 'the earlier file, kept\n'
+
+
+class _SavingGame(_CountingScene):
+    """A stand-in game with a Save dialog whose ``on_save`` writes the file, as an editor's does."""
+
+    NAME = 'SavingGame'
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.saves_noted = 0
+        self.errors_shown = []
+
+    def save_dialog(self):
+        """The Save dialog over this game, writing ``SAVED_TEXT`` to the confirmed path.
+
+        Returns:
+            SaveDialogScene: The dialog.
+
+        """
+        return SaveDialogScene(
+            previous_scene=self,
+            on_save=self.write_the_file,
+            on_saved=self.note_saved,
+            on_error=self.errors_shown.append,
+        )
+
+    @staticmethod
+    def write_the_file(path: str) -> None:
+        Path(path).write_text(SAVED_TEXT, encoding='utf-8')
+
+    def note_saved(self):
+        self.saves_noted += 1
+
+
+class _PlayerAtTheSaveDialog:
+    """The running stand-in game with its Save dialog open, driven through the engine's input."""
+
+    def __init__(self, manager):
+        self.manager = manager
+        self.game = manager.active_scene
+        assert isinstance(self.game, _SavingGame)
+
+    def run_frames(self, *frame_events, frames=2):
+        """Post the events through the engine's input path, then run frames."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
+
+        for event in frame_events:
+            post_input_event(event)
+        for _ in range(frames):
+            self.manager.dt = FRAME_SECONDS
+            self.manager.run_frame()
+
+    def open_the_save_dialog(self):
+        self.game.next_scene = self.game.save_dialog()
+        self.run_frames()
+        assert isinstance(self.manager.active_scene, SaveDialogScene)
+
+    def type_text(self, text):
+        self.run_frames(
+            *(
+                pygame.event.Event(event_type, key=ord(letter), mod=0, unicode=letter, scancode=0)
+                for letter in text
+                for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+            )
+        )
+
+    def press(self, key):
+        self.run_frames(
+            *(
+                pygame.event.Event(event_type, key=key, mod=0, unicode='', scancode=0)
+                for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+            )
+        )
+
+    def save_as(self, name):
+        """Open the Save dialog, type the name and press Enter."""
+        self.open_the_save_dialog()
+        self.type_text(name)
+        self.press(pygame.K_RETURN)
+
+
+@pytest.fixture
+def player_at_the_save_dialog(tmp_path, monkeypatch):
+    """The stand-in game running in the frame harness, its working folder ``tmp_path``.
+
+    Yields:
+        _PlayerAtTheSaveDialog: The player.
+
+    """
+    from glitchygames.replay.tools.golden_traces import golden_game
+
+    monkeypatch.chdir(tmp_path)
+    with golden_game(scene_class=_SavingGame, random_seed=1) as manager:
+        yield _PlayerAtTheSaveDialog(manager)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestSaveDialogAsksBeforeReplacing:
+    """Save over a file that is there already asks first, with the confirmation dialog.
+
+    It used to replace the file without a word
+    (bugs/2026-12-17-save-replaces-a-file-without-asking.md).
+    """
+
+    def test_a_name_with_a_file_asks_and_writes_nothing_yet(
+        self, player_at_the_save_dialog, tmp_path
+    ):
+        """The question names the file, its focus on Cancel; nothing is written while it asks."""
+        (tmp_path / 'hero.toml').write_text(EARLIER_TEXT, encoding='utf-8')
+
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        question = player_at_the_save_dialog.manager.active_scene
+        assert isinstance(question, ConfirmationDialogScene)
+        assert [choice.label for choice in question.choices] == [
+            REPLACE_CHOICE_LABEL,
+            KEEP_CHOICE_LABEL,
+        ]
+        assert question.focused_choice == question.cancel_choice == 1
+        assert (tmp_path / 'hero.toml').read_text(encoding='utf-8') == EARLIER_TEXT
+        assert player_at_the_save_dialog.game.saves_noted == 0
+        player_at_the_save_dialog.press(pygame.K_ESCAPE)
+        player_at_the_save_dialog.press(pygame.K_ESCAPE)
+
+    def test_cancel_writes_nothing_and_keeps_the_name(self, player_at_the_save_dialog, tmp_path):
+        """Esc on the question: back to the Save dialog, the name kept, the file as it was."""
+        (tmp_path / 'hero.toml').write_text(EARLIER_TEXT, encoding='utf-8')
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        player_at_the_save_dialog.press(pygame.K_ESCAPE)
+
+        save_dialog = player_at_the_save_dialog.manager.active_scene
+        assert isinstance(save_dialog, SaveDialogScene)
+        assert save_dialog.dialog.input_box.text == 'hero.toml'
+        assert (tmp_path / 'hero.toml').read_text(encoding='utf-8') == EARLIER_TEXT
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['hero.toml']
+        assert player_at_the_save_dialog.game.saves_noted == 0
+        player_at_the_save_dialog.press(pygame.K_ESCAPE)
+
+    def test_replace_writes_notes_the_save_and_goes_back_to_the_game(
+        self, player_at_the_save_dialog, tmp_path
+    ):
+        """Left to Replace, Enter: the file is written once, on_saved runs, the game is back."""
+        (tmp_path / 'hero.toml').write_text(EARLIER_TEXT, encoding='utf-8')
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        player_at_the_save_dialog.press(pygame.K_LEFT)
+        player_at_the_save_dialog.press(pygame.K_RETURN)
+
+        game = player_at_the_save_dialog.game
+        assert player_at_the_save_dialog.manager.active_scene is game
+        assert (tmp_path / 'hero.toml').read_text(encoding='utf-8') == SAVED_TEXT
+        assert game.saves_noted == 1
+        assert game.errors_shown == []
+        assert (game.setups, game.cleanups) == (1, 0)
+
+    def test_a_new_name_saves_without_a_question(self, player_at_the_save_dialog, tmp_path):
+        """Nothing is there under the name: written at once, back to the game."""
+        player_at_the_save_dialog.save_as('villain.toml')
+
+        assert player_at_the_save_dialog.manager.active_scene is player_at_the_save_dialog.game
+        assert (tmp_path / 'villain.toml').read_text(encoding='utf-8') == SAVED_TEXT
+        assert player_at_the_save_dialog.game.saves_noted == 1
+
+    def test_a_folder_of_that_name_asks_nothing_and_the_save_fails(
+        self, player_at_the_save_dialog, tmp_path
+    ):
+        """A folder is no file to replace: no question; the save fails and says so, as before."""
+        (tmp_path / 'hero.toml').mkdir()
+
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        game = player_at_the_save_dialog.game
+        assert player_at_the_save_dialog.manager.active_scene is game
+        assert game.saves_noted == 0
+        assert len(game.errors_shown) == 1
+        assert game.errors_shown[0].startswith('Error saving hero.toml: ')
+        assert (tmp_path / 'hero.toml').is_dir()
+
+    def test_in_a_browser_a_name_saved_before_asks_nothing(
+        self, player_at_the_save_dialog, tmp_path
+    ):
+        """Where the player gets a download, the page's copy is no file of theirs: no question.
+
+        The name was saved before in this page; the save writes the page's copy again and hands
+        it over, and the browser keeps the earlier download (it names the new one apart).
+        """
+        user_files = _RecordingUserFiles()
+        install_user_files(user_files=user_files)
+        (tmp_path / 'hero.toml').write_text(EARLIER_TEXT, encoding='utf-8')
+
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        assert player_at_the_save_dialog.manager.active_scene is player_at_the_save_dialog.game
+        assert (tmp_path / 'hero.toml').read_text(encoding='utf-8') == SAVED_TEXT
+        assert user_files.saved_files == [Path('hero.toml')]
+        assert player_at_the_save_dialog.game.saves_noted == 1
