@@ -46,9 +46,8 @@
   - A click or stroke ends at the left release, where it is submitted as one step. A lone click
     is still its own step, submitted at its release.
   - Review round (2026-12-17), two paths the timer had covered and one it never did:
-    - A stroke's step goes on the frame it painted. The canvas notes the stroke's animation and
-      frame at its press (`AnimatedCanvasSprite._stroke_frame`), and a drag's pixels are written
-      there. A change of the frame shown while the button is held (an arrow key: `show_frame`,
+    - A stroke's step goes on the frame it painted. The canvas notes the stroke's frame at its
+      press (`AnimatedCanvasSprite._stroke_frame`), and a drag's pixels are written there. A change of the frame shown while the button is held (an arrow key: `show_frame`,
       `set_frame`, `next_frame`, `previous_frame`) ends the stroke first, while its frame is still
       shown, so its step is recorded there; a drag going on then paints the new frame as a stroke
       of its own.
@@ -58,9 +57,27 @@
     - A stroke whose release never comes ends as the window loses the focus
       (`BitmapEditorScene.on_window_focus_lost_event`) and as the editor is left (`cleanup`), as
       its own step. One path does all of these: `AnimatedCanvasSprite.end_stroke`.
-    - A stroke that changes nothing (a drag over pixels already the brush's color) is no step:
-      the submit drops pixels whose first and last colors are the same. Found by the extended
-      invariant; it predates this branch (the drag records every pixel it crosses).
+    - Undo and redo pressed while a stroke is held end it first, as its own step, as they finish
+      a pan gesture (BUGS.md #152): `handle_undo` and `handle_redo` call
+      `AnimatedCanvasSprite.end_stroke`. Before (second review round), an undone frame selection
+      ended the stroke inside the undo, where nothing is recorded, so its paint was never
+      undoable; an undone "frame added" took away the frame the stroke painted, its drag pixels
+      went onto the frame left in that place, and its step at the release wiped the redo. Both
+      predate the branch. The controller's undo and redo buttons call the same handlers.
+    - The stroke holds its frame itself, not the frame's place (second review round): a frame
+      inserted or removed before it no longer moves the stroke onto another frame. A change of
+      the frame shown compares the frames themselves, so a frame inserted at the stroke's place
+      and shown ends the stroke. The stroke's step still goes on the frame shown, so
+      `end_stroke` raises when the stroke's frame is not the frame shown, rather than record the
+      step on a frame it never painted. No input reaches that today: frames are inserted and
+      removed by mouse clicks, drops and the undo history, and undo and redo end the stroke
+      first. It guards against a future frame writer that does not end the stroke first.
+- **Second fix, on the same branch: a stroke that changes nothing is no undo step.** A drag over
+  pixels already the brush's color recorded a step whose undo changed nothing, and that step
+  cleared the redo stack. The submit (`FrameOperationManager.submit_pixel_changes_if_ready`) now
+  drops every pixel whose first and last colors are the same, so a stroke with no net change is
+  no step. It predates this branch (the drag records every pixel it crosses) and is outside the
+  item's scope; it was found by the extended invariant and kept on the branch.
     - A new sprite under a stroke (a load, a new canvas) drops the stroke unrecorded before the
       new sprite's frames are shown (`forget_stroke`), as the old sprite's pending paint is
       dropped (`start_new_undo_history`); otherwise showing them would end the stroke and record
@@ -75,8 +92,11 @@
     everything. Before the fix, 5 of its 10 cases failed.
   - `test_bitmappy_editor_scene.py::TestRandomStrokesAreOneUndoStepEach`: the invariant, described
     under "Defect class" below. It runs 3 fresh seeds each time, plus the seeds saved in
-    `fixtures/regressed_seeds/strokes_of_any_length.json` (0, 1 and 2). Before the fix, all 10 fixed
-    seeds tried (0 to 9) and all 3 fresh ones failed it.
+    `fixtures/regressed_seeds/strokes_of_any_length.json` (0, 1, 2, 7 and 9). Before the fix, all
+    10 fixed seeds tried (0 to 9) and all 3 fresh ones failed it. Seeds 7 and 9 were saved in the
+    second review round: each ends a stroke with a frame change before any move (a fill in 7, a
+    click in 9), so the saved seeds alone fail when `end_stroke` skips the click and fill submit;
+    0, 1 and 2 did not.
   - `test_bitmappy_editor_scene.py`, review round:
     `TestAStrokeIsOneUndoStepHoweverLongItLasts::test_a_fill_and_the_drag_after_it_in_one_press_are_one_undo_step`
     (Ctrl held at the press, hold 0 and 10 frames: one step) and
@@ -84,7 +104,14 @@
     `TestAStrokeStaysOnTheFrameItPainted` (quick and held clicks and drags, with the Right arrow
     pressed before the release: undoing the steps restores both frames);
     `TestALostReleaseStillEndsTheStroke` (focus lost during a click and a drag, and the editor
-    left mid-stroke: one step, and the next click is a step of its own). All drive the editor with
+    left mid-stroke: one step, and the next click is a step of its own).
+    Second review round: `TestUndoAndRedoDuringAStrokeEndItFirst` (Ctrl+Z with the button held,
+    after a frame selection and after a frame added, for a click and a drag: the undo takes back
+    the stroke and the redo repeats it on its frame; Ctrl+Y with the button held: one Ctrl+Z
+    takes the stroke back). All 6 failed before the fix. And
+    `test_bitmappy_animated_canvas_sprite.py::TestAStrokeKeepsItsOwnFrame` (a frame inserted
+    before a stroke's frame unseen: the stroke's end raises and paints no other frame; a frame
+    inserted at the stroke's place and shown ends the stroke). All 3 failed before the change. All drive the editor with
     `post_input_event`, the posted input followed in the snapshot (`PostedPolledInput`), so Ctrl
     reads as held. The invariant now also Ctrl-clicks and changes the frame mid-stroke.
   - `test_bitmappy_controller_event_handler.py::TestAControllerStrokeIsOneUndoStepHoweverLongItLasts`:
@@ -103,6 +130,7 @@
     - mouse strokes and lone clicks (the tests above);
     - controller strokes (their own record, submitted at A's release; test above);
     - canvas panning (its own session, ended at the key's release or before an undo; no timer);
+    - undo and redo pressed mid-stroke (end the stroke first; tests above);
     - undo and redo applying (record nothing).
   - Swept, not covered by a test:
     - Ctrl-click fills (the same pending dict, submitted at the release, so fixed by the same
@@ -116,4 +144,4 @@
 - **Reporter**: found 2026-12-16 (plans/future-work.md)
 - **Date Reported**: 2026-12-16
 - **Files**: `src/apps/bitmappy/src/bitmappy/frame_operations.py`, `editor.py`, `editor_setup.py`,
-  `canvas_interfaces.py`, `protocols.py`, `constants.py`, `__init__.py`
+  `canvas_interfaces.py`, `protocols.py`, `constants.py`, `__init__.py`, `animated_canvas.py`

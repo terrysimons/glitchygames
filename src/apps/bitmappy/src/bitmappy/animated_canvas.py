@@ -103,12 +103,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
     ) -> None:
         """Initialize the Animated Canvas Sprite."""
-        # The animation and frame the stroke in progress paints, noted as it begins (the left
-        # press on the canvas, or a drag's first event when no stroke is in progress). Its pixels
-        # and its undo step go to that frame whatever frame is shown by its end, and it is None
-        # between strokes, as end_stroke leaves it. Set first:
-        # the constructor already shows a frame, which asks it
-        self._stroke_frame: tuple[str, int] | None = None
+        # The frame the stroke in progress paints, noted as it begins (the left press on the
+        # canvas, or a drag's first event when no stroke is in progress). The frame itself, not
+        # its place: a frame inserted or removed before it moves it, and its pixels still go to
+        # it. It is None between strokes, as end_stroke leaves it. Set first: the constructor
+        # already shows a frame, which asks it
+        self._stroke_frame: SpriteFrame | None = None
         # Initialize dimensions and get canvas size
         width, height = self._initialize_dimensions(
             pixels_across,
@@ -311,7 +311,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             The frame, or None.
 
         """
-        frames = self.animated_sprite.animations
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames and 0 <= self.current_frame < len(
             frames[self.current_animation],
         ):
@@ -922,7 +922,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             y = int((event.pos[1] - self.rect.y) // self.pixel_height)
 
             # The stroke begins: it paints the frame shown now, to its end
-            self._stroke_frame = (self.current_animation, self.current_frame)
+            self._stroke_frame = self._current_sprite_frame()
 
             # Mark that we're starting a potential drag operation
             self._drag_active = False  # Will be set to True on first drag event
@@ -964,18 +964,19 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """Cache the stroke's frame reference for the active drag operation."""
         if self._drag_frame is not None:
             return
-        animation, frame_index = self._painted_frame()
-        if animation in self.animated_sprite.frames:
-            self._drag_frame = self.animated_sprite.animation_data[animation][frame_index]
+        self._drag_frame = self._painted_frame()
 
-    def _painted_frame(self) -> tuple[str, int]:
-        """The animation and frame the stroke paints: its own, or the one shown when none is.
+    def _painted_frame(self) -> SpriteFrame | None:
+        """The frame the stroke paints: its own, or the one shown when no stroke is in progress.
 
         Returns:
-            tuple[str, int]: The animation and frame index.
+            SpriteFrame | None: The frame, or None when no stroke is in progress and the canvas
+            shows no frame.
 
         """
-        return self._stroke_frame or (self.current_animation, self.current_frame)
+        if self._stroke_frame is not None:
+            return self._stroke_frame
+        return self._current_sprite_frame()
 
     def _get_old_pixel_color(self, pixel_num: int) -> tuple[int, ...]:
         """Get the old color at a pixel position, preferring frame data over canvas.
@@ -1084,7 +1085,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # A drag with no stroke in progress (pressed off the canvas, or after a frame change
         # ended the stroke) begins one on the frame shown now
         if self._stroke_frame is None:
-            self._stroke_frame = (self.current_animation, self.current_frame)
+            self._stroke_frame = self._current_sprite_frame()
         self._drag_active = True
         self._cache_drag_frame()
 
@@ -1111,12 +1112,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def _flush_batched_drag_pixels(self) -> None:
         """Apply all batched pixel changes from a drag operation to the stroke's frame."""
-        animation, frame_index = self._painted_frame()
-
-        if animation not in self.animated_sprite.frames:
+        frame = self._painted_frame()
+        if frame is None:
             return
 
-        frame = self.animated_sprite.animation_data[animation][frame_index]
         frame_pixels = frame.get_pixel_data()
 
         for x, y, _old_color, new_color in self._drag_pixels.values():
@@ -1182,7 +1181,25 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         a transition drops the releases of presses made before it (``HeldPresses``). With no
         stroke in progress nothing happens
         (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+
+        Raises:
+            RuntimeError: The stroke's frame is not the frame shown. Its step would go on the
+                frame shown, which it never painted: every change of the frame shown, undo and
+                redo end the stroke first, so a frame writer that does not has been added.
+
         """
+        if (
+            self._stroke_frame is not None
+            and self._stroke_frame is not self._current_sprite_frame()
+        ):
+            message = (
+                'The stroke in progress paints a frame the canvas no longer shows: whatever'
+                ' changed the frame shown, or moved the frame, did not end the stroke first'
+            )
+            # Dropped first, so the editor's own ending of strokes (leaving it) does not raise
+            # again
+            self.forget_stroke()
+            raise RuntimeError(message)
         if self._drag_active:
             if self._drag_pixels:
                 self._flush_batched_drag_pixels()
@@ -1201,8 +1218,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.dirty = 1
 
         # A click's pixels (and a fill's) wait in the editor's pending changes until now. They
-        # go on the frame shown, which is still the stroke's own: a change of the frame shown
-        # ends the stroke before it (_end_stroke_before_showing), and a new sprite drops it
+        # go on the frame shown, which is the stroke's own (checked above): a change of the
+        # frame shown ends the stroke before it (_end_stroke_before_showing), so do undo and
+        # redo, and a new sprite drops it
         if self.parent_scene is not None:
             self.parent_scene.submit_pixel_changes_if_ready()
         self._stroke_frame = None
@@ -1213,8 +1231,15 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self._stroke_frame = None
 
     def _end_stroke_before_showing(self, *, animation: str, frame: int) -> None:
-        """End the stroke in progress if the frame about to be shown is not the one it paints."""
-        if self._stroke_frame is not None and self._stroke_frame != (animation, frame):
+        """End the stroke in progress if the frame about to be shown is not the one it paints.
+
+        The frames are compared themselves, not their places: a frame inserted where the
+        stroke's frame was is another frame at the same place.
+        """
+        if (
+            self._stroke_frame is not None
+            and self._stroke_frame is not self.animated_sprite.animation_data[animation][frame]
+        ):
             self.end_stroke()
 
     def hide_mouse_cursor(self) -> None:

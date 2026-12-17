@@ -600,10 +600,12 @@ all. Undoing a frame selection moves the whole selection (canvas, editor and fil
 A stroke is one undo step however long it lasts: what one left press paints, up to its release,
 is submitted at the release and never before, whether a click, a drag or a Ctrl-click fill and the
 drag after it. No timer or frame count ends a step; a controller's stroke is likewise A's press to
-its release. The step is on the frame the stroke painted, noted at its press. A stroke also ends,
-as its own step, when the frame shown changes while it is held (a drag going on then paints the
-new frame as a stroke of its own), when the window loses the focus and when the editor is left,
-as no release comes then; one path does all of it, `AnimatedCanvasSprite.end_stroke`. A stroke
+its release. The step is on the frame the stroke painted, noted at its press (the frame itself,
+not its place). A stroke also ends, as its own step, when the frame shown changes while it is held
+(a drag going on then paints the new frame as a stroke of its own), before an undo or redo, when
+the window loses the focus and when the editor is left, as no release comes then; one path does
+all of it, `AnimatedCanvasSprite.end_stroke`, which refuses to record a stroke whose frame is no
+longer shown. A stroke
 that changes nothing is no step
 (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
 

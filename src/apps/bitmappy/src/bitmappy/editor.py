@@ -1483,6 +1483,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         selections) are undone in the order they were done, never the canvas frame's own first.
         """
         self._finish_pan_gesture_in_progress()
+        # A stroke still held ends first too, as its own step: ended inside the undo, its paint
+        # was never recorded or went onto the frame left in its place
+        # (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        self.canvas.end_stroke()
 
         frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.undo_latest_step():
@@ -1598,6 +1602,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         selections) are redone in the order they were done, never the canvas frame's own first.
         """
         self._finish_pan_gesture_in_progress()
+        # A stroke still held ends first too, as its own step: ended inside the redo, its paint
+        # was never recorded or went onto the frame left in its place
+        # (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        self.canvas.end_stroke()
 
         frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.redo_latest_step():
