@@ -237,29 +237,51 @@ local branches are deleted. The decisions made on the way, for the record:
   left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a
   drop. Belongs with the mouse manager's release work (who gets a release).
 - **Tests post input straight to pygame** (the owner's rule, 2026-12-17: a test's input goes
-  through the engine's proxy, `recording.post_input_event`, delivered by the engine's own frame).
-  Bitmappy's tests moved first: `RunningEditor`
-  posts every event, drop included, with `post_input_event`, and 140 of the 154 test functions
-  that called an `on_*_event` handler of the mouse, keyboard, controller or joystick themselves
-  now run on the real editor. `tests/test_tests_post_input_through_the_engine.py` fails any
-  `pygame.event.post` under a `tests/` folder outside its `ALLOWED_DIRECT_POSTS`, which may only
-  shrink. Left:
-  - The 33 listed files (141 posts) outside Bitmappy: the games' and the UI widgets' tests to
-    move (`NOT_YET_MOVED`), and the engine's event-path tests (`ENGINE_EVENT_PATH`), whose
-    reason was assigned from a look at each file, not an audit: review which truly need an
-    event in pygame's own queue.
-  - 14 Bitmappy tests still call a handler. 11 test a handler's own contract in a state the
-    running editor never reaches: 5 presses outside a sprite's bounds that the engine never
-    hands it, 3 `BitmapPixelSprite` clicks (the editor places none), 2 controller presses from an
-    instance that is no device (the engine delivers none), and an unassigned slot with no
-    selection (the frame's drawing sets one up again). 3 expect what the running editor does not
-    do: 2 film strip clicks expect the frame shown once (it is shown three times: the strip sprite
-    shows it and tells the scene again after the coordinator has, film_strip_sprite.py), and a slider click expects a film strip drag (no place
-    is both).
-  - Helpers that still call handlers themselves: `_paint_pixel` (test_bitmappy_editor_scene.py),
-    `click_frame` (test_bitmappy_film_strip_selection.py), `DeviceDrivenEditor.unplug` and
-    `plug_in` (device events, through the engine's `process_*_event`).
-  - The `on_text_submit_event` tests (16) are a scene callback, not input, and were not in scope.
+  through the engine's proxy, `recording.post_input_event`, delivered by the engine's own frame,
+  and no test calls an input handler itself). Bitmappy's tests moved first: `RunningEditor` posts
+  every event, drop included, with `post_input_event`; the 154 test functions that called a mouse,
+  keyboard, controller or joystick `on_*_event` handler themselves, and the helpers that did for
+  about 80 more (panning, painting, clipboard, frame clicks, a pad's presses and every file drop),
+  run on the real editor, but for 14. `tests/test_tests_post_input_through_the_engine.py` fails
+  any use of `pygame.event.post` (and `recording.post_event` of a player's input) under a
+  `tests/` folder outside its `ALLOWED_DIRECT_POSTS`, and any Bitmappy test calling an input
+  handler outside its `ALLOWED_HANDLER_CALLS`; both lists only shrink. Left:
+  - Outside Bitmappy, the 34 listed files (152 posts): the games' and the UI widgets' tests to
+    move (`NOT_YET_MOVED`), and the engine's event-path tests (`ENGINE_EVENT_PATH`, the recording
+    tests' `post_event` posts among them), whose reason was assigned from a look at each file,
+    not an audit: review which truly need an event in pygame's own queue. Their tests that call
+    a handler themselves are not scanned yet: only Bitmappy's are.
+  - 14 Bitmappy tests still call a handler, each saying why in its docstring. 11 test a handler's
+    own contract in a state the running editor never reaches: 5 presses outside a sprite's bounds
+    that the engine never hands it, 3 `BitmapPixelSprite` clicks (the editor places none), 2
+    controller presses from an instance that is no device (the engine delivers none), and an
+    unassigned slot with no selection (the frame's drawing sets one up again). 3 expect what the
+    running editor does not do, the owner's decision: 2 film strip clicks expect the frame shown
+    once (it is shown three times: the row below), and a slider click expects a film strip drag
+    (no place is both: rewrite it as "a slider click starts no strip drag", or drop that half).
+  - `DeviceDrivenEditor.unplug` and `plug_in` hand device events to the engine's own
+    `process_*_event`, not through the event queue.
+  - The scene callbacks a widget or dialog calls once the input reached it (`on_text_submit_event`,
+    `on_menu_item_event`, `on_slider_event`, `on_load_file_event`, ...) are not input, and were not
+    in scope.
+- **One film strip click shows the frame three times** (found 2026-12-17): in the running editor a
+  click on a frame reaches the canvas's `show_frame` through the coordinator
+  (`film_strip_events.py:68`, `editor.py:1678`, `film_strip_coordinator.py:1150`), then the strip
+  sprite's own `show_frame` (`film_strip_sprite.py:170`), then the sprite's scene notification again
+  (`film_strip_sprite.py:174`). The result is right, the work three times over, and a selection
+  step may be recorded per call. No test counts the shows on the real path: a fix needs a "one
+  selection, one show" test on the running editor, and two handler-contract tests in
+  test_bitmappy_film_strip_sprite.py expect one show on a strip with no scene.
+- **The BUGS.md #120 release route is reached only by strokes begun off the canvas** (found
+  2026-12-17): with real input, a press on the canvas gives it pointer capture
+  (`hand_release_to_pressed_sprites`), so the canvas gets the release anyway, and
+  `test_a_drag_released_outside_the_canvas_is_finished` (test_bitmappy_editor_scene.py) passes
+  with the route at `editor.py:764` removed; its docstring describes the old path. Three
+  animated-canvas tests still reach the route, none naming #120. Give #120 a test whose stroke
+  starts off the canvas (or name it in those tests), and decide whether the route is still needed.
+- **Each sprite load adds another up scroll arrow** (bugs/2026-12-17-each-load-adds-another-up-scroll-arrow.md):
+  `_create_scroll_arrows` makes a new one per load and never kills the old; one left visible by a
+  scrolled strip list stays drawn. Fix with the sweep the record names.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game

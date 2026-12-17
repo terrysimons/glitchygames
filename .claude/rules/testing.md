@@ -103,8 +103,15 @@ meant to test.
   sticks; `click`, `mouse_down`, `move_mouse`, `press_key`, `controller_press`, `drop_file_at`).
   Arrange state the player cannot reach directly on the running editor's own objects, then post
   the input; observe with `mocker.spy` (its `spy_return` for a handler's answer) or on the screen.
-- `tests/test_tests_post_input_through_the_engine.py` fails any `pygame.event.post` under a
-  `tests/` folder outside its `ALLOWED_DIRECT_POSTS`, which may only shrink. A test of the
-  engine's event path that needs an event in pygame's own queue is listed there with its reason.
+- `tests/test_tests_post_input_through_the_engine.py` fails any use of `pygame.event.post` under
+  a `tests/` folder (a call, a variable or callable bound to it, `getattr`), and any
+  `recording.post_event` of a player's input, outside its `ALLOWED_DIRECT_POSTS`, which may only
+  shrink. A test of the engine's event path that needs an event in pygame's own queue is listed
+  there with its reason.
 - A test of a handler's own contract in a state the engine never delivers (a press outside a
-  sprite's bounds) may still call it, and says why in its docstring.
+  sprite's bounds) may still call it, and says why in its docstring. In Bitmappy the same guard
+  fails any other test that calls a mouse, keyboard, controller, joystick or drop handler: the
+  ones that may are in its `ALLOWED_HANDLER_CALLS`, each with its reason, and the list only
+  shrinks.
+- A drop carries no position: `drop_file_at` posts a motion to the position and the drop in one
+  frame, then a motion back, so it needs an editor whose snapshots follow the posted input.
