@@ -238,7 +238,7 @@ one as it begins, and the old scene is cleaned up. While it plays, input goes th
 
 A key or button release goes where its press went. The scene manager keeps one record, for transitions
 and takeovers alike, of who was given the press of each key and button that is down: nobody (a transition
-dropped it), a takeover or a scene (`HeldPresses` in `scenes/scene.py`). A press of a control already down
+dropped it, or it is a wheel notch the scene takes as no click), a takeover or a scene (`HeldPresses` in `scenes/scene.py`). A press of a control already down
 is key repeat, and never lowers who has it: a scene counts over a takeover, and a takeover over nobody.
 
 - Held before the ride, let go in it: the new scene gets the release. Pressed again in the ride: that
@@ -949,7 +949,13 @@ manager sends every key press and release a second time as a chord), each with a
 (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Mouse, MIDI, stick and
 hat events stay strict: a game that ignores those may have a real gap, so it says so with a
 no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
-ignores their events that way). A game learns of devices from `on_input_device_added` and
+ignores their events that way, and Bitmappy's editor ignores the wheel). Every sprite has a silent
+handler for the whole mouse (`RootSprite`), so a widget never raises. `Scene` passes the presses,
+the releases, the drags and the drops on to the sprites under them, and reports a release over
+nothing. A release is hit-tested once for both its calls (the button's own handler, then
+`on_mouse_button_up_event`), so a widget a click opens does not get that click's release. A game
+with widgets still declares the motion and the wheel itself.
+A game learns of devices from `on_input_device_added` and
 `on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
 receives the event.
 
@@ -1115,6 +1121,19 @@ button-specific and drag/drop events from primitive pygame mouse events.
 Button-specific variants are generated for the left, middle and right buttons
 (and scroll down/up for the old wheel buttons 4 and 5 on button down).
 
+pygame sends each notch of the wheel twice: as a `MOUSEWHEEL` (`on_mouse_wheel_event`), and as a press
+and release of button 4 (up) or 5 (down). By default a scene gets both, so a notch is also a click to
+every handler that takes any button. A scene with `WHEEL_NOTCHES_ARE_CLICKS = False` gets the
+`MOUSEWHEEL` alone: the mouse manager drops the press and release before any handler
+(`on_mouse_scroll_up_event` and `on_mouse_scroll_down_event` included), so a notch ends no drag and
+takes no focus. Bitmappy's editor and the engine's dialogs (`glitchygames.ui.dialogs`) say so
+(bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md).
+So a game that opens an engine dialog gets no notch as a click while it is up, and a game's own subclass
+of a dialog gets none either, nor a call of its `on_mouse_scroll_*_event`, unless it sets
+`WHEEL_NOTCHES_ARE_CLICKS = True`. The release still goes where the press went: a notch that opened the
+dialog is let go in the game behind it, at the hand-back, and one pressed in a scene that takes none is
+let go nowhere.
+
 ```mermaid
 sequenceDiagram
     participant PG as pygame
@@ -1192,7 +1211,7 @@ sequenceDiagram
 A sprite with `is_active` True has the keyboard focus: the keys go to it. Mouse focus, above, is
 another thing. **A press of any mouse button, the wheel's included, takes the focus from every
 sprite of the scene that is not under it**, whatever else is under it, so the keys go to what the
-player pressed last.
+player pressed last. (In a scene with `WHEEL_NOTCHES_ARE_CLICKS = False` the wheel presses nothing.)
 
 - `Scene.on_mouse_button_down_event` does it before any sprite gets the press: it sets `is_active`
   to False, then calls the sprite's `on_focus_lost()` if it has one. A sprite under the press
@@ -3315,7 +3334,9 @@ stateDiagram-v2
 
 Every transition goes through `SceneManager.switch_to_scene()`. Dialog scenes
 (`src/glitchygames/ui/dialogs.py`) store a reference to `previous_scene` so they can
-return to the editor when the user confirms or cancels. The SceneManager itself is one per engine context — there is only
+return to the editor when the user confirms or cancels. They ask nothing else of it: a confirmed
+value goes to the callback the dialog was given (`on_new_canvas`, `on_load`, `on_save`), so they work
+over any scene, and without a callback a confirm only closes the dialog. The SceneManager itself is one per engine context — there is only
 one `active_scene` at a time, and only that scene receives events.
 
 ## EVENT_HANDLERS Dict Construction

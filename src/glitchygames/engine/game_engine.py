@@ -4947,7 +4947,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 processing it (not counted as unhandled). During a transition SceneManager
                 removes presses for good, and takes stick, trigger and hat motion to deliver
                 later (``SceneManager._takes_event_during_transition``); in any frame it
-                removes the release of a press a transition dropped.
+                removes the release of a press no scene was given.
 
         Returns:
             bool: True if at least one event was dispatched and every dispatched event was

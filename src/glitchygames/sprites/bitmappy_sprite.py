@@ -590,7 +590,10 @@ class BitmappySprite(Sprite):
             sprite = self._loaded_sprite or AnimatedSprite(groups=None)
             new_frame = SpriteFrame(pygame.Surface(size, pygame.SRCALPHA))
             new_frame.set_pixel_data(self.pixels)
-            sprite.add_animation(self.name or 'unnamed', [new_frame])
+            # A still picture: nobody chose its animation's name, so it is saved as one
+            animation_name = self.name or 'unnamed'
+            sprite.unchosen_animation_name = animation_name
+            sprite.add_animation(animation_name, [new_frame])
         sprite.name = self.name
         return sprite
 

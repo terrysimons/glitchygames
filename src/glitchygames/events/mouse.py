@@ -32,6 +32,8 @@ MOUSE_BUTTON_WHEEL = 2
 MOUSE_BUTTON_RIGHT = 3
 MOUSE_WHEEL_SCROLL_UP = 4
 MOUSE_WHEEL_SCROLL_DOWN = 5
+# pygame sends each notch of the wheel as a MOUSEWHEEL and as a press and release of one of these
+MOUSE_WHEEL_BUTTONS = frozenset({MOUSE_WHEEL_SCROLL_UP, MOUSE_WHEEL_SCROLL_DOWN})
 
 
 class MouseEventManager(ResourceManager):
@@ -60,6 +62,23 @@ class MouseEventManager(ResourceManager):
 
             self.game: Any = game
             self.proxies = [self.game, pygame.mouse]
+
+        def _is_notch_the_scene_ignores(self: Self, *, event: MouseButtonEvent) -> bool:
+            """Whether a press or release is a wheel notch, for a scene that takes it as no click.
+
+            The one place ``Scene.WHEEL_NOTCHES_ARE_CLICKS`` is asked: such a scene gets no press,
+            release, drag or drop of buttons 4 and 5, and a drag it has going on stays one.
+
+            Args:
+                event: The press or release.
+
+            Returns:
+                bool: True when the active scene must not get it.
+
+            """
+            return event.button in MOUSE_WHEEL_BUTTONS and self.game.withholds_wheel_notch(
+                event=event
+            )
 
         @override
         def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:
@@ -290,6 +309,14 @@ class MouseEventManager(ResourceManager):
 
             """
             self.mouse_state[event.button] = event
+            # Noted above all the same: the press may have gone to a scene that takes notches, and
+            # a press left noted would make every later motion a drag
+            if self._is_notch_the_scene_ignores(event=event):
+                # No drag goes on without a button down: one the notch began ends here, undropped
+                self.mouse_dragging = self.mouse_dragging and any(
+                    noted.type == pygame.MOUSEBUTTONDOWN for noted in self.mouse_state.values()
+                )
+                return
 
             # First dispatch to specific button handlers to allow widgets to react
             if event.button == MOUSE_BUTTON_LEFT:
@@ -355,6 +382,8 @@ class MouseEventManager(ResourceManager):
                 event (MouseButtonEvent): The event to handle.
 
             """
+            if self._is_notch_the_scene_ignores(event=event):
+                return
             self.mouse_state[event.button] = event
             # Scene-first: let scene clear focus/overlays before per-sprite handlers
             self.game.on_mouse_button_down_event(event)

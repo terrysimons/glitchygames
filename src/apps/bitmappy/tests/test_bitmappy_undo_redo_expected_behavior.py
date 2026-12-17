@@ -422,6 +422,9 @@ class _Walk:
             selected_animation=FIRST_ANIMATION,
             selected_frame=0,
         )
+        # The name nobody chose for the only animation, and whether one frame loops when saved
+        self.unchosen_name: str | None = FIRST_ANIMATION
+        self.one_frame_loops = True
         self.clipboard: _FrameModel | None = None
         # The model after each undo step, and where the editor is among them
         self.history = [self.model.model_copy(deep=True)]
@@ -435,6 +438,30 @@ class _Walk:
         }
 
     # --- the moves ---
+
+    def start_from_a_renamed_still(self) -> None:
+        """Open a file of one renamed frame that does not loop, made by the editor itself.
+
+        The start canvas is saved as a still picture, opened, renamed, saved and opened again.
+        """
+        still_name = 'animated_sprite'
+        for name_in_the_file in (still_name, 'renamed_still'):
+            if name_in_the_file != still_name:
+                self.editor.scene.film_strip_coordinator.on_animation_rename(
+                    still_name, name_in_the_file
+                )
+            self.editor.scene.canvas.on_save_file_event(str(self.saved))
+            self.editor.scene.load_opened_file(self.saved)
+            self.editor.settle()
+        (frames,) = self.model.animations.values()
+        self.model = _SpriteModel(
+            animations={name_in_the_file: frames},
+            selected_animation=name_in_the_file,
+            selected_frame=0,
+        )
+        self.unchosen_name = None
+        self.one_frame_loops = False
+        self.history = [self.model.model_copy(deep=True)]
 
     def run(self, *, moves: int) -> None:
         """Make random moves, then undo every step that is left, then redo them all."""
@@ -731,16 +758,26 @@ class _Walk:
         self.editor.scene.canvas.on_save_file_event(str(self.saved))
         loaded = SpriteFactory.load_sprite(filename=str(self.saved))
         expected = self.model
-        (only_animation,) = (
-            list(expected.animations)[:1] if len(expected.animations) == 1 else (None,)
+        frames = expected.animations.get(self.unchosen_name or '', [])
+        is_still_picture = (
+            len(expected.animations) == 1
+            and len(frames) == 1
+            and frames[0].duration == NEW_FRAME_DURATION
         )
-        if only_animation is not None and len(expected.animations[only_animation]) == 1:
-            # A sprite of one animation of one frame is saved as a still picture: the file holds
-            # no animation name and no duration (to-do in plans/future-work.md)
-            pixels = expected.animations[only_animation][0].pixel_data()
-            (frame,) = loaded.animation_data['animated_sprite']
-            return [] if frame.get_pixel_data() == pixels else ['the saved file: other pixels']
-        return self._frame_differences('the saved file', loaded.animation_data, expected)
+        if is_still_picture:
+            # The start canvas's animation, never renamed, of one frame of the usual duration is a
+            # still picture: its file holds no animation name, so it loads named for the sprite
+            expected = expected.model_copy(update={'animations': {'animated_sprite': frames}})
+        found = self._frame_differences('the saved file', loaded.animation_data, expected)
+        # Several frames loop, also when the opened file had one that did not. One frame does what
+        # the opened one did, and a still picture has no looping to hold
+        frame_count = sum(len(frames) for frames in self.model.animations.values())
+        should_loop = frame_count > 1 or (self.one_frame_loops and not is_still_picture)
+        for name in loaded.animation_data:
+            is_looping = loaded.get_animation_metadata(name)['is_looping']
+            if is_looping is not should_loop:
+                found.append(f'the saved file: {name} has is_looping {is_looping}')
+        return found
 
     def _screen_differences(self) -> list[str]:
         found = []
@@ -810,7 +847,13 @@ class _Walk:
         return [*painted, *unpainted]
 
 
-def _walk_with_seed(*, seed: int, mocker: MockerFixture, files_directory: Path) -> None:
+def _walk_with_seed(
+    *,
+    seed: int,
+    mocker: MockerFixture,
+    files_directory: Path,
+    from_a_renamed_still: bool = False,
+) -> None:
     """Take WALK_MOVES random moves, then undo what is left and redo it, holding to the model."""
     counters = _CounterTexts(mocker)
     with running_editor_manager() as manager:
@@ -823,6 +866,8 @@ def _walk_with_seed(*, seed: int, mocker: MockerFixture, files_directory: Path) 
             saved=files_directory / 'saved.toml',
         )
         try:
+            if from_a_renamed_still:
+                walk.start_from_a_renamed_still()
             walk.run(moves=WALK_MOVES)
         except Exception as error:
             # The failed report names the seed, whatever failed (an assertion or an exception)
@@ -849,3 +894,22 @@ class TestSeededRandomWalks:
         """A fresh seed and the saved ones: sprite, strips, screen and file match the model."""
         walk_seed = secrets.randbits(32) if seed == FRESH_SEED else seed
         _walk_with_seed(seed=walk_seed, mocker=mocker, files_directory=tmp_path)
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'seed',
+        [
+            *_saved_walk_seeds(),
+            *[
+                pytest.param(FRESH_SEED, id=f'{FRESH_SEED} {number}')
+                for number in range(1, FRESH_WALKS + 1)
+            ],
+        ],
+    )
+    def test_every_move_on_a_reopened_still_does_too(seed, tmp_path, mocker):
+        """The same from a renamed still, opened again: it loops once it has several frames."""
+        walk_seed = secrets.randbits(32) if seed == FRESH_SEED else seed
+        _walk_with_seed(
+            seed=walk_seed, mocker=mocker, files_directory=tmp_path, from_a_renamed_still=True
+        )

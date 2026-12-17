@@ -6,7 +6,7 @@ import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, TypeIs, override
 
 import httpx2
 from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect, status
@@ -29,7 +29,7 @@ from glitchygames_ai_service.settings import ModelEntry, ModelRole, Settings
 from glitchygames_ai_service.workers import ModelUnavailableError, Workers
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine
 
     from starlette.types import Receive, Scope, Send
 
@@ -42,6 +42,8 @@ CLOSE_POLICY_VIOLATION = 1008
 # WebSocket close codes in the range kept for applications
 CLOSE_PROTOCOL_MISMATCH = 4001
 CLOSE_BAD_HELLO = 4002
+# The status nginx logs for a client that left before its answer. No client ever receives it
+CLIENT_CLOSED_REQUEST = 499
 
 # The default fonts off, as they'd reach the network, and no proxy configured for the same reason
 DOCS_PAGE = """<!doctype html>
@@ -285,15 +287,20 @@ class ClaimedStreamingResponse(StreamingResponse):
         self.upstream = upstream
         self.claim = claim
 
+    @override
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Send the response, then close the model's stream and give the claim back."""
         try:
             await super().__call__(scope, receive, send)
         finally:
-            try:
-                await self.upstream.aclose()
-            finally:
-                self.claim.release()
+            await self.close()
+
+    async def close(self) -> None:
+        """Close the model's stream and give the claim back, whether or not it was ever sent."""
+        try:
+            await self.upstream.aclose()
+        finally:
+            self.claim.release()
 
 
 async def stream_chat(
@@ -340,6 +347,130 @@ async def stream_chat(
     )
 
 
+async def wait_for_the_client_to_leave(*, request: Request) -> None:
+    """Wait until a request's client closes its connection.
+
+    Only for a request whose body has been read, as this reads whatever the server has next.
+
+    Args:
+        request: The request.
+
+    """
+    while True:
+        message = await request.receive()
+        if message['type'] == 'http.disconnect':
+            return
+
+
+async def drop_answer(*, answering: asyncio.Task[Response]) -> None:
+    """Stop an answer nobody will read, and close what it holds if it was already there.
+
+    Args:
+        answering: The task that gets the answer.
+
+    """
+    answering.cancel()
+    await asyncio.wait((answering,))
+    if answering.cancelled():
+        return
+    error = answering.exception()
+    if error is not None:
+        LOG.info('A model request nobody waits for had failed: %s', type(error).__name__)
+        return
+    response = answering.result()
+    if isinstance(response, ClaimedStreamingResponse):
+        await response.close()
+
+
+async def answer_unless_the_client_leaves(
+    *, request: Request, answer: Coroutine[Any, Any, Response]
+) -> Response:
+    """Get an answer, watching the client's connection meanwhile.
+
+    A server tells an app that its client left only when asked (``receive``), so an endpoint that
+    just awaits a model goes on for a client that is gone. When the client leaves first, the answer
+    is cancelled, which closes its connection to the model server, and llama-server then stops
+    generating. If both are there at once, the client has left: nobody would read the answer.
+
+    Args:
+        request: The request, its body already read.
+        answer: Gets the answer. It is this one request's own work, so cancelling it must not stop
+            anything another request waits for.
+
+    Returns:
+        The answer, or an empty response for a client that left. Whatever the answer raises is
+        raised here.
+
+    """
+    answering = asyncio.create_task(answer)
+    leaving = asyncio.create_task(wait_for_the_client_to_leave(request=request))
+    answer_is_wanted = False
+    try:
+        await asyncio.wait((answering, leaving), return_when=asyncio.FIRST_COMPLETED)
+        # Ended before the response starts, as a streamed one listens for the client itself
+        leaving.cancel()
+        await asyncio.wait((leaving,))
+        if not leaving.cancelled():
+            # Raises what the server raised, if its receive failed
+            leaving.result()
+            LOG.info('A client left before its answer')
+            return Response(status_code=CLIENT_CLOSED_REQUEST)
+        answer_is_wanted = True
+        return answering.result()
+    finally:
+        if not answer_is_wanted:
+            leaving.cancel()
+            await drop_answer(answering=answering)
+
+
+async def answer_from_a_model(
+    *, request: Request, ask: Callable[[RequestClaim], Coroutine[Any, Any, Response]]
+) -> Response:
+    """Answer a request that needs a model: the one path every such endpoint takes.
+
+    It claims a slot and the models for as long as the request lasts, and gives them up, with the
+    request to the model server, as soon as the client leaves.
+
+    Args:
+        request: The request, its body already read.
+        ask: Finds the model and asks it. A ``ClaimedStreamingResponse`` it returns takes the claim
+            over; the claim is given back here for any other end.
+
+    Returns:
+        The response.
+
+    Raises:
+        ServiceError: If every slot is in use, or the model server failed.
+
+    """
+    slots: RequestSlots = request.app.state.slots
+    claim = slots.take()
+    # A stream's response gives the claim back itself, as it may end before its body starts
+    handed_to_the_response = False
+    try:
+        response = await answer_unless_the_client_leaves(request=request, answer=ask(claim))
+        handed_to_the_response = isinstance(response, ClaimedStreamingResponse)
+    except httpx2.HTTPError as error:
+        raise worker_failed(error=error) from error
+    finally:
+        if not handed_to_the_response:
+            claim.release()
+    return response
+
+
+def is_json_object(value: object) -> TypeIs[dict[str, Any]]:
+    """Say whether a value parsed from JSON is an object, whose keys JSON makes strings.
+
+    Args:
+        value: What ``json.loads`` returned.
+
+    Returns:
+        Whether it is an object.
+
+    """
+    return isinstance(value, dict)
+
+
 async def serve_session(*, websocket: WebSocket, maximum_message_bytes: int) -> None:
     """Answer a session's messages until it closes. Agents join this in a later stage.
 
@@ -358,7 +489,7 @@ async def serve_session(*, websocket: WebSocket, maximum_message_bytes: int) -> 
         except json.JSONDecodeError:
             await websocket.send_json({'type': 'error', 'code': 'invalid_json'})
             continue
-        if isinstance(message, dict) and message.get('type') == 'ping':
+        if is_json_object(message) and message.get('type') == 'ping':
             await websocket.send_json({'type': 'pong', 'sequence': message.get('sequence')})
         else:
             await websocket.send_json({'type': 'error', 'code': 'unknown_message'})
@@ -381,7 +512,7 @@ async def read_hello(*, websocket: WebSocket) -> dict[str, Any] | None:
         LOG.info('A session opened with something other than JSON')
     except WebSocketDisconnect:
         return None
-    if isinstance(hello, dict) and hello.get('type') == 'hello':
+    if is_json_object(hello) and hello.get('type') == 'hello':
         return hello
     await websocket.close(code=CLOSE_BAD_HELLO, reason='Expected a hello')
     return None
@@ -456,7 +587,7 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
             LOG.warning('ai-service.sh stop exited with %s', returncode)
 
     @asynccontextmanager
-    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         application.state.workers = Workers(settings=settings)
         application.state.sessions = SessionTracker(
             grace_seconds=settings.shutdown_grace_seconds,
@@ -587,9 +718,8 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
                 code='no_embedding_model',
                 message='this machine has no embedding model',
             )
-        slots: RequestSlots = request.app.state.slots
-        claim = slots.take()
-        try:
+
+        async def ask(_claim: RequestClaim) -> Response:
             model = await workers.resolve(name=body.model, role=ModelRole.EMBEDDING)
             if body.dimensions is not None and body.dimensions != model.dimensions:
                 raise ServiceError(
@@ -601,15 +731,13 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
                 f'{workers.base_url(model=model)}/v1/embeddings',
                 json={'model': model.alias, 'input': body.input},
             )
-        except httpx2.HTTPError as error:
-            raise worker_failed(error=error) from error
-        finally:
-            claim.release()
-        return Response(
-            content=response.content,
-            status_code=response.status_code,
-            media_type='application/json',
-        )
+            return Response(
+                content=response.content,
+                status_code=response.status_code,
+                media_type='application/json',
+            )
+
+        return await answer_from_a_model(request=request, ask=ask)
 
     @application.post(
         '/v1/chat/completions',
@@ -623,34 +751,23 @@ def create_app(*, settings: Settings) -> FastAPI:  # noqa: C901, PLR0915 - every
     ) -> Response:
         """Text and image requests to the reasoning model.
 
-        With ``stream``, the answer arrives as server-sent events, and disconnecting cancels it.
+        Disconnecting cancels it. With ``stream``, the answer arrives as server-sent events.
         """
-        slots: RequestSlots = request.app.state.slots
-        claim = slots.take()
-        # Every path gives the claim back: a stream's response does it for itself, as it may end
-        # before its body starts (ClaimedStreamingResponse)
-        handed_to_the_response = False
-        try:
+
+        async def ask(claim: RequestClaim) -> Response:
             model = await workers.resolve(name=body.model, role=ModelRole.REASONING)
             url = f'{workers.base_url(model=model)}/v1/chat/completions'
             worker_body = worker_chat_body(request=body, alias=model.alias)
             if body.stream:
-                streaming = await stream_chat(
-                    workers=workers, url=url, body=worker_body, claim=claim
-                )
-                handed_to_the_response = True
-                return streaming
+                return await stream_chat(workers=workers, url=url, body=worker_body, claim=claim)
             response = await workers.client.post(url, json=worker_body)
-        except httpx2.HTTPError as error:
-            raise worker_failed(error=error) from error
-        finally:
-            if not handed_to_the_response:
-                claim.release()
-        return Response(
-            content=response.content,
-            status_code=response.status_code,
-            media_type='application/json',
-        )
+            return Response(
+                content=response.content,
+                status_code=response.status_code,
+                media_type='application/json',
+            )
+
+        return await answer_from_a_model(request=request, ask=ask)
 
     @application.get('/docs', include_in_schema=False)
     async def docs() -> HTMLResponse:

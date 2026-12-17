@@ -11,6 +11,8 @@ Covers uncovered regions including:
 """
 
 import argparse
+import functools
+import hashlib
 import logging
 import re
 import time
@@ -49,6 +51,12 @@ from glitchygames.ui.checkerboard import (
     CHECKERBOARD_DARK,
     CHECKERBOARD_LIGHT,
     TRANSPARENCY_MAGENTA,
+)
+from glitchygames.ui.dialogs import (
+    ConfirmationDialogScene,
+    DeleteAnimationDialogScene,
+    DeleteFrameDialogScene,
+    NewCanvasDialogScene,
 )
 
 
@@ -4409,6 +4417,273 @@ class TestEveryCanvasChangeRepaintsOnce:
         assert redraws.call_count == REPAINTS_PER_CANVAS_CHANGE
 
 
+class _NotchedEditor(UndoingEditor):
+    """The running editor, whose player turns the wheel after every step of what they do.
+
+    ``button`` None turns nothing but runs the same frames, so a run with the wheel and one
+    without it can be compared, step by step.
+    """
+
+    def __init__(self, manager, *, button: int | None, reports_unhandled: bool = True) -> None:
+        """Let the editor settle, and watch nothing yet.
+
+        ``reports_unhandled`` is --no-unhandled-events: the harness sets it, a player does not.
+        """
+        super().__init__(manager)
+        self.scene.options['no_unhandled_events'] = reports_unhandled
+        self.button = button
+        self.seen: list[dict[str, object]] = []
+        self.settle()
+
+    def step(self, *frame_events: pygame.event.Event) -> None:
+        """Do one step of an activity, then a notch over each place, and note what is seen."""
+        self.run_frame(*frame_events)
+        self.seen.append(self.observe())
+        for position in self.notch_places():
+            # pygame posts a notch's press, release and turn together; a frame between the press and
+            # the release shows what the press alone does
+            halves: list[list[pygame.event.Event]] = [[], []]
+            if self.button is not None:
+                turn, press, release = _wheel_turn_events(position=position, button=self.button)
+                halves = [[press], [release, turn]]
+            for half in halves:
+                self.run_frame(*half)
+                self.seen.append(self.observe())
+
+    def notch_places(self) -> list[tuple[int, int]]:
+        """The canvas, the prompt box, a slider, a film strip, and a place with nothing."""
+        scene = self.scene
+        return [
+            self.canvas_point(x=1, y=1),
+            scene.debug_text.rect.center,
+            scene.green_slider.rect.center,
+            self.frame_position(animation='strip_1', frame=0),
+            (scene.screen_width - 2, scene.screen_height - 2),
+        ]
+
+    def observe(self) -> dict[str, object]:
+        """Everything a notch must leave alone, and the whole screen."""
+        active_scene = self.manager.active_scene
+        screen = required(pygame.display.get_surface(), what='the display surface')
+        sliders = [self.scene.red_slider, self.scene.green_slider, self.scene.blue_slider]
+        return {
+            'scene': type(active_scene).__name__,
+            'drawing': self.state(),
+            'undo steps': self.undo_steps(),
+            'focused': [
+                type(sprite).__name__
+                for sprite in active_scene.all_sprites
+                if getattr(sprite, 'is_active', False)
+            ],
+            'key repeat': pygame.key.get_repeat(),
+            'prompt': self.scene.debug_text.text,
+            'sliders': [(slider.value, slider.dragging) for slider in sliders],
+            'slider texts': [slider.text_sprite.text for slider in sliders],
+            'renaming': [
+                (strip.editing_animation, strip.editing_text)
+                for strip in self.scene.film_strips.values()
+            ],
+            'screen': hashlib.sha256(pygame.image.tobytes(screen, 'RGB')).hexdigest(),
+        }
+
+    def press(self, position: tuple[int, int]) -> None:
+        """Press the left button, as a step."""
+        self.step(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1))
+
+    def move(self, position: tuple[int, int]) -> None:
+        """Move the mouse with the left button held, as a step."""
+        self.step(
+            pygame.event.Event(pygame.MOUSEMOTION, pos=position, rel=(1, 0), buttons=(1, 0, 0))
+        )
+
+    def release(self, position: tuple[int, int]) -> None:
+        """Let the left button go, as a step."""
+        self.step(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1))
+
+    def type_key(self, key: int, *, character: str = '') -> None:
+        """Press and release a key, as a step."""
+        self.step(
+            *(
+                pygame.event.Event(event_type, key=key, mod=0, unicode=character, scancode=0)
+                for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+            )
+        )
+
+    def type_text(self, text: str) -> None:
+        """Type each character, as a step each."""
+        for character in text:
+            self.type_key(ord(character), character=character)
+
+    def click_place(self, position: tuple[int, int]) -> None:
+        """Press and release the left button at a position, as two steps."""
+        self.press(position)
+        self.release(position)
+
+
+def _draw_a_stroke(editor: _NotchedEditor) -> None:
+    """Draw three pixels with one drag."""
+    editor.choose_color((10, 200, 30))
+    editor.press(editor.canvas_point(x=2, y=3))
+    editor.move(editor.canvas_point(x=3, y=3))
+    editor.move(editor.canvas_point(x=4, y=3))
+    editor.release(editor.canvas_point(x=4, y=3))
+
+
+def _drag_a_slider(editor: _NotchedEditor) -> None:
+    """Drag the red slider along."""
+    bar = editor.scene.red_slider.rect
+    editor.press((bar.x + 40, bar.centery))
+    editor.move((bar.x + 90, bar.centery))
+    editor.move((bar.x + 120, bar.centery))
+    editor.release((bar.x + 120, bar.centery))
+
+
+def _type_in_a_slider_box(editor: _NotchedEditor) -> None:
+    """Type a value in the red slider's box, and commit it."""
+    editor.click_place(editor.scene.red_slider.text_sprite.rect.center)
+    editor.type_text('77')
+    editor.type_key(pygame.K_RETURN)
+
+
+def _type_a_name(editor: _NotchedEditor) -> None:
+    """Rename the animation."""
+    strip = editor.strip_sprite('strip_1')
+    label = strip.film_strip_widget.animation_layouts['strip_1']
+    editor.click_place((strip.rect.x + label.centerx, strip.rect.y + label.centery))
+    editor.type_text('run')
+    # Typed, and not committed: the film strip's name changes with Enter
+    assert editor.seen[-1]['renaming'] == [('strip_1', 'run')]
+    editor.press_and_settle(pygame.K_RETURN)
+    assert list(editor.scene.canvas.animated_sprite.animation_data) == ['run']
+
+
+def _type_a_prompt(editor: _NotchedEditor) -> None:
+    """Type in the prompt box, then click the canvas, which leaves it."""
+    editor.click_place(editor.scene.debug_text.rect.center)
+    editor.type_text('a cat')
+    editor.click_place(editor.canvas_point(x=6, y=6))
+
+
+def _answer_a_dialog(open_dialog: str, editor: _NotchedEditor) -> None:
+    """Open one of the menu's dialogs, type in it, and cancel it."""
+    {
+        'New': editor.scene.on_new_canvas_dialog_event,
+        'Save': editor.scene.on_save_dialog_event,
+        'Load': editor.scene.on_load_dialog_event,
+    }[open_dialog](pygame.event.Event(pygame.USEREVENT))
+    editor.step()
+    assert editor.manager.active_scene is not editor.scene
+    editor.type_text('8x8')
+    editor.press_and_settle(pygame.K_ESCAPE)
+    assert editor.manager.active_scene is editor.scene
+
+
+def _answer_the_delete_animation_dialog(editor: _NotchedEditor) -> None:
+    """Ask to delete an animation, type its name in the dialog, and cancel it."""
+    editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+    editor.scene.film_strip_coordinator.delete_animation('strip_1')
+    editor.step()
+    assert isinstance(editor.manager.active_scene, DeleteAnimationDialogScene)
+    editor.type_text('strip')
+    assert editor.manager.active_scene.dialog.input_box.text == 'strip'
+    editor.press_and_settle(pygame.K_ESCAPE)
+
+
+def _answer_the_delete_frame_dialog(editor: _NotchedEditor) -> None:
+    """Ask to delete a frame, and cancel."""
+    editor.scene.film_strip_coordinator.show_delete_frame_confirmation('strip_1', 0)
+    editor.step()
+    assert isinstance(editor.manager.active_scene, DeleteFrameDialogScene)
+    editor.press_and_settle(pygame.K_ESCAPE)
+    assert editor.manager.active_scene is editor.scene
+
+
+def _answer_the_quit_prompt(editor: _NotchedEditor) -> None:
+    """Ask to quit with a change unsaved, move along the choices, and cancel."""
+    editor.paint(x=1, y=1, color=(10, 200, 30))
+    editor.step(pygame.event.Event(pygame.QUIT))
+    assert isinstance(editor.manager.active_scene, ConfirmationDialogScene)
+    editor.type_key(pygame.K_RIGHT)
+    editor.press_and_settle(pygame.K_ESCAPE)
+    assert editor.manager.active_scene is editor.scene
+
+
+# What the player is in the middle of when the wheel turns
+ACTIVITIES = {
+    'a stroke': _draw_a_stroke,
+    'a slider drag': _drag_a_slider,
+    'typing a slider value': _type_in_a_slider_box,
+    'typing a name': _type_a_name,
+    'typing a prompt': _type_a_prompt,
+    'the New dialog': functools.partial(_answer_a_dialog, 'New'),
+    'the Save dialog': functools.partial(_answer_a_dialog, 'Save'),
+    'the Load dialog': functools.partial(_answer_a_dialog, 'Load'),
+    'the Delete Animation dialog': _answer_the_delete_animation_dialog,
+    'the Delete Frame dialog': _answer_the_delete_frame_dialog,
+    'the quit prompt': _answer_the_quit_prompt,
+}
+
+
+def _seen_during(
+    activity: str, *, button: int | None, reports_unhandled: bool
+) -> list[dict[str, object]]:
+    """Run an activity in a new editor, turning the wheel (or not) after each of its steps.
+
+    Returns:
+        list[dict[str, object]]: What was seen after every step and every half of a notch.
+
+    """
+    with running_editor_manager() as manager:
+        editor = _NotchedEditor(manager, button=button, reports_unhandled=reports_unhandled)
+        try:
+            ACTIVITIES[activity](editor)
+            editor.settle()
+            editor.seen.append(editor.observe())
+        finally:
+            editor.scene.debug_text.deactivate()
+        return editor.seen
+
+
+@pytest.mark.draws_frames
+class TestANotchOfTheWheelIsNotAClick:
+    """A wheel notch, which pygame also sends as a press and release of button 4 or 5, is no click.
+
+    bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md. The editor and the dialogs say
+    so with ``Scene.WHEEL_NOTCHES_ARE_CLICKS``.
+    """
+
+    @pytest.mark.parametrize('reports_unhandled', [True, False], ids=['strict', 'as played'])
+    @pytest.mark.parametrize('activity', ACTIVITIES)
+    def test_a_notch_during_anything_changes_nothing(self, activity, reports_unhandled):
+        """With a notch after every step, over five places, each frame is as without any."""
+        without_notches = _seen_during(activity, button=None, reports_unhandled=reports_unhandled)
+
+        for button in (pygame.BUTTON_WHEELUP, pygame.BUTTON_WHEELDOWN):
+            with_notches = _seen_during(
+                activity, button=button, reports_unhandled=reports_unhandled
+            )
+            assert len(with_notches) == len(without_notches)
+            for moment, (seen, expected) in enumerate(
+                zip(with_notches, without_notches, strict=True)
+            ):
+                assert seen == expected, f'button {button}, moment {moment}'
+
+    @pytest.mark.parametrize('button', [pygame.BUTTON_WHEELUP, pygame.BUTTON_WHEELDOWN])
+    def test_a_stroke_with_a_notch_in_it_is_one_undo_step(self, button):
+        """The one undo takes the whole stroke back."""
+        with running_editor_manager() as manager:
+            editor = _NotchedEditor(manager, button=button)
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+
+            _draw_a_stroke(editor)
+            editor.settle()
+
+            assert editor.state() != before
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+
 @pytest.mark.draws_frames
 class TestTheColorWellIsSplit:
     """The color well shows the brush color opaque on its left and as painted on its right.
@@ -4533,6 +4808,82 @@ class TestTheNewDialogSaysWhyASizeIsRefused:
             assert 'too large' in message
             assert 'e.g. 32x32' in message
             assert _debug_box_screen_digest(editor) != before
+
+
+class TestTheNewDialogMakesTheCanvas:
+    """File > New, opened and confirmed as the user does it, reaches the canvas."""
+
+    @pytest.mark.draws_frames
+    def test_a_confirmed_size_is_the_canvass_size(self):
+        """A size typed in the dialog and its Create clicked: the canvas has that size."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            size_before = (editor.scene.canvas.pixels_across, editor.scene.canvas.pixels_tall)
+            editor.scene.on_new_canvas_dialog_event(pygame.event.Event(pygame.USEREVENT))
+            editor.settle()
+            new_canvas_dialog = editor.manager.active_scene
+            assert isinstance(new_canvas_dialog, NewCanvasDialogScene)
+            new_canvas_dialog.dialog.input_box.text = '8x12'
+
+            editor.click(new_canvas_dialog.dialog.confirm_button.rect.center)
+            editor.settle()
+
+            assert size_before != (8, 12)
+            assert editor.manager.active_scene is editor.scene
+            canvas = editor.scene.canvas
+            assert (canvas.pixels_across, canvas.pixels_tall) == (8, 12)
+
+
+def _wheel_turn_events(*, position: tuple[int, int], button: int) -> list[pygame.event.Event]:
+    """What pygame posts for one notch of the wheel: a turn, and a press and release of 4 or 5.
+
+    Returns:
+        list[pygame.event.Event]: The events, in order.
+
+    """
+    return [
+        pygame.event.Event(
+            pygame.MOUSEWHEEL,
+            x=0,
+            y=1 if button == pygame.BUTTON_WHEELUP else -1,
+            flipped=False,
+            which=0,
+            precise_x=0.0,
+            precise_y=0.0,
+            touch=False,
+        ),
+        pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=button),
+        pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=button),
+    ]
+
+
+@pytest.mark.draws_frames
+class TestTheEditorIgnoresTheWheel:
+    """The editor says it has no use for the wheel, so --no-unhandled-events never raises on it.
+
+    The harness turns the flag on for every running editor (tests/unhandled_events_raise.py).
+    """
+
+    @pytest.mark.parametrize(
+        'button', [pygame.BUTTON_WHEELUP, pygame.BUTTON_WHEELDOWN], ids=['up', 'down']
+    )
+    @pytest.mark.parametrize('event_index', [0, 1, 2], ids=['turn', 'press', 'release'])
+    def test_each_event_of_a_notch_over_the_canvas_changes_nothing(self, button, event_index):
+        """Each event alone: nothing raises, and the drawing and the undo history are as before."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            assert editor.scene.options['no_unhandled_events'] is True
+            position = editor.canvas_point(x=1, y=1)
+            before = editor.state()
+            undo_steps_before = editor.undo_steps()
+
+            editor.run_frame(_wheel_turn_events(position=position, button=button)[event_index])
+            editor.settle()
+
+            assert editor.manager.active_scene is editor.scene
+            assert editor.state() == before
+            assert editor.undo_steps() == undo_steps_before
 
 
 # The Bitmappy modules not yet free of getattr (the probe with a default, which hid a misspelled

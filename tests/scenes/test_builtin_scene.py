@@ -22,6 +22,14 @@ IGNORED_HANDLER_NAMES = sorted(
     name for name in vars(BuiltInScene) if name.startswith('on_') and name.endswith('_event')
 )
 
+# The one that stands over a handler Scene has, on purpose: Scene hands a release to the sprites
+# under it and reports one over nothing, and a click beside a built-in scene's widgets is nothing
+# to report (the owner, 2026-12-16)
+IGNORED_OVER_A_REAL_HANDLER = 'on_mouse_button_up_event'
+HANDLER_NAMES_OVER_A_STUB = [
+    name for name in IGNORED_HANDLER_NAMES if name != IGNORED_OVER_A_REAL_HANDLER
+]
+
 
 def _what_scene_falls_through_to(handler_name: str) -> type:
     """Return the class ``Scene`` answers the handler from, nearest first.
@@ -58,7 +66,7 @@ def test_built_in_scene_ignores_some_events():
     assert IGNORED_HANDLER_NAMES
 
 
-@pytest.mark.parametrize('handler_name', IGNORED_HANDLER_NAMES)
+@pytest.mark.parametrize('handler_name', HANDLER_NAMES_OVER_A_STUB)
 def test_each_ignored_handler_replaces_a_stub_scene_falls_through_to(handler_name):
     """Each one stands over a base stub, never over a handler Scene has (or gains later)."""
     stub_class = _what_scene_falls_through_to(handler_name)
@@ -68,6 +76,12 @@ def test_each_ignored_handler_replaces_a_stub_scene_falls_through_to(handler_nam
     assert _parameters(getattr(BuiltInScene, handler_name)) == _parameters(
         getattr(stub_class, handler_name)
     )
+
+
+def test_the_release_is_the_only_handler_of_scenes_that_is_ignored():
+    """The exception above is still needed: Scene has the handler, and BuiltInScene ignores it."""
+    assert _what_scene_falls_through_to(IGNORED_OVER_A_REAL_HANDLER) is Scene
+    assert IGNORED_OVER_A_REAL_HANDLER in IGNORED_HANDLER_NAMES
 
 
 @pytest.mark.parametrize('handler_name', IGNORED_HANDLER_NAMES)

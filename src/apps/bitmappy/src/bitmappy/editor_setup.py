@@ -314,6 +314,8 @@ class EditorSetup:
         # Use the proper method to set up animations with single frame
         animation_name = 'strip_1'  # Use a generic name for new sprites
         animated_sprite.animation_data = {animation_name: [frame1]}
+        # Nobody chose it: until a rename, one frame of it is saved as a still picture
+        animated_sprite.unchosen_animation_name = animation_name
         animated_sprite._is_looping = True  # type: ignore[reportPrivateUsage]  # Enable looping for the animation
 
         # Set up the frame manager properly

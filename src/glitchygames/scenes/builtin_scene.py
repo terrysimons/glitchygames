@@ -18,7 +18,8 @@ A game's own subclass of a built-in scene (a reskinned game-over screen) inherit
 flag no longer reports those events in it.
 
 Guards: tests/scenes/test_builtin_scene.py (each handler here replaces a stub ``Scene`` falls
-through to, never a handler it has); the invariant
+through to, never a handler it has, but for the mouse release: ``Scene`` hands it to the sprites
+under it and reports one over nothing, which a built-in scene must not); the invariant
 tests/scenes/builtin_scenes/test_builtin_scenes_handle_every_event.py (every engine scene, given
 every event type the engine dispatches with the flag on, raises nothing). Bug record:
 bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md.
@@ -97,7 +98,7 @@ class BuiltInScene(Scene):  # ruff: ignore[too-many-public-methods] - one handle
 
     @override
     def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
-        """Ignore a release no widget takes; one the paused game held is kept for it."""
+        """Ignore any button's release: widgets act on their own button's, as a dialog's do."""
 
     # A file or text dropped on the window
 

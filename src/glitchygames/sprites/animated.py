@@ -218,6 +218,8 @@ ERR_FRAME_INDEX_OUT_OF_RANGE_WITH_BOUNDS = "Frame index {} out of range for anim
 ERR_UNSUPPORTED_FORMAT = 'Unsupported format: {}. Only TOML is currently supported.'
 ERR_SPRITE_FILE_NOT_FOUND = 'Sprite file not found: {}'
 ERR_TOML_LOAD_FAILED = 'Error loading TOML file {}: {}'
+# How long a still picture's one frame shows, in seconds: its file has no frame_interval
+STILL_PICTURE_DURATION: Final = 0.5
 ERR_TOO_MANY_COLORS = 'Too many colors (max {})'
 # The glyph a save gives the transparency key (TRANSPARENCY_KEY_COLOR, magenta at alpha 0) when
 # the palette has no key glyph of its own; it is outside SPRITE_GLYPHS. Defined once, in
@@ -606,6 +608,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # The loaded animations whose frame tables named no frame_index (the loader plays them in
         # file order): a save leaves it out for them too, writing frames in list order
         self._animations_without_frame_index: set[str] = set()
+        # The name nobody chose for the sprite's animation: what the still form's load named it,
+        # or what code making a blank sprite did (Bitmappy's 'strip_1' of a new canvas). A still
+        # picture's file holds no animation name, so only a name somebody chose is lost in one
+        # (_still_form_gives_this_sprite_back). A rename leaves this as it is: renaming back, or
+        # undoing the rename, is the unchosen name again
+        self.unchosen_animation_name: str | None = None
+        self._forget_what_an_editor_noted()
         # The document's top-level tables and values the engine doesn't own (a game's own, such
         # as Drawing Fire's [swatches]), as loaded: a save writes them back unchanged
         self._game_tables: dict[str, Any] = {}
@@ -1725,14 +1734,29 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         self.transition_data = [dict(transition) for transition in source.transition_data]
 
+    def _forget_what_an_editor_noted(self: Self) -> None:
+        """Clear what an editor noted about the opened sprite's looping: a new sprite, or a load.
+
+        Both notes decide only what a save writes (_animation_loop_for_save). Bitmappy makes them
+        when it opens a sprite (animated_canvas.py, _setup_animation_state).
+        """
+        # What a save writes as the loop of a one-frame animation that holds no loop flag; None
+        # writes is_looping. Bitmappy loops every sprite it previews, so it keeps here what the
+        # opened one did
+        self.looping_to_save: bool | None = None
+        # Whether the opened sprite had one frame: with more than one now, a save writes its
+        # animations as looping, even from loop = false. Only an editor says so
+        self.was_one_frame: bool = False
+
     def copy_sprite_metadata_from(self: Self, source: AnimatedSprite) -> None:
         """Copy every sprite-level field the TOML writers save from another sprite.
 
         name, description, tags, frame_anchor, color_budget, color_palette, the sprite-level default
-        hitbox, the transitions, the game's own top-level tables (Drawing Fire's ``[swatches]``),
-        the loaded text (a save to a new file keeps its comments), and the loaded color glyphs
-        and their order (so a save reuses the source file's characters).
-        Bitmappy uses it when it builds a new sprite to save from a loaded one.
+        hitbox, the transitions, the animation name nobody chose, the game's own top-level tables
+        (Drawing Fire's ``[swatches]``), the loaded text (a save to a new file keeps its comments),
+        and the loaded color glyphs and their order (so a save reuses the source file's
+        characters).
+        For code that builds a new sprite to save from a loaded one.
 
         Args:
             source (AnimatedSprite): The sprite whose metadata to copy.
@@ -1748,6 +1772,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             None if source.default_hitbox is None else source.default_hitbox.copy()
         )
         self.copy_transitions_from(source)
+        self.unchosen_animation_name = source.unchosen_animation_name
+        self.looping_to_save = source.looping_to_save
+        self.was_one_frame = source.was_one_frame
         self._game_tables = copy.deepcopy(source._game_tables)
         self._loaded_text = source._loaded_text
         self._color_map = dict(source._color_map)
@@ -2067,6 +2094,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             animation_frame_intervals=MappingProxyType(dict(self._animation_frame_intervals)),
             loop_flags=MappingProxyType(dict(self._loop_flags)),
             animations_without_frame_index=frozenset(self._animations_without_frame_index),
+            unchosen_animation_name=self.unchosen_animation_name,
             game_tables=MappingProxyType(self._game_tables),
             loaded_text=self._loaded_text,
             transition_data=tuple(self.transition_data),
@@ -2125,6 +2153,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._animation_frame_intervals = dict(compiled.animation_frame_intervals)
         self._loop_flags = dict(compiled.loop_flags)
         self._animations_without_frame_index = set(compiled.animations_without_frame_index)
+        self.unchosen_animation_name = compiled.unchosen_animation_name
         self._game_tables = copy.deepcopy(dict(compiled.game_tables))
         self._loaded_text = compiled.loaded_text
         self.transition_data = [dict(transition) for transition in compiled.transition_data]
@@ -2201,6 +2230,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._animation_frame_intervals = {}
         self._loop_flags = {}
         self._animations_without_frame_index = set()
+        self.unchosen_animation_name = None
         self._game_tables = {
             key: copy.deepcopy(value)
             for key, value in data.items()
@@ -2247,6 +2277,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             log_skipped_transitions: Log each transition skipped as incomplete or unparsable.
 
         """
+        self._forget_what_an_editor_noted()
         # Auto-create animation state machine if [[transition]] sections exist
         self.state_machine: AnimationStateMachine | None = None
         if transitions:
@@ -2347,7 +2378,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         static_hitbox = AnimatedSprite._parse_hitbox_data(sprite_data.get('hitbox'))
 
         # Create a single frame from the surface
-        frame = SpriteFrame(surface, hitbox=static_hitbox)
+        frame = SpriteFrame(surface, duration=STILL_PICTURE_DURATION, hitbox=static_hitbox)
         frame.pixels = []
         frame.loaded_pixel_rows = AnimatedSprite._rows_to_keep(normalized=normalized)
 
@@ -2361,6 +2392,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Create a single animation with one frame
         animation_name = sprite_data.get('name', 'idle')
         self._animations[animation_name] = [frame]
+        self.unchosen_animation_name = animation_name
 
         self.log.debug(
             "Converted static sprite to single-frame animation '%s' (%sx%s)",
@@ -2677,8 +2709,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         if file_format != 'toml':
             raise ValueError(ERR_UNSUPPORTED_FORMAT.format(file_format))
-        if self._is_single_frame_sprite():
-            self.log.info('Detected single-frame sprite, saving in static sprite format')
+        if self._still_form_gives_this_sprite_back():
+            self.log.info('A still picture: saving in the static sprite format')
         # A save over an existing file edits its text, so its comments survive (the owner,
         # 2026-11-25: "We should retain comments in our writes")
         destination = Path(filename)
@@ -2741,19 +2773,45 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         return self.get_total_frame_count() == 1
 
-    def _is_single_frame_sprite(self: Self) -> bool:
-        """Check if this sprite has only one animation with one frame.
+    def _still_form_gives_this_sprite_back(self: Self) -> bool:
+        """Whether loading the still form (pixels in ``[sprite]``) would give this sprite back.
+
+        The one place a save decides between the still form and ``[[animation]]`` tables. The
+        still form holds one frame's pixels and one hitbox: its load names the animation after
+        the sprite, shows the frame for STILL_PICTURE_DURATION and sets no loop flag, so a
+        sprite holding anything else there would lose it
+        (bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md).
 
         Returns:
-            bool: True if the condition is met, False otherwise.
+            bool: True for one animation of one frame that holds nothing the still form can't.
 
         """
         if len(self._animations) != 1:
             return False
+        ((animation_name, frames),) = self._animations.items()
+        if len(frames) != 1:
+            return False
+        frame = frames[0]
+        return (
+            animation_name in {self.name, self.unchosen_animation_name}
+            and frame.duration == STILL_PICTURE_DURATION
+            and animation_name not in self._loop_flags
+            and animation_name not in self._animation_frame_intervals
+            and not self._has_two_different_hitboxes(frame=frame)
+        )
 
-        # Get the first (and only) animation
-        animation_frames = next(iter(self._animations.values()))
-        return len(animation_frames) == 1
+    def _has_two_different_hitboxes(self: Self, *, frame: SpriteFrame) -> bool:
+        """Whether the frame's own hitbox differs from the sprite's (the still form has one).
+
+        Returns:
+            bool: True when both are set and differ.
+
+        """
+        return (
+            self._default_hitbox is not None
+            and frame.has_explicit_hitbox
+            and frame.hitbox != self._default_hitbox
+        )
 
     def _get_effective_static_hitbox(
         self: Self,
@@ -2790,10 +2848,12 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         The one path a sprite is written by, as ``load_text`` is the one it loads by: ``save``
         writes this text to its file, and ``sprite_to_text(sprite=...)`` (the interface in
-        ``sprite_text``, beside ``sprite_from_text``) returns it. A single animation with
-        one frame is written in the static layout (pixels in ``[sprite]``); anything else with
-        its ``[[animation]]`` tables. Either way the transitions follow, and then the game's own
-        top-level tables the sprite was loaded with (Drawing Fire's ``[swatches]``), unchanged.
+        ``sprite_text``, beside ``sprite_from_text``) returns it. A still picture (one animation
+        of one frame, holding nothing the still form would lose: a chosen animation name, another
+        duration than 0.5 s, a loop flag) is written in the static layout (pixels in
+        ``[sprite]``); anything else with its ``[[animation]]`` tables. Either way the
+        transitions follow, and then the game's own top-level tables the sprite was loaded with
+        (Drawing Fire's ``[swatches]``), unchanged.
 
         Args:
             original_text: The text of the file this text replaces (``save`` passes the file's
@@ -2813,7 +2873,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # rows both follow it
         kept_rows = self._kept_rows_by_frame()
         # No frames at all is the empty sprite, written in the static layout with empty pixels
-        if self._is_single_frame_sprite() or not self._animations:
+        if self._still_form_gives_this_sprite_back() or not self._animations:
             data = self._static_document(kept_rows=kept_rows)
         else:
             data = self._animated_document(kept_rows=kept_rows)
@@ -3128,7 +3188,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             dict: The result.
 
         """
-        sprite_section: dict[str, Any] = {'name': self.name or 'animated_sprite'}
+        sprite_section: dict[str, Any] = {'name': self.name}
         if self.description:
             sprite_section['description'] = self.description
         if self.tags:
@@ -3194,9 +3254,34 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return {
             'namespace': animation_name,
             'frame_interval': animation_frame_interval,
-            'loop': self._loop_flags.get(animation_name, True),
+            'loop': self._animation_loop_for_save(animation_name),
             'frame': animation_frames,
         }
+
+    def _animation_loop_for_save(self: Self, animation_name: str) -> bool:
+        """Return the [[animation]] loop to write for an animation.
+
+        A sprite opened with one frame that has more now loops: one frame's loop = false says only
+        that a still picture stands still, not that an animation plays once. Otherwise, an
+        animation's loop flag when it has one. Without one, a sprite of one frame (a still picture
+        that was renamed, say) is written as it loops now: a still's load sets no flag and does not
+        loop, and a save must not change that. Any other sprite's is written as looping, as it
+        always was: is_looping is one flag for the whole sprite and says nothing of each of its
+        animations.
+
+        Returns:
+            bool: Whether the animation loops.
+
+        """
+        has_one_frame = self.get_total_frame_count() == 1
+        if self.was_one_frame and not has_one_frame:
+            return True
+        loop_flag = self._loop_flags.get(animation_name)
+        if loop_flag is not None:
+            return loop_flag
+        if not has_one_frame:
+            return True
+        return self._is_looping if self.looping_to_save is None else self.looping_to_save
 
     def _animation_frame_interval_for_save(self: Self, animation_name: str) -> float:
         """Return the [[animation]] frame_interval to write for an animation.

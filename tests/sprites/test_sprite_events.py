@@ -1,9 +1,15 @@
 """Sprite event handling tests."""
 
+import importlib
+import pkgutil
+
 import pygame
 
+import glitchygames
 from glitchygames.events import MouseButtonEvent, MouseMotionEvent, MouseWheelEvent
+from glitchygames.events.input_event_interfaces import MouseEventStubs
 from glitchygames.sprites import Sprite
+from glitchygames.sprites.root_sprite import RootSprite
 
 
 class TestSpriteEventHandlers:
@@ -313,3 +319,69 @@ class TestSpriteEventHandlersWindow:
         # Test window resized event handlers exist - these methods don't exist in the current
         # Sprite class
         assert not hasattr(sprite, 'on_window_resized')
+
+
+MOUSE_HANDLER_NAMES = sorted(name for name in vars(MouseEventStubs) if name.startswith('on_'))
+
+
+def _engine_sprite_classes() -> list[type[RootSprite]]:
+    """Find RootSprite and every subclass the installed engine defines, by importing it all.
+
+    Returns:
+        list[type[RootSprite]]: The classes.
+
+    """
+    for module_info in pkgutil.walk_packages(glitchygames.__path__, prefix='glitchygames.'):
+        importlib.import_module(module_info.name)
+    found: list[type[RootSprite]] = []
+    pending: list[type[RootSprite]] = [RootSprite]
+    while pending:
+        sprite_class = pending.pop()
+        pending.extend(sprite_class.__subclasses__())
+        if sprite_class.__module__.startswith('glitchygames.'):
+            found.append(sprite_class)
+    return found
+
+
+def _handlers_left_to_the_protocol(sprite_class: type) -> list[str]:
+    """Name the mouse handlers a class has only from the events package: abstract, or a stub.
+
+    Returns:
+        list[str]: The handlers' names.
+
+    """
+    return [
+        handler_name
+        for handler_name in MOUSE_HANDLER_NAMES
+        if next(
+            defining_class
+            for defining_class in sprite_class.__mro__
+            if handler_name in vars(defining_class)
+        ).__module__.startswith('glitchygames.events.')
+    ]
+
+
+# Found as the file is collected, outside any test: importing every module can move
+# random's global state, which the harness fails a test for (tests/leaked_state_guard.py)
+ENGINE_SPRITE_CLASSES = _engine_sprite_classes()
+
+
+class TestEverySpriteClassTakesTheWholeMouse:
+    """Each sprite class answers a press, its release and the wheel itself, never from a stub."""
+
+    def test_no_engine_sprite_class_leaves_a_mouse_handler_to_a_stub(self):
+        """The whole class of them: every RootSprite subclass in the installed engine."""
+        assert {'RootSprite', 'AnimatedSprite', 'TextSprite', 'InputBox'} <= {
+            sprite_class.__name__ for sprite_class in ENGINE_SPRITE_CLASSES
+        }
+
+        assert {
+            sprite_class.__qualname__: missing
+            for sprite_class in ENGINE_SPRITE_CLASSES
+            if (missing := _handlers_left_to_the_protocol(sprite_class))
+        } == {}
+
+    def test_a_class_with_only_the_stubs_is_found(self):
+        """The check can fail: a class that answers from the stubs has every handler named."""
+        assert MOUSE_HANDLER_NAMES
+        assert _handlers_left_to_the_protocol(MouseEventStubs) == MOUSE_HANDLER_NAMES

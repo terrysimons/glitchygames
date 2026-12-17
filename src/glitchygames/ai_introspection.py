@@ -87,6 +87,9 @@ ENGINE_PLUMBING = frozenset({
     # with how the game is drawn, never with its state
     'lit_surface_store_size',
     'lit_surface_store_traffic',
+    # AnimatedSprite's notes for its next save, with unchosen_animation_name and was_one_frame:
+    # they shape its file, never the game
+    'looping_to_save',
     'next_scene',
     'options',
     'parent',
@@ -104,7 +107,9 @@ ENGINE_PLUMBING = frozenset({
     'takeover_asked_for',
     'timer',
     'tweens',
+    'unchosen_animation_name',
     'use_gfxdraw',
+    'was_one_frame',
 })
 # Renders a picture: never run, even when properties are
 NEVER_READ = frozenset({'screenshot'})

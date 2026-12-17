@@ -5,7 +5,7 @@ of testable methods including initialization, frame navigation, panning, pixel
 operations, and rendering state management.
 """
 
-from typing import NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 import pygame
 import pytest
@@ -15,6 +15,7 @@ from src.apps.bitmappy.tests.real_editor_support import (
 )
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
+    UndoingEditor,
     running_editor_manager,
 )
 
@@ -26,6 +27,7 @@ from bitmappy.canvas_interfaces import (
     MockPixelEvent,
     MockTrigger,
 )
+from bitmappy.models import AIRequestState
 from bitmappy.pixel_sprite import BitmapPixelSprite
 from glitchygames import events
 from glitchygames.checks import required
@@ -33,6 +35,9 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.sprites.animated import MIRRORED_CACHE_KEY, AnimatedSprite, SpriteFrame
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # Constants
 CANVAS_SIZE = 4
@@ -1994,6 +1999,7 @@ class TestSaving:
     def test_single_frame_animation_is_saved_as_a_static_sprite(self, tmp_path):
         """A one-frame animation saves as a static sprite that loads back with its pixels."""
         canvas, _ = _make_real_canvas(frame_count=1)
+        canvas.animated_sprite.name = 'idle'
         canvas.animated_sprite.animation_data['idle'][0].set_pixel_data([RED_RGBA] * PIXEL_COUNT)
         save_path = tmp_path / 'single.toml'
 
@@ -2053,6 +2059,227 @@ class TestSaving:
             canvas.on_save_file_event(str(tmp_path / 'missing' / 'sprite.toml'))
 
         assert parent_scene.contents_remembered_as_saved == 0
+
+
+class TestSavingOneFrameInTheRunningEditor:
+    """One animation of one frame, changed, saved and loaded in the real editor.
+
+    bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md
+    """
+
+    @staticmethod
+    def _save(editor: UndoingEditor, path: Path) -> tuple[bool, dict[str, list[float]]]:
+        """Save the canvas and read the file back.
+
+        Returns:
+            tuple[bool, dict[str, list[float]]]: Whether the file is in the still form, and
+            each loaded animation's frame durations.
+
+        """
+        editor.scene.canvas.on_save_file_event(str(path))
+        loaded = AnimatedSprite(str(path))
+        return '[[animation]]' not in path.read_text(encoding='utf-8'), {
+            name: [frame.duration for frame in frames] for name, frames in loaded.animations.items()
+        }
+
+    @pytest.mark.draws_frames
+    def test_a_renamed_animation_keeps_its_name_and_duration(self, tmp_path):
+        """Renamed to idle with a 3.0 second frame, it loads as that."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'idle')
+            editor.scene.canvas.animated_sprite.animations['idle'][0].duration = 3.0
+
+            saved = self._save(editor, tmp_path / 'saved.toml')
+
+        assert saved == (False, {'idle': [3.0]})
+
+    @pytest.mark.draws_frames
+    def test_a_new_canvas_is_a_still_picture_until_renamed_and_after_an_undo(self, tmp_path):
+        """The editor's own names are nobody's choice; Ctrl+Z after a rename is still again."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            at_start = self._save(editor, tmp_path / 'start.toml')
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'idle')
+            editor.settle()
+            renamed = self._save(editor, tmp_path / 'renamed.toml')
+            editor.press_with_control(pygame.K_z)
+            undone = self._save(editor, tmp_path / 'undone.toml')
+            editor.scene.on_new_file_event('8x8')
+            new_canvas = self._save(editor, tmp_path / 'new.toml')
+
+        assert at_start == (True, {'animated_sprite': [0.5]})
+        assert renamed == (False, {'idle': [0.5]})
+        assert undone == at_start
+        assert new_canvas == (True, {'new_canvas': [0.5]})
+
+    @pytest.mark.draws_frames
+    def test_an_opened_still_renamed_still_does_not_loop(self, tmp_path):
+        """The editor loops what it previews; the saved file says what the opened one did."""
+        still_file = tmp_path / 'still.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            self._save(editor, still_file)
+            editor.scene.load_opened_file(still_file)
+            editor.settle()
+            previewed_looping = editor.scene.canvas.animated_sprite.is_looping
+            editor.scene.film_strip_coordinator.on_animation_rename('animated_sprite', 'idle')
+            renamed = self._save(editor, tmp_path / 'renamed.toml')
+            strip = editor.scene._ai_integration._build_current_strip_sprite()
+
+        assert AnimatedSprite(str(still_file)).is_looping is False
+        assert previewed_looping is True
+        assert renamed == (False, {'idle': [0.5]})
+        assert AnimatedSprite(str(tmp_path / 'renamed.toml')).is_looping is False
+        assert 'loop = false' in strip.to_text()
+
+    def _open_one_frame_that_stops(
+        self, editor: UndoingEditor, *, source: str, reopened: bool, path: Path
+    ) -> None:
+        """Open a still picture, or make a New canvas, and rename it: one frame, loop = false."""
+        if source == 'file':
+            self._save(editor, path)
+            editor.scene.load_opened_file(path)
+        else:
+            editor.scene.on_new_file_event('32x32')
+        editor.settle()
+        (unchosen_name,) = editor.scene.canvas.animated_sprite.animations
+        editor.scene.film_strip_coordinator.on_animation_rename(unchosen_name, 'idle')
+        editor.settle()
+        self._save(editor, path)
+        assert self._looping(path) == {'idle': (1, False)}
+        if reopened:
+            editor.scene.load_opened_file(path)
+            editor.settle()
+
+    @staticmethod
+    def _looping(path: Path) -> dict[str, tuple[int, object]]:
+        """Each animation's frame count and looping, as the file loads.
+
+        Returns:
+            dict[str, tuple[int, object]]: By animation name.
+
+        """
+        loaded = AnimatedSprite(str(path))
+        return {
+            name: (len(frames), loaded.get_animation_metadata(name)['is_looping'])
+            for name, frames in loaded.animations.items()
+        }
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('added_by', ['tab', 'dropped picture'])
+    @pytest.mark.parametrize('reopened', [False, True], ids=['same session', 'reopened'])
+    @pytest.mark.parametrize('source', ['file', 'new canvas'])
+    def test_one_frame_that_stops_loops_once_it_has_more(
+        self, tmp_path, source, reopened, added_by
+    ):
+        """Frames added to it make an animation that plays on; undone, it stops again."""
+        path = tmp_path / 'sprite.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            self._open_one_frame_that_stops(editor, source=source, reopened=reopened, path=path)
+            if added_by == 'tab':
+                editor.click_tab(animation='idle', tab_class_name='FilmTabWidget')
+            else:
+                editor.drop_file_at(
+                    editor.write_picture(tmp_path / 'dropped.png', color=(0, 160, 0)),
+                    position=editor.strip_position_off_the_frames('idle'),
+                )
+            self._save(editor, path)
+            grown = self._looping(path)
+            editor.press_with_control(pygame.K_z)
+            self._save(editor, path)
+            undone = self._looping(path)
+
+        assert grown == {'idle': (2, True)}
+        assert undone == {'idle': (1, False)}
+
+    @pytest.mark.draws_frames
+    def test_several_frames_that_stop_still_stop(self, tmp_path):
+        """A file of two frames that says loop = false keeps it, whatever is deleted and added."""
+        path = tmp_path / 'sprite.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            self._save(editor, path)
+            path.write_text(
+                path.read_text(encoding='utf-8').replace('loop = true', 'loop = false'),
+                encoding='utf-8',
+            )
+            editor.scene.load_opened_file(path)
+            editor.settle()
+            found = []
+            self._save(editor, path)
+            found.append(self._looping(path))
+            editor.strip_sprite('strip_1').film_strip_widget._remove_frame('strip_1', 1)
+            editor.settle()
+            self._save(editor, path)
+            found.append(self._looping(path))
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            self._save(editor, path)
+            found.append(self._looping(path))
+
+        assert found == [{'strip_1': (count, False)} for count in (2, 1, 2)]
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('renamed', 'frame_count', 'is_looping'),
+        [(True, 2, True), (True, 1, False), (False, 2, False)],
+        ids=['grown from one that stops', 'still one frame', 'the answer chose to stop'],
+    )
+    def test_an_ai_answer_to_one_frame_that_stops(self, tmp_path, renamed, frame_count, is_looping):
+        """An answer repeating the loop = false it was sent loops once it has several frames.
+
+        Sent a still picture, which says nothing of looping, the AI chose loop = false itself.
+        """
+        path = tmp_path / 'sprite.toml'
+        answer = tmp_path / 'answer.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            self._save(editor, path)
+            editor.scene.load_opened_file(path)
+            editor.settle()
+            if renamed:
+                self._open_one_frame_that_stops(editor, source='file', reopened=True, path=path)
+            ai_manager = editor.scene._ai_integration
+            ai_manager.pending_ai_requests['request-1'] = AIRequestState(
+                original_prompt='make it blink',
+                last_sprite_content=ai_manager._read_canvas_sprite_as_toml(),
+            )
+            frames = editor.scene.canvas.animated_sprite.animations
+            (frame,) = next(iter(frames.values()))
+            answered = AnimatedSprite()
+            answered.name = 'blinker'
+            answered.add_animation('blink', [frame] * frame_count)
+            answered.set_animation_metadata('blink', {'is_looping': False})
+            answered.save(str(answer))
+            ai_manager._load_ai_sprite('request-1', answer.read_text(encoding='utf-8'))
+            editor.settle()
+            self._save(editor, path)
+
+        assert self._looping(path) == {'blink': (frame_count, is_looping)}
+
+    @pytest.mark.draws_frames
+    def test_the_strip_given_to_the_ai_has_the_form_the_file_has(self):
+        """A still canvas is a still example; a renamed animation keeps its name there."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            ai_manager = editor.scene._ai_integration
+            still = ai_manager._build_current_strip_sprite().to_text()
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'idle')
+            renamed = ai_manager._build_current_strip_sprite().to_text()
+
+        assert '[[animation]]' not in still
+        assert '[[animation]]\nnamespace = "idle"' in renamed
+        # The start canvas loops, and so does its example
+        assert 'loop = true' in renamed
 
 
 class TestContentFingerprint:

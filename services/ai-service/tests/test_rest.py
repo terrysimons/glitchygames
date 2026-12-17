@@ -14,7 +14,7 @@ from glitchygames_ai_service.settings import (
     ModelRole,
     load_settings,
 )
-from tests.conftest import AUTHORIZED, DIMENSIONS, WORKER_KEY, free_port
+from tests.conftest import AUTHORIZED, DIMENSIONS, WORKER_KEY, free_port, state_of
 
 PROTECTED = [
     ('GET', '/v1/models'),
@@ -138,7 +138,7 @@ def test_embeddings_without_an_embedding_model_say_this_machine_has_none(client,
         'message': 'this machine has no embedding model',
     }
     assert worker.requests == []
-    assert client.app.state.slots.in_use == 0
+    assert state_of(client).slots.in_use == 0
 
 
 def test_embeddings_on_an_install_with_no_embedding_model_say_so_too(
@@ -308,7 +308,7 @@ def test_streaming_passes_events_through_and_frees_its_slot(client, worker):
     assert response.status_code == 200
     assert response.headers['content-type'].startswith('text/event-stream')
     assert '[DONE]' in text
-    assert client.app.state.slots.in_use == 0
+    assert state_of(client).slots.in_use == 0
     assert worker.stream_closed.wait(timeout=5)
 
 
@@ -344,30 +344,30 @@ def test_a_reasoning_model_cannot_embed(client, worker):
     )
 
     assert response.status_code == 503
-    assert client.app.state.slots.in_use == 0
+    assert state_of(client).slots.in_use == 0
 
 
 def test_full_slots_refuse_rather_than_queue(client, worker):
-    client.app.state.slots.in_use = client.app.state.slots.limit
+    state_of(client).slots.in_use = state_of(client).slots.limit
 
     response = chat(client)
 
     assert response.status_code == 503
     assert response.json()['error']['code'] == 'too_many_requests'
     assert worker.requests == []
-    client.app.state.slots.in_use = 0
+    state_of(client).slots.in_use = 0
 
 
 def test_a_refused_chat_gives_its_slot_back(client, worker):
     chat(client, model='bonsai-2-2b')
 
-    assert client.app.state.slots.in_use == 0
+    assert state_of(client).slots.in_use == 0
 
 
 @pytest.fixture
 def client_of_a_failing_worker(settings, mocker, worker):
     with TestClient(create_app(settings=settings)) as test_client:
-        workers = test_client.app.state.workers
+        workers = state_of(test_client).workers
         real_send = workers.client.send
 
         async def fail_after_the_health_check(request, **options):
@@ -380,7 +380,21 @@ def client_of_a_failing_worker(settings, mocker, worker):
         yield test_client
 
 
+@pytest.mark.real_health_timeout
+def test_a_health_check_gives_a_model_server_one_second(client, mocker):
+    send = mocker.patch.object(
+        state_of(client).workers.client, 'send', side_effect=httpx2.ReadTimeout('no answer')
+    )
+
+    client.get('/health/ready')
+
+    requests = [call.args[0] for call in send.call_args_list]
+    assert {request.url.path for request in requests} == {'/health'}
+    assert {request.extensions['timeout']['read'] for request in requests} == {1.0}
+
+
 # Only an answer that never comes is a running server: a connection that times out reached none
+@pytest.mark.real_health_timeout
 @pytest.mark.parametrize(
     ('failure', 'state'),
     [
@@ -390,7 +404,7 @@ def client_of_a_failing_worker(settings, mocker, worker):
     ],
 )
 def test_a_model_server_that_does_not_answer_in_time_is_not_stopped(client, mocker, failure, state):
-    mocker.patch.object(client.app.state.workers.client, 'send', side_effect=failure('no answer'))
+    mocker.patch.object(state_of(client).workers.client, 'send', side_effect=failure('no answer'))
 
     response = client.get('/health/ready')
 
@@ -404,7 +418,7 @@ def test_a_model_server_failing_mid_request_is_reported_cleanly(client_of_a_fail
 
     assert response.status_code == 503
     assert response.json()['error']['code'] == 'model_failed'
-    assert client_of_a_failing_worker.app.state.slots.in_use == 0
+    assert state_of(client_of_a_failing_worker).slots.in_use == 0
 
 
 def test_an_embedding_failure_is_reported_cleanly(client_of_a_failing_worker):
@@ -414,7 +428,7 @@ def test_an_embedding_failure_is_reported_cleanly(client_of_a_failing_worker):
 
     assert response.status_code == 503
     assert response.json()['error']['code'] == 'model_failed'
-    assert client_of_a_failing_worker.app.state.slots.in_use == 0
+    assert state_of(client_of_a_failing_worker).slots.in_use == 0
 
 
 def test_the_docs_use_only_local_files(client):

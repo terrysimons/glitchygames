@@ -208,7 +208,7 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
             loaded_sprite = AnimatedSprite(temp_path)
 
             # Verify loaded sprite uses RGB format
-            loaded_frame = loaded_sprite._animations['roundtrip_indexed'][0]
+            loaded_frame = loaded_sprite._animations['idle'][0]
             loaded_pixels = loaded_frame.get_pixel_data()
 
             # The key loads back as the key at alpha 0; red and green stay opaque
@@ -261,7 +261,7 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
             loaded_sprite = AnimatedSprite(temp_path)
 
             # Verify loaded sprite uses RGBA format
-            loaded_frame = loaded_sprite._animations['roundtrip_per_pixel_alpha'][0]
+            loaded_frame = loaded_sprite._animations['idle'][0]
             loaded_pixels = loaded_frame.get_pixel_data()
 
             # All pixels should be RGBA tuples
