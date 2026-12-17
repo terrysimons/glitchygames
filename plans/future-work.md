@@ -218,6 +218,20 @@ local branches are deleted. The decisions made on the way, for the record:
   Fixed 2026-12-15 (the owner): scenes change between events, never during one
   (`SceneManager.deliver_event`), and a closing takeover hands back as its event ends. The kept-key
   item above stays open.
+- **Any mouse button ends a stroke in Bitmappy** (found 2026-12-16, reproduced with the middle, right
+  and side buttons): its press and release inside a left-button stroke make two undo steps, and
+  inside a slider drag end the drag. The release handler (`BitmapEditorScene.on_mouse_button_up_event`)
+  does not look at the button. The same of the wheel is fixed
+  (bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md). Decide: end a stroke on the left
+  button's release only. That any button's press commits typed text is by design.
+  - In the Delete Animation and Delete Frame dialogs a press of any such button beside the text box
+    takes its focus and no release gives it back, as New, Save and Load do: typing goes nowhere, and
+    Escape does not close Delete Frame.
+- **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
+  one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
+  `Scene.wheel_notches_are_clicks` to False by default would end that for all. It changes what a game
+  sees and how a saved recording with the wheel in it replays, so it is the owner's decision; no game
+  here uses buttons 4 and 5.
 - **Mouse focus outlives a scene switch** (found 2026-12-15): the mouse manager keeps the sprite
   under the pointer (`current_focus`, `events/mouse.py`) when the scene changes, so the next motion
   calls `on_mouse_unfocus_event` on the old scene's sprite. Clearing it at a switch also removes the

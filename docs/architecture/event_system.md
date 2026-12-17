@@ -1107,6 +1107,14 @@ button-specific and drag/drop events from primitive pygame mouse events.
 Button-specific variants are generated for the left, middle and right buttons
 (and scroll down/up for the old wheel buttons 4 and 5 on button down).
 
+pygame sends each notch of the wheel twice: as a `MOUSEWHEEL` (`on_mouse_wheel_event`), and as a press
+and release of button 4 (up) or 5 (down). By default a scene gets both, so a notch is also a click to
+every handler that takes any button. A scene with `wheel_notches_are_clicks = False` gets the
+`MOUSEWHEEL` alone: the mouse manager drops the press and release before any handler
+(`on_mouse_scroll_up_event` and `on_mouse_scroll_down_event` included), so a notch ends no drag and
+takes no focus. Bitmappy's editor and the engine's dialogs do
+(bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md).
+
 ```mermaid
 sequenceDiagram
     participant PG as pygame
@@ -1184,7 +1192,7 @@ sequenceDiagram
 A sprite with `is_active` True has the keyboard focus: the keys go to it. Mouse focus, above, is
 another thing. **A press of any mouse button, the wheel's included, takes the focus from every
 sprite of the scene that is not under it**, whatever else is under it, so the keys go to what the
-player pressed last.
+player pressed last. (In a scene with `wheel_notches_are_clicks = False` the wheel presses nothing.)
 
 - `Scene.on_mouse_button_down_event` does it before any sprite gets the press: it sets `is_active`
   to False, then calls the sprite's `on_focus_lost()` if it has one. A sprite under the press

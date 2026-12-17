@@ -194,6 +194,7 @@ class InputConfirmationDialogScene(BuiltInScene):
     # which reopened Bitmappy's --file over the drawing
     # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+    wheel_notches_are_clicks: ClassVar[bool] = False
 
     def __init__(
         self: Self,
@@ -568,6 +569,7 @@ class DeleteAnimationDialogScene(BuiltInScene):
     # which reopened Bitmappy's --file over the drawing
     # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+    wheel_notches_are_clicks: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -711,6 +713,7 @@ class DeleteFrameDialogScene(BuiltInScene):
     # which reopened Bitmappy's --file over the drawing
     # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+    wheel_notches_are_clicks: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -1037,6 +1040,7 @@ class ConfirmationDialogScene(BuiltInScene):
     log = LOG
     NAME = 'ConfirmationDialog'
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+    wheel_notches_are_clicks: ClassVar[bool] = False
 
     def __init__(
         self: Self,

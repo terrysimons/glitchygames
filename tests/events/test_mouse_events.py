@@ -32,7 +32,7 @@ from glitchygames.events.mouse import (
     MousePointer,
     collided_sprites,
 )
-from glitchygames.scenes import Scene
+from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites import AnimatedSprite
 
 # The button press a drag or drop handler is given as its trigger
@@ -1567,3 +1567,109 @@ class TestMouseEventManagerRouting:
             ('on_mouse_drop_event', (up, up)),
             ('on_left_mouse_drop_event', (up, up)),
         ]
+
+
+class NotchIgnoringScene(MouseRecordingScene):
+    """The recording scene, taking a wheel notch as no click."""
+
+    wheel_notches_are_clicks = False
+
+
+def _button_event(event_type, *, button):
+    """Make a press or release of a button.
+
+    Returns:
+        MouseButtonEvent: The event.
+
+    """
+    return MouseButtonEvent(event_type, pos=(5, 5), button=button)
+
+
+class TestASceneThatTakesNoNotchAsAClick:
+    """``Scene.wheel_notches_are_clicks`` False: buttons 4 and 5 never reach the scene.
+
+    bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md
+    """
+
+    @pytest.mark.parametrize('button', [MOUSE_WHEEL_SCROLL_UP, MOUSE_WHEEL_SCROLL_DOWN])
+    def test_it_gets_neither_the_press_nor_the_release(self, button):
+        """Nothing is called, the scroll handlers included; the turn itself still arrives."""
+        scene = NotchIgnoringScene()
+        manager = MouseEventManager(game=scene)
+        turn = MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1)
+
+        manager.on_mouse_wheel_event(turn)
+        manager.on_mouse_button_down_event(_button_event(pygame.MOUSEBUTTONDOWN, button=button))
+        manager.on_mouse_button_up_event(_button_event(pygame.MOUSEBUTTONUP, button=button))
+
+        assert scene.handler_calls == [('on_mouse_wheel_event', (turn,))]
+
+    @pytest.mark.parametrize('button', [1, 2, 3, 6, 7])
+    def test_every_other_button_still_reaches_it(self, button):
+        """The middle and side buttons are buttons, not the wheel."""
+        scene = NotchIgnoringScene()
+        manager = MouseEventManager(game=scene)
+
+        manager.on_mouse_button_down_event(_button_event(pygame.MOUSEBUTTONDOWN, button=button))
+        manager.on_mouse_button_up_event(_button_event(pygame.MOUSEBUTTONUP, button=button))
+
+        assert 'on_mouse_button_down_event' in scene.called_handler_names()
+        assert 'on_mouse_button_up_event' in scene.called_handler_names()
+
+    def test_a_notch_in_a_drag_leaves_it_a_drag(self):
+        """The left button's drag goes on, and its drop comes with its own release."""
+        scene = NotchIgnoringScene()
+        manager = MouseEventManager(game=scene)
+        down = _button_event(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_LEFT)
+        motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(1, 0, 0))
+        up = _button_event(pygame.MOUSEBUTTONUP, button=MOUSE_BUTTON_LEFT)
+        manager.on_mouse_button_down_event(down)
+        manager.on_mouse_motion_event(motion)
+        scene.handler_calls.clear()
+
+        manager.on_mouse_button_down_event(
+            _button_event(pygame.MOUSEBUTTONDOWN, button=MOUSE_WHEEL_SCROLL_UP)
+        )
+        manager.on_mouse_motion_event(motion)
+        manager.on_mouse_button_up_event(
+            _button_event(pygame.MOUSEBUTTONUP, button=MOUSE_WHEEL_SCROLL_UP)
+        )
+        manager.on_mouse_button_up_event(up)
+
+        assert scene.handler_calls == [
+            ('on_mouse_motion_event', (motion,)),
+            ('on_mouse_drag_event', (motion, down)),
+            ('on_left_mouse_drag_event', (motion, down)),
+            ('on_left_mouse_button_up_event', (up,)),
+            ('on_mouse_button_up_event', (up,)),
+            ('on_mouse_drop_event', (up, up)),
+            ('on_left_mouse_drop_event', (up, up)),
+        ]
+
+    def test_a_notch_begun_in_another_scene_leaves_no_drag(self, mocker):
+        """The press went to a scene that takes notches; the release comes to one that does not."""
+        scene = MouseRecordingScene()
+        manager = MouseEventManager(game=scene)
+        manager.on_mouse_button_down_event(
+            _button_event(pygame.MOUSEBUTTONDOWN, button=MOUSE_WHEEL_SCROLL_UP)
+        )
+        mocker.patch.object(MouseRecordingScene, 'wheel_notches_are_clicks', new=False)
+        scene.handler_calls.clear()
+        motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 0, 0))
+
+        manager.on_mouse_button_up_event(
+            _button_event(pygame.MOUSEBUTTONUP, button=MOUSE_WHEEL_SCROLL_UP)
+        )
+        manager.on_mouse_motion_event(motion)
+
+        assert scene.handler_calls == [('on_mouse_motion_event', (motion,))]
+
+    def test_the_scene_manager_answers_for_its_active_scene(self, mocker):
+        """The mouse manager's game is the scene manager: without a scene a notch is a click."""
+        manager = SceneManager()
+        mocker.patch.object(manager, 'active_scene', new=None)
+        assert manager.wheel_notches_are_clicks is True
+        manager.active_scene = MouseRecordingScene()
+        assert manager.wheel_notches_are_clicks is True
+        manager.active_scene = NotchIgnoringScene()
+        assert manager.wheel_notches_are_clicks is False

@@ -7,7 +7,7 @@ import contextlib
 import multiprocessing
 import signal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 import pygame
 
@@ -126,6 +126,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     # Set your game name/version here.
     NAME = 'Bitmappy'
     VERSION = '1.0'
+    # A turn of the wheel is no click: it ended a stroke and committed a name being typed
+    # (bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md)
+    wheel_notches_are_clicks: ClassVar[bool] = False
 
     def update_ai_sprite_position(self) -> None:
         """Update AI sprite positioning when canvas changes (a load or a new canvas)."""
