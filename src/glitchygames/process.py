@@ -20,12 +20,16 @@ The engine's child commands are its own command line with options changed, and t
 are the one way they are changed (``without_option``, ``with_options_appended``): options are
 added after the command's options and before any bare ``--``, after which nothing is an option.
 
+``start_command``'s child outlives this process when it is killed, as no ``finally`` runs then.
+With ``StartOptions.ends_with_this_process`` it does not, however this process ends: every
+long-lived child with no other way to notice should have it (``WatchedChild``).
+
 A child started through ``multiprocessing`` (Bitmappy's AI worker) is not started here, but ends
 itself through here: it calls ``end_with_the_parent`` first, so a parent that was killed, and
 cleaned nothing up, does not leave it running.
 
-This module is a leaf: it imports only the standard library (no engine, no pygame), so the pytest
-plugin can import it at configuration time.
+This module is a leaf: it imports only the standard library and two modules that do the same (no
+engine, no pygame), so the pytest plugin can import it at configuration time.
 """
 
 from __future__ import annotations
@@ -43,6 +47,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, PlainValidator
+
+from glitchygames.checks import required
+from glitchygames.windows_job import KillOnCloseJob
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
@@ -67,6 +74,11 @@ DEFERRED_SIGNAL_NAMES = ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK')
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 # How long stop_command lets a child end on its own before killing it
 STOP_GRACE_SECONDS = 10.0
+# The program that ends a WatchedChild once this process has ended, run by this Python without the
+# working directory on its path (-P)
+WATCHER_MODULE = 'glitchygames.child_watcher'
+# The line the watcher prints once no stop signal can end it
+WATCHER_READY = 'ready'
 # What a child end_with_the_parent ends exits with. Nobody is left to read it
 PARENT_ENDED_EXIT_STATUS = 1
 # How often stop_command looks again whether a stopped child's process group is gone
@@ -118,6 +130,41 @@ class NotAChildProcessError(RuntimeError):
 
 class ProcessGroupSurvivedError(RuntimeError):
     """A stopped child's process group still has processes a grace after it was killed."""
+
+
+class ChildWatcherError(RuntimeError):
+    """The watcher of a child that ends with this process did not start, so nor did the child."""
+
+
+class WatchedChild(subprocess.Popen[str]):
+    """A child that ends with this process, however this process ends (SIGKILL included).
+
+    ``start_command`` returns one with ``StartOptions.ends_with_this_process``. It is this
+    process's own child, as any other is: its pid, exit status and pipes are its own.
+
+    On POSIX a second process watches this one (glitchygames/child_watcher.py). It leads the
+    group the child is started in and holds the reading end of a pipe only this process writes.
+    The system closes that pipe when this process ends, whatever ended it, and the watcher then
+    stops the group: SIGTERM, up to STOP_GRACE_SECONDS for the child to end, SIGKILL.
+
+    - The watcher is ready before the child exists, and the child is in the group before its
+      program runs, so there is no moment when a killed process leaves it.
+    - Only the group is signalled, and only while its leader, the watcher, is running or not yet
+      reaped. Its id cannot be given to another process meanwhile, so no stranger is signalled.
+    - A watcher that dies stops nothing. The child runs on, and ``stop_command`` still stops it;
+      but if this process is then killed as well, the child is left.
+
+    On Windows the child is in a job object that only this process holds (``KillOnCloseJob``):
+    Windows ends the job's processes when its last handle closes.
+
+    Attributes:
+        watcher: The watching process, the leader of the child's group (POSIX; else None).
+        job: The job the child is in (Windows; else None).
+
+    """
+
+    watcher: subprocess.Popen[str] | None = None
+    job: KillOnCloseJob | None = None
 
 
 class StartOffTheMainThreadError(RuntimeError):
@@ -258,12 +305,20 @@ class StartOptions(BaseModel):
             the options are made). Here rather than a parameter, to keep ``start_command``
             within ruff's argument limit.
         working_directory: The child's working directory (None: this process's).
+        ends_with_this_process: The child is stopped when this process ends, however it ends
+            (``WatchedChild``). For a program that runs until stopped and cannot notice that its
+            starter is gone. Three things differ. Its group is in this process's session, not a
+            session of its own (a terminal's Ctrl-C still reaches only this process). Its
+            standard input is empty unless piped, as a read from the terminal would suspend it.
+            What it leaves in its group when it ends is killed with no grace. On POSIX it needs
+            ``sys.executable`` to be Python, so not a frozen app.
 
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     input_piped: bool = False
+    ends_with_this_process: bool = False
     error_file: ErrorFile | None = None
     working_directory: Path | None = None
 
@@ -672,6 +727,8 @@ def start_command(
 ) -> subprocess.Popen[str]:
     """Start a command (an argument list, never a shell) as a child process; do not wait.
 
+    The child of a process that is killed runs on, unless ``options.ends_with_this_process``.
+
     On POSIX the child leads a session of its own, so ``stop_command`` can end it with every
     process it started (a pytest run's xdist workers), and a terminal's Ctrl-C reaches only this
     process, which then stops the child.
@@ -686,8 +743,9 @@ def start_command(
             ``stderr``), or to ``options.error_file``. With ``output=None`` and
             ``ErrorOutput.PIPED`` the child has two output pipes: drain both (``communicate()``,
             or a reader for each), or a child that fills the unread one blocks.
-        options: A pipe to the child's standard input, its error file and its working
-            directory (``StartOptions``; by default none, and this process's directory).
+        options: A pipe to the child's standard input, its error file, its working directory
+            and whether it ends with this process (``StartOptions``; by default none, this
+            process's directory, and no).
 
     Returns:
         The running process (``wait()`` for its ``returncode``).
@@ -725,6 +783,17 @@ def start_command(
     error_stream = _error_stream(errors=errors, error_file=options.error_file)
     output_stream = subprocess.PIPE if output is None else require_a_descriptor(output).fileno()
     with _stop_signals_at_their_default():
+        if options.ends_with_this_process:
+            return _start_watched_child(
+                command=command,
+                environment=environment,
+                streams=ChildStreams(
+                    standard_input=subprocess.PIPE if options.input_piped else subprocess.DEVNULL,
+                    standard_output=output_stream,
+                    standard_error=error_stream,
+                ),
+                working_directory=options.working_directory,
+            )
         return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] — sys.executable with the suite's own command line plus fixed flags, as an argument list (no shell)
             list(command),
             env=dict(environment),
@@ -736,6 +805,131 @@ def start_command(
             # POSIX only (Windows ignores it): stop_command terminates a Windows child alone
             start_new_session=True,
         )
+
+
+def _start_watched_child(
+    *,
+    command: Sequence[str],
+    environment: Mapping[str, str],
+    streams: ChildStreams,
+    working_directory: Path | None,
+) -> WatchedChild:
+    """Start a child that ends with this process (``WatchedChild``), its watcher or job first.
+
+    Anything raised once the watcher or the job exists (a command that is not there, Ctrl-C)
+    ends it, with the child if it was started.
+
+    Args:
+        command: The program and its arguments.
+        environment: The child's whole environment.
+        streams: Where its standard input, output and error go.
+        working_directory: The child's working directory (None: this process's).
+
+    Returns:
+        The child.
+
+    """
+
+    def start(*, process_group: int | None) -> WatchedChild:
+        return WatchedChild(
+            list(command),
+            env=dict(environment),
+            stdin=streams.standard_input,
+            stdout=streams.standard_output,
+            stderr=streams.standard_error,
+            text=True,
+            cwd=working_directory,
+            process_group=process_group,
+        )
+
+    if sys.platform == 'win32':
+        job = KillOnCloseJob()
+        try:
+            child = start(process_group=None)
+        except BaseException:
+            job.close()
+            raise
+        child.job = job
+        # Killed between the start and this, this process would leave the child. CreateProcess
+        # could start it suspended, but subprocess keeps no handle to resume it with
+        try:
+            job.add(process_id=child.pid)
+        except BaseException:
+            child.kill()
+            stop_command(process=child)
+            raise
+        return child
+    watcher = _start_the_watcher()
+    try:
+        child = start(process_group=watcher.pid)
+        child.watcher = watcher
+        # Only so that the watcher sees when the child has ended: it signals the group alone
+        watcher_input = required(watcher.stdin, what="the watcher's standard input")
+        watcher_input.write(f'{child.pid}\n')
+        watcher_input.flush()
+    except BaseException:
+        _kill_the_watched_group(watcher=watcher)
+        raise
+    return child
+
+
+def _start_the_watcher() -> subprocess.Popen[str]:
+    """Start the process that outlives this one to stop its child, and wait until it is ready.
+
+    Ready, it ignores the stop signals the group is sent.
+
+    Returns:
+        The watcher: the leader of a group of its own, in this process's session.
+
+    """
+    watcher = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - this Python with fixed arguments, as an argument list (no shell)
+        [sys.executable, '-P', '-m', WATCHER_MODULE, str(STOP_GRACE_SECONDS)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        process_group=0,
+    )
+    try:
+        _wait_until_the_watcher_is_ready(watcher=watcher)
+    except BaseException:
+        _kill_the_watched_group(watcher=watcher)
+        raise
+    return watcher
+
+
+def _wait_until_the_watcher_is_ready(*, watcher: subprocess.Popen[str]) -> None:
+    """Wait for the watcher to say that no stop signal can end it.
+
+    Args:
+        watcher: The watcher, just started.
+
+    Raises:
+        ChildWatcherError: If it ended before it was ready (its errors are in the message).
+
+    """
+    answers = required(watcher.stdout, what="the watcher's standard output")
+    if answers.readline().strip() != WATCHER_READY:
+        errors = required(watcher.stderr, what="the watcher's standard error").read()
+        message = f'the watcher did not start, so nor did the child: {errors}'
+        raise ChildWatcherError(message)
+
+
+def _kill_the_watched_group(*, watcher: subprocess.Popen[str]) -> None:
+    """Kill a watcher with everything left in the group it leads, and reap it (POSIX).
+
+    The group's id is the watcher's pid, which is its own until it is reaped here, so this is
+    safe with a watcher that died long ago too.
+
+    Args:
+        watcher: The watcher, not reaped yet.
+
+    """
+    # A group of zombies only: macOS refuses the signal (_empty_the_group)
+    with contextlib.suppress(PermissionError, ProcessLookupError):
+        os.killpg(watcher.pid, signal.SIGKILL)
+    watcher.wait()
+    _close_the_pipes(process=watcher)
 
 
 def _error_stream(*, errors: ErrorOutput, error_file: FileWithDescriptor | None) -> int:
@@ -825,6 +1019,10 @@ def stop_command(*, process: subprocess.Popen[str], first_signal: int = signal.S
     sigterm-leader mode leaves a pytest run's workers so). A child ending between the check and
     a signal is reaped (``_signal_the_group``).
 
+    A child that ends with this process (``WatchedChild``) is stopped the same way, and its
+    watcher or job with it. What it left in its group is killed without the grace: the group
+    always holds the watcher, so its other members cannot be seen to have gone.
+
     On POSIX, once the child it signalled is reaped, nothing is left in its group when this
     returns (``_empty_the_group``): macOS can let a member forked during a group signal run on,
     so a member still there is given the grace (after a gentle stop) and then killed until the
@@ -884,9 +1082,19 @@ def _stop_the_child(*, process: subprocess.Popen[str], first_signal: int) -> Non
 
     """
     if sys.platform == 'win32':
-        if process.poll() is not None:
+        if process.poll() is None:
+            stop_and_reap(process=process)
+        if isinstance(process, WatchedChild) and process.job is not None:
+            process.job.close()
+        return
+    if isinstance(process, WatchedChild) and process.watcher is not None:
+        if process.watcher.returncode is not None:
+            # Stopped before: the group is gone, and its id may be another's by now
             return
-        stop_and_reap(process=process)
+        if process.poll() is None:
+            _stop_the_leader(process=process, first_signal=first_signal)
+        _kill_the_watched_group(watcher=process.watcher)
+        _empty_the_group(process=process, killed=True)
         return
     if process.poll() is not None:
         # Ended already (its group signal missed nothing yet: none was sent): what it left in
@@ -907,7 +1115,7 @@ def _stop_the_leader(*, process: subprocess.Popen[str], first_signal: int) -> in
     """Signal a running child's group, escalating a grace apart, until the child ends (POSIX).
 
     Args:
-        process: The child (its process group leader).
+        process: The child.
         first_signal: The first signal for the group.
 
     Returns:
@@ -929,6 +1137,18 @@ def _stop_the_leader(*, process: subprocess.Popen[str], first_signal: int) -> in
     if _signal_the_group(process=process, signal_number=signal.SIGKILL):
         process.wait()
     return signal.SIGKILL
+
+
+def _group_of(*, process: subprocess.Popen[str]) -> int:
+    """Return the process group a child is in: the one it leads, or its watcher's (POSIX).
+
+    Returns:
+        The group's id.
+
+    """
+    if isinstance(process, WatchedChild) and process.watcher is not None:
+        return process.watcher.pid
+    return process.pid
 
 
 def _empty_the_group(
@@ -968,6 +1188,7 @@ def _empty_the_group(
     from glitchygames import clock
 
     sleep = sleep or clock.raw_sleep
+    group = _group_of(process=process)
     looks_in_a_grace = max(1, round(STOP_GRACE_SECONDS / GROUP_LOOK_SECONDS))
     gentle_looks = 0 if killed else looks_in_a_grace
     for look in range(gentle_looks + looks_in_a_grace):
@@ -976,24 +1197,24 @@ def _empty_the_group(
             # named, so a test's child left running by it points here
             LOG.warning(
                 'Process group %d still has processes a grace after the gentle stop; killing: %s',
-                process.pid,
-                _describe(members=_list_group(group=process.pid)),
+                group,
+                _describe(members=_list_group(group=group)),
             )
         try:
-            os.killpg(process.pid, signal.SIGKILL if look >= gentle_looks else 0)
+            os.killpg(group, signal.SIGKILL if look >= gentle_looks else 0)
         except ProcessLookupError:
             return
         except PermissionError:
             pass
         sleep(GROUP_LOOK_SECONDS)
-    members = _list_group(group=process.pid)
+    members = _list_group(group=group)
     living = [member for member in members if not is_zombie_state(member.state)]
     if members and not living:
         # Only zombies whose parents have not reaped them (a parent outside the group): they
         # run nothing, so nothing of the group survived
         return
     message = (
-        f'Process group {process.pid} still has processes a grace after SIGKILL: '
+        f'Process group {group} still has processes a grace after SIGKILL: '
         f'{_describe(members=living)}'
     )
     raise ProcessGroupSurvivedError(message)
@@ -1040,7 +1261,7 @@ def _signal_the_group(*, process: subprocess.Popen[str], signal_number: int) -> 
     the child ends within ``STOP_GRACE_SECONDS``: it is waited for and reaped here.
 
     Args:
-        process: The child (its process group leader).
+        process: The child.
         signal_number: The signal.
 
     Returns:
@@ -1052,7 +1273,7 @@ def _signal_the_group(*, process: subprocess.Popen[str], signal_number: int) -> 
 
     """
     try:
-        os.killpg(process.pid, signal_number)
+        os.killpg(_group_of(process=process), signal_number)
     except (PermissionError, ProcessLookupError) as refusal:
         try:
             process.wait(timeout=STOP_GRACE_SECONDS)

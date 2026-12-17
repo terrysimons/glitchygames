@@ -40,6 +40,7 @@ from tests.ansible_rendering import (
     render_template,
     render_value,
 )
+from tests.connected_child import connected_child, running_program
 from tests.wait_for_work import wait_until
 
 if TYPE_CHECKING:
@@ -6282,6 +6283,51 @@ def test_the_check_keeps_the_cpu_variant_and_thread_lines_of_the_log(mocker: Moc
     assert pattern.search(GOOD_LOAD_LINE)
     assert pattern.search(SYSTEM_INFO_LINE)
     assert not pattern.search('srv  log_server_r: request: GET /health 127.0.0.1 200')
+
+
+# The smoke test with a stand-in for llama-server, which never says that it is healthy
+SMOKE_TEST_WITH_ITS_OWN_SERVER = """\
+import runpy, sys
+smoke_test = runpy.run_path(sys.argv[1])
+smoke_test['check_with_own_server'](
+    model={{'port': 9, 'arguments': [{program!r}], 'role': 'reasoning'}},
+    server=[sys.executable, '-c'],
+    api_key='',
+)
+"""
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the role runs on a Mac or Linux host')
+@pytest.mark.parametrize('how', [signal.SIGTERM, getattr(signal, 'SIGKILL', signal.SIGTERM)])
+def test_a_killed_smoke_test_leaves_no_server(how: signal.Signals):
+    """bugs/2026-12-16-hand-run-tools-leave-their-children-running.md."""
+    script = str(ROLES / 'ai_service' / 'files' / 'smoke_test.py')
+    with connected_child() as server:
+        source = SMOKE_TEST_WITH_ITS_OWN_SERVER.format(program=server.program())
+        with running_program(command=[sys.executable, '-c', source, script]) as smoke_test:
+            server.wait_for_its_start()
+            ran_until_then = server.answers()
+            smoke_test.send_signal(how)
+
+            server.wait_for_its_end()
+
+    assert ran_until_then
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the role runs on a Mac or Linux host')
+def test_the_smoke_test_leaves_nothing_when_it_ends(mocker: MockerFixture, tmp_path: Path):
+    """The server runs until it is stopped, with its status; its watcher goes with it."""
+    smoke_test = smoke_test_module(mocker=mocker)
+    with connected_child() as server, (tmp_path / 'log').open('wb') as log:
+        command = [sys.executable, '-c', server.program()]
+        with smoke_test.running_server(command=command, log=log) as process:
+            server.wait_for_its_start()
+            ran_until_then = server.answers()
+
+        server.wait_for_its_end()
+
+    assert ran_until_then
+    assert process.returncode == -signal.SIGTERM
 
 
 def test_linux_uninstall_runs_the_users_uninstaller_before_removing_the_package():

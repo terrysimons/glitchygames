@@ -1270,15 +1270,16 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   streamed (Bitmappy's) is held until the model answers, up to 900 s. Watch for the client's
   disconnect while the model works, and drop the request to it.
 
-- **Four hand-run tools leave their child running when they are killed** (found 2026-12-16, the sweep
-  of bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md; read, not run). Each stops it in
-  a `finally`, which SIGKILL skips, and so does SIGTERM, which none of them handles. Most impactful
-  first: the clone of `scripts/mirror_measurements/live_stream_cost.py` (replays for ever at full
-  speed), the llama-server of `scripts/ai_model_comparison.py` (keeps a model loaded; `ai_behaviour`
-  uses it too), Chrome in `scripts/measure_browser_frames.py`, and the model server of
-  `ansible/roles/ai_service/files/smoke_test.py`. `process.end_with_the_parent` serves only a
-  `multiprocessing` child: these start other programs, so each needs SIGTERM turned into an exit, and
-  the clone, which is ours, could watch its parent as well.
+- **Make a new long-lived child end with its starter, or say why not** (2026-12-16;
+  bugs/2026-12-16-hand-run-tools-leave-their-children-running.md): the four hand-run tools do, through
+  `StartOptions.ends_with_this_process`. A rule in `tests/test_child_launches_go_through_process.py`
+  that refuses a `start_command` without it is written, and waits for the owner's yes to its list of
+  five files that do without.
+
+- **Ctrl-C is slow to end a browser measurement whose Chrome never starts listening** (found
+  2026-12-16): `scripts/measure_browser_frames.py` reads Chrome's standard error in a thread, and
+  `asyncio.run` waits for that thread before the `finally` that stops Chrome runs. `--timeout` waits
+  the same way. Stop Chrome first, which ends the read.
 
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the

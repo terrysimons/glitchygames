@@ -58,8 +58,8 @@
   whatever the child was doing.
 - **Sweep**: the worker was the only `multiprocessing` child in the product. Covered already: the onion
   skin's replay (`replay/tools/compare.py`: its next write fails) and the paired behavior workers
-  (`scripts/ai_behaviour/paired.py`: their input ends). Uncovered: four hand-run tools, a to-do in
-  `plans/future-work.md`. Not settled: ssh in `scripts/measure_on_raspberry_pi.py`. Every other child is
+  (`scripts/ai_behaviour/paired.py`: their input ends). Uncovered then: four hand-run tools, fixed
+  since ([their record](2026-12-16-hand-run-tools-leave-their-children-running.md)). Not settled: ssh in `scripts/measure_on_raspberry_pi.py`. Every other child is
   a command that ends by itself.
 - **Related**: [Bitmappy's quit can leave a slow AI worker
   running](2026-12-15-bitmappy-quit-leaves-a-slow-ai-worker-running.md), whose triage found this, and

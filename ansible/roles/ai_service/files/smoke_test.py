@@ -3,16 +3,20 @@
 Standard library only: this runs under whatever Python runs Ansible. With a plain model entry it
 talks to the agent already on that port. With `server` in the config it starts its own llama-server
 on that port for each model, one at a time, and stops it afterwards, which is how every size gets
-checked without changing which agent is selected.
+checked without changing which agent is selected. That server ends with this script, however the
+script ends: a second copy of it (`WATCH_ARGUMENT`) watches for that.
 
 Exits 1 if any check fails. Prints one JSON object per model.
 """
 
 import argparse
 import base64
+import contextlib
 import json
 import math
+import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -23,10 +27,18 @@ import urllib.request
 import zlib
 from itertools import starmap
 from pathlib import Path
+from typing import IO, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 REQUEST_TIMEOUT_SECONDS = 900
 SERVER_LOAD_TIMEOUT_SECONDS = 600
 SERVER_STOP_TIMEOUT_SECONDS = 30
+SERVER_LOOK_SECONDS = 0.1
+# The only argument of the copy of this script that stops the server once this one has ended
+WATCH_ARGUMENT = '--stop-the-server-when-the-smoke-test-ends'
+WATCHER_READY = b'ready\n'
 TEST_IMAGE_SIZE = 256
 TEST_IMAGE_COLOR = (0, 0, 255)
 OUTPUT_LIMIT = 16384
@@ -250,6 +262,79 @@ def check_model(*, model: dict[str, object], api_key: str) -> dict[str, object]:
     return check_embedding(base_url=base_url, api_key=api_key, dimensions=model['dimensions'])
 
 
+def stop_the_server_when_the_smoke_test_ends() -> None:
+    """Wait for the smoke test to end, then stop this process's group: the server and itself.
+
+    The smallest copy of glitchygames/child_watcher.py, whose docstring says why this is safe: the
+    engine is not installed here. Standard input is a pipe only the smoke test writes, so it ends
+    when the smoke test does, whatever ended it.
+    """
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+        signal.signal(number, signal.SIG_IGN)
+    sys.stdout.buffer.write(WATCHER_READY)
+    sys.stdout.flush()
+    server = sys.stdin.readline().strip()
+    sys.stdin.read()
+    os.killpg(os.getpgrp(), signal.SIGTERM)
+    deadline = time.monotonic() + SERVER_STOP_TIMEOUT_SECONDS
+    # Only looked up, never signalled: an ended server's process id could be another's
+    with contextlib.suppress(ProcessLookupError):
+        while time.monotonic() < deadline and (
+            not server or os.getpgid(int(server)) == os.getpgrp()
+        ):
+            time.sleep(SERVER_LOOK_SECONDS)
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def running_server(
+    *, command: list[str], log: IO[bytes]
+) -> Generator[subprocess.Popen[bytes]]:
+    """Start a server, and stop it afterwards, even if this script is killed meanwhile.
+
+    Its watcher starts first, and leads the process group the server is started in.
+
+    Yields:
+        The server.
+
+    Raises:
+        RuntimeError: If the watcher doesn't start (the server isn't started then).
+    """
+    with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
+        [sys.executable, __file__, WATCH_ARGUMENT],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        process_group=0,
+    ) as watcher:
+        try:
+            if watcher.stdout.readline() != WATCHER_READY:
+                message = "llama-server's watcher did not start"
+                raise RuntimeError(message)
+            process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                process_group=watcher.pid,
+            )
+            try:
+                watcher.stdin.write(b'%d\n' % process.pid)
+                watcher.stdin.flush()
+                yield process
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=SERVER_STOP_TIMEOUT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        finally:
+            # The watcher, and anything the server left. The group's id is the watcher's own until
+            # it is reaped, as the with block ends. macOS refuses a group that has all ended
+            with contextlib.suppress(PermissionError, ProcessLookupError):
+                os.killpg(watcher.pid, signal.SIGKILL)
+
+
 def check_with_own_server(
     *, model: dict[str, object], server: list[str], api_key: str
 ) -> dict[str, object]:
@@ -261,22 +346,12 @@ def check_with_own_server(
     base_url = f'http://127.0.0.1:{model["port"]}'
     with tempfile.TemporaryFile() as log:
         started = time.monotonic()
-        process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
-            [*server, *model['arguments']], stdout=log, stderr=subprocess.STDOUT
-        )
-        try:
+        with running_server(command=[*server, *model['arguments']], log=log) as process:
             wait_until_healthy(base_url=base_url, process=process)
             load_seconds = round(time.monotonic() - started, 1)
             result = check_model(model=model, api_key=api_key)
             result['load_seconds'] = load_seconds
             result.update(memory_report(process_id=process.pid))
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=SERVER_STOP_TIMEOUT_SECONDS)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
         log.seek(0)
         lines = log.read().decode(errors='replace').splitlines()
     result['log'] = sorted({line.strip() for line in lines if LOG_LINES_OF_INTEREST.search(line)})
@@ -312,4 +387,6 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == [WATCH_ARGUMENT]:
+        stop_the_server_when_the_smoke_test_ends()
     raise SystemExit(main())
