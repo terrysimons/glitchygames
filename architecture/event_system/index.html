@@ -5661,7 +5661,7 @@ Button-specific variants are generated for the left, middle and right buttons
 (and scroll down/up for the old wheel buttons 4 and 5 on button down).</p>
 <p>pygame sends each notch of the wheel twice: as a <code>MOUSEWHEEL</code> (<code>on_mouse_wheel_event</code>), and as a press
 and release of button 4 (up) or 5 (down). By default a scene gets both, so a notch is also a click to
-every handler that takes any button. A scene with <code>WHEEL_NOTCHES_ARE_CLICKS = False</code> gets the
+every handler that takes any button (but over a sprite that takes the wheel: see below). A scene with <code>WHEEL_NOTCHES_ARE_CLICKS = False</code> gets the
 <code>MOUSEWHEEL</code> alone: the mouse manager drops the press and release before any handler
 (<code>on_mouse_scroll_up_event</code> and <code>on_mouse_scroll_down_event</code> included), so a notch ends no drag and
 takes no focus. Bitmappy's editor and the engine's dialogs (<code>glitchygames.ui.dialogs</code>) say so
@@ -5671,6 +5671,22 @@ of a dialog gets none either, nor a call of its <code>on_mouse_scroll_*_event</c
 <code>WHEEL_NOTCHES_ARE_CLICKS = True</code>. The release still goes where the press went: a notch that opened the
 dialog is let go in the game behind it, at the hand-back, and one pressed in a scene that takes none is
 let go nowhere.</p>
+<p><strong>A turn of the wheel belongs to what scrolls under the pointer.</strong> A sprite that scrolls sets
+<code>TAKES_MOUSE_WHEEL = True</code> (<code>RootSprite</code>'s is False; <code>MultiLineTextBox</code>'s is True). The mouse manager
+gives a <code>MOUSEWHEEL</code> to the <code>on_mouse_wheel_event</code> of the topmost shown such sprite at the frame's mouse
+position (<code>sprite_taking_the_wheel</code>), whether or not it has the keyboard focus, and then not to the
+scene. Nor does the scene get the same notch's press and release of button 4 or 5, whatever its
+<code>WHEEL_NOTCHES_ARE_CLICKS</code>: no <code>on_mouse_button_down_event</code>, <code>on_mouse_scroll_up_event</code> or
+<code>on_mouse_scroll_down_event</code>, so scrolling one box moves no focus from another being edited. The scene
+gets every other turn. So a scene writes nothing for its text boxes to scroll, must not pass the wheel on to
+them itself, and its own use of the wheel (a zoom) stops over a box, at the ends of the box's text too.
+Sprites that do not scroll are looked through, so a game's own pointer sprite, or a panel drawn over a
+box, does not stop the box from scrolling. A panel or popup that must stop it sets <code>TAKES_MOUSE_WHEEL = True</code>
+and ignores the turn: its <code>on_mouse_wheel_event</code> does nothing. A notch's owner is decided once, at its
+press (<code>SceneManager._wheel_press_is_nobodys</code>), by the frame's polled pointer
+(<code>current_input().mouse_position</code>; a <code>MOUSEWHEEL</code> has no position), not the press's own <code>pos</code>.
+<code>HeldPresses</code> notes the answer, and the release goes the same way wherever and in whatever frame it
+lands: a scene gets both halves of a notch or neither, and is never left holding button 4 or 5.</p>
 <pre class="mermaid"><code>sequenceDiagram
     participant PG as pygame
     participant MM as MouseEventProxy
@@ -5704,6 +5720,10 @@ event's position. Focus follows that topmost sprite: when the sprite under the c
 changes, the one left gets <code>on_mouse_unfocus_event(event)</code> and the one entered
 <code>on_mouse_focus_event(event, current_focus)</code>, before it gets the motion (the proxy's
 <code>current_focus</code> and <code>previous_focus</code> hold them).</p>
+<p>A sprite with no mouse handlers at all, such as a replay's ghost, is not there for the mouse:
+<code>sprites_under_pointer()</code> (<code>src/glitchygames/events/mouse.py</code>), the one hit test of the proxy, of
+<code>Scene.sprites_at_position()</code> and of the menus, leaves it out, and what is below gets the event and
+the focus.</p>
 <h2 id="keyboard-chord-detection">Keyboard Chord Detection<a class="headerlink" href="#keyboard-chord-detection" title="Permanent link">#</a></h2>
 <p>The <code>KeyboardEventManager</code> tracks all currently pressed keys and emits
 chord events, enabling multi-key shortcut detection.</p>
@@ -7544,7 +7564,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 05:29:37 UTC">December 17, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 11:24:15 UTC">December 17, 2026</span>
   </span>
 
     

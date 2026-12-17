@@ -1235,6 +1235,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#seeded-tests-play-the-same-game-in-every-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Seeded tests play the same game in every run
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-draws_frames-marker" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3102,6 +3113,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#seeded-tests-play-the-same-game-in-every-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Seeded tests play the same game in every run
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-draws_frames-marker" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3337,6 +3359,36 @@ these are a session recorded through the real frame loop (each frame moves by it
 time), watched replays of a live session (the overlay shows the live window's mouse focus, which
 <code>dummy</code> always reports and a background window does not have) and a test that switches the
 display back to the run's driver part way through.</p>
+<h2 id="seeded-tests-play-the-same-game-in-every-run">Seeded tests play the same game in every run<a class="headerlink" href="#seeded-tests-play-the-same-game-in-every-run" title="Permanent link">#</a></h2>
+<p>A seeded test runs a fresh seed every run, then every seed that once failed it (the owner's rule).
+It takes them from one helper, <code>src/glitchygames/testing/regressed_seeds.py</code> (its docstring is
+the contract), never from <code>random.SystemRandom</code>, <code>secrets</code> or <code>os.urandom</code> itself: each run of a
+comparison is a process of its own, so a seed a test draws itself is another one in each run, and
+the runs play different games. That failed comparisons with every test passing (417 frames
+against 402, <code>bugs/2026-12-16-driver-comparison-compared-two-different-games.md</code>).</p>
+<p>A comparison draws one key and gives it to all its runs, and each fresh seed is derived from the
+key and the test's node id: the same seed in every run of that comparison (the native run, xdist's
+workers in any order, the re-runs that save images, the Linux container), and new games in the
+next comparison, which draws a new key. A plain run draws from the system. The key travels as:</p>
+<ul>
+<li><code>GLITCHYGAMES_FRESH_SEED_KEY</code>: a local run's comparison sets it in its environment, which its
+  workers and child runs inherit. Only that: a local run's comparison takes the key from
+  <code>--fresh-seed-key</code>, else draws a new one, never from the variable (one exported in a shell
+  would fix every comparison's games);</li>
+<li><code>--fresh-seed-key KEY</code>: <code>nox -s compare-drivers</code> passes it to every run (an environment
+  variable would not reach the container). It wins over the variable.</li>
+</ul>
+<p>Both summaries (the local run's and <code>nox -s compare-drivers</code>') name the key, and for each test
+that differed the command that plays its game again, <code>pytest --no-cov --fresh-seed-key=KEY
+'NODE ID'</code>: a fresh case that differs passed, so no failure named its seed. Run locally, the
+command is a comparison again, and every run of it (both drivers, the image re-runs) and its
+summary keep that key, so it shows the differences of the game it compared. <code>--no-cov</code> makes its
+exit status the test's (one test never reaches the coverage floor). A failing seeded test names its
+seed and where to save it, in the console and in its JUnit failure (<abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr>'s test results), by an
+exception, an assertion or <code>pytest.fail</code>.</p>
+<p>A saved seed is used as it is: a key changes only the fresh case. A drawing test's module that
+draws a seed itself fails <code>test_no_drawing_test_draws_its_own_seed</code>
+(<code>tests/test_unseeded_randomness_guard.py</code>).</p>
 <h2 id="the-draws_frames-marker">The <code>draws_frames</code> marker<a class="headerlink" href="#the-draws_frames-marker" title="Permanent link">#</a></h2>
 <p>A test <strong>draws</strong> when, from the start of its setup to the end of its body, it presents a frame
 (<code>pygame.display.flip</code> or <code>update</code>), or it leaves the display showing a picture other than the
@@ -3584,7 +3636,7 @@ Apple silicon. Made on macOS; on a Linux host the results are made writable for 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 14, 2026 08:44:07 UTC">December 14, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 11:24:15 UTC">December 17, 2026</span>
   </span>
 
     

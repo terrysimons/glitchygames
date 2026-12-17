@@ -3601,12 +3601,18 @@ bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).</p>
   streams names its own destination (<code>output</code>: a file or None for a pipe; <code>errors</code>: merged into
   standard output, a pipe, or <code>ErrorOutput.TO_FILE</code> with <code>StartOptions.error_file</code>;
   <code>StartOptions</code>: a piped input and a working directory), so a child it talks to over pipes
-  (scripts/ai_behaviour/paired.py's workers) starts the same way. <code>run_command</code>'s child keeps
+  (scripts/ai_behaviour/paired.py's workers) starts the same way. With
+  <code>StartOptions(ends_with_this_process=True)</code> the child also ends when its starter is killed
+  (<code>process.WatchedChild</code>). <code>run_command</code>'s child keeps
   what its caller ignores (<code>nohup</code>): it shares the caller's group and terminal.</li>
 <li>The harness's session start stops the run, once and before any test (under xdist, before any
   worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the
   usual launch and the one to use: run the suite, a gate or a nox session in the foreground or with
   the tool's own background mode (Claude Code's <code>run_in_background</code>), never with <code>&amp;</code> or <code>&amp; disown</code>.</li>
+<li>SIGHUP is only noted: the session's start writes, once, whether the run started with it ignored
+  (as under <code>nohup</code>), at its default or handled. Every child keeps an ignored SIGHUP, so a test
+  that ends a child with SIGHUP puts it at the default in that child itself (<code>tests/test_process.py</code>'s
+  starter; bugs/2026-12-16-hand-run-tools-leave-their-children-running.md).</li>
 <li>The three tests that stop a child with SIGINT (<code>test_command_crash_boundary.py</code>,
   <code>test_driver_comparison.py</code>'s <code>TestStoppingTheNativeRun</code>, and
   <code>test_reproduce_orphaned_test_processes.py</code>'s <code>TestTrials</code>) also run with SIGINT ignored where
@@ -3908,7 +3914,7 @@ when each step happened, and show a timing dependency on purpose
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 05:29:37 UTC">December 17, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 11:24:15 UTC">December 17, 2026</span>
   </span>
 
     
