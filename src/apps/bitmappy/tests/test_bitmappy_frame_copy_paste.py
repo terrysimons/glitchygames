@@ -70,14 +70,9 @@ class TestFrameCopyPaste:
             object: The newly created mock scene.
 
         """
-        # A stand-in scene: only the copy/paste and key-routing methods are real
+        # A stand-in scene: only the copy/paste methods are real (its keyboard shortcuts are
+        # tested on the running editor, the keys posted as the player's input)
         scene = self._mocker.Mock()
-
-        # Add the key down handler for testing keyboard shortcuts
-        scene.on_key_down_event = BitmapEditorScene.on_key_down_event.__get__(
-            scene,
-            BitmapEditorScene,
-        )
 
         # Initialize frame operations manager (extracted subsystem)
         from bitmappy.frame_operations import FrameOperationManager
