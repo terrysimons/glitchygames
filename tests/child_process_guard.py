@@ -3,7 +3,8 @@
 The harness (tests/harness.py ``no_child_process_left_running``) records, while each test runs,
 every child it starts through ``subprocess.Popen`` (``run_command``, ``start_command``,
 ``subprocess.run`` and the rest all start one), keeping the ``Popen`` object and whether the
-child led a group of its own (``start_new_session`` or ``process_group``). At the test's
+child led a group of its own (``start_new_session``, or ``process_group=0``; a child that ends with
+this process is in the group its watcher leads, and the watcher is recorded too). At the test's
 teardown, after its own fixtures stopped what they started, it finds:
 
 1. each recorded child still running (``poll()``: our own child, so a reused pid cannot fool
@@ -443,9 +444,7 @@ def install_popen_recorder() -> None:
     @functools.wraps(original_init)
     def recording_init(self: subprocess.Popen[Any], *arguments: Any, **options: Any) -> None:
         original_init(self, *arguments, **options)
-        leads_group = bool(options.get('start_new_session')) or (
-            options.get('process_group') is not None
-        )
+        leads_group = bool(options.get('start_new_session')) or (options.get('process_group') == 0)
         for guard in RECORDING_GUARDS:
             guard.record(process=self, leads_group=leads_group)
 

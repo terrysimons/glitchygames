@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 if TYPE_CHECKING:
     import argparse
 
+    from glitchygames.sprites.root_sprite import RootSprite
+
 import pygame
 
 from glitchygames.events import (
@@ -21,6 +23,7 @@ from glitchygames.events import (
     ResourceManager,
     set_event_types_allowed,
 )
+from glitchygames.input.state import current_input
 
 LOG = logging.getLogger('game.mouse')
 LOG.addHandler(logging.NullHandler())
@@ -64,10 +67,16 @@ class MouseEventManager(ResourceManager):
             self.proxies = [self.game, pygame.mouse]
 
         def _is_notch_the_scene_ignores(self: Self, *, event: MouseButtonEvent) -> bool:
-            """Whether a press or release is a wheel notch, for a scene that takes it as no click.
+            """Whether a press or release is a wheel notch the scene must not get.
 
-            The one place ``Scene.WHEEL_NOTCHES_ARE_CLICKS`` is asked: such a scene gets no press,
-            release, drag or drop of buttons 4 and 5, and a drag it has going on stays one.
+            What decides a notch's owner: its press, once
+            (``SceneManager._wheel_press_is_nobodys``).
+            No scene owns it when the active scene takes no notch as a click
+            (``Scene.WHEEL_NOTCHES_ARE_CLICKS``) or a sprite that takes the wheel
+            (``TAKES_MOUSE_WHEEL``) is under the frame's pointer, as the notch's turn has no
+            position of its own; then no scene gets its press, release, drag or drop, so it moves
+            no focus, and a drag going on stays one. The release goes as the press went, wherever
+            and whenever it lands (``HeldPresses``): a scene gets both halves or neither.
 
             Args:
                 event: The press or release.
@@ -452,13 +461,21 @@ class MouseEventManager(ResourceManager):
 
         @override
         def on_mouse_wheel_event(self: Self, event: MouseWheelEvent) -> None:
-            """Handle the mouse wheel event.
+            """Give a turn of the wheel to the sprite under the pointer that scrolls, or the scene.
+
+            Never to both: over a text box the wheel scrolls the text, at its ends too, and the
+            scene does nothing with it (a zoom, say), nor need it know of the box.
 
             Args:
                 event (MouseWheelEvent): The event to handle.
 
             """
-            self.game.on_mouse_wheel_event(event)
+            # A wheel event holds no position: the pointer's is the frame's polled one
+            sprite = sprite_taking_the_wheel(self.game, position=current_input().mouse_position)
+            if sprite is None:
+                self.game.on_mouse_wheel_event(event)
+            else:
+                sprite.on_mouse_wheel_event(event)
 
     def __init__(self: Self, game: object = None) -> None:
         """Initialize the mouse manager.
@@ -552,9 +569,8 @@ class MousePointer:
 def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -> None:
     """Call a sprite's mouse handler, if it has one.
 
-    Every RootSprite has them all (silent by default), but a scene may hold a plain pygame
-    sprite (a replay's ghost is one): it gets no call it lacks, as the scene's click dispatch
-    already skips them. The pointer over a sprite without handlers once ended the game.
+    Every RootSprite has them all (silent by default), and a sprite with none is never under the
+    pointer (``sprites_under_pointer``). One with only some of them gets no call it lacks.
 
     Args:
         sprite: The sprite under the pointer, or the one leaving or taking the focus.
@@ -565,6 +581,77 @@ def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -
     handler = getattr(sprite, handler_name, None)
     if handler is not None:
         handler(*arguments)
+
+
+# Every mouse handler a RootSprite carries, by name
+MOUSE_HANDLER_NAMES = tuple(sorted(MouseEvents.__abstractmethods__))
+
+
+def takes_mouse_events(sprite: object) -> bool:
+    """Whether a sprite has any mouse handler, so the pointer can be over it.
+
+    Every ``RootSprite`` has them all. A plain pygame sprite with none (a replay's ghost,
+    glitchygames/replay/ghosts.py) is only drawn: to the mouse it is not there.
+
+    Args:
+        sprite: The sprite to check.
+
+    Returns:
+        bool: True if the sprite has at least one mouse handler.
+
+    """
+    return isinstance(sprite, MouseEvents) or any(
+        hasattr(sprite, handler_name) for handler_name in MOUSE_HANDLER_NAMES
+    )
+
+
+def sprites_under_pointer(
+    *, group: pygame.sprite.AbstractGroup[Any], pos: tuple[int, int]
+) -> list[Any]:
+    """Return the sprites at a position that the mouse can touch, the lowest first.
+
+    The one hit test of the engine's mouse dispatch: the mouse manager's focus and motion, the
+    scene's presses, releases, drags and drops, and the menus. A sprite with no mouse handlers is
+    left out here, so it gets no event, takes no focus and hides nothing below it
+    (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
+
+    Args:
+        group: The sprites to look in.
+        pos: The position, in the group's screen coordinates.
+
+    Returns:
+        list: The sprites there that take mouse events, in the group's drawing order.
+
+    """
+    touched: list[Any] = pygame.sprite.spritecollide(
+        sprite=MousePointer(pos=pos), group=group, dokill=False
+    )
+    return [sprite for sprite in touched if takes_mouse_events(sprite)]
+
+
+def sprite_taking_the_wheel(scene: object, *, position: tuple[int, int]) -> RootSprite | None:
+    """Find the sprite a turn of the wheel belongs to: the topmost shown one that scrolls.
+
+    A sprite says it scrolls with ``RootSprite.TAKES_MOUSE_WHEEL``. One that does not is looked
+    through, as a click reaches every sprite under it: a game's own pointer sprite, or an effect
+    over the whole screen, would otherwise stop every box from scrolling.
+
+    Args:
+        scene: The scene, or the scene manager, for its active scene.
+        position: The pointer's position.
+
+    Returns:
+        The sprite, or None when the turn is the scene's (or there is no scene).
+
+    """
+    all_sprites = cast('Any', scene).all_sprites
+    if all_sprites is None:
+        return None
+    for sprite in reversed(sprites_under_pointer(group=all_sprites, pos=position)):
+        # A sprite under the pointer may lack the setting: only a RootSprite has it
+        if getattr(sprite, 'TAKES_MOUSE_WHEEL', False) and sprite.visible:
+            return sprite
+    return None
 
 
 def collided_sprites(scene: object, event: HashableEvent, index: int | None = None) -> list[Any]:
@@ -579,14 +666,7 @@ def collided_sprites(scene: object, event: HashableEvent, index: int | None = No
         list: The list of collided sprites.
 
     """
-    mouse = MousePointer(pos=event.pos)
-
-    all_sprites = cast('Any', scene).all_sprites
-    sprites: list[Any] = pygame.sprite.spritecollide(
-        sprite=mouse,
-        group=all_sprites,
-        dokill=False,
-    )
+    sprites = sprites_under_pointer(group=cast('Any', scene).all_sprites, pos=event.pos)
 
     if sprites:
         if index is None:

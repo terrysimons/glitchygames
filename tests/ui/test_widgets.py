@@ -15,6 +15,7 @@ display's pixel format (per-pixel alpha or not) depends on the video driver.
 import importlib
 import pkgutil
 import random
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pygame
@@ -45,6 +46,7 @@ from glitchygames.scenes import Scene
 from glitchygames.sources import advance_frame_clock
 from glitchygames.sprites import Sprite
 from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.testing import regressed_seeds
 from glitchygames.ui import (
     ButtonSprite,
     CheckboxSprite,
@@ -76,7 +78,6 @@ from tests.fonts.font_fixtures import (
     patch_shaping_capabilities,
     surface_pixels,
 )
-from tests.ui import regressed_seeds
 from tests.ui.mouse_capture_support import (
     EMPTY_PLACE,
     WidgetsGame,
@@ -2476,7 +2477,12 @@ class TestMultiLineTextBoxMouseMotion:
         text_box.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, thumb_center))
 
         text_box.on_mouse_motion_event(
-            _mouse_event(pygame.MOUSEMOTION, (thumb_center[0], thumb_center[1] + 60))
+            HashableEvent(
+                pygame.MOUSEMOTION,
+                pos=(thumb_center[0], thumb_center[1] + 60),
+                rel=(0, 60),
+                buttons=(1, 0, 0),
+            )
         )
 
         assert text_box.scroll_offset > 0
@@ -5152,9 +5158,15 @@ class TestEveryWidgetTakesTheWholeMouse:
     @pytest.mark.parametrize('button', MOUSE_BUTTONS.values(), ids=MOUSE_BUTTONS.keys())
     @pytest.mark.parametrize('widget_name', WIDGET_BUILDERS)
     def test_a_press_its_release_and_the_wheel_raise_nothing(self, widget_name, button, mocker):
-        """Real events through the real frame loop: the widget under the pointer gets each."""
+        """Real events through the real frame loop: the widget under the pointer gets each.
+
+        But for a widget that takes the wheel (``TAKES_MOUSE_WHEEL``): a notch's press and release
+        are its turn's, so they reach nobody.
+        """
         from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
 
+        # The pointer is where the events are, as on a real display
+        mocker.patch('pygame.mouse.get_pos', return_value=POINT_OVER_EVERY_WIDGET)
         with golden_game(scene_class=_SceneHandingOverTheWheel, random_seed=1) as manager:
             scene = manager.active_scene
             assert isinstance(scene, _SceneHandingOverTheWheel)
@@ -5178,7 +5190,8 @@ class TestEveryWidgetTakesTheWholeMouse:
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
 
-            assert (press.call_count, release.call_count, wheel.call_count) == (1, 1, 1)
+            clicks = 0 if widget.TAKES_MOUSE_WHEEL and button in {4, 5} else 1
+            assert (press.call_count, release.call_count, wheel.call_count) == (clicks, clicks, 1)
 
 
 def _rgb_on_screen(position):
@@ -5272,6 +5285,10 @@ class TestAWidgetPressedAndLetGoOfElsewhere:
 
 
 POINTER_CAPTURE_INVARIANT = 'pointer_capture_invariant'
+# The seeds that once failed the invariant (glitchygames/testing/regressed_seeds.py)
+SEED_FIXTURES = regressed_seeds.SeedFixtures(
+    directory=Path(__file__).resolve().parent / 'fixtures' / 'regressed_seeds'
+)
 # Each mouse button with its own release handler's name
 RELEASE_HANDLERS = {
     1: 'on_left_mouse_button_up_event',
@@ -5376,14 +5393,12 @@ class TestEveryPressGetsItsReleaseOnce:
         'seed_case',
         [
             pytest.param(case, id=str(case))
-            for case in regressed_seeds.seed_cases(test=POINTER_CAPTURE_INVARIANT, vector='default')
+            for case in SEED_FIXTURES.cases(test=POINTER_CAPTURE_INVARIANT)
         ],
     )
     def test_after_every_run(self, seed_case, request, mocker):
         """A fresh seed each run, then every seed that once failed (a failure reports its seed)."""
-        seed = regressed_seeds.resolve_seed(
-            seed_case, node=request.node, test=POINTER_CAPTURE_INVARIANT, vector='default'
-        )
+        seed = SEED_FIXTURES.resolve(seed_case, node=request.node, test=POINTER_CAPTURE_INVARIANT)
 
         _run_the_pointer_capture_invariant(seed=seed, mocker=mocker)
 

@@ -25,7 +25,9 @@ import pytest
 
 from glitchygames import process
 from glitchygames.process import ErrorOutput, OutputCapture, start_command, stop_command
+from glitchygames.windows_job import WindowsJobError
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
+from tests.connected_child import PLAIN_PYTHON, connected_child, group_exists, running_program
 from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOPPED
 from tests.wait_for_work import WAIT_SECONDS, wait_for_exit, wait_until
 
@@ -765,6 +767,601 @@ class TestEndWithTheParent:
             process.end_with_the_parent()
 
         assert threading.active_count() == threads_before
+
+
+# Starts a child that ends with it, says so, then ends as ENDING says or waits to be ended
+# A tool a test starts its child from. It ends by SIGHUP as a tool whose terminal closes does,
+# whatever this run inherited: start_command passes on an ignored SIGHUP (nohup), and a run on a
+# CI machine may start with it ignored, as the bug record of 2026-12-16 on hand-run tools tells
+STARTER = """\
+import os, signal, sys
+from glitchygames import process
+if hasattr(signal, 'SIGHUP'):
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+process.STOP_GRACE_SECONDS = {grace}
+with open(os.devnull, 'w', encoding='utf-8') as output:
+    child = process.start_command(
+        command=[{python!r}, '-c', {program!r}],
+        environment=os.environ,
+        output=output,
+        options=process.StartOptions(ends_with_this_process=True),
+    )
+print('started', flush=True)
+{ending}
+"""
+ENDS_AT_ONCE = 'print(child.watcher.pid, flush=True); os._exit(0)'
+WAITS_TO_BE_ENDED = 'child.wait()'
+# How long a process that stops its child may take, far above its graces of 0.2 s
+STOP_LIMIT_SECONDS = 20.0
+# Its own child is in its group, and in its job
+WITH_A_GRANDCHILD = """\
+import subprocess, sys
+subprocess.Popen([sys.executable, '-c', {program!r}])
+"""
+# Once told to, stops its child, whatever became of the watcher, and says how the child ended
+STOPS_IT = """\
+sys.stdin.readline()
+{watcher}
+process.stop_command(process=child)
+print(child.returncode, flush=True)
+"""
+
+
+def starter_command(*, program: str, ending: str, grace: float = 10.0) -> list[str]:
+    """Return the command of a process that starts ``program`` to end with it.
+
+    Returns:
+        The command.
+
+    """
+    source = STARTER.format(python=PLAIN_PYTHON, program=program, ending=ending, grace=grace)
+    return [sys.executable, '-c', source]
+
+
+def ended_by(*, starter: subprocess.Popen[str], how: str) -> bool:
+    """Tell whether a process ended by the signal sent it, within ``STOP_LIMIT_SECONDS``.
+
+    On Windows, where ``Popen.kill`` is ``TerminateProcess`` with exit code 1, that code.
+
+    Args:
+        starter: The process, just sent the signal.
+        how: The signal's name (SIGKILL: ``Popen.kill``).
+
+    Returns:
+        True when it ended so.
+
+    """
+    expected = 1 if sys.platform == 'win32' else -getattr(signal, how)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        return starter.wait(timeout=STOP_LIMIT_SECONDS) == expected
+    return False
+
+
+def start_watched(*, program: str, output: IO[str], **options: Any) -> process.WatchedChild:
+    """Start a Python child that ends with this process.
+
+    Returns:
+        The child.
+
+    """
+    child = start_command(
+        command=[PLAIN_PYTHON, '-c', program],
+        environment=os.environ,
+        output=output,
+        options=process.StartOptions(ends_with_this_process=True, **options),
+    )
+    assert isinstance(child, process.WatchedChild)
+    return child
+
+
+class TestAChildThatEndsWithThisProcess:
+    """``StartOptions.ends_with_this_process``, with real processes.
+
+    bugs/2026-12-16-hand-run-tools-leave-their-children-running.md: a killed tool runs no
+    ``finally``, so its child ran on with nobody left to stop it.
+    """
+
+    @pytest.mark.parametrize(
+        'how',
+        [
+            pytest.param('SIGKILL', id='killed'),
+            pytest.param(
+                'SIGTERM',
+                marks=pytest.mark.skipif(sys.platform == 'win32', reason='kills, as above'),
+            ),
+            pytest.param(
+                'SIGHUP', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX')
+            ),
+        ],
+    )
+    def test_it_ends_when_its_starter_is_stopped(self, how):
+        """No signal of these lets the starter clean up. A grandchild ends too."""
+        with connected_child() as child, connected_child() as grandchild:
+            # Started once its parent is in the job, on Windows
+            program = child.program(after=WITH_A_GRANDCHILD.format(program=grandchild.program()))
+            command = starter_command(program=program, ending=WAITS_TO_BE_ENDED)
+            with running_program(command=command) as starter:
+                child.wait_for_its_start()
+                assert starter.stdout is not None
+                assert starter.stdout.readline() == 'started\n'
+                ran_until_then = child.answers()
+                grandchild.wait_for_its_start()
+                ran_until_then = ran_until_then and grandchild.answers()
+                if how == 'SIGKILL':
+                    starter.kill()
+                else:
+                    starter.send_signal(getattr(signal, how))
+                # First the starter's own end: one that ignored the signal would leave its child
+                # running, and the wait below would time out without saying why
+                assert ended_by(starter=starter, how=how), f'the starter did not end by {how}'
+
+                child.wait_for_its_end()
+                grandchild.wait_for_its_end()
+
+        assert ran_until_then
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason='process groups are POSIX')
+    def test_it_ends_when_its_starter_ended_as_it_started(self):
+        """The starter is gone before the child's interpreter has loaded: nothing is missed."""
+        command = starter_command(program='import time; time.sleep(60)', ending=ENDS_AT_ONCE)
+        with running_program(command=command) as starter:
+            assert starter.stdout is not None
+            assert starter.stdout.readline() == 'started\n'
+            group = int(starter.stdout.readline())
+
+            wait_for_exit(child=starter)
+
+            wait_until(lambda: not group_exists(group=group), what='the child being gone')
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no SIGTERM to ignore')
+    def test_one_that_ignores_sigterm_is_killed_after_the_grace(self):
+        with connected_child() as child:
+            command = starter_command(
+                program=child.program(before='signal.signal(signal.SIGTERM, signal.SIG_IGN)'),
+                ending=WAITS_TO_BE_ENDED,
+                grace=0.2,
+            )
+            with running_program(command=command) as starter:
+                child.wait_for_its_start()
+                starter.kill()
+
+                child.wait_for_its_end()
+
+    def test_stopping_it_leaves_nothing(self, tmp_path):
+        """A tool that ends normally: the child runs until it is stopped. A second stop is none."""
+        with connected_child() as child, (tmp_path / 'output').open('w', encoding='utf-8') as out:
+            running = start_watched(program=child.program(), output=out)
+            child.wait_for_its_start()
+            ran_until_then = child.answers()
+
+            stop_command(process=running)
+            stop_command(process=running)
+
+            child.wait_for_its_end()
+
+        assert ran_until_then
+        assert running.returncode not in {None, 0}
+
+    def test_one_that_ended_keeps_its_status_and_what_it_left_is_stopped(self, tmp_path):
+        with (
+            connected_child() as grandchild,
+            (tmp_path / 'output').open('w', encoding='utf-8') as output,
+        ):
+            source = (
+                'import sys; sys.stdin.read()\n'
+                + WITH_A_GRANDCHILD.format(program=grandchild.program())
+                + 'sys.exit(3)'
+            )
+            running = start_watched(program=source, output=output, input_piped=True)
+            # It is in the job by now, on Windows
+            assert running.stdin is not None
+            running.stdin.close()
+            grandchild.wait_for_its_start()
+            wait_for_exit(child=running)
+            left_running = grandchild.answers()
+
+            stop_command(process=running)
+
+            grandchild.wait_for_its_end()
+
+        assert left_running
+        assert running.returncode == 3
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no watcher to lose')
+    def test_a_watcher_that_dies_stops_nothing(self, tmp_path):
+        """The child runs on, and is stopped with its group as ever."""
+        with connected_child() as child, (tmp_path / 'output').open('w', encoding='utf-8') as out:
+            running = start_watched(program=child.program(), output=out)
+            child.wait_for_its_start()
+            assert running.watcher is not None
+            running.watcher.kill()
+            # Not reaped: its process id must stay its own until the stop
+            os.waitid(os.P_PID, running.watcher.pid, os.WEXITED | os.WNOWAIT)
+            ran_on = child.answers()
+
+            stop_command(process=running)
+
+            child.wait_for_its_end()
+
+        assert ran_on
+        assert running.returncode == -signal.SIGTERM
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no process groups to leave')
+    @pytest.mark.parametrize(
+        'watcher',
+        [
+            pytest.param('', id='a-watcher'),
+            pytest.param(
+                'child.watcher.kill()\nos.waitid(os.P_PID, child.watcher.pid, '
+                'os.WEXITED | os.WNOWAIT)',
+                id='a-dead-watcher',
+            ),
+            pytest.param('child.watcher.kill()\nchild.watcher.wait()', id='a-reaped-watcher'),
+        ],
+    )
+    @pytest.mark.parametrize('deaf', [False, True], ids=['ends-at-sigterm', 'ignores-sigterm'])
+    @pytest.mark.parametrize(
+        'leaves', ['', 'os.setsid()', 'os.setpgid(0, 0)'], ids=['stays', 'setsid', 'setpgid']
+    )
+    def test_the_child_has_ended_once_it_is_stopped(self, watcher, deaf, leaves):
+        """Wherever its group and whatever its watcher: the stop neither hangs nor misses it.
+
+        In a process of its own, so that a stop that hangs fails this test and not the run.
+        """
+        deafness = 'signal.signal(signal.SIGTERM, signal.SIG_IGN)' if deaf else ''
+        with connected_child() as child:
+            command = starter_command(
+                program=child.program(before=f'{leaves}\n{deafness}'),
+                ending=STOPS_IT.format(watcher=watcher),
+                grace=0.2,
+            )
+            with running_program(command=command, input_piped=True) as starter:
+                child.wait_for_its_start()
+                output, _errors = starter.communicate(input='stop it\n', timeout=STOP_LIMIT_SECONDS)
+
+                assert output == f'started\n{-SIGKILL_NUMBER if deaf else -signal.SIGTERM}\n'
+                child.wait_for_its_end()
+
+    def test_its_standard_input_is_this_processs_neither_by_default_nor_piped(self):
+        """A read from the terminal would suspend it: its group is never the foreground one.
+
+        Its starter has something to read, so a child that shared it would take it.
+        """
+        source = STARTER.format(
+            python=PLAIN_PYTHON,
+            program="import sys; sys.exit(0 if sys.stdin.read() == '' else 3)",
+            grace=10.0,
+            ending='status = child.wait()\nprocess.stop_command(process=child)\nsys.exit(status)',
+        )
+
+        completed = process.run_command(
+            command=[sys.executable, '-c', source],
+            environment=os.environ,
+            timeout_seconds=WAIT_SECONDS,
+            input_text='not for the child',
+            capture_output=OutputCapture.TOGETHER,
+        )
+
+        assert completed.returncode == 0, completed.stdout
+
+    def test_its_standard_input_can_be_piped(self, tmp_path):
+        """What this process writes is what it reads."""
+        output_path = tmp_path / 'output'
+        read_it_all = 'import sys; print(repr(sys.stdin.read()))'
+        with output_path.open('w', encoding='utf-8') as output:
+            piped = start_watched(program=read_it_all, output=output, input_piped=True)
+            assert piped.stdin is not None
+            piped.stdin.write('asked')
+            piped.stdin.close()
+            wait_for_exit(child=piped)
+            stop_command(process=piped)
+
+        assert output_path.read_text(encoding='utf-8').splitlines() == ["'asked'"]
+
+    def test_a_command_that_is_not_there_leaves_nothing(self, tmp_path):
+        """The harness fails a test that leaves the watcher (tests/child_process_guard.py)."""
+        with (
+            (tmp_path / 'output').open('w', encoding='utf-8') as output,
+            pytest.raises(FileNotFoundError),
+        ):
+            start_command(
+                command=[str(tmp_path / 'not-there')],
+                environment=os.environ,
+                output=output,
+                options=process.StartOptions(ends_with_this_process=True),
+            )
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no watcher')
+    def test_no_child_starts_without_its_watcher(self, tmp_path, mocker):
+        mocker.patch.object(process, 'WATCHER_MODULE', 'glitchygames.not_there')
+        started = mocker.spy(process, 'WatchedChild')
+
+        with (
+            (tmp_path / 'output').open('w', encoding='utf-8') as output,
+            pytest.raises(
+                process.ChildWatcherError, match=r'No module named glitchygames\.not_there'
+            ),
+        ):
+            start_watched(program='pass', output=output)
+
+        started.assert_not_called()
+
+
+class StandInWatchedChild(process.WatchedChild):
+    """A child that was never started: it runs until it is signalled, terminated or killed."""
+
+    # Its exit status when it has ended by the first look, None when it runs
+    ends_at_once_with: int | None = None
+
+    def __init__(self, command, **settings):
+        """Start nothing, unless the command is the one that is not there.
+
+        Raises:
+            FileNotFoundError: For that command.
+
+        """
+        self.returncode = None
+        self.stdin = self.stdout = self.stderr = None
+        if command == ['not-there']:
+            raise FileNotFoundError
+        self.pid = 4343
+        self.refuses_the_kill = False
+        self.signals = []
+        self.process_group = settings['process_group']
+
+    def poll(self):
+        """Return its exit status, None while it runs."""
+        if self.returncode is None:
+            self.returncode = self.ends_at_once_with
+        return self.returncode
+
+    def wait(self, timeout=None):
+        """End, as it was signalled before each wait, unless it can't be.
+
+        Returns:
+            Its exit status.
+
+        Raises:
+            TimeoutExpired: If it runs on.
+
+        """
+        if timeout is not None and (
+            self.refuses_the_kill
+            or (self.ends_at_once_with is None and timeout == process.ENDING_SECONDS)
+        ):
+            raise process.TimeoutExpired(cmd='game', timeout=timeout)
+        if self.poll() is None:
+            self.returncode = -15
+        return self.returncode
+
+    def send_signal(self, sig):
+        """Take a signal sent to it alone."""
+        self.signals.append(sig)
+
+    def terminate(self):
+        """End at the next wait."""
+
+    def kill(self):
+        """End at the next wait."""
+
+
+class TestAChildThatEndsWithThisProcessOnEveryPlatform:
+    """Each platform's own steps, with stand-ins, so each CI host runs the other's too."""
+
+    @pytest.fixture(autouse=True)
+    def stand_in_child(self, mocker):
+        mocker.patch.object(process, 'WatchedChild', StandInWatchedChild)
+
+    def start(self, *, command: str = 'game') -> StandInWatchedChild:
+        """Start the stand-in, its output to the null device.
+
+        Returns:
+            The child.
+
+        """
+        with Path(os.devnull).open('w', encoding='utf-8') as output:
+            child = start_command(
+                command=[command],
+                environment={},
+                output=output,
+                options=process.StartOptions(ends_with_this_process=True),
+            )
+        assert isinstance(child, StandInWatchedChild)
+        return child
+
+    @pytest.fixture
+    def job(self, mocker):
+        """Windows, with a stand-in for its job.
+
+        Returns:
+            The job.
+
+        """
+        mocker.patch.object(process.sys, 'platform', 'win32')
+        return mocker.patch.object(process, 'KillOnCloseJob').return_value
+
+    def test_on_windows_it_is_in_a_job_until_it_is_stopped(self, job):
+        child = self.start()
+        closed_while_it_ran = job.close.called
+        stop_command(process=child)
+
+        job.add.assert_called_once_with(process_id=4343)
+        assert child.process_group is None
+        assert not closed_while_it_ran
+        job.close.assert_called_once_with()
+        assert child.returncode is not None
+
+    def test_on_windows_a_job_that_refuses_it_is_closed_and_it_is_ended(self, job):
+        job.add.side_effect = WindowsJobError('refused')
+
+        with pytest.raises(WindowsJobError):
+            self.start()
+
+        job.close.assert_called_once_with()
+
+    def test_on_windows_one_that_ended_before_the_job_keeps_its_status(self, job, mocker):
+        """Windows takes no ended process into a job; there is nothing left to end."""
+        job.add.side_effect = WindowsJobError('refused')
+        mocker.patch.object(StandInWatchedChild, 'ends_at_once_with', 3)
+
+        child = self.start()
+        stop_command(process=child)
+
+        assert child.returncode == 3
+        job.close.assert_called_once_with()
+
+    def test_on_windows_a_command_that_is_not_there_closes_the_job(self, job):
+        with pytest.raises(FileNotFoundError):
+            self.start(command='not-there')
+
+        job.close.assert_called_once_with()
+
+    @pytest.fixture
+    def group(self, mocker):
+        """POSIX, with a stand-in watcher whose group is gone once it is reaped.
+
+        Returns:
+            Each signal its group was sent.
+
+        """
+        mocker.patch.object(process.sys, 'platform', 'linux')
+        mocker.patch.object(
+            process,
+            'signal',
+            SimpleNamespace(
+                SIGTERM=signal.SIGTERM,
+                SIGKILL=SIGKILL_NUMBER,
+                SIG_IGN=signal.SIG_IGN,
+                getsignal=lambda _number: signal.SIG_DFL,
+            ),
+        )
+        watcher = mocker.Mock(
+            pid=4242,
+            returncode=None,
+            stdin=io.StringIO(),
+            stdout=io.StringIO('ready\n'),
+            stderr=io.StringIO(),
+        )
+
+        def reap() -> int:
+            watcher.returncode = -SIGKILL_NUMBER
+            return watcher.returncode
+
+        watcher.wait.side_effect = reap
+        mocker.patch.object(process.subprocess, 'Popen', return_value=watcher)
+        sent = []
+
+        def send(group, number):
+            assert group == watcher.pid
+            sent.append(number)
+            if watcher.returncode is not None:
+                raise ProcessLookupError
+
+        mocker.patch.object(process.os, 'killpg', create=True, side_effect=send)
+        self.group_of_the_child = mocker.patch.object(
+            process.os, 'getpgid', create=True, return_value=4242
+        )
+        self.watcher = watcher
+        return sent
+
+    def test_on_posix_it_is_stopped_with_its_watchers_group(self, group):
+        """Asked, killed with the watcher, and looked at once the watcher is reaped."""
+        child = self.start()
+        told = self.watcher.stdin.getvalue()
+        sent_while_it_ran = list(group)
+        stop_command(process=child)
+        sent = list(group)
+        stop_command(process=child)
+
+        assert child.process_group == 4242
+        assert told == '4343\n'
+        assert sent_while_it_ran == []
+        # The last is a look, which reaches nobody: the id is free once the watcher is reaped
+        assert sent == [signal.SIGTERM, SIGKILL_NUMBER, 0]
+        assert child.signals == []
+        # Its group's id may be another's by now
+        assert group == sent
+
+    def test_on_posix_one_that_ended_is_not_asked(self, group):
+        child = self.start()
+        child.returncode = 0
+
+        stop_command(process=child)
+
+        assert group == [SIGKILL_NUMBER, 0]
+
+    @pytest.mark.parametrize('answer', [{'return_value': 77}, {'side_effect': ProcessLookupError}])
+    def test_on_posix_one_outside_the_group_is_asked_itself(self, group, answer):
+        """As one that left it, or that is ending, when macOS no longer knows its group."""
+        child = self.start()
+        self.group_of_the_child.configure_mock(**answer)
+
+        stop_command(process=child)
+
+        assert child.signals == [signal.SIGTERM]
+        assert group == [signal.SIGTERM, SIGKILL_NUMBER, 0]
+
+    def test_on_posix_a_reaped_watchers_group_is_signalled_only_while_the_child_is_in_it(
+        self, group
+    ):
+        """The child holds the group's id then. Without it the id may be another's."""
+        child = self.start()
+        self.watcher.returncode = -SIGKILL_NUMBER
+        self.group_of_the_child.return_value = 77
+
+        stop_command(process=child)
+
+        assert child.signals == [signal.SIGTERM]
+        assert child.returncode is not None
+        assert group == []
+
+    def test_on_posix_each_signal_is_sent_once_and_each_waited_for_once(self, group, mocker):
+        """A first signal that is SIGTERM is not sent again a grace later: one grace, then the kill.
+
+        A pytest run takes a second signal as a wish to skip its cleanup.
+        """
+        child = self.start()
+
+        def wait(timeout: float):
+            if SIGKILL_NUMBER not in group:
+                raise process.TimeoutExpired(cmd='game', timeout=timeout)
+            child.returncode = -SIGKILL_NUMBER
+            return child.returncode
+
+        waits = mocker.patch.object(child, 'wait', side_effect=wait)
+
+        stop_command(process=child, first_signal=signal.SIGTERM)
+
+        assert group == [signal.SIGTERM, SIGKILL_NUMBER, SIGKILL_NUMBER, 0]
+        assert child.signals == [SIGKILL_NUMBER]
+        assert waits.call_count == 2
+
+    def test_on_posix_one_that_cannot_be_killed_is_an_error_not_a_hang(self, group):
+        """A program running as another user, for one, whose signals are refused."""
+        child = self.start()
+        child.refuses_the_kill = True
+
+        with pytest.raises(process.ProcessGroupSurvivedError, match='4343'):
+            stop_command(process=child, first_signal=SIGKILL_NUMBER)
+
+        assert SIGKILL_NUMBER in child.signals
+        assert group[0] == SIGKILL_NUMBER
+
+    def test_on_posix_a_command_that_is_not_there_ends_the_watcher(self, group):
+        with pytest.raises(FileNotFoundError):
+            self.start(command='not-there')
+
+        assert group == [SIGKILL_NUMBER]
+        assert self.watcher.returncode is not None
+
+    def test_on_posix_a_watcher_that_is_not_ready_is_an_error(self, group):
+        self.watcher.stdout = io.StringIO()
+        self.watcher.stderr = io.StringIO('why')
+
+        with pytest.raises(process.ChildWatcherError, match='why'):
+            self.start()
+
+        assert group == [SIGKILL_NUMBER]
 
 
 class StandInGroup:

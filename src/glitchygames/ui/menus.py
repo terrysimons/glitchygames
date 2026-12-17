@@ -12,7 +12,7 @@ import pygame
 
 from glitchygames import events
 from glitchygames.color import WHITE
-from glitchygames.events.mouse import MousePointer
+from glitchygames.events.mouse import MousePointer, sprites_under_pointer
 from glitchygames.recording import post_event
 from glitchygames.sprites import (
     BitmappySprite,
@@ -249,11 +249,7 @@ class MenuBar(FocusableSingletonBitmappySprite):
         # Figure out which item was entered.
         mouse = MousePointer(pos=event.pos)
 
-        collided_sprites = pygame.sprite.spritecollide(
-            sprite=mouse,
-            group=self.all_sprites,
-            dokill=False,
-        )
+        collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for collided_sprite in collided_sprites:
             # Click the menu item.
@@ -281,11 +277,7 @@ class MenuBar(FocusableSingletonBitmappySprite):
         # Figure out which item was entered.
         mouse = MousePointer(pos=event.pos)
 
-        collided_sprites = pygame.sprite.spritecollide(
-            sprite=mouse,
-            group=self.all_sprites,
-            dokill=False,
-        )
+        collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for collided_sprite in collided_sprites:
             # Click the menu item.
@@ -313,7 +305,7 @@ class MenuBar(FocusableSingletonBitmappySprite):
         # Figure out which item was clicked.
         mouse = MousePointer(pos=event.pos)
 
-        sprites = pygame.sprite.spritecollide(sprite=mouse, group=self.all_sprites, dokill=False)
+        sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for sprite in sprites:
             # Click the menu item.
@@ -337,7 +329,7 @@ class MenuBar(FocusableSingletonBitmappySprite):
         """
         mouse = MousePointer(pos=event.pos)
 
-        sprites = pygame.sprite.spritecollide(sprite=mouse, group=self.all_sprites, dokill=False)
+        sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for sprite in sprites:
             # Click the menu item.
@@ -721,11 +713,7 @@ class MenuItem(BitmappySprite):
         """
         mouse = MousePointer(pos=event.pos)
 
-        collided_sprites = pygame.sprite.spritecollide(
-            sprite=mouse,
-            group=self.all_sprites,
-            dokill=False,
-        )
+        collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for collided_sprite in collided_sprites:
             if collided_sprite.name in self.menu_items:
@@ -756,11 +744,7 @@ class MenuItem(BitmappySprite):
         # Figure out which item was entered.
         mouse = MousePointer(pos=event.pos)
 
-        collided_sprites = pygame.sprite.spritecollide(
-            sprite=mouse,
-            group=self.all_sprites,
-            dokill=False,
-        )
+        collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for collided_sprite in collided_sprites:
             # Click the menu item.
@@ -791,11 +775,7 @@ class MenuItem(BitmappySprite):
         # Figure out which item was entered.
         mouse = MousePointer(pos=event.pos)
 
-        collided_sprites = pygame.sprite.spritecollide(
-            sprite=mouse,
-            group=self.all_sprites,
-            dokill=False,
-        )
+        collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for collided_sprite in collided_sprites:
             # Click the menu item.
@@ -848,7 +828,7 @@ class MenuItem(BitmappySprite):
 
         self.log.debug('Process MOUSE UP %s at %s', event, mouse)
 
-        sprites = pygame.sprite.spritecollide(sprite=mouse, group=self.all_sprites, dokill=False)
+        sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for sprite in sprites:
             # Click the menu item.
@@ -918,11 +898,7 @@ class MenuItem(BitmappySprite):
         # Figure out which item was clicked.
         mouse = MousePointer(pos=event.pos)
 
-        collided_sprites = pygame.sprite.spritecollide(
-            sprite=mouse,
-            group=self.all_sprites,
-            dokill=False,
-        )
+        collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for collided_sprite in collided_sprites:
             # Click the menu item.

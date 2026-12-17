@@ -198,12 +198,18 @@ bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
   streams names its own destination (`output`: a file or None for a pipe; `errors`: merged into
   standard output, a pipe, or `ErrorOutput.TO_FILE` with `StartOptions.error_file`;
   `StartOptions`: a piped input and a working directory), so a child it talks to over pipes
-  (scripts/ai_behaviour/paired.py's workers) starts the same way. `run_command`'s child keeps
+  (scripts/ai_behaviour/paired.py's workers) starts the same way. With
+  `StartOptions(ends_with_this_process=True)` the child also ends when its starter is killed
+  (`process.WatchedChild`). `run_command`'s child keeps
   what its caller ignores (`nohup`): it shares the caller's group and terminal.
 - The harness's session start stops the run, once and before any test (under xdist, before any
   worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the
   usual launch and the one to use: run the suite, a gate or a nox session in the foreground or with
   the tool's own background mode (Claude Code's `run_in_background`), never with `&` or `& disown`.
+- SIGHUP is only noted: the session's start writes, once, whether the run started with it ignored
+  (as under `nohup`), at its default or handled. Every child keeps an ignored SIGHUP, so a test
+  that ends a child with SIGHUP puts it at the default in that child itself (`tests/test_process.py`'s
+  starter; bugs/2026-12-16-hand-run-tools-leave-their-children-running.md).
 - The three tests that stop a child with SIGINT (`test_command_crash_boundary.py`,
   `test_driver_comparison.py`'s `TestStoppingTheNativeRun`, and
   `test_reproduce_orphaned_test_processes.py`'s `TestTrials`) also run with SIGINT ignored where

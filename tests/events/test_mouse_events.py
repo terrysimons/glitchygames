@@ -31,9 +31,11 @@ from glitchygames.events.mouse import (
     MouseEventManager,
     MousePointer,
     collided_sprites,
+    sprite_taking_the_wheel,
 )
+from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.scenes import Scene, SceneManager
-from glitchygames.sprites import AnimatedSprite
+from glitchygames.sprites import AnimatedSprite, Sprite
 
 # The button press a drag or drop handler is given as its trigger
 DRAG_TRIGGER = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
@@ -899,10 +901,9 @@ class TestMouseEventProxyMotionWithCollision:
         assert manager.proxies[0].previous_focus is sprite
 
     def test_a_sprite_without_mouse_handlers_under_the_pointer_is_left_alone(self, mouse_scene):
-        """A plain pygame sprite in a scene (a replay's ghost is one) gets no call it lacks.
+        """A plain pygame sprite in a scene (a replay's ghost is one) gets no call and no focus.
 
-        The focus still follows the pointer, as for any sprite: only the missing handlers are
-        not called, as the scene's click dispatch already skips them.
+        bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md.
         """
         sprite = pygame.sprite.DirtySprite(mouse_scene.all_sprites)
         sprite.image = pygame.Surface((20, 20))
@@ -912,12 +913,50 @@ class TestMouseEventProxyMotionWithCollision:
         manager.on_mouse_motion_event(
             MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
         )
-        assert manager.proxies[0].current_focus is sprite
+        assert manager.proxies[0].current_focus is None
         manager.on_mouse_motion_event(
             MouseMotionEvent(pygame.MOUSEMOTION, pos=(300, 300), rel=(1, 1), buttons=(0, 0, 0))
         )
 
         assert manager.proxies[0].current_focus is None
+
+    def test_a_sprite_without_mouse_handlers_leaves_the_focus_to_the_one_below(self, mouse_scene):
+        """A ghost moving over a widget takes neither the focus nor the motion from it."""
+        widget = RecordingSprite(rect=pygame.Rect(90, 90, 20, 20))
+        mouse_scene.all_sprites.add(widget)
+        manager = MouseEventManager(game=mouse_scene)
+        motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
+        manager.on_mouse_motion_event(motion)
+        calls_before = len(widget.received)
+
+        cover = pygame.sprite.DirtySprite()
+        cover.image = pygame.Surface((20, 20))
+        cover.rect = pygame.Rect(90, 90, 20, 20)
+        mouse_scene.all_sprites.add(cover, layer=1)
+        manager.on_mouse_motion_event(motion)
+
+        assert manager.proxies[0].current_focus is widget
+        assert widget.received[calls_before:] == [('motion', motion)]
+
+    def test_a_sprite_with_only_some_mouse_handlers_is_not_called_for_the_rest(self, mouse_scene):
+        """It takes the press it handles, and the focus without a handler for it."""
+
+        class PressOnlySprite(pygame.sprite.DirtySprite):
+            """Handles the left press, and nothing else."""
+
+            def on_left_mouse_button_down_event(self, event):
+                """Take the press."""
+
+        sprite = PressOnlySprite(mouse_scene.all_sprites)
+        sprite.image = pygame.Surface((20, 20))
+        sprite.rect = pygame.Rect(90, 90, 20, 20)
+        manager = MouseEventManager(game=mouse_scene)
+
+        manager.on_mouse_motion_event(
+            MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
+        )
+
+        assert manager.proxies[0].current_focus is sprite
 
 
 # ---------------------------------------------------------------------------
@@ -1704,6 +1743,16 @@ class TestASceneThatTakesNoNotchAsAClick:
             ('release', MOUSE_BUTTON_LEFT),
         ]
 
+    @pytest.mark.parametrize('event_type', [pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP])
+    def test_without_a_scene_the_scene_manager_withholds_no_notch(self, mocker, event_type):
+        """Neither half: there is no scene to keep one from, nor a sprite to give it to."""
+        manager = SceneManager()
+        mocker.patch.object(manager, 'active_scene', new=None)
+
+        notch = _button_event(event_type, button=MOUSE_WHEEL_SCROLL_UP)
+
+        assert manager.withholds_wheel_notch(event=notch) is False
+
     def test_the_scene_manager_answers_for_its_active_scene(self, mocker):
         """The mouse manager's game is the scene manager: without a scene a notch is a click."""
         manager = SceneManager()
@@ -1713,3 +1762,122 @@ class TestASceneThatTakesNoNotchAsAClick:
         assert manager.takes_wheel_notches_as_clicks() is True
         manager.active_scene = NotchIgnoringScene()
         assert manager.takes_wheel_notches_as_clicks() is False
+
+
+class ScrollingSprite(Sprite):
+    """A sprite that scrolls, and records the turns it is given."""
+
+    TAKES_MOUSE_WHEEL = True
+
+    def __init__(self, *, groups):
+        """Cover (100, 100) to (150, 150), with nothing received yet."""
+        super().__init__(x=100, y=100, width=50, height=50, groups=groups)
+        self.received = []
+
+    def on_mouse_wheel_event(self, event):
+        """Record the turn."""
+        self.received.append(event)
+
+
+class TestTheWheelGoesToTheSpriteThatScrolls:
+    """A turn is the topmost shown scrolling sprite's under the pointer, or else the scene's."""
+
+    TURN = MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1, flipped=False)
+
+    @pytest.fixture(autouse=True)
+    def _pointer_over_the_sprites(self):
+        """Put the pointer, as the frame polled it, over every sprite here."""
+        self._move_the_pointer((110, 110))
+
+    @staticmethod
+    def _move_the_pointer(position):
+        set_current_input(
+            snapshot=InputSnapshot(
+                pressed_scancodes=frozenset(),
+                modifiers=0,
+                mouse_position=position,
+                mouse_buttons=(False, False, False),
+                mouse_focused=True,
+            )
+        )
+
+    def test_the_sprite_gets_the_turn_and_the_scene_does_not(self, mouse_scene):
+        sprite = ScrollingSprite(groups=mouse_scene.all_sprites)
+
+        MouseEventManager(game=mouse_scene).on_mouse_wheel_event(self.TURN)
+
+        assert sprite.received == [self.TURN]
+        assert mouse_scene.handler_calls == []
+
+    def test_a_pointer_beside_the_sprite_gives_the_scene_the_turn(self, mouse_scene):
+        sprite = ScrollingSprite(groups=mouse_scene.all_sprites)
+        self._move_the_pointer((99, 110))
+
+        MouseEventManager(game=mouse_scene).on_mouse_wheel_event(self.TURN)
+
+        assert sprite.received == []
+        assert mouse_scene.handler_calls == [('on_mouse_wheel_event', (self.TURN,))]
+
+    def test_only_the_topmost_of_two_gets_it_and_a_hidden_one_is_passed_over(self, mouse_scene):
+        lower, upper = (ScrollingSprite(groups=mouse_scene.all_sprites) for _ in range(2))
+        manager = MouseEventManager(game=mouse_scene)
+
+        manager.on_mouse_wheel_event(self.TURN)
+        assert (lower.received, upper.received) == ([], [self.TURN])
+
+        upper.visible = 0
+        manager.on_mouse_wheel_event(self.TURN)
+        assert (lower.received, upper.received) == ([self.TURN], [self.TURN])
+
+    def test_sprites_that_do_not_scroll_are_looked_through(self, mouse_scene):
+        """A game's own pointer sprite over the box, or a plain pygame sprite."""
+        sprite = ScrollingSprite(groups=mouse_scene.all_sprites)
+        Sprite(x=100, y=100, width=50, height=50, groups=mouse_scene.all_sprites)
+        mouse_scene.all_sprites.add(RecordingSprite(rect=pygame.Rect(100, 100, 50, 50)))
+
+        MouseEventManager(game=mouse_scene).on_mouse_wheel_event(self.TURN)
+
+        assert sprite.received == [self.TURN]
+
+    @pytest.mark.parametrize(
+        ('button', 'handler_name'),
+        [
+            pytest.param(MOUSE_WHEEL_SCROLL_UP, 'on_mouse_scroll_up_event', id='up'),
+            pytest.param(MOUSE_WHEEL_SCROLL_DOWN, 'on_mouse_scroll_down_event', id='down'),
+        ],
+    )
+    def test_the_same_notch_as_a_button_is_none_of_the_scenes(
+        self, mouse_scene, button, handler_name
+    ):
+        """Neither its press nor its release: the notch is the sprite's, and moves no focus.
+
+        Both halves of a notch go by the frame's pointer, as the turn has no position of its own.
+        The press's own position is the other side of the sprite's edge here: one notch must not
+        reach the sprite and the scene both, nor neither.
+        """
+        ScrollingSprite(groups=mouse_scene.all_sprites)
+        manager = MouseEventManager(game=mouse_scene)
+
+        manager.on_mouse_button_down_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=button, pos=(99, 110))
+        )
+        manager.on_mouse_button_up_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, button=button, pos=(99, 110))
+        )
+        assert mouse_scene.called_handler_names() == []
+
+        self._move_the_pointer((99, 110))
+        manager.on_mouse_button_down_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=button, pos=(110, 110))
+        )
+        manager.on_mouse_button_up_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, button=button, pos=(110, 110))
+        )
+        assert mouse_scene.called_handler_names() == [
+            'on_mouse_button_down_event',
+            handler_name,
+            'on_mouse_button_up_event',
+        ]
+
+    def test_without_a_scene_there_is_no_sprite(self):
+        assert sprite_taking_the_wheel(SceneManager(), position=(110, 110)) is None

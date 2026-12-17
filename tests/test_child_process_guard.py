@@ -258,6 +258,20 @@ class TestChildProcessGuard:
         assert [process.pid for process in leftovers] == [child.pid]
         assert zombie_pid not in [process.pid for process in leftovers]
 
+    def test_a_child_in_another_childs_group_does_not_lead_one(self):
+        """Nothing is looked for in a group of its pid's number: it has none."""
+        guard = ChildProcessGuard()
+        guard.start_recording()
+        leader = subprocess.Popen(['/bin/sleep', '60'], process_group=0)
+        try:
+            member = subprocess.Popen(['/bin/sleep', '60'], process_group=leader.pid)
+            leads_group = [child.leads_group for child in guard.children]
+        finally:
+            leftovers = guard.stop_leftovers()
+
+        assert leads_group == [True, False]
+        assert {process.pid for process in leftovers} == {leader.pid, member.pid}
+
     def test_a_multiprocessing_worker_left_running_is_stopped_and_named(self):
         """``multiprocessing`` starts it without ``subprocess``, so no ``Popen`` is seen."""
         spawn = multiprocessing.get_context('spawn')

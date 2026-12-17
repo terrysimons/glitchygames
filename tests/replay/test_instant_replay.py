@@ -44,7 +44,7 @@ from glitchygames.recording import (
     post_input_event,
 )
 from glitchygames.replay.driver import ReplaySources
-from glitchygames.replay.ghosts import GhostRecorder
+from glitchygames.replay.ghosts import GhostRecorder, GhostSample, GhostSprite, GhostTrack
 from glitchygames.replay.playback import (
     INSTANT_PLAYBACK,
     PlaybackOptions,
@@ -96,6 +96,7 @@ if TYPE_CHECKING:
         JoyButtonEvent,
         KeyEvent,
         MouseButtonEvent,
+        MouseMotionEvent,
     )
     from glitchygames.replay.playback import PlaybackEndReason, PlaybackSources
 
@@ -138,6 +139,9 @@ SHOWN_FRAMES = 10
 MATCHED_LIVE_FRAMES = 20
 # A budget the live frames are past
 REFUSING_BUDGET_FRAMES = 5
+# A point under GhostShowingScene's ghost, and one over nothing
+GHOST_POINT = (300, 200)
+EMPTY_POINT = (5, 5)
 # InstantGoalScene asks for an instant replay on this tick; a later one shows this many frames
 GOAL_TICK = 6
 SHOWN_FRAMES_AFTER_GOAL = 3
@@ -381,6 +385,56 @@ class GhostRecordingScene(InstantCountingScene):
         """Start recording this scene's world sprite."""
         super().setup()
         GhostRecordingScene.recorders.append(GhostRecorder(sprite=self.world_sprite, scene=self))
+
+
+class GhostShowingScene(InstantCountingScene):
+    """Shows a ghost standing still from every setup(), as a time-trial scene adds its own."""
+
+    @override
+    def setup(self: Self) -> None:
+        """Add the ghost, over GHOST_POINT."""
+        super().setup()
+        sample = GhostSample(
+            game_seconds=0.0,
+            world_x=GHOST_POINT[0] - 20.0,
+            world_y=GHOST_POINT[1] - 20.0,
+            appearance={},
+            visible=True,
+        )
+        self.ghost = GhostSprite(
+            track=GhostTrack(samples=(sample,)),
+            image_for=lambda _sample: pygame.Surface((40, 40)),
+        )
+        self.ghost.scene = self
+        self.all_sprites.add(self.ghost)
+
+    @override
+    def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:
+        """Ignore the motion."""
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Ignore the generic release."""
+
+
+def mouse_button(*, event_type: int, button: int, pos: tuple[int, int]) -> pygame.event.Event:
+    """Return a mouse button's press or release, to post.
+
+    Returns:
+        The event.
+
+    """
+    return pygame.event.Event(event_type, pos=pos, button=button)
+
+
+def mouse_motion(*, pos: tuple[int, int]) -> pygame.event.Event:
+    """Return a mouse motion, to post.
+
+    Returns:
+        The event.
+
+    """
+    return pygame.event.Event(pygame.MOUSEMOTION, pos=pos, rel=(1, 1), buttons=(1, 0, 0))
 
 
 class FrameCountingSupervisor:
@@ -2265,6 +2319,61 @@ class TestSupervisorsInAScope:
         assert live_game_seconds[-1] == pytest.approx(live_game_time)
         # Every live frame but none of the scope's
         assert len(live_track.samples) == INSTANT_LIVE_FRAMES + 2
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('button', [1, 2, 3])
+    @pytest.mark.parametrize('pressed_at', [GHOST_POINT, EMPTY_POINT], ids=['ghost', 'empty'])
+    def test_the_mouse_over_a_ghost_neither_ends_the_game_nor_its_replay(self, pressed_at, button):
+        """Pressed, dragged over the ghost and let go there: live, and in the instant replay.
+
+        bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md.
+        """
+        with running_scene(GhostShowingScene) as manager:
+            step(manager, frames=3)
+            live_scene = manager.active_scene
+            assert isinstance(live_scene, GhostShowingScene)
+            assert required(live_scene.ghost.rect, what='its rect').collidepoint(GHOST_POINT)
+            step(
+                manager,
+                mouse_button(event_type=pygame.MOUSEBUTTONDOWN, button=button, pos=pressed_at),
+            )
+            step(manager, mouse_motion(pos=GHOST_POINT))
+            step(
+                manager,
+                mouse_button(event_type=pygame.MOUSEBUTTONUP, button=button, pos=GHOST_POINT),
+            )
+            step(manager, frames=3)
+            assert manager.instant_replay()
+            step(manager)
+            assert manager.playback_session is not None
+            step_until_the_scope_ends(manager=manager, stepper=step)
+            outcome = required(manager.last_playback_outcome, what='the outcome')
+        assert outcome.reason == 'end_of_recording'
+
+    @pytest.mark.draws_frames
+    def test_a_button_let_go_over_a_ghost_during_the_replay_reaches_the_live_game(self):
+        """The release is held while the replay plays, then given to the live scene, ghost and all.
+
+        The player needs no click on the ghost: a button held as the replay starts is enough.
+        """
+        with running_scene(GhostShowingScene) as manager:
+            step(manager, frames=3)
+            live_scene = manager.active_scene
+            step(
+                manager,
+                mouse_button(event_type=pygame.MOUSEBUTTONDOWN, button=1, pos=EMPTY_POINT),
+            )
+            step(manager, frames=3)
+            assert manager.instant_replay()
+            step(manager)
+            assert manager.playback_session is not None
+            step(
+                manager,
+                mouse_button(event_type=pygame.MOUSEBUTTONUP, button=1, pos=GHOST_POINT),
+            )
+            step_until_the_scope_ends(manager=manager, stepper=step)
+            step(manager, frames=2)
+            assert manager.active_scene is live_scene
 
     @pytest.mark.draws_frames
     def test_a_supervisor_a_live_supervisor_adds_during_a_scope_stays(self):

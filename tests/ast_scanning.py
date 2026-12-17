@@ -22,6 +22,10 @@ loads with it, since ``from package import Name`` at a module's top runs it at o
 (``STARTERS_BY_RECEIVER``, ``STARTERS_BY_BARE_NAME``) by the function that makes it. The browser
 guards (tests/test_build_browser_bundle.py) use both.
 
+``repository_test_files`` lists every test module and conftest, the engine's and each member's,
+for the guards over the tests (tests/test_stream_redirect_source_guard.py, the drawing-test guard
+in tests/test_unseeded_randomness_guard.py).
+
 It imports no ``scripts.*`` (Part 3, Stage D, Task D9): what reads the workspace (the files the
 source guards scan, the members' packages) is in tests/workspace_sources.py.
 """
@@ -922,3 +926,41 @@ def swallowing_handlers(*, source: str) -> list[int]:
         ):
             lines.append(node.lineno)
     return sorted(lines)
+
+
+# Folders that hold installed packages or tool caches, not the repository's tests
+SKIPPED_FOLDERS = frozenset({'.venv', '.nox', '.git', 'node_modules', '.tox'})
+
+
+def _is_test_file(*, path: Path) -> bool:
+    """Return whether a path is a test module or a conftest."""
+    return (
+        path.name == 'conftest.py'
+        or path.name.startswith('test_')
+        or path.name.endswith('_test.py')
+    )
+
+
+def repository_test_files(*, project_root: Path) -> list[Path]:
+    """Return every test file and conftest of the engine's tests and of each member's tests.
+
+    Moved here from tests/test_stream_redirect_source_guard.py, so the guards over the tests
+    (that one and tests/test_unseeded_randomness_guard.py's drawing-test guard) share one walk;
+    a plain folder walk, so it reads no workspace and reaches no ``scripts.*``.
+
+    Args:
+        project_root: The repository.
+
+    Returns:
+        The files, sorted.
+
+    """
+    roots = [project_root / 'tests']
+    roots.extend(
+        folder
+        for folder in (project_root / 'src').rglob('tests')
+        if folder.is_dir() and not SKIPPED_FOLDERS.intersection(folder.parts)
+    )
+    return sorted({
+        path for root in roots for path in root.rglob('*.py') if _is_test_file(path=path)
+    })
