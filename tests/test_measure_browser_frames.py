@@ -28,7 +28,7 @@ from scripts.measure_browser_frames import (
     summary_lines,
 )
 
-from tests.connected_child import connected_child, running_program
+from tests.connected_child import PLAIN_PYTHON, connected_child, running_program
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -177,7 +177,7 @@ def test_summary_lines_name_every_sprite_and_hitch():
 MEASURING = """\
 import sys
 from scripts import measure_browser_frames
-measure_browser_frames.chrome_command = lambda **_arguments: [sys.executable, '-c', {program!r}]
+measure_browser_frames.chrome_command = lambda **_arguments: [{python!r}, '-c', {program!r}]
 measure_browser_frames.run_chrome(
     run=measure_browser_frames.ChromeRun(
         chrome='chrome', url='', headed=False, timeout_seconds=60, trace_path=None,
@@ -190,7 +190,7 @@ measure_browser_frames.run_chrome(
 def test_a_killed_measurement_leaves_no_chrome():
     """bugs/2026-12-16-hand-run-tools-leave-their-children-running.md."""
     with connected_child() as chrome:
-        source = MEASURING.format(program=chrome.program())
+        source = MEASURING.format(python=PLAIN_PYTHON, program=chrome.program())
         with running_program(command=[sys.executable, '-c', source]) as measurement:
             chrome.wait_for_its_start()
             measurement.kill()

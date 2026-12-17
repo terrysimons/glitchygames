@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import ctypes
 import sys
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # winnt.h
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
@@ -60,7 +63,14 @@ class WindowsJobError(OSError):
     """Windows refused a call that makes the job or puts a process in it."""
 
 
-def load_kernel32() -> ctypes.CDLL:
+class Kernel32(NamedTuple):
+    """kernel32, and the error number of its last call that failed."""
+
+    library: ctypes.CDLL
+    last_error: Callable[[], int]
+
+
+def load_kernel32() -> Kernel32:
     """Load kernel32, its handles declared whole (a C int would cut one short).
 
     Returns:
@@ -73,10 +83,11 @@ def load_kernel32() -> ctypes.CDLL:
     if sys.platform != 'win32':
         message = f'job objects are Windows alone, and this is {sys.platform}'
         raise WindowsJobError(message)
-    kernel32 = ctypes.WinDLL('kernel32')
+    # ctypes then keeps the error number itself, before another call can replace it
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel32.CreateJobObjectW.restype = ctypes.c_void_p
     kernel32.OpenProcess.restype = ctypes.c_void_p
-    return kernel32
+    return Kernel32(library=kernel32, last_error=ctypes.get_last_error)
 
 
 class KillOnCloseJob:
@@ -84,7 +95,7 @@ class KillOnCloseJob:
 
     def __init__(self) -> None:
         """Make the job, with no process in it (``WindowsJobError`` if Windows refuses)."""
-        self._kernel32 = load_kernel32()
+        self._kernel32, self._last_error = load_kernel32()
         self._handle: int | None = self._kernel32.CreateJobObjectW(None, None)
         if not self._handle:
             raise self._refusal(call='CreateJobObject')
@@ -107,10 +118,12 @@ class KillOnCloseJob:
             The error to raise.
 
         """
-        return WindowsJobError(f'{call} failed: Windows error {self._kernel32.GetLastError()}')
+        return WindowsJobError(f'{call} failed: Windows error {self._last_error()}')
 
     def add(self, *, process_id: int) -> None:
         """Put a child of this process in the job; what it starts from then on is in it too.
+
+        What it started before that is not, and never will be.
 
         ``WindowsJobError`` if Windows refuses (a child that has already ended, for one).
 

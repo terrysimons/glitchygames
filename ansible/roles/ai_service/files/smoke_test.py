@@ -38,7 +38,7 @@ SERVER_STOP_TIMEOUT_SECONDS = 30
 SERVER_LOOK_SECONDS = 0.1
 # The only argument of the copy of this script that stops the server once this one has ended
 WATCH_ARGUMENT = '--stop-the-server-when-the-smoke-test-ends'
-WATCHER_READY = b'ready\n'
+WATCHER_READY = 'ready\n'
 TEST_IMAGE_SIZE = 256
 TEST_IMAGE_COLOR = (0, 0, 255)
 OUTPUT_LIMIT = 16384
@@ -266,22 +266,21 @@ def stop_the_server_when_the_smoke_test_ends() -> None:
     """Wait for the smoke test to end, then stop this process's group: the server and itself.
 
     The smallest copy of glitchygames/child_watcher.py, whose docstring says why this is safe: the
-    engine is not installed here. Standard input is a pipe only the smoke test writes, so it ends
+    engine is not installed here. tests/test_child_watcher.py runs the same tests on both. Standard input is a pipe only the smoke test writes, so it ends
     when the smoke test does, whatever ended it.
     """
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(number, signal.SIG_IGN)
-    sys.stdout.buffer.write(WATCHER_READY)
+    sys.stdout.write(WATCHER_READY)
     sys.stdout.flush()
     server = sys.stdin.readline().strip()
     sys.stdin.read()
     os.killpg(os.getpgrp(), signal.SIGTERM)
-    deadline = time.monotonic() + SERVER_STOP_TIMEOUT_SECONDS
     # Only looked up, never signalled: an ended server's process id could be another's
     with contextlib.suppress(ProcessLookupError):
-        while time.monotonic() < deadline and (
-            not server or os.getpgid(int(server)) == os.getpgrp()
-        ):
+        for _look in range(round(SERVER_STOP_TIMEOUT_SECONDS / SERVER_LOOK_SECONDS)):
+            if server and os.getpgid(int(server)) != os.getpgrp():
+                break
             time.sleep(SERVER_LOOK_SECONDS)
     os.killpg(os.getpgrp(), signal.SIGKILL)
 
@@ -307,7 +306,7 @@ def running_server(
         process_group=0,
     ) as watcher:
         try:
-            if watcher.stdout.readline() != WATCHER_READY:
+            if watcher.stdout.readline() != WATCHER_READY.encode():
                 message = "llama-server's watcher did not start"
                 raise RuntimeError(message)
             process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]

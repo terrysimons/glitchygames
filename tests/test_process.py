@@ -27,7 +27,7 @@ from glitchygames import process
 from glitchygames.process import ErrorOutput, OutputCapture, start_command, stop_command
 from glitchygames.windows_job import WindowsJobError
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
-from tests.connected_child import connected_child, group_exists, running_program
+from tests.connected_child import PLAIN_PYTHON, connected_child, group_exists, running_program
 from tests.stoppable_children import SIGNALS_INTERRUPT_NO_SLEEP, WAIT_TO_BE_STOPPED
 from tests.wait_for_work import WAIT_SECONDS, wait_for_exit, wait_until
 
@@ -776,19 +776,29 @@ from glitchygames import process
 process.STOP_GRACE_SECONDS = {grace}
 with open(os.devnull, 'w', encoding='utf-8') as output:
     child = process.start_command(
-        command=[sys.executable, '-c', {program!r}],
+        command=[{python!r}, '-c', {program!r}],
         environment=os.environ,
         output=output,
         options=process.StartOptions(ends_with_this_process=True),
     )
+print('started', flush=True)
 {ending}
 """
 ENDS_AT_ONCE = 'print(child.watcher.pid, flush=True); os._exit(0)'
 WAITS_TO_BE_ENDED = 'child.wait()'
+# How long a process that stops its child may take, far above its graces of 0.2 s
+STOP_LIMIT_SECONDS = 20.0
 # Its own child is in its group, and in its job
 WITH_A_GRANDCHILD = """\
 import subprocess, sys
 subprocess.Popen([sys.executable, '-c', {program!r}])
+"""
+# Once told to, stops its child, whatever became of the watcher, and says how the child ended
+STOPS_IT = """\
+sys.stdin.readline()
+{watcher}
+process.stop_command(process=child)
+print(child.returncode, flush=True)
 """
 
 
@@ -799,7 +809,7 @@ def starter_command(*, program: str, ending: str, grace: float = 10.0) -> list[s
         The command.
 
     """
-    source = STARTER.format(program=program, ending=ending, grace=grace)
+    source = STARTER.format(python=PLAIN_PYTHON, program=program, ending=ending, grace=grace)
     return [sys.executable, '-c', source]
 
 
@@ -811,7 +821,7 @@ def start_watched(*, program: str, output: IO[str], **options: Any) -> process.W
 
     """
     child = start_command(
-        command=[sys.executable, '-c', program],
+        command=[PLAIN_PYTHON, '-c', program],
         environment=os.environ,
         output=output,
         options=process.StartOptions(ends_with_this_process=True, **options),
@@ -843,12 +853,16 @@ class TestAChildThatEndsWithThisProcess:
     def test_it_ends_when_its_starter_is_stopped(self, how):
         """No signal of these lets the starter clean up. A grandchild ends too."""
         with connected_child() as child, connected_child() as grandchild:
-            program = child.program(before=WITH_A_GRANDCHILD.format(program=grandchild.program()))
+            # Started once its parent is in the job, on Windows
+            program = child.program(after=WITH_A_GRANDCHILD.format(program=grandchild.program()))
             command = starter_command(program=program, ending=WAITS_TO_BE_ENDED)
             with running_program(command=command) as starter:
                 child.wait_for_its_start()
+                assert starter.stdout is not None
+                assert starter.stdout.readline() == 'started\n'
+                ran_until_then = child.answers()
                 grandchild.wait_for_its_start()
-                ran_until_then = child.answers() and grandchild.answers()
+                ran_until_then = ran_until_then and grandchild.answers()
                 if how == 'SIGKILL':
                     starter.kill()
                 else:
@@ -865,6 +879,7 @@ class TestAChildThatEndsWithThisProcess:
         command = starter_command(program='import time; time.sleep(60)', ending=ENDS_AT_ONCE)
         with running_program(command=command) as starter:
             assert starter.stdout is not None
+            assert starter.stdout.readline() == 'started\n'
             group = int(starter.stdout.readline())
 
             wait_for_exit(child=starter)
@@ -905,8 +920,15 @@ class TestAChildThatEndsWithThisProcess:
             connected_child() as grandchild,
             (tmp_path / 'output').open('w', encoding='utf-8') as output,
         ):
-            source = WITH_A_GRANDCHILD.format(program=grandchild.program()) + 'sys.exit(3)'
-            running = start_watched(program=source, output=output)
+            source = (
+                'import sys; sys.stdin.read()\n'
+                + WITH_A_GRANDCHILD.format(program=grandchild.program())
+                + 'sys.exit(3)'
+            )
+            running = start_watched(program=source, output=output, input_piped=True)
+            # It is in the job by now, on Windows
+            assert running.stdin is not None
+            running.stdin.close()
             grandchild.wait_for_its_start()
             wait_for_exit(child=running)
             left_running = grandchild.answers()
@@ -937,14 +959,69 @@ class TestAChildThatEndsWithThisProcess:
         assert ran_on
         assert running.returncode == -signal.SIGTERM
 
-    def test_its_standard_input_is_empty_unless_piped(self, tmp_path):
-        """A read from the terminal would suspend it: its group is never the foreground one."""
+    @pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no process groups to leave')
+    @pytest.mark.parametrize(
+        'watcher',
+        [
+            pytest.param('', id='a-watcher'),
+            pytest.param(
+                'child.watcher.kill()\nos.waitid(os.P_PID, child.watcher.pid, '
+                'os.WEXITED | os.WNOWAIT)',
+                id='a-dead-watcher',
+            ),
+            pytest.param('child.watcher.kill()\nchild.watcher.wait()', id='a-reaped-watcher'),
+        ],
+    )
+    @pytest.mark.parametrize('deaf', [False, True], ids=['ends-at-sigterm', 'ignores-sigterm'])
+    @pytest.mark.parametrize(
+        'leaves', ['', 'os.setsid()', 'os.setpgid(0, 0)'], ids=['stays', 'setsid', 'setpgid']
+    )
+    def test_the_child_has_ended_once_it_is_stopped(self, watcher, deaf, leaves):
+        """Wherever its group and whatever its watcher: the stop neither hangs nor misses it.
+
+        In a process of its own, so that a stop that hangs fails this test and not the run.
+        """
+        deafness = 'signal.signal(signal.SIGTERM, signal.SIG_IGN)' if deaf else ''
+        with connected_child() as child:
+            command = starter_command(
+                program=child.program(before=f'{leaves}\n{deafness}'),
+                ending=STOPS_IT.format(watcher=watcher),
+                grace=0.2,
+            )
+            with running_program(command=command, input_piped=True) as starter:
+                child.wait_for_its_start()
+                output, _errors = starter.communicate(input='stop it\n', timeout=STOP_LIMIT_SECONDS)
+
+                assert output == f'started\n{-SIGKILL_NUMBER if deaf else -signal.SIGTERM}\n'
+                child.wait_for_its_end()
+
+    def test_its_standard_input_is_this_processs_neither_by_default_nor_piped(self):
+        """A read from the terminal would suspend it: its group is never the foreground one.
+
+        Its starter has something to read, so a child that shared it would take it.
+        """
+        source = STARTER.format(
+            python=PLAIN_PYTHON,
+            program="import sys; sys.exit(0 if sys.stdin.read() == '' else 3)",
+            grace=10.0,
+            ending='status = child.wait()\nprocess.stop_command(process=child)\nsys.exit(status)',
+        )
+
+        completed = process.run_command(
+            command=[sys.executable, '-c', source],
+            environment=os.environ,
+            timeout_seconds=WAIT_SECONDS,
+            input_text='not for the child',
+            capture_output=OutputCapture.TOGETHER,
+        )
+
+        assert completed.returncode == 0, completed.stdout
+
+    def test_its_standard_input_can_be_piped(self, tmp_path):
+        """What this process writes is what it reads."""
         output_path = tmp_path / 'output'
         read_it_all = 'import sys; print(repr(sys.stdin.read()))'
         with output_path.open('w', encoding='utf-8') as output:
-            not_piped = start_watched(program=read_it_all, output=output)
-            wait_for_exit(child=not_piped)
-            stop_command(process=not_piped)
             piped = start_watched(program=read_it_all, output=output, input_piped=True)
             assert piped.stdin is not None
             piped.stdin.write('asked')
@@ -952,7 +1029,7 @@ class TestAChildThatEndsWithThisProcess:
             wait_for_exit(child=piped)
             stop_command(process=piped)
 
-        assert output_path.read_text(encoding='utf-8').splitlines() == ["''", "'asked'"]
+        assert output_path.read_text(encoding='utf-8').splitlines() == ["'asked'"]
 
     def test_a_command_that_is_not_there_leaves_nothing(self, tmp_path):
         """The harness fails a test that leaves the watcher (tests/child_process_guard.py)."""
@@ -986,6 +1063,9 @@ class TestAChildThatEndsWithThisProcess:
 class StandInWatchedChild(process.WatchedChild):
     """A child that was never started: it runs until it is signalled, terminated or killed."""
 
+    # Its exit status when it has ended by the first look, None when it runs
+    ends_at_once_with: int | None = None
+
     def __init__(self, command, **settings):
         """Start nothing, unless the command is the one that is not there.
 
@@ -998,23 +1078,38 @@ class StandInWatchedChild(process.WatchedChild):
         if command == ['not-there']:
             raise FileNotFoundError
         self.pid = 4343
+        self.refuses_the_kill = False
+        self.signals = []
         self.process_group = settings['process_group']
 
     def poll(self):
         """Return its exit status, None while it runs."""
+        if self.returncode is None:
+            self.returncode = self.ends_at_once_with
         return self.returncode
 
     def wait(self, timeout=None):
-        """End, as it was signalled before each wait.
+        """End, as it was signalled before each wait, unless it can't be.
 
         Returns:
             Its exit status.
 
+        Raises:
+            TimeoutExpired: If it runs on.
+
         """
-        del timeout
-        if self.returncode is None:
+        if timeout is not None and (
+            self.refuses_the_kill
+            or (self.ends_at_once_with is None and timeout == process.ENDING_SECONDS)
+        ):
+            raise process.TimeoutExpired(cmd='game', timeout=timeout)
+        if self.poll() is None:
             self.returncode = -15
         return self.returncode
+
+    def send_signal(self, sig):
+        """Take a signal sent to it alone."""
+        self.signals.append(sig)
 
     def terminate(self):
         """End at the next wait."""
@@ -1077,6 +1172,17 @@ class TestAChildThatEndsWithThisProcessOnEveryPlatform:
 
         job.close.assert_called_once_with()
 
+    def test_on_windows_one_that_ended_before_the_job_keeps_its_status(self, job, mocker):
+        """Windows takes no ended process into a job; there is nothing left to end."""
+        job.add.side_effect = WindowsJobError('refused')
+        mocker.patch.object(StandInWatchedChild, 'ends_at_once_with', 3)
+
+        child = self.start()
+        stop_command(process=child)
+
+        assert child.returncode == 3
+        job.close.assert_called_once_with()
+
     def test_on_windows_a_command_that_is_not_there_closes_the_job(self, job):
         with pytest.raises(FileNotFoundError):
             self.start(command='not-there')
@@ -1125,6 +1231,9 @@ class TestAChildThatEndsWithThisProcessOnEveryPlatform:
                 raise ProcessLookupError
 
         mocker.patch.object(process.os, 'killpg', create=True, side_effect=send)
+        self.group_of_the_child = mocker.patch.object(
+            process.os, 'getpgid', create=True, return_value=4242
+        )
         self.watcher = watcher
         return sent
 
@@ -1140,7 +1249,9 @@ class TestAChildThatEndsWithThisProcessOnEveryPlatform:
         assert child.process_group == 4242
         assert told == '4343\n'
         assert sent_while_it_ran == []
-        assert sent == [signal.SIGTERM, SIGKILL_NUMBER, SIGKILL_NUMBER]
+        # The last is a look, which reaches nobody: the id is free once the watcher is reaped
+        assert sent == [signal.SIGTERM, SIGKILL_NUMBER, 0]
+        assert child.signals == []
         # Its group's id may be another's by now
         assert group == sent
 
@@ -1150,7 +1261,43 @@ class TestAChildThatEndsWithThisProcessOnEveryPlatform:
 
         stop_command(process=child)
 
-        assert group == [SIGKILL_NUMBER, SIGKILL_NUMBER]
+        assert group == [SIGKILL_NUMBER, 0]
+
+    @pytest.mark.parametrize('answer', [{'return_value': 77}, {'side_effect': ProcessLookupError}])
+    def test_on_posix_one_outside_the_group_is_asked_itself(self, group, answer):
+        """As one that left it, or that is ending, when macOS no longer knows its group."""
+        child = self.start()
+        self.group_of_the_child.configure_mock(**answer)
+
+        stop_command(process=child)
+
+        assert child.signals == [signal.SIGTERM]
+        assert group == [signal.SIGTERM, SIGKILL_NUMBER, 0]
+
+    def test_on_posix_a_reaped_watchers_group_is_signalled_only_while_the_child_is_in_it(
+        self, group
+    ):
+        """The child holds the group's id then. Without it the id may be another's."""
+        child = self.start()
+        self.watcher.returncode = -SIGKILL_NUMBER
+        self.group_of_the_child.return_value = 77
+
+        stop_command(process=child)
+
+        assert child.signals == [signal.SIGTERM]
+        assert child.returncode is not None
+        assert group == []
+
+    def test_on_posix_one_that_cannot_be_killed_is_an_error_not_a_hang(self, group):
+        """A program running as another user, for one, whose signals are refused."""
+        child = self.start()
+        child.refuses_the_kill = True
+
+        with pytest.raises(process.ProcessGroupSurvivedError, match='4343'):
+            stop_command(process=child, first_signal=SIGKILL_NUMBER)
+
+        assert SIGKILL_NUMBER in child.signals
+        assert group[0] == SIGKILL_NUMBER
 
     def test_on_posix_a_command_that_is_not_there_ends_the_watcher(self, group):
         with pytest.raises(FileNotFoundError):

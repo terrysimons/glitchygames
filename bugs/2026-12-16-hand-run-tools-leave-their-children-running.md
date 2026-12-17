@@ -28,6 +28,9 @@
     process group the child is started in, and holds a pipe only the tool writes. The system closes the
     pipe when the tool ends, however it ends, and the watcher stops the group. It is in the group it
     signals, so the group's id can't be another's. A watcher that dies stops nothing.
+  - `stop_command` returns only once the child has ended: one that left the group is signalled itself,
+    and one that can't be killed is an error. The review found that it could wait for ever on the first,
+    and return with the child running when the watcher had died and been reaped.
   - **Windows**: a job object that only the tool holds (`glitchygames/windows_job.py`). Windows ends the
     job's processes when the tool ends.
   - The smoke test runs where the engine is not installed, so it holds the smallest copy of the watcher.
@@ -40,10 +43,16 @@
   | Linux's parent-death signal | no | yes, the child alone; it follows the starting thread, and needs code run between fork and exec | no | yes |
   | A Windows job object (chosen there) | no | no | yes | yes |
 
-- **Limits**: a watcher and then its tool both killed leave the child. So does a tool killed on Windows in
-  the instant between the child's start and its joining the job. A program that leaves its process group
-  is not stopped. On macOS a process forked during the last SIGKILL can be missed
-  ([its record](2026-11-20-killpg-misses-a-process-forked-during-it-on-macos.md)).
+- **Limits** of what a killed tool leaves:
+  - A watcher killed, and then its tool, leave the child.
+  - A program that leaves its process group runs on.
+  - A tool that forks without exec shares the pipe, so the child runs until that fork has ended too. None of
+    the four does.
+  - On macOS a process forked during the last SIGKILL can be missed
+    ([its record](2026-11-20-killpg-misses-a-process-forked-during-it-on-macos.md)).
+  - On Windows the child joins its job just after it starts. A tool killed in that instant leaves the child,
+    and what the child started by then is never in the job. Windows can start a process suspended, but
+    `subprocess` gives no way to resume it.
 - **Not fixed**: Ctrl-C while Chrome has not yet said where it listens is slow to end the browser
   measurement, and so is its time limit. Chrome is stopped when the tool does end. A to-do in
   `plans/future-work.md`.
@@ -51,8 +60,8 @@
 - **Tests**: a killed tool leaves nothing: `tests/test_mirror_measurements.py`,
   `tests/test_ai_model_comparison.py`, `tests/test_measure_browser_frames.py` and
   `tests/test_ansible_ai_service.py`, each failing before the fix. The mechanism:
-  `TestAChildThatEndsWithThisProcess` in `tests/test_process.py`, `tests/test_child_watcher.py` and
-  `tests/test_windows_job.py`.
+  `TestAChildThatEndsWithThisProcess` in `tests/test_process.py`, `tests/test_child_watcher.py` (both
+  copies of the watcher) and `tests/test_windows_job.py`.
 - **Invariant**: every long-lived child ends when its parent has ended, however the parent ended.
 - **Sweep**: the other `start_command` children end without it: the onion skin's replay
   (`replay/tools/compare.py`), the paired workers (`scripts/ai_behaviour/paired.py`) and the pytest runs

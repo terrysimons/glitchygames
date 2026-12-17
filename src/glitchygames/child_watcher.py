@@ -13,7 +13,8 @@ else runs it. It leads a process group, which the child is then started in:
 It signals nothing but its own group, by the id it holds by being in it. The child's process id is
 only looked up, never signalled.
 
-Two limits: a process that left the group (``setsid``) is not stopped, and on macOS one forked
+Two limits, beside those ``process.WatchedChild`` names: a process that left the group
+(``setsid``) is not stopped, and on macOS one forked
 during the SIGKILL can be missed, as nothing is left to send another
 (bugs/2026-11-20-killpg-misses-a-process-forked-during-it-on-macos.md).
 """

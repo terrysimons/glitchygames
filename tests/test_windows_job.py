@@ -40,7 +40,14 @@ class StandInKernel32:
         mocker.patch.object(windows_job, 'sys', mocker.Mock(platform='win32'))
         self.CreateJobObjectW = mocker.Mock(side_effect=self._create)
         self.OpenProcess = mocker.Mock(side_effect=self._open)
-        monkeypatch.setattr(ctypes, 'WinDLL', lambda _name: self, raising=False)
+        monkeypatch.setattr(ctypes, 'WinDLL', self._load, raising=False)
+        monkeypatch.setattr(ctypes, 'get_last_error', lambda: ACCESS_DENIED, raising=False)
+
+    def _load(self, name: str, *, use_last_error: bool) -> StandInKernel32:
+        assert name == 'kernel32'
+        # Without it ctypes keeps no error number for get_last_error
+        assert use_last_error
+        return self
 
     def _handle(self, *, name: str, handle: int) -> int | None:
         if name == self.refused:
@@ -69,9 +76,6 @@ class StandInKernel32:
         self.open_handles.remove(handle.value)
         return 1
 
-    def GetLastError(self) -> int:  # ruff: ignore[invalid-function-name] - kernel32's name
-        return ACCESS_DENIED
-
 
 @pytest.mark.skipif(ctypes.sizeof(ctypes.c_void_p) != 8, reason='the sizes of 64-bit Windows')
 def test_the_limits_are_laid_out_as_windows_has_them():
@@ -91,7 +95,7 @@ def test_the_jobs_processes_end_when_it_closes(mocker, monkeypatch):
     job.close()
     job.close()
 
-    assert kernel32.limit_flags == windows_job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    assert kernel32.limit_flags == 0x2000
     assert kernel32.opened == [(0x0101, 4242)]
     assert kernel32.assigned == [(JOB, PROCESS)]
     assert open_while_it_runs == [JOB]

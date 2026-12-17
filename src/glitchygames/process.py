@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING, Annotated, NamedTuple, Protocol
 from pydantic import BaseModel, ConfigDict, PlainValidator
 
 from glitchygames.checks import required
-from glitchygames.windows_job import KillOnCloseJob
+from glitchygames.windows_job import KillOnCloseJob, WindowsJobError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
@@ -79,6 +79,8 @@ STOP_GRACE_SECONDS = 10.0
 WATCHER_MODULE = 'glitchygames.child_watcher'
 # The line the watcher prints once no stop signal can end it
 WATCHER_READY = 'ready'
+# How long a child Windows would not take into a job may take to show that it was ending
+ENDING_SECONDS = 1.0
 # What a child end_with_the_parent ends exits with. Nobody is left to read it
 PARENT_ENDED_EXIT_STATUS = 1
 # How often stop_command looks again whether a stopped child's process group is gone
@@ -129,7 +131,7 @@ class NotAChildProcessError(RuntimeError):
 
 
 class ProcessGroupSurvivedError(RuntimeError):
-    """A stopped child's process group still has processes a grace after it was killed."""
+    """A stopped child, or its process group, still runs a grace after it was killed."""
 
 
 class ChildWatcherError(RuntimeError):
@@ -149,13 +151,23 @@ class WatchedChild(subprocess.Popen[str]):
 
     - The watcher is ready before the child exists, and the child is in the group before its
       program runs, so there is no moment when a killed process leaves it.
-    - Only the group is signalled, and only while its leader, the watcher, is running or not yet
-      reaped. Its id cannot be given to another process meanwhile, so no stranger is signalled.
+    - The group is killed while its leader, the watcher, is running or not yet reaped. Its id
+      cannot be given to another process meanwhile. ``stop_command`` then only looks whether it is
+      gone, and kills what it still finds a grace later (``_empty_the_group`` has the one window
+      this leaves, for any child).
     - A watcher that dies stops nothing. The child runs on, and ``stop_command`` still stops it;
       but if this process is then killed as well, the child is left.
+    - A child that leaves the group (``setsid``) is out of the watcher's reach, so it is left when
+      this process is killed. ``stop_command`` still stops it.
+    - A copy of this process made by ``os.fork`` with no exec (``multiprocessing``'s ``fork``)
+      holds the pipe too, so the child then runs until that has ended as well.
 
     On Windows the child is in a job object that only this process holds (``KillOnCloseJob``):
-    Windows ends the job's processes when its last handle closes.
+    Windows ends the job's processes when its last handle closes. The child joins it just after it
+    starts. What it started before that is never in the job, and a process killed in that instant
+    leaves the child. Windows can start a process suspended, but ``subprocess`` gives no way to
+    resume it. A virtual environment's ``python.exe`` starts the real Python as its own child, in
+    far longer than the joining takes.
 
     Attributes:
         watcher: The watching process, the leader of the child's group (POSIX; else None).
@@ -850,10 +862,8 @@ def _start_watched_child(
             job.close()
             raise
         child.job = job
-        # Killed between the start and this, this process would leave the child. CreateProcess
-        # could start it suspended, but subprocess keeps no handle to resume it with
         try:
-            job.add(process_id=child.pid)
+            _put_in_the_job(child=child, job=job)
         except BaseException:
             child.kill()
             stop_command(process=child)
@@ -871,6 +881,29 @@ def _start_watched_child(
         _kill_the_watched_group(watcher=watcher)
         raise
     return child
+
+
+def _put_in_the_job(*, child: WatchedChild, job: KillOnCloseJob) -> None:
+    """Put a child just started in its job (Windows), unless it has ended already.
+
+    Windows refuses a process that has ended, or is ending. Its exit status is then its caller's
+    to read, as any other child's is.
+
+    Args:
+        child: The child.
+        job: The job.
+
+    Raises:
+        WindowsJobError: If Windows refuses a child that runs on.
+
+    """
+    try:
+        job.add(process_id=child.pid)
+    except WindowsJobError:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=ENDING_SECONDS)
+        if child.poll() is None:
+            raise
 
 
 def _start_the_watcher() -> subprocess.Popen[str]:
@@ -928,6 +961,7 @@ def _kill_the_watched_group(*, watcher: subprocess.Popen[str]) -> None:
     # A group of zombies only: macOS refuses the signal (_empty_the_group)
     with contextlib.suppress(PermissionError, ProcessLookupError):
         os.killpg(watcher.pid, signal.SIGKILL)
+    # It ends: it leads the group just killed, as this user, and cannot leave it
     watcher.wait()
     _close_the_pipes(process=watcher)
 
@@ -1011,6 +1045,9 @@ def _stop_signals_at_their_default() -> Generator[None]:
 def stop_command(*, process: subprocess.Popen[str], first_signal: int = signal.SIGTERM) -> None:
     """End a child ``start_command`` started, with every process in its group, and reap it.
 
+    Once this returns, the child has ended, wherever it moved itself and whatever became of its
+    watcher. A child that cannot be ended is an error, never a wait without end.
+
     On POSIX the group gets ``first_signal``, then, each after STOP_GRACE_SECONDS while the child
     still runs, SIGTERM (when the first signal was another) and SIGKILL. On Windows the child is
     terminated, then killed after the grace (no group signal there; ``first_signal`` is unused).
@@ -1020,8 +1057,9 @@ def stop_command(*, process: subprocess.Popen[str], first_signal: int = signal.S
     a signal is reaped (``_signal_the_group``).
 
     A child that ends with this process (``WatchedChild``) is stopped the same way, and its
-    watcher or job with it. What it left in its group is killed without the grace: the group
-    always holds the watcher, so its other members cannot be seen to have gone.
+    watcher or job with it. It can leave its group, as it does not lead it, and is then signalled
+    itself. What it left in its group is killed without the grace: the group always holds the
+    watcher, so its other members cannot be seen to have gone.
 
     On POSIX, once the child it signalled is reaped, nothing is left in its group when this
     returns (``_empty_the_group``): macOS can let a member forked during a group signal run on,
@@ -1088,13 +1126,7 @@ def _stop_the_child(*, process: subprocess.Popen[str], first_signal: int) -> Non
             process.job.close()
         return
     if isinstance(process, WatchedChild) and process.watcher is not None:
-        if process.watcher.returncode is not None:
-            # Stopped before: the group is gone, and its id may be another's by now
-            return
-        if process.poll() is None:
-            _stop_the_leader(process=process, first_signal=first_signal)
-        _kill_the_watched_group(watcher=process.watcher)
-        _empty_the_group(process=process, killed=True)
+        _stop_the_watched_child(process=process, watcher=process.watcher, first_signal=first_signal)
         return
     if process.poll() is not None:
         # Ended already (its group signal missed nothing yet: none was sent): what it left in
@@ -1111,11 +1143,73 @@ def _stop_the_child(*, process: subprocess.Popen[str], first_signal: int) -> Non
     _empty_the_group(process=process, killed=last_signal == signal.SIGKILL)
 
 
+def _stop_the_watched_child(
+    *, process: WatchedChild, watcher: subprocess.Popen[str], first_signal: int
+) -> None:
+    """Stop and reap a child that ends with this process, then its watcher and its group (POSIX).
+
+    Args:
+        process: The child.
+        watcher: Its watcher, which may have died, and may have been reaped.
+        first_signal: The first signal.
+
+    Raises:
+        ProcessGroupSurvivedError: If the child still runs a grace after SIGKILL: one running as
+            another user refuses it. Its watcher is left to it.
+
+    """
+    for signal_number in (first_signal, signal.SIGTERM, signal.SIGKILL):
+        if process.poll() is not None:
+            break
+        _signal_the_watched_child(process=process, watcher=watcher, signal_number=signal_number)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=STOP_GRACE_SECONDS)
+    if process.poll() is None:
+        message = f'Process {process.pid} still runs a grace after SIGKILL'
+        raise ProcessGroupSurvivedError(message)
+    if watcher.returncode is None:
+        _kill_the_watched_group(watcher=watcher)
+        # Looks first: the group's id is free once its last member is gone
+        _empty_the_group(process=process, killed=False)
+
+
+def _signal_the_watched_child(
+    *, process: WatchedChild, watcher: subprocess.Popen[str], signal_number: int
+) -> None:
+    """Signal a watched child once, with its group, or itself when it is not in it (POSIX).
+
+    Neither id can be another's: the child's is its own until this process reaps it, and the
+    group's is taken while the child is in it or the watcher is not reaped. SIGKILL goes to both,
+    as the child can leave the group after the look. Another signal must not come twice: a pytest
+    run takes a second SIGINT as a wish to skip its cleanup.
+
+    Args:
+        process: The child, not reaped yet.
+        watcher: Its watcher.
+        signal_number: The signal.
+
+    """
+    group = watcher.pid
+    try:
+        is_in_the_group = os.getpgid(process.pid) == group
+    except ProcessLookupError:
+        # It is ending: macOS no longer knows its group
+        is_in_the_group = False
+    if is_in_the_group or watcher.returncode is None:
+        # Refused or not found: everything in it is ending
+        with contextlib.suppress(PermissionError, ProcessLookupError):
+            os.killpg(group, signal_number)
+    if not is_in_the_group or signal_number == signal.SIGKILL:
+        # macOS refuses a signal to a child that is ending
+        with contextlib.suppress(PermissionError):
+            process.send_signal(signal_number)
+
+
 def _stop_the_leader(*, process: subprocess.Popen[str], first_signal: int) -> int:
     """Signal a running child's group, escalating a grace apart, until the child ends (POSIX).
 
     Args:
-        process: The child.
+        process: The child (its process group leader).
         first_signal: The first signal for the group.
 
     Returns:
@@ -1135,6 +1229,7 @@ def _stop_the_leader(*, process: subprocess.Popen[str], first_signal: int) -> in
             continue
         return signal_number
     if _signal_the_group(process=process, signal_number=signal.SIGKILL):
+        # It ends: it leads a session, so it cannot have left the group just killed
         process.wait()
     return signal.SIGKILL
 
@@ -1175,7 +1270,7 @@ def _empty_the_group(
     (zombies until their new parent reaps them): the group is looked at again until it is gone.
 
     Args:
-        process: The child, already reaped (its process group leader).
+        process: The child, already reaped, as its group's leader is (itself, or its watcher).
         killed: Whether the leader was stopped with SIGKILL.
         sleep: Sleeps between looks (None: ``glitchygames.clock.raw_sleep``).
 
@@ -1261,7 +1356,7 @@ def _signal_the_group(*, process: subprocess.Popen[str], signal_number: int) -> 
     the child ends within ``STOP_GRACE_SECONDS``: it is waited for and reaped here.
 
     Args:
-        process: The child.
+        process: The child (its process group leader).
         signal_number: The signal.
 
     Returns:
@@ -1273,7 +1368,7 @@ def _signal_the_group(*, process: subprocess.Popen[str], signal_number: int) -> 
 
     """
     try:
-        os.killpg(_group_of(process=process), signal_number)
+        os.killpg(process.pid, signal_number)
     except (PermissionError, ProcessLookupError) as refusal:
         try:
             process.wait(timeout=STOP_GRACE_SECONDS)

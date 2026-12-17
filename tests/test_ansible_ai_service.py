@@ -39,6 +39,7 @@ from tests.ansible_rendering import (
     render_expression,
     render_template,
     render_value,
+    smoke_test_module,
 )
 from tests.connected_child import connected_child, running_program
 from tests.wait_for_work import wait_until
@@ -6113,28 +6114,6 @@ def test_the_checks_run_on_the_host_not_the_controller():
         '{{ playbook_dir }}/roles/ai_service/files/{{ item }}'
     )
     assert copy['loop'] == ['smoke_test.py', 'api_smoke_test.py']
-
-
-def smoke_test_module(*, mocker: MockerFixture) -> Any:
-    """Load the smoke test as a module: it is a script beside the role, not a package.
-
-    No bytecode is written beside it, where the role's folder would carry it.
-
-    Returns:
-        The module.
-
-    Raises:
-        ImportError: Python can't make a module of the file.
-    """
-    mocker.patch.object(sys, 'dont_write_bytecode', new=True)
-    path = ROLES / 'ai_service' / 'files' / 'smoke_test.py'
-    specification = importlib.util.spec_from_file_location('smoke_test', path)
-    if specification is None or specification.loader is None:
-        message = f'cannot load {path}'
-        raise ImportError(message)
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
-    return module
 
 
 def api_smoke_test_module(*, mocker: MockerFixture) -> Any:
