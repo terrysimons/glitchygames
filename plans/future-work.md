@@ -218,15 +218,21 @@ local branches are deleted. The decisions made on the way, for the record:
   Fixed 2026-12-15 (the owner): scenes change between events, never during one
   (`SceneManager.deliver_event`), and a closing takeover hands back as its event ends. The kept-key
   item above stays open.
-- **Any mouse button ends a stroke in Bitmappy** (found 2026-12-16, reproduced with the middle, right
-  and side buttons): its press and release inside a left-button stroke make two undo steps, and
-  inside a slider drag end the drag. The release handler (`BitmapEditorScene.on_mouse_button_up_event`)
-  does not look at the button. The same of the wheel is fixed
-  (bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md). Decide: end a stroke on the left
-  button's release only. That any button's press commits typed text is by design.
-  - In the Delete Animation and Delete Frame dialogs a press of any such button beside the text box
-    takes its focus and no release gives it back, as New, Save and Load do: typing goes nowhere, and
-    Escape does not close Delete Frame.
+- ~~Any mouse button ends a stroke in Bitmappy~~ Fixed 2026-12-16 (a stroke and a slider drag end at
+  the left button's release only), with its sub-item:
+  bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md.
+  - ~~In the Delete Animation and Delete Frame dialogs a click beside the text box takes its keys for
+    good~~ Fixed 2026-12-16: the five dialogs with a text box give it back at any release, one path.
+- **A press held still before a drag makes the stroke two undo steps in Bitmappy** (found
+  2026-12-16, reproduced with the frame clock advancing 1/60 s a frame): press on the canvas, wait
+  more than 0.1 s, then drag: the press's pixel is one undo step and the drag another. The single
+  click timer (`FrameOperationManager.check_single_click_timer`, `PIXEL_CHANGE_DEBOUNCE_SECONDS`)
+  submits a lone pixel while the button is still down. The test harness's frame clock does not
+  advance, so no test sees it.
+- **A left drag with another button's click in it gets no drop** (found 2026-12-16): the mouse
+  manager keeps one `mouse_dragging` flag and ends it, with a drop, at any button's release, so the
+  left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a
+  drop. Belongs with the mouse manager's release work (who gets a release).
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game

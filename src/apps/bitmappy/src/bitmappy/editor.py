@@ -21,6 +21,7 @@ from glitchygames.color import (
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine.game_engine import exit_on_signal
+from glitchygames.events.mouse import MOUSE_BUTTON_LEFT
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
 from glitchygames.ui.checkerboard import show_transparency_as_magenta
@@ -798,7 +799,13 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     @override
     def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
-        """Handle mouse button up events."""
+        """Handle any button's release: the left one's also ends the stroke and the slider drags.
+
+        A release ends only what its own button started. Strokes and slider drags are the left
+        button's, so the middle, right or a side button's release, inside either, ends neither
+        (bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md: it made a stroke two
+        undo steps and let go of the slider being dragged).
+        """
         # Check if debug text box should handle the event
         if (
             self.debug_text.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
@@ -807,17 +814,23 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.debug_text.on_mouse_up_event(event)
             return
 
-        # Submit collected pixel changes for undo/redo tracking
-        self._frame_operations.submit_pixel_changes_if_ready()
+        if event.button == MOUSE_BUTTON_LEFT:
+            # Submit collected pixel changes for undo/redo tracking
+            self._frame_operations.submit_pixel_changes_if_ready()
 
-        # Reset drag operation flag
-        self._is_drag_operation = False
+            # Reset drag operation flag
+            self._is_drag_operation = False
 
-        # Always release all sliders on mouse up to prevent stickiness
-        for slider in (self.red_slider, self.green_slider, self.blue_slider, self.alpha_slider):
-            if slider.dragging:
-                slider.dragging = False
-                slider.on_left_mouse_button_up_event(event)
+            # Release every slider at the left release, wherever it is, so none sticks
+            for slider in (
+                self.red_slider,
+                self.green_slider,
+                self.blue_slider,
+                self.alpha_slider,
+            ):
+                if slider.dragging:
+                    slider.dragging = False
+                    slider.on_left_mouse_button_up_event(event)
 
         # Pass to other visible sprites (every sprite has the handler: RootSprite's, silent)
         for sprite in self.all_sprites:
