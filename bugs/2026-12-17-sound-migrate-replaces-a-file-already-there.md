@@ -22,7 +22,7 @@
   existing, different file.
 - **Defect class**: a tool writes a file the user named or implied without asking whether it exists.
   Sweep of every `TOOLS` entry that writes a file: sound-migrate (fixed); sound-render
-  `--sound-output` (replaces, uncovered); record-trace (to-do row in plans/future-work.md), record-golden-trace, record-session,
+  `--sound-output` (replaces; to-do row in plans/future-work.md); record-trace (to-do row in plans/future-work.md), record-golden-trace, record-session,
   rebaseline and replay-digest outputs (replace; re-recording over a file is the point, uncovered,
   owner's call); performance-pages, listening-*, sound-cache-*, font-cache-* and measure write
   generated or cache or ledger files they own (by design).
