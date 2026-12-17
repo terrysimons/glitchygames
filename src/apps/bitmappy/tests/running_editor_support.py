@@ -196,19 +196,48 @@ class RunningEditor:
     def drop_file_at(self, path: Path, *, position: tuple[int, int]) -> None:
         """Drop a file at a screen position, as from the desktop, then settle.
 
-        A drop carries no position: the handler reads the frame's polled mouse position, so the
-        pointer is moved there (as the player's hand does) and the drop is posted as the player's
-        input (``post_input_event``), reaching the scene through the engine's own frame.
+        A drop carries no position: the handler reads the frame's polled mouse position. So the
+        hand moves there first, a posted motion the frame's snapshot follows, and the drop comes
+        in the same frame; both are posted as the player's input (``post_input_event``) and
+        reach the scene through the engine's own frame. The hand then moves back.
+
+        Raises:
+            ValueError: The editor's snapshots do not follow the posted input
+                (``running_editor_with_posted_input`` opens one that does), so the drop would
+                land wherever the live pointer is.
+
         """
-        pointer_before = pygame.mouse.get_pos()
-        pygame.mouse.set_pos(position)
-        try:
-            self.run_frame(pygame.event.Event(pygame.DROPFILE, file=str(path)))
-        finally:
-            # The hand moves away again, even when the frame raises: a pointer left over the
-            # canvas highlights it
-            pygame.mouse.set_pos(pointer_before)
+        if self.posted_input is None:
+            message = (
+                'drop_file_at needs an editor whose snapshots follow the posted input: open it'
+                ' with running_editor_with_posted_input'
+            )
+            raise ValueError(message)
+        pointer_before = self.mouse_position
+        self.run_frame(
+            self.motion_to(position), pygame.event.Event(pygame.DROPFILE, file=str(path))
+        )
+        # The hand moves away again: a pointer left over the canvas highlights it
+        self.run_frame(self.motion_to(pointer_before))
         self.settle()
+
+    def motion_to(
+        self, position: tuple[int, int], *, buttons: tuple[int, int, int] = (0, 0, 0)
+    ) -> pygame.event.Event:
+        """A mouse motion from where the mouse is to a screen position, which it then is at.
+
+        Returns:
+            pygame.event.Event: The motion.
+
+        """
+        motion = pygame.event.Event(
+            pygame.MOUSEMOTION,
+            pos=position,
+            rel=(position[0] - self.mouse_position[0], position[1] - self.mouse_position[1]),
+            buttons=buttons,
+        )
+        self.mouse_position = position
+        return motion
 
     def canvas_screen_rgb(self, *, x: int, y: int) -> tuple[int, int, int]:
         """The color on the screen at a point of the canvas (canvas coordinates).
@@ -252,15 +281,7 @@ class UndoingEditor(RunningEditor):
         self, position: tuple[int, int], *, buttons: tuple[int, int, int] = (0, 0, 0)
     ) -> None:
         """Move the mouse to a screen position (buttons held as ``buttons`` says), in one frame."""
-        self.run_frame(
-            pygame.event.Event(
-                pygame.MOUSEMOTION,
-                pos=position,
-                rel=(position[0] - self.mouse_position[0], position[1] - self.mouse_position[1]),
-                buttons=buttons,
-            )
-        )
-        self.mouse_position = position
+        self.run_frame(self.motion_to(position, buttons=buttons))
 
     def mouse_down(self, position: tuple[int, int], *, button: int = 1) -> None:
         """Press a mouse button at a screen position (held until ``mouse_up``), in one frame."""

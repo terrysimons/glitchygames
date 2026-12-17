@@ -19,7 +19,7 @@ import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
-    running_editor_manager,
+    running_editor_with_posted_input,
 )
 
 from bitmappy.file_io import FileIOManager
@@ -776,8 +776,7 @@ class TestAFailedDropIsShownInTheRealEditor:
         """The debug text names the error and the file; the canvas keeps its sprite."""
         broken_png = tmp_path / 'broken.png'
         broken_png.write_text('not a png', encoding='utf-8')
-        with running_editor_manager() as manager:
-            editor = RunningEditor(manager)
+        with running_editor_with_posted_input(RunningEditor) as editor:
             sprite_before = editor.scene.canvas.animated_sprite
 
             editor.drop_file_at(broken_png, position=editor.scene.canvas.rect.center)
@@ -948,6 +947,15 @@ def _open_from_the_browser(editor: UndoingEditor, path: Path) -> None:
     editor.settle()
 
 
+# The Load dialog's way types the refused file's absolute temporary path, which holds the test
+# worker's number (bugs/2026-12-13-drawn-file-names-show-the-test-worker.md): its frames differ from
+# one run to the next. Typing a relative name instead would make the message name the file as typed,
+# not the path the test asserts, so the frames are left out of the driver comparison
+_TYPES_ITS_TEMPORARY_PATH = pytest.mark.frames_vary(
+    reason='the Load dialog way types the absolute temporary path, which holds the worker number'
+)
+
+
 def _refused_file_cases():
     """Every way a file reaches the canvas, with every kind of file it refuses there.
 
@@ -974,14 +982,11 @@ def _refused_file_cases():
         (REFUSED_PICTURES, picture_ways, 'refused.png'),
     ):
         for way_name, (way, records) in ways.items():
+            marks = list(starmap(pytest.mark.expected_log, records))
+            if way is _open_with_the_load_dialog:
+                marks.append(_TYPES_ITS_TEMPORARY_PATH)
             for kind, content in files.items():
-                yield pytest.param(
-                    way,
-                    file_name,
-                    content,
-                    id=f'{way_name}-{kind}',
-                    marks=list(starmap(pytest.mark.expected_log, records)),
-                )
+                yield pytest.param(way, file_name, content, id=f'{way_name}-{kind}', marks=marks)
 
 
 def _shown_frame_pixels(editor: RunningEditor) -> list[tuple[int, ...]]:
@@ -1051,8 +1056,7 @@ class TestARefusedFileChangesNothing:
         refused = tmp_path / file_name
         refused.write_bytes(content)
         saved = tmp_path / 'saved.toml'
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
             editor.scene.canvas.on_save_file_event(str(saved))
@@ -1115,12 +1119,12 @@ class TestARefusedFileChangesNothing:
         refused = tmp_path / file_name
         refused.write_bytes(content)
         saved = tmp_path / 'saved.toml'
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             without_a_file = _what_the_editor_holds(editor, saved=saved)
-        with running_editor_manager(extra_arguments=['--file', str(refused)]) as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(
+            UndoingEditor, extra_arguments=['--file', str(refused)]
+        ) as editor:
             editor.settle()
             with_the_refused_file = _what_the_editor_holds(editor, saved=saved)
             shown = ' '.join(editor.scene.debug_text.text.split())
@@ -1140,8 +1144,7 @@ class TestARefusedFileChangesNothing:
         """
         dropped = tmp_path / 'dropped.toml'
         dropped.write_text(_READABLE_SPRITE_TEXT, encoding='utf-8')
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             loads = mocker.spy(type(editor.scene.canvas), 'on_load_file_event')
 

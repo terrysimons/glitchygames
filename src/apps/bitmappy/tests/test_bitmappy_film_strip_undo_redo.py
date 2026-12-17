@@ -19,7 +19,6 @@ import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
     controller_button,
-    running_editor_manager,
     running_editor_with_posted_input,
     stand_in_pad,
 )
@@ -142,8 +141,7 @@ class TestOneFilmStripActionIsOneUndoStep:
         self, setup, action, tmp_path
     ):
         """Before the action, after it, after one Ctrl+Z and after one Ctrl+Y."""
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.files_directory = tmp_path
             editor.settle()
             setup(editor)
@@ -164,8 +162,7 @@ class TestOneFilmStripActionIsOneUndoStep:
     @pytest.mark.draws_frames
     def test_the_editor_starts_with_nothing_to_undo(self):
         """Selecting the first frame at start-up is not a step: Ctrl+Z at launch does nothing."""
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
 
             assert editor.undo_steps() == 0
@@ -292,8 +289,7 @@ def second_animation_painted(tmp_path):
         tuple: The editor and the painted frame.
 
     """
-    with running_editor_manager() as manager:
-        editor = _PaintingEditor(manager)
+    with running_editor_with_posted_input(_PaintingEditor) as editor:
         editor.files_directory = tmp_path
         editor.settle()
         editor.scene.load_opened_file(GHOSTY)
@@ -531,8 +527,7 @@ class TestANewAnimationsStripSharesTheSpritesFrames:
     def test_a_frame_added_through_the_strip_is_in_the_sprite_and_the_saved_file(
         self, renamed, tmp_path
     ):
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
             name = 'strip_2'
@@ -553,8 +548,7 @@ class TestANewAnimationsStripSharesTheSpritesFrames:
 
     @pytest.mark.draws_frames
     def test_undo_takes_the_added_frame_out_and_every_older_step_is_still_reachable(self):
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
             editor.paint(x=0, y=0, color=(200, 20, 20))
             state_before_the_animation = editor.state()
@@ -588,8 +582,7 @@ class TestPastingAFrameRefreshesItsFilmStripPicture:
 
     @pytest.mark.draws_frames
     def test_the_pasted_frames_thumbnail_is_drawn_with_the_pasted_pixels(self):
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
             editor.paint(x=3, y=3, color=(200, 20, 20))
             editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
@@ -607,8 +600,7 @@ class TestPastingAFrameRefreshesItsFilmStripPicture:
 
     @pytest.mark.draws_frames
     def test_the_previews_frame_durations_follow_a_paste_and_its_undo_and_redo(self):
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
             strip_1 = editor.strip_sprite('strip_1').film_strip_widget
@@ -657,8 +649,7 @@ class TestARenameMovesWhatIsKeptUnderTheName:
 
     @pytest.mark.draws_frames
     def test_a_playing_preview_keeps_its_place_and_keeps_playing(self):
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
             editor.strip_sprite('strip_1').film_strip_widget.update_animations(0.25)
@@ -682,8 +673,7 @@ class TestARenameMovesWhatIsKeptUnderTheName:
 
     @pytest.mark.draws_frames
     def test_an_onion_mark_stays_on_its_frame(self):
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
             onion = get_onion_skinning_manager()
@@ -780,8 +770,7 @@ class TestAnUnselectedStripShowsItsOwnFrameCount:
             return font
 
         mocker.patch.object(film_strip_rendering, '_counter_font', side_effect=recording_font)
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
             editor.click_tab(animation='strip_2', tab_class_name='FilmStripTab')
@@ -835,8 +824,7 @@ class TestEveryFilmStripSharesItsSpritesFrames:
         ],
     )
     def test_after_the_action_and_its_undo_and_redo(self, action, tmp_path):
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.files_directory = tmp_path
             editor.settle()
             action(editor)

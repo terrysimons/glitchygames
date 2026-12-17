@@ -23,8 +23,8 @@ from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
     controller_button,
-    running_editor_manager,
     running_editor_with_devices,
+    running_editor_with_posted_input,
 )
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
@@ -161,8 +161,7 @@ class TestWithNothingToLose:
     @pytest.mark.parametrize('route', QUIT_ROUTES)
     def test_a_new_canvas_quits_at_once(self, route):
         """Just started: no prompt, the run ends."""
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
 
             _request_quit(editor, route)
@@ -173,8 +172,8 @@ class TestWithNothingToLose:
     @pytest.mark.draws_frames
     def test_undoing_back_to_the_saved_picture_quits_at_once(self):
         """Paint, then undo: the picture is what it was, so there is nothing to save."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             editor.press_with_control(pygame.K_z)
             assert _pixel_at(editor, x=0, y=0) != PAINT_COLOR
             editor.settle()
@@ -190,8 +189,8 @@ class TestWithNothingToLose:
     ):
         """Saved through the Save dialog: no prompt; a stroke after the save asks again."""
         monkeypatch.chdir(tmp_path)
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _save_through_the_save_dialog(editor, file_name='face.toml')
 
             assert (tmp_path / 'face.toml').is_file()
@@ -208,8 +207,8 @@ class TestWithNothingToLose:
         monkeypatch.chdir(tmp_path)
         blocking_file = tmp_path / 'not-a-folder'
         blocking_file.write_text('', encoding='utf-8')
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _save_through_the_save_dialog(editor, file_name='not-a-folder/face.toml')
 
             _request_quit(editor, 'escape')
@@ -220,8 +219,8 @@ class TestWithNothingToLose:
     @pytest.mark.draws_frames
     def test_a_dropped_picture_is_a_fresh_start(self, tmp_path):
         """Dropping a picture on the canvas loads it: the earlier changes are gone, no prompt."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             picture = editor.write_picture(tmp_path / 'green.png', color=(0, 160, 0))
             editor.drop_file_at(picture, position=editor.scene.canvas.rect.center)
 
@@ -233,8 +232,8 @@ class TestWithNothingToLose:
     @pytest.mark.draws_frames
     def test_a_new_canvas_after_changes_is_a_fresh_start(self):
         """New (a canvas size) replaces the sprite: no prompt."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             editor.scene.on_new_file_event('8x8')
             editor.settle()
 
@@ -278,8 +277,8 @@ class TestASaveInTheBrowserCountsOnlyOnceThePlayerHasIt:
         """The file was written but not handed over: still unsaved, and the quit prompt shows."""
         monkeypatch.chdir(tmp_path)
         install_user_files(user_files=_HandingOverUserFiles(refuse=True))
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             assert editor.scene.has_unsaved_changes()
 
             _save_through_the_save_dialog(editor, file_name='face.toml')
@@ -296,8 +295,8 @@ class TestASaveInTheBrowserCountsOnlyOnceThePlayerHasIt:
         monkeypatch.chdir(tmp_path)
         user_files = _HandingOverUserFiles(refuse=False)
         install_user_files(user_files=user_files)
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
 
             _save_through_the_save_dialog(editor, file_name='face.toml')
 
@@ -312,8 +311,8 @@ class TestASaveInTheBrowserCountsOnlyOnceThePlayerHasIt:
         """Save... from the prompt, the download refused: the run goes on, still unsaved."""
         monkeypatch.chdir(tmp_path)
         install_user_files(user_files=_HandingOverUserFiles(refuse=True))
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _request_quit(editor, 'escape')
             _choose(editor, keys=[pygame.K_RETURN])
 
@@ -404,8 +403,8 @@ def _drawn_boxes_per_worker_folder(
         folder = tmp_path / worker / 'test_a_save_dialog_run'
         folder.mkdir(parents=True)
         monkeypatch.chdir(folder)
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             save_dialog = _open_the_save_dialog(editor)
             save_dialog.dialog.input_box.text = name_for(folder)
             drawn.append(_the_save_dialogs_input_box_as_drawn(editor))
@@ -470,8 +469,8 @@ class TestThePromptWithUnsavedChanges:
     @pytest.mark.parametrize('route', QUIT_ROUTES)
     def test_each_quit_shows_the_prompt_on_screen_with_save_focused(self, route):
         """The panel is drawn over the editor, Save... filled as focused; the run goes on."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
 
             _request_quit(editor, route)
 
@@ -495,8 +494,8 @@ class TestThePromptWithUnsavedChanges:
     @pytest.mark.draws_frames
     def test_quit_without_saving_ends_the_run(self):
         """Right moves to Quit without saving; Enter chooses it and the run ends."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _request_quit(editor, 'escape')
 
             _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
@@ -509,8 +508,8 @@ class TestThePromptWithUnsavedChanges:
     )
     def test_cancel_goes_back_to_the_drawing_as_it_was(self, keys):
         """Esc (or the Cancel button) returns to the editor with the stroke kept; it asks again."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _request_quit(editor, 'escape')
 
             _choose(editor, keys=keys)
@@ -526,8 +525,8 @@ class TestThePromptWithUnsavedChanges:
     def test_save_writes_the_file_then_ends_the_run(self, tmp_path, monkeypatch):
         """Save... opens the Save dialog; once the file is written, the run ends."""
         monkeypatch.chdir(tmp_path)
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _request_quit(editor, 'escape')
 
             _choose(editor, keys=[pygame.K_RETURN])
@@ -539,8 +538,8 @@ class TestThePromptWithUnsavedChanges:
     @pytest.mark.draws_frames
     def test_cancelling_the_save_dialog_goes_back_to_the_drawing(self):
         """Save..., then Cancel in the Save dialog: back to the editor, nothing lost, not quit."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _request_quit(editor, 'escape')
             _choose(editor, keys=[pygame.K_RETURN])
             save_dialog = editor.manager.active_scene
@@ -563,8 +562,8 @@ class TestThePromptWithUnsavedChanges:
         monkeypatch.chdir(tmp_path)
         blocking_file = tmp_path / 'not-a-folder'
         blocking_file.write_text('', encoding='utf-8')
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _request_quit(editor, 'escape')
             _choose(editor, keys=[pygame.K_RETURN])
 
@@ -582,8 +581,8 @@ class TestThePromptWithUnsavedChanges:
         monkeypatch.chdir(tmp_path)
         blocking_file = tmp_path / 'not-a-folder'
         blocking_file.write_text('', encoding='utf-8')
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             if opened_from == 'menu':
                 _open_the_save_dialog(editor)
             else:
@@ -601,8 +600,8 @@ class TestThePromptWithUnsavedChanges:
     @pytest.mark.parametrize('route', QUIT_ROUTES)
     def test_another_quit_while_the_prompt_is_open_keeps_it_open(self, route):
         """A second Esc, Q or window close does not quit without saving: the prompt stays."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             _request_quit(editor, 'escape')
             prompt = _quit_prompt(editor)
 
@@ -618,8 +617,8 @@ class TestThePromptWithUnsavedChanges:
     @pytest.mark.draws_frames
     def test_two_quits_in_one_frame_open_one_prompt(self, mocker):
         """Two window closes handled in one frame, before the switch: one prompt, no quit."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             prompts_built = mocker.spy(ConfirmationDialogScene, '__init__')
 
             editor.run_frame(pygame.event.Event(pygame.QUIT), pygame.event.Event(pygame.QUIT))
@@ -633,8 +632,8 @@ class TestThePromptWithUnsavedChanges:
     @pytest.mark.draws_frames
     def test_a_quit_while_the_save_dialog_is_open_keeps_it_open(self):
         """A window close while the Save dialog is open neither quits nor leaves the dialog."""
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             editor.scene.on_save_dialog_event(pygame.event.Event(pygame.USEREVENT))
             editor.settle()
             save_dialog = editor.manager.active_scene
@@ -664,8 +663,9 @@ def _editor_with_a_file_opened(tmp_path: Path) -> Generator[UndoingEditor]:
     picture = pygame.Surface((STARTING_CANVAS_SIZE, STARTING_CANVAS_SIZE))
     picture.fill(FILE_COLOR)
     pygame.image.save(picture, str(picture_path))
-    with running_editor_manager(extra_arguments=['--file', str(picture_path)]) as manager:
-        editor = UndoingEditor(manager)
+    with running_editor_with_posted_input(
+        UndoingEditor, extra_arguments=['--file', str(picture_path)]
+    ) as editor:
         editor.settle()
         assert _pixel_at(editor, x=1, y=1) == FILE_COLOR
         yield _painted(editor)
@@ -770,8 +770,7 @@ class TestAQuickEscapeInAFileDialog:
 
         bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md
         """
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             if has_unsaved_changes:
                 _painted(editor)
             open_dialog = {
@@ -807,8 +806,7 @@ class TestWhereALoadedSpriteCameFrom:
     def test_an_ai_sprite_asks_before_quitting(self, mocker, tmp_path):
         """The AI's sprite exists only in a temp file that is deleted: a quit asks first."""
         use_training_library(mocker, examples=[])
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             # The AI's temp file lands here (the harness's own temp folders are made before)
             mocker.patch.object(tempfile, 'tempdir', str(tmp_path))
@@ -829,8 +827,8 @@ class TestWhereALoadedSpriteCameFrom:
         monkeypatch.chdir(tmp_path)
         sprite_path = tmp_path / 'ball.toml'
         sprite_path.write_text(SMALL_SPRITE_TOML, encoding='utf-8')
-        with running_editor_manager() as manager:
-            editor = _painted(UndoingEditor(manager))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
             editor.scene.on_load_dialog_event(pygame.event.Event(pygame.USEREVENT))
             editor.settle()
             load_dialog = editor.manager.active_scene

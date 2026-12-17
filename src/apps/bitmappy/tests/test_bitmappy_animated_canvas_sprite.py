@@ -2070,8 +2070,7 @@ class TestSavingOneFrameInTheRunningEditor:
     @pytest.mark.draws_frames
     def test_a_renamed_animation_keeps_its_name_and_duration(self, tmp_path):
         """Renamed to idle with a 3.0 second frame, it loads as that."""
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'idle')
             editor.scene.canvas.animated_sprite.animations['idle'][0].duration = 3.0
@@ -2083,8 +2082,7 @@ class TestSavingOneFrameInTheRunningEditor:
     @pytest.mark.draws_frames
     def test_a_new_canvas_is_a_still_picture_until_renamed_and_after_an_undo(self, tmp_path):
         """The editor's own names are nobody's choice; Ctrl+Z after a rename is still again."""
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             at_start = self._save(editor, tmp_path / 'start.toml')
             editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'idle')
@@ -2104,8 +2102,7 @@ class TestSavingOneFrameInTheRunningEditor:
     def test_an_opened_still_renamed_still_does_not_loop(self, tmp_path):
         """The editor loops what it previews; the saved file says what the opened one did."""
         still_file = tmp_path / 'still.toml'
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             self._save(editor, still_file)
             editor.scene.load_opened_file(still_file)
@@ -2163,8 +2160,7 @@ class TestSavingOneFrameInTheRunningEditor:
     ):
         """Frames added to it make an animation that plays on; undone, it stops again."""
         path = tmp_path / 'sprite.toml'
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             self._open_one_frame_that_stops(editor, source=source, reopened=reopened, path=path)
             if added_by == 'tab':
@@ -2187,8 +2183,7 @@ class TestSavingOneFrameInTheRunningEditor:
     def test_several_frames_that_stop_still_stop(self, tmp_path):
         """A file of two frames that says loop = false keeps it, whatever is deleted and added."""
         path = tmp_path / 'sprite.toml'
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
             self._save(editor, path)
@@ -2224,8 +2219,7 @@ class TestSavingOneFrameInTheRunningEditor:
         """
         path = tmp_path / 'sprite.toml'
         answer = tmp_path / 'answer.toml'
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             self._save(editor, path)
             editor.scene.load_opened_file(path)
@@ -2253,8 +2247,7 @@ class TestSavingOneFrameInTheRunningEditor:
     @pytest.mark.draws_frames
     def test_the_strip_given_to_the_ai_has_the_form_the_file_has(self):
         """A still canvas is a still example; a renamed animation keeps its name there."""
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             ai_manager = editor.scene._ai_integration
             still = ai_manager._build_current_strip_sprite().to_text()
