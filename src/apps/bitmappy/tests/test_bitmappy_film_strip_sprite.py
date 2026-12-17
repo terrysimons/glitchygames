@@ -11,8 +11,8 @@ from src.apps.bitmappy.tests.film_strip_support import (
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
-    running_editor,
     running_editor_manager,
+    running_editor_with_posted_input,
 )
 
 from bitmappy import film_strip
@@ -104,7 +104,7 @@ def idle_editor():
         UndoingEditor: The editor.
 
     """
-    with running_editor(UndoingEditor) as editor:
+    with running_editor_with_posted_input(UndoingEditor) as editor:
         editor.settle()
         editor.scene.film_strip_coordinator.on_sprite_loaded(
             make_real_animated_sprite(base_color=STRIP_BASE_COLOR),
@@ -517,7 +517,7 @@ class TestFilmStripSpriteColorSampling:
         rest; the plain right-click (no key held) is posted as a player's input and delivered by
         the engine's own frame.
         """
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             animation = editor.scene.selected_animation
             editor.click_tab(animation=animation, tab_class_name='FilmTabWidget')

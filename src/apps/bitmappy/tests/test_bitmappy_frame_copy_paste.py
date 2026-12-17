@@ -9,7 +9,10 @@ import math
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_with_posted_input,
+)
 
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.history.undo_redo import OperationType
@@ -216,7 +219,9 @@ class TestFrameCopyPaste:
         The real running editor on an 8x8 canvas; the keys are posted as a player's input
         (``post_input_event``) and delivered by the engine's own frame (``process_events``).
         """
-        with running_editor(RunningEditor, extra_arguments=['--size', '8x8']) as editor:
+        with running_editor_with_posted_input(
+            RunningEditor, extra_arguments=['--size', '8x8']
+        ) as editor:
             editor.settle()
             scene = editor.scene
             frame = scene.canvas.animated_sprite.animation_data[scene.selected_animation][0]
@@ -239,7 +244,7 @@ class TestFrameCopyPaste:
         The real running editor; the keys are posted as a player's input and delivered by the
         engine's own frame. Only the paste itself is spied on: the shortcut must reach it.
         """
-        with running_editor(RunningEditor) as editor:
+        with running_editor_with_posted_input(RunningEditor) as editor:
             editor.settle()
             paste = self._mocker.spy(editor.scene._frame_operations, 'handle_paste_frame')
 

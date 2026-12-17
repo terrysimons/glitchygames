@@ -6,7 +6,10 @@ and the screen are the editor's own, and a sample is observed in the editor's re
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor
+from src.apps.bitmappy.tests.running_editor_support import (
+    UndoingEditor,
+    running_editor_with_posted_input,
+)
 
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
@@ -114,7 +117,7 @@ class TestShiftRightClickSampling:
     @pytest.mark.draws_frames
     def test_regular_right_click_samples_pixel_data(self, mocker):
         """A plain right-click on a film strip frame samples the frame's pixel (RGBA)."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             film_strip_sprite, animation, frame_center = _film_strip_and_first_frame_center(
                 editor.scene
@@ -132,7 +135,7 @@ class TestShiftRightClickSampling:
     @pytest.mark.draws_frames
     def test_shift_right_click_samples_screen(self, mocker):
         """A shift-right-click on a film strip frame samples the screen there (RGB, opaque)."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             film_strip_sprite, animation, frame_center = _film_strip_and_first_frame_center(
                 editor.scene
@@ -160,7 +163,7 @@ class TestShiftRightClickSampling:
     @pytest.mark.draws_frames
     def test_regular_right_click_canvas_samples_pixel_data(self):
         """A plain right-click on the canvas samples the canvas pixel there (RGBA)."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             canvas = editor.scene.canvas
             # The top-left corner of canvas pixel (5, 5)
@@ -178,7 +181,7 @@ class TestShiftRightClickSampling:
     @pytest.mark.draws_frames
     def test_shift_right_click_canvas_samples_screen(self):
         """A shift-right-click on the canvas samples the screen there, not the pixel data."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             canvas = editor.scene.canvas
             click_position = (canvas.rect.x + 50, canvas.rect.y + 50)
@@ -244,7 +247,7 @@ class TestShiftRightClickSampling:
     @pytest.mark.draws_frames
     def test_shift_right_click_without_parent_scene_handles_gracefully(self, mocker):
         """Without a parent scene a shift-right-click is still handled, but samples nothing."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             film_strip_sprite, _animation, frame_center = _film_strip_and_first_frame_center(
                 editor.scene

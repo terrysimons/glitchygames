@@ -19,8 +19,8 @@ import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
     controller_button,
-    running_editor,
     running_editor_manager,
+    running_editor_with_posted_input,
     stand_in_pad,
 )
 
@@ -262,7 +262,7 @@ def middle_frame_painted(tmp_path):
 
     """
     # A stand-in pad is plugged in from the start, for the tests a controller selects in
-    with running_editor(
+    with running_editor_with_posted_input(
         _PaintingEditor, descriptors=[stand_in_pad(CONTROLLER_INSTANCE)], input_mode=InputMode.AUTO
     ) as editor:
         editor.files_directory = tmp_path
@@ -712,7 +712,7 @@ class TestARenameMovesWhatIsKeptUnderTheName:
         The real editor on a stand-in pad, every press posted as a player's input
         (``post_input_event``) and delivered by the engine's own frame (``process_events``).
         """
-        with running_editor(
+        with running_editor_with_posted_input(
             _UndoingEditor,
             descriptors=[stand_in_pad(CONTROLLER_INSTANCE)],
             input_mode=InputMode.AUTO,

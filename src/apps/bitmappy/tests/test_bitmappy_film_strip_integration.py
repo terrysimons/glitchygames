@@ -18,7 +18,10 @@ from src.apps.bitmappy.tests.film_strip_support import (
     make_real_animated_sprite,
     make_real_frame,
 )
-from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor
+from src.apps.bitmappy.tests.running_editor_support import (
+    UndoingEditor,
+    running_editor_with_posted_input,
+)
 
 from bitmappy import editor as bitmappy
 from bitmappy import film_strip
@@ -157,7 +160,7 @@ class TestFilmStripIntegration(FilmStripTestBase):
         thumbnail is posted as a player's input (``post_input_event``) and delivered by the
         engine's own frame (``process_events``).
         """
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             animation_name = editor.scene.selected_animation
             editor.click_tab(animation=animation_name, tab_class_name='FilmTabWidget')
@@ -516,7 +519,7 @@ class TestFilmStripIntegration(FilmStripTestBase):
         happens when the click is shifted by the film strip sprite's screen position. The real
         running editor, the click posted as a player's input and delivered by the engine's frame.
         """
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             animation_name = editor.scene.selected_animation
             for _ in range(FRAME_INDEX_2):

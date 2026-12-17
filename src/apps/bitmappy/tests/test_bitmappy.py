@@ -12,7 +12,10 @@ from src.apps.bitmappy.tests.real_editor_support import (
     make_sprite_of_pixel_rows,
     open_sprite,
 )
-from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor
+from src.apps.bitmappy.tests.running_editor_support import (
+    UndoingEditor,
+    running_editor_with_posted_input,
+)
 from src.apps.bitmappy.tests.training_library_support import (
     HAS_ALPHA_ANIMATED,
     HAS_ALPHA_STATIC,
@@ -1526,7 +1529,7 @@ class TestFilmStripSpriteOnMouseMotionEvent:
     @pytest.mark.draws_frames
     def test_motion_over_frame(self):
         """Mouse over a frame sets frame hover, and the strip is drawn again."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.move_mouse(editor.empty_place())
             editor.settle()
             animation = editor.scene.selected_animation
@@ -1541,7 +1544,7 @@ class TestFilmStripSpriteOnMouseMotionEvent:
     @pytest.mark.draws_frames
     def test_motion_over_preview(self):
         """Mouse over preview area sets preview hover."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             animation = editor.scene.selected_animation
 
@@ -1552,7 +1555,7 @@ class TestFilmStripSpriteOnMouseMotionEvent:
     @pytest.mark.draws_frames
     def test_motion_over_strip_area(self):
         """Mouse over strip area (not frame/preview) sets strip hover."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             animation = editor.scene.selected_animation
 
@@ -1563,7 +1566,7 @@ class TestFilmStripSpriteOnMouseMotionEvent:
     @pytest.mark.draws_frames
     def test_motion_outside_strip(self):
         """Mouse outside film strip clears hover effects."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             animation = editor.scene.selected_animation
             widget = editor.strip_sprite(animation).film_strip_widget
@@ -1579,7 +1582,7 @@ class TestFilmStripSpriteOnMouseMotionEvent:
     @pytest.mark.draws_frames
     def test_motion_clears_preview_hover_when_leaving_preview(self):
         """Leaving preview area clears preview hover."""
-        with running_editor(UndoingEditor) as editor:
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             animation = editor.scene.selected_animation
             widget = editor.strip_sprite(animation).film_strip_widget

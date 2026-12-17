@@ -48,8 +48,9 @@ class RunningEditor:
 
         Args:
             manager: The frame manager.
-            posted_input: The posted input the frame's snapshots show (``running_editor``), or
-                None when the snapshots are the live doors' own.
+            posted_input: The posted input the frame's snapshots show
+                (``running_editor_with_posted_input``), or None when the snapshots are the live
+                doors' own.
 
         """
         self.manager = manager
@@ -609,7 +610,7 @@ def controller_button(*, instance_id: int, button: int, pressed: bool) -> pygame
 
 
 @contextlib.contextmanager
-def running_editor[EditorT: RunningEditor](
+def running_editor_with_posted_input[EditorT: RunningEditor](
     editor_class: type[EditorT],
     *,
     descriptors: Sequence[DeviceDescriptor] | None = None,
@@ -667,7 +668,7 @@ def running_editor_with_devices(
         The running editor.
 
     """
-    with running_editor(
+    with running_editor_with_posted_input(
         DeviceDrivenEditor, descriptors=descriptors, input_mode=input_mode
     ) as editor:
         yield editor

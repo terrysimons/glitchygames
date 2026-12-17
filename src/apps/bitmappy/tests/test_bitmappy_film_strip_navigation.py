@@ -3,7 +3,10 @@
 import pygame
 import pytest
 from src.apps.bitmappy.tests.film_strip_support import FilmStripTestBase, make_real_animated_sprite
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_with_posted_input,
+)
 
 # Additional test constants
 FRAME_INDEX_2 = 2
@@ -175,7 +178,7 @@ class TestFilmStripKeyboardNavigation:
             None, while the editor runs.
 
         """
-        with running_editor(RunningEditor) as editor:
+        with running_editor_with_posted_input(RunningEditor) as editor:
             editor.settle()
             self.editor = editor
             self.scene = editor.scene

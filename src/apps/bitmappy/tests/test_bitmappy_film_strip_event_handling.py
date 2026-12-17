@@ -12,8 +12,8 @@ from src.apps.bitmappy.tests.film_strip_support import (
 )
 from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
-    running_editor,
     running_editor_manager,
+    running_editor_with_posted_input,
 )
 
 from bitmappy import editor as bitmappy
@@ -72,7 +72,7 @@ def idle_editor():
         UndoingEditor: The editor.
 
     """
-    with running_editor(UndoingEditor) as editor:
+    with running_editor_with_posted_input(UndoingEditor) as editor:
         editor.settle()
         editor.scene.film_strip_coordinator.on_sprite_loaded(
             make_real_animated_sprite(base_color=BASE_FRAME_COLOR),
