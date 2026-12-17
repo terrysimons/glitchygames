@@ -1,8 +1,10 @@
 # A Mouse Release over a Replay's Ghost Crashes
 
-- **Description**: with a `GhostSprite` in the scene, letting go of any mouse button over it ends the
-  game with `AttributeError`, with or without `--no-unhandled-events`. So does a drag over it, a drop on
-  it, and a press of the middle or the right button. A left press and plain motion do not.
+- **Description**: with a `GhostSprite` in the scene, letting go of the left, middle or right button
+  (1 to 3) over it ends the game with `AttributeError`, with or without `--no-unhandled-events`. So does a
+  press of the middle or the right button, and a drag over it or a drop on it with any button (1 to 8 run:
+  the wheel's 4 and 5 and the side buttons too). A left press, plain motion, and a plain release of
+  buttons 4 to 8 do not.
 - **Status**: Fixed 2026-12-16
 - **Priority**: Medium. A crash from an ordinary click, but no game here shows a ghost yet: it waits for
   the first one that does.
@@ -26,6 +28,11 @@
   - A sprite built on pygame's own class with some mouse handlers and not others is still hit, and
     still raises for one it lacks. `tests/test_sprite_classes_are_root_sprites.py` allows no such class
     here.
+  - Bitmappy's editor calls the handlers of every visible sprite in three loops of its own, with no
+    `sprites_under_pointer`: `on_mouse_button_up_event`, `on_mouse_drag_event` and
+    `on_mouse_motion_event` (`src/apps/bitmappy/src/bitmappy/editor.py`). By reading, a ghost there would
+    raise, for a drag or a motion anywhere on the screen. The editor adds none (plans/future-work.md,
+    "Bitmappy's editor calls every sprite's mouse handlers unguarded").
 - **Tests**: `TestAnySpriteUnderThePointer` in `tests/scenes/test_scene_mouse_events.py` (every mouse
   event over each kind of sprite), two in `tests/replay/test_instant_replay.py` (live, in the replay, and
   a button let go during it) and one in `tests/ui/test_menubar_events.py`.

@@ -274,6 +274,10 @@ local branches are deleted. The decisions made on the way, for the record:
   focus goes to a sprite with no handlers
   (`test_a_sprite_without_mouse_handlers_under_the_pointer_is_left_alone` in
   `tests/events/test_mouse_events.py`).
+- **Bitmappy's editor calls every sprite's mouse handlers unguarded** (found 2026-12-16, by reading): its
+  `on_mouse_button_up_event`, `on_mouse_drag_event` and `on_mouse_motion_event`
+  (`src/apps/bitmappy/src/bitmappy/editor.py`) loop over all visible sprites without
+  `sprites_under_pointer`, so a sprite with no handlers, such as a ghost, would raise. The editor adds none.
 - **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
   `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
   `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a

@@ -728,8 +728,9 @@ class TestOnMouseButtonDownEvent:
 OVER_THE_SPRITE = (100, 100)
 BESIDE_THE_SPRITE = (300, 300)
 SPRITE_RECT = (90, 90, 20, 20)
-# Left, middle and right, then the wheel's two (SDL sends a notch as a press and release too)
-EVERY_MOUSE_BUTTON = (1, 2, 3, 4, 5)
+# Left, middle and right, the wheel's two (SDL sends a notch as a press and release too), then the
+# side buttons
+EVERY_MOUSE_BUTTON = (1, 2, 3, 4, 5, 6, 7, 8)
 
 
 class QuietScene(Scene):

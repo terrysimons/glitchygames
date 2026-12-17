@@ -537,17 +537,19 @@ class TestMenuHandlersIgnoreOtherSprites:
         assert stranger.handlers_called == []
         assert _menu_events_posted() == []
 
+    # The handlers that look up the name of what they hit. The bar's motion does no hit test, and
+    # its press and release, and the item's release, act on a MenuItem only
     @pytest.mark.parametrize(
-        'handler_name',
+        ('make_menu', 'handler_name'),
         [
-            'on_mouse_motion_event',
-            'on_mouse_enter_event',
-            'on_mouse_exit_event',
-            'on_left_mouse_button_down_event',
-            'on_left_mouse_button_up_event',
+            ('menubar', 'on_mouse_enter_event'),
+            ('menubar', 'on_mouse_exit_event'),
+            ('menu_item', 'on_mouse_motion_event'),
+            ('menu_item', 'on_mouse_enter_event'),
+            ('menu_item', 'on_mouse_exit_event'),
+            ('menu_item', 'on_left_mouse_button_down_event'),
         ],
     )
-    @pytest.mark.parametrize('make_menu', ['menubar', 'menu_item'])
     def test_a_sprite_with_no_handlers_over_a_menu_is_not_there(self, make_menu, handler_name):
         """A menu shares the scene's group, so a replay's ghost can lie over it: no name, no event.
 
