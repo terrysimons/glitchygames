@@ -8,9 +8,11 @@ implementations are the reference (https://docs.ansible.com/ansible/latest/colle
 
 import functools
 import hashlib
+import importlib.util
 import json
 import re
 import shlex
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -19,6 +21,8 @@ import yaml
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from pytest_mock import MockerFixture
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ANSIBLE_DIRECTORY = PROJECT_ROOT / 'ansible'
@@ -510,3 +514,25 @@ def render_expression(*, expression: str, variables: dict[str, Any]) -> Any:
         environment=_environment(), source='{{ (' + inner + ') | to_json }}'
     )
     return json.loads(template.render(variables))
+
+
+def smoke_test_module(*, mocker: MockerFixture) -> Any:
+    """Load the smoke test as a module: it is a script beside the role, not a package.
+
+    No bytecode is written beside it, where the role's folder would carry it.
+
+    Returns:
+        The module.
+
+    Raises:
+        ImportError: Python can't make a module of the file.
+    """
+    mocker.patch.object(sys, 'dont_write_bytecode', new=True)
+    path = ANSIBLE_DIRECTORY / 'roles' / 'ai_service' / 'files' / 'smoke_test.py'
+    specification = importlib.util.spec_from_file_location('smoke_test', path)
+    if specification is None or specification.loader is None:
+        message = f'cannot load {path}'
+        raise ImportError(message)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module

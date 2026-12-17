@@ -108,16 +108,19 @@ def clone_command(*, clone_load: str) -> list[str]:
 def start_clone(*, clone_load: str, clone_output: TextIO) -> subprocess.Popen[str]:
     """Start the clone beside the live game, its output and errors into ``clone_output``.
 
+    It replays for ever at full speed, so it ends with this process, however that ends.
+
     Returns:
         The clone's process.
 
     """
-    from glitchygames.process import start_command
+    from glitchygames.process import StartOptions, start_command
 
     return start_command(
         command=clone_command(clone_load=clone_load),
         environment=os.environ,
         output=clone_output,
+        options=StartOptions(ends_with_this_process=True),
     )
 
 
@@ -236,10 +239,10 @@ def run_live(*, game: str, output: Path, clone_load: str | None) -> dict[str, An
         replacements.enter_context(
             replaced(owner=recording.RecordingSources, name='end_frame', replacement=ending)
         )
-        if clone_load is not None:
-            clone = start_clone(clone_load=clone_load, clone_output=clone_output)
-            time.sleep(CLONE_START_SECONDS)
         try:
+            if clone_load is not None:
+                clone = start_clone(clone_load=clone_load, clone_output=clone_output)
+                time.sleep(CLONE_START_SECONDS)
             record_golden_session(
                 game_key=game,
                 frame_count=GOLDEN_SCRIPT_FRAMES[game],

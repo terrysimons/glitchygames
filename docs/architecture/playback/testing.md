@@ -198,7 +198,9 @@ bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
   streams names its own destination (`output`: a file or None for a pipe; `errors`: merged into
   standard output, a pipe, or `ErrorOutput.TO_FILE` with `StartOptions.error_file`;
   `StartOptions`: a piped input and a working directory), so a child it talks to over pipes
-  (scripts/ai_behaviour/paired.py's workers) starts the same way. `run_command`'s child keeps
+  (scripts/ai_behaviour/paired.py's workers) starts the same way. With
+  `StartOptions(ends_with_this_process=True)` the child also ends when its starter is killed
+  (`process.WatchedChild`). `run_command`'s child keeps
   what its caller ignores (`nohup`): it shares the caller's group and terminal.
 - The harness's session start stops the run, once and before any test (under xdist, before any
   worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the

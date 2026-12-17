@@ -41,7 +41,7 @@ from typing import IO, TYPE_CHECKING, Any, Final
 import websockets
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.process import ErrorOutput, start_command, stop_command
+from glitchygames.process import ErrorOutput, StartOptions, start_command, stop_command
 from scripts import frame_phase_probe
 from scripts.build_browser_bundle import (
     GAMES,
@@ -598,9 +598,10 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
         tempfile.TemporaryDirectory(prefix='measure-browser-chrome-') as profile,
         Path(os.devnull).open('w', encoding='utf-8') as discarded,
     ):
-        # Chrome, with the arguments built here (no shell), leading a session of its own so
+        # Chrome, with the arguments built here (no shell), in a group of its own so
         # stop_command ends its helper processes with it, and closes the pipe of its standard
-        # error (where it prints its DevTools address) once it is reaped
+        # error (where it prints its DevTools address) once it is reaped. It ends with this
+        # process however that ends: nothing else would end it
         chrome_process = start_command(
             command=chrome_command(
                 chrome=run.chrome, profile_directory=Path(profile), headed=run.headed
@@ -608,6 +609,7 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
             environment=os.environ,
             output=discarded,
             errors=ErrorOutput.PIPED,
+            options=StartOptions(ends_with_this_process=True),
         )
         try:
             if chrome_process.stderr is None:  # pragma: no cover - errors=PIPED always gives one
