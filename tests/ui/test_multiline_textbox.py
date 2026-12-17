@@ -24,6 +24,7 @@ from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
+from glitchygames.sprites import Sprite
 from glitchygames.ui import MultiLineTextBox
 from glitchygames.ui.input_settings import held_input_focus_widgets
 from tests.fonts.font_fixtures import (
@@ -2056,6 +2057,62 @@ class TestTheViewStaysWhereThePlayerScrolledIt:
 
         assert textbox.scroll_offset == 0
 
+    @staticmethod
+    def _box_not_being_edited():
+        """Return a drawn box that is not being edited, its cursor at its end, its end shown."""
+        textbox = MultiLineTextBox(
+            x=0,
+            y=0,
+            width=NARROW_WIDTH,
+            height=70,
+            text='\n'.join(f'l{number}' for number in range(30)),
+        )
+        textbox.update()
+        return textbox
+
+    @pytest.mark.parametrize('way', ['the wheel', 'a press on the scrollbar'])
+    def test_a_box_scrolled_before_it_is_edited_keeps_its_view_when_given_the_focus(self, way):
+        """The text was set (which places the cursor) while the box was not being edited."""
+        textbox = self._box_not_being_edited()
+        if way == 'the wheel':
+            _install_frame_input(mouse_position=textbox.rect.center)
+            textbox.on_mouse_wheel_event(_wheel_event(20))
+        else:
+            bar = textbox.scrollbar
+            textbox.on_left_mouse_button_down_event(_mouse_down((int(bar.x) + 2, int(bar.y))))
+        assert textbox.scroll_offset == 0
+
+        textbox.activate()
+        textbox.update()
+
+        assert textbox.scroll_offset == 0
+        assert textbox.cursor_pos == len(textbox.text)
+        textbox.deactivate()
+
+    def test_a_thumb_let_go_of_outside_the_box_does_not_drag_on_the_next_pass_over_it(self):
+        """The release went elsewhere: the box never heard it. No button is down any more."""
+        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(30)), height=70)
+        textbox.update()
+        bar = textbox.scrollbar
+        x = int(bar.x) + 2
+        textbox.on_left_mouse_button_down_event(_mouse_down((x, int(bar.thumb_y) + 2)))
+        textbox.on_mouse_motion_event(
+            pygame.event.Event(pygame.MOUSEMOTION, pos=(x, 0), rel=(0, -9), buttons=(1, 0, 0))
+        )
+        textbox.update()
+        _press_with(textbox=textbox, key=pygame.K_x, modifiers=0, unicode_char='x')
+        textbox.update()
+        bottom = textbox.scroll_offset
+        assert bottom > 0
+
+        textbox.on_mouse_motion_event(
+            pygame.event.Event(pygame.MOUSEMOTION, pos=(x, 30), rel=(0, 30), buttons=(0, 0, 0))
+        )
+        textbox.update()
+
+        assert textbox.scroll_offset == bottom
+        assert textbox.text.endswith('l29x')
+
 
 class _SceneWithTwoBoxes(Scene):
     """A game scene with a chat log and an entry box, which says nothing of the wheel."""
@@ -2102,6 +2159,29 @@ class _SceneUsingTheWheel(_SceneWithTwoBoxes):
 
     def on_mouse_scroll_down_event(self, event):
         self.turns.append(('down', event.button))
+
+
+class _PanelThatStopsTheWheel(Sprite):
+    """A panel drawn over a box, which keeps the wheel from it: it takes the turn and ignores it."""
+
+    TAKES_MOUSE_WHEEL = True
+
+    def on_mouse_wheel_event(self, event, trigger=None):
+        """Ignore the turn: the box under the panel must not scroll."""
+
+
+class _SceneWithAPanelOverTheLog(_SceneUsingTheWheel):
+    """The chat log with a panel drawn over its top half."""
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.panel = _PanelThatStopsTheWheel(
+            x=self.log_box.rect.x,
+            y=self.log_box.rect.y,
+            width=200,
+            height=40,
+            groups=self.all_sprites,
+        )
 
 
 def _turn_the_wheel(*, manager, mocker, position, notches):
@@ -2182,6 +2262,25 @@ class TestTheWheelScrollsTheBoxUnderThePointer:
             manager.run_frame()
 
             assert tuple(screen.get_at(beside))[:3] == (20, 60, 90)
+            scene.entry_box.deactivate()
+
+    def test_a_panel_over_the_box_that_takes_the_wheel_and_ignores_it_stops_it(self, mocker):
+        """docs/architecture/event_system.md: the way for a panel or popup to block the wheel."""
+        with golden_game(scene_class=_SceneWithAPanelOverTheLog, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneWithAPanelOverTheLog)
+            manager.run_frame()
+            bottom = scene.log_box.scroll_offset
+
+            _turn_the_wheel(
+                manager=manager, mocker=mocker, position=scene.panel.rect.center, notches=2
+            )
+            assert scene.log_box.scroll_offset == bottom
+
+            below_the_panel = (scene.log_box.rect.centerx, scene.log_box.rect.bottom - 5)
+            _turn_the_wheel(manager=manager, mocker=mocker, position=below_the_panel, notches=2)
+            assert scene.log_box.scroll_offset == bottom - 6
+            assert scene.turns == []
             scene.entry_box.deactivate()
 
     @pytest.mark.parametrize('notches', [1, -1])
@@ -2279,6 +2378,27 @@ class TestTheTextWrapsAgain:
             textbox=textbox, mocker=mocker
         )
 
+    @pytest.mark.parametrize(
+        'change', ['_set_the_width', '_update_the_rectangle', '_set_the_height', '_set_the_font']
+    )
+    def test_text_set_before_the_next_frame_is_drawn_as_a_box_built_that_way(self, change, mocker):
+        """The setter wraps to the new width and the frame then lays out the rest: its end shows."""
+        textbox = self._box()
+        textbox.deactivate()
+
+        getattr(self, change)(textbox)
+        textbox.text = '\n'.join([LONG_LINE] * 5)
+        textbox.update()
+
+        rows = textbox.wrapped_text.count('\n') + 1
+        assert textbox.scroll_offset == max(0, rows - textbox.visible_lines)
+        assert textbox.image.get_size() == textbox.rect.size
+        expected = self._built_alike(textbox=textbox, mocker=mocker)
+        textbox.is_active = True
+        textbox.update()
+        assert surface_pixels(surface=textbox.image) == expected
+        textbox.is_active = False
+
     def test_the_wrapped_text_is_new_before_the_next_frame(self):
         textbox = self._box()
         assert textbox.wrapped_text.count('\n') > 2
@@ -2338,6 +2458,60 @@ class TestTheTextWrapsAgain:
         textbox.update()
 
         assert textbox._get_cursor_line_and_column_in_wrapped_text(top)[0] == textbox.scroll_offset
+
+    @staticmethod
+    def _box_of_paragraphs_at_the_top():
+        """Return a drawn box not being edited, wheeled to its first line (the cursor is out)."""
+        textbox = MultiLineTextBox(
+            x=0,
+            y=0,
+            width=NARROW_WIDTH,
+            height=70,
+            text='\n'.join(f'{number} {LONG_LINE}' for number in range(9)),
+        )
+        textbox.update()
+        _install_frame_input(mouse_position=textbox.rect.center)
+        textbox.on_mouse_wheel_event(_wheel_event(30))
+        textbox.update()
+        assert textbox.scroll_offset == 0
+        return textbox
+
+    def test_the_wheel_before_the_next_frame_scrolls_in_the_new_layout(self):
+        """Three of the lines drawn at the new width, not three of the old ones."""
+        textbox = self._box_of_paragraphs_at_the_top()
+
+        textbox.width = 60
+        _install_frame_input(mouse_position=textbox.rect.center)
+        textbox.on_mouse_wheel_event(_wheel_event(-1))
+        textbox.update()
+
+        assert textbox.scroll_offset == 3
+
+    def test_a_motion_before_the_next_frame_finds_the_scrollbar_where_it_now_is(self):
+        """The pointer over the thumb at the box's new right edge lights it."""
+        textbox = self._box_of_paragraphs_at_the_top()
+
+        textbox.width = 240
+        over_the_thumb = (textbox.rect.right - 4, textbox.rect.top + 4)
+        textbox.on_mouse_motion_event(
+            pygame.event.Event(
+                pygame.MOUSEMOTION, pos=over_the_thumb, rel=(0, 0), buttons=(0, 0, 0)
+            )
+        )
+        textbox.update()
+
+        drawn = tuple(textbox.image.get_at((textbox.width - 4, 4)))[:3]
+        assert drawn == textbox.scrollbar.thumb_hover_color
+
+    def test_a_box_of_negative_height_is_drawn_as_nothing(self):
+        """A size worked out by a program's layout arithmetic; pygame's rectangle allows it."""
+        textbox = self._box()
+
+        textbox.rect.size = (40, -5)
+        textbox.update()
+
+        assert textbox.image.get_size() == (40, 0)
+        assert textbox.text == '\n'.join([LONG_LINE] * 3)
 
     def test_a_box_too_small_to_hold_anything_is_drawn(self):
         textbox = self._box()

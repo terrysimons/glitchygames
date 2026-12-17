@@ -1123,7 +1123,10 @@ scene, nor the same notch's `on_mouse_scroll_up_event` or `on_mouse_scroll_down_
 every other turn. So a scene writes nothing for its text boxes to scroll, must not pass the wheel on to
 them itself, and its own use of the wheel (a zoom) stops over a box, at the ends of the box's text too.
 Sprites that do not scroll are looked through, so a game's own pointer sprite, or a panel drawn over a
-box, does not stop the box from scrolling.
+box, does not stop the box from scrolling. A panel or popup that must stop it sets `TAKES_MOUSE_WHEEL = True`
+and ignores the turn: its `on_mouse_wheel_event` does nothing. Both halves of a notch go by the frame's
+polled pointer (`current_input().mouse_position`; a `MOUSEWHEEL` has no position), not the button press's
+own `pos`, so one notch never reaches both a sprite and the scene, nor neither.
 
 ```mermaid
 sequenceDiagram

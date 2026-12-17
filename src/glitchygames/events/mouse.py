@@ -412,8 +412,10 @@ class MouseEventManager(ResourceManager):
                 event (MouseButtonEvent): The event to handle.
 
             """
-            # The same notch comes as a MOUSEWHEEL too, which a sprite that scrolls takes
-            if sprite_taking_the_wheel(self.game, position=event.pos) is None:
+            # The same notch comes as a MOUSEWHEEL too, which a sprite that scrolls takes. Both
+            # halves go by the frame's pointer (the turn has no position of its own), so a notch
+            # never scrolls both the sprite and the scene, nor neither
+            if sprite_taking_the_wheel(self.game, position=current_input().mouse_position) is None:
                 self.game.on_mouse_scroll_down_event(event)
 
         @override
@@ -424,8 +426,10 @@ class MouseEventManager(ResourceManager):
                 event (MouseButtonEvent): The event to handle.
 
             """
-            # The same notch comes as a MOUSEWHEEL too, which a sprite that scrolls takes
-            if sprite_taking_the_wheel(self.game, position=event.pos) is None:
+            # The same notch comes as a MOUSEWHEEL too, which a sprite that scrolls takes. Both
+            # halves go by the frame's pointer (the turn has no position of its own), so a notch
+            # never scrolls both the sprite and the scene, nor neither
+            if sprite_taking_the_wheel(self.game, position=current_input().mouse_position) is None:
                 self.game.on_mouse_scroll_up_event(event)
 
         @override

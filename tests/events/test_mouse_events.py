@@ -1656,16 +1656,22 @@ class TestTheWheelGoesToTheSpriteThatScrolls:
     def test_the_same_notch_as_a_button_is_no_scroll_of_the_scenes(
         self, mouse_scene, button, handler_name
     ):
+        """Both halves of a notch go by the frame's pointer, as the turn has no position of its own.
+
+        The press's own position is the other side of the sprite's edge here: one notch must not
+        scroll the sprite and the scene both, nor neither.
+        """
         ScrollingSprite(groups=mouse_scene.all_sprites)
         manager = MouseEventManager(game=mouse_scene)
 
         manager.on_mouse_button_down_event(
-            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=button, pos=(110, 110))
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=button, pos=(99, 110))
         )
         assert mouse_scene.called_handler_names() == ['on_mouse_button_down_event']
 
+        self._move_the_pointer((99, 110))
         manager.on_mouse_button_down_event(
-            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=button, pos=(99, 110))
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=button, pos=(110, 110))
         )
         assert mouse_scene.called_handler_names()[1:] == [
             'on_mouse_button_down_event',

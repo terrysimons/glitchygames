@@ -2456,7 +2456,12 @@ class TestMultiLineTextBoxMouseMotion:
         text_box.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, thumb_center))
 
         text_box.on_mouse_motion_event(
-            _mouse_event(pygame.MOUSEMOTION, (thumb_center[0], thumb_center[1] + 60))
+            HashableEvent(
+                pygame.MOUSEMOTION,
+                pos=(thumb_center[0], thumb_center[1] + 60),
+                rel=(0, 60),
+                buttons=(1, 0, 0),
+            )
         )
 
         assert text_box.scroll_offset > 0

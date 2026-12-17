@@ -41,6 +41,17 @@
   `TestTheBoxAgreesWithAPlainTextEditor`, which wraps and scrolls and has the wheel, widths, heights
   and fonts among its steps, with eight planted defects of its own. `TestTheWheelGoesToTheSpriteThatScrolls`
   in `tests/events/test_mouse_events.py`; `TestTheWheelOverThePromptBox` in the Bitmappy editor tests.
+- **Review, round 1**: six planted defects survived the first tests (the wheel or the scrollbar
+  leaving the cursor to be shown; no new layout before a wheel turn or a motion; a negative size not
+  clamped; no new layout in the text setter). Each now has a test that catches it, but the last: the
+  setter's call was removed, as nothing could tell it apart (the setter wraps to the new width, and
+  the next frame lays out the rest with the cursor, at the text's end, in view), and a test of text
+  set right after a new size shows it drawn as a box built that way. Also from the review: both
+  halves of a notch go by the frame's pointer (a press's own `pos` could fall on the other side of a
+  sprite's edge from the turn's); a panel stops the wheel by taking it and ignoring it
+  (`docs/architecture/event_system.md`, with a test); a thumb let go of outside the box stops
+  dragging at the next motion with the left button up (it dragged the view again as the pointer
+  next passed over the box); a font changed in place is not seen, which the class docstring says.
 - **Left open** (plans/future-work.md): the scrollbar covers the ends of long lines, as the text wraps
   to the box's whole width.
 - **Reporter**: The review of

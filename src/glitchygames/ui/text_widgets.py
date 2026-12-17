@@ -881,7 +881,9 @@ class MultiLineTextBox(BitmappySprite):
     A new width, height or font (``width``, ``height``, ``rect``, ``font``) lays the same text out
     again, at the next frame or input: ``text``, the cursor and the selection stay as they are. The
     cursor of a box being edited is in view afterwards, as is one that was in view before; else the
-    line at the top still holds the character it started with.
+    line at the top still holds the character it started with. A new font is a new font object: a
+    font changed in place (its size or style set on the object) is not seen, and fonts from
+    ``FontManager`` are shared by every user, so give the box another font object instead.
 
     Moving a game to the callback: the box once looked up ``on_text_submit_event`` on its parent,
     and no longer does, with no error for a parent that still defines it. Pass it to the box
@@ -1283,7 +1285,6 @@ class MultiLineTextBox(BitmappySprite):
     @text.setter
     def text(self, value: str) -> None:
         """Set the text content with automatic wrapping and auto-scroll to bottom."""
-        self._lay_out_again_if_changed()
         if value != self._original_text:
             # The selection's positions point into the text that is going away
             self._clear_selection()
@@ -2027,6 +2028,9 @@ class MultiLineTextBox(BitmappySprite):
         # Convert absolute mouse position to widget-relative coordinates
         relative_pos = (int(event.pos[0] - self.rect.x), int(event.pos[1] - self.rect.y))
 
+        # A thumb let go of outside the box: the release went elsewhere, and no button is down now
+        if not event.buttons[0]:
+            self.scrollbar.is_dragging = False
         # Check if scrollbar handled the event
         if self.scrollbar.handle_mouse_motion(relative_pos):
             self._take_the_scrollbars_place()
