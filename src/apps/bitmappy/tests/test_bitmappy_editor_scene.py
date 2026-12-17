@@ -1878,11 +1878,9 @@ class TestOnMouseButtonUpEvent:
         pending and every slider dragging, and the sprite under the pointer still gets the
         release. The left release then ends the stroke as one undo step, and lets the sliders go.
         """
-        from glitchygames.recording import post_input_event
 
         def deliver(editor: UndoingEditor, event_type: int, *, position, pressed_button) -> None:
-            post_input_event(pygame.event.Event(event_type, pos=position, button=pressed_button))
-            editor.manager.run_frame()
+            editor.run_frame(pygame.event.Event(event_type, pos=position, button=pressed_button))
 
         with running_editor_manager() as manager:
             editor = UndoingEditor(manager)

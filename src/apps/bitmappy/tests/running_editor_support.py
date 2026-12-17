@@ -17,6 +17,7 @@ import itertools
 from typing import TYPE_CHECKING
 
 import pygame
+import pytest
 
 from glitchygames import events
 from glitchygames.checks import required
@@ -26,7 +27,7 @@ from glitchygames.recording import post_input_event
 from glitchygames.testing.keys import qwerty_scancode
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
     from glitchygames.input.devices import DeviceDescriptor
@@ -37,6 +38,50 @@ if TYPE_CHECKING:
 IDLE_FRAMES = 5
 # Hex digits of a screen digest: enough to tell two pictures apart in a test
 SCREEN_DIGEST_LENGTH = 16
+
+
+class UndeliveredInputError(AssertionError):
+    """A frame ended with input it was posted that the engine neither delivered nor discarded.
+
+    A test whose input never arrives would pass on any assertion that something did not happen,
+    so ``RunningEditor.run_frame`` fails it here instead (posted equals delivered, plus what the
+    engine's own frame discarded by its rules).
+    """
+
+
+def undelivered_events(
+    *, posted: Sequence[pygame.event.Event], delivered: Sequence[pygame.event.Event]
+) -> list[pygame.event.Event]:
+    """The posted events the engine did not deliver, matched in order.
+
+    A posted event is delivered by the first delivered event after the last match with its type
+    and every field it was posted with (pygame may add fields of its own on the way). Other
+    delivered events (the engine's own posts) match nothing.
+
+    Returns:
+        list[pygame.event.Event]: The posted events with no delivery, in posting order.
+
+    """
+    undelivered: list[pygame.event.Event] = []
+    # Where the search for the next posted event's delivery starts: after the last one matched
+    search_start = 0
+    for event in posted:
+        match = next(
+            (
+                index
+                for index in range(search_start, len(delivered))
+                if delivered[index].type == event.type
+                and all(
+                    delivered[index].dict.get(name) == value for name, value in event.dict.items()
+                )
+            ),
+            None,
+        )
+        if match is None:
+            undelivered.append(event)
+        else:
+            search_start = match + 1
+    return undelivered
 
 
 class RunningEditor:
@@ -76,12 +121,52 @@ class RunningEditor:
         Each event goes through ``recording.post_input_event``, as any code driving a game from
         outside its logic posts, and the engine's own frame delivers it (``process_events``,
         through ``HeldPresses``): never ``pygame.event.post``, and never a handler called by hand.
+
+        Every posted event must reach the engine's dispatch in this frame: delivered to the scene,
+        or discarded by the frame's own rules (the release of a wheel notch no scene owned,
+        ``HeldPresses``; a press during a transition). The engine keeps no record of what it
+        delivered (an instant-replay journal and a recording keep the pumped batch, before any
+        discard), so the frame watches its public entries, calling straight through to them:
+        ``GameEngine.process_events``'s ``should_discard`` answers and
+        ``GameEngine.deliver_pygame_event``. No handler is touched.
+
+        Raises:
+            UndeliveredInputError: A posted event was neither delivered nor discarded this frame.
+
         """
         for event in frame_events:
             if self.posted_input is not None:
                 self.posted_input.follow(event)
             post_input_event(event)
-        self.manager.run_frame()
+        engine = required(self.manager.game_engine, what="the running editor's engine")
+        process_events = engine.process_events
+        deliver = engine.deliver_pygame_event
+        # Each event the frame delivered or discarded, in the order the engine took them
+        reached: list[pygame.event.Event] = []
+
+        def watched_processing(
+            *, should_discard: Callable[[pygame.event.Event], bool] | None = None
+        ) -> bool:
+            def watched_discard(event: pygame.event.Event) -> bool:
+                is_discarded = should_discard is not None and should_discard(event)
+                if is_discarded:
+                    reached.append(event)
+                return is_discarded
+
+            return process_events(should_discard=watched_discard)
+
+        def watched_delivery(*, pygame_event: pygame.event.Event) -> bool:
+            reached.append(pygame_event)
+            return deliver(pygame_event=pygame_event)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(engine, 'process_events', watched_processing)
+            patch.setattr(engine, 'deliver_pygame_event', watched_delivery)
+            self.manager.run_frame()
+        undelivered = undelivered_events(posted=frame_events, delivered=reached)
+        if undelivered:
+            message = f'posted, but the frame neither delivered nor discarded: {undelivered}'
+            raise UndeliveredInputError(message)
 
     def key_down_with(self, key: int, *, modifiers: int) -> None:
         """Press a key with modifiers held (held until ``key_up_with``), then run a frame."""
