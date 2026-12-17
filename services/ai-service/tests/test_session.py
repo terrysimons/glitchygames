@@ -185,41 +185,6 @@ def test_one_game_leaving_keeps_the_models_for_another(client, worker, control_l
         assert client.get('/v1/status', headers=AUTHORIZED).json()['sessions'] == 1
 
 
-def test_a_game_returning_in_the_grace_period_keeps_the_models(settings, worker, control_log):
-    patient = settings.model_copy(update={'shutdown_grace_seconds': 0.5})
-    with TestClient(create_app(settings=patient)) as client:
-        with client.websocket_connect('/v1/session', headers=AUTHORIZED) as first:
-            first.send_json(HELLO)
-            first.receive_json()
-        with client.websocket_connect('/v1/session', headers=AUTHORIZED) as second:
-            second.send_json(HELLO)
-            second.receive_json()
-            time.sleep(0.8)
-
-            assert not control_log.exists()
-
-
-def test_the_tracker_runs_the_shutdown_once_after_the_grace_period():
-    calls = []
-
-    async def shut_down():
-        calls.append('stop')
-
-    async def scenario():
-        tracker = SessionTracker(grace_seconds=0.01, on_last_session_gone=shut_down)
-        tracker.opened()
-        tracker.opened()
-        tracker.closed()
-        await asyncio.sleep(0.03)
-        assert calls == []
-        tracker.closed()
-        await asyncio.sleep(0.03)
-
-    asyncio.run(scenario())
-
-    assert calls == ['stop']
-
-
 class ManualTimers:
     """A sleep that waits until the test says its time has come: no real time passes.
 
@@ -277,6 +242,59 @@ def make_tracker(*, timers, calls):
         sleep=timers.sleep,
         monotonic=timers.clock,
     )
+
+
+def test_a_game_returning_in_the_grace_period_keeps_the_models(settings, worker, control_log):
+    patient = settings.model_copy(update={'shutdown_grace_seconds': 30.0})
+    timers = ManualTimers()
+    stops = []
+    with TestClient(create_app(settings=patient)) as client:
+        sessions = client.app.state.sessions
+        stop_models = sessions.on_last_session_gone
+
+        async def recorded_stop():
+            stops.append('stop')
+            await stop_models()
+
+        async def the_grace_ends():
+            await timers.pass_time(seconds=30.0)
+
+        # The waits are the test's from here on; the stop is still the service's own
+        sessions.sleep = timers.sleep
+        sessions.on_last_session_gone = recorded_stop
+        with client.websocket_connect('/v1/session', headers=AUTHORIZED) as first:
+            first.send_json(HELLO)
+            first.receive_json()
+        client.portal.call(timers.settle)
+        assert timers.pending_seconds() == [30.0]
+        with client.websocket_connect('/v1/session', headers=AUTHORIZED) as second:
+            second.send_json(HELLO)
+            second.receive_json()
+            client.portal.call(the_grace_ends)
+
+            assert stops == []
+            assert not control_log.exists()
+
+
+def test_the_tracker_runs_the_shutdown_once_after_the_grace_period():
+    timers = ManualTimers()
+    calls = []
+
+    async def scenario():
+        tracker = make_tracker(timers=timers, calls=calls)
+        tracker.opened()
+        tracker.opened()
+        tracker.closed()
+        await timers.pass_time(seconds=30.0)
+        assert calls == []
+        tracker.closed()
+        await timers.pass_time(seconds=30.0)
+        # Again, for a second stop that a wait set by the first would bring
+        await timers.pass_time(seconds=30.0)
+
+    asyncio.run(scenario())
+
+    assert calls == ['stop']
 
 
 def test_the_unclaimed_window_is_two_minutes():
