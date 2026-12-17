@@ -16,6 +16,7 @@ import gc
 import inspect
 import itertools
 import logging
+import random
 import shutil
 import sys
 import weakref
@@ -37,6 +38,8 @@ from glitchygames.events import (
 from glitchygames.fonts.font_manager import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.opacity import shown_rgb_bytes
+from glitchygames.recording import post_input_event
+from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.ui import InputDialog, dialogs
 from glitchygames.ui.dialogs import (
@@ -232,6 +235,15 @@ def _type_text(scene, text):
     """Type text into a scene, one real key-down per character."""
     for character in text:
         scene.on_key_down_event(_key_down(key=ord(character.lower()), unicode=character))
+
+
+def _mouse_down(position):
+    """Build a real left mouse button down event.
+
+    Returns:
+        MouseButtonEvent: The event.
+    """
+    return MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
 def _install_mouse_position(position):
@@ -1768,6 +1780,8 @@ class TestConfirmationDialogScene:
         dialog, recording = _confirmation_dialog(previous_scene)
         button_rect = dialog.panel.button_rects_on_screen()[index]
 
+        # Its press first: a release whose press the dialog never saw goes nowhere
+        dialog.on_left_mouse_button_down_event(_mouse_down(button_rect.center))
         dialog.on_left_mouse_button_up_event(_mouse_up(button_rect.center))
 
         assert recording.chosen == [['Save...', 'Quit without saving', 'Cancel'][index]]
@@ -1780,6 +1794,17 @@ class TestConfirmationDialogScene:
         dialog.on_left_mouse_button_up_event(_mouse_up((0, 0)))
 
         assert recording.chosen == []
+        assert dialog.next_scene is None
+
+    def test_a_panel_with_no_one_to_tell_ignores_a_click(self, previous_scene):
+        """A panel built without a callback takes a click on a button without error."""
+        dialog, _ = _confirmation_dialog(previous_scene)
+        dialog.panel.on_button_clicked = None
+        center = dialog.panel.button_rects_on_screen()[0].center
+
+        dialog.panel.on_left_mouse_button_down_event(_mouse_down(center))
+        dialog.panel.on_left_mouse_button_up_event(_mouse_up(center))
+
         assert dialog.next_scene is None
 
     def test_the_dialog_passes_a_quit_request_to_the_scene_below(self, previous_scene, mocker):
@@ -2922,3 +2947,136 @@ class TestSaveDialogCallbacks:
             ['Error saving face.toml: no room for face.toml'] if has_on_error else []
         )
         assert dialog.next_scene is game
+
+
+# ============================================================================
+# ConfirmationDialogScene: a button acts only on a click that began and ended on it
+# (see the bug record of 2026-12-17: a confirmation dialog chooses the button under any release)
+# ============================================================================
+
+
+class _GameBehindTheDialog(Scene):
+    """A plain game, with no sprites, that a confirmation dialog is shown over."""
+
+    NAME = 'GameBehindTheDialog'
+
+
+def _post_mouse(manager, event_type, position, *, button=1):
+    """Post one mouse event as input and run the frame that takes it."""
+    post_input_event(pygame.event.Event(event_type, {'pos': position, 'button': button}))
+    manager.run_frame()
+
+
+def _click(manager, *, pressed_at, released_at, button=1):
+    """Press a button at one place and let go of it at another, each in a frame of its own."""
+    _post_mouse(manager, pygame.MOUSEBUTTONDOWN, pressed_at, button=button)
+    _post_mouse(manager, pygame.MOUSEBUTTONUP, released_at, button=button)
+
+
+def _open_the_dialog_over_a_game(manager, recording=None):
+    """Show a Save..., Quit, Cancel dialog over the running game, in real frames.
+
+    Returns:
+        tuple: The dialog and the recording choices.
+    """
+    game = manager.active_scene
+    dialog, recording = _confirmation_dialog(game, recording)
+    game.next_scene = dialog
+    manager.run_frame()
+    assert manager.active_scene is dialog
+    return dialog, recording
+
+
+@pytest.mark.draws_frames
+class TestConfirmationDialogButtonsTakeOnlyTheirOwnClick:
+    """A button acts when its own press and release both land on it (pointer capture)."""
+
+    @pytest.mark.parametrize('index', [0, 1, 2])
+    def test_a_click_pressed_and_released_on_a_button_chooses_it_once(self, index):
+        """The one gesture that chooses: press and release on the same button."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            center = dialog.panel.button_rects_on_screen()[index].center
+
+            _click(manager, pressed_at=center, released_at=center)
+
+            assert recording.chosen == [['Save...', 'Quit without saving', 'Cancel'][index]]
+
+    @pytest.mark.parametrize(
+        'pressed_on', ['the scene behind', 'the panel between buttons', 'another button']
+    )
+    def test_a_press_elsewhere_let_go_over_a_button_chooses_nothing(self, pressed_on):
+        """Pressed in the scene behind (or on the panel, or on another button), let go over Quit."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            rects = dialog.panel.button_rects_on_screen()
+            pressed_at = {
+                'the scene behind': (5, 5),
+                'the panel between buttons': dialog.panel.rect.topleft,
+                'another button': rects[0].center,
+            }[pressed_on]
+
+            _click(manager, pressed_at=pressed_at, released_at=rects[1].center)
+
+            assert recording.chosen == []
+            assert dialog.next_scene is None
+
+    def test_a_press_on_a_button_let_go_elsewhere_chooses_nothing(self):
+        """Pressed on Quit, dragged off and let go in the scene behind: no choice."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            center = dialog.panel.button_rects_on_screen()[1].center
+
+            _click(manager, pressed_at=center, released_at=(5, 5))
+
+            assert recording.chosen == []
+            assert dialog.next_scene is None
+
+    def test_a_release_whose_press_the_dialog_never_saw_chooses_nothing(self):
+        """A lone release over a button (its press was before the dialog came up) goes nowhere."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+
+            _post_mouse(
+                manager, pygame.MOUSEBUTTONUP, dialog.panel.button_rects_on_screen()[0].center
+            )
+
+            assert recording.chosen == []
+
+    def test_another_buttons_press_does_not_arm_a_left_release(self):
+        """A right press on a button then a left release on it: the left release is lone."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            center = dialog.panel.button_rects_on_screen()[0].center
+
+            _post_mouse(manager, pygame.MOUSEBUTTONDOWN, center, button=pygame.BUTTON_RIGHT)
+            _post_mouse(manager, pygame.MOUSEBUTTONUP, center, button=pygame.BUTTON_LEFT)
+            _post_mouse(manager, pygame.MOUSEBUTTONUP, center, button=pygame.BUTTON_RIGHT)
+
+            assert recording.chosen == []
+
+    def test_a_choice_is_made_exactly_for_a_press_and_release_on_one_button(self):
+        """Over random clicks, a choice is made exactly when press and release share a button.
+
+        The places are the buttons and two places off them; each choice is made once per click.
+        """
+        generator = random.Random(20261217)
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            labels = ['Save...', 'Quit without saving', 'Cancel']
+            places = [rect.center for rect in dialog.panel.button_rects_on_screen()]
+            places += [dialog.panel.rect.topleft, (5, 5)]
+            for _ in range(60):
+                pressed = generator.randrange(len(places))
+                released = generator.randrange(len(places))
+                before = list(recording.chosen)
+                _click(manager, pressed_at=places[pressed], released_at=places[released])
+                if pressed == released and pressed < len(labels):
+                    assert recording.chosen == [*before, labels[pressed]]
+                    # Choosing hands the game back: show a new dialog over it for the next click
+                    dialog, _ = _open_the_dialog_over_a_game(manager, recording)
+                    places[: len(labels)] = [
+                        rect.center for rect in dialog.panel.button_rects_on_screen()
+                    ]
+                else:
+                    assert recording.chosen == before
