@@ -28,7 +28,7 @@ from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.sprites.frame import SpriteFrame
-from glitchygames.ui.dialogs import LoadDialogScene, SaveDialogScene
+from glitchygames.ui.dialogs import ConfirmationDialogScene, LoadDialogScene, SaveDialogScene
 from glitchygames.ui.menus import MenuItem
 from glitchygames.user_files import install_user_files
 
@@ -1161,3 +1161,140 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
             _assert_nothing_written_for(
                 picture=picture_beside_a_sprite, temporary_folder=temporary_folder
             )
+
+
+def _save_as(editor: PlayerDrivenEditor, *, file_name: str) -> None:
+    """Click Save in the menu, type the name and press Enter, as the player does."""
+    editor.click_menu('Save')
+    save_dialog = editor.manager.active_scene
+    assert isinstance(save_dialog, SaveDialogScene)
+    editor.type_text(file_name)
+    editor.press_and_settle(pygame.K_RETURN)
+
+
+def _the_question(editor: PlayerDrivenEditor) -> ConfirmationDialogScene:
+    """The confirmation dialog the editor shows now.
+
+    Returns:
+        ConfirmationDialogScene: The dialog.
+
+    """
+    question = editor.manager.active_scene
+    assert isinstance(question, ConfirmationDialogScene), (
+        f'No question was asked: {type(question).__name__} is showing'
+    )
+    return question
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestSaveAsksBeforeReplacingAFile:
+    """Save over a file that is there already asks first: Cancel writes nothing, Replace writes.
+
+    It used to replace the file without a word, a sprite the player drew included
+    (bugs/2026-12-17-save-replaces-a-file-without-asking.md). The question is the editor's own
+    confirmation dialog, the one its quit prompt uses; its focus starts on Cancel.
+    """
+
+    def test_cancel_leaves_the_file_as_it_was(self, picture_beside_a_sprite, temporary_folder):
+        """Esc on the question: the sprite there is untouched; the Save dialog keeps the name."""
+        with player_driven_editor() as editor:
+            _drop_on_the_canvas(editor, picture_beside_a_sprite)
+
+            _save_as(editor, file_name='hero.toml')
+            question = _the_question(editor)
+            assert question.choices[question.cancel_choice].label == 'Cancel'
+            editor.press_and_settle(pygame.K_ESCAPE)
+
+            save_dialog = editor.manager.active_scene
+            assert isinstance(save_dialog, SaveDialogScene)
+            assert save_dialog.dialog.input_box.text == 'hero.toml'
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_enter_at_once_chooses_cancel(self, picture_beside_a_sprite, temporary_folder):
+        """A second Enter, pressed by habit, keeps the file: the focus starts on Cancel."""
+        with player_driven_editor() as editor:
+            _drop_on_the_canvas(editor, picture_beside_a_sprite)
+
+            _save_as(editor, file_name='hero.toml')
+            _the_question(editor)
+            editor.press_and_settle(pygame.K_RETURN)
+
+            assert isinstance(editor.manager.active_scene, SaveDialogScene)
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_replace_writes_the_drawing_over_the_file(
+        self, picture_beside_a_sprite, temporary_folder
+    ):
+        """Clicking Replace saves the canvas over the file, and the drawing counts as saved."""
+        with player_driven_editor() as editor:
+            _drop_on_the_canvas(editor, picture_beside_a_sprite)
+
+            _save_as(editor, file_name='hero.toml')
+            question = _the_question(editor)
+            (replace_index,) = [
+                index for index, choice in enumerate(question.choices) if choice.label == 'Replace'
+            ]
+            editor.click(question.panel.button_rects_on_screen()[replace_index].center)
+
+            assert editor.manager.active_scene is editor.scene
+            saved_text = (picture_beside_a_sprite.parent / 'hero.toml').read_text(encoding='utf-8')
+            assert saved_text != HAND_DRAWN_SPRITE
+            saved = tomllib.loads(saved_text)
+            assert {
+                (color['red'], color['green'], color['blue'])
+                for color in saved['colors'].values()
+                if color.get('alpha', 255) != 0
+            } == {PICTURE_COLOR}
+            assert not editor.scene.has_unsaved_changes()
+            assert sorted(path.name for path in picture_beside_a_sprite.parent.iterdir()) == [
+                'hero.png',
+                'hero.toml',
+            ]
+            assert _left_in(temporary_folder) == []
+
+    def test_a_new_name_saves_without_a_question(self, picture_beside_a_sprite, temporary_folder):
+        """Nothing is there under the name: Save writes it at once, as before."""
+        with player_driven_editor() as editor:
+            _drop_on_the_canvas(editor, picture_beside_a_sprite)
+
+            _save_as(editor, file_name='villain.toml')
+
+            assert editor.manager.active_scene is editor.scene
+            assert (picture_beside_a_sprite.parent / 'villain.toml').is_file()
+            assert (picture_beside_a_sprite.parent / 'hero.toml').read_bytes() == (
+                HAND_DRAWN_SPRITE.encode('utf-8')
+            )
+            assert _left_in(temporary_folder) == []
+
+    def test_the_quit_prompts_save_asks_too_and_replace_then_quits(
+        self, picture_beside_a_sprite, temporary_folder
+    ):
+        """Quit, Save..., an existing name: the same question; Replace saves, then the run ends."""
+        with player_driven_editor() as editor:
+            canvas = editor.scene.canvas
+            editor.click(canvas.rect.center)
+            assert editor.scene.has_unsaved_changes()
+            editor.run_frame(pygame.event.Event(pygame.QUIT))
+            editor.settle()
+            # The quit prompt's focus starts on Save...
+            editor.press_and_settle(pygame.K_RETURN)
+            assert isinstance(editor.manager.active_scene, SaveDialogScene)
+            editor.type_text('hero.toml')
+            editor.press_and_settle(pygame.K_RETURN)
+
+            question = _the_question(editor)
+            assert editor.manager.quit_requested is False
+            editor.press_and_settle(pygame.K_LEFT)
+            editor.press_and_settle(pygame.K_RETURN)
+
+            assert editor.manager.quit_requested is True
+            assert (picture_beside_a_sprite.parent / 'hero.toml').read_text(
+                encoding='utf-8'
+            ) != HAND_DRAWN_SPRITE
+            assert question.choices[question.focused_choice].label == 'Replace'
+            assert _left_in(temporary_folder) == []

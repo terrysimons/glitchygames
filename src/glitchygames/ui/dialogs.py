@@ -83,6 +83,12 @@ _EXAMPLES_PREFIX_HINT = "The 'examples:' prefix was removed: type the sprite's p
 # on every platform that refuses (macOS refuses any ':', Windows one outside the drive letter)
 REFUSED_FILE_NAME_PROMPT = "':' isn't allowed in this name"
 
+# The Save dialog's question when a file of the name is there already. See the bug record
+# bugs/2026-12-17-save-replaces-a-file-without-asking.md
+REPLACE_QUESTION_MESSAGE = 'A file of that name is there already.'
+REPLACE_CHOICE_LABEL = 'Replace'
+KEEP_CHOICE_LABEL = 'Cancel'
+
 
 def _is_letter_drive(drive: str) -> bool:
     r"""Say whether a PureWindowsPath drive is a drive letter and nothing else.
@@ -559,14 +565,69 @@ class SaveDialogScene(InputConfirmationDialogScene):
         # The name is used as given, apart from surrounding whitespace
         save_path = _get_save_path(filename)
         LOG.info('Processed save path: %s', save_path)
-        if self.on_save is None:
+        on_save = self.on_save
+        if on_save is None:
             self.dismiss()
             return
+        # A file there already is replaced only once the player says so; it used to be replaced
+        # without a word (bugs/2026-12-17-save-replaces-a-file-without-asking.md)
+        if save_path.is_file():
+            self.log.info('Asking before replacing %s', save_path)
+            self.next_scene = self._replace_question(on_save=on_save, save_path=save_path)
+            return
+        self._save(on_save=on_save, save_path=save_path)
+        self.dismiss()
+
+    def _replace_question(
+        self: Self, *, on_save: Callable[[str], None], save_path: Path
+    ) -> ConfirmationDialogScene:
+        """Build the question asked before replacing a file: Replace, or Cancel (focused, Esc).
+
+        Cancel comes back to this dialog, the name kept, to type another; Replace saves and goes
+        back to the scene the dialog was shown over, as a save that needed no question does.
+
+        Args:
+            on_save: The dialog's ``on_save``, to write the file.
+            save_path: The file there already.
+
+        Returns:
+            ConfirmationDialogScene: The question, shown over this dialog.
+
+        """
+
+        def replace() -> Scene:
+            self._save(on_save=on_save, save_path=save_path)
+            self.dismiss()
+            return self.previous_scene
+
+        question = ConfirmationDialogScene(
+            previous_scene=self,
+            title=f'Replace {save_path.name}?',
+            message=REPLACE_QUESTION_MESSAGE,
+            choices=[
+                ConfirmationChoice(label=REPLACE_CHOICE_LABEL, on_choose=replace),
+                ConfirmationChoice(label=KEEP_CHOICE_LABEL, on_choose=lambda: None),
+            ],
+            default_choice=1,
+            cancel_choice=1,
+            options=self.options,
+        )
+        question.background = self.background
+        return question
+
+    def _save(self: Self, *, on_save: Callable[[str], None], save_path: Path) -> None:
+        """Save through ``on_save``, hand the file over, and report how it went.
+
+        Args:
+            on_save: The dialog's ``on_save``, to write the file.
+            save_path: The file to write.
+
+        """
         # on_save raises a failed save for this dialog to report through on_error: Bitmappy shows
         # it, keeps the drawing and goes on (it used to reach the engine's crash boundary and end
         # the editor, BUGS.md #217)
         try:
-            self.on_save(str(save_path))
+            on_save(str(save_path))
             # Where the game's files are not the player's (a browser), the saved file is handed
             # to the player (a download). A hand-over that fails raises OSError and is shown like
             # a failed save, not left to the engine's crash boundary (review M-1 of
@@ -580,7 +641,6 @@ class SaveDialogScene(InputConfirmationDialogScene):
         else:
             if self.on_saved is not None:
                 self.on_saved()
-        self.dismiss()
 
     def _report_failed_save(self: Self, *, message: str) -> None:
         """Tell the owner why the save failed, to show the player; with no owner, log an error.

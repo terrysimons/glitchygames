@@ -195,6 +195,9 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
   - Mouse: click a button.
 - **Save...** opens the Save dialog; once the file is written, Bitmappy quits. Cancelling the Save
   dialog, or a save that fails, goes back to the drawing with nothing lost.
+- Saving under a name a file has already, from the menu or from the quit prompt, asks "Replace
+  `<name>`?" in the same kind of dialog, with **Replace** and **Cancel** and the focus on Cancel:
+  Cancel (Esc, controller B) writes nothing and goes back to the Save dialog, Replace saves.
 - Another quit while the prompt or a Save dialog is open (the close button again, Cmd+Q, Q) is
   ignored: the dialog stays until it is answered.
 - A sprite the AI made counts as unsaved until you save it (it is in no file of yours).

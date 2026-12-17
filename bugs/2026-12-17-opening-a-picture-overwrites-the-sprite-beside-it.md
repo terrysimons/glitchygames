@@ -49,8 +49,8 @@
   `sound-migrate` writes `<stem>.v1.toml` and replaces one already there (`output_refusal` refuses
   only a folder or an unwritable path), and a replay's saved bookmarks write
   `x.bookmarked.jsonl.gz` beside the recording (rule 16 in `replay/driver.py`). Whether those should
-  refuse an existing file is left to the owner. Save in Bitmappy has no overwrite check of its own:
-  a name already taken is replaced.
+  refuse an existing file is left to the owner. Save in Bitmappy replaced a name already taken
+  without asking; it asks since 2026-12-17 (bugs/2026-12-17-save-replaces-a-file-without-asking.md).
 - **Related**: bugs/2026-11-24-replayed-png-drop-writes-and-reads-real-files.md (open): its write
   beside the PNG in a replay is gone with this fix; its unrecorded read is not.
 - **Reporter**: The builder of fix/refused-dropped-sprite-file-carries-on ("PNG overwrite" to-do row)
