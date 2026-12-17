@@ -20,7 +20,7 @@ a sidecar Python and is the one thing games talk to:
 | Endpoint | Purpose | Token |
 |---|---|---|
 | `POST /v1/chat/completions` | Bonsai text and images, streaming, cancelled by disconnecting | Yes |
-| `POST /v1/embeddings` | Qwen vectors | Yes |
+| `POST /v1/embeddings` | Qwen vectors, cancelled by disconnecting | Yes |
 | `GET /v1/models` | Each model's size, capabilities and state | Yes |
 | `GET /v1/status` | Live sessions and model states | Yes |
 | `WS /v1/session` | One game's live link: hello, ping, later observations and proposals | Yes |
@@ -41,6 +41,14 @@ a sidecar Python and is the one thing games talk to:
   model answers, none is loading; 10 minutes of loading count as settled), so a slow first load
   doesn't count; a claim cancels it, and a start after an unload arms it again
   (bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md).
+- **A client that leaves ends its work.** Every request that needs a model, streamed or not, goes through
+  `answer_from_a_model` (`app.py`), which watches the client's connection beside the model's answer: when
+  the client closes it, the service closes its own connection to the model server and gives the claim back.
+  `llama-server` looks at that connection every second while it has no result, and cancels the task
+  (`server_response_reader::next` and `stop`, [server-queue.cpp at
+  b12167](https://github.com/ggml-org/llama.cpp/blob/b12167/tools/server/server-queue.cpp)). Never send it
+  `X-Conversation-Id`, which makes a stream outlive its connection. A new endpoint that asks a model takes
+  the same path and joins the table in `tests/test_client_leaves.py`.
 - **Two tokens.** Clients use `service-api-key`, and only the service holds `worker-api-key`.
 - **Ask for a role, get what's running.** `model` may be `reasoning`, `vision` or `embedding`, which
   resolve to the running size, or an exact alias such as `bonsai-2-27b`. Asking for a size that isn't

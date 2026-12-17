@@ -979,15 +979,18 @@ def test_a_client_gone_before_the_first_byte_of_a_stream_still_gives_its_claim_b
 
     async def drive():
         messages = [{'type': 'http.request', 'body': body, 'more_body': False}]
+        # Gone when its send fails, not after a time: the service watches for it from the start
+        client_is_gone = asyncio.Event()
 
         async def receive():
             if messages:
                 return messages.pop(0)
-            await asyncio.sleep(0.2)
+            await client_is_gone.wait()
             return {'type': 'http.disconnect'}
 
         async def send(message):
             if message['type'] == 'http.response.start':
+                client_is_gone.set()
                 message = 'the client is gone'
                 raise OSError(message)
 
@@ -1278,15 +1281,18 @@ def test_every_upstream_stream_opened_is_closed(client, worker, mocker, leaves_a
 
     async def drive():
         messages = [{'type': 'http.request', 'body': body, 'more_body': False}]
+        # Gone when its send fails, not after a time: the service watches for it from the start
+        client_is_gone = asyncio.Event()
 
         async def receive():
             if messages:
                 return messages.pop(0)
-            await asyncio.sleep(0.2)
+            await client_is_gone.wait()
             return {'type': 'http.disconnect'}
 
         async def send(message):
             if message['type'] == message_that_fails:
+                client_is_gone.set()
                 text = 'the client is gone'
                 raise OSError(text)
             if message['type'] == 'http.response.body' and message_that_fails is None:
@@ -1315,11 +1321,13 @@ def test_the_claim_is_released_even_when_closing_the_upstream_raises(client, wor
 
     async def drive():
         messages = [{'type': 'http.request', 'body': body, 'more_body': False}]
+        # Gone when its send fails, not after a time: the service watches for it from the start
+        client_is_gone = asyncio.Event()
 
         async def receive():
             if messages:
                 return messages.pop(0)
-            await asyncio.sleep(0.2)
+            await client_is_gone.wait()
             return {'type': 'http.disconnect'}
 
         gone_once = []
@@ -1331,6 +1339,7 @@ def test_the_claim_is_released_even_when_closing_the_upstream_raises(client, wor
                 # The upstream is open by now: its close is the thing that fails
                 text = 'the close failed'
                 mocker.patch.object(opened[0], 'aclose', side_effect=RuntimeError(text))
+                client_is_gone.set()
                 gone = 'the client is gone'
                 raise OSError(gone)
 
