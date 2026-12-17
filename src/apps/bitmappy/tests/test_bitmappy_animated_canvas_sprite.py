@@ -17,6 +17,7 @@ from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
     running_editor_manager,
+    running_editor_with_posted_input,
 )
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -29,7 +30,6 @@ from bitmappy.canvas_interfaces import (
 )
 from bitmappy.models import AIRequestState
 from bitmappy.pixel_sprite import BitmapPixelSprite
-from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
@@ -1158,48 +1158,47 @@ def _make_real_canvas(frame_count=3, animation_name='idle'):
     return canvas, animated_sprite
 
 
-def _canvas_event(canvas, *, pixel_x, pixel_y, offset):
-    """Build a mouse event inside one canvas pixel, ``offset`` screen pixels into its cell.
+def _place_off_the_canvas(editor):
+    """A screen position on no sprite and outside the film strips' area, below the canvas.
+
+    A press there starts no film strip drag and reaches no sprite, so a drag begun there goes
+    to the canvas only where it crosses it (BitmapEditorScene.on_left_mouse_drag_event).
 
     Returns:
-        The event.
+        tuple[int, int]: The position.
 
     """
-    return _event_at(
-        x=canvas.rect.x + pixel_x * canvas.pixel_width + offset,
-        y=canvas.rect.y + pixel_y * canvas.pixel_height + offset,
+    scene = editor.scene
+    canvas = scene.canvas
+    return next(
+        (x, y)
+        for y in range(canvas.rect.bottom + 4, scene.screen_height, 3)
+        for x in range(4, canvas.rect.right, 3)
+        if not scene.sprites_at_position(pos=(x, y))
+        and not scene.film_strip_coordinator.is_mouse_in_film_strip_area((x, y))
     )
 
 
-def _event_at(*, x, y):
-    """Build a mouse event at a screen position.
-
-    Args:
-        x: Screen x.
-        y: Screen y.
+def _held_motion(position):
+    """A mouse motion to a screen position with the left button held (one frame's drag).
 
     Returns:
-        The event.
+        pygame.event.Event: The motion.
 
     """
-    return pygame.event.Event(pygame.MOUSEMOTION, pos=(x, y))
+    return pygame.event.Event(pygame.MOUSEMOTION, pos=position, rel=(1, 0), buttons=(1, 0, 0))
 
 
-def _canvas_position(canvas, *, pixel_x, pixel_y):
-    """Return the screen position of the centre of a canvas pixel.
-
-    Args:
-        canvas: The canvas.
-        pixel_x: Pixel column.
-        pixel_y: Pixel row.
+def _inside_pixel(canvas, *, pixel_x, pixel_y, offset):
+    """The screen position ``offset`` screen pixels into a canvas pixel's cell.
 
     Returns:
-        The (x, y) screen position.
+        tuple[int, int]: The position.
 
     """
     return (
-        canvas.rect.x + pixel_x * canvas.pixel_width + canvas.pixel_width // 2,
-        canvas.rect.y + pixel_y * canvas.pixel_height + canvas.pixel_height // 2,
+        canvas.rect.x + pixel_x * canvas.pixel_width + offset,
+        canvas.rect.y + pixel_y * canvas.pixel_height + offset,
     )
 
 
@@ -1442,20 +1441,18 @@ class TestFromFile:
 class TestMouseEditing:
     """Test clicking, flood fill, dragging and hovering on the canvas."""
 
+    @pytest.mark.draws_frames
     def test_click_paints_the_pixel_under_the_mouse(self):
         """A click paints the clicked pixel with the active colour."""
-        canvas, _ = _make_real_canvas()
-        canvas.active_color = RED_RGBA
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            editor.choose_color(RED_RGBA[:3])
 
-        canvas.on_left_mouse_button_down_event(
-            pygame.event.Event(
-                pygame.MOUSEBUTTONDOWN,
-                pos=_canvas_position(canvas, pixel_x=1, pixel_y=2),
-            ),
-        )
+            editor.click(editor.canvas_point(x=1, y=2))
 
-        assert canvas.pixels[2 * CANVAS_SIZE + 1] == RED_RGBA
-        assert canvas._manual_frame_selected is True
+            assert canvas.pixels[2 * canvas.pixels_across + 1] == RED_RGBA
+            assert canvas._manual_frame_selected is True
 
     def test_click_outside_the_canvas_paints_nothing(self):
         """A click outside the canvas leaves every pixel alone."""
@@ -1468,35 +1465,27 @@ class TestMouseEditing:
 
         assert canvas.pixels == original_pixels
 
+    @pytest.mark.draws_frames
     def test_control_click_flood_fills_the_region(self):
-        """A control-click fills every connected pixel of the clicked colour."""
-        from glitchygames.input.state import InputSnapshot, set_current_input
+        """A control-click fills every connected pixel of the clicked colour.
 
-        canvas, _ = _make_real_canvas()
-        canvas.active_color = RED_RGBA
-        set_current_input(
-            snapshot=InputSnapshot(
-                pressed_scancodes=frozenset(),
-                modifiers=pygame.KMOD_LCTRL,
-                mouse_position=(0, 0),
-                mouse_buttons=(True, False, False),
-                mouse_focused=True,
-                held_key_codes=frozenset({pygame.K_LCTRL}),
-            ),
-        )
+        Control is held as a player holds it: its key posted down, so the frame's snapshot
+        holds it when the click arrives.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            editor.choose_color(RED_RGBA[:3])
+            editor.key_down(pygame.K_LCTRL)
 
-        canvas.on_left_mouse_button_down_event(
-            pygame.event.Event(
-                pygame.MOUSEBUTTONDOWN,
-                pos=_canvas_position(canvas, pixel_x=0, pixel_y=0),
-            ),
-        )
+            editor.click(editor.canvas_point(x=0, y=0))
+            editor.key_up(pygame.K_LCTRL)
 
-        assert all(
-            tuple(canvas.canvas_interface.get_pixel_at(x, y)) == RED_RGBA
-            for x in range(CANVAS_SIZE)
-            for y in range(CANVAS_SIZE)
-        )
+            assert all(
+                tuple(canvas.canvas_interface.get_pixel_at(x, y)) == RED_RGBA
+                for x in range(canvas.pixels_across)
+                for y in range(canvas.pixels_tall)
+            )
 
     @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy', 'Flood fill coordinates out of bounds: (-1, 0)'
@@ -1512,159 +1501,180 @@ class TestMouseEditing:
 
         assert canvas.pixels == original_pixels
 
-    def test_drag_paints_pixels_and_release_writes_them_to_the_frame(self):
-        """Dragging paints each pixel once and release flushes them into the frame."""
-        canvas, animated_sprite = _make_real_canvas()
-        parent_scene = ParentSceneStandIn()
-        canvas.parent_scene = parent_scene
-        canvas.active_color = RED_RGBA
-        canvas.on_left_mouse_button_down_event(
-            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(0, 0)),
-        )
+    @pytest.mark.draws_frames
+    def test_drag_paints_pixels_and_release_writes_them_to_the_frame(self, mocker):
+        """Dragging paints each pixel once and release flushes them into the frame.
 
-        for pixel_x in (0, 1, 2, 2):
-            canvas.on_left_mouse_drag_event(
-                pygame.event.Event(
-                    pygame.MOUSEMOTION,
-                    pos=_canvas_position(canvas, pixel_x=pixel_x, pixel_y=0),
-                ),
-                None,
+        The press is off the canvas, as the stand-in canvas's was, and the four drag motions
+        arrive in one frame: the frame's once-a-frame rebuild tells the film strips once.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            editor.choose_color(RED_RGBA[:3])
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
+            told = mocker.spy(
+                editor.scene.film_strip_coordinator, 'update_film_strips_for_pixel_update'
             )
 
-        assert set(canvas._drag_pixels) == {(0, 0), (1, 0), (2, 0)}
-        # The drag events only mark the frame painted; its once-a-frame rebuild tells the film
-        # strips, once
-        assert parent_scene.film_strip_coordinator.names() == []
-        canvas.rebuild_frame_painted_by_drag()
-        canvas.rebuild_frame_painted_by_drag()
-        assert parent_scene.film_strip_coordinator.names() == ['pixel_update']
+            editor.run_frame(
+                *(_held_motion(editor.canvas_point(x=pixel_x, y=0)) for pixel_x in (0, 1, 2, 2))
+            )
 
-        canvas.on_left_mouse_button_up_event(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(0, 0)))
+            assert set(canvas._drag_pixels) == {(0, 0), (1, 0), (2, 0)}
+            assert told.call_count == 1
 
-        frame_pixels = animated_sprite.animation_data['idle'][0].get_pixel_data()
-        assert frame_pixels[:3] == [RED_RGBA] * 3
-        assert canvas._drag_active is False
-        assert canvas._drag_pixels == {}
-        assert canvas._drag_frame is None
+            editor.mouse_up(press)
 
-    def test_drag_stroke_reaches_undo(self, bitmap_editor):
+            animation = editor.scene.selected_animation
+            frame_pixels = canvas.animated_sprite.animation_data[animation][0].get_pixel_data()
+            assert frame_pixels[:3] == [RED_RGBA] * 3
+            assert canvas._drag_active is False
+            assert canvas._drag_pixels == {}
+            assert canvas._drag_frame is None
+
+    @pytest.mark.draws_frames
+    def test_drag_stroke_reaches_undo(self):
         """A real click-and-drag stroke is one undo step, every pixel of it (BUGS.md #101).
 
         The release submitted drag pixels only when there were none, and the scene's submit
         used the click's pixel alone, so the dragged pixels never reached undo.
         """
-        canvas = bitmap_editor.canvas
-        original_pixels = list(canvas.pixels[:3])
-        canvas.active_color = RED_RGBA
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            original_pixels = list(canvas.pixels[:3])
 
-        canvas.on_left_mouse_button_down_event(
-            pygame.event.Event(
-                pygame.MOUSEBUTTONDOWN,
-                pos=_canvas_position(canvas, pixel_x=0, pixel_y=0),
-            ),
-        )
-        for pixel_x in (1, 2):
-            canvas.on_left_mouse_drag_event(
-                pygame.event.Event(
-                    pygame.MOUSEMOTION,
-                    pos=_canvas_position(canvas, pixel_x=pixel_x, pixel_y=0),
-                ),
-                None,
-            )
-        canvas.on_left_mouse_button_up_event(
-            pygame.event.Event(
-                pygame.MOUSEBUTTONUP,
-                pos=_canvas_position(canvas, pixel_x=2, pixel_y=0),
-            ),
-        )
-        # The editor's generic button-up handler submits whatever is still pending
-        bitmap_editor.submit_pixel_changes_if_ready()
-        assert [tuple(pixel) for pixel in canvas.pixels[:3]] == [RED_RGBA] * 3
+            editor.drag([(0, 0), (1, 0), (2, 0)], color=RED_RGBA[:3])
+            assert [tuple(pixel) for pixel in canvas.pixels[:3]] == [RED_RGBA] * 3
 
-        bitmap_editor.handle_undo()
+            editor.press_with_control(pygame.K_z)
 
-        assert list(canvas.pixels[:3]) == original_pixels
+            assert list(canvas.pixels[:3]) == original_pixels
 
+    @pytest.mark.draws_frames
     def test_drag_outside_the_canvas_is_ignored(self):
         """Drag events outside the canvas paint nothing and start no drag."""
-        canvas, _ = _make_real_canvas()
-        canvas.on_left_mouse_drag_event(_event_at(x=0, y=0), None)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
 
-        assert not getattr(canvas, '_drag_active', False)
+            editor.run_frame(_held_motion((press[0] + 1, press[1])))
 
+            assert not canvas._drag_active
+            editor.mouse_up(press)
+
+    @pytest.mark.draws_frames
     def test_drag_on_the_canvas_edge_outside_the_grid_is_ignored(self):
         """A drag inside the rect but outside the pixel grid paints nothing."""
-        canvas, _ = _make_real_canvas()
-        canvas.rect.width += PIXEL_WIDTH
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
+            canvas.rect.width += canvas.pixel_width
 
-        canvas.on_left_mouse_drag_event(
-            _event_at(x=canvas.rect.right - 1, y=canvas.rect.y + 1),
-            None,
-        )
+            editor.run_frame(_held_motion((canvas.rect.right - 1, canvas.rect.y + 1)))
 
-        assert not getattr(canvas, '_drag_active', False)
+            assert not canvas._drag_active
+            canvas.rect.width -= canvas.pixel_width
+            editor.mouse_up(press)
 
+    @pytest.mark.draws_frames
     def test_drag_without_a_button_down_starts_its_own_drag(self):
-        """A drag with no preceding button-down still tracks its pixels."""
-        canvas, _ = _make_real_canvas()
-        canvas.active_color = BLUE_RGBA
+        """A drag with no preceding button-down on the canvas still tracks its pixels.
 
-        canvas.on_left_mouse_drag_event(
-            _event_at(x=canvas.rect.x + 1, y=canvas.rect.y + 1),
-            None,
-        )
+        The button goes down off the canvas, so the canvas's own press handler never runs.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            editor.choose_color(BLUE_RGBA[:3])
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
 
-        assert canvas._drag_pixels[0, 0][3] == BLUE_RGBA
+            editor.run_frame(_held_motion((canvas.rect.x + 1, canvas.rect.y + 1)))
 
-    def test_release_without_a_drag_does_nothing(self):
-        """A button release with no active drag leaves the canvas untouched."""
-        canvas, _ = _make_real_canvas()
-        canvas.dirty = 0
+            assert canvas._drag_pixels[0, 0][3] == BLUE_RGBA
+            editor.mouse_up(press)
 
-        canvas.on_left_mouse_button_up_event(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(0, 0)))
+    @pytest.mark.draws_frames
+    def test_release_without_a_drag_does_nothing(self, mocker):
+        """A button release with no active drag leaves the canvas untouched.
 
-        assert canvas.dirty == 0
+        In the running editor the frame's own drawing clears the canvas's dirty mark, so its
+        repaint (``force_redraw``, what a dirty mark leads to) is watched instead.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
+            editor.settle()
+            repainted = mocker.spy(canvas, 'force_redraw')
 
-    def test_release_of_an_empty_drag_syncs_and_notifies(self):
-        """Releasing a drag that tracked no pixels syncs the frame and tells the film strips."""
-        canvas, animated_sprite = _make_real_canvas()
-        parent_scene = ParentSceneStandIn()
-        canvas.parent_scene = parent_scene
-        frame = animated_sprite.animation_data['idle'][0]
-        canvas._drag_active = True
-        canvas._drag_pixels = {}
-        canvas._drag_frame = frame
-        # A fast-path edit changed the frame's pixel list but not yet its image
-        frame.pixels[0] = GREEN_RGBA
-        canvas.pixels[0] = GREEN_RGBA
+            editor.mouse_up(press)
 
-        canvas.on_left_mouse_button_up_event(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(0, 0)))
+            assert repainted.call_count == 0
 
-        assert tuple(frame.image.get_at((0, 0))) == GREEN_RGBA
-        assert 'pixel_update' in parent_scene.film_strip_coordinator.names()
-        assert 'animated_sprite_update' in parent_scene.film_strip_coordinator.names()
-        assert canvas.dirty == 1
+    @pytest.mark.draws_frames
+    def test_release_of_an_empty_drag_syncs_and_notifies(self, mocker):
+        """Releasing a drag that tracked no pixels syncs the frame and tells the film strips.
 
+        The release reaches the canvas from the engine's frame; that the canvas is redrawn is
+        read on the screen, as the player sees it.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
+            coordinator = editor.scene.film_strip_coordinator
+            pixel_update = mocker.spy(coordinator, 'update_film_strips_for_pixel_update')
+            sprite_update = mocker.spy(coordinator, 'update_film_strips_for_animated_sprite_update')
+            frame = canvas.animated_sprite.animation_data[editor.scene.selected_animation][0]
+            canvas._drag_active = True
+            canvas._drag_pixels = {}
+            canvas._drag_frame = frame
+            # A fast-path edit changed the frame's pixel list but not yet its image
+            frame.pixels[0] = GREEN_RGBA
+            canvas.pixels[0] = GREEN_RGBA
+
+            editor.mouse_up(press)
+
+            assert tuple(frame.image.get_at((0, 0))) == GREEN_RGBA
+            assert pixel_update.call_count >= 1
+            assert sprite_update.call_count >= 1
+            assert (
+                editor.canvas_screen_rgb(x=canvas.pixel_width // 2, y=canvas.pixel_height // 2)
+                == GREEN_RGBA[:3]
+            )
+
+    @pytest.mark.draws_frames
     def test_mouse_motion_tracks_hover_in_and_out(self):
         """Hovering shows the pixel under the mouse and hides the cursor until leaving."""
-        canvas, _ = _make_real_canvas()
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
 
-        canvas.on_mouse_motion_event(
-            _event_at(x=canvas.rect.x + PIXEL_WIDTH + 1, y=canvas.rect.y + 1),
-        )
-        assert canvas.is_hovered
-        assert canvas.hovered_pixel == (1, 0)
-        assert pygame.mouse.get_visible() is False
+            editor.move_mouse((canvas.rect.x + canvas.pixel_width + 1, canvas.rect.y + 1))
+            assert canvas.is_hovered
+            assert canvas.hovered_pixel == (1, 0)
+            assert pygame.mouse.get_visible() is False
 
-        canvas.rect.width += PIXEL_WIDTH
-        canvas.on_mouse_motion_event(_event_at(x=canvas.rect.right - 1, y=canvas.rect.y + 1))
-        assert canvas.hovered_pixel is None
+            canvas.rect.width += canvas.pixel_width
+            editor.move_mouse((canvas.rect.right - 1, canvas.rect.y + 1))
+            assert canvas.hovered_pixel is None
+            canvas.rect.width -= canvas.pixel_width
 
-        canvas.hovered_pixel = (0, 0)
-        canvas.on_mouse_motion_event(_event_at(x=0, y=0))
-        assert not canvas.is_hovered
-        assert canvas.hovered_pixel is None
-        assert pygame.mouse.get_visible() is True
+            canvas.hovered_pixel = (0, 0)
+            editor.move_mouse(_place_off_the_canvas(editor))
+            assert not canvas.is_hovered
+            assert canvas.hovered_pixel is None
+            assert pygame.mouse.get_visible() is True
 
 
 class TestDragFrameHelpers:
@@ -1710,6 +1720,7 @@ class TestDragFrameHelpers:
         assert frame.pixels == []
         assert frame.get_pixel_data() == [BLACK_RGBA] * CANVAS_SIZE * CANVAS_SIZE
 
+    @pytest.mark.draws_frames
     def test_a_drag_over_a_frame_without_a_pixel_list_keeps_its_art(self):
         """A stroke over a frame built from a surface keeps every pixel it did not paint.
 
@@ -1721,42 +1732,29 @@ class TestDragFrameHelpers:
         canvas to the canvas wherever the button went down (BitmapEditorScene's
         on_left_mouse_drag_event). A press on the canvas paints through the interface first,
         which gives the frame a pixel list, so a stroke begun on the canvas never met the bug.
+        The real running editor's frame runs the editor's update between the drag and the
+        button up.
         """
-        animated_sprite = AnimatedSprite()
-        frame = _frame_without_a_pixel_list(width=CANVAS_SIZE, height=CANVAS_SIZE, color=BLUE_RGBA)
-        animated_sprite.animation_data = {'idle': [frame]}
-        animated_sprite.frame_manager.current_animation = 'idle'
-        canvas = AnimatedCanvasSprite(
-            animated_sprite=animated_sprite,
-            pixels_across=CANVAS_SIZE,
-            pixels_tall=CANVAS_SIZE,
-            pixel_width=PIXEL_WIDTH,
-            pixel_height=PIXEL_HEIGHT,
-        )
-        canvas.active_color = RED_RGBA
-        press_off_the_canvas = (500, 500)
-        assert not canvas.rect.collidepoint(press_off_the_canvas)
-        canvas.on_left_mouse_button_down_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=press_off_the_canvas, button=1)
-        )
-        canvas.on_left_mouse_drag_event(
-            events.MouseMotionEvent(
-                pygame.MOUSEMOTION, pos=_canvas_position(canvas, pixel_x=1, pixel_y=0)
-            ),
-            None,
-        )
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            frame = _frame_without_a_pixel_list(
+                width=canvas.pixels_across, height=canvas.pixels_tall, color=BLUE_RGBA
+            )
+            canvas.animated_sprite.animation_data[editor.scene.selected_animation][0] = frame
+            editor.choose_color(RED_RGBA[:3])
+            press_off_the_canvas = _place_off_the_canvas(editor)
+            editor.mouse_down(press_off_the_canvas)
+            editor.run_frame(_held_motion(editor.canvas_point(x=1, y=0)))
 
-        # The editor's update, then the button up
-        canvas.rebuild_frame_painted_by_drag()
-        canvas.on_left_mouse_button_up_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(500, 500), button=1)
-        )
+            editor.mouse_up(press_off_the_canvas)
 
-        frame_pixels = frame.get_pixel_data()
-        assert frame_pixels[1] == RED_RGBA
-        assert frame_pixels[0] == BLUE_RGBA
-        assert frame_pixels[-1] == BLUE_RGBA
+            frame_pixels = frame.get_pixel_data()
+            assert frame_pixels[1] == RED_RGBA
+            assert frame_pixels[0] == BLUE_RGBA
+            assert frame_pixels[-1] == BLUE_RGBA
 
+    @pytest.mark.draws_frames
     def test_a_drag_past_a_smaller_frame_without_a_pixel_list_keeps_its_art(self):
         """A stroke past the end of a smaller frame built from a surface leaves the frame whole.
 
@@ -1764,30 +1762,26 @@ class TestDragFrameHelpers:
         the write past the frame's end gave it no pixel list but marked it painted, and the
         editor's update rebuilt it from that empty list (the key everywhere).
         """
-        canvas = make_real_canvas(pixels=[BLUE_RGBA] * CANVAS_SIZE * CANVAS_SIZE)
-        # The frame shown becomes a smaller one, while the canvas keeps its size and pixels
-        frame = _frame_without_a_pixel_list(width=2, height=2, color=BLUE_RGBA)
-        canvas.animated_sprite.animation_data['idle'][0] = frame
-        canvas.active_color = RED_RGBA
-        canvas.on_left_mouse_button_down_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(500, 500), button=1)
-        )
-        canvas.on_left_mouse_drag_event(
-            events.MouseMotionEvent(
-                pygame.MOUSEMOTION,
-                pos=_canvas_position(canvas, pixel_x=CANVAS_SIZE - 1, pixel_y=CANVAS_SIZE - 1),
-            ),
-            None,
-        )
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            # The frame shown becomes a smaller one, while the canvas keeps its size and pixels
+            frame = _frame_without_a_pixel_list(width=2, height=2, color=BLUE_RGBA)
+            canvas.animated_sprite.animation_data[editor.scene.selected_animation][0] = frame
+            editor.choose_color(RED_RGBA[:3])
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
+            editor.run_frame(
+                _held_motion(
+                    editor.canvas_point(x=canvas.pixels_across - 1, y=canvas.pixels_tall - 1)
+                )
+            )
 
-        # The editor's update, then the button up
-        canvas.rebuild_frame_painted_by_drag()
-        canvas.on_left_mouse_button_up_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(500, 500), button=1)
-        )
+            editor.mouse_up(press)
 
-        assert frame.get_pixel_data() == [BLUE_RGBA] * 4
+            assert frame.get_pixel_data() == [BLUE_RGBA] * 4
 
+    @pytest.mark.draws_frames
     def test_a_drag_paints_a_frame_without_a_pixel_list_as_it_goes(self):
         """A drag over a frame built from a surface shows in the frame before the button is up.
 
@@ -1795,31 +1789,22 @@ class TestDragFrameHelpers:
         for a frame built from a surface), so the get/set_pixel_data path for such a frame never
         ran and the frame showed nothing of the drag until the button went up.
         """
-        animated_sprite = AnimatedSprite()
-        frame = _frame_without_a_pixel_list(width=CANVAS_SIZE, height=CANVAS_SIZE)
-        animated_sprite.animation_data = {'idle': [frame]}
-        animated_sprite.frame_manager.current_animation = 'idle'
-        canvas = AnimatedCanvasSprite(
-            animated_sprite=animated_sprite,
-            pixels_across=CANVAS_SIZE,
-            pixels_tall=CANVAS_SIZE,
-            pixel_width=PIXEL_WIDTH,
-            pixel_height=PIXEL_HEIGHT,
-        )
-        canvas.active_color = RED_RGBA
-        canvas.on_left_mouse_button_down_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(500, 500), button=1)
-        )
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            frame = _frame_without_a_pixel_list(
+                width=canvas.pixels_across, height=canvas.pixels_tall
+            )
+            canvas.animated_sprite.animation_data[editor.scene.selected_animation][0] = frame
+            editor.choose_color(RED_RGBA[:3])
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
 
-        canvas.on_left_mouse_drag_event(
-            events.MouseMotionEvent(
-                pygame.MOUSEMOTION, pos=_canvas_position(canvas, pixel_x=1, pixel_y=0)
-            ),
-            None,
-        )
+            editor.run_frame(_held_motion(editor.canvas_point(x=1, y=0)))
 
-        assert frame.get_pixel_data()[1] == RED_RGBA
-        assert frame.get_pixel_data()[0] == BLACK_RGBA
+            assert frame.get_pixel_data()[1] == RED_RGBA
+            assert frame.get_pixel_data()[0] == BLACK_RGBA
+            editor.mouse_up(press)
 
     def test_update_without_a_drag_frame_does_nothing(self):
         """With no drag frame there is nothing to update."""
@@ -2770,21 +2755,33 @@ class TestDragEdges:
             for pixel_x in range(CANVAS_SIZE)
         )
 
-    def test_drag_on_an_unknown_animation_without_a_scene_still_paints_the_canvas(self):
-        """A drag with no frame to cache and no scene paints the canvas and redraws every third."""
-        canvas, _ = _make_real_canvas()
-        canvas.current_animation = 'missing'
-        canvas.parent_scene = None
-        canvas.active_color = RED_RGBA
+    @pytest.mark.draws_frames
+    def test_drag_on_an_unknown_animation_without_a_scene_still_paints_the_canvas(self, mocker):
+        """A drag with no frame to cache and no scene paints the canvas and redraws.
 
-        for pixel_x in range(3):
-            canvas.dirty = 0
-            screen_x, screen_y = _canvas_position(canvas, pixel_x=pixel_x, pixel_y=0)
-            canvas.on_left_mouse_drag_event(_event_at(x=screen_x, y=screen_y), None)
+        In the running editor the frame's own drawing clears the dirty mark, so the repaint it
+        leads to (``force_redraw``) is watched instead.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            editor.choose_color(RED_RGBA[:3])
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
+            animation = canvas.current_animation
+            canvas.current_animation = 'missing'
+            canvas.parent_scene = None
+            repainted = mocker.spy(canvas, 'force_redraw')
 
-        assert canvas._drag_frame is None
-        assert canvas.pixels[:3] == [RED_RGBA] * 3
-        assert canvas.dirty == 1
+            for pixel_x in range(3):
+                editor.run_frame(_held_motion(editor.canvas_point(x=pixel_x, y=0)))
+
+            assert canvas._drag_frame is None
+            assert canvas.pixels[:3] == [RED_RGBA] * 3
+            assert repainted.call_count >= 1
+            canvas.current_animation = animation
+            canvas.parent_scene = editor.scene
+            editor.mouse_up(press)
 
     def test_sync_of_a_frame_without_pixels_changes_nothing(self):
         """A drag frame with an empty pixel list is not synced."""
@@ -2822,93 +2819,136 @@ class TestDragEdges:
         assert canvas._drag_frame is None
         assert canvas._drag_frame_painted is False
 
+    @pytest.mark.draws_frames
     def test_mouse_up_without_drag_pixels_or_scene_syncs_the_frame(self):
         """Releasing a drag with no batched pixels and no scene still updates the frame image."""
-        canvas, animated_sprite = _make_real_canvas()
-        frame = animated_sprite.animation_data['idle'][0]
-        canvas.parent_scene = None
-        canvas._drag_active = True
-        canvas._drag_pixels = {}
-        canvas._drag_frame = frame
-        canvas.pixels[0] = GREEN_RGBA
-        frame.pixels[0] = GREEN_RGBA
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            press = _place_off_the_canvas(editor)
+            editor.mouse_down(press)
+            frame = canvas.animated_sprite.animation_data[editor.scene.selected_animation][0]
+            canvas.parent_scene = None
+            canvas._drag_active = True
+            canvas._drag_pixels = {}
+            canvas._drag_frame = frame
+            canvas.pixels[0] = GREEN_RGBA
+            frame.pixels[0] = GREEN_RGBA
 
-        canvas.on_left_mouse_button_up_event(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(0, 0)))
+            editor.mouse_up(press)
 
-        assert tuple(frame.image.get_at((0, 0))) == GREEN_RGBA
-        assert canvas._drag_active is False
+            assert tuple(frame.image.get_at((0, 0))) == GREEN_RGBA
+            assert canvas._drag_active is False
+            canvas.parent_scene = editor.scene
 
 
 class TestHoverEdges:
     """Test mouse motion that changes no hover state."""
 
-    def test_moving_over_the_border_without_a_hovered_pixel_keeps_it_clear(
-        self,
-    ):
-        """Over the canvas but off the pixel grid, with no hovered pixel, nothing is redrawn."""
-        canvas, _ = _make_real_canvas()
-        canvas.is_hovered = True
-        canvas.rect.width += PIXEL_WIDTH
-        canvas.dirty = 0
+    @pytest.mark.draws_frames
+    def test_moving_over_the_border_without_a_hovered_pixel_keeps_it_clear(self, mocker):
+        """Over the canvas but off the pixel grid, with no hovered pixel, nothing is redrawn.
 
-        canvas.on_mouse_motion_event(_event_at(x=canvas.rect.right - 1, y=canvas.rect.y + 1))
+        In the running editor the frame's own drawing clears the dirty mark, so the repaint it
+        leads to (``force_redraw``) is watched instead.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            canvas.rect.width += canvas.pixel_width
+            editor.move_mouse((canvas.rect.right - 1, canvas.rect.y + 2))
+            editor.settle()
+            assert canvas.is_hovered
+            assert canvas.hovered_pixel is None
+            repainted = mocker.spy(canvas, 'force_redraw')
 
-        assert canvas.hovered_pixel is None
-        assert canvas.dirty == 0
-        canvas.end_hover()
+            editor.move_mouse((canvas.rect.right - 1, canvas.rect.y + 1))
 
-    def test_motion_within_the_hovered_pixel_does_not_redraw(self):
-        """Moving inside the pixel already outlined changes nothing, so nothing is redrawn."""
-        canvas, _ = _make_real_canvas()
-        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
-        canvas.dirty = 0
+            assert canvas.hovered_pixel is None
+            assert repainted.call_count == 0
+            canvas.rect.width -= canvas.pixel_width
 
-        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=5))
-        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=9))
+    @pytest.mark.draws_frames
+    def test_motion_within_the_hovered_pixel_does_not_redraw(self, mocker):
+        """Moving inside the pixel already outlined changes nothing, so nothing is redrawn.
 
-        assert canvas.hovered_pixel == (1, 2)
-        assert canvas.dirty == 0
-        canvas.end_hover()
+        In the running editor the frame's own drawing clears the dirty mark, so the repaint it
+        leads to (``force_redraw``) is watched instead.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            editor.move_mouse(_inside_pixel(canvas, pixel_x=1, pixel_y=2, offset=1))
+            editor.settle()
+            repainted = mocker.spy(canvas, 'force_redraw')
 
-    def test_moving_to_a_new_pixel_redraws(self):
-        """Moving onto another pixel outlines it, and the canvas redraws once."""
-        canvas, _ = _make_real_canvas()
-        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
-        canvas.dirty = 0
+            editor.move_mouse(_inside_pixel(canvas, pixel_x=1, pixel_y=2, offset=5))
+            editor.move_mouse(_inside_pixel(canvas, pixel_x=1, pixel_y=2, offset=9))
 
-        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=2, pixel_y=2, offset=1))
+            assert canvas.hovered_pixel == (1, 2)
+            assert repainted.call_count == 0
 
-        assert canvas.hovered_pixel == (2, 2)
-        assert canvas.dirty == 1
-        canvas.end_hover()
+    @pytest.mark.draws_frames
+    def test_moving_to_a_new_pixel_redraws(self, mocker):
+        """Moving onto another pixel outlines it, and the canvas redraws once.
 
-    def test_leaving_the_canvas_clears_the_outline(self):
-        """Leaving the canvas clears the hovered pixel and redraws without the outline."""
-        canvas, _ = _make_real_canvas()
-        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
-        canvas.dirty = 0
+        In the running editor the frame's own drawing clears the dirty mark, so the repaint it
+        leads to (``force_redraw``) is watched instead.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            editor.move_mouse(_inside_pixel(canvas, pixel_x=1, pixel_y=2, offset=1))
+            editor.settle()
+            repainted = mocker.spy(canvas, 'force_redraw')
 
-        canvas.on_mouse_motion_event(_event_at(x=0, y=0))
+            editor.move_mouse(_inside_pixel(canvas, pixel_x=2, pixel_y=2, offset=1))
 
-        assert canvas.hovered_pixel is None
-        assert canvas.is_hovered is False
-        assert canvas.dirty == 1
+            assert canvas.hovered_pixel == (2, 2)
+            assert repainted.call_count == 1
 
-    def test_moving_elsewhere_while_not_hovering_changes_nothing(self):
-        """Outside the canvas, with no hover state to clear, nothing is redrawn."""
-        canvas, _ = _make_real_canvas()
-        canvas.dirty = 0
-        # A cursor hidden by something else stays hidden: the canvas does not show it
-        pygame.mouse.set_visible(False)
-        try:
-            canvas.on_mouse_motion_event(_event_at(x=0, y=0))
+    @pytest.mark.draws_frames
+    def test_leaving_the_canvas_clears_the_outline(self, mocker):
+        """Leaving the canvas clears the hovered pixel and redraws without the outline.
 
+        In the running editor the frame's own drawing clears the dirty mark, so the repaint it
+        leads to (``force_redraw``) is watched instead.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            editor.move_mouse(_inside_pixel(canvas, pixel_x=1, pixel_y=2, offset=1))
+            editor.settle()
+            repainted = mocker.spy(canvas, 'force_redraw')
+
+            editor.move_mouse(_place_off_the_canvas(editor))
+
+            assert canvas.hovered_pixel is None
             assert canvas.is_hovered is False
-            assert canvas.dirty == 0
-            assert pygame.mouse.get_visible() is False
-        finally:
-            # The test's own hidden cursor is the test's to show again
-            pygame.mouse.set_visible(True)
+            assert repainted.call_count == 1
+
+    @pytest.mark.draws_frames
+    def test_moving_elsewhere_while_not_hovering_changes_nothing(self, mocker):
+        """Outside the canvas, with no hover state to clear, nothing is redrawn.
+
+        In the running editor the frame's own drawing clears the dirty mark, so the repaint it
+        leads to (``force_redraw``) is watched instead.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            canvas = editor.scene.canvas
+            repainted = mocker.spy(canvas, 'force_redraw')
+            # A cursor hidden by something else stays hidden: the canvas does not show it
+            pygame.mouse.set_visible(False)
+            try:
+                editor.move_mouse(_place_off_the_canvas(editor))
+
+                assert canvas.is_hovered is False
+                assert repainted.call_count == 0
+                assert pygame.mouse.get_visible() is False
+            finally:
+                # The test's own hidden cursor is the test's to show again
+                pygame.mouse.set_visible(True)
 
 
 class TestCanvasSurfacesWithShortPixels:
