@@ -9,6 +9,7 @@ import functools
 import itertools
 import logging
 import random
+from pathlib import Path
 
 import pygame
 import pygame.freetype
@@ -25,6 +26,7 @@ from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.sprites import Sprite
+from glitchygames.testing import regressed_seeds
 from glitchygames.ui import MultiLineTextBox
 from glitchygames.ui.input_settings import held_input_focus_widgets
 from tests.fonts.font_fixtures import (
@@ -33,7 +35,6 @@ from tests.fonts.font_fixtures import (
     patch_shaping_capabilities,
     surface_pixels,
 )
-from tests.ui import regressed_seeds
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
 
 # Test constants
@@ -3536,6 +3537,10 @@ class TestWrappingByItsProperties:
 
 
 INVARIANT_TEST_NAME = 'multi_line_text_box_invariant'
+# The seeds that once failed the invariant (glitchygames/testing/regressed_seeds.py)
+SEED_FIXTURES = regressed_seeds.SeedFixtures(
+    directory=Path(__file__).resolve().parent / 'fixtures' / 'regressed_seeds'
+)
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -3550,31 +3555,19 @@ class TestTheBoxAgreesWithAPlainTextEditor:
     """
 
     @pytest.mark.parametrize('layout', INVARIANT_LAYOUTS)
-    @pytest.mark.parametrize(
-        'seed_case',
-        [
-            pytest.param(case, id=str(case))
-            for case in regressed_seeds.seed_cases(test=INVARIANT_TEST_NAME, vector='default')
-        ],
-    )
+    @pytest.mark.parametrize('seed_case', SEED_FIXTURES.cases(test=INVARIANT_TEST_NAME))
     def test_after_every_step(self, seed_case, layout, request, in_process_clipboard):
         """A fresh seed each run, then every seed that once failed (a failure reports its seed)."""
-        seed = regressed_seeds.resolve_seed(
-            seed_case, node=request.node, test=INVARIANT_TEST_NAME, vector='default'
-        )
+        seed = SEED_FIXTURES.resolve(seed_case, node=request.node, test=INVARIANT_TEST_NAME)
 
         _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
 
     @pytest.mark.parametrize(
-        'seed_case',
-        [
-            pytest.param(case, id=str(case))
-            for case in regressed_seeds.seed_cases(test=INVARIANT_TEST_NAME, vector=CHANGING_LAYOUT)
-        ],
+        'seed_case', SEED_FIXTURES.cases(test=INVARIANT_TEST_NAME, vector=CHANGING_LAYOUT)
     )
     def test_after_every_step_of_a_box_that_changes(self, seed_case, request, in_process_clipboard):
         """The wheel, a new width, height and font among the steps; its seeds are its own."""
-        seed = regressed_seeds.resolve_seed(
+        seed = SEED_FIXTURES.resolve(
             seed_case, node=request.node, test=INVARIANT_TEST_NAME, vector=CHANGING_LAYOUT
         )
 
@@ -3585,32 +3578,6 @@ class TestTheBoxAgreesWithAPlainTextEditor:
     def test_after_every_step_for_fixed_seeds(self, seed, layout, in_process_clipboard):
         _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
 
-    def test_a_failure_reports_its_seed_and_where_to_save_it(self, request):
-        regressed_seeds.resolve_seed(
-            regressed_seeds.RANDOM_CASE,
-            node=request.node,
-            test=INVARIANT_TEST_NAME,
-            vector='default',
-        )
-
-        note = regressed_seeds.seed_report(request.node)
-
-        assert note is not None
-        assert note.startswith('seed ')
-        assert f'regressed_seeds/{INVARIANT_TEST_NAME}.json' in note
-        assert regressed_seeds.seed_report(object()) is None
-
-    def test_a_test_without_a_fixture_file_has_no_saved_seeds(self):
-        assert regressed_seeds.saved_seeds(test='a_test_that_never_failed', vector='default') == []
-
-    def test_saved_seeds_come_from_the_fixture_file_by_vector(self, mocker, tmp_path):
-        (tmp_path / 'a_test.json').write_text('{"default": [7, 9], "other": [1]}', encoding='utf-8')
-        mocker.patch.object(regressed_seeds, 'FIXTURE_DIRECTORY', tmp_path)
-
-        assert regressed_seeds.saved_seeds(test='a_test', vector='default') == [7, 9]
-        assert regressed_seeds.seed_cases(test='a_test', vector='other') == ['random', 1]
-        assert regressed_seeds.saved_seeds(test='a_test', vector='none') == []
-
     @pytest.mark.parametrize(('defect', 'layout'), PLANTED_DEFECTS)
     def test_the_invariant_fails_when_a_defect_is_planted(
         self, defect, layout, mocker, in_process_clipboard
@@ -3619,7 +3586,7 @@ class TestTheBoxAgreesWithAPlainTextEditor:
         PLANTED_DEFECT_PLANTERS[defect](mocker)
 
         # The saved seeds too: few others select a word that reaches the box's edge
-        saved_seeds = regressed_seeds.saved_seeds(test=INVARIANT_TEST_NAME, vector='default')
+        saved_seeds = SEED_FIXTURES.saved(test=INVARIANT_TEST_NAME)
 
         def run_fixed_seeds():
             for seed in [*range(20), *saved_seeds]:

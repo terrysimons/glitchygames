@@ -558,7 +558,8 @@ class TestPlaybackErrors:
             assert not has_scoped_sources()
             # The frame ran live, its tick drawing from the streams as they were saved
             assert live_scene.frames_ticked == 1
-            expected_stream = random.Random()
+            # Any seed: setstate replaces it (an unseeded Random would read the system's entropy)
+            expected_stream = random.Random(0)
             expected_stream.setstate(expected_state)
             assert live_scene.marker.rect.x == int(expected_stream.random() * MARKER_TRAVEL)
             assert 'no setup' in caplog.text

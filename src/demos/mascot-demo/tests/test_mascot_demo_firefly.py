@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import itertools
 import math
-import secrets
 import sys
 from typing import TYPE_CHECKING
 
@@ -39,6 +38,7 @@ from glitchygames.physics import BoundsConstraint
 from glitchygames.randomness import reset_streams
 from glitchygames.replay.tools.registry import add_game_flags, tool_flags
 from glitchygames.sprites import AnimatedSprite
+from glitchygames.testing import regressed_seeds
 from glitchygames.tracing import read_trace_result
 from mascot_demo import firefly, forest
 from mascot_demo.firefly import (
@@ -383,13 +383,18 @@ def test_the_path_is_the_same_for_the_same_seed_and_differs_for_another() -> Non
         assert [frame[index] for frame in first] != [frame[index] for frame in other]
 
 
-@pytest.mark.parametrize('seed', ['random', TEST_SEED])
-def test_every_firefly_stays_inside_its_home_area(seed: int | str) -> None:
+@pytest.mark.parametrize('seed', regressed_seeds.seed_cases(saved=[TEST_SEED]))
+def test_every_firefly_stays_inside_its_home_area(seed: int | str, request) -> None:
     """Over 200 frames each body stays in its own area, and the areas lie inside the clearing.
 
     The ``random`` case draws a fresh master seed each run and names it on failure.
     """
-    chosen_seed = secrets.randbits(64) if seed == 'random' else int(seed)
+    chosen_seed = regressed_seeds.resolve_seed(
+        seed,
+        node=request.node,
+        saved_in="beside TEST_SEED in this test's cases (test_mascot_demo_firefly.py)",
+        bits=64,
+    )
     scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None, seed=chosen_seed)
     clearing = FlightArea.bounding(areas=[each.flight_area for each in scene.fireflies])
 

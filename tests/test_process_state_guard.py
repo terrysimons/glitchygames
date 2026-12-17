@@ -123,6 +123,9 @@ IMMUTABLE_CALLS = frozenset({
     'collections.namedtuple',
     'ReadOnlyView',
     'ClassOnlyView',
+    # A key into a pytest stash: an identity with no state (``__slots__ = ()``); the values
+    # live in each item's or config's own stash
+    'pytest.StashKey',
     'range',
     'len',
 })
@@ -1729,6 +1732,26 @@ def test_a_range_and_a_length_are_immutable(tmp_path):
     )
 
     assert found == {'SEEN': 3}
+
+
+STASH_KEY_SOURCE = """\
+import pytest
+from pytest import StashKey
+
+SEED_KEY = pytest.StashKey[int]()
+NAME_KEY = StashKey[str]()
+seed_keys = [pytest.StashKey[int]()]
+"""
+
+
+def test_a_pytest_stash_key_is_immutable(tmp_path):
+    """A stash key holds nothing (each item's stash holds the value); a list of keys does."""
+    source_path = tmp_path / 'stash_keys.py'
+    source_path.write_text(STASH_KEY_SOURCE, encoding='utf-8')
+
+    found = process_state_in_source(source_path=source_path, frozen_classes=FrozenClasses())
+
+    assert found == {'seed_keys': 6}
 
 
 SHADOWED_BUILTIN_CALLS_SOURCE = """\

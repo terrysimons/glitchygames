@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import random
-import secrets
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -28,6 +27,7 @@ from bitmappy.film_strip_rendering import THUMBNAIL_PADDING
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import SpriteFactory
+from glitchygames.testing import regressed_seeds
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -222,12 +222,23 @@ NEW_FRAME_DURATION = 0.5
 NEW_ANIMATION_DURATION = 1.0
 WALK_MOVES = 16
 SAVED_SEEDS_FILE = Path(__file__).parent / 'fixtures' / 'regressed_seeds' / 'undo_redo_walk.json'
-FRESH_SEED = 'fresh'
 FRESH_WALKS = 3
 # One sub-step of a move: what the player does, and the call that does it (and updates the model)
 WalkStep = tuple[str, 'Callable[[], None]']
 Pixel = tuple[int, int]
 Rgb = tuple[int, int, int]
+
+
+def _resolve_walk_seed(seed: str | int, *, node: pytest.Item) -> int:
+    """Return a walk's seed: a saved one, or a fresh one (glitchygames/testing/regressed_seeds.py).
+
+    Returns:
+        The seed, which a failure reports with where to save it.
+
+    """
+    return regressed_seeds.resolve_seed(
+        seed, node=node, saved_in=f'in {SAVED_SEEDS_FILE.name} (a JSON list)', bits=32
+    )
 
 
 def _saved_walk_seeds() -> list[int]:
@@ -865,14 +876,22 @@ def _walk_with_seed(
             counters=counters,
             saved=files_directory / 'saved.toml',
         )
-        try:
-            if from_a_renamed_still:
-                walk.start_from_a_renamed_still()
-            walk.run(moves=WALK_MOVES)
-        except Exception as error:
-            # The failed report names the seed, whatever failed (an assertion or an exception)
-            error.add_note(f'random walk seed {seed}: save it in {SAVED_SEEDS_FILE.name}')
-            raise
+        # A failure, by an assertion or an exception, reports its seed and where to save it
+        # (_resolve_walk_seed kept it in the test's stash)
+        if from_a_renamed_still:
+            walk.start_from_a_renamed_still()
+        walk.run(moves=WALK_MOVES)
+
+
+# FRESH_WALKS fresh cases (each its own id, so its own fresh seed), then the saved seeds: the
+# order regressed_seeds.seed_cases gives every seeded test
+WALK_SEED_CASES = [
+    *[
+        pytest.param(regressed_seeds.FRESH_CASE, id=f'{regressed_seeds.FRESH_CASE} {number}')
+        for number in range(1, FRESH_WALKS + 1)
+    ],
+    *_saved_walk_seeds(),
+]
 
 
 class TestSeededRandomWalks:
@@ -880,36 +899,20 @@ class TestSeededRandomWalks:
 
     @staticmethod
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize(
-        'seed',
-        [
-            *_saved_walk_seeds(),
-            *[
-                pytest.param(FRESH_SEED, id=f'{FRESH_SEED} {number}')
-                for number in range(1, FRESH_WALKS + 1)
-            ],
-        ],
-    )
-    def test_every_move_leaves_the_editor_as_the_model_says_everywhere(seed, tmp_path, mocker):
+    @pytest.mark.parametrize('seed', WALK_SEED_CASES)
+    def test_every_move_leaves_the_editor_as_the_model_says_everywhere(
+        seed, tmp_path, mocker, request
+    ):
         """A fresh seed and the saved ones: sprite, strips, screen and file match the model."""
-        walk_seed = secrets.randbits(32) if seed == FRESH_SEED else seed
+        walk_seed = _resolve_walk_seed(seed, node=request.node)
         _walk_with_seed(seed=walk_seed, mocker=mocker, files_directory=tmp_path)
 
     @staticmethod
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize(
-        'seed',
-        [
-            *_saved_walk_seeds(),
-            *[
-                pytest.param(FRESH_SEED, id=f'{FRESH_SEED} {number}')
-                for number in range(1, FRESH_WALKS + 1)
-            ],
-        ],
-    )
-    def test_every_move_on_a_reopened_still_does_too(seed, tmp_path, mocker):
+    @pytest.mark.parametrize('seed', WALK_SEED_CASES)
+    def test_every_move_on_a_reopened_still_does_too(seed, tmp_path, mocker, request):
         """The same from a renamed still, opened again: it loops once it has several frames."""
-        walk_seed = secrets.randbits(32) if seed == FRESH_SEED else seed
+        walk_seed = _resolve_walk_seed(seed, node=request.node)
         _walk_with_seed(
             seed=walk_seed, mocker=mocker, files_directory=tmp_path, from_a_renamed_still=True
         )
