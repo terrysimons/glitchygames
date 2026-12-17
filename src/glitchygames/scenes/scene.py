@@ -4693,9 +4693,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         - Its press reached this scene (``record_mouse_press``), but the scene's own press
           handler handed it out without ``hand_press_to_sprites``: the sprites under the release,
           as every release went before pointer capture.
-        - Its press never reached this scene, a lone release (pressed before the scene began, on
-          a scene left since, or on a takeover gone since): none, as no sprite got its press (the
-          owner, 2026-12-17). It goes on to the stub, which reports it.
+        - Its press never reached this scene, a lone release (``release_is_lone``): none, as no
+          sprite got its press (the owner, 2026-12-17).
 
         Returns:
             The sprites.
@@ -4704,10 +4703,29 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         handed_out = self._release_handed_out
         if handed_out is not None and handed_out[0] is event:
             return handed_out[1]
-        if event.button not in self._mouse_buttons_pressed_in_scene:
+        if self.release_is_lone(event=event):
             return []
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
         return self.sprites_at_position(pos=event_pos)
+
+    def release_is_lone(self: Self, *, event: events.MouseButtonEvent) -> bool:
+        """Report whether a mouse release's press never reached this scene.
+
+        Pressed before the scene began, on a scene left since, or on a takeover gone since: such a
+        release goes nowhere, quietly (the owner, 2026-12-17;
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md), as a key release
+        whose press never reached the scene does. A release kept while a takeover was up is not
+        lone: its press was this scene's, noted before the takeover began.
+
+        Args:
+            event: The release, asked before the scene manager forgets its press (after both
+                halves of it).
+
+        Returns:
+            True when the scene never noted the release's press.
+
+        """
+        return event.button not in self._mouse_buttons_pressed_in_scene
 
     def record_mouse_press(self: Self, *, button: int) -> None:
         """Note that a mouse button's press reached this scene.
@@ -5354,8 +5372,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         did not get the press gets nothing, so a widget a button's callback opens under the pointer
         does not get the release of the click that opened it.
 
-        A release whose press went to no sprite goes on to the stub, which reports it: the mouse
-        stays strict, so a game that means to ignore it says so.
+        A release whose press reached this scene but went to no sprite goes on to the stub, which
+        reports it: the mouse stays strict, so a game that means to ignore it says so. One whose
+        press never reached this scene (``release_is_lone``) goes nowhere, quietly, as a key
+        release whose press never reached the scene does (``on_key_up_event``).
 
         A scene that overrides this and calls it must not also hand the release to its sprites
         itself, or they get it twice.
@@ -5368,7 +5388,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('%s: Mouse Button Up Event: %s', type(self), event)
         if not self.hand_release_to_pressed_sprites(
             event=event, release_handler='on_mouse_button_up_event'
-        ):
+        ) and not self.release_is_lone(event=event):
             super().on_mouse_button_up_event(event)
 
     @override

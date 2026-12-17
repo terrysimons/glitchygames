@@ -1319,12 +1319,13 @@ class TestAMousePressTheSceneWasGiven:
     def _post_a_lone_release(engine, mocker, *, pos):
         """Let go of the left button with no press of it in the scene (one pressed before it).
 
-        It reaches no sprite, even over one, and so is reported (the owner, 2026-12-17).
+        It goes nowhere, quietly: no sprite gets it, even over one, and nothing is reported or
+        raised under --no-unhandled-events (the owner, 2026-12-17). Each caller checks the
+        sprites.
         """
-        # Silence the expected error log
-        mocker.patch('glitchygames.events.base.LOG.error')
-        with pytest.raises(events.UnhandledEventError, match='MouseButtonUp'):
-            process_posted(engine, [_mouse_button(pygame.MOUSEBUTTONUP, pos=pos)])
+        error_log = mocker.patch('glitchygames.events.base.LOG.error')
+        process_posted(engine, [_mouse_button(pygame.MOUSEBUTTONUP, pos=pos)])
+        error_log.assert_not_called()
 
     def test_a_widget_gets_one_release_however_many_come(self, quiet_engine, mocker):
         """A second release with no press between (one pressed before the scene) is not its."""
@@ -1347,7 +1348,8 @@ class TestAMousePressTheSceneWasGiven:
         scene = TestAPlainSceneHandsOverAMouseRelease._open(quiet_engine, TwoWidgetScene)
         held_widget = scene.first
         process_posted(quiet_engine, [_mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET)])
-        quiet_engine.scene_manager.switch_to_scene(TwoWidgetScene(options=scene.options))
+        next_scene = TwoWidgetScene()
+        quiet_engine.scene_manager.switch_to_scene(next_scene)
         self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
         quiet_engine.scene_manager.switch_to_scene(scene)
 
@@ -1355,6 +1357,8 @@ class TestAMousePressTheSceneWasGiven:
 
         assert held_widget in scene.all_sprites
         assert (len(held_widget.releases), len(held_widget.own_releases)) == (0, 0)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
+        assert (len(next_scene.second.releases), len(next_scene.second.own_releases)) == (0, 0)
 
 
 KEYBOARD_PORT = MidiPortInfo(interface='CoreMIDI', name='Keys', is_input=True, is_output=False)

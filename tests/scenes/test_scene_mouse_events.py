@@ -828,10 +828,24 @@ class TestPointerCapture:
         scene, mouse = _strict_scene_with_its_mouse()
         under_the_release = _capturing_sprite_around((300, 300))
         scene.all_sprites.add(under_the_release)
+        # Its press reached the scene, as the scene manager notes it: a release whose press never
+        # did goes nowhere, quietly, the next test
+        scene.record_mouse_press(button=button)
         mouse.on_mouse_button_down_event(_mouse_event((100, 100), button=button))
 
         with pytest.raises(UnhandledEventError):
             mouse.on_mouse_button_up_event(_release_event((300, 300), button=button))
+
+        assert under_the_release.received == []
+
+    @pytest.mark.parametrize('button', BUTTON_HANDLERS)
+    def test_a_release_whose_press_never_reached_the_scene_goes_nowhere_quietly(self, button):
+        """No sprite gets it, even over one, and nothing is reported (the owner, 2026-12-17)."""
+        scene, mouse = _strict_scene_with_its_mouse()
+        under_the_release = _capturing_sprite_around((300, 300))
+        scene.all_sprites.add(under_the_release)
+
+        mouse.on_mouse_button_up_event(_release_event((300, 300), button=button))
 
         assert under_the_release.received == []
 

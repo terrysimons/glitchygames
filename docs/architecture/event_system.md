@@ -964,7 +964,8 @@ desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let
   press and its release over the same sprite: a sprite with a click callback and a checkbox ask
   `RootSprite.is_release_over_sprite`, and only end the press when it is let go of elsewhere.
 - **A sprite removed before the release gets none; a hidden one still does**, so it can end what
-  the press began. A release whose press went to no sprite goes to the stub, which reports it.
+  the press began. A release whose press reached the scene but went to no sprite goes to the
+  stub, which reports it.
 - **A menu chooses the item let go of over.** A `MenuItem` is chosen by a press and its release
   over it; pressed on one item (or on the bar) and let go of over another, the `MenuBar` hands
   that one the release, so it is chosen, as a desktop menu does. No item stays held, and each
@@ -977,7 +978,9 @@ desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let
   button's own handler, then the generic one); to the sprites under it, when its press reached
   the scene but an override handed it out without `hand_press_to_sprites`; and, when its press
   never reached the scene (pressed before it began, on a scene left since, or on a takeover gone
-  since), to none: no sprite got its press (`Scene._sprites_for_unnoted_release`).
+  since), nowhere, quietly: to no sprite, and not to the stub, so it raises nothing under
+  `--no-unhandled-events`, as a key release whose press never reached the scene
+  (`Scene.release_is_lone`).
   A release kept while a takeover was up goes to no sprite (below), and its capture ends unused.
 - **A scene left for good forgets its presses** (`Scene.forget_mouse_presses`, at its cleanup):
   the release goes to the next scene, and no widget stays held by the scene that is gone. One

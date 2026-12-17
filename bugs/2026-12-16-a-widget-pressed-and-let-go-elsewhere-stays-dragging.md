@@ -33,7 +33,8 @@
   release handler paired with the press handler (the button's own, or `on_mouse_button_up_event`), and
   `Scene.hand_release_to_pressed_sprites` hands the release to them, wherever it is, once.
   - A sprite removed before the release gets none; a hidden one still does, to end what the press
-    began. A release whose press went to no sprite goes to the stub, as a release over nothing did.
+    began. A release whose press reached the scene but went to no sprite goes to the stub, as a
+    release over nothing did.
   - A click is a press and its release over the same sprite: `RootSprite.is_release_over_sprite`.
     `Sprite`'s click callbacks and `CheckboxSprite` ask it, so a press let go of elsewhere only ends the
     press. `InputDialog` does not (its test `test_click_outside_input_box_deactivates` hands it a
@@ -61,8 +62,10 @@
     (#407's protection: a widget the first half's callback opened under the pointer gets nothing); else,
     if its press reached the scene (an override handed it out without `hand_press_to_sprites`), to the
     sprites under it; else (a lone release: pressed before the scene began, on a scene left since, or
-    on a takeover gone since) to no sprite, as no sprite got its press (the owner's strict form,
-    2026-12-17).
+    on a takeover gone since: `Scene.release_is_lone`) nowhere, quietly: no sprite, and not the
+    stub, so nothing raises under `--no-unhandled-events`, as a key release whose press never reached
+    the scene does (the owner's strict form, 2026-12-17; the review's round 2 caught a first version
+    that reported it).
   - A scene left for good forgets its presses and their sprites (`forget_mouse_presses`, at its
     cleanup), so a widget is not held by a scene shown again later; one waiting behind a takeover keeps
     them.
@@ -116,8 +119,10 @@
     `tests/engine/test_engine_event_system.py`, and the two Bitmappy `test_delegates_to_sprites`.
   - The strict form also settles plans/future-work.md's "a press only a takeover had, let go after the
     hand-back": the game never got the press, so no sprite of it gets the release
-    (`test_a_press_only_the_takeover_had_reaches_no_sprite_once_it_is_gone` in
-    `tests/scenes/builtin_scenes/test_pause_screen.py`; its handlers still hear of it).
+    (`test_a_release_whose_press_the_scene_never_saw_goes_nowhere_quietly` in
+    `tests/scenes/builtin_scenes/test_pause_screen.py`, in real frames for a button held through a
+    switch, a fade, and a pause and resume: nothing raises, no sprite gets it, the next click is the
+    sprite's; the game's own handlers still hear of it).
 - **Test gap**: every release test handed a release to a widget, or posted it over the widget that got
   the press; none let go of a press anywhere else. The widget tests called the handlers directly.
 - **Defect class**: state a press starts that only a release delivered by hit test ends, and a release
