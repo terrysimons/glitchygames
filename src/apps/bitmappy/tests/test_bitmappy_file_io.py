@@ -886,19 +886,37 @@ _STRIP_CONVERSION_FAILS = (
 )
 
 
-def _drop_on_the_canvas(editor: UndoingEditor, path: Path) -> None:
-    """Drop the file on the canvas."""
+def _drop_on_the_canvas(editor: UndoingEditor, path: Path) -> str:
+    """Drop the file on the canvas.
+
+    Returns:
+        str: The file as the player named it: a drop names its whole path.
+
+    """
     editor.drop_file_at(path, position=editor.scene.canvas.rect.center)
+    return str(path)
 
 
-def _drop_on_a_frame(editor: UndoingEditor, path: Path) -> None:
-    """Drop the file on the first frame's thumbnail (a picture replaces that frame)."""
+def _drop_on_a_frame(editor: UndoingEditor, path: Path) -> str:
+    """Drop the file on the first frame's thumbnail (a picture replaces that frame).
+
+    Returns:
+        str: The file as the player named it: a drop names its whole path.
+
+    """
     editor.drop_file_at(path, position=editor.frame_position(animation='strip_1', frame=0))
+    return str(path)
 
 
-def _drop_on_the_film_strip(editor: UndoingEditor, path: Path) -> None:
-    """Drop the file on the film strip off its frames (a picture becomes a new frame)."""
+def _drop_on_the_film_strip(editor: UndoingEditor, path: Path) -> str:
+    """Drop the file on the film strip off its frames (a picture becomes a new frame).
+
+    Returns:
+        str: The file as the player named it: a drop names its whole path.
+
+    """
     editor.drop_file_at(path, position=editor.strip_position_off_the_frames('strip_1'))
+    return str(path)
 
 
 def _click_the_menu_item(editor: UndoingEditor, name: str) -> None:
@@ -913,11 +931,25 @@ def _click_the_menu_item(editor: UndoingEditor, name: str) -> None:
     editor.click(item.rect.center)
 
 
-def _open_with_the_load_dialog(editor: UndoingEditor, path: Path) -> None:
-    """File > Load: click the menu item, type the file's name, click its confirm button.
+def _open_with_the_load_dialog(editor: UndoingEditor, path: Path) -> str:
+    """File > Load: click the menu item, type the file's bare name, click its confirm button.
 
-    Each key and click is posted as the player's input and delivered by the engine's frame.
+    Each key and click is posted as the player's input and delivered by the engine's frame. The
+    player types the name relative to the working folder, which must be the file's own: an
+    absolute temporary path holds the test worker's number, so the drawn frames would differ
+    from run to run (bugs/2026-12-13-drawn-file-names-show-the-test-worker.md).
+
+    Returns:
+        str: The file as the player named it: the bare name typed.
+
+    Raises:
+        ValueError: The working folder is not the file's folder.
+
     """
+    if Path.cwd().resolve() != path.parent.resolve():
+        message = f'type {path.name} from its own folder: chdir to {path.parent} first'
+        raise ValueError(message)
+    typed = path.name
     from glitchygames.ui.dialogs import LoadDialogScene
 
     _click_the_menu_item(editor, 'Load')
@@ -926,17 +958,18 @@ def _open_with_the_load_dialog(editor: UndoingEditor, path: Path) -> None:
     # The dialog may open holding text: clear it first, as the player does
     for _ in dialog_scene.dialog.input_box.text:
         editor.press_key(pygame.K_BACKSPACE)
-    for character in str(path):
+    for character in typed:
         for event_type in (pygame.KEYDOWN, pygame.KEYUP):
             editor.run_frame(
                 pygame.event.Event(
                     event_type, key=ord(character), mod=0, unicode=character, scancode=0
                 )
             )
-    assert dialog_scene.dialog.input_box.text == str(path)
+    assert dialog_scene.dialog.input_box.text == typed
     editor.click(dialog_scene.dialog.confirm_button.rect.center)
     assert editor.manager.active_scene is editor.scene
     editor.settle()
+    return typed
 
 
 class _BrowserFilePicker:
@@ -972,11 +1005,15 @@ class _BrowserFilePicker:
         raise AssertionError(path)
 
 
-def _open_from_the_browser(editor: UndoingEditor, path: Path) -> None:
+def _open_from_the_browser(editor: UndoingEditor, path: Path) -> str:
     """File > Load in a browser: click the menu item, then the picker hands the file over.
 
     The click is posted as the player's input; the picker's answer is its own callback, called
     between frames as the browser calls it.
+
+    Returns:
+        str: The file as the player named it: the picker hands over its whole path.
+
     """
     from glitchygames.user_files import install_user_files, installed_user_files
 
@@ -991,15 +1028,7 @@ def _open_from_the_browser(editor: UndoingEditor, path: Path) -> None:
         # Whatever was installed before comes back (None, the desktop's way, in these tests)
         install_user_files(user_files=installed_before)
     editor.settle()
-
-
-# The Load dialog's way types the refused file's absolute temporary path, which holds the test
-# worker's number (bugs/2026-12-13-drawn-file-names-show-the-test-worker.md): its frames differ from
-# one run to the next. Typing a relative name instead would make the message name the file as typed,
-# not the path the test asserts, so the frames are left out of the driver comparison
-_TYPES_ITS_TEMPORARY_PATH = pytest.mark.frames_vary(
-    reason='the Load dialog way types the absolute temporary path, which holds the worker number'
-)
+    return str(path)
 
 
 def _refused_file_cases():
@@ -1029,8 +1058,6 @@ def _refused_file_cases():
     ):
         for way_name, (way, records) in ways.items():
             marks = list(starmap(pytest.mark.expected_log, records))
-            if way is _open_with_the_load_dialog:
-                marks.append(_TYPES_ITS_TEMPORARY_PATH)
             for kind, content in files.items():
                 yield pytest.param(way, file_name, content, id=f'{way_name}-{kind}', marks=marks)
 
@@ -1093,7 +1120,7 @@ class TestARefusedFileChangesNothing:
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(('way', 'file_name', 'content'), list(_refused_file_cases()))
     def test_the_editor_holds_what_it_held_and_the_user_is_told(
-        self, way, file_name, content, tmp_path
+        self, way, file_name, content, tmp_path, monkeypatch
     ):
         """A painted second frame is shown; the refused file leaves all of it, and is named.
 
@@ -1116,8 +1143,11 @@ class TestARefusedFileChangesNothing:
                 {'role': 'user', 'content': 'a red ball'}
             ]
             before = _what_the_editor_holds(editor, saved=saved)
+            if way is _open_with_the_load_dialog:
+                # The player types the bare name in the file's own folder (the way's docstring)
+                monkeypatch.chdir(tmp_path)
 
-            way(editor, refused)
+            named = way(editor, refused)
 
             after = _what_the_editor_holds(editor, saved=saved)
             shown = ' '.join(editor.scene.debug_text.text.split())
@@ -1131,7 +1161,8 @@ class TestARefusedFileChangesNothing:
             editor.press_with_control(pygame.K_z)
             assert editor.pixel_at(x=3, y=3) != PAINTED
         assert shown.startswith('Error loading sprite: ')
-        assert shown.endswith(f'({refused})')
+        # The file as the player named it: its whole path, or the bare name typed in Load
+        assert shown.endswith(f'({named})')
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
