@@ -100,7 +100,10 @@ class RunningEditor:
         self.manager = manager
         self.scene = manager.active_scene
         self.posted_input = posted_input
-        # Where the last posted motion or button left the mouse (a motion's ``rel`` is from it)
+        # Where the frame's snapshot shows the pointer (a motion's ``rel`` is from it). Only a
+        # motion moves it, as only a motion moves SDL's polled position and the posted input's
+        # (``PostedPolledInput.follow``); a button's ``pos`` does not. ``run_frame`` keeps it from
+        # every posted motion, whoever built it
         self.mouse_position: tuple[int, int] = (0, 0)
 
     def undo_steps(self) -> int:
@@ -131,6 +134,8 @@ class RunningEditor:
         ``GameEngine.deliver_pygame_event``. No handler is touched.
 
         Raises:
+            AssertionError: The editor's ``mouse_position`` is not where the posted input puts
+                the frame's pointer (they are one position, kept in two places).
             UndeliveredInputError: A posted event was neither delivered nor discarded this frame.
 
         """
@@ -138,6 +143,15 @@ class RunningEditor:
             if self.posted_input is not None:
                 self.posted_input.follow(event)
             post_input_event(event)
+            if event.type == pygame.MOUSEMOTION:
+                self.mouse_position = (int(event.pos[0]), int(event.pos[1]))
+        snapshot_pointer = None if self.posted_input is None else self.posted_input.mouse_position
+        if snapshot_pointer is not None and tuple(snapshot_pointer) != self.mouse_position:
+            message = (
+                f'the editor puts the mouse at {self.mouse_position}, '
+                f'but the frame will show it at {snapshot_pointer}'
+            )
+            raise AssertionError(message)
         engine = required(self.manager.game_engine, what="the running editor's engine")
         process_events = engine.process_events
         deliver = engine.deliver_pygame_event
@@ -371,12 +385,10 @@ class UndoingEditor(RunningEditor):
     def mouse_down(self, position: tuple[int, int], *, button: int = 1) -> None:
         """Press a mouse button at a screen position (held until ``mouse_up``), in one frame."""
         self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=button))
-        self.mouse_position = position
 
     def mouse_up(self, position: tuple[int, int], *, button: int = 1) -> None:
         """Release a mouse button at a screen position, in one frame."""
         self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=button))
-        self.mouse_position = position
 
     def press_button(self, position: tuple[int, int], *, button: int) -> None:
         """Press and release a mouse button at a screen position, then settle."""
