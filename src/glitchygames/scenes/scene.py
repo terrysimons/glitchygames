@@ -31,6 +31,7 @@ from glitchygames.events.mouse import (
     MOUSE_BUTTON_LEFT,
     MOUSE_BUTTON_RIGHT,
     MOUSE_BUTTON_WHEEL,
+    MOUSE_WHEEL_BUTTONS,
     MousePointer,
 )
 from glitchygames.exit_codes import BUG_REPORT_HINT
@@ -280,7 +281,7 @@ class PressGivenTo(IntEnum):
     """Who was given the press of a key or button that is down, from least to most.
 
     Attributes:
-        NOBODY: A transition dropped it.
+        NOBODY: A transition dropped it, or it is a wheel notch the scene takes as no click.
         TAKEOVER: A scene taking over for the one waiting behind it (the pause screen, a dialog).
         SCENE: Any other scene.
 
@@ -297,7 +298,8 @@ class HeldPresses:
     The one record for transitions and takeovers:
 
     - A transition drops presses, so it drops their releases too, however late they come: a scene
-      never gets a release with no press.
+      never gets a release with no press. So it is with a wheel notch pressed in a scene that takes
+      none as a click (``Scene.WHEEL_NOTCHES_ARE_CLICKS``).
     - A release on a takeover is kept for the scene behind it, unless only a takeover was given the
       press (``Scene.keep_input_for_scene_behind``).
     - The release of a press a scene was given always arrives, or the control would stay held
@@ -797,15 +799,32 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         return None
 
     def takes_wheel_notches_as_clicks(self: Self) -> bool:
-        """Answer for the active scene (``Scene.takes_wheel_notches_as_clicks``).
-
-        The mouse manager asks it, as its events go to the active scene.
+        """Answer for the active scene.
 
         Returns:
             bool: The active scene's WHEEL_NOTCHES_ARE_CLICKS, or True without a scene.
 
         """
         return self.active_scene is None or self.active_scene.WHEEL_NOTCHES_ARE_CLICKS
+
+    def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
+        """Say whether the active scene must not get this press or release of button 4 or 5.
+
+        The mouse manager asks it, as its events go to the active scene. A release withheld from a
+        takeover is kept for the scene behind it first, if that scene was given the press: a notch
+        that opened a dialog is let go in the game (``Scene.keep_input_for_scene_behind``).
+
+        Args:
+            event: The press or release.
+
+        Returns:
+            bool: True when the active scene takes no notch as a click.
+
+        """
+        if self.active_scene is None or self.takes_wheel_notches_as_clicks():
+            return False
+        self.active_scene.keep_input_for_scene_behind(event=event)
+        return True
 
     @property
     def active_scene_start(self: Self) -> SceneStart | None:
@@ -3548,14 +3567,19 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             event: A raw pygame event.
 
         Returns:
-            True only for the release of a press a transition dropped.
+            True only for the release of a press no scene was given.
 
         """
         is_taking_over = self.active_scene is not None and self.active_scene.takes_over_input
-        return self._held_presses.drops_release(
-            event=event,
-            press_goes_to=PressGivenTo.TAKEOVER if is_taking_over else PressGivenTo.SCENE,
-        )
+        press_goes_to = PressGivenTo.TAKEOVER if is_taking_over else PressGivenTo.SCENE
+        if (
+            event.type == pygame.MOUSEBUTTONDOWN
+            and event.dict.get('button') in MOUSE_WHEEL_BUTTONS
+            and not self.takes_wheel_notches_as_clicks()
+        ):
+            # The mouse manager withholds the press, which still comes to it (withholds_wheel_notch)
+            press_goes_to = PressGivenTo.NOBODY
+        return self._held_presses.drops_release(event=event, press_goes_to=press_goes_to)
 
     def is_release_of_takeover_press(self: Self, *, event: TakeoverInputEvent) -> bool:
         """Report whether the release being delivered is of a press only a takeover was given.
@@ -4563,14 +4587,20 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._release_handed_out = (event, sprites)
         return sprites
 
-    def takes_wheel_notches_as_clicks(self: Self) -> bool:
-        """Say whether this scene takes a wheel notch as a click, as the scene manager says it.
+    def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
+        """Answer the mouse manager as ``SceneManager.withholds_wheel_notch`` does, for this scene.
+
+        For a mouse manager given a scene, not a scene manager. Nothing waits behind it then.
+
+        Args:
+            event: The press or release.
 
         Returns:
-            bool: WHEEL_NOTCHES_ARE_CLICKS.
+            bool: True unless WHEEL_NOTCHES_ARE_CLICKS.
 
         """
-        return self.WHEEL_NOTCHES_ARE_CLICKS
+        self.log.debug('%s: Wheel Notch: %s', type(self), event)
+        return not self.WHEEL_NOTCHES_ARE_CLICKS
 
     def sprites_at_position(self: Self, pos: tuple[int, int]) -> list[Any]:
         """Return the sprites at a given position.

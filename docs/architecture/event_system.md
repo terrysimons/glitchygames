@@ -238,7 +238,7 @@ one as it begins, and the old scene is cleaned up. While it plays, input goes th
 
 A key or button release goes where its press went. The scene manager keeps one record, for transitions
 and takeovers alike, of who was given the press of each key and button that is down: nobody (a transition
-dropped it), a takeover or a scene (`HeldPresses` in `scenes/scene.py`). A press of a control already down
+dropped it, or it is a wheel notch the scene takes as no click), a takeover or a scene (`HeldPresses` in `scenes/scene.py`). A press of a control already down
 is key repeat, and never lowers who has it: a scene counts over a takeover, and a takeover over nobody.
 
 - Held before the ride, let go in it: the new scene gets the release. Pressed again in the ride: that
@@ -1130,7 +1130,9 @@ takes no focus. Bitmappy's editor and the engine's dialogs (`glitchygames.ui.dia
 (bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md).
 So a game that opens an engine dialog gets no notch as a click while it is up, and a game's own subclass
 of a dialog gets none either, nor a call of its `on_mouse_scroll_*_event`, unless it sets
-`WHEEL_NOTCHES_ARE_CLICKS = True`.
+`WHEEL_NOTCHES_ARE_CLICKS = True`. The release still goes where the press went: a notch that opened the
+dialog is let go in the game behind it, at the hand-back, and one pressed in a scene that takes none is
+let go nowhere.
 
 ```mermaid
 sequenceDiagram

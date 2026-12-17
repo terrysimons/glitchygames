@@ -2531,6 +2531,163 @@ class TestARideAroundAPause:
         ]
 
 
+def _wheel_button(event_type: int, *, button: int) -> pygame.event.Event:
+    """Return half a notch of the wheel, as pygame posts it: a press or release of 4 or 5."""
+    return pygame.event.Event(event_type, pos=(5, 5), button=button)
+
+
+class WheelGame(HeldInputGame):
+    """A game that takes notches as clicks, and asks for a dialog on one (``open_dialog``)."""
+
+    open_dialog: Callable[[WheelGame], None] | None = None
+
+    def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
+        """Start with no drop seen."""
+        super().__init__(options=options)
+        self.drops: list[int] = []
+
+    @override
+    def on_mouse_scroll_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Open the dialog, if there is one to open."""
+        if self.open_dialog is not None:
+            self.open_dialog(self)
+
+    @override
+    def on_mouse_scroll_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Open the dialog, if there is one to open."""
+        self.on_mouse_scroll_up_event(event)
+
+    @override
+    def on_mouse_motion_event(self: Self, event: events.MouseMotionEvent) -> None:
+        """Nothing follows the pointer."""
+
+    @override
+    def on_mouse_drop_event(self: Self, event: MouseButtonEvent, trigger: object) -> None:
+        """Note which button's drop it is."""
+        self.drops.append(event.button)
+
+
+class NotchlessGame(HeldInputGame):
+    """A game that takes no notch as a click."""
+
+    WHEEL_NOTCHES_ARE_CLICKS = False
+
+
+def _leave_dialog() -> Scene | None:
+    """Choose to go back to the scene the dialog was shown over."""
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('button', [pygame.BUTTON_WHEELUP, pygame.BUTTON_WHEELDOWN])
+class TestANotchIsLetGoWhereItWasPressed:
+    """A notch's release goes where its press went, whether or not the scenes take notches.
+
+    bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md. The dialogs take none
+    (``Scene.WHEEL_NOTCHES_ARE_CLICKS``), the pause screen does.
+    """
+
+    @pytest.mark.parametrize('switches_at_once', [True, False])
+    def test_a_notch_that_opens_a_dialog_is_let_go_in_the_game(
+        self, isolated_scene_manager, button, switches_at_once
+    ):
+        """The release comes to the dialog, which must not hide it from the game behind."""
+
+        def open_dialog(game: WheelGame) -> None:
+            dialog = _confirmation_dialog(game, then=_leave_dialog)
+            if switches_at_once:
+                isolated_scene_manager.switch_to_scene(dialog)
+            else:
+                game.next_scene = dialog
+
+        game = _start_held_input_game(isolated_scene_manager, game_class=WheelGame)
+        assert isinstance(game, WheelGame)
+        game.open_dialog = open_dialog
+        game.arrivals.clear()
+        step(
+            isolated_scene_manager,
+            _wheel_button(pygame.MOUSEBUTTONDOWN, button=button),
+            _wheel_button(pygame.MOUSEBUTTONUP, button=button),
+        )
+        dialog = isolated_scene_manager.active_scene
+        assert isinstance(dialog, ConfirmationDialogScene)
+        _choose_the_only_choice(isolated_scene_manager, dialog)
+
+        assert isolated_scene_manager.active_scene is game
+        assert game.arrivals == [('MouseButtonDown', button), ('MouseButtonUp', button)]
+        assert game.mouse_buttons_held == set()
+
+    def test_a_game_that_takes_none_gets_no_lone_release(self, isolated_scene_manager, button):
+        """The press was withheld from the game; the pause screen must not keep its release."""
+        game = _start_held_input_game(isolated_scene_manager, game_class=NotchlessGame)
+        game.arrivals.clear()
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONDOWN, button=button))
+        _open_the_pause_screen(isolated_scene_manager, game)
+        screen = isolated_scene_manager.active_scene
+        assert isinstance(screen, PauseScene)
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONUP, button=button))
+        _resume_from_the_pause_screen(isolated_scene_manager, screen)
+
+        assert isolated_scene_manager.active_scene is game
+        assert 'MouseButtonUp' not in [name for name, _number in game.arrivals]
+
+    def test_a_press_only_the_pause_screen_had_is_kept_for_nobody(
+        self, isolated_scene_manager, button
+    ):
+        """It is let go on a dialog opened over the pause screen: the game saw no press."""
+        game = _start_held_input_game(isolated_scene_manager)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        screen = required(isolated_scene_manager.active_scene, what='the pause screen')
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONDOWN, button=button))
+        screen.next_scene = _confirmation_dialog(game, then=_leave_dialog)
+        step(isolated_scene_manager)
+        dialog = required(isolated_scene_manager.active_scene, what='the dialog')
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONUP, button=button))
+        _choose_the_only_choice(isolated_scene_manager, dialog)
+
+        assert isolated_scene_manager.active_scene is game
+        assert 'MouseButtonUp' not in [name for name, _number in game.arrivals]
+
+    def test_a_press_a_dialog_withheld_is_not_let_go_in_the_game(
+        self, isolated_scene_manager, button
+    ):
+        """The dialog closes between the two halves of the notch."""
+        game = _start_held_input_game(isolated_scene_manager)
+        _opening(lambda game: _confirmation_dialog(game, then=_leave_dialog))(
+            isolated_scene_manager, game
+        )
+        dialog = required(isolated_scene_manager.active_scene, what='the dialog')
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONDOWN, button=button))
+        _choose_the_only_choice(isolated_scene_manager, dialog)
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONUP, button=button))
+
+        assert isolated_scene_manager.active_scene is game
+        assert 'MouseButtonUp' not in [name for name, _number in game.arrivals]
+
+    def test_a_notch_let_go_on_a_dialog_leaves_no_drag(self, isolated_scene_manager, button):
+        """Pressed and moved in the game: the next plain click there is no drop."""
+        game = _start_held_input_game(isolated_scene_manager, game_class=WheelGame)
+        assert isinstance(game, WheelGame)
+        step(
+            isolated_scene_manager,
+            _wheel_button(pygame.MOUSEBUTTONDOWN, button=button),
+            pygame.event.Event(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 0, 0)),
+        )
+        _opening(lambda game: _confirmation_dialog(game, then=_leave_dialog))(
+            isolated_scene_manager, game
+        )
+        dialog = required(isolated_scene_manager.active_scene, what='the dialog')
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONUP, button=button))
+        _choose_the_only_choice(isolated_scene_manager, dialog)
+        step(
+            isolated_scene_manager,
+            _wheel_button(pygame.MOUSEBUTTONDOWN, button=pygame.BUTTON_RIGHT),
+            _wheel_button(pygame.MOUSEBUTTONUP, button=pygame.BUTTON_RIGHT),
+        )
+
+        assert isolated_scene_manager.active_scene is game
+        assert game.drops == []
+
+
 class PausesOnRightRelease(HeldInputGame):
     """A game that asks for the pause screen when RIGHT is let go (a takeover on a release)."""
 

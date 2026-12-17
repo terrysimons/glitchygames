@@ -76,9 +76,8 @@ class MouseEventManager(ResourceManager):
                 bool: True when the active scene must not get it.
 
             """
-            return (
-                event.button in MOUSE_WHEEL_BUTTONS
-                and not self.game.takes_wheel_notches_as_clicks()
+            return event.button in MOUSE_WHEEL_BUTTONS and self.game.withholds_wheel_notch(
+                event=event
             )
 
         @override
@@ -313,6 +312,10 @@ class MouseEventManager(ResourceManager):
             # Noted above all the same: the press may have gone to a scene that takes notches, and
             # a press left noted would make every later motion a drag
             if self._is_notch_the_scene_ignores(event=event):
+                # No drag goes on without a button down: one the notch began ends here, undropped
+                self.mouse_dragging = self.mouse_dragging and any(
+                    noted.type == pygame.MOUSEBUTTONDOWN for noted in self.mouse_state.values()
+                )
                 return
 
             # First dispatch to specific button handlers to allow widgets to react

@@ -822,20 +822,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             if sprite.visible and sprite.rect.collidepoint(event.pos):
                 sprite.on_mouse_button_up_event(event)
 
-    # The editor has no use for the wheel: the film strips scroll with their arrows and a drag.
-    # SDL sends each notch twice, as a turn and as a press and release of button 4 or 5
-
     @override
     def on_mouse_wheel_event(self: Self, event: events.MouseWheelEvent) -> None:
-        """Ignore a turn of the wheel: nothing in the editor scrolls with it."""
+        """Ignore a turn of the wheel: the film strips scroll with their arrows and a drag.
 
-    @override
-    def on_mouse_scroll_up_event(self: Self, event: events.MouseButtonEvent) -> None:
-        """Ignore the wheel turned up, sent as a press of button 4."""
-
-    @override
-    def on_mouse_scroll_down_event(self: Self, event: events.MouseButtonEvent) -> None:
-        """Ignore the wheel turned down, sent as a press of button 5."""
+        The press and release pygame sends with it never come (WHEEL_NOTCHES_ARE_CLICKS).
+        """
 
     @override
     def on_mouse_drag_event(self: Self, event: events.MouseMotionEvent, trigger: object) -> None:

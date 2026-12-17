@@ -4424,9 +4424,13 @@ class _NotchedEditor(UndoingEditor):
     without it can be compared, step by step.
     """
 
-    def __init__(self, manager, *, button: int | None) -> None:
-        """Let the editor settle, and watch nothing yet."""
+    def __init__(self, manager, *, button: int | None, reports_unhandled: bool = True) -> None:
+        """Let the editor settle, and watch nothing yet.
+
+        ``reports_unhandled`` is --no-unhandled-events: the harness sets it, a player does not.
+        """
         super().__init__(manager)
+        self.scene.options['no_unhandled_events'] = reports_unhandled
         self.button = button
         self.seen: list[dict[str, object]] = []
         self.settle()
@@ -4436,11 +4440,14 @@ class _NotchedEditor(UndoingEditor):
         self.run_frame(*frame_events)
         self.seen.append(self.observe())
         for position in self.notch_places():
-            for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
-                if self.button is None:
-                    self.run_frame()
-                else:
-                    self.run_frame(pygame.event.Event(event_type, pos=position, button=self.button))
+            # pygame posts a notch's press, release and turn together; a frame between the press and
+            # the release shows what the press alone does
+            halves: list[list[pygame.event.Event]] = [[], []]
+            if self.button is not None:
+                turn, press, release = _wheel_turn_events(position=position, button=self.button)
+                halves = [[press], [release, turn]]
+            for half in halves:
+                self.run_frame(*half)
                 self.seen.append(self.observe())
 
     def notch_places(self) -> list[tuple[int, int]]:
@@ -4617,7 +4624,9 @@ ACTIVITIES = {
 }
 
 
-def _seen_during(activity: str, *, button: int | None) -> list[dict[str, object]]:
+def _seen_during(
+    activity: str, *, button: int | None, reports_unhandled: bool
+) -> list[dict[str, object]]:
     """Run an activity in a new editor, turning the wheel (or not) after each of its steps.
 
     Returns:
@@ -4625,7 +4634,7 @@ def _seen_during(activity: str, *, button: int | None) -> list[dict[str, object]
 
     """
     with running_editor_manager() as manager:
-        editor = _NotchedEditor(manager, button=button)
+        editor = _NotchedEditor(manager, button=button, reports_unhandled=reports_unhandled)
         try:
             ACTIVITIES[activity](editor)
             editor.settle()
@@ -4640,16 +4649,19 @@ class TestANotchOfTheWheelIsNotAClick:
     """A wheel notch, which pygame also sends as a press and release of button 4 or 5, is no click.
 
     bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md. The editor and the dialogs say
-    so with ``Scene.WHEEL_NOTCHES_ARE_CLICKS``. The turn's own event, MOUSEWHEEL, is not posted.
+    so with ``Scene.WHEEL_NOTCHES_ARE_CLICKS``.
     """
 
+    @pytest.mark.parametrize('reports_unhandled', [True, False], ids=['strict', 'as played'])
     @pytest.mark.parametrize('activity', ACTIVITIES)
-    def test_a_notch_during_anything_changes_nothing(self, activity):
+    def test_a_notch_during_anything_changes_nothing(self, activity, reports_unhandled):
         """With a notch after every step, over five places, each frame is as without any."""
-        without_notches = _seen_during(activity, button=None)
+        without_notches = _seen_during(activity, button=None, reports_unhandled=reports_unhandled)
 
         for button in (pygame.BUTTON_WHEELUP, pygame.BUTTON_WHEELDOWN):
-            with_notches = _seen_during(activity, button=button)
+            with_notches = _seen_during(
+                activity, button=button, reports_unhandled=reports_unhandled
+            )
             assert len(with_notches) == len(without_notches)
             for moment, (seen, expected) in enumerate(
                 zip(with_notches, without_notches, strict=True)
@@ -4823,7 +4835,7 @@ class TestTheNewDialogMakesTheCanvas:
 
 
 def _wheel_turn_events(*, position: tuple[int, int], button: int) -> list[pygame.event.Event]:
-    """What SDL posts for one notch of the wheel: the turn, and a press and release of 4 or 5.
+    """What pygame posts for one notch of the wheel: a turn, and a press and release of 4 or 5.
 
     Returns:
         list[pygame.event.Event]: The events, in order.

@@ -258,15 +258,13 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~A plain scene raises on a mouse release under `--no-unhandled-events`, even one a widget took~~
   Fixed 2026-12-16 (the owner's choice: `Scene` hands it to the sprites under it, and one over
   nothing still raises): bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md.
-- ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed 2026-12-16
-  (`fix/plain-scenes-crash-on-dialogs-and-wheel`): the editor says it ignores the wheel (the turn,
-  and SDL's presses of buttons 4 and 5). The engine's own scenes already did; a game's plain scene
+- ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed
+  2026-12-16: the editor says it ignores the wheel's turn, and is given no press of buttons 4 and 5
+  (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). The engine's own scenes already did; a game's plain scene
   still raises, by design. `tests/ui/test_widgets.py` and `tests/sprites/test_sprite_events.py` hold
   every widget and sprite class to taking a press, its release and the wheel.
-- **A wheel notch in Bitmappy acts as a mouse release** (found 2026-12-16, reproduced): SDL also
-  sends a notch as a press and release of button 4 or 5, and `BitmapEditorScene.on_mouse_button_up_event`
-  does not look at the button. A notch during a stroke splits it into two undo steps, and one over
-  the prompt box gives the box the keyboard focus. Fix: act on the left button's release only.
+- ~~A wheel notch in Bitmappy acts as a mouse release~~ Fixed 2026-12-16
+  (`Scene.WHEEL_NOTCHES_ARE_CLICKS`): bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md.
 - **The wheel never scrolls a `MultiLineTextBox`** (found 2026-12-16): the box has
   `on_mouse_wheel_event`, but no scene hands a sprite the wheel, so Bitmappy's prompt box scrolls
   only with its scrollbar. Decide whether the editor should hand it on, instead of ignoring the wheel.

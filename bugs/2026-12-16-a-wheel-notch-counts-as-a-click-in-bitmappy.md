@@ -22,7 +22,8 @@
 - **Fix**: `Scene.WHEEL_NOTCHES_ARE_CLICKS`, True by default. The mouse manager asks it in one place,
   before any handler: a scene that says False gets no press, release, drag or drop of buttons 4 and 5,
   and hears of the wheel from `on_mouse_wheel_event` alone. Bitmappy's editor and the engine's dialogs
-  say False. Every other scene is as before, and so is every recording in the repository: none holds a
+  say False. The release goes where the press went: a notch that opened a dialog is let go in the game
+  behind it, and one withheld is let go nowhere (`HeldPresses`). Every other scene is as before, and so is every recording in the repository: none holds a
   press of button 4 or 5.
 - **What scrolls**: nothing in the repository scrolls from buttons 4 and 5. `MultiLineTextBox` has a
   wheel handler that no scene calls (plans/future-work.md).
@@ -32,6 +33,8 @@
   compares each frame with the same run without notches. `TestASceneThatTakesNoNotchAsAClick` in
   `tests/events/test_mouse_events.py` holds the mouse manager to it.
   `TestADialogTakesNoWheelNotchAsAClick` in `tests/ui/test_dialogs.py` holds every dialog scene to it.
+  `TestANotchIsLetGoWhereItWasPressed` in `tests/scenes/builtin_scenes/test_pause_screen.py`: scene changes
+  between a notch's press and its release.
 - **Test gap**: no test of the editor posted any button but 1, 2 and 3.
 - **Defect class**: code that acts on a press or release without looking at the button. Left open,
   with what each does: the middle, right and side buttons in Bitmappy, and scenes that keep the

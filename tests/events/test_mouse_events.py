@@ -1664,6 +1664,46 @@ class TestASceneThatTakesNoNotchAsAClick:
 
         assert scene.handler_calls == [('on_mouse_motion_event', (motion,))]
 
+    @pytest.mark.parametrize('takes_notches', [True, False])
+    def test_a_notch_in_a_click_gives_the_widget_the_clicks_release_once(
+        self, mocker, takes_notches
+    ):
+        """Scene remembers the sprites under the left release; a notch before it changes nothing."""
+
+        class ReleaseSprite(RecordingSprite):
+            def on_left_mouse_button_up_event(self, event):
+                self.received.append(('left release', event.button))
+
+            def on_mouse_button_up_event(self, event):
+                self.received.append(('release', event.button))
+
+        mocker.patch.object(Scene, 'WHEEL_NOTCHES_ARE_CLICKS', new=takes_notches)
+        mocker.patch.object(Scene, 'on_mouse_scroll_up_event')
+        scene = Scene(options=dict(STRICT_EVENT_OPTIONS))
+        sprite = ReleaseSprite(rect=pygame.Rect(0, 0, 10, 10))
+        scene.all_sprites.add(sprite)
+        manager = MouseEventManager(game=scene)
+
+        manager.on_mouse_button_down_event(
+            _button_event(pygame.MOUSEBUTTONDOWN, button=MOUSE_BUTTON_LEFT)
+        )
+        manager.on_mouse_button_down_event(
+            _button_event(pygame.MOUSEBUTTONDOWN, button=MOUSE_WHEEL_SCROLL_UP)
+        )
+        manager.on_mouse_button_up_event(
+            _button_event(pygame.MOUSEBUTTONUP, button=MOUSE_WHEEL_SCROLL_UP)
+        )
+        manager.on_mouse_button_up_event(
+            _button_event(pygame.MOUSEBUTTONUP, button=MOUSE_BUTTON_LEFT)
+        )
+
+        of_the_notch = [('release', MOUSE_WHEEL_SCROLL_UP)] if takes_notches else []
+        assert sprite.received == [
+            *of_the_notch,
+            ('left release', MOUSE_BUTTON_LEFT),
+            ('release', MOUSE_BUTTON_LEFT),
+        ]
+
     def test_the_scene_manager_answers_for_its_active_scene(self, mocker):
         """The mouse manager's game is the scene manager: without a scene a notch is a click."""
         manager = SceneManager()
