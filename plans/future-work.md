@@ -280,11 +280,9 @@ local branches are deleted. The decisions made on the way, for the record:
   drawn pressed. Decide whether a scene should also tell the sprites that got the press. The
   `MultiLineTextBox`'s scrollbar now ends its drag at the next motion with the left button up
   (bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md); the rest is open.
-- **A mouse release or drag over a replay's ghost raises `AttributeError`** (found 2026-12-16, with
-  `--no-unhandled-events` or not): `GhostSprite` is a plain pygame sprite with no event handlers, and
-  `Scene`'s handlers for the left and middle buttons' releases and for drags call them unguarded (the
-  right button's release and the drops are written the same way; not run). Only
-  `Scene.on_mouse_button_up_event` skips such a sprite.
+- ~~**A mouse release or drag over a replay's ghost raises `AttributeError`**~~ Fixed 2026-12-16: the
+  same as "A mouse release, drag or drop over a replay's ghost crashes the game" below
+  (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
 - **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
@@ -303,6 +301,15 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
   early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
   scene's (the bug record above). A recording from before key codes were recorded plays as it did.
+- ~~**A mouse release, drag or drop over a replay's ghost crashes the game**~~ Fixed 2026-12-16: the hit
+  test leaves out a sprite with no mouse handlers
+  (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
+- ~~**A ghost takes the mouse focus from the widget below it**~~ Fixed 2026-12-16 (the owner): the mouse
+  manager uses the same hit test (the bug record above).
+- **Bitmappy's editor calls every sprite's mouse handlers unguarded** (found 2026-12-16, by reading): its
+  `on_mouse_button_up_event`, `on_mouse_drag_event` and `on_mouse_motion_event`
+  (`src/apps/bitmappy/src/bitmappy/editor.py`) loop over all visible sprites without
+  `sprites_under_pointer`, so a sprite with no handlers, such as a ghost, would raise. The editor adds none.
 - **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
   `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
   `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a

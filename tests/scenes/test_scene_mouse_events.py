@@ -6,9 +6,14 @@ check (sprites_at_position), receiving real mouse events.
 """
 
 import pygame
+import pytest
 
 from glitchygames import events
+from glitchygames.events.mouse import MouseEventManager, takes_mouse_events
+from glitchygames.replay.ghosts import GhostSample, GhostSprite, GhostTrack
 from glitchygames.scenes import Scene
+from glitchygames.sprites import AnimatedSprite, Sprite
+from glitchygames.sprites.root_sprite import RootSprite
 
 # Every scene mouse handler that hands the event on to sprites
 SPRITE_MOUSE_HANDLERS = (
@@ -717,3 +722,192 @@ class TestOnMouseButtonDownEvent:
         scene.on_mouse_button_down_event(event)
 
         assert clicked_sprite.received == [('on_mouse_button_down_event', (event,))]
+
+
+# Where the sprite under test is, and a point beside it
+OVER_THE_SPRITE = (100, 100)
+BESIDE_THE_SPRITE = (300, 300)
+SPRITE_RECT = (90, 90, 20, 20)
+# Left, middle and right, the wheel's two (SDL sends a notch as a press and release too), then the
+# side buttons
+EVERY_MOUSE_BUTTON = (1, 2, 3, 4, 5, 6, 7, 8)
+
+
+class QuietScene(Scene):
+    """A scene that ignores the mouse events no sprite is offered, so none is unhandled."""
+
+    def on_mouse_button_up_event(self, event):
+        """Ignore the generic release."""
+
+    def on_mouse_motion_event(self, event):
+        """Ignore the motion."""
+
+    def on_mouse_scroll_up_event(self, event):
+        """Ignore the wheel's button 4."""
+
+    def on_mouse_scroll_down_event(self, event):
+        """Ignore the wheel's button 5."""
+
+    def on_mouse_wheel_event(self, event):
+        """Ignore the wheel."""
+
+
+def _ghost() -> GhostSprite:
+    """Return a ghost showing its one sample (it follows a scene of its own, at time 0).
+
+    Returns:
+        GhostSprite: The ghost.
+
+    """
+    sample = GhostSample(game_seconds=0.0, world_x=90.0, world_y=90.0, appearance={}, visible=True)
+    ghost = GhostSprite(
+        track=GhostTrack(samples=(sample,)), image_for=lambda _sample: pygame.Surface((20, 20))
+    )
+    ghost.scene = Scene()
+    ghost.update()
+    return ghost
+
+
+def _animated_sprite() -> AnimatedSprite:
+    """Return an animated sprite with an image and no animation.
+
+    Returns:
+        AnimatedSprite: The sprite.
+
+    """
+    sprite = AnimatedSprite()
+    sprite.image = pygame.Surface((20, 20))
+    return sprite
+
+
+# What a scene's group may hold: the engine's sprites, and pygame's own with no handlers (its
+# plain Sprite is refused by the group itself)
+SPRITE_MAKERS = {
+    'ghost': _ghost,
+    'pygame DirtySprite': pygame.sprite.DirtySprite,
+    'RootSprite': RootSprite,
+    'Sprite': lambda: Sprite(x=90, y=90, width=20, height=20),
+    'AnimatedSprite': _animated_sprite,
+}
+
+
+class TestAnySpriteUnderThePointer:
+    """Whatever is in a scene's group, no mouse event over it raises for a handler it lacks.
+
+    bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md.
+    """
+
+    @pytest.mark.parametrize('button', EVERY_MOUSE_BUTTON)
+    @pytest.mark.parametrize('make_sprite', SPRITE_MAKERS.values(), ids=SPRITE_MAKERS.keys())
+    def test_every_mouse_event_over_it_is_taken_or_ignored(self, make_sprite, button):
+        """Move on, press, drag, let go (the release and the drop), turn the wheel, move off."""
+        scene = QuietScene()
+        sprite = make_sprite()
+        sprite.rect = pygame.Rect(SPRITE_RECT)
+        scene.all_sprites.add(sprite)
+        # Really under the pointer, whatever the mouse is told
+        assert sprite.rect.collidepoint(OVER_THE_SPRITE)
+        manager = MouseEventManager(game=scene)
+
+        def move(pos):
+            manager.on_mouse_motion_event(
+                events.MouseMotionEvent(pygame.MOUSEMOTION, pos=pos, rel=(1, 1), buttons=(0, 0, 0))
+            )
+
+        move(OVER_THE_SPRITE)
+        manager.on_mouse_button_down_event(_mouse_event(OVER_THE_SPRITE, button=button))
+        move(OVER_THE_SPRITE)
+        manager.on_mouse_button_up_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=OVER_THE_SPRITE, button=button)
+        )
+        manager.on_mouse_wheel_event(events.MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1))
+        move(BESIDE_THE_SPRITE)
+
+        assert (sprite in scene.sprites_at_position(pos=OVER_THE_SPRITE)) is takes_mouse_events(
+            sprite
+        )
+
+    @pytest.mark.parametrize('make_sprite', SPRITE_MAKERS.values(), ids=SPRITE_MAKERS.keys())
+    def test_only_a_sprite_with_mouse_handlers_is_hit(self, make_sprite):
+        """The engine's sprites are found under the pointer; pygame's own and a ghost never are."""
+        scene = Scene()
+        sprite = make_sprite()
+        sprite.rect = pygame.Rect(SPRITE_RECT)
+        scene.all_sprites.add(sprite)
+
+        expected = [sprite] if isinstance(sprite, RootSprite) else []
+        assert scene.sprites_at_position(pos=OVER_THE_SPRITE) == expected
+
+    @pytest.mark.parametrize('handler_name', SPRITE_MOUSE_HANDLERS)
+    def test_each_scene_handler_passes_over_a_sprite_with_no_handlers(self, handler_name):
+        """Each handler alone: in a whole gesture, the first one to raise would hide the rest."""
+        scene = Scene()
+        scene.all_sprites.add(SpriteWithoutHandlers(rect=SPRITE_RECT))
+        sprite_below = _sprite_around(OVER_THE_SPRITE, layer=-1)
+        scene.all_sprites.add(sprite_below)
+        if 'drag' in handler_name:
+            arguments = (_motion_event(OVER_THE_SPRITE), _mouse_event(OVER_THE_SPRITE))
+        elif 'drop' in handler_name:
+            arguments = (_mouse_event(OVER_THE_SPRITE), _mouse_event(OVER_THE_SPRITE))
+        else:
+            arguments = (_mouse_event(OVER_THE_SPRITE),)
+
+        getattr(scene, handler_name)(*arguments)
+
+        assert sprite_below.received == [(handler_name, arguments)]
+
+    @pytest.mark.parametrize(
+        'handler_name', ['on_mouse_button_down_event', 'on_left_mouse_button_down_event']
+    )
+    def test_a_press_skips_a_sprite_that_handles_only_other_mouse_events(self, handler_name):
+        """A sprite with some mouse handlers is hit; a press handler it lacks is not called."""
+
+        class MotionOnlySprite(SpriteWithoutHandlers):
+            """Handles the motion, and no press."""
+
+            def on_mouse_motion_event(self, event):
+                """Take the motion."""
+
+        scene = Scene()
+        motion_sprite = MotionOnlySprite(rect=SPRITE_RECT)
+        clicked_sprite = _sprite_around(OVER_THE_SPRITE, layer=1)
+        scene.all_sprites.add(motion_sprite, clicked_sprite)
+        assert scene.sprites_at_position(pos=OVER_THE_SPRITE) == [motion_sprite, clicked_sprite]
+        event = _mouse_event(OVER_THE_SPRITE)
+
+        getattr(scene, handler_name)(event)
+
+        assert clicked_sprite.received == [(handler_name, (event,))]
+
+    def test_a_ghost_over_a_sprite_takes_nothing_from_it(self):
+        """The left drag goes to the topmost sprite only: one below a ghost still gets it."""
+        scene = Scene()
+        dragged_sprite = _sprite_around(OVER_THE_SPRITE)
+        ghost = _ghost()
+        ghost.rect = pygame.Rect(SPRITE_RECT)
+        scene.all_sprites.add(dragged_sprite)
+        scene.all_sprites.add(ghost, layer=1)
+        event = _motion_event(OVER_THE_SPRITE)
+        trigger = _mouse_event(OVER_THE_SPRITE)
+
+        scene.on_left_mouse_drag_event(event, trigger)
+
+        assert dragged_sprite.received == [('on_left_mouse_drag_event', (event, trigger))]
+
+
+def test_a_release_skips_a_sprite_that_handles_only_other_mouse_events():
+    """The generic release skips a sprite under the pointer that has handlers, but not that one."""
+
+    class MotionOnlySprite(SpriteWithoutHandlers):
+        """Handles the motion, and no release."""
+
+        def on_mouse_motion_event(self, event):
+            """Take the motion."""
+
+    scene = Scene()
+    motion_sprite = MotionOnlySprite(rect=SPRITE_RECT)
+    scene.all_sprites.add(motion_sprite)
+
+    scene.on_mouse_button_up_event(_mouse_event(OVER_THE_SPRITE, button=4))
+
+    assert scene.sprites_at_position(pos=OVER_THE_SPRITE) == [motion_sprite]

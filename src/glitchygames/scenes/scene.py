@@ -32,8 +32,8 @@ from glitchygames.events.mouse import (
     MOUSE_BUTTON_RIGHT,
     MOUSE_BUTTON_WHEEL,
     MOUSE_WHEEL_BUTTONS,
-    MousePointer,
     sprite_taking_the_wheel,
+    sprites_under_pointer,
 )
 from glitchygames.exit_codes import BUG_REPORT_HINT
 from glitchygames.game_frames import game_frame_clock, restart_game_frame_clock
@@ -4635,18 +4635,19 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         return sprite_taking_the_wheel(self, position=current_input().mouse_position) is not None
 
     def sprites_at_position(self: Self, pos: tuple[int, int]) -> list[Any]:
-        """Return the sprites at a given position.
+        """Return the sprites the mouse touches at a given position.
+
+        A sprite with no mouse handlers at all (a replay's ghost) is never one of them
+        (``sprites_under_pointer``, glitchygames/events/mouse.py).
 
         Args:
             pos (tuple[int, int]): The position to check.
 
         Returns:
-            list[Any]: The sprites at the given position.
+            list[Any]: The sprites there that take mouse events, the lowest first.
 
         """
-        mouse = MousePointer(pos=pos)
-
-        return pygame.sprite.spritecollide(sprite=mouse, group=self.all_sprites, dokill=False)
+        return sprites_under_pointer(group=self.all_sprites, pos=pos)
 
     def _get_collided_sprites(self, position: tuple[int, int]) -> list[Any]:
         """Get sprites at the given position.
