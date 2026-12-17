@@ -4699,7 +4699,10 @@ one as it begins, and the old scene is cleaned up. While it plays, input goes th
   pressed during the ride is dropped too, however long after the ride it comes: a click during a fade
   never ticks a checkbox in the new scene (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md).</li>
 </ul>
-<p>A key or button release goes where its press went (<code>PressesAroundTransitions</code> in <code>scenes/scene.py</code>):</p>
+<p>A key or button release goes where its press went. The scene manager keeps one record, for transitions
+and takeovers alike, of who was given the press of each key and button that is down: nobody (a transition
+dropped it), a takeover or a scene (<code>HeldPresses</code> in <code>scenes/scene.py</code>). A press of a control already down
+is key repeat, and never lowers who has it: a scene counts over a takeover, and a takeover over nobody.</p>
 <ul>
 <li>Held before the ride, let go in it: the new scene gets the release. Pressed again in the ride: that
   press and its release are dropped.</li>
@@ -4729,7 +4732,9 @@ ends. Each value arrives once.</p>
 <li>What a ride delivers is not in the new scene's recorded start. A whole run replays exactly, but an
   instant replay or demo that begins at that scene starts without it: if the scene was entered with a
   stick pushed, the playback diverges and ends early, and the live game goes on untouched. (The keys and
-  buttons whose press the ride dropped are in the start, so their releases are dropped there too.)</li>
+  buttons whose press the ride dropped are in the start, so their releases are dropped there too. Any other
+  that the recording's polled input says was down counts as a scene's; one pressed on a pause screen left for
+  the scene can end the playback early: "A key held since a pause screen" in plans/future-work.md.)</li>
 </ul>
 <h3 id="what-a-scene-handed-back-after-a-takeover-receives">What a scene handed back after a takeover receives<a class="headerlink" href="#what-a-scene-handed-back-after-a-takeover-receives" title="Permanent link">#</a></h3>
 <p>Events go to the active scene only. A takeover scene (one with <code>PAUSES_PREVIOUS_SCENE = True</code>:
@@ -4738,15 +4743,18 @@ the scene it paused gets nothing then. What changed meanwhile is kept for it ins
 it once as it is handed back, before its next frame
 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md):</p>
 <ul>
-<li><strong>Kept:</strong> the release of each key, mouse button, joystick button and controller button whose
-  press the takeover never saw (the scene behind held it); the latest value of each stick axis
-  and hat (the playback scope's rule, <code>hold_latest_control</code> in <code>replay/playback.py</code>); each input
-  device added or removed.</li>
-<li><strong>Never kept:</strong> presses made while the takeover is up, and their releases. The resume key is
-  pressed on the pause screen, and the game must never see it held. A key or button pressed on
-  the pause screen and still down at the resume is not held in the game; a stick or hat is in
-  the device's state. A press made while a transition <em>to</em> the takeover plays, and its release,
-  are dropped before the takeover sees them, so the game gets neither.</li>
+<li><strong>Kept:</strong> the release of each key, mouse button, joystick button and controller button, unless
+  only a takeover was given the press (the scene behind may hold any other); the latest value of
+  each stick axis and hat (the playback scope's rule, <code>hold_latest_control</code> in
+  <code>replay/playback.py</code>); each input device added or removed. A key the game holds that repeats on
+  the takeover is still the game's, so its release is kept
+  (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).</li>
+<li><strong>Never kept:</strong> presses made while the takeover is up, and their releases, also one let go on a
+  later takeover. The resume key is pressed on the pause screen, and the game must never see it
+  held. A key or button pressed on the pause screen and still down at the resume is not held in
+  the game; a stick or hat is in the device's state. A press made while a transition <em>to</em> the
+  takeover plays, and its release, are dropped before the takeover sees them, so the game gets
+  neither.</li>
 <li><strong>How it arrives:</strong> in the order it arrived, device changes (<code>on_input_device_added</code>/<code>removed</code>)
   in their place among the input, through the scene's usual handlers (<code>on_key_up_event</code>,
   <code>on_joy_button_up_event</code>, ...). A mouse release reaches the button's own handler
@@ -7516,7 +7524,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 00:27:01 UTC">December 17, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 03:12:44 UTC">December 17, 2026</span>
   </span>
 
     
