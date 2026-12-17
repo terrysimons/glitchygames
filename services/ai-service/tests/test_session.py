@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import functools
 import itertools
 import json
 import logging
@@ -13,6 +14,7 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from glitchygames_ai_service import app
 from glitchygames_ai_service.app import (
     CLOSE_BAD_HELLO,
     CLOSE_PROTOCOL_MISMATCH,
@@ -903,15 +905,48 @@ def test_request_slots_tell_the_tracker_what_is_in_flight():
     asyncio.run(scenario())
 
 
-def test_the_service_arms_the_window_when_its_models_answer(settings, worker, control_log):
-    """End to end: a started service whose models are ready and that no game claims unloads them."""
-    quick = settings.model_copy(
-        update={'unclaimed_models_seconds': 0.2, 'readiness_poll_seconds': 0.05}
-    )
-    with TestClient(create_app(settings=quick)):
-        assert wait_for_file(path=control_log)
+def test_the_service_arms_the_window_when_its_models_answer(settings, worker, control_log, mocker):
+    """End to end: a started service whose models are ready and that no game claims unloads them.
 
-    assert control_log.read_text(encoding='utf-8').strip() == 'stop'
+    The service is real but for its tracker's time, which passes only when the test says so: a
+    later check that finds the models still up can't start a second window while the test runs.
+    """
+    timers = ManualTimers()
+    mocker.patch.object(
+        app,
+        'SessionTracker',
+        functools.partial(SessionTracker, sleep=timers.sleep, monotonic=timers.clock),
+    )
+    poll_seconds = settings.readiness_poll_seconds
+
+    def wait_for_checks(*, count):
+        """Wait until the watcher has asked the models this often, as it sleeps after each."""
+        deadline = time.monotonic() + 5.0
+        while [seconds for seconds, _ in timers.waits].count(poll_seconds) < count:
+            assert time.monotonic() < deadline, f'the models were not checked {count} times'
+            time.sleep(0.01)
+
+    with TestClient(create_app(settings=settings)) as client:
+
+        def pass_time(*, seconds):
+            client.portal.call(functools.partial(timers.pass_time, seconds=seconds))
+
+        async def unloaded():
+            await client.app.state.sessions.shutdown_task
+
+        wait_for_checks(count=1)
+        pass_time(seconds=poll_seconds)
+        wait_for_checks(count=2)
+        client.portal.call(timers.settle)
+        # One window ever started, which the second check left alone; nothing stopped before its end
+        windows = [seconds for seconds, _ in timers.waits if seconds != poll_seconds]
+        assert windows == [UNCLAIMED_MODELS_SECONDS]
+        assert not control_log.exists()
+
+        pass_time(seconds=UNCLAIMED_MODELS_SECONDS)
+        client.portal.call(unloaded)
+
+    assert control_log.read_text(encoding='utf-8').splitlines() == ['stop']
 
 
 def test_a_game_connecting_claims_the_models_of_a_started_service(settings, worker, control_log):
