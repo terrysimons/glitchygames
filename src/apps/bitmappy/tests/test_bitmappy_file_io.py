@@ -7,12 +7,16 @@ first frame into the canvas.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
+import os
+import sys
+import tempfile
 import tomllib
 from itertools import starmap
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import pygame
 import pytest
@@ -28,14 +32,20 @@ from bitmappy.constants import LARGE_SPRITE_DIMENSION
 from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
+from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.frame import SpriteFrame
-from glitchygames.ui.dialogs import NewCanvasDialogScene
+from glitchygames.ui.dialogs import (
+    ConfirmationDialogScene,
+    LoadDialogScene,
+    NewCanvasDialogScene,
+    SaveDialogScene,
+)
 from glitchygames.ui.menus import MenuItem
-from tests.interrupted_writes import cut_writes_short
+from glitchygames.user_files import install_user_files
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from bitmappy.protocols import DropTarget
 
@@ -352,8 +362,12 @@ class TestOnDropFileEvent:
             assert canvas_sprite.loaded_paths() == []
 
     @pytest.mark.draws_frames
-    def test_png_dropped_on_the_canvas_is_converted_then_loaded(self, tmp_path, mocker):
-        """A PNG over the canvas is converted to a TOML next to it, which is then loaded."""
+    def test_png_dropped_on_the_canvas_is_handed_to_the_canvas_unconverted(self, tmp_path, mocker):
+        """A PNG over the canvas goes to the canvas's load, which converts it as Load does.
+
+        Nothing is written beside it (it used to be converted to a TOML next to it:
+        bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
+        """
         png_path = _write_png(path=tmp_path / 'block.png', size=(2, 2), fill=(10, 20, 30))
         with running_editor_with_posted_input(
             RunningEditor, extra_arguments=['--size', '2x2']
@@ -362,35 +376,8 @@ class TestOnDropFileEvent:
 
             editor.drop_file_at(png_path, position=editor.scene.canvas.rect.center)
 
-            converted_path = tmp_path / 'block.toml'
-            assert canvas_sprite.loaded_paths() == [str(converted_path)]
-            assert tomllib.loads(converted_path.read_text(encoding='utf-8'))['colors'] == {
-                '.': {'red': 10, 'green': 20, 'blue': 30},
-                '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
-            }
-
-    @pytest.mark.draws_frames
-    @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
-    )
-    @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.file_io', 'Failed to convert PNG to bitmappy format'
-    )
-    def test_png_that_fails_to_convert_loads_nothing(self, tmp_path, mocker):
-        """A file named .png that is not an image is reported and not loaded."""
-        broken_png = tmp_path / 'broken.png'
-        broken_png.write_text('not a png', encoding='utf-8')
-        with running_editor_with_posted_input(RunningEditor) as editor:
-            canvas_sprite = _WatchedCanvas(editor, mocker)
-
-            editor.drop_file_at(broken_png, position=editor.scene.canvas.rect.center)
-
-            assert canvas_sprite.loaded_paths() == []
-            assert not (tmp_path / 'broken.toml').exists()
-            # The player is told, not only the log (it used to be logged only)
-            ((file_name, error),) = canvas_sprite.reported_failures()
-            assert file_name == str(broken_png)
-            assert str(error) == 'Failed to convert PNG to bitmappy format'
+            assert canvas_sprite.loaded_paths() == [str(png_path)]
+            assert sorted(path.name for path in tmp_path.iterdir()) == ['block.png']
 
     @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy.file_io', 'Could not get file size')
@@ -463,10 +450,12 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path == str(tmp_path / 'two.toml')
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        assert sprite_text is not None
+        # In memory: nothing is written beside the picture
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['two.png']
+        data = tomllib.loads(sprite_text)
         assert data['sprite']['name'] == 'imported_from_two'
         assert data['sprite']['pixels'] == '.a\n'
         assert data['colors'] == {
@@ -479,10 +468,10 @@ class TestConvertPngToBitmappy:
         """Without a canvas the image is scaled to 32x32."""
         png_path = _write_png(path=tmp_path / 'small.png', size=(4, 4), fill=(1, 2, 3))
 
-        output_path = FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        pixels = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))['sprite']['pixels']
+        assert sprite_text is not None
+        pixels = tomllib.loads(sprite_text)['sprite']['pixels']
         rows = pixels.rstrip('\n').split('\n')
         assert len(rows) == 32
         assert all(row == '.' * 32 for row in rows)
@@ -497,10 +486,10 @@ class TestConvertPngToBitmappy:
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
         caplog.set_level(logging.INFO, logger='game')
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        assert sprite_text is not None
+        data = tomllib.loads(sprite_text)
         assert data['sprite']['pixels'] == '█.\n'
         assert data['colors'] == {
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
@@ -517,10 +506,10 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        assert sprite_text is not None
+        data = tomllib.loads(sprite_text)
         assert data['sprite']['pixels'] == '.█\n'
         assert data['colors']['.'] == {'red': 255, 'green': 255, 'blue': 255}
 
@@ -533,10 +522,10 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        assert sprite_text is not None
+        data = tomllib.loads(sprite_text)
         assert data['sprite']['pixels'] == '█.\n'
 
     def test_opaque_pixels_of_an_alpha_png_keep_their_color(self, tmp_path):
@@ -544,10 +533,10 @@ class TestConvertPngToBitmappy:
         png_path = _write_png(path=tmp_path / 'opaque.png', size=(1, 1), fill=(9, 8, 7, 255))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=1, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        assert sprite_text is not None
+        data = tomllib.loads(sprite_text)
         assert data['colors'] == {
             '.': {'red': 9, 'green': 8, 'blue': 7},
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
@@ -568,10 +557,9 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=4, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        sprite_text = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        assert output_path is not None
-        sprite_text = Path(output_path).read_text(encoding='utf-8')
+        assert sprite_text is not None
         assert _drawn_colors(sprite_text=sprite_text) == [
             (255, 0, 255, 255),
             TRANSPARENCY_KEY_COLOR,
@@ -595,19 +583,15 @@ class TestValidateTomlContent:
     """Test _validate_toml_content."""
 
     @pytest.mark.parametrize('line_end', ['\r\n', '\r'], ids=['crlf', 'lone-cr'])
-    def test_content_with_any_line_end_passes(self, tmp_path, line_end):
-        """A converted file with CRLF or lone-CR line ends validates as with LF."""
-        toml_path = tmp_path / 'ok.toml'
-        toml_path.write_bytes(CONVERTED_TOML.replace('\n', line_end).encode('utf-8'))
+    def test_content_with_any_line_end_passes(self, line_end):
+        """Converted text with CRLF or lone-CR line ends validates as with LF."""
+        FileIOManager(StandInEditor())._validate_toml_content(
+            CONVERTED_TOML.replace('\n', line_end)
+        )
 
-        FileIOManager(StandInEditor())._validate_toml_content(toml_path)
-
-    def test_valid_content_passes(self, tmp_path):
-        """A file with sprite, colors and a color definition validates."""
-        toml_path = tmp_path / 'ok.toml'
-        toml_path.write_text(CONVERTED_TOML, encoding='utf-8')
-
-        FileIOManager(StandInEditor())._validate_toml_content(toml_path)
+    def test_valid_content_passes(self):
+        """Text with sprite, colors and a color definition validates."""
+        FileIOManager(StandInEditor())._validate_toml_content(CONVERTED_TOML)
 
     @pytest.mark.parametrize(
         ('content', 'message'),
@@ -635,17 +619,14 @@ class TestValidateTomlContent:
             ),
         ],
     )
-    def test_incomplete_content_raises_value_error(self, tmp_path, content, message):
+    def test_incomplete_content_raises_value_error(self, content, message):
         """Missing sections or color definitions are rejected."""
-        toml_path = tmp_path / 'bad.toml'
-        toml_path.write_text(content, encoding='utf-8')
-
         with pytest.raises(ValueError, match=message):
-            FileIOManager(StandInEditor())._validate_toml_content(toml_path)
+            FileIOManager(StandInEditor())._validate_toml_content(content)
 
 
-class TestLoadConvertedSprite:
-    """Test loading a converted sprite into the canvas."""
+class TestLoadDroppedFile:
+    """Test loading a dropped sprite file or picture into the canvas."""
 
     def test_first_frame_pixels_reach_the_canvas_and_mini_view(self, restore_onion_skinning):
         """The first frame's pixels are copied, transparent magenta made opaque."""
@@ -656,7 +637,7 @@ class TestLoadConvertedSprite:
         )
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         # The transparent pixel stays the key, magenta at alpha 0, on the canvas
         expected_pixels = [TRANSPARENCY_KEY_COLOR, (255, 0, 0, 255)]
@@ -672,13 +653,13 @@ class TestLoadConvertedSprite:
     @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy.file_io',
-        'Could not find canvas sprite to load converted file',
+        'Could not find canvas sprite to load the dropped file',
     )
     def test_no_canvas_sprite_loads_nothing(self):
         """An editor still being built, with no canvas, loads nothing."""
         editor = StandInEditor()
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
     def test_sprite_without_animations_leaves_canvas_pixels_alone(self):
         """A loaded sprite with no animations transfers no pixels."""
@@ -686,7 +667,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
@@ -697,7 +678,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
 
@@ -707,7 +688,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
@@ -732,9 +713,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.animated_sprite = FakeAnimatedSprite({'idle': [_two_by_one_frame()]})
         canvas_sprite.pixels = [(1, 2, 3, 255), (4, 5, 6, 255)]
 
-        FileIOManager(StandInEditor(canvas=canvas_sprite))._load_converted_sprite(
-            'refused.toml', dropped_file='refused.toml'
-        )
+        FileIOManager(StandInEditor(canvas=canvas_sprite))._load_dropped_file('refused.toml')
 
         assert canvas_sprite.loaded_paths == ['refused.toml']
         assert canvas_sprite.pixels == [(1, 2, 3, 255), (4, 5, 6, 255)]
@@ -744,7 +723,7 @@ class TestLoadConvertedSprite:
         assert canvas_sprite.reported_failures == []
 
     @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.file_io', 'Error loading converted sprite into editor'
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error loading dropped file into editor'
     )
     def test_load_error_is_logged_not_raised(self, caplog):
         """An error inside the canvas load is caught and logged."""
@@ -758,39 +737,14 @@ class TestLoadConvertedSprite:
         editor = StandInEditor(canvas=canvas_sprite)
 
         with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.file_io'):
-            FileIOManager(editor)._load_converted_sprite(
-                'converted.toml', dropped_file='picture.png'
-            )
+            FileIOManager(editor)._load_dropped_file('picture.png')
 
-        assert any('Error loading converted sprite' in message for message in caplog.messages)
+        assert any('Error loading dropped file' in message for message in caplog.messages)
         # Shown to the player too, under the file they dropped (review sibling sweep of
         # bugs/2026-12-13-browser-failed-file-open-is-silent.md)
         ((file_name, error),) = canvas_sprite.reported_failures
         assert file_name == 'picture.png'
         assert str(error) == 'cannot read'
-
-
-class TestPngConversionSaveIsWholeOrNothing:
-    """An interrupted conversion leaves an earlier TOML as it was.
-
-    bugs/2026-11-21-sprite-saves-are-not-atomic.md
-    """
-
-    def test_a_save_stopped_part_way_leaves_the_earlier_file_whole(self, tmp_path, mocker):
-        png_path = _write_png(path=tmp_path / 'two.png', size=(2, 1), fill=(1, 2, 3))
-        toml_path = tmp_path / 'two.toml'
-        toml_path.write_text('the earlier file, whole\n', encoding='utf-8')
-
-        with (
-            cut_writes_short(mocker=mocker, characters=10),
-            pytest.raises(KeyboardInterrupt),
-        ):
-            FileIOManager(StandInEditor())._save_and_validate_toml(
-                str(png_path), '[sprite]\nname = "two"\n'
-            )
-
-        assert toml_path.read_text(encoding='utf-8') == 'the earlier file, whole\n'
-        assert sorted(path.name for path in tmp_path.iterdir()) == ['two.png', 'two.toml']
 
 
 class TestAFailedDropIsShownInTheRealEditor:
@@ -805,7 +759,7 @@ class TestAFailedDropIsShownInTheRealEditor:
         'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
     )
     @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.file_io', 'Failed to convert PNG to bitmappy format'
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
     )
     def test_a_png_that_is_not_an_image_is_shown_and_the_drawing_kept(self, tmp_path):
         """The debug text names the error and the file; the canvas keeps its sprite."""
@@ -873,11 +827,6 @@ _CONVERSION_FAILS = (
     'ERROR',
     'game.tools.bitmappy.file_io',
     'Error converting PNG to bitmappy format',
-)
-_DROP_CONVERSION_FAILS = (
-    'ERROR',
-    'game.tools.bitmappy.file_io',
-    'Failed to convert PNG to bitmappy format',
 )
 _STRIP_CONVERSION_FAILS = (
     'ERROR',
@@ -1046,7 +995,7 @@ def _refused_file_cases():
         'browser open': (_open_from_the_browser, [_CANVAS_REFUSES]),
     }
     picture_ways = {
-        'canvas drop': (_drop_on_the_canvas, [_CONVERSION_FAILS, _DROP_CONVERSION_FAILS]),
+        'canvas drop': (_drop_on_the_canvas, [_CONVERSION_FAILS, _CANVAS_REFUSES]),
         'load dialog': (_open_with_the_load_dialog, [_CONVERSION_FAILS, _CANVAS_REFUSES]),
         'browser open': (_open_from_the_browser, [_CONVERSION_FAILS, _CANVAS_REFUSES]),
         'frame drop': (_drop_on_a_frame, [_STRIP_CONVERSION_FAILS]),
@@ -1393,3 +1342,588 @@ class TestTheCanvasAreaLimit:
             # The editor's closing frames draw on the screen again
             mocker.stopall()
             editor.settle()
+
+
+# A picture opened in the real editor writes nothing beside it: see the bug record
+# bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md
+
+PICTURE_COLOR = (40, 120, 200)
+# A sprite of the picture's name that the player drew by hand, beside the picture
+HAND_DRAWN_SPRITE = '# Drawn by hand: no conversion may replace it\n' + CONVERTED_TOML
+
+
+class PlayerDrivenEditor(UndoingEditor):
+    """The running editor driven as a player drives it: the hand moves to each click and drop.
+
+    Every event goes through ``RunningEditor.run_frame``: posted with ``post_input_event``,
+    delivered in the engine's frame and checked as delivered; the frame's input snapshot follows
+    the posted events (``running_editor_with_posted_input``), so a drop reads the mouse position
+    the posted motion left, as on the desktop.
+    """
+
+    def drop(self, path: Path, *, position: tuple[int, int]) -> None:
+        """Drop a file with the mouse at a screen position, then settle."""
+        self.move_mouse(position)
+        self.run_frame(pygame.event.Event(pygame.DROPFILE, file=str(path)))
+        self.settle()
+
+    def click(self, position: tuple[int, int]) -> None:
+        """Move the mouse to a screen position, click the left button there, then settle."""
+        self.move_mouse(position)
+        super().click(position)
+
+    def click_menu(self, name: str) -> None:
+        """Click the menu bar's item of that name (New, Save, Load)."""
+        (item,) = [
+            sprite
+            for sprite in self.scene.all_sprites
+            if isinstance(sprite, MenuItem) and sprite.name == name
+        ]
+        self.click(item.rect.center)
+
+    def type_text(self, text: str) -> None:
+        """Type the text, one key press per character, in one frame."""
+        self.run_frame(
+            *(
+                pygame.event.Event(
+                    event_type, key=ord(character), mod=0, unicode=character, scancode=0
+                )
+                for character in text
+                for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+            )
+        )
+
+
+@contextlib.contextmanager
+def player_driven_editor(*, extra_arguments: Sequence[str] = ()) -> Generator[PlayerDrivenEditor]:
+    """Run the real editor, driven through the engine's input path, and stop it afterwards.
+
+    Args:
+        extra_arguments: More command-line arguments for the editor (``--file PATH``).
+
+    Yields:
+        The running editor, settled.
+
+    """
+    with running_editor_with_posted_input(
+        PlayerDrivenEditor, extra_arguments=extra_arguments
+    ) as editor:
+        editor.settle()
+        yield editor
+
+
+class BrowserUserFiles:
+    """Stands in for a browser's user files: keeps what the editor asks the player for."""
+
+    def __init__(self) -> None:
+        """Start with no request."""
+        self.open_requests: list[Callable[[Path], None]] = []
+
+    def open_file(
+        self,
+        *,
+        accepted_extensions: Sequence[str],
+        on_opened: Callable[[Path], None],
+        on_failed: Callable[[str, Exception], None],
+    ) -> None:
+        """Keep the request: the page answers it between frames."""
+        self.open_requests.append(on_opened)
+
+    def save_file(self, *, path: Path) -> None:
+        """Nothing in these tests saves.
+
+        Raises:
+            AssertionError: Always, naming the file a save would have handed over.
+
+        """
+        raise AssertionError(path)
+
+
+def _drop_the_picture_on_the_canvas(editor: PlayerDrivenEditor, picture: Path) -> None:
+    """Drop the picture on the canvas."""
+    editor.drop(picture, position=required(editor.scene.canvas.rect, what='the canvas').center)
+
+
+def _type_in_the_load_dialog(editor: PlayerDrivenEditor, picture: Path) -> None:
+    """Choose Load in the menu, type the picture's name and press Enter.
+
+    The name alone, as the working folder is the picture's (``picture_beside_a_sprite``): the
+    dialog shows what is typed, and a test folder's path differs from run to run, so the frames
+    of the two drivers' runs would differ.
+    """
+    editor.click_menu('Load')
+    assert isinstance(editor.manager.active_scene, LoadDialogScene)
+    editor.type_text(picture.name)
+    editor.press_and_settle(pygame.K_RETURN)
+    assert editor.manager.active_scene is editor.scene
+
+
+def _choose_in_the_browsers_picker(editor: PlayerDrivenEditor, picture: Path) -> None:
+    """Choose Load in the menu of the browser's page; the page hands over its copy of the file.
+
+    The page's picker offers sprite files, but a player can still choose any file; its copy in
+    the page's file system is what the editor gets (here the picture itself).
+    """
+    user_files = BrowserUserFiles()
+    install_user_files(user_files=user_files)
+    editor.click_menu('Load')
+    (on_opened,) = user_files.open_requests
+    # The page calls it between frames, as it does once the browser has read the chosen file
+    on_opened(picture)
+    editor.settle()
+
+
+def _named_with_the_file_option(editor: PlayerDrivenEditor, picture: Path) -> None:
+    """Nothing to do: the editor opened the picture as it started (``--file``)."""
+
+
+# Every way a picture reaches the canvas as the sprite to edit
+WAYS_IN = {
+    'dropped on the canvas': _drop_the_picture_on_the_canvas,
+    'the Load dialog': _type_in_the_load_dialog,
+    "the browser's file picker": _choose_in_the_browsers_picker,
+    'the --file option': _named_with_the_file_option,
+}
+
+
+def _named(*, way: str, picture: Path) -> str:
+    """The picture as the player named it that way: the Load dialog is given the name alone.
+
+    Returns:
+        str: The name or path.
+
+    """
+    return picture.name if way == 'the Load dialog' else str(picture)
+
+
+@contextlib.contextmanager
+def _editor_with_the_picture_opened(*, way: str, picture: Path) -> Generator[PlayerDrivenEditor]:
+    """Run the real editor and open the picture the given way.
+
+    Yields:
+        The running editor, after the picture was opened.
+
+    """
+    extra_arguments = ['--file', str(picture)] if way == 'the --file option' else []
+    with player_driven_editor(extra_arguments=extra_arguments) as editor:
+        WAYS_IN[way](editor, picture)
+        yield editor
+
+
+@pytest.fixture
+def picture_beside_a_sprite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A one-color picture the canvas's size, beside a hand-drawn sprite of the same name.
+
+    The working folder is the picture's, so the Load dialog can be given its name alone.
+
+    Returns:
+        Path: The picture, ``pictures/hero.png``; ``pictures/hero.toml`` is the sprite.
+
+    """
+    folder = tmp_path / 'pictures'
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    (folder / 'hero.toml').write_text(HAND_DRAWN_SPRITE, encoding='utf-8')
+    return _write_png(path=folder / 'hero.png', size=(32, 32), fill=PICTURE_COLOR)
+
+
+@pytest.fixture
+def temporary_folder(tmp_path: Path, mocker) -> Path:
+    """The folder Python's temporary files go to for the test, so what is left there is seen.
+
+    Returns:
+        Path: The folder, empty.
+
+    """
+    folder = tmp_path / 'temporary'
+    folder.mkdir()
+    mocker.patch.object(tempfile, 'tempdir', str(folder))
+    return folder
+
+
+# The frame harness's own save folder for the run (golden_traces.golden_game), not the editor's
+HARNESS_SAVE_FOLDER_PREFIX = 'golden-trace-saves-'
+
+
+def _left_in(temporary_folder: Path) -> list[str]:
+    """What is in the temporary folder besides the frame harness's save folder.
+
+    Returns:
+        list[str]: The names, sorted.
+
+    """
+    return sorted(
+        path.name
+        for path in temporary_folder.iterdir()
+        if not path.name.startswith(HARNESS_SAVE_FOLDER_PREFIX)
+    )
+
+
+def _assert_nothing_written_for(*, picture: Path, temporary_folder: Path) -> None:
+    """The sprite beside the picture is as drawn, nothing is new beside it, nothing is left."""
+    assert (picture.parent / 'hero.toml').read_bytes() == HAND_DRAWN_SPRITE.encode('utf-8')
+    assert sorted(path.name for path in picture.parent.iterdir()) == ['hero.png', 'hero.toml']
+    assert _left_in(temporary_folder) == []
+
+
+# The open flags that write: any of them opens the file to change it (or to create it)
+WRITING_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+# The audit events of a write, as their arguments name the path (docs.python.org/3/library/
+# audit_events.html): every Python-level open, whatever opened it (the builtin open, io.open,
+# pathlib, os.open, tempfile), carries its os-level flags; a folder made is os.mkdir
+OPEN_AUDIT_EVENT = 'open'
+MAKE_FOLDER_AUDIT_EVENT = 'os.mkdir'
+OPEN_AUDIT_FLAGS_INDEX = 2
+
+
+class WriteWatch:
+    """Where the audit hook notes writes: a list while a test watches, else None.
+
+    An audit hook cannot be removed (``sys.addaudithook``), so one hook is added per process,
+    the first time a test watches, and does nothing (one ``is None`` check) whenever no
+    ``with files_opened_for_writing()`` is running: watching is scoped to the ``with``, by
+    ``noted``, not by the hook's life.
+    """
+
+    noted: ClassVar[list[str] | None] = None
+    hook_added: ClassVar[bool] = False
+
+
+def _note_writes(event: str, arguments: tuple[object, ...]) -> None:
+    """The audit hook: note a file opened to write, or a folder made, while a test watches.
+
+    It never raises: an exception in an audit hook would fail the audited call itself.
+    """
+    noted = WriteWatch.noted
+    if noted is None or not arguments:
+        return
+    if event == OPEN_AUDIT_EVENT and len(arguments) > OPEN_AUDIT_FLAGS_INDEX:
+        flags = arguments[OPEN_AUDIT_FLAGS_INDEX]
+        if isinstance(flags, int) and flags & WRITING_OPEN_FLAGS:
+            noted.append(str(arguments[0]))
+    elif event == MAKE_FOLDER_AUDIT_EVENT:
+        noted.append(str(arguments[0]))
+
+
+@contextlib.contextmanager
+def files_opened_for_writing() -> Generator[list[str]]:
+    """Note every file Python opens to write, and every folder it makes, while the ``with`` runs.
+
+    Through Python's ``open`` audit event, raised by every Python-level open whatever the route
+    (the builtin ``open``, ``io.open``, ``pathlib``, ``os.open``, ``tempfile``, the engine's
+    whole-or-nothing writes), with the os-level flags it opens with; and ``os.mkdir``. A file
+    written and removed again inside the ``with`` is noted too. Not seen: a file C code opens
+    itself (SDL, ``pygame.image.save``); a test's folder comparisons catch one that is left.
+
+    Yields:
+        list[str]: The paths, in order.
+
+    """
+    if not WriteWatch.hook_added:
+        sys.addaudithook(_note_writes)
+        WriteWatch.hook_added = True
+    noted: list[str] = []
+    WriteWatch.noted = noted
+    try:
+        yield noted
+    finally:
+        WriteWatch.noted = None
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
+    """Opening a picture converts it in memory, writing nothing; it opens with no file name.
+
+    It used to be converted to ``<name>.toml`` beside the picture, replacing a sprite of that
+    name without a word and leaving a new file beside every picture opened
+    (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
+    """
+
+    @pytest.mark.parametrize('way', WAYS_IN)
+    def test_the_sprite_beside_it_is_untouched_and_the_picture_opens(
+        self, way, picture_beside_a_sprite, temporary_folder
+    ):
+        """The picture is the canvas's sprite; its folder and the temporary folder are unchanged."""
+        with _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor:
+            canvas = editor.scene.canvas
+            assert not editor.scene.debug_text.text.startswith('Error')
+            assert {pixel[:3] for pixel in canvas.pixels} == {PICTURE_COLOR}
+            assert len(canvas.pixels) == canvas.pixels_across * canvas.pixels_tall
+            assert editor.canvas_screen_rgb(x=1, y=1) == PICTURE_COLOR
+            # A fresh start, as after New: quitting loses nothing (the picture is still where
+            # it was), and no file name is kept (Save asks for one: the test below)
+            assert not editor.scene.has_unsaved_changes()
+            # The sprite names the picture: it was loaded from the converted text, so it has no
+            # file of its own
+            assert canvas.animated_sprite.source_path is None
+            assert canvas.animated_sprite.source_name == _named(
+                way=way, picture=picture_beside_a_sprite
+            )
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    @pytest.mark.parametrize('way', WAYS_IN)
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_conversion_its_check_refuses_leaves_nothing(
+        self, way, picture_beside_a_sprite, temporary_folder, mocker
+    ):
+        """The converted text is refused by its check (injected): nothing is loaded or written."""
+        mocker.patch.object(
+            FileIOManager, '_validate_toml_content', side_effect=ValueError('refused (injected)')
+        )
+
+        named = _named(way=way, picture=picture_beside_a_sprite)
+
+        with _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor:
+            assert ' '.join(editor.scene.debug_text.text.split()) == (
+                f'Error loading sprite: Failed to convert PNG to bitmappy format ({named})'
+            )
+            assert not editor.scene.has_unsaved_changes()
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    @pytest.mark.parametrize('way', WAYS_IN)
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_picture_that_is_no_image_leaves_nothing(
+        self, way, picture_beside_a_sprite, temporary_folder
+    ):
+        """A .png that is not an image is refused; nothing is written anywhere."""
+        picture_beside_a_sprite.write_text('not a picture', encoding='utf-8')
+
+        with _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor:
+            assert editor.scene.debug_text.text.startswith('Error loading sprite')
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_a_picture_dropped_on_a_film_strip_frame_becomes_that_frame(
+        self, picture_beside_a_sprite, temporary_folder
+    ):
+        """Dropped on a frame's slot, the picture replaces that frame; nothing is written."""
+        with player_driven_editor() as editor:
+            animation = next(iter(editor.scene.film_strip_sprites))
+
+            editor.drop(
+                picture_beside_a_sprite,
+                position=editor.frame_position(animation=animation, frame=0),
+            )
+
+            frame = editor.scene.canvas.animated_sprite.animation_data[animation][0]
+            assert {pixel[:3] for pixel in frame.get_pixel_data()} == {PICTURE_COLOR}
+            assert editor.scene.has_unsaved_changes()
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_a_picture_dropped_on_a_film_strip_off_the_frames_is_a_new_frame(
+        self, picture_beside_a_sprite, temporary_folder
+    ):
+        """Dropped on a strip but on none of its frames, the picture is added as the last frame."""
+        with player_driven_editor() as editor:
+            animation = next(iter(editor.scene.film_strip_sprites))
+            frames = editor.scene.canvas.animated_sprite.animation_data[animation]
+            frame_count = len(frames)
+
+            editor.drop(
+                picture_beside_a_sprite, position=editor.strip_position_off_the_frames(animation)
+            )
+
+            frames = editor.scene.canvas.animated_sprite.animation_data[animation]
+            assert len(frames) == frame_count + 1
+            assert {pixel[:3] for pixel in frames[-1].get_pixel_data()} == {PICTURE_COLOR}
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    @pytest.mark.parametrize('way', WAYS_IN)
+    def test_opening_a_picture_writes_no_file_anywhere(
+        self, way, picture_beside_a_sprite, temporary_folder
+    ):
+        """From the editor's start to the picture on its canvas, no file is opened to write.
+
+        In any folder at all, the system's temporary folder included, by any route (the ``open``
+        audit event); the run's own (the null device, the frame harness's save folder) aside.
+        The folders are compared too.
+        """
+        with (
+            files_opened_for_writing() as opened,
+            _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor,
+        ):
+            assert {pixel[:3] for pixel in editor.scene.canvas.pixels} == {PICTURE_COLOR}
+
+        # The frame harness's own save folder, made as the run starts, is the run's, not the
+        # editor's; so is the null device. Only the folder's making is skipped: a write into it
+        # is still seen
+        assert [
+            path
+            for path in opened
+            if path != os.devnull and not Path(path).name.startswith(HARNESS_SAVE_FOLDER_PREFIX)
+        ] == []
+        _assert_nothing_written_for(
+            picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+        )
+
+    def test_save_asks_for_a_name_after_a_picture(self, picture_beside_a_sprite, temporary_folder):
+        """The opened picture has no file name: Save's box starts empty, never the picture's."""
+        with player_driven_editor() as editor:
+            _drop_the_picture_on_the_canvas(editor, picture_beside_a_sprite)
+
+            editor.click_menu('Save')
+
+            save_dialog = editor.manager.active_scene
+            assert isinstance(save_dialog, SaveDialogScene)
+            assert not save_dialog.dialog.input_box.text
+            editor.press_and_settle(pygame.K_ESCAPE)
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+
+def _save_as(editor: PlayerDrivenEditor, *, file_name: str) -> None:
+    """Click Save in the menu, type the name and press Enter, as the player does."""
+    editor.click_menu('Save')
+    save_dialog = editor.manager.active_scene
+    assert isinstance(save_dialog, SaveDialogScene)
+    editor.type_text(file_name)
+    editor.press_and_settle(pygame.K_RETURN)
+
+
+def _the_question(editor: PlayerDrivenEditor) -> ConfirmationDialogScene:
+    """The confirmation dialog the editor shows now.
+
+    Returns:
+        ConfirmationDialogScene: The dialog.
+
+    """
+    question = editor.manager.active_scene
+    assert isinstance(question, ConfirmationDialogScene), (
+        f'No question was asked: {type(question).__name__} is showing'
+    )
+    return question
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestSaveAsksBeforeReplacingAFile:
+    """Save over a file that is there already asks first: Cancel writes nothing, Replace writes.
+
+    It used to replace the file without a word, a sprite the player drew included
+    (bugs/2026-12-17-save-replaces-a-file-without-asking.md). The question is the editor's own
+    confirmation dialog, the one its quit prompt uses; its focus starts on Cancel.
+    """
+
+    def test_cancel_leaves_the_file_as_it_was(self, picture_beside_a_sprite, temporary_folder):
+        """Esc on the question: the sprite there is untouched; the Save dialog keeps the name."""
+        with player_driven_editor() as editor:
+            _drop_the_picture_on_the_canvas(editor, picture_beside_a_sprite)
+
+            _save_as(editor, file_name='hero.toml')
+            question = _the_question(editor)
+            assert question.choices[question.cancel_choice].label == 'Cancel'
+            editor.press_and_settle(pygame.K_ESCAPE)
+
+            save_dialog = editor.manager.active_scene
+            assert isinstance(save_dialog, SaveDialogScene)
+            assert save_dialog.dialog.input_box.text == 'hero.toml'
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_enter_at_once_chooses_cancel(self, picture_beside_a_sprite, temporary_folder):
+        """A second Enter, pressed by habit, keeps the file: the focus starts on Cancel."""
+        with player_driven_editor() as editor:
+            _drop_the_picture_on_the_canvas(editor, picture_beside_a_sprite)
+
+            _save_as(editor, file_name='hero.toml')
+            _the_question(editor)
+            editor.press_and_settle(pygame.K_RETURN)
+
+            assert isinstance(editor.manager.active_scene, SaveDialogScene)
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_replace_writes_the_drawing_over_the_file(
+        self, picture_beside_a_sprite, temporary_folder
+    ):
+        """Clicking Replace saves the canvas over the file, and the drawing counts as saved."""
+        with player_driven_editor() as editor:
+            _drop_the_picture_on_the_canvas(editor, picture_beside_a_sprite)
+
+            _save_as(editor, file_name='hero.toml')
+            question = _the_question(editor)
+            (replace_index,) = [
+                index for index, choice in enumerate(question.choices) if choice.label == 'Replace'
+            ]
+            editor.click(question.panel.button_rects_on_screen()[replace_index].center)
+
+            assert editor.manager.active_scene is editor.scene
+            saved_text = (picture_beside_a_sprite.parent / 'hero.toml').read_text(encoding='utf-8')
+            assert saved_text != HAND_DRAWN_SPRITE
+            saved = tomllib.loads(saved_text)
+            assert {
+                (color['red'], color['green'], color['blue'])
+                for color in saved['colors'].values()
+                if color.get('alpha', 255) != 0
+            } == {PICTURE_COLOR}
+            assert not editor.scene.has_unsaved_changes()
+            assert sorted(path.name for path in picture_beside_a_sprite.parent.iterdir()) == [
+                'hero.png',
+                'hero.toml',
+            ]
+            assert _left_in(temporary_folder) == []
+
+    def test_a_new_name_saves_without_a_question(self, picture_beside_a_sprite, temporary_folder):
+        """Nothing is there under the name: Save writes it at once, as before."""
+        with player_driven_editor() as editor:
+            _drop_the_picture_on_the_canvas(editor, picture_beside_a_sprite)
+
+            _save_as(editor, file_name='villain.toml')
+
+            assert editor.manager.active_scene is editor.scene
+            assert (picture_beside_a_sprite.parent / 'villain.toml').is_file()
+            assert (picture_beside_a_sprite.parent / 'hero.toml').read_bytes() == (
+                HAND_DRAWN_SPRITE.encode('utf-8')
+            )
+            assert _left_in(temporary_folder) == []
+
+    def test_the_quit_prompts_save_asks_too_and_replace_then_quits(
+        self, picture_beside_a_sprite, temporary_folder
+    ):
+        """Quit, Save..., an existing name: the same question; Replace saves, then the run ends."""
+        with player_driven_editor() as editor:
+            canvas = editor.scene.canvas
+            editor.click(canvas.rect.center)
+            assert editor.scene.has_unsaved_changes()
+            editor.run_frame(pygame.event.Event(pygame.QUIT))
+            editor.settle()
+            # The quit prompt's focus starts on Save...
+            editor.press_and_settle(pygame.K_RETURN)
+            assert isinstance(editor.manager.active_scene, SaveDialogScene)
+            editor.type_text('hero.toml')
+            editor.press_and_settle(pygame.K_RETURN)
+
+            question = _the_question(editor)
+            assert editor.manager.quit_requested is False
+            editor.press_and_settle(pygame.K_LEFT)
+            editor.press_and_settle(pygame.K_RETURN)
+
+            assert editor.manager.quit_requested is True
+            assert (picture_beside_a_sprite.parent / 'hero.toml').read_text(
+                encoding='utf-8'
+            ) != HAND_DRAWN_SPRITE
+            assert question.choices[question.focused_choice].label == 'Replace'
+            assert _left_in(temporary_folder) == []

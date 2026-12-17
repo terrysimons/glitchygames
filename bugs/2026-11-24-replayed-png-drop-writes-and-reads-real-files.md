@@ -11,7 +11,10 @@
     (nothing patched): matched 220 frames, and wrote the TOML beside the PNG again.
   - The PNG moved away, same replay: exit 1, `Replay diverged at frame 59: sprite FilmStripSprite#1
     present expected True, got False`.
-- **Status**: Open
+- **Status**: Open. Since 2026-12-17 the write is gone: a picture is converted in memory and
+  nothing is written
+  (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md). The read of the file's
+  contents of today, with no door, remains.
 - **Priority**: High. A replay overwrites a file of the player's, whole or nothing but without
   asking; a recording can't be replayed elsewhere.
 - **Root Cause**: `FileIOManager.on_drop_file_event`

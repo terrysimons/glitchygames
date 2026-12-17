@@ -53,6 +53,16 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   | Windows (`win32`, `cygwin`) | Allowed only in a letter-drive designator (`C:\a.toml`, `C:/a.toml`, `C:a.toml`, `\\?\C:\a.toml`, `\\.\C:\a.toml`); anywhere else, including inside a UNC server or share name, it is refused: NTFS would read it as an alternate data stream, so `examples:foo.toml` would leave an empty file called `examples` |
   | macOS (`darwin`) | Refused everywhere: Finder shows `:` as `/` (a Classic Mac OS leftover) |
   | Linux and others | Allowed |
+
+- **Save over a file that is there already asks first** (`SaveDialogScene`, through the editor's
+  confirmation dialog, `ConfirmationDialogScene`, the one the quit prompt uses): "Replace
+  `<name>`?" with **Replace** and **Cancel**, the focus on Cancel, so an Enter pressed by habit
+  keeps the file. Cancel (Esc, controller B) writes nothing and goes back to the Save dialog with
+  the name kept; Replace saves, then goes back to the drawing, as a save that needed no question
+  does (from the quit prompt's Save..., the run then ends). In a browser it asks nothing: Save
+  writes the page's own copy and hands the player a download, which replaces nothing of theirs.
+  It used to replace the file without a word
+  (bugs/2026-12-17-save-replaces-a-file-without-asking.md).
   | Browser (`emscripten`) | Allowed (Save is a download; the browser sanitizes the name) |
 
   Load is unchanged (a missing name is reported as "File not found").
@@ -714,11 +724,23 @@ flowchart TD
     subgraph DragDrop["Drag and Drop (FileIOManager)"]
         DROP_FILE["Dropped file"] --> WHERE{"Where?"}
         WHERE -->|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
-        WHERE -->|"Canvas: .toml"| CLOAD
-        WHERE -->|"Canvas: .png"| CONVERT["convert_png_to_bitmappy()\nPNG -> TOML"]
-        CONVERT --> CLOAD
+        WHERE -->|"Canvas: .toml or .png"| CLOAD
+    end
+
+    subgraph Picture["A picture (.png), however it arrives"]
+        PNG_IN["Canvas drop, Load dialog,\nbrowser picker, --file"] --> CLOAD_PNG["AnimatedCanvasSprite._load_sprite_from_file()"]
+        CLOAD_PNG --> CONVERT["FileIOManager.converted_picture()\nPNG -> TOML text, in memory"]
+        CONVERT --> TEXT["AnimatedSprite().load_text()\nnamed by the picture"]
     end
 ```
+
+A picture is converted in memory (`FileIOManager.converted_picture` gives the sprite file's text)
+and loaded from that text: no file is written anywhere, beside the picture or in a temporary
+folder, so a sprite of the same name beside it is never replaced. The sprite opens with no file name, as after File > New: quitting without a change
+asks nothing (the picture is still where it was), and Save asks for a name, its box empty. A
+picture dropped on a film strip frame is read straight into that frame and writes no file at all.
+The conversion used to be written beside the picture as `<name>.toml`
+(bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
 
 ## Multi-Controller System
 

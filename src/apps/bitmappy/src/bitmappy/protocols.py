@@ -60,8 +60,8 @@ class CanvasEditorServices(Protocol):
         """Note the sprite as it is now as saved (after a save, a load or a new canvas)."""
         ...
 
-    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
-        """Convert a PNG to our sprite format; the converted file's path, or None."""
+    def converted_picture(self, file_path: str) -> str:
+        """Convert a picture to a sprite file's text in memory; ValueError on failure."""
         ...
 
     def submit_pixel_changes_if_ready(self) -> None:

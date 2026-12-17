@@ -34,7 +34,6 @@ from .constants import (
     LARGE_SPRITE_DIMENSION,
     LOG,
     MIN_PIXEL_DISPLAY_SIZE,
-    PNG_CONVERSION_FAILED_MESSAGE,
 )
 from .panning import PanSession, can_pan_to, shift_pixels
 from .pixel_ops import brush_color_for
@@ -1719,6 +1718,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         self.log.debug('Loading animated sprite from %s', filename)
 
+        loaded_sprite = AnimatedSprite()
         # Check if this is a PNG file and convert it first
         if filename.lower().endswith('.png'):
             self.log.info('PNG file detected - converting to bitmappy format first')
@@ -1728,20 +1728,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             if parent_scene is None:
                 msg = 'Cannot convert a PNG: the canvas has no editor to convert it with'
                 raise ValueError(msg)
-            converted_toml_path = parent_scene.convert_png_to_bitmappy(filename)
-            if converted_toml_path:
-                filename = converted_toml_path
-                self.log.info('Using converted TOML file: %s', filename)
-            else:
-                raise ValueError(PNG_CONVERSION_FAILED_MESSAGE)
-
-        # Detect file format and load the sprite
-        file_format = detect_file_format(filename)
-        self.log.debug('Detected file format: %s', file_format)
-
-        # Create a new animated sprite and load it
-        loaded_sprite = AnimatedSprite()
-        loaded_sprite.load(filename)
+            # Converted in memory: nothing is written, beside the picture or anywhere, until the
+            # player saves. The sprite is named by the picture and has no file of its own. See
+            # the bug record bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md
+            sprite_text = parent_scene.converted_picture(filename)
+            loaded_sprite.load_text(text=sprite_text, source_name=filename)
+        else:
+            # Detect file format and load the sprite
+            file_format = detect_file_format(filename)
+            self.log.debug('Detected file format: %s', file_format)
+            loaded_sprite.load(filename)
         if not loaded_sprite.animation_data:
             # Nothing to draw (no pixels, or only blank ones): keep the canvas's sprite rather
             # than resize to 0x0, which divides by zero

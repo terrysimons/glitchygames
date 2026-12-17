@@ -2734,12 +2734,10 @@ class TestLoading:
         with pytest.raises(ValueError, match='no editor'):
             canvas._load_sprite_from_file('picture.png')
 
-    def test_png_is_converted_before_loading(self, bitmap_editor, tmp_path, mocker):
-        """A PNG is loaded from the TOML file the editor's file I/O converted it to."""
-        sprite_path = tmp_path / 'blinker.toml'
-        sprite_path.write_text(ANIMATED_SPRITE_TOML)
+    def test_png_is_converted_before_loading(self, bitmap_editor, mocker):
+        """A PNG is loaded from the sprite text the editor's file I/O converted it to."""
         convert = mocker.patch.object(
-            bitmap_editor._file_io, 'convert_png_to_bitmappy', return_value=str(sprite_path)
+            bitmap_editor._file_io, 'convert_png_to_bitmappy', return_value=ANIMATED_SPRITE_TOML
         )
 
         loaded_sprite = bitmap_editor.canvas._load_sprite_from_file('picture.png')

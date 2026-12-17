@@ -1656,17 +1656,18 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Handle drop file event by delegating to FileIOManager."""
         self._file_io.on_drop_file_event(event)
 
-    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
-        """Convert a PNG to our sprite format, through the file I/O delegate (a canvas load).
+    def converted_picture(self, file_path: str) -> str:
+        """Convert a picture to a sprite file's text in memory, through the file I/O delegate.
 
         Args:
-            file_path: The PNG to convert.
+            file_path: The picture to convert.
 
         Returns:
-            str | None: The converted sprite file's path, or None when the conversion failed.
+            str: The sprite file's text (``FileIOManager.converted_picture``, which raises
+            ValueError when the picture could not be converted).
 
         """
-        return self._file_io.convert_png_to_bitmappy(file_path)
+        return self._file_io.converted_picture(file_path)
 
     # ──────────────────────────────────────────────────────────────────────
     # Film strip delegation (methods extracted to film_strip_coordinator.py)
