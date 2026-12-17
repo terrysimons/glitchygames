@@ -1242,8 +1242,8 @@ MIGRATED_OUTPUT_OPTION = ToolOption(
     kind='path',
     metavar='PATH',
     help=(
-        "with --sound-migrate: the version 1 file to write, never FILE itself (default: FILE's "
-        f'stem with {MIGRATED_SUFFIX}, beside it)'
+        'with --sound-migrate: the version 1 file to write, never FILE itself and never a '
+        f"file that already exists (default: FILE's stem with {MIGRATED_SUFFIX}, beside it)"
     ),
 )
 
@@ -1466,8 +1466,8 @@ TOOLS: tuple[Tool, ...] = (
             f'field version 1 cannot say yet; exits {ExitCode.SUCCESS:d}, '
             f'{ExitCode.MISSING_INPUT:d} for a missing file, {ExitCode.UNUSABLE_INPUT:d} for one '
             f'that cannot be read or migrated, {ExitCode.OPTIONS_REFUSED:d} when it would '
-            f'overwrite FILE, {ExitCode.CANNOT_WRITE_OUTPUT:d} for an output that cannot be '
-            'written; runs no game (default: off)'
+            f'overwrite FILE, {ExitCode.CANNOT_WRITE_OUTPUT:d} for an output that already '
+            'exists or cannot be written; runs no game (default: off)'
         ),
         options=(MIGRATED_OUTPUT_OPTION,),
         runs_game=False,
