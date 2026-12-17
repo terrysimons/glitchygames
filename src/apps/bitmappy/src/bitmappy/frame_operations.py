@@ -205,17 +205,25 @@ class FrameOperationManager:
     def submit_pixel_changes_if_ready(self) -> None:
         """Submit the collected pixel changes as one undo step: the stroke has ended.
 
-        Called at the left button's release (the editor's release handler, and the canvas's drag
-        end), the only place a click or stroke ends, so one press to its release is one step,
-        however long it is held. A timer once also submitted a lone pending pixel 0.1 s after
-        the press, with the button still down, which split every stroke longer than that in two
+        Called as a stroke ends (``AnimatedCanvasSprite.end_stroke``: the left release, a change
+        of the frame shown, the focus lost, the editor left), so one press to its release is one
+        step, however long it is held. The step goes on the frame shown, which is the stroke's
+        own: a change of the frame shown ends the stroke first. A timer once also submitted a
+        lone pending pixel 0.1 s after the press, with the button still down, which split every
+        stroke longer than that in two
         (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
         """
         # Convert dict to list format for submission (dict is used for efficient O(1) deduplication
         # during drag)
         # The dict is the only collection: every painter (canvas_interfaces, the canvas's drag)
         # fills it. The editor builds it empty before anything paints, so it is read plainly
-        pixel_changes_list = list(self.editor.current_pixel_changes_dict.values())
+        # A pixel the stroke left its first color (a drag over pixels already the brush's color)
+        # is no change: a stroke that changed nothing is no undo step
+        pixel_changes_list = [
+            change
+            for change in self.editor.current_pixel_changes_dict.values()
+            if change[2] != change[3]
+        ]
         self.editor.current_pixel_changes_dict.clear()
 
         if pixel_changes_list:

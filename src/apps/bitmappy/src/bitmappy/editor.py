@@ -406,6 +406,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self.dirty = 1
                 return
 
+            # A stroke of the previous sprite is dropped before the new one is shown, as a load
+            # drops it (AnimatedCanvasSprite._load_file_into_canvas)
+            self.canvas.forget_stroke()
             self._reset_canvas_for_new_file(width, height, new_pixel_size)
             self._create_fresh_animated_sprite(width, height, new_pixel_size)
             self.film_strip_coordinator.clear_film_strips_for_new_canvas()
@@ -812,7 +815,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         lands, the AI box included.
         """
         if event.button == MOUSE_BUTTON_LEFT:
-            # Submit collected pixel changes for undo/redo tracking
+            # Submit collected pixel changes for undo/redo tracking (the canvas's release has
+            # ended its stroke already, AnimatedCanvasSprite.end_stroke: this submits anything
+            # else left pending)
             self._frame_operations.submit_pixel_changes_if_ready()
 
             # Release every slider at the left release, wherever it is, so none sticks
@@ -1021,6 +1026,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Clean up resources."""
         self.log.info('Starting cleanup...')
         self.canvas.end_hover()
+        # Left with a stroke held: the transition drops its release, so it ends here
+        self.canvas.end_stroke()
         # A focused debug text box holds SDL's key repeat and text input
         self.debug_text.deactivate()
 
@@ -1050,7 +1057,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     @override
     def on_window_focus_lost_event(self, event: events.WindowEvent) -> None:
-        """Show transparency as the checkerboard again: a key held now never sends its key-up."""
+        """End the stroke, and show transparency as the checkerboard again.
+
+        A button or key held as the focus goes never sends its release, so the stroke in progress
+        ends here, as its own undo step, and M's magenta view goes back.
+        """
+        self.canvas.end_stroke()
         self.show_transparency_as_magenta(magenta=False)
         super().on_window_focus_lost_event(event)
 

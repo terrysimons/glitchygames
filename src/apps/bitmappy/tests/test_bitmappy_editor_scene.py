@@ -1269,6 +1269,21 @@ class TestAStrokeIsOneUndoStepHoweverLongItLasts:
             editor.press_with_control(pygame.K_z)
             assert editor.state() == before
 
+    @pytest.mark.draws_frames
+    def test_a_drag_over_pixels_already_its_color_is_no_undo_step(self):
+        """A stroke that changes nothing adds no step (found by the random-strokes invariant)."""
+        with _framed_editor() as editor:
+            editor.choose_color((10, 200, 30))
+            editor.stroke(pixels=[(x, 3) for x in range(2, 6)], still_frames_after_press=0)
+            editor.settle()
+            painted, undo_steps_after_painting = editor.state(), editor.undo_steps()
+
+            editor.stroke(pixels=[(x, 3) for x in range(2, 6)], still_frames_after_press=0)
+            editor.settle()
+
+            assert editor.state() == painted
+            assert editor.undo_steps() == undo_steps_after_painting
+
 
 class TestAStrokeStaysOnTheFrameItPainted:
     """A stroke's step is on the frame it painted, whatever frame is shown at its release.

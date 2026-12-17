@@ -227,6 +227,20 @@ local branches are deleted. The decisions made on the way, for the record:
   any stroke over 0.1 s was split (moving or not); the single click timer is removed, and one press
   to its release is one undo step:
   bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md.
+- **Should the engine send releases for presses held through a focus loss or a transition?** (found
+  2026-12-17, review of the hold-still undo fix): SDL sends no release for a key or button held as
+  the window loses the focus, and a transition drops the releases of presses made before it
+  (`HeldPresses`, `src/glitchygames/scenes/scene.py`). Every game that acts at a release must end
+  its own gesture at those moments (Bitmappy does: `AnimatedCanvasSprite.end_stroke`). An engine
+  answer (a synthesized release, or one "input lost" call to the scene) would cover every game;
+  it touches recording and replay (a synthesized event must be recorded as the engine's own).
+- **Shoulder+A with no controller drag active paints pixels nothing submits in Bitmappy** (found
+  2026-12-17 in review, predates the hold-still fix; `controllers/strategies.py`, the shoulder
+  line fill): with A pressed while the selected frame is hidden, no controller drag starts, so a
+  later Shoulder+A line goes into the canvas's pending changes, where only the next mouse stroke's
+  end (or a focus loss) submits it, joined to that stroke's step. Reproduce first: hide the
+  selected frame, hold A, show the frame, press a shoulder button, then click once with the mouse
+  and Ctrl+Z.
 - **A mouse click while a controller holds A records its pixel in no undo step in Bitmappy** (found
   2026-12-17, by reading, not reproduced): `AnimatedCanvasInterface._is_controller_drag_active` is
   True while any controller holds A, and the canvas interface then records no pixel, the mouse

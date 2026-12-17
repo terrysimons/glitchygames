@@ -30,15 +30,41 @@
     mouse release ever submitted it. The timer was the only thing that did.
   - Since #346 (2026-12-11), the canvas records none of an active controller drag's pixels; the
     controller records them all and submits them at A's release. The editor submits at every left
-    release, and the engine delivers every press's release to its scene (`HeldPresses`,
-    BUGS.md #55). So the timer could do nothing but split strokes.
+    release. So for every stroke whose release arrives, the timer could do nothing but split it.
+  - Not every release arrives, though (corrected after review; the first version of this record
+    said the engine delivers every press's release, which is overstated). A transition drops the
+    releases of presses made before it (`HeldPresses`, `src/glitchygames/scenes/scene.py`, its
+    docstring's first item), and SDL sends no release for a button held as the window loses the
+    focus. For a lone click held over 0.1 s the timer had covered both: without it, such a click
+    stayed pending and the next click's release submitted both as one step. The fix ends the
+    stroke at those moments too (below).
   - With the timer turned off, every Bitmappy test passed except the timer's own unit tests.
 - **Fix**: the timer is removed, with the owner's approval of the removal and of deleting its tests.
   - Removed: `check_single_click_timer`, `pixel_change_timer` (on the editor, its protocol, its
     setup and `start_new_undo_history`) and `PIXEL_CHANGE_DEBOUNCE_SECONDS` (also dropped from
     `bitmappy.__all__`).
-  - A click or stroke now ends only at the left release, where it is submitted as one step. A lone
-    click is still its own step, submitted at its release.
+  - A click or stroke ends at the left release, where it is submitted as one step. A lone click
+    is still its own step, submitted at its release.
+  - Review round (2026-12-17), two paths the timer had covered and one it never did:
+    - A stroke's step goes on the frame it painted. The canvas notes the stroke's animation and
+      frame at its press (`AnimatedCanvasSprite._stroke_frame`), and a drag's pixels are written
+      there. A change of the frame shown while the button is held (an arrow key: `show_frame`,
+      `set_frame`, `next_frame`, `previous_frame`) ends the stroke first, while its frame is still
+      shown, so its step is recorded there; a drag going on then paints the new frame as a stroke
+      of its own.
+      Before, the pending pixels were submitted on the frame shown at the release, and a drag's
+      pixels were written into it, so undo never took the paint back (for drags and quick clicks
+      this predates the branch; removing the timer extended it to held clicks).
+    - A stroke whose release never comes ends as the window loses the focus
+      (`BitmapEditorScene.on_window_focus_lost_event`) and as the editor is left (`cleanup`), as
+      its own step. One path does all of these: `AnimatedCanvasSprite.end_stroke`.
+    - A stroke that changes nothing (a drag over pixels already the brush's color) is no step:
+      the submit drops pixels whose first and last colors are the same. Found by the extended
+      invariant; it predates this branch (the drag records every pixel it crosses).
+    - A new sprite under a stroke (a load, a new canvas) drops the stroke unrecorded before the
+      new sprite's frames are shown (`forget_stroke`), as the old sprite's pending paint is
+      dropped (`start_new_undo_history`); otherwise showing them would end the stroke and record
+      its paint on the new sprite.
 - **Behavior change**: a Ctrl-click flood fill and the drag after it, in one press, are now always
   one undo step: the press's. Before, they were one step if the fill changed more than one pixel and
   the press lasted under 0.1 s, and two otherwise.
@@ -51,6 +77,16 @@
     under "Defect class" below. It runs 3 fresh seeds each time, plus the seeds saved in
     `fixtures/regressed_seeds/strokes_of_any_length.json` (0, 1 and 2). Before the fix, all 10 fixed
     seeds tried (0 to 9) and all 3 fresh ones failed it.
+  - `test_bitmappy_editor_scene.py`, review round:
+    `TestAStrokeIsOneUndoStepHoweverLongItLasts::test_a_fill_and_the_drag_after_it_in_one_press_are_one_undo_step`
+    (Ctrl held at the press, hold 0 and 10 frames: one step) and
+    `::test_a_drag_over_pixels_already_its_color_is_no_undo_step`;
+    `TestAStrokeStaysOnTheFrameItPainted` (quick and held clicks and drags, with the Right arrow
+    pressed before the release: undoing the steps restores both frames);
+    `TestALostReleaseStillEndsTheStroke` (focus lost during a click and a drag, and the editor
+    left mid-stroke: one step, and the next click is a step of its own). All drive the editor with
+    `post_input_event`, the posted input followed in the snapshot (`PostedPolledInput`), so Ctrl
+    reads as held. The invariant now also Ctrl-clicks and changes the frame mid-stroke.
   - `test_bitmappy_controller_event_handler.py::TestAControllerStrokeIsOneUndoStepHoweverLongItLasts`:
     A held for 0 or 10 frames, then moved with the D-pad. It gives one step on the frame and leaves
     nothing pending. It passed before the fix too, and fails when the canvas is made to record
@@ -73,8 +109,10 @@
       removal);
     - the film strip (no pixel strokes);
     - sliders (not pixel strokes).
-  - Found and not fixed: a mouse click while a controller holds A records its pixel in no undo step
-    (plans/future-work.md).
+  - Found and not fixed (plans/future-work.md): a mouse click while a controller holds A records
+    its pixel in no undo step; Shoulder+A with no controller drag active paints pixels nothing
+    submits; and whether the engine should send releases for presses held through a focus loss or
+    a transition, for every game.
 - **Reporter**: found 2026-12-16 (plans/future-work.md)
 - **Date Reported**: 2026-12-16
 - **Files**: `src/apps/bitmappy/src/bitmappy/frame_operations.py`, `editor.py`, `editor_setup.py`,
