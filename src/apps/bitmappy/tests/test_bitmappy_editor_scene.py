@@ -3754,6 +3754,9 @@ class TestErasing:
         idle_editor.scene.apply_color(red=200, green=10, blue=10, alpha=255)
         _paint_pixel(idle_editor, x=1, y=0, color=(*PAINT_RGB, 255))
         _press_key(idle_editor, pygame.K_e)
+        # Preconditions: the paint and the E key had their effect
+        assert idle_editor.scene.canvas.pixels[1] == (*PAINT_RGB, 255)
+        assert idle_editor.scene.canvas.erasing is True
 
         _click_pixel(idle_editor, x=1, y=0)
 
@@ -3779,6 +3782,7 @@ class TestErasing:
     def test_picking_a_color_turns_the_eraser_off(self, idle_editor):
         """Choosing a color (sliders, eyedropper) means painting with it: the eraser goes off."""
         _press_key(idle_editor, pygame.K_e)
+        assert idle_editor.scene.canvas.erasing is True, 'precondition: E turned the eraser on'
 
         idle_editor.scene.apply_color(red=255, green=0, blue=255, alpha=255)
 
@@ -3851,6 +3855,7 @@ class TestTransparentPixelsShowACheckerboard:
         """A color other than the key's at alpha 0 hides too (only alpha 0 hides)."""
         idle_editor.scene.on_new_file_event('3x2')
         _paint_pixel(idle_editor, x=0, y=0, color=(10, 200, 10, 0))
+        assert idle_editor.scene.canvas.pixels[0] == (10, 200, 10, 0), 'precondition: painted'
         idle_editor.scene.canvas.force_redraw()
 
         assert _cell_rgb_colors(idle_editor.scene, x=0, y=0) == CHECKERBOARD_COLORS
@@ -3862,6 +3867,8 @@ class TestTransparentPixelsShowACheckerboard:
         color = (10, 200, 10, alpha)
         idle_editor.scene.on_new_file_event('3x2')
         _paint_pixel(idle_editor, x=1, y=1, color=color)
+        # Precondition: the click painted pixel (1, 1), the fifth of a 3-wide canvas
+        assert idle_editor.scene.canvas.pixels[4] == color
         idle_editor.scene.canvas.force_redraw()
 
         drawn = _cell_rgba_colors(idle_editor.scene, x=1, y=1)
@@ -4091,6 +4098,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         )
         idle_editor.scene.canvas.on_load_file_event(first_sprite)
         _paint_pixel(idle_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
         idle_editor.scene.canvas.on_load_file_event(second_sprite)
         loaded_pixels = _frame_pixel_data(idle_editor.scene)
@@ -4111,6 +4119,9 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         idle_editor.scene.canvas.on_load_file_event(first_sprite)
         _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
         idle_editor.scene.handle_undo()
+        assert any(idle_editor.scene.undo_redo_manager.frame_redo_stacks.values()), (
+            'precondition: the paint is redoable'
+        )
 
         idle_editor.scene.canvas.on_load_file_event(second_sprite)
         loaded_pixels = _frame_pixel_data(idle_editor.scene)
@@ -4174,6 +4185,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
     def test_a_load_that_fails_keeps_the_history(self, idle_editor, tmp_path):
         """A file that cannot be loaded leaves the sprite, so its undo history stays too."""
         _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
         idle_editor.scene.canvas.on_load_file_event(str(tmp_path / 'missing.toml'))
         idle_editor.scene.handle_undo()
@@ -4193,6 +4205,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
     ):
         """Once the sprite is replaced, the old history goes even if a later load step fails."""
         _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
         mocker.patch.object(
             idle_editor.scene.canvas,
             '_finalize_sprite_loading',
@@ -4237,6 +4250,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
     def test_undo_after_a_new_canvas_leaves_it_blank(self, idle_editor):
         """Paint, start a new canvas of the same size, Ctrl+Z: the new canvas stays blank."""
         _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
         idle_editor.scene.on_new_file_event('32x32')
         new_canvas_pixels = _frame_pixel_data(idle_editor.scene)

@@ -384,6 +384,7 @@ class TestPanningInTheRealEditor:
             opaque_glyph_color='red = 0\ngreen = 0\nblue = 0',
         )
         press_key(editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        assert editor.scene.canvas.pan_session is not None, 'precondition: a pan is in progress'
 
         editor.scene.canvas.on_load_file_event(str(sprite_path))
 
@@ -432,9 +433,15 @@ class TestPanningInTheRealEditor:
             TRANSPARENCY_KEY_COLOR,
         ]
 
-    def test_panning_a_new_canvas_fills_with_the_key(self, editor):
+    def test_panning_a_new_canvas_fills_with_the_key(self, editor, mocker):
         """A new canvas is all key, and a pan of it uncovers only the key."""
+        end_panning = mocker.spy(editor.scene.canvas, 'end_panning')
+
         pan_once(editor, key=pygame.K_RIGHT)
+
+        # Precondition: the gesture panned one step right, and its release ended it
+        assert end_panning.spy_return is not None
+        assert end_panning.spy_return.offset_x == 1
 
         assert all(pixel == TRANSPARENCY_KEY_COLOR for pixel in frame_pixels(editor.scene))
 
@@ -442,6 +449,7 @@ class TestPanningInTheRealEditor:
         """A new canvas starts with no pan gesture, even if one was never finished."""
         paint_pixel(editor, x=0, y=0, color=PAINT_RED)
         press_key(editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
+        assert editor.scene.canvas.pan_session is not None, 'precondition: a pan is in progress'
 
         editor.scene.on_new_file_event(dimensions='16x16')
 
@@ -618,12 +626,15 @@ class TestPanningGesturesInTheRealEditor:
 
         assert editor.scene.canvas.pan_session is not None
 
-    def test_releasing_a_pan_key_with_no_pan_records_nothing(self, editor):
+    def test_releasing_a_pan_key_with_no_pan_records_nothing(self, editor, mocker):
         """Letting go of Ctrl when nothing was panned adds no undo step."""
         undo_frames_before = dict(editor.scene.undo_redo_manager.frame_undo_stacks)
+        key_up = mocker.spy(editor.scene, 'on_key_up_event')
 
         release_key(editor, key=pygame.K_RCTRL, modifiers=0)
 
+        # Precondition: the release reached the editor
+        assert [call.args[0].key for call in key_up.call_args_list] == [pygame.K_RCTRL]
         assert editor.scene.undo_redo_manager.frame_undo_stacks == undo_frames_before
 
 
