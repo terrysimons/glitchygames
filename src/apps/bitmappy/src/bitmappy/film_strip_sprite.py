@@ -647,9 +647,9 @@ class FilmStripSprite(BitmappySprite):
             SpriteFrame object or None if conversion failed.
 
         """
-        # A dropped file may be any image: a failed conversion is logged and shown, never raised.
-        # It used to be logged only: the drop then went on to the canvas, which the mouse is not
-        # over, so the user saw nothing happen, as
+        # A dropped file may be any image: a failed conversion is logged and shown, never raised. It
+        # used to be logged only: the drop then went on to the canvas, which the mouse is not over,
+        # so the user saw nothing happen, as
         # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
         try:
             frame = self._load_image_as_sprite_frame(file_path)

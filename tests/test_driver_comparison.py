@@ -480,10 +480,9 @@ class TestStoppingTheNativeRun:
         died at once, no ``finally`` ran, and a child a test had started in a session of its own
         (outside the group) was left running (BUGS.md #275; the triage reproduced it 4 of 4).
 
-        Also with SIGINT ignored where the run is started, as under a gate launched with
-        ``cmd &``: ``start_command`` starts the run with SIGINT at its default, so the SIGINT
-        still reaches every worker (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-
-        load.md).
+        Also with SIGINT ignored where the run is started, as under a gate launched with ``cmd &``:
+        ``start_command`` starts the run with SIGINT at its default, so the SIGINT still reaches
+        every worker (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
         """
         (tmp_path / 'pytest.ini').write_text('[pytest]\n', encoding='utf-8')
         (tmp_path / 'test_stand_in.py').write_text(TEST_STARTING_A_SESSION_CHILD, encoding='utf-8')

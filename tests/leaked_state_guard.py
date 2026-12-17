@@ -72,8 +72,8 @@ PYTEST_CURRENT_TEST = 'PYTEST_CURRENT_TEST'
 # grace stays for any other thread's slower end on Windows (not measured since)
 THREAD_GRACE_SECONDS = 5.0 if sys.platform == 'win32' else 0.5
 # Engine threads waited for until they end, bounded only by HANG_BACKSTOP_SECONDS: their stop is
-# asked in the test's teardown, and each blocking step they take is bounded, so one still running
-# at the check is slow, not leaked, unless it never ends. A grace would be a wall-clock deadline
+# asked in the test's teardown, and each blocking step they take is bounded, so one still running at
+# the check is slow, not leaked, unless it never ends. A grace would be a wall-clock deadline
 # failing a healthy run as a leak
 # (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md). The AI console's threads
 # are not here: its stop never waits for them, by design

@@ -218,9 +218,10 @@ class TestChildProcessGuard:
     def test_a_zombie_is_not_a_leftover_but_the_live_child_keeping_it_is(self, tmp_path):
         """A killed process its parent has not reaped yet runs nothing: it is no leftover.
 
-        The child runs on (a leftover, killed and named); its grandchild was killed and never
-        waited for, so ps lists it as a zombie until the child dies (bugs/2026-11-21-orphan-
-        trial-test-saw-a-dying-worker.md: a killed worker awaiting its reaper was named).
+        The child runs on (a leftover, killed and named); its grandchild was killed and never waited
+        for, so ps lists it as a zombie until the child dies
+        (bugs/2026-11-21-orphan-trial-test-saw-a-dying-worker.md: a killed worker awaiting its
+        reaper was named).
         """
         guard = ChildProcessGuard()
         output_path = tmp_path / 'output.txt'

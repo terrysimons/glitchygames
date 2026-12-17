@@ -4223,10 +4223,10 @@ SOUND_RENDER_FIXTURE = 'tests/audio/fixtures/engine_sound_renders.toml'
 def test_taplo_leaves_the_files_the_engine_writes_alone():
     """Every actual sprite file and the sound render fixture match a taplo exclude pattern.
 
-    The engine is their one writer and tests require its exact bytes; ``taplo format`` stripped
-    the blank line from 150 sprite files and expanded the render fixture (bugs/2026-12-08-taplo-
-    format-rewrites-engine-written-files.md). A new sprite file outside the covered paths fails
-    here, not 212 tests later.
+    The engine is their one writer and tests require its exact bytes; ``taplo format`` stripped the
+    blank line from 150 sprite files and expanded the render fixture
+    (bugs/2026-12-08-taplo-format-rewrites-engine-written-files.md). A new sprite file outside the
+    covered paths fails here, not 212 tests later.
     """
     configuration = tomllib.loads((PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'))
     patterns = configuration['exclude']

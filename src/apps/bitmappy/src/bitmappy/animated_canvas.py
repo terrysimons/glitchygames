@@ -1010,10 +1010,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             frame: The frame whose image is rebuilt from its pixels.
 
         """
-        # A frame built from a surface keeps no pixel list: its image is its pixels, and
-        # rebuilding it from the empty list would erase it to the key (a drag write past the end
-        # of a smaller frame leaves it so;
-        # bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md)
+        # A frame built from a surface keeps no pixel list: its image is its pixels, and rebuilding
+        # it from the empty list would erase it to the key (a drag write past the end of a smaller
+        # frame leaves it so; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md)
         if not frame.pixels:
             return
         # A new surface of the frame's own, built as a loaded frame's is, so it draws exactly
@@ -1506,8 +1505,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             if self.parent_scene:
                 self.parent_scene.start_new_undo_history()
                 # A file of the user's: the loaded sprite is what it holds, nothing to save yet.
-                # Only a load that finished: one that failed late holds neither the file nor
-                # the earlier work, so a quit must still ask, as
+                # Only a load that finished: one that failed late holds neither the file nor the
+                # earlier work, so a quit must still ask, as
                 # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
                 if counts_as_saved and finished:
                     self.parent_scene.remember_content_as_saved()

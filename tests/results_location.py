@@ -124,11 +124,11 @@ def pytest_sessionstart(session: pytest.Session) -> Generator[None]:
     """Name coverage's data file while pytest-cov starts an xdist worker's controller.
 
     Only in a worker (``config.workerinput`` exists there). In the controller, xdist starts the
-    workers inside this very hook (``DSession.pytest_sessionstart``), and a variable set around
-    it would be inherited by every worker for its whole life, reaching every child run a test
-    starts (the first version of this wrapper did that: bugs/2026-12-13-test-results-were-written-
-    inside-the-source-tree.md, round 2). The controller's own coverage controllers are made in
-    ``pytest_load_initial_conftests``.
+    workers inside this very hook (``DSession.pytest_sessionstart``), and a variable set around it
+    would be inherited by every worker for its whole life, reaching every child run a test starts
+    (the first version of this wrapper did that:
+    bugs/2026-12-13-test-results-were-written-inside-the-source-tree.md, round 2). The controller's
+    own coverage controllers are made in ``pytest_load_initial_conftests``.
 
     Args:
         session: The session; its config holds the rootdir.

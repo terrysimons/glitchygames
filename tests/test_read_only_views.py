@@ -1,10 +1,10 @@
 """Read-only views (glitchygames.read_only_views) and the guard that engine code never reads one.
 
-A view answers the current engine context's value when read on its class and an object's own
-state when read on an instance; writing one raises. ``VIEW_CHECKS`` holds each view's check
-that it answers per context (``test_every_view_has_a_check`` fails for a view without one), and
-``test_the_engine_never_reads_a_view`` keeps the engine reading its own state (plans/
-2026-10-27-engine-context-2-engine-state.md, Task 1).
+A view answers the current engine context's value when read on its class and an object's own state
+when read on an instance; writing one raises. ``VIEW_CHECKS`` holds each view's check that it
+answers per context (``test_every_view_has_a_check`` fails for a view without one), and
+``test_the_engine_never_reads_a_view`` keeps the engine reading its own state
+(plans/2026-10-27-engine-context-2-engine-state.md, Task 1).
 """
 
 from __future__ import annotations

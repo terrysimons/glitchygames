@@ -43,10 +43,11 @@
   - A load that fails late no longer notes the canvas as saved (found in review): it did, in the
     load's `finally`, so a quit after it asked nothing and earlier unsaved painting was lost
     without a word. Undo is still cleared either way, as its comment says.
-  - Comments wrapped the bug path at a hyphen, so a search for it missed them; they, and 10 older
-    ones across the repository, now break the line before the path, and
-    `tests/test_split_reference_path_guard.py` fails a comment that cuts a `bugs/` or `plans/`
-    path (it finds all 12 on the tree before this fix).
+  - Comments wrapped the bug path at a hyphen, so a search for it missed them; they, 10 older
+    comments and 21 docstrings across the repository now break the line before the path, and
+    `tests/test_split_reference_path_guard.py` fails a comment or string (docstrings included)
+    that cuts a `bugs/`, `plans/` or `docs/` path at a hyphen, or after a slash before a file's
+    name. On the trees before each fix it found all 12 comments, then all 21 docstrings.
 - **Tests**: `TestARefusedFileChangesNothing` (`test_bitmappy_file_io.py`; the invariant over the
   canvas drop, the Load dialog, the browser's picker, a drop on a frame and off the frames and
   `--file`, with five refused sprite files and three refused pictures: everything above is

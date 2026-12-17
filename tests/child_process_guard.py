@@ -112,9 +112,9 @@ def leftover_processes(
 ) -> list[ListedProcess]:
     """Return the processes a test left: running children, their groups and descendants.
 
-    A zombie is never a leftover: it has exited, and only waits for its parent (or, once that
-    parent is gone, init or launchd) to reap it (bugs/2026-11-21-orphan-trial-test-saw-a-dying-
-    worker.md: a killed xdist worker awaiting its reaper was named as left running).
+    A zombie is never a leftover: it has exited, and only waits for its parent (or, once that parent
+    is gone, init or launchd) to reap it (bugs/2026-11-21-orphan-trial-test-saw-a-dying-worker.md: a
+    killed xdist worker awaiting its reaper was named as left running).
 
     Args:
         processes: Every process (``parse_process_listing``).

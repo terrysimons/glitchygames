@@ -4144,15 +4144,15 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # frame's scene dt before dt_tick
         self._game_time_seconds: float = 0.0
         self._start_with_no_takeover()
-        # What this frame's present sends to the window (SceneManager._update_display): None
-        # sends the whole screen (a scene drawing outside its sprites sets it every frame: Brave
+        # What this frame's present sends to the window (SceneManager._update_display): None sends
+        # the whole screen (a scene drawing outside its sprites sets it every frame: Brave
         # Adventurer's parallax and pits, Drawing Fire's world); a list sends those rects, and an
         # empty list means nothing changed. Every window the engine opens is SCALED and the
-        # browser's canvas presents the whole surface on any update, so this decides only which
-        # call is made, never the window's cost
+        # browser's canvas presents the whole surface on any update, so this decides only which call
+        # is made, never the window's cost
         # (bugs/2026-11-21-a-resumed-scene-presents-only-its-dirty-rects.md). It never excuses the
-        # drawing: a sprite changed without a dirty
-        # mark is stale on the surface either way (glitchygames.testing.full_repaint)
+        # drawing: a sprite changed without a dirty mark is stale on the surface
+        # either way (glitchygames.testing.full_repaint)
         self.rects = None
         # Assigned from display_surface() itself, then checked: the type checkers infer the
         # attribute's type from this assignment, and it stays Surface | None as before the assert
@@ -4775,8 +4775,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
     # A pad plugged in, unplugged or remapped arrives whatever the game does, as an audio device
     # does, so a game that ignores it never fails, even under --no-unhandled-events. A game learns
-    # of devices through on_input_device_added / on_input_device_removed, which follow the
-    # engine's registry (input_devices), also across a pause
+    # of devices through on_input_device_added / on_input_device_removed, which follow the engine's
+    # registry (input_devices), also across a pause
     # (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md). A game that wants the
     # raw event overrides these.
 

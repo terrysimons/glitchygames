@@ -128,8 +128,9 @@ _CODE_DIRS = [
     'tests',
     # The browser page's own modules, copied into each bundle (the owner, 2026-12-08)
     'browser',
-    # The website's CDK app and publisher: its own uv project (docs/specs/2026-10-27-glitchy-games-
-    # website-design.md), formatted and linted by the same ruff rules
+    # The website's CDK app and publisher: its own uv project
+    # (docs/specs/2026-10-27-glitchy-games-website-design.md), formatted and linted by the same ruff
+    # rules
     'infra',
 ]
 # The source packages vulture and bandit scan: the engine's and each workspace member's (every
@@ -3089,18 +3090,17 @@ class _DifferingTests:
 # NATIVE_CONFIGURATIONS; the noxfile cannot import it, CI's nox lacks the project's packages)
 _NATIVE_CONFIGURATION_NAMES = ('cocoa', 'windows', 'wayland', 'x11')
 # A test on the native run that takes longer than this fails (pytest-timeout, the thread method).
-# Native runs only, never CI or a plain pytest: on 2026-11-20 a hung
-# pygame.mixer.init (SDL's audio thread crashed and pygame-ce's parachute handler spun on it,
-# #252) held the native run until it was killed by hand. A crash now fails at once; this limit
-# still catches a hang that is not a crash. It is longer than any test's own wait on a child
-# (300 s at most; tests/test_per_test_limit.py checks it), so under load a test's own timeout,
-# which stops and reaps its child, fires first: at 120 s, at a load average of 176, the limit
-# ended a test waiting on its Mr. Muncher replay, as
-# bugs/2026-11-20-process-stop-tests-failed-under-load.md records. The thread method ends the
-# worker process (xdist reports the crash and
-# replaces the worker) where the signal method would not interrupt a call stuck inside a C
-# library. `os._exit` runs no fixture teardown, so tests/per_test_limit.py kills and reaps the
-# test's children first (it left them running: reproduced 2026-11-22; the bug record
+# Native runs only, never CI or a plain pytest: on 2026-11-20 a hung pygame.mixer.init (SDL's audio
+# thread crashed and pygame-ce's parachute handler spun on it, #252) held the native run until it
+# was killed by hand. A crash now fails at once; this limit still catches a hang that is not a
+# crash. It is longer than any test's own wait on a child (300 s at most;
+# tests/test_per_test_limit.py checks it), so under load a test's own timeout, which stops and reaps
+# its child, fires first: at 120 s, at a load average of 176, the limit ended a test waiting on its
+# Mr. Muncher replay, as bugs/2026-11-20-process-stop-tests-failed-under-load.md records. The thread
+# method ends the worker process (xdist reports the crash and replaces the worker) where the signal
+# method would not interrupt a call stuck inside a C library. `os._exit` runs no fixture teardown,
+# so tests/per_test_limit.py kills and reaps the test's children first (it left them running:
+# reproduced 2026-11-22; the bug record
 # bugs/2026-11-20-native-run-burned-two-hours-on-a-broken-coreaudio.md)
 _NATIVE_RUN_TIMEOUT_SECONDS = 360
 # Ten seconds before that, faulthandler (pytest's faulthandler_timeout) writes every thread's
@@ -3701,10 +3701,10 @@ def performance_test(session: nox.Session) -> None:
     """Run performance benchmarks; pass or fail, saving nothing into the repository.
 
     The results table goes to the log only. ``--benchmark-save`` wrote a run into the tracked
-    ``.benchmarks/`` on every run, which nothing reads (plans/2026-11-04-performance-page-
-    comparison.md, Step 3; the owner, 2026-11-23: no file a benchmark writes may get committed).
-    The font cache fill comes first (``_fill_font_cache``): the benchmarks run under the harness,
-    which reads the folder it fills.
+    ``.benchmarks/`` on every run, which nothing reads
+    (plans/2026-11-04-performance-page-comparison.md, Step 3; the owner, 2026-11-23: no file a
+    benchmark writes may get committed). The font cache fill comes first (``_fill_font_cache``): the
+    benchmarks run under the harness, which reads the folder it fills.
     """
     _install_from_lockfile(session)
     if not _fill_font_cache(session):
@@ -4087,10 +4087,11 @@ def infra_deploy(session: nox.Session) -> None:
     """Deploy the website's stacks (cdk deploy) from the owner's Mac, with admin credentials.
 
     Deploy GlitchyGamesDnsZones first and set its name servers at Namecheap: the other stacks'
-    certificates validate through those zones (docs/specs/2026-10-27-glitchy-games-website-
-    design.md, Manual steps). A change that widens IAM permissions asks for approval first.
-    A named stack also deploys the stacks it depends on, unless ``--exclusively`` follows it.
-    Every CDK command needs GLITCHYGAMES_AWS_ACCOUNT_ID, as infra-diff says.
+    certificates validate through those zones
+    (docs/specs/2026-10-27-glitchy-games-website-design.md, Manual steps). A change that widens IAM
+    permissions asks for approval first. A named stack also deploys the stacks it depends on, unless
+    ``--exclusively`` follows it. Every CDK command needs GLITCHYGAMES_AWS_ACCOUNT_ID, as infra-diff
+    says.
 
     Usage (GLITCHYGAMES_AWS_ACCOUNT_ID and GLITCHY_SITE_BUDGET_EMAIL set):
         nox -s infra-deploy -- GlitchyGamesDnsZones

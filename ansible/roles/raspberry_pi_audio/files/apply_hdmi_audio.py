@@ -2,8 +2,9 @@
 """Bring a PipeWire session's HDMI outputs to a volume, unmuted, with an HDMI default.
 
 Run as the session's user, with its XDG_RUNTIME_DIR (ansible/roles/raspberry_pi_audio, the Ubuntu
-Raspberry Pi 5s). It is the owner's HDMI audio procedure (plans/2026-11-04-raspberry-pi-ci-
-runner.md, "HDMI audio on the Ubuntu Pi 5s"), steps 4 to 6, done by a script:
+Raspberry Pi 5s). It is the owner's HDMI audio procedure
+(plans/2026-11-04-raspberry-pi-ci-runner.md, "HDMI audio on the Ubuntu Pi 5s"), steps 4 to 6, done
+by a script:
 
 - Each HDMI port is an ALSA card named ``vc4hdmi<N>`` (``aplay -l``), seen in ``pw-dump`` as an
   Audio/Device whose ``alsa.id`` is that name, and its output as an Audio/Sink carrying the same

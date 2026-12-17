@@ -1098,10 +1098,10 @@ HELD_INPUT_KINDS = [
 class TestInputChangedWhileThePauseScreenIsUp:
     """After the pause screen the game's held input is the devices' real state.
 
-    The pause screen takes every event while it is active; the paused game, still set up
-    behind it, gets what changed meanwhile as it is handed back, before its next frame: releases,
-    the latest stick and hat values (bugs/2026-12-13-input-changed-during-the-pause-screen-is-
-    lost.md; these were strict xfails until the fix).
+    The pause screen takes every event while it is active; the paused game, still set up behind it,
+    gets what changed meanwhile as it is handed back, before its next frame: releases, the latest
+    stick and hat values (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md; these
+    were strict xfails until the fix).
     """
 
     @pytest.mark.draws_frames
