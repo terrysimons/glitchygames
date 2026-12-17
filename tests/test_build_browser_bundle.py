@@ -1505,6 +1505,9 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     'glitchygames.process:start_command': UnreachedStart(
         calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
     ),
+    'glitchygames.process:_start_the_watcher': UnreachedStart(
+        calls=('subprocess.Popen',), gate='start_command only: its callers are listed here'
+    ),
     'glitchygames.process:_list_group': UnreachedStart(
         calls=('subprocess.run',), gate='stopping a started child: nothing is started on a page'
     ),
