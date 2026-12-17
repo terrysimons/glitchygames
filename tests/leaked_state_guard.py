@@ -74,8 +74,9 @@ THREAD_GRACE_SECONDS = 5.0 if sys.platform == 'win32' else 0.5
 # Engine threads waited for until they end, bounded only by HANG_BACKSTOP_SECONDS: their stop is
 # asked in the test's teardown, and each blocking step they take is bounded, so one still running
 # at the check is slow, not leaked, unless it never ends. A grace would be a wall-clock deadline
-# failing a healthy run as a leak (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-
-# alive.md). The AI console's threads are not here: its stop never waits for them, by design
+# failing a healthy run as a leak
+# (bugs/2026-12-11-ai-link-stop-reported-stopped-with-its-thread-alive.md). The AI console's threads
+# are not here: its stop never waits for them, by design
 WAITED_FOR_THREAD_NAMES = frozenset({ai_link.THREAD_NAME})
 # How long a thread in WAITED_FOR_THREAD_NAMES may take to end before the test fails as hung:
 # longer than any one of its steps (the control script's 60 s timeout is the longest)

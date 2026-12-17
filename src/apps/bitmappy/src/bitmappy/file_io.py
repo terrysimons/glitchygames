@@ -372,8 +372,8 @@ class FileIOManager:
         if not self._load_sprite_into_canvas(canvas_sprite, toml_path):
             # The canvas has shown why, and a file it refused left it as it was: nothing more
             # runs, or the kept sprite's first frame would be copied into the canvas's pixel
-            # list, whichever frame is shown, as bugs/2026-12-16-a-refused-dropped-sprite-file-
-            # carries-on.md records
+            # list, whichever frame is shown, as
+            # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
             return
         self._transfer_loaded_sprite_pixels(canvas_sprite)
         self._finalize_sprite_load(canvas_sprite)

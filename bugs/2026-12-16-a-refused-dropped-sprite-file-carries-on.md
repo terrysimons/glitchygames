@@ -40,23 +40,45 @@
     taken as loaded.
   - A picture a film strip can't read is shown through the canvas's `report_load_failure`, the one
     reporter of a failed load (`film_strip_sprite.py`).
+  - A load that fails late no longer notes the canvas as saved (found in review): it did, in the
+    load's `finally`, so a quit after it asked nothing and earlier unsaved painting was lost
+    without a word. Undo is still cleared either way, as its comment says.
+  - Comments wrapped the bug path at a hyphen, so a search for it missed them; they, and 10 older
+    ones across the repository, now break the line before the path, and
+    `tests/test_split_reference_path_guard.py` fails a comment that cuts a `bugs/` or `plans/`
+    path (it finds all 12 on the tree before this fix).
 - **Tests**: `TestARefusedFileChangesNothing` (`test_bitmappy_file_io.py`; the invariant over the
   canvas drop, the Load dialog, the browser's picker, a drop on a frame and off the frames and
   `--file`, with five refused sprite files and three refused pictures: everything above is
   unchanged, the pixel list is the frame shown, and the error names the file; and its other side,
   a file that loads),
   `test_a_load_the_canvas_refuses_goes_no_further` (`TestLoadConvertedSprite`), the load's answer
-  (`TestOnLoadFileEvent`, `test_bitmappy_on_load_file_event.py`) and
+  (`TestOnLoadFileEvent`, `test_bitmappy_on_load_file_event.py`, with
+  `test_a_load_that_fails_late_leaves_unsaved_work_unsaved` for each of the three late steps) and
   `test_an_answer_whose_load_fails_late_is_not_taken_as_loaded` (`TestAnAnswerTheCanvasRefuses`).
+  The invariant compares the undo and redo history step by step (and redoes and undoes after the
+  refusal), a copy of the AI conversation, and pictures through the browser's picker and `--file`
+  too; its other side fails when a load that worked answers False.
 - **Defect class**: a caller of a load that fails quietly goes on without asking whether it
   loaded. Swept: every caller of `on_load_file_event` (the drop, the AI answer: fixed; the Load
   dialog, the browser's picker, `--file`: do nothing after it), `convert_png_to_bitmappy`'s two
   callers (both check), and the film strip's picture conversion (fixed).
 - **Known limits**:
-  - A load that fails late (after the canvas took the file's sprite) leaves the canvas with that
-    sprite part set up: it is reported and not taken as loaded, but the earlier sprite is not put
-    back. Every refusal a file's content can cause happens before the canvas takes it; a late
-    failure is a bug of the editor's own (reached in the tests only by planting one).
+  - A load that fails late (after the canvas took the file's sprite) leaves the editor
+    inconsistent: it is reported, not taken as loaded, and a quit asks, but the earlier sprite is
+    not put back. Measured in review, with a failure planted in each step: in
+    `_setup_animation_state` the canvas's current animation is one the new sprite lacks, so
+    reading the shown frame raises KeyError; in `_update_ui_components` the film strips are the
+    old sprite's; in `_finalize_sprite_loading` the strips are new but the pixel list is not the
+    frame shown. Every refusal a file's content can cause happens before the canvas takes it
+    (the review tried an empty first animation, 4000x1, 1x4000, mixed frame sizes, a larger second
+    animation and ragged rows: all load); a late failure is a bug of the editor's own. The way
+    forward is a transaction (plans/future-work.md).
+  - A picture a film strip can't read still answers the drop as not taken, so the drop goes on
+    to the canvas, harmless while the mouse is not over it. Answering "refused" would change
+    three tests' expectations (`test_unreadable_image_is_not_dropped`,
+    `test_replace_fails_when_the_image_cannot_be_converted`,
+    `test_insert_fails_when_the_image_cannot_be_converted`): the owner's call.
   - A sprite too large to fit the canvas area is not refused: a 40000x1 sprite loads into a canvas
     wider than the window. The New dialog refuses sizes that don't fit (BUGS.md #176), the load
     does not, and a sprite of 128 or more each way is drawn at 2 screen pixels per pixel whatever

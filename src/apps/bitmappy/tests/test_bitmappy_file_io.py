@@ -7,6 +7,7 @@ first frame into the canvas.
 
 from __future__ import annotations
 
+import copy
 import logging
 import tomllib
 from itertools import starmap
@@ -815,6 +816,10 @@ REFUSED_PICTURES = {
     'png cut off in its header': b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00',
 }
 
+# The paint the invariant's editor holds: a step kept, and a step undone (so one to redo)
+PAINTED = (200, 0, 0)
+PAINTED_THEN_UNDONE = (0, 0, 200)
+
 # What each way logs for a refused sprite file and for a refused picture
 _CANVAS_REFUSES = (
     'ERROR',
@@ -882,6 +887,7 @@ def _refused_file_cases():
     picture_ways = {
         'canvas drop': (_drop_on_the_canvas, [_CONVERSION_FAILS, _DROP_CONVERSION_FAILS]),
         'load dialog': (_open_with_the_load_dialog, [_CONVERSION_FAILS, _CANVAS_REFUSES]),
+        'browser open': (_open_from_the_browser, [_CONVERSION_FAILS, _CANVAS_REFUSES]),
         'frame drop': (_drop_on_a_frame, [_STRIP_CONVERSION_FAILS]),
         'film strip drop': (_drop_on_the_film_strip, [_STRIP_CONVERSION_FAILS]),
     }
@@ -917,24 +923,33 @@ def _what_the_editor_holds(editor: UndoingEditor, *, saved: Path) -> dict[str, o
     """Everything a refused file must leave as it was.
 
     Returns:
-        dict[str, object]: Each by name: the sprite, what Save writes, the undo steps, the
-        canvas's own pixel list (an AI request reads it), the picture on the screen, the frame
-        shown, whether a quit would ask, the AI conversation and the text box.
+        dict[str, object]: Each by name: the sprite, what Save writes, the undo and redo
+        history (its steps themselves and their order), the canvas's own pixel list (an AI
+        request reads it), the picture on the screen, the frame shown, whether a quit would ask
+        and the AI conversation (copied, so a change made in place shows).
 
     """
     scene = editor.scene
     canvas = scene.canvas
+    undo_redo = scene.undo_redo_manager
     unsaved_changes = scene.has_unsaved_changes()
     canvas.on_save_file_event(str(saved))
     return {
         'sprite': canvas.animated_sprite,
         'saved file': saved.read_bytes(),
-        'undo steps': editor.undo_steps(),
+        'undo and redo history': (
+            list(undo_redo.undo_stack),
+            list(undo_redo.redo_stack),
+            {frame: list(steps) for frame, steps in undo_redo.frame_undo_stacks.items()},
+            {frame: list(steps) for frame, steps in undo_redo.frame_redo_stacks.items()},
+            list(undo_redo.undo_timeline),
+            list(undo_redo.redo_timeline),
+        ),
         'pixel list': list(canvas.pixels),
         'picture': editor.canvas_screen_digest(),
         'frame shown': (scene.selected_animation, scene.selected_frame),
         'unsaved changes': unsaved_changes,
-        'ai conversation': scene._ai_integration.last_conversation_history,
+        'ai conversation': copy.deepcopy(scene._ai_integration.last_conversation_history),
     }
 
 
@@ -951,7 +966,10 @@ class TestARefusedFileChangesNothing:
     def test_the_editor_holds_what_it_held_and_the_user_is_told(
         self, way, file_name, content, tmp_path
     ):
-        """A painted second frame is shown; the refused file leaves all of it, and is named."""
+        """A painted second frame is shown; the refused file leaves all of it, and is named.
+
+        Its history has a step to undo and one to redo, and both still work afterwards.
+        """
         refused = tmp_path / file_name
         refused.write_bytes(content)
         saved = tmp_path / 'saved.toml'
@@ -963,7 +981,9 @@ class TestARefusedFileChangesNothing:
             editor.scene.load_opened_file(saved)
             editor.settle()
             editor.click_frame(animation='strip_1', frame=1)
-            editor.paint(x=3, y=3, color=(200, 0, 0))
+            editor.paint(x=3, y=3, color=PAINTED)
+            editor.paint(x=4, y=4, color=PAINTED_THEN_UNDONE)
+            editor.press_with_control(pygame.K_z)
             editor.scene._ai_integration.last_conversation_history = [
                 {'role': 'user', 'content': 'a red ball'}
             ]
@@ -976,20 +996,45 @@ class TestARefusedFileChangesNothing:
             assert after == before
             # The pixel list is the frame shown, as every edit and AI request takes it to be
             assert after['pixel list'] == _shown_frame_pixels(editor)
+            # The history still works on the sprite: redo, then undo both steps
+            editor.press_with_control(pygame.K_y)
+            assert editor.pixel_at(x=4, y=4) == PAINTED_THEN_UNDONE
+            editor.press_with_control(pygame.K_z)
+            editor.press_with_control(pygame.K_z)
+            assert editor.pixel_at(x=3, y=3) != PAINTED
         assert shown.startswith('Error loading sprite: ')
         assert shown.endswith(f'({refused})')
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        'content',
+        ('file_name', 'content'),
         [
-            pytest.param(content, id=kind, marks=pytest.mark.expected_log(*_CANVAS_REFUSES))
-            for kind, content in REFUSED_SPRITE_FILES.items()
+            *(
+                pytest.param(
+                    'refused.toml',
+                    content,
+                    id=kind,
+                    marks=pytest.mark.expected_log(*_CANVAS_REFUSES),
+                )
+                for kind, content in REFUSED_SPRITE_FILES.items()
+            ),
+            *(
+                pytest.param(
+                    'refused.png',
+                    content,
+                    id=kind,
+                    marks=[
+                        pytest.mark.expected_log(*_CONVERSION_FAILS),
+                        pytest.mark.expected_log(*_CANVAS_REFUSES),
+                    ],
+                )
+                for kind, content in REFUSED_PICTURES.items()
+            ),
         ],
     )
-    def test_a_refused_file_at_start_leaves_the_start_canvas(self, content, tmp_path):
+    def test_a_refused_file_at_start_leaves_the_start_canvas(self, file_name, content, tmp_path):
         """--file naming a refused file: the editor starts as it does with no file, and says why."""
-        refused = tmp_path / 'refused.toml'
+        refused = tmp_path / file_name
         refused.write_bytes(content)
         saved = tmp_path / 'saved.toml'
         with running_editor_manager() as manager:
@@ -1009,16 +1054,23 @@ class TestARefusedFileChangesNothing:
         assert shown.endswith(f'({refused})')
 
     @pytest.mark.draws_frames
-    def test_a_dropped_file_that_loads_shows_its_frame_in_the_pixel_list(self, tmp_path):
-        """The other side: a file that loads is the canvas's sprite, its pixel list its frame."""
+    def test_a_dropped_file_that_loads_shows_its_frame_in_the_pixel_list(self, tmp_path, mocker):
+        """The other side: a file that loads is the canvas's sprite, its pixel list its frame.
+
+        And the canvas says it loaded: a load that answered False even when it worked would
+        leave a good drop half done.
+        """
         dropped = tmp_path / 'dropped.toml'
         dropped.write_text(_READABLE_SPRITE_TEXT, encoding='utf-8')
         with running_editor_manager() as manager:
             editor = UndoingEditor(manager)
             editor.settle()
+            loads = mocker.spy(type(editor.scene.canvas), 'on_load_file_event')
 
             _drop_on_the_canvas(editor, dropped)
 
+            assert loads.call_count == 1
+            assert loads.spy_return is True
             canvas = editor.scene.canvas
             assert canvas.animated_sprite.name == 'x'
             assert list(canvas.pixels) == _shown_frame_pixels(editor) == [(9, 9, 9, 255)]

@@ -1012,8 +1012,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         # A frame built from a surface keeps no pixel list: its image is its pixels, and
         # rebuilding it from the empty list would erase it to the key (a drag write past the end
-        # of a smaller frame leaves it so; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-
-        # list-erased-it.md)
+        # of a smaller frame leaves it so;
+        # bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md)
         if not frame.pixels:
             return
         # A new surface of the frame's own, built as a loaded frame's is, so it draws exactly
@@ -1412,7 +1412,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         Returns:
             bool: True once the file's sprite is the canvas's, wholly set up; False when the load
-            failed and the user was shown why.
+            failed and the user was shown why. Only the load errors are caught (OSError,
+            ValueError, KeyError, TypeError, AttributeError, pygame.error): any other error
+            propagates and gives no answer, as a RuntimeError from a canvas with no screen
+            (``_resize_canvas_to_sprite_size``), an IndexError or a ZeroDivisionError would.
 
         """
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
@@ -1480,6 +1483,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.end_panning()
 
         self._loading_sprite = True
+        finished = False
         try:
             # Check if canvas needs resizing and resize if necessary
             self._check_and_resize_canvas(loaded_sprite)
@@ -1492,6 +1496,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
             # Finalize the loading process
             self._finalize_sprite_loading(loaded_sprite, filename)
+            finished = True
         finally:
             self._loading_sprite = False
             # The undo history belongs to the previous sprite: its steps (keyed by animation
@@ -1500,8 +1505,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # go too, and whenever the sprite was replaced, even if a later step failed.
             if self.parent_scene:
                 self.parent_scene.start_new_undo_history()
-                # A file of the user's: the loaded sprite is what it holds, nothing to save yet
-                if counts_as_saved:
+                # A file of the user's: the loaded sprite is what it holds, nothing to save yet.
+                # Only a load that finished: one that failed late holds neither the file nor
+                # the earlier work, so a quit must still ask, as
+                # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
+                if counts_as_saved and finished:
                     self.parent_scene.remember_content_as_saved()
 
     def _show_load_message(self, message: str) -> None:

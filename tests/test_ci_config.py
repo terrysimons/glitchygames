@@ -5248,8 +5248,9 @@ def test_the_site_deploy_publishes_mains_latest_commit():
     assert definition.index('- checkout') < move < publish
 
 
-# --- the font cache the tests read (decision 14 of plans/2026-12-06-font-library-3-fetcher-and-
-# cache-tools.md, Task 18): filled before the tests, kept by CircleCI, read-only to the suite
+# --- the font cache the tests read (decision 14 of
+# plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md, Task 18): filled before the tests,
+# kept by CircleCI, read-only to the suite
 
 FONT_CACHE_FILL = ('glitchygames', 'font-cache-fill')
 # What the save's key is the checksum of: what the folder holds after a fill that succeeded

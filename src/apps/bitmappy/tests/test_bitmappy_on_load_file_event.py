@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
@@ -364,6 +365,43 @@ class TestOnLoadFileEvent:
         assert ' '.join(self.scene.debug_text.text.split()) == (
             f'Error loading sprite: planted ({sprite_file})'
         )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'failing_step',
+        ['_setup_animation_state', '_update_ui_components', '_finalize_sprite_loading'],
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_load_that_fails_late_leaves_unsaved_work_unsaved(
+        self, failing_step, tmp_path, mocker
+    ):
+        """Painting not saved, then a load that fails late: a quit still asks.
+
+        The load used to note the canvas as saved even when it failed, so the painting was lost
+        without a word (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md).
+        """
+        sprite_file = self._write_sprite_file(
+            directory=tmp_path,
+            file_name='late.toml',
+            content=sprite_file_content(
+                sprite_name='late', animations={'idle': [BORDERED_FRAME_ROWS]}
+            ),
+        )
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.paint(x=3, y=3, color=(200, 0, 0))
+            assert editor.scene.has_unsaved_changes()
+            mocker.patch.object(
+                type(editor.scene.canvas), failing_step, side_effect=ValueError('planted')
+            )
+
+            assert editor.scene.canvas.on_load_file_event(sprite_file) is False
+            editor.settle()
+
+            assert editor.scene.has_unsaved_changes()
 
     def test_canvas_resize_on_different_dimensions(self, tmp_path):
         """A 10x10 sprite resizes the 32x32 canvas to 10x10 and fills it with the frame."""

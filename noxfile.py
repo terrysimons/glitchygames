@@ -1447,6 +1447,9 @@ MARKDOWN_NAMED_BUT_NOT_READ_TEST_FILES = {
     'tests/test_pinned_font_licenses_attributes.py': (
         'names COPYRIGHT.md as a tool-written license path; reads no repository Markdown'
     ),
+    'tests/test_split_reference_path_guard.py': (
+        'names bug records only as sample comments and in its docstring; scans Python comments'
+    ),
 }
 
 
@@ -3092,8 +3095,9 @@ _NATIVE_CONFIGURATION_NAMES = ('cocoa', 'windows', 'wayland', 'x11')
 # still catches a hang that is not a crash. It is longer than any test's own wait on a child
 # (300 s at most; tests/test_per_test_limit.py checks it), so under load a test's own timeout,
 # which stops and reaps its child, fires first: at 120 s, at a load average of 176, the limit
-# ended a test waiting on its Mr. Muncher replay (bugs/2026-11-20-process-stop-tests-failed-
-# under-load.md). The thread method ends the worker process (xdist reports the crash and
+# ended a test waiting on its Mr. Muncher replay, as
+# bugs/2026-11-20-process-stop-tests-failed-under-load.md records. The thread method ends the
+# worker process (xdist reports the crash and
 # replaces the worker) where the signal method would not interrupt a call stuck inside a C
 # library. `os._exit` runs no fixture teardown, so tests/per_test_limit.py kills and reaps the
 # test's children first (it left them running: reproduced 2026-11-22; the bug record
