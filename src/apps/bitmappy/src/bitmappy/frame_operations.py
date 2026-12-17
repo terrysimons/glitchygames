@@ -1,8 +1,7 @@
 """Frame operations for the Bitmappy editor.
 
-Handles frame copy/paste, canvas panning, pixel change submission,
-and single-click timer logic. Extracted from BitmapEditorScene to reduce
-class complexity.
+Handles frame copy/paste, canvas panning and pixel change submission. Extracted from
+BitmapEditorScene to reduce class complexity.
 """
 
 from __future__ import annotations
@@ -10,11 +9,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from glitchygames import clock
-
-from .constants import (
-    PIXEL_CHANGE_DEBOUNCE_SECONDS,
-)
 from .history.commands import CanvasPanCommand, FramePasteCommand
 
 if TYPE_CHECKING:
@@ -30,8 +24,7 @@ FRAME_OPERATIONS_LOG.addHandler(logging.NullHandler())
 class FrameOperationManager:
     """Manages frame operations for the Bitmappy editor.
 
-    Handles frame copy/paste, canvas panning, pixel change
-    submission, and single-click debounce timing. Operates on editor
+    Handles frame copy/paste, canvas panning and pixel change submission. Operates on editor
     state via the editor reference passed at construction time.
     """
 
@@ -210,7 +203,14 @@ class FrameOperationManager:
     # ──────────────────────────────────────────────────────────────────────
 
     def submit_pixel_changes_if_ready(self) -> None:
-        """Submit collected pixel changes if they're ready (single click or drag ended)."""
+        """Submit the collected pixel changes as one undo step: the stroke has ended.
+
+        Called at the left button's release (the editor's release handler, and the canvas's drag
+        end), the only place a click or stroke ends, so one press to its release is one step,
+        however long it is held. A timer once also submitted a lone pending pixel 0.1 s after
+        the press, with the button still down, which split every stroke longer than that in two
+        (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        """
         # Convert dict to list format for submission (dict is used for efficient O(1) deduplication
         # during drag)
         # The dict is the only collection: every painter (canvas_interfaces, the canvas's drag)
@@ -232,17 +232,3 @@ class FrameOperationManager:
                 canvas.current_animation,
                 canvas.current_frame,
             )
-
-    def check_single_click_timer(self) -> None:
-        """Check if we should submit a single click based on timer."""
-        pixel_count = len(self.editor.current_pixel_changes_dict)
-
-        # When the first pixel changed (frame clock), or None; compared with 'is not None'
-        # because the frame clock reads 0.0 until the first frame closes
-        pixel_change_timer = self.editor.pixel_change_timer
-        if pixel_count == 1 and pixel_change_timer is not None:  # Only for single pixels
-            current_time = clock.frame_clock_seconds()
-            # If more than 0.1 seconds have passed since the first pixel change, submit it
-            if current_time - pixel_change_timer > PIXEL_CHANGE_DEBOUNCE_SECONDS:
-                self.submit_pixel_changes_if_ready()
-                self.editor.pixel_change_timer = None

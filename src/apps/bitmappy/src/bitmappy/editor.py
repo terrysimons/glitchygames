@@ -113,7 +113,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     canvas_operation_tracker: CanvasOperationTracker
     film_strip_operation_tracker: FilmStripOperationTracker
     controller_position_operation_tracker: ControllerPositionOperationTracker
-    pixel_change_timer: float | None
     applying_undo_redo: bool
     # See selection_not_recorded
     selection_recording_paused: bool
@@ -972,9 +971,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Update continuous canvas movements
         self.controller_handler.update_continuous_movements()
 
-        # Check for single click timer
-        self._frame_operations.check_single_click_timer()
-
         # Check for AI responses
         self._ai_integration.check_responses()
 
@@ -1387,7 +1383,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self.undo_redo_manager.clear_history()
         self.current_pixel_changes_dict.clear()
-        self.pixel_change_timer = None
         self.log.debug('Started a new undo history')
 
     def _finish_pan_gesture_in_progress(self) -> None:

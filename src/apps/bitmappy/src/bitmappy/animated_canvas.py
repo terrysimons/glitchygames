@@ -886,8 +886,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """Ask for the canvas to be repainted in this frame, once, however many times it is asked.
 
         Marks the canvas and notes the request. Asked before the canvas updates (from an event),
-        its update() repaints it; asked after (the editor's late steps: controller moves, the
-        click timer, AI responses), the editor's last step of the frame does
+        its update() repaints it; asked after (the editor's late steps: controller moves and
+        AI responses), the editor's last step of the frame does
         (repaint_if_requested). Either way the change reaches the screen in its own frame.
         """
         self._repaint_requested = True

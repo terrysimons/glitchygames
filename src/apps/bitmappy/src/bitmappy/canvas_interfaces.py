@@ -14,7 +14,6 @@ import pygame
 from pydantic import BaseModel
 
 # Import the default file format constant
-from glitchygames import clock
 from glitchygames.checks import required
 from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
@@ -493,11 +492,6 @@ class AnimatedCanvasInterface:
         # Only log debug info occasionally to reduce overhead
         if len(pixel_changes_dict) % 100 == 0:
             LOG.debug('Canvas interface pixel changes: %s unique pixels', len(pixel_changes_dict))
-
-        # Start a timer for single clicks (if this is the first pixel)
-        if len(pixel_changes_dict) == 1:
-            parent_scene.pixel_change_timer = clock.frame_clock_seconds()
-            LOG.debug('Canvas interface started pixel change timer for single click')
 
     def _update_frame_pixel_data(
         self,

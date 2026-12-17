@@ -168,7 +168,6 @@ def _setup_editor_state(editor, mocker):
     editor.current_pixel_changes_dict = {}
     editor.applying_undo_redo = False
     editor.selection_recording_paused = False
-    editor.pixel_change_timer = None
 
     editor.controller_handler = ControllerEventHandler(editor)
     # Controller handler code references self.editor.* for state
@@ -1010,38 +1009,6 @@ class TestSynchronizeCanvasState:
         assert widget.current_animation == animation
         assert widget.current_frame == 0
         assert widget.force_redraw is True
-
-
-class TestSingleClickTimer:
-    """Tests for FrameOperationManager.check_single_click_timer (frame-clock debounce)."""
-
-    def test_click_on_the_first_frame_is_submitted_after_the_debounce(self, mock_editor, mocker):
-        """A timer started while the frame clock still reads 0.0 is a real timer, not 'unset'."""
-        from bitmappy.constants import PIXEL_CHANGE_DEBOUNCE_SECONDS
-        from glitchygames import sources
-
-        frame_operations = mock_editor._frame_operations
-        submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
-        mock_editor.pixel_change_timer = 0.0
-
-        sources.advance_frame_clock(seconds=PIXEL_CHANGE_DEBOUNCE_SECONDS * 2)
-        frame_operations.check_single_click_timer()
-
-        submit.assert_called_once_with()
-        assert mock_editor.pixel_change_timer is None
-
-    def test_click_is_held_until_the_debounce_passes(self, mock_editor, mocker):
-        """Within the debounce the single pixel waits (it may become a drag)."""
-        frame_operations = mock_editor._frame_operations
-        submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
-        mock_editor.pixel_change_timer = 0.0
-
-        frame_operations.check_single_click_timer()
-
-        submit.assert_not_called()
-        assert mock_editor.pixel_change_timer == 0.0
 
 
 def _post_and_run_frame(editor: UndoingEditor, event: pygame.event.Event) -> None:
@@ -3151,7 +3118,7 @@ class TestSceneLifecycleAndUpdate:
         mock_editor.canvas.update_animation.assert_called_with(mock_editor.dt)
 
     def test_update_runs_every_per_frame_service(self, mock_editor, mocker):
-        """A scene update animates the canvas and runs the controller, click and AI checks."""
+        """A scene update animates the canvas and runs the controller and AI checks."""
         from glitchygames.scenes.scene import Scene
 
         mocker.patch.object(Scene, 'update')
@@ -3162,7 +3129,6 @@ class TestSceneLifecycleAndUpdate:
         movements = mocker.patch.object(
             mock_editor.controller_handler, 'update_continuous_movements'
         )
-        click_timer = mocker.patch.object(mock_editor._frame_operations, 'check_single_click_timer')
         ai_responses = mocker.patch.object(mock_editor._ai_integration, 'check_responses')
 
         mock_editor.update()
@@ -3170,7 +3136,6 @@ class TestSceneLifecycleAndUpdate:
         update_canvas.assert_called_once()
         adjustments.assert_called_once()
         movements.assert_called_once()
-        click_timer.assert_called_once()
         ai_responses.assert_called_once()
 
     def test_update_animates_the_canvas_once_a_frame(self, mock_editor, mocker):
@@ -4505,7 +4470,7 @@ class TestEveryCanvasChangeRepaintsOnce:
 
     A change made before the canvas updates (an event: a click, undo, redo, a load) is repainted
     by the canvas's own update(); one asked for after it (the editor's late steps: controller
-    moves, the click timer, AI responses) by the editor's last step of the frame. Either way the
+    moves and AI responses) by the editor's last step of the frame. Either way the
     change reaches the screen in its own frame, with one repaint. Read on the screen.
     """
 
