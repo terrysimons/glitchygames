@@ -3,10 +3,11 @@
 Every ``Scene`` subclass in the engine (found by walking the installed package, never listed by
 hand) is opened over a running stand-in game with ``--no-unhandled-events`` on, and is given one
 real event of each type the engine dispatches (``GameEngine.event_handlers``), through the real
-frame loop. None may raise ``UnhandledEventError``: a built-in scene is the engine's own, so a
-game cannot add the handler it lacks (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-
-use.md). A scene ignores an event on purpose by standing on
-``glitchygames.scenes.builtin_scene.BuiltInScene``; there is no allowlist here.
+frame loop. None may raise ``UnhandledEventError``: a built-in scene is the engine's own, so a game
+cannot add the handler it lacks
+(bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md). A scene ignores an event on
+purpose by standing on ``glitchygames.scenes.builtin_scene.BuiltInScene``; there is no allowlist
+here.
 
 A new built-in scene joins on its own and fails ``test_every_built_in_scene_has_an_opener`` until
 it gets an opener below; a new event family joins through the engine's own handler map.

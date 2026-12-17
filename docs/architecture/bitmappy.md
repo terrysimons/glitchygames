@@ -57,7 +57,12 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   either platform, the browser's picker, a dropped file) is shown by one reporter, the canvas's
   `report_load_failure` ("Error loading sprite: why (NAME)"; a missing file: "Error: File not
   found - NAME", the player's name for it, never a path inside the page); whoever caught the
-  failure logs it (the desktop on `game.tools.bitmappy` and `game.tools.bitmappy.file_io`). In a
+  failure logs it (the desktop on `game.tools.bitmappy` and `game.tools.bitmappy.file_io`). A load
+  the canvas refuses changes nothing (the sprite, what Save writes, undo, the canvas's pixel list,
+  the picture), whichever way the file came: `AnimatedCanvasSprite.on_load_file_event` answers
+  whether it finished, and a drop or an AI answer goes no further when it did not; a picture a
+  film strip can't read is shown by the same reporter
+  (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). In a
   browser a Save whose download the page cannot start is shown like a failed save ("Error saving
   NAME: why") and does not count as saved.
 

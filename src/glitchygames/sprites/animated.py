@@ -792,9 +792,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def unlit_frame_surface(self: Self) -> pygame.Surface:
         """Return the current frame's surface as drawn (at scale), unlit, before its look.
 
-        The surface is the sprite's cached one: never change it in place. What image holds
-        depends on when it is read (the frame order: docs/architecture/playback/how-a-frame-
-        runs.md):
+        The surface is the sprite's cached one: never change it in place. What image holds depends
+        on when it is read (the frame order: docs/architecture/playback/how-a-frame-runs.md):
 
         - During frame logic (``dt_tick``, event handlers, ``update()``), image is
           ``unlit_frame_with_look()``: this frame with the sprite's look (``mirrored``, ``tint``,
