@@ -116,6 +116,18 @@ sequenceDiagram
     end
 ```
 
+### The AI worker's process
+
+`AIManager.setup()` starts one worker process (`ai_worker.run_ai_worker_process`), which answers one
+AI request at a time from a queue. It ends in one of two ways:
+
+- **The editor cleans up** (a normal quit, SIGTERM, SIGINT, SIGHUP or an unhandled Python exception):
+  `AIManager.cleanup()` sends it a shutdown message, waits 2 s, then terminates it.
+- **The editor is gone without cleaning up** (a force quit, a segfault): the first thing the worker
+  does is call `glitchygames.process.end_with_the_parent()`, whose daemon thread waits for the editor
+  to end and then ends the worker at once, whatever it is doing. An editor that is only suspended
+  keeps its worker.
+
 ## Class Hierarchy
 
 ### Event dispatch chain (how events reach your scene)
