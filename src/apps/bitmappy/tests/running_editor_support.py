@@ -202,9 +202,12 @@ class RunningEditor:
         """
         pointer_before = pygame.mouse.get_pos()
         pygame.mouse.set_pos(position)
-        self.run_frame(pygame.event.Event(pygame.DROPFILE, file=str(path)))
-        # The hand moves away again: a pointer left over the canvas highlights it
-        pygame.mouse.set_pos(pointer_before)
+        try:
+            self.run_frame(pygame.event.Event(pygame.DROPFILE, file=str(path)))
+        finally:
+            # The hand moves away again, even when the frame raises: a pointer left over the
+            # canvas highlights it
+            pygame.mouse.set_pos(pointer_before)
         self.settle()
 
     def canvas_screen_rgb(self, *, x: int, y: int) -> tuple[int, int, int]:
