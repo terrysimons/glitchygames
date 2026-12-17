@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import write_sprite_of_colored_animations
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
@@ -26,7 +27,6 @@ from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
-from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.frame import SpriteFrame
 from tests.interrupted_writes import cut_writes_short
 
@@ -126,19 +126,6 @@ def _declines(event: events.DropFileEvent) -> bool:
 
     """
     return False
-
-
-def _set_mouse_position(*, position: tuple[int, int]) -> None:
-    """Make the frame's polled mouse position ``position``."""
-    set_current_input(
-        snapshot=InputSnapshot(
-            pressed_scancodes=frozenset(),
-            modifiers=0,
-            mouse_position=position,
-            mouse_buttons=(False, False, False),
-            mouse_focused=True,
-        ),
-    )
 
 
 class FakeMiniView:
@@ -254,42 +241,54 @@ def restore_onion_skinning():
 
 
 class TestOnDropFileEvent:
-    """Test on_drop_file_event routing."""
+    """Test on_drop_file_event routing.
 
+    A file is dropped on the running editor as the player's input, through the engine's frame;
+    spies on the real film strips and canvas read what each was asked.
+    """
+
+    @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy.file_io', 'Could not get file size')
-    def test_missing_file_is_ignored(self, tmp_path):
+    def test_missing_file_is_ignored(self, tmp_path, mocker):
         """A path that cannot be stat'ed stops the drop before any handler runs."""
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            editor.settle()
+            strip_asked = mocker.spy(editor.strip_sprite('strip_1'), 'on_drop_file_event')
 
-        def must_not_be_asked(event: events.DropFileEvent) -> bool:
-            pytest.fail('the film strip was asked about a file that does not exist')
+            editor.drop_file_at(
+                tmp_path / 'missing.png',
+                position=editor.frame_position(animation='strip_1', frame=0),
+            )
 
-        editor = StandInEditor(
-            film_strip_sprites={'strip': StandInStrip(handler=must_not_be_asked)}
-        )
+            # The film strip was never asked about a file that does not exist
+            strip_asked.assert_not_called()
 
-        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=tmp_path / 'missing.png'))
+    @pytest.mark.draws_frames
+    def test_film_strip_that_handles_the_drop_wins(self, tmp_path, mocker):
+        """The first film strip returning True consumes the drop; the canvas is not asked.
 
-    def test_film_strip_that_handles_the_drop_wins(self, tmp_path):
-        """The first film strip returning True consumes the drop; the canvas is not asked."""
-        dropped_file = tmp_path / 'sprite.toml'
-        dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
-        handled_events: list[object] = []
+        The sprite has two animations, so two strips: the drop is on the second, and the first
+        declines it.
+        """
+        dropped_file = _write_png(path=tmp_path / 'frame.png', size=(2, 2), fill=(10, 20, 30))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            editor.scene.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['declines', 'handles']
+                )
+            )
+            editor.settle()
+            declines = mocker.spy(editor.strip_sprite('declines'), 'on_drop_file_event')
+            handles = mocker.spy(editor.strip_sprite('handles'), 'on_drop_file_event')
 
-        def handle(event: events.DropFileEvent) -> bool:
-            handled_events.append(event)
-            return True
+            editor.drop_file_at(
+                dropped_file, position=editor.frame_position(animation='handles', frame=0)
+            )
 
-        editor = StandInEditor(
-            film_strip_sprites={
-                'declines': StandInStrip(handler=_declines),
-                'handles': StandInStrip(handler=handle),
-            },
-        )
-        event = _drop_event(file_path=dropped_file)
-
-        FileIOManager(editor).on_drop_file_event(event)
-
-        assert handled_events == [event]
+            assert declines.spy_return is False
+            handled_events = [call.args[0] for call in handles.call_args_list]
+            assert [event.file for event in handled_events] == [str(dropped_file)]
+            assert handles.spy_return is True
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.file_io', 'Error in film strip drop handler'
@@ -324,96 +323,128 @@ class TestOnDropFileEvent:
 
         assert FileIOManager(editor)._try_film_strip_drop(_drop_event(file_path='x')) is False
 
-    def test_toml_dropped_on_the_canvas_is_loaded(self, tmp_path):
+    @pytest.mark.draws_frames
+    def test_toml_dropped_on_the_canvas_is_loaded(self, tmp_path, mocker):
         """A TOML file dropped over the canvas is loaded into the canvas sprite."""
         dropped_file = tmp_path / 'sprite.toml'
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
-        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
-        editor = StandInEditor(canvas=canvas_sprite)
-        _set_mouse_position(position=(10, 10))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
 
-        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=dropped_file))
+            editor.drop_file_at(dropped_file, position=editor.scene.canvas.rect.center)
 
-        assert canvas_sprite.loaded_paths == [str(dropped_file)]
+            assert canvas_sprite.loaded_paths() == [str(dropped_file)]
 
-    def test_drop_outside_the_canvas_is_ignored(self, tmp_path):
+    @pytest.mark.draws_frames
+    def test_drop_outside_the_canvas_is_ignored(self, tmp_path, mocker):
         """A file dropped away from the canvas loads nothing."""
         dropped_file = tmp_path / 'sprite.toml'
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
-        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
-        editor = StandInEditor(canvas=canvas_sprite)
-        _set_mouse_position(position=(500, 500))
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
 
-        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=dropped_file))
+            editor.drop_file_at(dropped_file, position=editor.empty_place())
 
-        assert canvas_sprite.loaded_paths == []
+            assert canvas_sprite.loaded_paths() == []
 
-    def test_png_dropped_on_the_canvas_is_converted_then_loaded(self, tmp_path):
+    @pytest.mark.draws_frames
+    def test_png_dropped_on_the_canvas_is_converted_then_loaded(self, tmp_path, mocker):
         """A PNG over the canvas is converted to a TOML next to it, which is then loaded."""
         png_path = _write_png(path=tmp_path / 'block.png', size=(2, 2), fill=(10, 20, 30))
-        canvas_sprite = StandInCanvas(
-            rect=pygame.Rect(0, 0, 100, 100), pixels_across=2, pixels_tall=2
-        )
-        editor = StandInEditor(canvas=canvas_sprite)
-        _set_mouse_position(position=(1, 1))
+        with running_editor_with_posted_input(
+            RunningEditor, extra_arguments=['--size', '2x2']
+        ) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
 
-        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=png_path))
+            editor.drop_file_at(png_path, position=editor.scene.canvas.rect.center)
 
-        converted_path = tmp_path / 'block.toml'
-        assert canvas_sprite.loaded_paths == [str(converted_path)]
-        assert tomllib.loads(converted_path.read_text(encoding='utf-8'))['colors'] == {
-            '.': {'red': 10, 'green': 20, 'blue': 30},
-            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
-        }
+            converted_path = tmp_path / 'block.toml'
+            assert canvas_sprite.loaded_paths() == [str(converted_path)]
+            assert tomllib.loads(converted_path.read_text(encoding='utf-8'))['colors'] == {
+                '.': {'red': 10, 'green': 20, 'blue': 30},
+                '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+            }
 
+    @pytest.mark.draws_frames
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
     )
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.file_io', 'Failed to convert PNG to bitmappy format'
     )
-    def test_png_that_fails_to_convert_loads_nothing(self, tmp_path):
+    def test_png_that_fails_to_convert_loads_nothing(self, tmp_path, mocker):
         """A file named .png that is not an image is reported and not loaded."""
         broken_png = tmp_path / 'broken.png'
         broken_png.write_text('not a png', encoding='utf-8')
-        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
-        editor = StandInEditor(canvas=canvas_sprite)
-        _set_mouse_position(position=(1, 1))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
 
-        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=broken_png))
+            editor.drop_file_at(broken_png, position=editor.scene.canvas.rect.center)
 
-        assert canvas_sprite.loaded_paths == []
-        assert not (tmp_path / 'broken.toml').exists()
-        # The player is told, not only the log (it used to be logged only)
-        ((file_name, error),) = canvas_sprite.reported_failures
-        assert file_name == str(broken_png)
-        assert str(error) == 'Failed to convert PNG to bitmappy format'
+            assert canvas_sprite.loaded_paths() == []
+            assert not (tmp_path / 'broken.toml').exists()
+            # The player is told, not only the log (it used to be logged only)
+            ((file_name, error),) = canvas_sprite.reported_failures()
+            assert file_name == str(broken_png)
+            assert str(error) == 'Failed to convert PNG to bitmappy format'
 
+    @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy.file_io', 'Could not get file size')
-    def test_a_dropped_file_that_cannot_be_read_is_reported_to_the_player(self, tmp_path):
+    def test_a_dropped_file_that_cannot_be_read_is_reported_to_the_player(self, tmp_path, mocker):
         """A file gone before it could be read: the canvas reports it, nothing is loaded."""
-        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
-        editor = StandInEditor(canvas=canvas_sprite)
-        _set_mouse_position(position=(1, 1))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
 
-        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=tmp_path / 'gone.toml'))
+            editor.drop_file_at(tmp_path / 'gone.toml', position=editor.scene.canvas.rect.center)
 
-        assert canvas_sprite.loaded_paths == []
-        ((file_name, error),) = canvas_sprite.reported_failures
-        assert file_name == str(tmp_path / 'gone.toml')
-        assert isinstance(error, FileNotFoundError)
+            assert canvas_sprite.loaded_paths() == []
+            ((file_name, error),) = canvas_sprite.reported_failures()
+            assert file_name == str(tmp_path / 'gone.toml')
+            assert isinstance(error, FileNotFoundError)
 
-    def test_unsupported_file_type_is_ignored(self, tmp_path):
+    @pytest.mark.draws_frames
+    def test_unsupported_file_type_is_ignored(self, tmp_path, mocker):
         """A dropped .txt file over the canvas loads nothing."""
         text_file = tmp_path / 'notes.txt'
         text_file.write_text('hello', encoding='utf-8')
-        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
-        editor = StandInEditor(canvas=canvas_sprite)
-        _set_mouse_position(position=(1, 1))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
 
-        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=text_file))
+            editor.drop_file_at(text_file, position=editor.scene.canvas.rect.center)
 
-        assert canvas_sprite.loaded_paths == []
+            assert canvas_sprite.loaded_paths() == []
+
+
+class _WatchedCanvas:
+    """Spies on the running editor's real canvas: the files it was asked to load, and reported."""
+
+    def __init__(self, editor: RunningEditor, mocker) -> None:
+        """Settle the editor, then spy on its canvas's load and its failure report."""
+        editor.settle()
+        canvas = editor.scene.canvas
+        self._loads = mocker.spy(canvas, 'on_load_file_event')
+        self._reports = mocker.spy(canvas, 'report_load_failure')
+
+    def loaded_paths(self) -> list[str]:
+        """The files the canvas was asked to load, in order.
+
+        Returns:
+            list[str]: Their paths.
+
+        """
+        return [str(call.args[0]) for call in self._loads.call_args_list]
+
+    def reported_failures(self) -> list[tuple[str, Exception]]:
+        """The failed loads the canvas reported to the player: (file name, error).
+
+        Returns:
+            list[tuple[str, Exception]]: The reports, in order.
+
+        """
+        return [
+            (call.kwargs['file_name'], call.kwargs['error'])
+            for call in self._reports.call_args_list
+        ]
 
 
 class TestConvertPngToBitmappy:
