@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from glitchygames.output_files import output_refusal, write_text_whole
+from glitchygames.output_files import output_refusal, write_aside_then_replace, write_text_whole
 from tests.interrupted_writes import cut_writes_short
 
 if TYPE_CHECKING:
@@ -44,6 +44,66 @@ class TestOutputRefusal:
     def test_a_directory_is_refused(self, tmp_path: Path) -> None:
         """A directory cannot be an output file: the reason names the path."""
         assert output_refusal(path=tmp_path) == f'{tmp_path} is a directory'
+
+
+class TestWriteAsideWithoutReplacing:
+    """``replace_existing=False`` publishes a new file whole and never replaces a name."""
+
+    @staticmethod
+    def write_text(text: str):
+        """Build a writer of ``text``.
+
+        Returns:
+            A function writing the text to the path it is given.
+        """
+        return lambda aside: aside.write_text(text, encoding='utf-8')
+
+    def test_a_new_name_is_published_and_no_partial_file_is_left(self, tmp_path: Path) -> None:
+        destination = tmp_path / 'new.txt'
+
+        write_aside_then_replace(
+            destination=destination, write=self.write_text('whole\n'), replace_existing=False
+        )
+
+        assert destination.read_text(encoding='utf-8') == 'whole\n'
+        assert [path.name for path in tmp_path.iterdir()] == ['new.txt']
+
+    def test_a_name_taken_raises_and_keeps_the_file_and_leaves_no_partial_file(
+        self, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'taken.txt'
+        destination.write_text('mine\n', encoding='utf-8')
+
+        with pytest.raises(FileExistsError):
+            write_aside_then_replace(
+                destination=destination, write=self.write_text('new\n'), replace_existing=False
+            )
+
+        assert destination.read_text(encoding='utf-8') == 'mine\n'
+        assert [path.name for path in tmp_path.iterdir()] == ['taken.txt']
+
+    def test_a_file_system_that_cannot_link_fails_and_never_replaces(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'taken.txt'
+        destination.write_text('mine\n', encoding='utf-8')
+        mocker.patch('glitchygames.output_files.os.link', side_effect=PermissionError('no links'))
+
+        with pytest.raises(PermissionError, match='no links'):
+            write_aside_then_replace(
+                destination=destination, write=self.write_text('new\n'), replace_existing=False
+            )
+
+        assert destination.read_text(encoding='utf-8') == 'mine\n'
+        assert [path.name for path in tmp_path.iterdir()] == ['taken.txt']
+
+    def test_the_default_still_replaces(self, tmp_path: Path) -> None:
+        destination = tmp_path / 'taken.txt'
+        destination.write_text('old\n', encoding='utf-8')
+
+        write_aside_then_replace(destination=destination, write=self.write_text('new\n'))
+
+        assert destination.read_text(encoding='utf-8') == 'new\n'
 
 
 class TestWriteTextWhole:

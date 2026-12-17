@@ -42,6 +42,7 @@ migrated; ``OPTIONS_REFUSED`` when the migrated file would overwrite its input;
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -193,6 +194,18 @@ def migrated_path(*, path: Path) -> Path:
     return path.with_name(f'{path.stem}{MIGRATED_SUFFIX}')
 
 
+def _already_exists_message(*, destination: Path) -> str:
+    """Name a refusal to replace a file.
+
+    Args:
+        destination: The file that is there.
+
+    Returns:
+        The one-line message.
+    """
+    return f'{destination}: already exists; not replacing it'
+
+
 def _destination_refusal(*, destination: Path) -> str | None:
     """Say why the migrated file cannot be written: it exists, or ``output_refusal``'s reason.
 
@@ -205,9 +218,46 @@ def _destination_refusal(*, destination: Path) -> str | None:
     Returns:
         The reason (one line, naming the path), or None when the file can be written.
     """
-    if destination.exists() and not destination.is_dir():
-        return f'{destination}: already exists; not replacing it'
+    if os.path.lexists(destination) and not destination.is_dir():
+        # lexists: a dangling symbolic link is a name taken too
+        return _already_exists_message(destination=destination)
     return output_refusal(path=destination)
+
+
+def _publish_migrated(*, path: Path, destination: Path, text: str) -> ExitCode:
+    """Write the migrated text beside its destination, check it loads, and publish it.
+
+    The publish never replaces: a file that appears after ``_destination_refusal`` looked is
+    refused too (``write_aside_then_replace`` with ``replace_existing=False``).
+
+    Args:
+        path: The version 0 file (named in messages).
+        destination: Where the version 1 file goes.
+        text: The version 1 file's text.
+
+    Returns:
+        ``SUCCESS``, or the exit code for the refusal (a message is written).
+    """
+
+    def write_checked(aside: Path) -> None:
+        aside.write_text(text, encoding='utf-8')
+        # Load what was written as a version 1 file before it is published
+        load_sound_file(aside)
+
+    try:
+        write_aside_then_replace(
+            destination=destination, write=write_checked, replace_existing=False
+        )
+    except FileExistsError:
+        sys.stderr.write(f'{_already_exists_message(destination=destination)}\n')
+        return ExitCode.CANNOT_WRITE_OUTPUT
+    except SoundAssetError as error:
+        sys.stderr.write(f'{path}: the migrated file would not load: {error}\n')
+        return ExitCode.UNUSABLE_INPUT
+    except OSError as error:
+        sys.stderr.write(f'{destination} cannot be written ({error.strerror or error})\n')
+        return ExitCode.CANNOT_WRITE_OUTPUT
+    return ExitCode.SUCCESS
 
 
 def sound_migrate(*, path: Path, output: Path | None) -> ExitCode:  # ruff: ignore[too-many-return-statements] - one exit per refusal, in the order the docstring lists them
@@ -248,19 +298,9 @@ def sound_migrate(*, path: Path, output: Path | None) -> ExitCode:  # ruff: igno
         return ExitCode.CANNOT_WRITE_OUTPUT
     text = tomlkit.dumps(migrated_document(sound_file))
 
-    def write_checked(aside: Path) -> None:
-        aside.write_text(text, encoding='utf-8')
-        # Load what was written as a version 1 file before it replaces anything
-        load_sound_file(aside)
-
-    try:
-        write_aside_then_replace(destination=destination, write=write_checked)
-    except SoundAssetError as error:
-        sys.stderr.write(f'{path}: the migrated file would not load: {error}\n')
-        return ExitCode.UNUSABLE_INPUT
-    except OSError as error:
-        sys.stderr.write(f'{destination} cannot be written ({error.strerror or error})\n')
-        return ExitCode.CANNOT_WRITE_OUTPUT
+    status = _publish_migrated(path=path, destination=destination, text=text)
+    if status != ExitCode.SUCCESS:
+        return status
     sys.stdout.write(f'wrote {destination}: {len(sound_file.sounds)} sounds\n')
     return ExitCode.SUCCESS
 

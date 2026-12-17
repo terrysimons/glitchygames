@@ -13,7 +13,11 @@
   place, so the destination is never left half written (a watched replay's restart handoff,
   glitchygames/replay/rebuild.py; a bookmarked copy, glitchygames/replay/driver.py). A
   rebaseline writes its partial file over the whole run and moves it once the run is over
-  (glitchygames/replay/rebaseline.py), with the same ``partial_path``.
+  (glitchygames/replay/rebaseline.py), with the same ``partial_path``. With
+  ``replace_existing=False`` it never replaces anything: the partial file is linked to the
+  destination name (``os.link``, which fails on any existing name, a dangling symbolic link
+  included) and the partial file removed, so a file that appears at any moment is never lost
+  (``FileExistsError``; sound-migrate).
 - ``write_text_whole``: writes a durable record (a file later runs read: a replay-ledger row file,
   the pending ledger) whole, through ``write_aside_then_replace``, and syncs it to the disk before
   it replaces the file, so a power cut keeps either the old text or the new
@@ -49,7 +53,9 @@ def partial_path(*, destination: Path) -> Path:
     return destination.with_name(destination.name + PARTIAL_SUFFIX)
 
 
-def write_aside_then_replace(*, destination: Path, write: Callable[[Path], object]) -> None:
+def write_aside_then_replace(
+    *, destination: Path, write: Callable[[Path], object], replace_existing: bool = True
+) -> None:
     """Write an output to its partial file, then move it into place.
 
     The partial file is removed whatever happens, so a failed write leaves the destination as
@@ -59,12 +65,20 @@ def write_aside_then_replace(*, destination: Path, write: Callable[[Path], objec
     Args:
         destination: The output's file.
         write: Writes the whole output to the path it is given (what it returns is ignored).
+        replace_existing: False publishes without replacing: the partial file is hard-linked to
+            the destination name, which fails when anything is there (``FileExistsError``; the
+            destination is untouched). A file system that cannot link raises its own OSError:
+            there is no fall back to replacing. A taken name raises ``FileExistsError`` (an
+            OSError).
 
     """
     aside = partial_path(destination=destination)
     try:
         write(aside)
-        aside.replace(destination)
+        if replace_existing:
+            aside.replace(destination)
+        else:
+            os.link(aside, destination)
     finally:
         aside.unlink(missing_ok=True)
 

@@ -608,6 +608,48 @@ def test_migrate_twice_writes_once_and_refuses_the_second_run(tmp_path, capsys):
     assert migrated.read_text(encoding='utf-8') == first_text
 
 
+def test_migrate_refuses_a_file_that_appears_while_it_writes(tmp_path, capsys, mocker):
+    """A file created after the exists check and before the publish is kept, not replaced.
+
+    The step between writing the partial file and publishing it (its load check) creates the
+    target; the publish must then fail, exit CANNOT_WRITE_OUTPUT, and leave no partial file.
+    """
+    recipes = write_recipes(tmp_path, MIGRATABLE_RECIPES)
+    migrated = tmp_path / f'recipes{MIGRATED_SUFFIX}'
+    real_load = sound_tools.load_sound_file
+
+    def load_then_let_the_target_appear(path):
+        sound_file = real_load(path)
+        if path.name.endswith('.partial'):
+            migrated.write_text('made in between\n', encoding='utf-8')
+        return sound_file
+
+    mocker.patch.object(sound_tools, 'load_sound_file', side_effect=load_then_let_the_target_appear)
+
+    status = command.main(['sound-migrate', str(recipes)])
+
+    captured = capsys.readouterr()
+    assert status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert f'{migrated}: already exists; not replacing it' in captured.err
+    assert not captured.out
+    assert migrated.read_text(encoding='utf-8') == 'made in between\n'
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([recipes.name, migrated.name])
+
+
+def test_migrate_refuses_a_dangling_symbolic_link_at_the_target(tmp_path, capsys):
+    """A symbolic link to nothing is a name taken: refused, and the link is left as it is."""
+    recipes = write_recipes(tmp_path, MIGRATABLE_RECIPES)
+    migrated = tmp_path / f'recipes{MIGRATED_SUFFIX}'
+    migrated.symlink_to(tmp_path / 'nowhere.toml')
+
+    status = command.main(['sound-migrate', str(recipes)])
+
+    assert status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert 'already exists; not replacing it' in capsys.readouterr().err
+    assert migrated.is_symlink()
+    assert not (tmp_path / 'nowhere.toml').exists()
+
+
 def test_migrate_of_a_missing_file_is_missing_input(tmp_path, capsys):
     """A file that does not exist is MISSING_INPUT."""
     status = command.main(['sound-migrate', str(tmp_path / 'absent.toml')])
