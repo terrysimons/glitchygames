@@ -717,11 +717,16 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         return None
 
-    # The mouse manager asks this one too, as its events go to the active scene
-    @property
-    def wheel_notches_are_clicks(self: Self) -> bool:
-        """Whether the active scene takes a wheel notch as a click: True without a scene."""
-        return self.active_scene is None or self.active_scene.wheel_notches_are_clicks
+    def takes_wheel_notches_as_clicks(self: Self) -> bool:
+        """Answer for the active scene (``Scene.takes_wheel_notches_as_clicks``).
+
+        The mouse manager asks it, as its events go to the active scene.
+
+        Returns:
+            bool: The active scene's WHEEL_NOTCHES_ARE_CLICKS, or True without a scene.
+
+        """
+        return self.active_scene is None or self.active_scene.WHEEL_NOTCHES_ARE_CLICKS
 
     @property
     def active_scene_start(self: Self) -> SceneStart | None:
@@ -3889,8 +3894,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # MOUSEWHEEL (on_mouse_wheel_event), and as a press and release of button 4 (up) or 5 (down).
     # True, the default, hands those on as any button's (and as on_mouse_scroll_up_event and
     # on_mouse_scroll_down_event). False drops them before any handler, so a notch ends no drag and
-    # takes no keyboard focus: the scene hears of the wheel from on_mouse_wheel_event alone
-    wheel_notches_are_clicks: ClassVar[bool] = True
+    # takes no keyboard focus: the scene hears of the wheel from on_mouse_wheel_event alone. The
+    # engine's dialogs (glitchygames/ui/dialogs.py) say False, so a game that opens one gets no
+    # notch as a click there, and its own subclass of one gets none either, unless it says True
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = True
     # Seconds an instant replay of this scene shows, or None for no instant replay. Set, the
     # scene manager keeps the scene's frames in memory from its start (glitchygames/
     # instant_replay.py) and its start is captured in plain live play too
@@ -4449,6 +4456,15 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             return []
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
         return self.sprites_at_position(pos=event_pos)
+
+    def takes_wheel_notches_as_clicks(self: Self) -> bool:
+        """Say whether this scene takes a wheel notch as a click, as the scene manager says it.
+
+        Returns:
+            bool: WHEEL_NOTCHES_ARE_CLICKS.
+
+        """
+        return self.WHEEL_NOTCHES_ARE_CLICKS
 
     def sprites_at_position(self: Self, pos: tuple[int, int]) -> list[Any]:
         """Return the sprites at a given position.

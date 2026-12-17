@@ -19,7 +19,7 @@
   `Scene` takes the keyboard focus away, the editor submits the stroke and frees the sliders, the
   input dialogs activate their box. The wheel's buttons came through with the rest. The manager also
   ended its own drag on a notch's release, so a left drag could lose its drop event.
-- **Fix**: `Scene.wheel_notches_are_clicks`, True by default. The mouse manager asks it in one place,
+- **Fix**: `Scene.WHEEL_NOTCHES_ARE_CLICKS`, True by default. The mouse manager asks it in one place,
   before any handler: a scene that says False gets no press, release, drag or drop of buttons 4 and 5,
   and hears of the wheel from `on_mouse_wheel_event` alone. Bitmappy's editor and the engine's dialogs
   say False. Every other scene is as before, and so is every recording in the repository: none holds a
@@ -31,6 +31,7 @@
   typing in each kind of box, every dialog) with a notch over five places after every step, and
   compares each frame with the same run without notches. `TestASceneThatTakesNoNotchAsAClick` in
   `tests/events/test_mouse_events.py` holds the mouse manager to it.
+  `TestADialogTakesNoWheelNotchAsAClick` in `tests/ui/test_dialogs.py` holds every dialog scene to it.
 - **Test gap**: no test of the editor posted any button but 1, 2 and 3.
 - **Defect class**: code that acts on a press or release without looking at the button. Left open,
   with what each does: the middle, right and side buttons in Bitmappy, and scenes that keep the

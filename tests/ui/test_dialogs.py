@@ -13,6 +13,7 @@ dialogs hand file names to) is a small recording stand-in.
 """
 
 import gc
+import inspect
 import itertools
 import logging
 import shutil
@@ -37,7 +38,7 @@ from glitchygames.fonts.font_manager import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.opacity import shown_rgb_bytes
 from glitchygames.scenes import Scene
-from glitchygames.ui import InputDialog
+from glitchygames.ui import InputDialog, dialogs
 from glitchygames.ui.dialogs import (
     CONFIRMATION_BORDER_COLOR,
     CONFIRMATION_BUTTON_COLOR,
@@ -1379,6 +1380,43 @@ class TestDialogKeyUpElseBranch:
 
         assert pygame.K_a not in dialog._keys_pressed_in_scene
         assert dialog.dialog.input_box.is_active is False
+
+
+class TestADialogTakesNoWheelNotchAsAClick:
+    """A notch over a dialog takes no keys from its box, in every dialog the engine has.
+
+    bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md
+    """
+
+    def test_every_dialog_scene_says_so(self):
+        """Each dialog scene of the module, so a new one fails until it says so."""
+        dialog_scenes = {
+            dialog_class
+            for _, dialog_class in inspect.getmembers(dialogs, predicate=inspect.isclass)
+            if issubclass(dialog_class, Scene) and dialog_class.__module__ == dialogs.__name__
+        }
+        assert {
+            InputConfirmationDialogScene,
+            DeleteAnimationDialogScene,
+            DeleteFrameDialogScene,
+            ConfirmationDialogScene,
+        } <= dialog_scenes
+
+        taking_notches = {scene for scene in dialog_scenes if scene.WHEEL_NOTCHES_ARE_CLICKS}
+
+        assert taking_notches == set()
+
+    def test_a_games_own_dialog_says_so_too_unless_it_says_otherwise(self):
+        """A subclass inherits the answer, and may give its own."""
+
+        class GameDialog(ConfirmationDialogScene):
+            pass
+
+        class ScrollingDialog(ConfirmationDialogScene):
+            WHEEL_NOTCHES_ARE_CLICKS = True
+
+        assert GameDialog.WHEEL_NOTCHES_ARE_CLICKS is False
+        assert ScrollingDialog.WHEEL_NOTCHES_ARE_CLICKS is True
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')

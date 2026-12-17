@@ -229,7 +229,7 @@ local branches are deleted. The decisions made on the way, for the record:
     Escape does not close Delete Frame.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
-  `Scene.wheel_notches_are_clicks` to False by default would end that for all. It changes what a game
+  `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game
   sees and how a saved recording with the wheel in it replays, so it is the owner's decision; no game
   here uses buttons 4 and 5.
 - **Mouse focus outlives a scene switch** (found 2026-12-15): the mouse manager keeps the sprite

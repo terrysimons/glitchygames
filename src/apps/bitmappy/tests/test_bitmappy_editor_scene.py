@@ -4639,7 +4639,7 @@ class TestANotchOfTheWheelIsNotAClick:
     """A wheel notch, which pygame also sends as a press and release of button 4 or 5, is no click.
 
     bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md. The editor and the dialogs say
-    so with ``Scene.wheel_notches_are_clicks``. The turn's own event, MOUSEWHEEL, is not posted.
+    so with ``Scene.WHEEL_NOTCHES_ARE_CLICKS``. The turn's own event, MOUSEWHEEL, is not posted.
     """
 
     @pytest.mark.parametrize('activity', ACTIVITIES)

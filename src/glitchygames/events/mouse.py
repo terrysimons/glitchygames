@@ -66,7 +66,7 @@ class MouseEventManager(ResourceManager):
         def _is_notch_the_scene_ignores(self: Self, *, event: MouseButtonEvent) -> bool:
             """Whether a press or release is a wheel notch, for a scene that takes it as no click.
 
-            The one place ``Scene.wheel_notches_are_clicks`` is asked: such a scene gets no press,
+            The one place ``Scene.WHEEL_NOTCHES_ARE_CLICKS`` is asked: such a scene gets no press,
             release, drag or drop of buttons 4 and 5, and a drag it has going on stays one.
 
             Args:
@@ -76,7 +76,10 @@ class MouseEventManager(ResourceManager):
                 bool: True when the active scene must not get it.
 
             """
-            return event.button in MOUSE_WHEEL_BUTTONS and not self.game.wheel_notches_are_clicks
+            return (
+                event.button in MOUSE_WHEEL_BUTTONS
+                and not self.game.takes_wheel_notches_as_clicks()
+            )
 
         @override
         def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:

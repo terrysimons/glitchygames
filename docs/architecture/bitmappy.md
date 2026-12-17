@@ -561,7 +561,7 @@ A click on an animation's name on its film strip opens its rename box. Enter ren
 and so does a press anywhere else, which then does its own work (paints, selects, opens a menu) as a
 step of its own; Escape cancels. An empty, unchanged or used name closes the box and renames nothing.
 A click on the name being typed, or in a slider's box being edited, keeps what was typed. A turn of
-the wheel is no click, in the editor or its dialogs (`Scene.wheel_notches_are_clicks`). The strip's
+the wheel is no click, in the editor or its dialogs (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). The strip's
 sprite has the keyboard focus while the box is open (docs/architecture/event_system.md, "A press takes
 the keyboard focus").
 

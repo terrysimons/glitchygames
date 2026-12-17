@@ -1572,7 +1572,7 @@ class TestMouseEventManagerRouting:
 class NotchIgnoringScene(MouseRecordingScene):
     """The recording scene, taking a wheel notch as no click."""
 
-    wheel_notches_are_clicks = False
+    WHEEL_NOTCHES_ARE_CLICKS = False
 
 
 def _button_event(event_type, *, button):
@@ -1586,7 +1586,7 @@ def _button_event(event_type, *, button):
 
 
 class TestASceneThatTakesNoNotchAsAClick:
-    """``Scene.wheel_notches_are_clicks`` False: buttons 4 and 5 never reach the scene.
+    """``Scene.WHEEL_NOTCHES_ARE_CLICKS`` False: buttons 4 and 5 never reach the scene.
 
     bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md
     """
@@ -1653,7 +1653,7 @@ class TestASceneThatTakesNoNotchAsAClick:
         manager.on_mouse_button_down_event(
             _button_event(pygame.MOUSEBUTTONDOWN, button=MOUSE_WHEEL_SCROLL_UP)
         )
-        mocker.patch.object(MouseRecordingScene, 'wheel_notches_are_clicks', new=False)
+        mocker.patch.object(MouseRecordingScene, 'WHEEL_NOTCHES_ARE_CLICKS', new=False)
         scene.handler_calls.clear()
         motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(6, 6), rel=(1, 1), buttons=(0, 0, 0))
 
@@ -1668,8 +1668,8 @@ class TestASceneThatTakesNoNotchAsAClick:
         """The mouse manager's game is the scene manager: without a scene a notch is a click."""
         manager = SceneManager()
         mocker.patch.object(manager, 'active_scene', new=None)
-        assert manager.wheel_notches_are_clicks is True
+        assert manager.takes_wheel_notches_as_clicks() is True
         manager.active_scene = MouseRecordingScene()
-        assert manager.wheel_notches_are_clicks is True
+        assert manager.takes_wheel_notches_as_clicks() is True
         manager.active_scene = NotchIgnoringScene()
-        assert manager.wheel_notches_are_clicks is False
+        assert manager.takes_wheel_notches_as_clicks() is False
