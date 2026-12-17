@@ -1257,8 +1257,7 @@ class TestTheCanvasAreaLimit:
     @pytest.mark.expected_log(*_CANVAS_REFUSES, count=2)
     def test_the_largest_size_that_fits_loads_and_one_more_is_refused(self, tmp_path):
         """Widest (350) and tallest (the area's height) load; one more of either is refused."""
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             scene = editor.scene
             tallest = available_canvas_height(screen_height=scene.screen_height)
@@ -1301,8 +1300,7 @@ class TestTheCanvasAreaLimit:
         """
         sizes = [(8, 8), (330, 4), (320, 330), (351, 2), (128, 128), (300, 300), (512, 512)]
         sizes += [(40000, 1), (1, 40000), (350, 1), (2, 600)]
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             scene = editor.scene
             for width, height in sizes:
@@ -1335,8 +1333,7 @@ class TestTheCanvasAreaLimit:
         The widest size the New rule accepts, where the area's height allows it, would be drawn
         700 screen pixels tall at 2: it was taken and drawn off the window.
         """
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             scene = editor.scene
             size = CANVAS_AREA_MAXIMUM_WIDTH
@@ -1355,8 +1352,7 @@ class TestTheCanvasAreaLimit:
     @pytest.mark.draws_frames
     def test_checking_a_loaded_sprite_with_no_screen_says_so(self, mocker):
         """The size check needs the screen: none is an error naming it, as resizing says."""
-        with running_editor_manager() as manager:
-            editor = UndoingEditor(manager)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             canvas = editor.scene.canvas
             mocker.patch('bitmappy.animated_canvas.display_surface', return_value=None)
