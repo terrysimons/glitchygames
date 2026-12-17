@@ -162,6 +162,16 @@ demos = [
 ]
 apps = ["bitmappy"]
 
+[tool.uv]
+# Limits on packages others bring in (pytest-cov brings coverage), so they are not dependencies of
+# ours to declare. Coverage is capped at 7.17.0 (the owner, 2026-12-16): from 7.17.1 its default
+# core on Python 3.14+ (sys.monitoring) joins lines of two different calls into a branch no call
+# took, so the 100% rule can pass on a branch no test covers; 7.18.0, the newest, still does
+# (bugs/2026-12-16-coverage-counted-branches-that-never-ran.md). Lift the cap once
+# tests/test_workspace_config.py::test_coverage_never_counts_a_branch_no_call_took passes on a
+# newer release with the default core (no COVERAGE_CORE set)
+constraint-dependencies = ["coverage<=7.17.0"]
+
 [tool.uv.workspace]
 # Each a package of its own beside the engine, under src/<layer>/
 # (plans/2026-10-24-workspace-packages.md); listed one by one, never by glob

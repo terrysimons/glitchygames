@@ -22,6 +22,7 @@ from glitchygames import clock, events
 from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
 from glitchygames.ui.dialogs import ConfirmationDialogScene
+from glitchygames.ui.text_widgets import CURSOR_BLINK_FRAME_INTERVAL
 
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
@@ -713,32 +714,6 @@ class TypingEditor(UndoingEditor):
         for character in text:
             self.press_key(pygame.key.key_code(character))
 
-    def press_button(self, position: tuple[int, int], *, button: int) -> None:
-        """Press and release a mouse button at a screen position, then settle."""
-        for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
-            self.run_frame(pygame.event.Event(event_type, pos=position, button=button))
-        self.settle()
-
-    def press_and_settle(self, key: int) -> None:
-        """Press and release a key, then settle (a quit is asked for on the next frame)."""
-        self.press_key(key)
-        self.settle()
-
-    def empty_place(self) -> tuple[int, int]:
-        """A screen position with no sprite under it.
-
-        Returns:
-            tuple[int, int]: The position.
-
-        """
-        width, height = self.scene.screen_width, self.scene.screen_height
-        return next(
-            (x, y)
-            for y in range(height - 2, 0, -7)
-            for x in range(width - 2, 0, -7)
-            if not self.scene.sprites_at_position(pos=(x, y))
-        )
-
     def format_tab(self, label: str) -> tuple[int, int]:
         """The screen position of a format tab, '%d' or '%X'.
 
@@ -792,6 +767,14 @@ class TypingEditor(UndoingEditor):
         screen = required(pygame.display.get_surface(), what='the display surface')
         own_rows = slider.text_sprite.rect.inflate(0, -6)
         return pygame.image.tobytes(screen.subsurface(own_rows), 'RGB')
+
+    def box_through_a_cursor_blink(self, slider) -> set[bytes]:
+        """The screen's pixels over a slider's box, with its cursor shown and hidden."""
+        pictures: set[bytes] = set()
+        for _ in range(2 * CURSOR_BLINK_FRAME_INTERVAL):
+            self.run_frame()
+            pictures.add(self.box_on_screen(slider))
+        return pictures
 
     def assert_each_box_shows_its_value(self) -> None:
         """Every slider box not being edited shows its value, on the screen, and one has the keys.
@@ -972,6 +955,22 @@ class TestATypedValueSurvivesEveryWayOutOfTheBox:
         editor.assert_each_box_shows_its_value()
         assert editor.scene.red_slider.text_sprite.is_active is False
         assert editor.scene.red_slider.value == (255 if place == 'canvas' else 0)
+
+    def test_a_click_in_the_box_being_edited_keeps_what_was_typed(self, typing_editor):
+        """20 stays through the click, on the screen too; the next key makes 200, reported once."""
+        editor = typing_editor
+        slider = editor.scene.red_slider
+        editor.type_into(slider, '20')
+        shown = editor.box_through_a_cursor_blink(slider)
+
+        editor.click(_center_of(slider.text_sprite.rect))
+
+        assert (slider.text_sprite.is_active, slider.text_sprite.text) == (True, '20')
+        assert editor.box_through_a_cursor_blink(slider) == shown
+        editor.press_key(pygame.K_0)
+        editor.press_and_settle(pygame.K_RETURN)
+        editor.assert_each_box_shows_its_value()
+        assert editor.changes == [200]
 
     def test_escape_shows_the_old_value_again(self, typing_editor):
         """Escape cancels: the value the box had is back, and nothing is reported."""

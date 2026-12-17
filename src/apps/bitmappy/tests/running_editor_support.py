@@ -223,6 +223,32 @@ class UndoingEditor(RunningEditor):
         self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1))
         self.settle()
 
+    def press_button(self, position: tuple[int, int], *, button: int) -> None:
+        """Press and release a mouse button at a screen position, then settle."""
+        for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+            self.run_frame(pygame.event.Event(event_type, pos=position, button=button))
+        self.settle()
+
+    def press_and_settle(self, key: int) -> None:
+        """Press and release a key, then settle (a quit is asked for on the next frame)."""
+        self.press_key(key)
+        self.settle()
+
+    def empty_place(self) -> tuple[int, int]:
+        """A screen position with no sprite under it.
+
+        Returns:
+            tuple[int, int]: The position.
+
+        """
+        width, height = self.scene.screen_width, self.scene.screen_height
+        return next(
+            (x, y)
+            for y in range(height - 2, 0, -7)
+            for x in range(width - 2, 0, -7)
+            if not self.scene.sprites_at_position(pos=(x, y))
+        )
+
     def press_with_control(self, key: int) -> None:
         """Press a key with Control held (Ctrl+Z undoes, Ctrl+Y redoes), then settle."""
         held = {
