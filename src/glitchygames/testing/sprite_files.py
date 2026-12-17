@@ -417,8 +417,6 @@ def check_hitboxes_survive_a_save_round_trip_unchanged(
     """
     original_sprite = AnimatedSprite(str(sprite_file))
     original_data = _read_sprite_data(sprite_file=sprite_file)
-    if original_sprite.get_total_frame_count() == 1 and 'animation' in original_data:
-        pytest.skip('a one-frame animation is saved in the static format')
     saved_file = directory / sprite_file.name
     original_sprite.save(str(saved_file), 'toml')
 
