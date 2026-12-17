@@ -2630,6 +2630,23 @@ class TestANotchIsLetGoWhereItWasPressed:
         assert isolated_scene_manager.active_scene is game
         assert 'MouseButtonUp' not in [name for name, _number in game.arrivals]
 
+    def test_a_press_an_earlier_game_had_is_not_let_go_in_one_that_takes_none(
+        self, isolated_scene_manager, button
+    ):
+        """A scene had the press, but not this one, which takes no notch: nothing is kept."""
+        first_game = _start_held_input_game(isolated_scene_manager, game_class=WheelGame)
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONDOWN, button=button))
+        game = NotchlessGame(options=first_game.options)
+        isolated_scene_manager.switch_to_scene(game)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        screen = isolated_scene_manager.active_scene
+        assert isinstance(screen, PauseScene)
+        step(isolated_scene_manager, _wheel_button(pygame.MOUSEBUTTONUP, button=button))
+        _resume_from_the_pause_screen(isolated_scene_manager, screen)
+
+        assert isolated_scene_manager.active_scene is game
+        assert 'MouseButtonUp' not in [name for name, _number in game.arrivals]
+
     def test_a_press_only_the_pause_screen_had_is_kept_for_nobody(
         self, isolated_scene_manager, button
     ):

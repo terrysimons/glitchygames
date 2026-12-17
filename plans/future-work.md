@@ -258,6 +258,11 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~A plain scene raises on a mouse release under `--no-unhandled-events`, even one a widget took~~
   Fixed 2026-12-16 (the owner's choice: `Scene` hands it to the sprites under it, and one over
   nothing still raises): bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md.
+- **A mouse release kept for a plain scene raises under `--no-unhandled-events`** (found 2026-12-16 in
+  review, reproduced with buttons 1, 4 and 6): a widget's press handler opens a dialog with
+  `switch_to_scene`, so the button is let go on the dialog. The release is kept for the scene, and at the
+  hand-back `Scene.on_mouse_button_up_event` reports it as over nothing, since a kept release is not
+  hit-tested. Off by default for players. Fix: don't report a kept release.
 - ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed
   2026-12-16: the editor says it ignores the wheel's turn, and is given no press of buttons 4 and 5
   (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). The engine's own scenes already did; a game's plain scene

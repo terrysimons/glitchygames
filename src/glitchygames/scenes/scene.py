@@ -324,7 +324,7 @@ class HeldPresses:
         Args:
             down: The controls that were down: a scene's, unless dropped. One a takeover was given
                 is not told apart (plans/future-work.md, "A key held since a pause screen").
-            dropped: Those whose press a transition dropped.
+            dropped: Those whose press no scene was given (``PressGivenTo.NOBODY``).
 
         """
         self._given_to: dict[PressedControl, PressGivenTo] = {
@@ -336,7 +336,7 @@ class HeldPresses:
 
     @property
     def dropped(self: Self) -> tuple[PressedControl, ...]:
-        """The controls still down whose press a transition dropped, in a fixed order."""
+        """The controls still down whose press no scene was given, in a fixed order."""
         dropped = [
             control
             for control, given_to in self._given_to.items()
@@ -360,7 +360,7 @@ class HeldPresses:
             press_goes_to: Who gets the event, if it is a press.
 
         Returns:
-            True for the release of a press a transition dropped, False for anything else.
+            True for the release of a press no scene was given, False for anything else.
 
         """
         if event.type in TAKEOVER_PRESS_EVENT_TYPES:
@@ -5942,7 +5942,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         it does nothing unless this scene takes over (``takes_over_input``), and looks at each
         event once (a mouse release reaches it through several handlers). Kept: the release of
         a key, mouse or gamepad button, unless only a takeover was given its press
-        (``HeldPresses``), and the latest value of each stick axis and hat
+        (``HeldPresses``) or it is a wheel notch's and the scene behind takes none
+        (``WHEEL_NOTCHES_ARE_CLICKS``), and the latest value of each stick axis and hat
         (``hold_latest_control``, the playback scope's rule: glitchygames/replay/playback.py). A
         press is never kept. Games never call it; it is public only because the scene manager
         calls it.
@@ -5963,7 +5964,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         if event.type in TAKEOVER_PRESS_EVENT_TYPES:
             return
         if event.type in TAKEOVER_RELEASE_EVENT_TYPES:
-            if not self.scene_manager.is_release_of_takeover_press(event=event):
+            is_notch_it_ignores = (
+                isinstance(event, events.MouseButtonEvent)
+                and event.button in MOUSE_WHEEL_BUTTONS
+                and not scene_behind.WHEEL_NOTCHES_ARE_CLICKS
+            )
+            if not is_notch_it_ignores and not self.scene_manager.is_release_of_takeover_press(
+                event=event
+            ):
                 scene_behind._input_kept_while_away.append((event, EXTERNAL_ORIGIN))
                 scene_behind._note_arrival(event=event)
         else:

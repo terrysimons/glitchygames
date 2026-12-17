@@ -59,10 +59,11 @@ Rules:
    (``earlier_internal_event_count``; counted from the internal-post tracker, so exact while
    posts are tracked: while recording or replaying, and from the first setup of a scene that
    keeps an instant-replay journal, glitchygames/instant_replay.py), whether the scene
-   arrived by a transition, and which keys and buttons are still down that a transition dropped
-   the press of. A playback starts there (glitchygames/replay/playback.py): it sets the scene up,
-   repeats the transition's arrival step for a scene that arrived by one, then restores that
-   state, and serves those earlier events from the recording instead of comparing them.
+   arrived by a transition, and which keys and buttons are still down whose press no scene was
+   given (a transition dropped it, or a scene takes no wheel notch). A playback starts
+   there (glitchygames/replay/playback.py): it sets the scene up, repeats the transition's arrival
+   step for a scene that arrived by one, then restores that state, and serves those earlier events
+   from the recording instead of comparing them.
 
 This module is a leaf like glitchygames/sources.py: it imports only pydantic and the leaves
 (glitchygames.logical_names, glitchygames.randomness, glitchygames.sources,
@@ -119,8 +120,9 @@ class FirstLogicFrame(BaseModel):
             logic).
         arrived_by_transition: True when the scene arrived by a transition (its arrival step
             ran a ``dt_tick`` on it and snapped its camera).
-        presses_dropped_before: The keys and buttons still down whose press a transition dropped
-            (``HeldPresses``, glitchygames/scenes/scene.py): the scene does not get their
+        presses_dropped_before: The keys and buttons still down whose press no scene was given: a
+            transition dropped it, or it is a wheel notch pressed in a scene that takes none
+            (``HeldPresses``, glitchygames/scenes/scene.py). The scene does not get their
             releases, so a playback that starts here does not give them to it either. Written only
             when there are some; empty for a recording without it.
 
@@ -369,7 +371,7 @@ class SceneStartCapture:
         Args:
             fps_event_seconds: When the last FPS event was posted, on the frame clock.
             earlier_internal_event_count: How many code-posted events are pending now.
-            presses_dropped_before: The controls still down whose press a transition dropped.
+            presses_dropped_before: The controls still down whose press no scene was given.
 
         """
         if self.start is None or self.start.first_logic_frame is not None:
