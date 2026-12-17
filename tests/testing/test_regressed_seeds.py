@@ -9,9 +9,7 @@ their own, or the report hook, are pytester runs in this process, loading the pl
 
 from __future__ import annotations
 
-import json
 import textwrap
-from typing import TYPE_CHECKING
 
 import pytest
 
@@ -27,19 +25,11 @@ from glitchygames.testing.regressed_seeds import (
     SeedFixtures,
 )
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 PLUGIN_MODULE = 'glitchygames.testing.regressed_seeds'
-# Where the inner tests write the seeds they resolved (set by the outer test)
-SEEDS_OUTPUT_VARIABLE = 'REGRESSED_SEEDS_TEST_OUTPUT'
-# Two fresh-seeded inner tests (two vectors) and a saved seed, each writing its seed down
+# Two fresh-seeded inner tests (two vectors) and a saved seed, each recording its seed as a
+# property of its report
 INNER_SEEDED_TESTS = textwrap.dedent(
-    f"""
-    import json
-    import os
-    from pathlib import Path
-
+    """
     import pytest
 
     from glitchygames.testing import regressed_seeds
@@ -47,12 +37,10 @@ INNER_SEEDED_TESTS = textwrap.dedent(
 
     @pytest.mark.parametrize('vector', ['one', 'two'])
     @pytest.mark.parametrize('seed_case', regressed_seeds.seed_cases(saved=[7]))
-    def test_writes_its_seed(seed_case, vector, request):
+    def test_writes_its_seed(seed_case, vector, request, record_property):
         seed = regressed_seeds.resolve_seed(seed_case, node=request.node, saved_in='nowhere')
-        output = Path(os.environ[{SEEDS_OUTPUT_VARIABLE!r}])
-        seeds = json.loads(output.read_text(encoding='utf-8')) if output.exists() else {{}}
-        seeds[request.node.nodeid] = seed
-        output.write_text(json.dumps(seeds), encoding='utf-8')
+        # Carried back in the test's report (the run is in-process): no file to write
+        record_property('seed', seed)
     """
 )
 FRESH_ONE = 'test_seeded.py::test_writes_its_seed[random-one]'
@@ -61,7 +49,7 @@ SAVED_ONE = 'test_seeded.py::test_writes_its_seed[7-one]'
 
 
 @pytest.fixture
-def seeded_project(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def seeded_project(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch):
     """An inner project of seeded tests, run with no key this run may carry.
 
     Returns:
@@ -72,10 +60,16 @@ def seeded_project(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, t
     pytester.makepyfile(test_seeded=INNER_SEEDED_TESTS)
 
     def run(*arguments: str) -> dict[str, int]:
-        output = tmp_path / f'seeds-{len(list(tmp_path.glob("seeds-*")))}.json'
-        monkeypatch.setenv(SEEDS_OUTPUT_VARIABLE, str(output))
-        pytester.runpytest_inprocess('-p', PLUGIN_MODULE, *arguments).assert_outcomes(passed=4)
-        return json.loads(output.read_text(encoding='utf-8'))
+        recorder = pytester.inline_run('-p', PLUGIN_MODULE, *arguments)
+        recorder.assertoutcome(passed=4)
+        # Each test's seed, from its call report's recorded properties
+        seeds: dict[str, int] = {}
+        for report in recorder.getreports('pytest_runtest_logreport'):
+            if report.when == 'call':
+                seed = dict(report.user_properties)['seed']
+                assert isinstance(seed, int), seed
+                seeds[report.nodeid] = seed
+        return seeds
 
     return run
 
