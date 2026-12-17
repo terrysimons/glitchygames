@@ -215,7 +215,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     # -- All sprites --
     editor.all_sprites = pygame.sprite.LayeredDirty()
     # Scene's pointer capture, as Scene.__init__ starts it: no press noted, no kept release
-    editor._sprites_given_press = {}
+    editor.forget_mouse_presses()
     editor._kept_event_being_delivered = None
 
     # -- Scene manager --

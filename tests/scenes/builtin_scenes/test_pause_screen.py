@@ -1375,6 +1375,8 @@ def _key_right(event_type: int) -> pygame.event.Event:
 
 # Where the mouse button is pressed: the window's corner, on no dialog's button
 MOUSE_CORNER = (2, 2)
+# Over none of a game's sprites, and none of a dialog's buttons
+AWAY_FROM_THE_CORNER = (40, 40)
 
 
 def _mouse_button(event_type: int, *, button: int = 1) -> pygame.event.Event:
@@ -2745,6 +2747,16 @@ class ClickableGame(HeldInputGame):
         Scene.on_left_mouse_button_up_event(self, event)
 
 
+class CapturingClickableGame(ClickableGame):
+    """The clickable game, handing the left press to its sprites as the base scene does."""
+
+    @override
+    def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the press, then hand it to the sprites under it as the base scene does."""
+        super().on_left_mouse_button_down_event(event)
+        Scene.on_left_mouse_button_down_event(self, event)
+
+
 class AnyReleaseTouchableSprite(Sprite):
     """A sprite that lists the releases it gets through the handler every button shares."""
 
@@ -3045,6 +3057,32 @@ class TestTheHandBackDelivery:
         assert 1 not in game.mouse_buttons_held
         assert game.mouse_releases_by_handler[-2:] == [('left', 1), ('generic', 1)]
         assert game.touchable.releases == [1]
+
+    @pytest.mark.draws_frames
+    def test_a_kept_mouse_release_ends_the_capture_of_its_press(self, isolated_scene_manager):
+        """The sprite under the press gets none of it, and no later release, after the resume.
+
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md: a later release
+        whose press the game never got is not the sprite's (its press was given to it once).
+        """
+        game = _start_held_input_game(isolated_scene_manager, game_class=CapturingClickableGame)
+        assert isinstance(game, CapturingClickableGame)
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, isolated_scene_manager.active_scene)
+        step(isolated_scene_manager)
+
+        step(
+            isolated_scene_manager,
+            pygame.event.Event(
+                pygame.MOUSEBUTTONUP, pos=AWAY_FROM_THE_CORNER, button=1, touch=False
+            ),
+        )
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert game.mouse_releases_by_handler[-2:] == [('left', 1), ('generic', 1)]
+        assert game.touchable.releases == []
 
     @pytest.mark.draws_frames
     @pytest.mark.unhandled_events_allowed(

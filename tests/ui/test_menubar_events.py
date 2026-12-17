@@ -395,6 +395,21 @@ class TestMenuItemLeftMouseButtonUpEvent:
 
         callback.assert_called_once_with(menu_item, event)
 
+    def test_a_press_and_release_over_the_item_run_its_callback(self, mocker):
+        """A choice: the item's own press and its release over it run its callback once."""
+        groups = pygame.sprite.LayeredDirty()
+        menu_item = _create_menu_item(groups)
+        callback = mocker.Mock()
+        menu_item.callbacks = {'on_menu_item_event': callback}
+        menu_item.on_left_mouse_button_down_event(
+            _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONDOWN)
+        )
+        event = _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONUP)
+
+        menu_item.on_left_mouse_button_up_event(event)
+
+        callback.assert_called_once_with(menu_item, event)
+
     def test_button_up_posts_menu_event(self):
         """Test button up posts a MENUEVENT naming the clicked item to the event queue."""
         groups = pygame.sprite.LayeredDirty()

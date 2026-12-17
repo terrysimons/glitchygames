@@ -991,6 +991,17 @@ class LeftReleaseOverridingScene(TwoWidgetScene):
         self.opened.append(ReleaseCountingSprite(x=event.pos[0], groups=self.all_sprites))
 
 
+class PressOverridingScene(TwoWidgetScene):
+    """The same scene, handing every press to the sprites under it itself, not through Scene's."""
+
+    NAME = 'PressOverridingScene'
+
+    @override
+    def on_mouse_button_down_event(self, event: MouseButtonEvent) -> None:
+        for sprite in self.sprites_at_position(pos=event.pos):
+            sprite.on_mouse_button_down_event(event)
+
+
 FIRST_WIDGET = (5, 5)
 SECOND_WIDGET = (105, 5)
 NO_WIDGET = (60, 60)
@@ -1258,6 +1269,79 @@ class TestAPlainSceneHandsOverAMouseRelease:
                     _mouse_button(pygame.MOUSEBUTTONUP, pos=NO_WIDGET),
                 ],
             )
+
+
+class TestAMousePressTheSceneWasGiven:
+    """The scene manager notes each press the scene got, and the scene forgets it when it is over.
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md, the review's round.
+    """
+
+    @pytest.mark.parametrize(
+        'button',
+        [pygame.BUTTON_LEFT, pygame.BUTTON_MIDDLE, pygame.BUTTON_RIGHT],
+        ids=['left', 'middle', 'right'],
+    )
+    def test_a_widget_the_click_opens_gets_no_release_when_the_scene_hands_out_presses(
+        self, quiet_engine, button
+    ):
+        """No press noted for the generic handler: it goes where the button's own half went.
+
+        Not to the sprites under the release, which by then include the widget just opened
+        (#407's protection, bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md).
+        """
+        scene = TestAPlainSceneHandsOverAMouseRelease._open(quiet_engine, PressOverridingScene)
+        opened = []
+        scene.first.on_its_own_release = lambda: opened.append(
+            ReleaseCountingSprite(x=0, groups=scene.all_sprites)
+        )
+
+        TestAPlainSceneHandsOverAMouseRelease._click(quiet_engine, pos=FIRST_WIDGET, button=button)
+
+        assert [(len(widget.releases), len(widget.own_releases)) for widget in opened] == [(0, 0)]
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+
+    @staticmethod
+    def _post_a_lone_release(engine, mocker, *, pos):
+        """Let go of the left button with no press of it in the scene (one pressed before it).
+
+        Where it goes is held for the owner (``Scene._sprites_under_lone_release``): to the sprites
+        under it, or, in the ruling's strict form, to none, and then it is reported. Either way it
+        is not the held widget's, which is what these tests check.
+        """
+        # Silence the error log of the strict form's report
+        mocker.patch('glitchygames.events.base.LOG.error')
+        with contextlib.suppress(events.UnhandledEventError):
+            process_posted(engine, [_mouse_button(pygame.MOUSEBUTTONUP, pos=pos)])
+
+    def test_a_widget_gets_one_release_however_many_come(self, quiet_engine, mocker):
+        """A second release with no press between (one pressed before the scene) is not its."""
+        scene = TestAPlainSceneHandsOverAMouseRelease._open(quiet_engine, TwoWidgetScene)
+        process_posted(
+            quiet_engine,
+            [
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=NO_WIDGET),
+            ],
+        )
+
+        self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+
+    def test_a_scene_left_while_a_widget_was_held_does_not_keep_it(self, quiet_engine, mocker):
+        """Pressed, left for a scene that gets the release, shown again: a release is not its."""
+        scene = TestAPlainSceneHandsOverAMouseRelease._open(quiet_engine, TwoWidgetScene)
+        held_widget = scene.first
+        process_posted(quiet_engine, [_mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET)])
+        quiet_engine.scene_manager.switch_to_scene(TwoWidgetScene())
+        self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
+        quiet_engine.scene_manager.switch_to_scene(scene)
+
+        self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
+
+        assert held_widget in scene.all_sprites
+        assert (len(held_widget.releases), len(held_widget.own_releases)) == (0, 0)
 
 
 KEYBOARD_PORT = MidiPortInfo(interface='CoreMIDI', name='Keys', is_input=True, is_output=False)

@@ -5297,7 +5297,8 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
 
     Each press's sprites (those under it) get its release exactly once, through the button's own
     handler and the generic one, and no other sprite gets one; once every button is up, no widget
-    is dragging or drawn pressed.
+    is dragging or drawn pressed. A click is a left press and its release both over a widget: the
+    button reports each, and the checkbox ticks or unticks on each, and on nothing else.
     """
     generator = random.Random(seed)
     with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
@@ -5311,34 +5312,55 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
             for sprite in scene.all_sprites.sprites()
             for name in handler_names
         }
-        expected = dict.fromkeys(spies, 0)
-        held: dict[int, list[object]] = {}
+        expected = _ExpectedReleases(scene=scene, handler_calls=dict.fromkeys(spies, 0))
+        held: dict[int, tuple[list[object], tuple[int, int]]] = {}
         for _ in range(POINTER_CAPTURE_STEPS):
             place = generator.choice(places)
             action = generator.choice(['press', 'move', 'release'])
             if action == 'press' and len(held) < len(RELEASE_HANDLERS):
                 button = generator.choice([b for b in RELEASE_HANDLERS if b not in held])
-                held[button] = scene.sprites_at_position(pos=place)
+                held[button] = (scene.sprites_at_position(pos=place), place)
                 press(manager, place, button=button)
             elif action == 'release' and held:
                 button = generator.choice(sorted(held))
-                for sprite in held.pop(button):
-                    expected[sprite, RELEASE_HANDLERS[button]] += 1
-                    expected[sprite, 'on_mouse_button_up_event'] += 1
+                expected.count_release(button=button, pressed=held.pop(button), let_go_at=place)
                 release(manager, place, button=button)
             else:
                 buttons_held = tuple(int(b in held) for b in RELEASE_HANDLERS)
                 move(manager, place, buttons_held=buttons_held)
         for button in sorted(held):
-            for sprite in held.pop(button):
-                expected[sprite, RELEASE_HANDLERS[button]] += 1
-                expected[sprite, 'on_mouse_button_up_event'] += 1
-            release(manager, generator.choice(places), button=button)
+            place = generator.choice(places)
+            expected.count_release(button=button, pressed=held.pop(button), let_go_at=place)
+            release(manager, place, button=button)
         manager.run_frame()
 
         received = {key: spy.call_count for key, spy in spies.items()}
-        assert received == expected
+        assert received == expected.handler_calls
         assert scene.widgets_held() == []
+        assert len(scene.clicks) == expected.clicks['button']
+        assert scene.checkbox.checked is (expected.clicks['checkbox'] % 2 == 1)
+
+
+class _ExpectedReleases:
+    """What the invariant's releases should reach: each handler's calls, and the clicks."""
+
+    def __init__(self, *, scene, handler_calls):
+        self.scene = scene
+        self.handler_calls = handler_calls
+        self.clicks = {'button': 0, 'checkbox': 0}
+
+    def count_release(self, *, button, pressed, let_go_at):
+        """Count a release: its press's sprites get it, and it is a click if both are over one."""
+        sprites_pressed, pressed_at = pressed
+        for sprite in sprites_pressed:
+            self.handler_calls[sprite, RELEASE_HANDLERS[button]] += 1
+            self.handler_calls[sprite, 'on_mouse_button_up_event'] += 1
+        if button != pygame.BUTTON_LEFT:
+            return
+        for name in self.clicks:
+            widget = getattr(self.scene, name)
+            if widget.rect.collidepoint(pressed_at) and widget.rect.collidepoint(let_go_at):
+                self.clicks[name] += 1
 
 
 @pytest.mark.draws_frames

@@ -279,12 +279,18 @@ local branches are deleted. The decisions made on the way, for the record:
   owner:
   - A release kept while a takeover was up reaches no sprite (the owner's ruling of 2026-12-13), so a
     slider pressed, paused while held and let go of on the pause screen still drags after the resume.
-  - A release with no press noted is still hit-tested: one pressed before the scene began (a checkbox
-    still ticks on it), and one whose press a scene's override handed out without
-    `Scene.hand_press_to_sprites`. Making them reach no sprite changes six existing test cases'
-    expectations (`test_delegates_to_collided_sprites` for buttons 1 to 3 in
-    `tests/scenes/test_scene_mouse_events.py`, and three in `TestTheHandBackDelivery` in
-    `tests/scenes/builtin_scenes/test_pause_screen.py`, whose games override the press handlers).
+  - A lone release (its press never reached the scene: pressed before it began) is still hit-tested,
+    so a checkbox ticks on it. The strict form is one line (`Scene._sprites_under_lone_release`
+    returns none) and changes seven existing tests' expectations, listed in the bug record; a release
+    whose press reached the scene but was handed out by an override stays hit-tested either way.
+  - Held for the owner's yes: the expectation changes of seven existing tests (three in
+    `TestAPlainSceneHandsOverAMouseRelease`, four menu item and menu bar tests), listed in the bug
+    record; until then they fail on the branch.
+  - A scene switched away from with a widget held forgets the press at its cleanup, but the widget
+    stays drawn pressed.
+  - Three hit tests that should agree: `RootSprite.is_release_over_sprite`, `Scene.sprites_at_position`
+    and the replay-ghost fix's `sprites_under_pointer`; once that fix lands, phrase the click test
+    through its rule.
   - `ConfirmationDialogScene` chooses the button under any left release, wherever its press was.
   - Bitmappy's right release samples a color or toggles onion skin on the film strip under it,
     wherever its press was; its editor's own `on_mouse_button_up_event` still hit-tests.

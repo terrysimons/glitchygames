@@ -352,6 +352,9 @@ class MenuBar(FocusableSingletonBitmappySprite):
                     self.name,
                     mouse,
                 )
+                # Whether the item got this press: if not, the scene hands it no release (pointer
+                # capture), so the bar does, below
+                held_the_press = sprite.is_active
                 # The item takes the release as a press on purpose: its dropdown stays open for a
                 # choice after the click that opened it. Its sub-items take the release, which is
                 # how a choice is made (BUGS.md #165: not a bug; tests/ui/test_menubar_events.py
@@ -360,6 +363,12 @@ class MenuBar(FocusableSingletonBitmappySprite):
 
                 for menu_item in sprite.menu_items:
                     sprite.menu_items[menu_item].on_left_mouse_button_up_event(event)
+
+                if not held_the_press:
+                    # Pressed on another item, or on the bar, and let go of over this one: it is
+                    # chosen, as a desktop menu chooses the item under the release
+                    # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+                    sprite.on_left_mouse_button_up_event(event)
 
     @override
     def on_right_mouse_drag_event(
@@ -810,11 +819,20 @@ class MenuItem(BitmappySprite):
 
         """
         self.log.debug('%s Mouse Up %s', type(self), self.name)
+        # Pressed: the release ends it, wherever it is
+        held_the_press = self.is_active
         self.image = self.menu_up_image
         self.rect = self.menu_up_rect
         self.is_active = False
         self.dirty = 2
         self.update()
+
+        if not (held_the_press and self.is_release_over_sprite(event=event)):
+            # A choice is a press and its release over the item. Pointer capture hands an item
+            # the release of its press wherever it is let go of
+            # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md); the item
+            # let go of over is chosen by its menu bar (MenuBar.on_left_mouse_button_up_event)
+            return
 
         # Figure out which item was clicked.
         mouse = MousePointer(pos=event.pos)

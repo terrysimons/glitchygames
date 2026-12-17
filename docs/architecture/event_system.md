@@ -965,11 +965,22 @@ desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let
   `RootSprite.is_release_over_sprite`, and only end the press when it is let go of elsewhere.
 - **A sprite removed before the release gets none; a hidden one still does**, so it can end what
   the press began. A release whose press went to no sprite goes to the stub, which reports it.
+- **A menu chooses the item let go of over.** A `MenuItem` is chosen by a press and its release
+  over it; pressed on one item (or on the bar) and let go of over another, the `MenuBar` hands
+  that one the release, so it is chosen, as a desktop menu does. No item stays held.
 - **A scene that hands out presses itself** calls `Scene.hand_press_to_sprites` and
-  `hand_release_to_pressed_sprites`, as Bitmappy's editor does for the left button. Two releases
-  have no press noted and are still hit-tested, as every release was before: one whose press a
-  scene's override handed out without them, and one pressed before the scene began. A release
-  kept while a takeover was up goes to no sprite (below), and its capture ends unused.
+  `hand_release_to_pressed_sprites`, as Bitmappy's editor does for the left button. The scene
+  manager notes each press the active scene gets (`Scene.record_mouse_press`, as
+  `record_key_press` does for keys) and forgets it after the release. A release with no sprites
+  noted for its handler goes, in this order: where the other half of the same release went (the
+  button's own handler, then the generic one); to the sprites under it, when its press reached
+  the scene but an override handed it out without `hand_press_to_sprites`; and, when its press
+  never reached the scene (pressed before it began), to the sprites under it too, which is held
+  for the owner: the ruling's strict form gives it to none (`Scene._sprites_under_lone_release`).
+  A release kept while a takeover was up goes to no sprite (below), and its capture ends unused.
+- **A scene left for good forgets its presses** (`Scene.forget_mouse_presses`, at its cleanup):
+  the release goes to the next scene, and no widget stays held by the scene that is gone. One
+  waiting behind a takeover keeps them: a button held through a pause screen is still its.
 - **Not captured:** motion and drags still go to the sprites under the pointer, and a drop to the
   sprites under the release.
 

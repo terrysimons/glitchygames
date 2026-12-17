@@ -14,6 +14,7 @@ import argparse
 import functools
 import hashlib
 import logging
+import random
 import re
 import time
 import tomllib
@@ -201,7 +202,7 @@ def _setup_editor_state(editor, mocker):
     editor.next_scene = None
     editor.sprites_at_position = mocker.Mock(return_value=[])
     # Scene's pointer capture, as Scene.__init__ starts it: no press noted, no kept release
-    editor._sprites_given_press = {}
+    editor.forget_mouse_presses()
     editor._kept_event_being_delivered = None
 
     editor._last_debug_controller_animation = ''
@@ -5245,6 +5246,10 @@ class TestAClickInAScrolledPromptBox:
         assert editor.box.cursor_pos == len('one\ntwo')
 
 
+# Presses and releases in each run of the menu invariant
+MENU_INVARIANT_STEPS = 30
+
+
 def _mouse(event_type: int, position: tuple[int, int], *, button: int = 1) -> pygame.event.Event:
     """Return a real mouse press, release or motion (no button held) at a position.
 
@@ -5300,3 +5305,96 @@ class TestAWidgetPressedInTheEditorAndLetGoOfElsewhere:
             assert new_item.is_active is False
             assert editor.scene.has_keyboard_focus() is False
             assert editor.scene.next_scene is None
+
+    @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+    @pytest.mark.parametrize(
+        ('pressed', 'let_go_over', 'scene_opened'),
+        [
+            ('Load', 'New', 'NewCanvasDialogScene'),
+            ('Save', 'Load', 'LoadDialogScene'),
+            ('New', None, 'BitmapEditorScene'),
+            (None, 'Load', 'LoadDialogScene'),
+            ('New', 'New', 'NewCanvasDialogScene'),
+            ('Save', 'the canvas', 'BitmapEditorScene'),
+        ],
+    )
+    def test_the_menu_chooses_the_item_let_go_of_over(self, pressed, let_go_over, scene_opened):
+        """As a desktop menu does: the item under the release, none off the menu, none left held.
+
+        ``None`` is the raspberry icon (its item has no name), whose choice opens nothing.
+        """
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            items = {
+                sprite.name: sprite
+                for sprite in editor.scene.all_sprites
+                if isinstance(sprite, MenuItem)
+            }
+            release_place = (
+                editor.scene.canvas.rect.center
+                if let_go_over == 'the canvas'
+                else items[let_go_over].rect.center
+            )
+            editor.run_frame(_mouse(pygame.MOUSEBUTTONDOWN, items[pressed].rect.center))
+            editor.run_frame(_mouse(pygame.MOUSEBUTTONUP, release_place))
+            editor.settle(3)
+
+            assert type(editor.manager.active_scene).__name__ == scene_opened
+            assert [name for name, item in items.items() if item.is_active] == []
+
+    @pytest.mark.parametrize('seed', range(8))
+    def test_clicks_over_the_menus_choose_as_a_menu_does(self, seed, mocker):
+        """Random presses and releases of buttons 1 to 3 over the menu, color well and canvas.
+
+        The invariant: a choice is made exactly for a left press on the menu bar let go of over an
+        item, and it is that item; once every button is up, no item is held and nothing has the
+        keyboard. What a choice opens is left out (its dialog would take the later input): the
+        editor's dialog openers are replaced, so the editor stays.
+        """
+        generator = random.Random(seed)
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            scene = editor.scene
+            for opener in (
+                'on_new_canvas_dialog_event',
+                'on_save_dialog_event',
+                'on_load_dialog_event',
+            ):
+                mocker.patch.object(scene, opener)
+            chosen = mocker.spy(scene, 'on_menu_item_event')
+            items = [sprite for sprite in scene.all_sprites if isinstance(sprite, MenuItem)]
+            places = [
+                *(item.rect.center for item in items),
+                scene.menu_bar.rect.midright,
+                scene.color_well.rect.center,
+                scene.canvas.rect.center,
+            ]
+            expected_choices = []
+            held: dict[int, tuple[int, int]] = {}
+            for _ in range(MENU_INVARIANT_STEPS):
+                place = generator.choice(places)
+                button = generator.choice([1, 2, 3])
+                if button in held:
+                    pressed_at = held.pop(button)
+                    if button == 1 and scene.menu_bar.rect.collidepoint(pressed_at):
+                        expected_choices.extend(
+                            item.name for item in items if item.rect.collidepoint(place)
+                        )
+                    editor.run_frame(_mouse(pygame.MOUSEBUTTONUP, place, button=button))
+                else:
+                    held[button] = place
+                    editor.run_frame(_mouse(pygame.MOUSEBUTTONDOWN, place, button=button))
+            for button in sorted(held):
+                editor.run_frame(
+                    _mouse(pygame.MOUSEBUTTONUP, scene.canvas.rect.center, button=button)
+                )
+            editor.settle(3)
+
+            assert [
+                call.kwargs['event'].menu.name for call in chosen.call_args_list
+            ] == expected_choices
+            assert [item.name for item in items if item.is_active] == []
+            assert scene.has_keyboard_focus() is False
