@@ -1998,6 +1998,7 @@ class TestSaving:
     def test_single_frame_animation_is_saved_as_a_static_sprite(self, tmp_path):
         """A one-frame animation saves as a static sprite that loads back with its pixels."""
         canvas, _ = _make_real_canvas(frame_count=1)
+        canvas.animated_sprite.name = 'idle'
         canvas.animated_sprite.animation_data['idle'][0].set_pixel_data([RED_RGBA] * PIXEL_COUNT)
         save_path = tmp_path / 'single.toml'
 

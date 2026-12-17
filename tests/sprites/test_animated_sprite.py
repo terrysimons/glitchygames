@@ -4425,6 +4425,7 @@ class TestStaticSaveHitbox:
         frame = SpriteFrame(surface, duration=FRAME_DURATION, hitbox=pygame.Rect(1, 0, 2, 4))
         frame.pixels = [(10, 20, 30)] * 16
         sprite = AnimatedSprite()
+        sprite.name = 'idle'
         sprite.add_animation('idle', [frame])
         assert sprite.default_hitbox is None
 

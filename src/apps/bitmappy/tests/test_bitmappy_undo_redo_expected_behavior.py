@@ -731,16 +731,23 @@ class _Walk:
         self.editor.scene.canvas.on_save_file_event(str(self.saved))
         loaded = SpriteFactory.load_sprite(filename=str(self.saved))
         expected = self.model
-        (only_animation,) = (
-            list(expected.animations)[:1] if len(expected.animations) == 1 else (None,)
+        frames = expected.animations.get(FIRST_ANIMATION, [])
+        is_still_picture = (
+            len(expected.animations) == 1
+            and len(frames) == 1
+            and frames[0].duration == NEW_FRAME_DURATION
         )
-        if only_animation is not None and len(expected.animations[only_animation]) == 1:
-            # A sprite of one animation of one frame is saved as a still picture: the file holds
-            # no animation name and no duration (to-do in plans/future-work.md)
-            pixels = expected.animations[only_animation][0].pixel_data()
-            (frame,) = loaded.animation_data['animated_sprite']
-            return [] if frame.get_pixel_data() == pixels else ['the saved file: other pixels']
-        return self._frame_differences('the saved file', loaded.animation_data, expected)
+        if is_still_picture:
+            # The editor's first animation, never renamed, of one frame of the usual duration is a
+            # still picture: its file holds no animation name, so it loads named for the sprite
+            expected = expected.model_copy(update={'animations': {'animated_sprite': frames}})
+        found = self._frame_differences('the saved file', loaded.animation_data, expected)
+        # The editor's canvas loops, and its file says so; a still picture has no looping to hold
+        for name in loaded.animation_data:
+            is_looping = loaded.get_animation_metadata(name)['is_looping']
+            if is_looping is is_still_picture:
+                found.append(f'the saved file: {name} has is_looping {is_looping}')
+        return found
 
     def _screen_differences(self) -> list[str]:
         found = []
