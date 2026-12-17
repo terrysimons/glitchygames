@@ -369,7 +369,11 @@ class TestBitmapPixelSpriteOnLeftMouseButtonDownEvent:
     """Test BitmapPixelSprite on_left_mouse_button_down_event method."""
 
     def test_on_left_mouse_button_down_sets_dirty(self, default_pixel_sprite, mocker):
-        """Test that left mouse button down sets dirty flag to 1."""
+        """Test that left mouse button down sets dirty flag to 1.
+
+        It calls the handler itself: the editor never places a BitmapPixelSprite, so no posted
+        click reaches one.
+        """
         default_pixel_sprite.dirty = 0
         mock_event = mocker.Mock(name='mock_event')
         default_pixel_sprite.callbacks = {}
@@ -379,7 +383,11 @@ class TestBitmapPixelSpriteOnLeftMouseButtonDownEvent:
         assert default_pixel_sprite.dirty == 1
 
     def test_on_left_mouse_button_down_calls_pixel_update(self, default_pixel_sprite, mocker):
-        """Test that left mouse button down triggers on_pixel_update_event."""
+        """Test that left mouse button down triggers on_pixel_update_event.
+
+        It calls the handler itself: the editor never places a BitmapPixelSprite, so no posted
+        click reaches one.
+        """
         mock_callback = mocker.Mock()
         default_pixel_sprite.callbacks = {'on_pixel_update_event': mock_callback}
         mock_event = mocker.Mock(name='mock_event')
@@ -389,7 +397,11 @@ class TestBitmapPixelSpriteOnLeftMouseButtonDownEvent:
         mock_callback.assert_called_once_with(event=mock_event, trigger=default_pixel_sprite)
 
     def test_on_left_mouse_button_down_without_callbacks(self, default_pixel_sprite, mocker):
-        """Test left mouse button down without any callbacks does not raise."""
+        """Test left mouse button down without any callbacks does not raise.
+
+        It calls the handler itself: the editor never places a BitmapPixelSprite, so no posted
+        click reaches one.
+        """
         default_pixel_sprite.callbacks = {}
         mock_event = mocker.Mock(name='mock_event')
 

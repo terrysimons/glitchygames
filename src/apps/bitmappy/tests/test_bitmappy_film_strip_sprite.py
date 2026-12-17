@@ -177,7 +177,11 @@ class TestFilmStripSprite:
         assert widget.selected_frame == 1
 
     def test_film_strip_sprite_mouse_click_outside_bounds(self):
-        """Test that a click outside the sprite changes nothing."""
+        """Test that a click outside the sprite changes nothing.
+
+        It calls the handler itself: the editor hands a sprite only the clicks over it, so the
+        sprite's own bounds check is reached no other way.
+        """
         sprite = make_strip_sprite()
         widget = sprite.film_strip_widget
         assert widget is not None
@@ -231,7 +235,11 @@ class TestFilmStripSprite:
         assert sprite.parent_canvas is canvas
 
     def test_film_strip_sprite_click_with_parent_canvas(self):
-        """Test that clicking a frame shows it on the parent canvas."""
+        """Test that clicking a frame shows it on the parent canvas.
+
+        It calls the handler itself, on a strip with no scene: in the running editor one click
+        shows the frame three times (plans/future-work.md), not once as this test expects.
+        """
         sprite = make_strip_sprite()
         canvas = RecordingCanvas()
         sprite.set_parent_canvas(canvas)
@@ -282,6 +290,9 @@ class TestFilmStripSprite:
         """Test that screen coordinates are converted to film strip coordinates.
 
         The sprite sits at (10, 20), so only a converted position lands on frame 2.
+
+        It calls the handler itself, on a strip with no scene: in the running editor one click
+        shows the frame three times (plans/future-work.md), not once as this test expects.
         """
         sprite = make_strip_sprite()
         canvas = RecordingCanvas()

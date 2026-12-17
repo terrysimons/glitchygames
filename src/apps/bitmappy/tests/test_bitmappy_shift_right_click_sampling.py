@@ -221,7 +221,11 @@ class TestShiftRightClickSampling:
         assert editor.alpha_slider.value == 255
 
     def test_shift_right_click_outside_bounds_not_handled(self, editor):
-        """A shift-right-click outside the film strip is not handled and samples nothing."""
+        """A shift-right-click outside the film strip is not handled and samples nothing.
+
+        It calls the handler itself: the editor hands a sprite only the clicks over it, so the
+        sprite's own bounds check is reached no other way.
+        """
         film_strip_sprite, _animation, _frame_center = _film_strip_and_first_frame_center(editor)
         outside = (film_strip_sprite.rect.x - 10, film_strip_sprite.rect.y - 10)
         color_before = _slider_color(editor)
@@ -233,7 +237,11 @@ class TestShiftRightClickSampling:
         assert _slider_color(editor) == color_before
 
     def test_regular_right_click_outside_bounds_not_handled(self, editor):
-        """A plain right-click outside the film strip is not handled and samples nothing."""
+        """A plain right-click outside the film strip is not handled and samples nothing.
+
+        It calls the handler itself: the editor hands a sprite only the clicks over it, so the
+        sprite's own bounds check is reached no other way.
+        """
         film_strip_sprite, _animation, _frame_center = _film_strip_and_first_frame_center(editor)
         outside = (film_strip_sprite.rect.x - 10, film_strip_sprite.rect.y - 10)
         color_before = _slider_color(editor)

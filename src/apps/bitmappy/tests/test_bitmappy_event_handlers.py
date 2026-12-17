@@ -1206,7 +1206,11 @@ class TestOnControllerButtonDownEvent:
     """Tests for on_controller_button_down_event."""
 
     def test_no_controller_info_returns(self, mock_editor, mocker):
-        """No controller info for instance_id returns early."""
+        """No controller info for instance_id returns early.
+
+        It calls the handler itself: the engine drops a controller event from an instance
+        that is not a device, so a posted press never arrives.
+        """
         mock_editor.multi_controller_manager.get_controller_info.return_value = None
         event = mocker.Mock()
         event.instance_id = 42

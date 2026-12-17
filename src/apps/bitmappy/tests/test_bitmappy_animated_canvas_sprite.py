@@ -1455,7 +1455,11 @@ class TestMouseEditing:
             assert canvas._manual_frame_selected is True
 
     def test_click_outside_the_canvas_paints_nothing(self):
-        """A click outside the canvas leaves every pixel alone."""
+        """A click outside the canvas leaves every pixel alone.
+
+        It calls the handler itself: the editor hands a sprite only the clicks over it, so the
+        sprite's own bounds check is reached no other way.
+        """
         canvas, _ = _make_real_canvas()
         original_pixels = list(canvas.pixels)
 

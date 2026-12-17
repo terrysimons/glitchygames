@@ -2963,7 +2963,11 @@ class TestOnLeftMouseButtonDownEvent:
         assert mock_editor._handle_scroll_arrow_click([hidden_up_arrow, down_arrow]) is False
 
     def test_clicked_slider_gets_the_click_and_drag_scroll_starts(self, mock_editor, mocker):
-        """A click on a slider's text box reaches that slider, and film strip dragging starts."""
+        """A click on a slider's text box reaches that slider, and film strip dragging starts.
+
+        It calls the handler itself, the strip area patched to hold a slider: no place on the
+        screen is both, so no posted click can arrange it (plans/future-work.md).
+        """
         mocker.patch.object(
             mock_editor._slider_manager,
             'detect_clicked_slider',

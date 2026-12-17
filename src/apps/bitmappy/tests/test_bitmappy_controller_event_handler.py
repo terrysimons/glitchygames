@@ -435,7 +435,11 @@ class TestPressesTheRunningEditorCannotArrange:
         editor_sees_stand_in_pads(mocker, instance_ids=[INSTANCE_ID])
 
     def test_an_unknown_instance_is_ignored(self):
-        """A press from an instance the manager does not know changes nothing."""
+        """A press from an instance the manager does not know changes nothing.
+
+        It calls the handler itself: the engine drops a controller event from an instance
+        that is not a device, so a posted press never arrives.
+        """
         handler, editor = _make_handler()
 
         handler.on_controller_button_down_event(
@@ -449,7 +453,11 @@ class TestPressesTheRunningEditorCannotArrange:
         assert editor.multi_controller_manager.assigned_controllers == {}
 
     def test_a_known_but_unassigned_controller_is_ignored(self, mocker):
-        """A controller that is neither connected-and-new nor assigned does nothing."""
+        """A controller that is neither connected-and-new nor assigned does nothing.
+
+        It calls the handler itself: each frame the editor sets up a selection again for every
+        known controller, so an unassigned one with none cannot last until a posted press.
+        """
         handler, editor = _make_handler()
         handle_undo = mocker.spy(editor, 'handle_undo')
         _connect_controller(editor, status=ControllerStatus.ACTIVE)

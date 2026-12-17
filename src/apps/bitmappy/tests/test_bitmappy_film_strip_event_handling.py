@@ -209,7 +209,11 @@ class TestTheStripsOwnBoundsCheck:
         )
 
     def test_right_click_outside_bounds_returns_false(self):
-        """Test that right-click outside film strip bounds returns False."""
+        """Test that right-click outside film strip bounds returns False.
+
+        It calls the handler itself: the editor hands a sprite only the clicks over it, so the
+        sprite's own bounds check is reached no other way.
+        """
         outside_position = (
             int(self.film_strip_sprite.rect.x) - 1,
             int(self.film_strip_sprite.rect.y) - 1,
