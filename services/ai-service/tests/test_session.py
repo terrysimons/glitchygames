@@ -965,7 +965,6 @@ def chat_scope(*, spec_version):
     }
 
 
-@pytest.mark.usefixtures('patient_health_checks')
 @pytest.mark.parametrize('spec_version', ['2.3', '2.4'])
 def test_a_client_gone_before_the_first_byte_of_a_stream_still_gives_its_claim_back(
     client, worker, spec_version
@@ -1262,7 +1261,6 @@ def record_upstream_streams(*, client, mocker):
     return opened
 
 
-@pytest.mark.usefixtures('patient_health_checks')
 @pytest.mark.parametrize('spec_version', ['2.3', '2.4'])
 @pytest.mark.parametrize('leaves_at', ['before the response starts', 'mid-stream', 'never'])
 def test_every_upstream_stream_opened_is_closed(client, worker, mocker, leaves_at, spec_version):
@@ -1316,7 +1314,6 @@ def test_every_upstream_stream_opened_is_closed(client, worker, mocker, leaves_a
     assert client.app.state.slots.in_use == 0
 
 
-@pytest.mark.usefixtures('patient_health_checks')
 def test_the_claim_is_released_even_when_closing_the_upstream_raises(client, worker, mocker):
     """The close and the release are separate: a failing close must not keep the claim."""
     opened = record_upstream_streams(client=client, mocker=mocker)

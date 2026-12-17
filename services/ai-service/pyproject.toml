@@ -19,6 +19,9 @@ packages = ["src/glitchygames_ai_service"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+  "real_health_timeout: keeps the service's own health timeout, which the other tests raise",
+]
 addopts = "--cov=glitchygames_ai_service --cov-report=term-missing --cov-fail-under=100"
 
 [tool.ruff]

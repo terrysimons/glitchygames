@@ -27,8 +27,6 @@ from glitchygames_ai_service.app import (
 from glitchygames_ai_service.settings import ModelRole
 from tests.conftest import AUTHORIZED
 
-pytestmark = pytest.mark.usefixtures('patient_health_checks')
-
 HANG_SECONDS = 10
 CHAT = '/v1/chat/completions'
 EMBEDDINGS = '/v1/embeddings'

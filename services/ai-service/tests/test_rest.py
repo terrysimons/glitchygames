@@ -380,7 +380,21 @@ def client_of_a_failing_worker(settings, mocker, worker):
         yield test_client
 
 
+@pytest.mark.real_health_timeout
+def test_a_health_check_gives_a_model_server_one_second(client, mocker):
+    send = mocker.patch.object(
+        client.app.state.workers.client, 'send', side_effect=httpx2.ReadTimeout('no answer')
+    )
+
+    client.get('/health/ready')
+
+    requests = [call.args[0] for call in send.call_args_list]
+    assert {request.url.path for request in requests} == {'/health'}
+    assert {request.extensions['timeout']['read'] for request in requests} == {1.0}
+
+
 # Only an answer that never comes is a running server: a connection that times out reached none
+@pytest.mark.real_health_timeout
 @pytest.mark.parametrize(
     ('failure', 'state'),
     [

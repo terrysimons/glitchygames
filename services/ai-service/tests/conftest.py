@@ -120,10 +120,14 @@ def worker(running_worker):
     return fake
 
 
-@pytest.fixture
-def patient_health_checks(mocker):
-    """Give a late health answer time: at the service's own 1 s, a starved machine gets a 503."""
-    mocker.patch.object(workers, 'HEALTH_TIMEOUT_SECONDS', PATIENT_HEALTH_SECONDS)
+@pytest.fixture(autouse=True)
+def patient_health_checks(request, mocker):
+    """Give a late health answer time: at the service's own 1 s, a starved machine gets a 503.
+
+    A test about that timeout keeps the real one with ``@pytest.mark.real_health_timeout``.
+    """
+    if request.node.get_closest_marker('real_health_timeout') is None:
+        mocker.patch.object(workers, 'HEALTH_TIMEOUT_SECONDS', PATIENT_HEALTH_SECONDS)
 
 
 @pytest.fixture
