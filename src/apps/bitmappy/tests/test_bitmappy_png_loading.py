@@ -15,9 +15,11 @@ from typing import TYPE_CHECKING, cast
 import pygame
 import pytest
 from src.apps.bitmappy.tests.real_editor_support import write_sprite_file
-from src.apps.bitmappy.tests.test_bitmappy_film_strip_drop_png import install_mouse_position
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_with_posted_input,
+)
 
-from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.sprites import AnimatedSprite
 
@@ -246,31 +248,38 @@ class TestPNGConversionIntegration:
                 assert decoded_pixels[row_index][column_index] == MAGENTA
 
 
-def drop_on_the_canvas(editor: BitmapEditorScene, path: Path) -> None:
-    """Drop a file with the mouse over the canvas, as the window delivers it."""
-    canvas_rect = required(editor.canvas.rect, what="the canvas's rect")
-    install_mouse_position((int(canvas_rect.centerx), int(canvas_rect.centery)))
-    editor.on_drop_file_event(events.DropFileEvent(pygame.DROPFILE, file=str(path)))
+def drop_on_the_canvas(editor: RunningEditor, path: Path) -> None:
+    """Drop a file with the mouse over the canvas, posted as the player's input."""
+    canvas_rect = required(editor.scene.canvas.rect, what="the canvas's rect")
+    editor.drop_file_at(path, position=(int(canvas_rect.centerx), int(canvas_rect.centery)))
 
 
+@pytest.mark.draws_frames
 class TestDragAndDropPNG:
-    """Test PNG drag and drop onto the real editor's canvas."""
+    """Test PNG drag and drop onto the real editor's canvas.
 
-    def test_drag_drop_png_file(self, bitmap_editor: BitmapEditorScene, tmp_path):
+    The real running editor: each file is dropped through the engine's frame.
+    """
+
+    def test_drag_drop_png_file(self, tmp_path):
         """A PNG dropped on the canvas is converted and becomes the canvas's sprite."""
-        drop_on_the_canvas(bitmap_editor, write_blue_red_png(tmp_path))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            editor.settle()
+            drop_on_the_canvas(editor, write_blue_red_png(tmp_path))
 
-        assert first_row_colors(bitmap_editor.canvas.animated_sprite) == BLUE_RED_ROW
+            assert first_row_colors(editor.scene.canvas.animated_sprite) == BLUE_RED_ROW
 
-    def test_drag_drop_non_png_file(self, bitmap_editor: BitmapEditorScene, tmp_path):
+    def test_drag_drop_non_png_file(self, tmp_path):
         """A file neither PNG nor sprite dropped on the canvas is ignored: nothing is converted."""
         text_file = tmp_path / 'notes.txt'
         text_file.write_text('Not a PNG file', encoding='utf-8')
-        sprite_before = bitmap_editor.canvas.animated_sprite
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            editor.settle()
+            sprite_before = editor.scene.canvas.animated_sprite
 
-        drop_on_the_canvas(bitmap_editor, text_file)
+            drop_on_the_canvas(editor, text_file)
 
-        assert bitmap_editor.canvas.animated_sprite is sprite_before
+            assert editor.scene.canvas.animated_sprite is sprite_before
         assert sorted(path.name for path in tmp_path.iterdir()) == ['notes.txt']
 
 
