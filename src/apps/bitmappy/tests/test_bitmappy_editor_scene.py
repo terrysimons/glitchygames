@@ -17,7 +17,6 @@ import json
 import logging
 import random
 import re
-import secrets
 import time
 import tomllib
 from pathlib import Path
@@ -50,6 +49,7 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.testing import regressed_seeds
 from glitchygames.ui import MenuItem
 from glitchygames.ui.checkerboard import (
     CHECKERBOARD_DARK,
@@ -4958,7 +4958,6 @@ CLICKING_BUTTONS = (pygame.BUTTON_LEFT, 2, 3, 6, 7, 8)
 OTHER_BUTTONS_SAVED_SEEDS_FILE = (
     Path(__file__).parent / 'fixtures' / 'regressed_seeds' / 'other_buttons_during_drags.json'
 )
-OTHER_BUTTONS_FRESH_SEED = 'fresh'
 OTHER_BUTTONS_FRESH_RUNS = 3
 # Drags (strokes and slider drags) in one random run, and the most steps inside each
 OTHER_BUTTONS_DRAGS = 6
@@ -5271,7 +5270,9 @@ class TestRandomButtonsDuringDrags:
     """Buttons 2 to 8 pressed and released at random inside left-button strokes and slider drags.
 
     A fresh seed each run, and every seed saved in fixtures/regressed_seeds/
-    other_buttons_during_drags.json (a missing file means none). A failure names its seed.
+    other_buttons_during_drags.json (a missing file means none). A failure names its seed and
+    where to save it (glitchygames/testing/regressed_seeds.py, which gives every run of a driver
+    comparison the same fresh seed).
     """
 
     @staticmethod
@@ -5279,27 +5280,27 @@ class TestRandomButtonsDuringDrags:
     @pytest.mark.parametrize(
         'seed',
         [
-            *_saved_other_buttons_seeds(),
             *[
-                pytest.param(OTHER_BUTTONS_FRESH_SEED, id=f'{OTHER_BUTTONS_FRESH_SEED} {number}')
+                pytest.param(
+                    regressed_seeds.FRESH_CASE, id=f'{regressed_seeds.FRESH_CASE} {number}'
+                )
                 for number in range(1, OTHER_BUTTONS_FRESH_RUNS + 1)
             ],
+            *_saved_other_buttons_seeds(),
         ],
     )
-    def test_a_release_ends_only_what_its_own_button_started(seed):
+    def test_a_release_ends_only_what_its_own_button_started(seed, request):
         """One undo step per stroke, at its left release; a slider drags until the left release."""
-        run_seed = secrets.randbits(32) if seed == OTHER_BUTTONS_FRESH_SEED else seed
+        run_seed = regressed_seeds.resolve_seed(
+            seed,
+            node=request.node,
+            saved_in=f'in {OTHER_BUTTONS_SAVED_SEEDS_FILE.name} (a JSON list)',
+            bits=32,
+        )
         with running_editor_manager() as manager:
             editor = UndoingEditor(manager)
             editor.settle()
-            try:
-                _RandomButtonsRun(editor, chooser=random.Random(run_seed)).run()
-            except Exception as error:
-                error.add_note(
-                    f'random buttons seed {run_seed}: save it in '
-                    f'{OTHER_BUTTONS_SAVED_SEEDS_FILE.name}'
-                )
-                raise
+            _RandomButtonsRun(editor, chooser=random.Random(run_seed)).run()
 
 
 def _a_place_beside_the_text_box(dialog_scene) -> tuple[int, int]:
