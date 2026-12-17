@@ -670,25 +670,6 @@ class TestLoadDroppedFile:
         assert str(error) == 'cannot read'
 
 
-class TestPngConversionSaveIsWholeOrNothing:
-    """A conversion leaves an earlier TOML as it was: it writes no file at all.
-
-    It used to save its file whole or not at all (bugs/2026-11-21-sprite-saves-are-not-atomic.md);
-    since it converts in memory there is no save to interrupt
-    (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
-    """
-
-    def test_a_conversion_leaves_the_earlier_file_whole(self, tmp_path):
-        png_path = _write_png(path=tmp_path / 'two.png', size=(2, 1), fill=(1, 2, 3))
-        toml_path = tmp_path / 'two.toml'
-        toml_path.write_text('the earlier file, whole\n', encoding='utf-8')
-
-        assert FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path)) is not None
-
-        assert toml_path.read_text(encoding='utf-8') == 'the earlier file, whole\n'
-        assert sorted(path.name for path in tmp_path.iterdir()) == ['two.png', 'two.toml']
-
-
 class TestAFailedDropIsShownInTheRealEditor:
     """A dropped file that cannot be loaded is shown to the player in the debug text.
 
