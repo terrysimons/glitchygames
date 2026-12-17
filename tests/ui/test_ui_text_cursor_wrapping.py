@@ -180,10 +180,9 @@ class TestMultiLineTextBoxCursorWrapping:
     def test_cursor_after_a_dropped_space_maps_past_it(self):
         """A space wrapping dropped (one that would start a line) maps to where it was (#163)."""
         textbox = _make_textbox()
-        # 'longword  next' wrapped as _wrap_text does when 'longword' fills a line: the first
-        # space becomes the newline, the second (which would start the next line) is dropped
-        textbox._original_text = 'longword  next'
-        textbox._text = 'longword\nnext'
+        textbox.width = textbox._get_text_width('longword') + 2 * TEXT_PADDING
+        textbox.text = 'longword  next'
+        assert textbox.wrapped_text == 'longword\nnext'
 
         mapped = [textbox._map_cursor_pos_to_wrapped_text(position) for position in range(15)]
 
@@ -192,8 +191,9 @@ class TestMultiLineTextBoxCursorWrapping:
     def test_wrapped_position_after_a_dropped_space_maps_back_past_it(self):
         """A wrapped line and column after a dropped space maps back past that space."""
         textbox = _make_textbox()
-        textbox._original_text = 'longword  next'
-        textbox._text = 'longword\nnext'
+        textbox.width = textbox._get_text_width('longword') + 2 * TEXT_PADDING
+        textbox.text = 'longword  next'
+        assert textbox.wrapped_text == 'longword\nnext'
 
         # Line 1, column 0 is the 'n' of 'next', original position 10
         assert textbox._map_wrapped_position_to_original(1, 0) == 10
