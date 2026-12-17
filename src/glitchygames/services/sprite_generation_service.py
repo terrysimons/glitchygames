@@ -8,6 +8,11 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
+from glitchygames.ai.request_log import (
+    FailedAttempt,
+    draw_request_seed,
+    log_failed_attempt,
+)
 from glitchygames.ai.sprite_generator import (
     build_refinement_messages,
     build_sprite_generation_messages,
@@ -65,6 +70,32 @@ def _log_ai_failure(*, error: Exception) -> None:
         LOG.debug('AI API call failed', exc_info=error)
         return
     LOG.error('AI API call failed', exc_info=error)
+
+
+def _log_failed_request(
+    *,
+    headline: str,
+    messages: list[dict[str, Any]],
+    reply: str | None,
+    model: str,
+    seed: int,
+) -> None:
+    """Log a failed request with what was asked, the reply (None if none came) and the seed.
+
+    The service makes one attempt per request, so the attempt number is 1 of 1.
+    """
+    log_failed_attempt(
+        log=LOG,
+        failure=FailedAttempt(
+            headline=headline,
+            attempt=1,
+            attempts_allowed=1,
+            messages=messages,
+            reply=reply,
+            seed=seed,
+            parameters={'model': model},
+        ),
+    )
 
 
 class SpriteGenerationService:
@@ -158,17 +189,33 @@ class SpriteGenerationService:
     def _validate_and_build_result(
         self,
         raw_content: str | None,
+        *,
+        messages: list[dict[str, Any]],
+        model: str,
+        seed: int,
     ) -> GenerationResult:
         """Validate AI response content and build a GenerationResult.
 
+        A reply that fails validation is logged with the request, the whole reply and the seed.
+
         Args:
             raw_content: Raw AI response content (may be None).
+            messages: The messages the request sent.
+            model: The model the request asked.
+            seed: The seed the request sent.
 
         Returns:
             GenerationResult with validated sprite data or error details.
 
         """
         if raw_content is None:
+            _log_failed_request(
+                headline='AI returned empty response',
+                messages=messages,
+                reply=None,
+                model=model,
+                seed=seed,
+            )
             return GenerationResult(
                 success=False,
                 error='AI returned empty response',
@@ -181,7 +228,13 @@ class SpriteGenerationService:
         is_valid, error_message = validate_ai_response(cleaned_content)
 
         if not is_valid:
-            LOG.warning('AI response validation failed: %s', error_message)
+            _log_failed_request(
+                headline=f'AI response validation failed: {error_message}',
+                messages=messages,
+                reply=raw_content,
+                model=model,
+                seed=seed,
+            )
             return GenerationResult(
                 success=False,
                 error=error_message,
@@ -262,11 +315,13 @@ class SpriteGenerationService:
         )
 
         # Make the API call
+        seed = draw_request_seed()
         try:
-            LOG.info('Generating sprite with model: %s', model_string)
+            LOG.info('Generating sprite with model: %s (seed %s)', model_string, seed)
             response = client.chat.completions.create(
                 model=model_string,
                 messages=messages,
+                seed=seed,
             )
 
             raw_content: str | None = response.choices[0].message.content
@@ -274,6 +329,13 @@ class SpriteGenerationService:
 
         except Exception as e:
             _log_ai_failure(error=e)
+            _log_failed_request(
+                headline=f'AI generation failed: {e}',
+                messages=messages,
+                reply=None,
+                model=model_string,
+                seed=seed,
+            )
             message = f'AI generation failed: {e}'
             raise AIProviderError(
                 message,
@@ -281,7 +343,9 @@ class SpriteGenerationService:
                 original_error=e,
             ) from e
 
-        return self._validate_and_build_result(raw_content)
+        return self._validate_and_build_result(
+            raw_content, messages=messages, model=model_string, seed=seed
+        )
 
     def refine_sprite(
         self,
@@ -313,11 +377,13 @@ class SpriteGenerationService:
         )
 
         # Make the API call
+        seed = draw_request_seed()
         try:
-            LOG.info('Refining sprite with model: %s', self.config.ai_model)
+            LOG.info('Refining sprite with model: %s (seed %s)', self.config.ai_model, seed)
             response = client.chat.completions.create(
                 model=self.config.ai_model,
                 messages=messages,
+                seed=seed,
             )
 
             raw_content: str | None = response.choices[0].message.content
@@ -325,6 +391,13 @@ class SpriteGenerationService:
 
         except Exception as e:
             _log_ai_failure(error=e)
+            _log_failed_request(
+                headline=f'AI refinement failed: {e}',
+                messages=messages,
+                reply=None,
+                model=self.config.ai_model,
+                seed=seed,
+            )
             message = f'AI refinement failed: {e}'
             raise AIProviderError(
                 message,
@@ -332,7 +405,9 @@ class SpriteGenerationService:
                 original_error=e,
             ) from e
 
-        return self._validate_and_build_result(raw_content)
+        return self._validate_and_build_result(
+            raw_content, messages=messages, model=self.config.ai_model, seed=seed
+        )
 
     def _extract_sprite_metadata(self, toml_content: str) -> tuple[str | None, bool, int]:
         """Extract metadata from sprite TOML content.

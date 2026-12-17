@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from glitchygames import clock
 from glitchygames.ai import get_sprite_size_hint
 from glitchygames.ai.chat_models import ChatChoice
+from glitchygames.ai.request_log import FailedAttempt, log_failed_attempt
 from glitchygames.ai.sprite_generator import PIXEL_ROWS_ERROR_PREFIX
 from glitchygames.checks import required
 from glitchygames.process import end_with_the_parent
@@ -213,11 +214,24 @@ def _make_ai_api_call(
     try:
         api_arguments = _build_ai_api_arguments(request=request, log=log)
         response = client.chat.completions.create(**api_arguments)
-    except Exception:
+    except Exception as error:
         end_time = clock.measured_seconds()
         duration = end_time - start_time
         # One record with the traceback, not two (BUGS.md #178 item 8)
         log.exception('API call failed after %.2f seconds', duration)
+        # The headline, the seed and the parameters, not the whole request: this runs once per
+        # transport try (up to AI_MAX_RETRIES), and the editor's own record of the failed
+        # attempt carries the whole request and reply once. The worker's logger writes to the
+        # worker's stderr, not into the game's logging
+        log_failed_attempt(
+            log=log,
+            failure=FailedAttempt(
+                headline=f'AI API call failed: {type(error).__name__}: {error}',
+                messages_note="(left out here: the editor's record has it if the attempt fails)",
+                seed=request.seed,
+                parameters=ai_call_parameters(seed=request.seed),
+            ),
+        )
         raise
 
     end_time = clock.measured_seconds()
@@ -225,6 +239,27 @@ def _make_ai_api_call(
     log.info('AI response received from API in %.2f seconds', duration)
 
     return response
+
+
+def ai_call_parameters(*, seed: int | None) -> dict[str, Any]:
+    """Give the parameters of an AI call other than its messages: the one place they are set.
+
+    The worker sends them and the manager logs them for a failed attempt, so the two cannot drift.
+
+    Args:
+        seed: The attempt's seed (glitchygames.ai.request_log); None sends none.
+
+    Returns:
+        The model, the output limit and, when there is one, the seed.
+
+    """
+    parameters: dict[str, Any] = {
+        'model': AI_MODEL,
+        'max_tokens': AI_MAX_OUTPUT_TOKENS,  # Use OUTPUT token limit for AI response
+    }
+    if seed is not None:
+        parameters['seed'] = seed
+    return parameters
 
 
 def _build_ai_api_arguments(*, request: AIRequest, log: logging.Logger) -> dict[str, Any]:
@@ -239,9 +274,8 @@ def _build_ai_api_arguments(*, request: AIRequest, log: logging.Logger) -> dict[
 
     """
     api_kwargs: dict[str, Any] = {
-        'model': AI_MODEL,
         'messages': request.messages,
-        'max_tokens': AI_MAX_OUTPUT_TOKENS,  # Use OUTPUT token limit for AI response
+        **ai_call_parameters(seed=request.seed),
     }
     # Diagnostics (the whole request, prompt included), not an event of any severity
     log.debug('API call kwargs: %s', api_kwargs)

@@ -139,6 +139,19 @@ def test_no_output_limit_leaves_the_services_own(service, tmp_path):
     assert 'max_tokens' not in fake.requests[0]
 
 
+def test_a_seed_is_sent_only_when_given(service, tmp_path):
+    """The seed reaches the service in the request body; without one none is sent."""
+    fake, base_url = service
+    install(root=tmp_path)
+    client = client_for(root=tmp_path, base_url=base_url)
+
+    client.create(model='reasoning', messages=MESSAGES)
+    client.create(model='reasoning', messages=MESSAGES, seed=77)
+
+    assert 'seed' not in fake.requests[0]
+    assert fake.requests[1]['seed'] == 77
+
+
 def test_a_running_service_is_left_alone(service, tmp_path):
     """A service already answering is not started again."""
     _fake, base_url = service

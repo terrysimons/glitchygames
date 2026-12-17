@@ -630,6 +630,9 @@ class TestProcessAiRequest:
     @pytest.mark.expected_log(
         'ERROR', 'test.bitmappy_additional', 'API call failed after 0.25 seconds'
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'test.bitmappy_additional', 'AI API call failed: ProviderStatusError'
+    )
     def test_api_exception_returns_error_response(self, logger, mocker):
         """Test that a provider exception becomes an error response instead of propagating.
 

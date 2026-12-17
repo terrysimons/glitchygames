@@ -111,7 +111,12 @@ class StandInServiceClient:
         self.completions = self
 
     def create(
-        self, *, model: str, messages: list[dict[str, Any]], max_tokens: int | None = None
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int | None = None,
+        seed: int | None = None,
     ) -> ChatCompletion:
         """Answer with as many characters as the test says, once it says so.
 
@@ -119,7 +124,7 @@ class StandInServiceClient:
             The answer.
 
         """
-        del model, messages, max_tokens
+        del model, messages, max_tokens, seed
         say(lines=self.lines, line=ASKED)
         content = 'x' * int(self.lines.readline())
         return ChatCompletion(choices=(ChatChoice(message=ChatMessage(content=content)),))
