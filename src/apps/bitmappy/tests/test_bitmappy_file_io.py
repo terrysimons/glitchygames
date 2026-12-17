@@ -344,8 +344,12 @@ class TestOnDropFileEvent:
 
         assert canvas_sprite.loaded_paths == []
 
-    def test_png_dropped_on_the_canvas_is_converted_then_loaded(self, tmp_path):
-        """A PNG over the canvas is converted to a TOML next to it, which is then loaded."""
+    def test_png_dropped_on_the_canvas_is_handed_to_the_canvas_unconverted(self, tmp_path):
+        """A PNG over the canvas goes to the canvas's load, which converts it as Load does.
+
+        Nothing is written beside it (it used to be converted to a TOML next to it:
+        bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
+        """
         png_path = _write_png(path=tmp_path / 'block.png', size=(2, 2), fill=(10, 20, 30))
         canvas_sprite = StandInCanvas(
             rect=pygame.Rect(0, 0, 100, 100), pixels_across=2, pixels_tall=2
@@ -355,35 +359,8 @@ class TestOnDropFileEvent:
 
         FileIOManager(editor).on_drop_file_event(_drop_event(file_path=png_path))
 
-        converted_path = tmp_path / 'block.toml'
-        assert canvas_sprite.loaded_paths == [str(converted_path)]
-        assert tomllib.loads(converted_path.read_text(encoding='utf-8'))['colors'] == {
-            '.': {'red': 10, 'green': 20, 'blue': 30},
-            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
-        }
-
-    @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
-    )
-    @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.file_io', 'Failed to convert PNG to bitmappy format'
-    )
-    def test_png_that_fails_to_convert_loads_nothing(self, tmp_path):
-        """A file named .png that is not an image is reported and not loaded."""
-        broken_png = tmp_path / 'broken.png'
-        broken_png.write_text('not a png', encoding='utf-8')
-        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
-        editor = StandInEditor(canvas=canvas_sprite)
-        _set_mouse_position(position=(1, 1))
-
-        FileIOManager(editor).on_drop_file_event(_drop_event(file_path=broken_png))
-
-        assert canvas_sprite.loaded_paths == []
-        assert not (tmp_path / 'broken.toml').exists()
-        # The player is told, not only the log (it used to be logged only)
-        ((file_name, error),) = canvas_sprite.reported_failures
-        assert file_name == str(broken_png)
-        assert str(error) == 'Failed to convert PNG to bitmappy format'
+        assert canvas_sprite.loaded_paths == [str(png_path)]
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['block.png']
 
     @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy.file_io', 'Could not get file size')
     def test_a_dropped_file_that_cannot_be_read_is_reported_to_the_player(self, tmp_path):
@@ -424,9 +401,14 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        converted_folder = tmp_path / 'converted'
+        converted_folder.mkdir()
 
-        assert output_path == str(tmp_path / 'two.toml')
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(
+            str(png_path), destination_folder=converted_folder
+        )
+
+        assert output_path == str(converted_folder / 'two.toml')
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
         assert data['sprite']['name'] == 'imported_from_two'
         assert data['sprite']['pixels'] == '.a\n'
@@ -440,7 +422,9 @@ class TestConvertPngToBitmappy:
         """Without a canvas the image is scaled to 32x32."""
         png_path = _write_png(path=tmp_path / 'small.png', size=(4, 4), fill=(1, 2, 3))
 
-        output_path = FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(StandInEditor()).convert_png_to_bitmappy(
+            str(png_path), destination_folder=tmp_path
+        )
 
         assert output_path is not None
         pixels = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))['sprite']['pixels']
@@ -458,7 +442,9 @@ class TestConvertPngToBitmappy:
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
         caplog.set_level(logging.INFO, logger='game')
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(
+            str(png_path), destination_folder=tmp_path
+        )
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -478,7 +464,9 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(
+            str(png_path), destination_folder=tmp_path
+        )
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -494,7 +482,9 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(
+            str(png_path), destination_folder=tmp_path
+        )
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -505,7 +495,9 @@ class TestConvertPngToBitmappy:
         png_path = _write_png(path=tmp_path / 'opaque.png', size=(1, 1), fill=(9, 8, 7, 255))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=1, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(
+            str(png_path), destination_folder=tmp_path
+        )
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -529,7 +521,9 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=4, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(
+            str(png_path), destination_folder=tmp_path
+        )
 
         assert output_path is not None
         sprite_text = Path(output_path).read_text(encoding='utf-8')
@@ -549,7 +543,12 @@ class TestConvertPngToBitmappy:
         broken_png = tmp_path / 'broken.png'
         broken_png.write_bytes(b'\x00\x01')
 
-        assert FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(broken_png)) is None
+        assert (
+            FileIOManager(StandInEditor()).convert_png_to_bitmappy(
+                str(broken_png), destination_folder=tmp_path
+            )
+            is None
+        )
 
 
 class TestValidateTomlContent:
@@ -714,7 +713,7 @@ class TestPngConversionSaveIsWholeOrNothing:
             pytest.raises(KeyboardInterrupt),
         ):
             FileIOManager(StandInEditor())._save_and_validate_toml(
-                str(png_path), '[sprite]\nname = "two"\n'
+                str(png_path), '[sprite]\nname = "two"\n', destination_folder=tmp_path
             )
 
         assert toml_path.read_text(encoding='utf-8') == 'the earlier file, whole\n'
@@ -733,7 +732,7 @@ class TestAFailedDropIsShownInTheRealEditor:
         'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
     )
     @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.file_io', 'Failed to convert PNG to bitmappy format'
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
     )
     def test_a_png_that_is_not_an_image_is_shown_and_the_drawing_kept(self, tmp_path):
         """The debug text names the error and the file; the canvas keeps its sprite."""

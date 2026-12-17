@@ -101,11 +101,15 @@ class TestPNGLoading:
     """The canvas's file load: a PNG is converted first, any other file is loaded as it is."""
 
     def test_detect_png_file_in_load_function(self, bitmap_editor: BitmapEditorScene, tmp_path):
-        """A PNG is converted through the editor's file manager and loads as its pixels."""
+        """A PNG is converted through the editor's file manager and loads as its pixels.
+
+        The conversion is written nowhere beside the picture
+        (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
+        """
         loaded = bitmap_editor.canvas._load_sprite_from_file(str(write_blue_red_png(tmp_path)))
 
         assert first_row_colors(loaded) == BLUE_RED_ROW
-        assert (tmp_path / 'blue_red.toml').exists()
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['blue_red.png']
 
     def test_png_conversion_failure_handling(
         self, bitmap_editor: BitmapEditorScene, tmp_path, mocker
@@ -221,9 +225,14 @@ class TestPNGConversionIntegration:
         """Test that PNG conversion writes a TOML sprite that decodes to the PNG's pixels."""
         png_path = write_blue_red_png(tmp_path)
 
-        result = bitmap_editor._file_io.convert_png_to_bitmappy(str(png_path))
+        converted_folder = tmp_path / 'converted'
+        converted_folder.mkdir()
 
-        assert result == str(tmp_path / 'blue_red.toml')
+        result = bitmap_editor._file_io.convert_png_to_bitmappy(
+            str(png_path), destination_folder=converted_folder
+        )
+
+        assert result == str(converted_folder / 'blue_red.toml')
         content = Path(result).read_text(encoding='utf-8')
         # The pixels keep real newlines in a multi-line string, never escaped ones
         assert 'pixels = """' in content
@@ -237,7 +246,9 @@ class TestPNGConversionIntegration:
         png_path = tmp_path / 'transparent_corner.png'
         pygame.image.save(surface, str(png_path))
 
-        result = bitmap_editor._file_io.convert_png_to_bitmappy(str(png_path))
+        result = bitmap_editor._file_io.convert_png_to_bitmappy(
+            str(png_path), destination_folder=tmp_path
+        )
 
         assert result is not None
         decoded_pixels = decode_converted_sprite(result)
