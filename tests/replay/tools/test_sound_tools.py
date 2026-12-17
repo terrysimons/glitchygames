@@ -636,6 +636,27 @@ def test_migrate_refuses_a_file_that_appears_while_it_writes(tmp_path, capsys, m
     assert sorted(path.name for path in tmp_path.iterdir()) == sorted([recipes.name, migrated.name])
 
 
+def test_migrate_on_a_filesystem_without_hard_links_fails_closed_naming_why(
+    tmp_path, capsys, mocker
+):
+    """No hard links (FAT, some network mounts): exit 73, the message names the cause, no file."""
+    recipes = write_recipes(tmp_path, MIGRATABLE_RECIPES)
+    mocker.patch(
+        'glitchygames.output_files.os.link', side_effect=PermissionError(errno.EPERM, 'no links')
+    )
+
+    status = command.main(['sound-migrate', str(recipes)])
+
+    captured = capsys.readouterr()
+    assert status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert "this folder's filesystem does not support the no-replace write (hard links)" in (
+        captured.err
+    )
+    assert '--migrated-output' in captured.err
+    assert not captured.out
+    assert [path.name for path in tmp_path.iterdir()] == [recipes.name]
+
+
 def test_migrate_refuses_a_dangling_symbolic_link_at_the_target(tmp_path, capsys):
     """A symbolic link to nothing is a name taken: refused, and the link is left as it is."""
     recipes = write_recipes(tmp_path, MIGRATABLE_RECIPES)

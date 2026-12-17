@@ -13,7 +13,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from glitchygames.output_files import output_refusal, write_aside_then_replace, write_text_whole
+from glitchygames.output_files import (
+    NoReplaceWriteUnsupportedError,
+    output_refusal,
+    write_aside_then_replace,
+    write_text_whole,
+)
 from tests.interrupted_writes import cut_writes_short
 
 if TYPE_CHECKING:
@@ -89,11 +94,12 @@ class TestWriteAsideWithoutReplacing:
         destination.write_text('mine\n', encoding='utf-8')
         mocker.patch('glitchygames.output_files.os.link', side_effect=PermissionError('no links'))
 
-        with pytest.raises(PermissionError, match='no links'):
+        with pytest.raises(NoReplaceWriteUnsupportedError, match='cannot link') as raised:
             write_aside_then_replace(
                 destination=destination, write=self.write_text('new\n'), replace_existing=False
             )
 
+        assert isinstance(raised.value.__cause__, PermissionError)
         assert destination.read_text(encoding='utf-8') == 'mine\n'
         assert [path.name for path in tmp_path.iterdir()] == ['taken.txt']
 

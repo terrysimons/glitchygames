@@ -36,6 +36,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+
+class NoReplaceWriteUnsupportedError(OSError):
+    """The destination's file system cannot link, so a write that never replaces is impossible.
+
+    Raised by ``write_aside_then_replace(replace_existing=False)`` when ``os.link`` fails for any
+    reason but a taken name (FAT and exFAT, some SMB, NFS and cloud-sync mounts); the original
+    error is its ``__cause__``. The write fails closed: nothing is replaced.
+    """
+
+
 # The suffix of the file an output is written to before it is moved into place
 PARTIAL_SUFFIX = '.partial'
 
@@ -67,9 +77,13 @@ def write_aside_then_replace(
         write: Writes the whole output to the path it is given (what it returns is ignored).
         replace_existing: False publishes without replacing: the partial file is hard-linked to
             the destination name, which fails when anything is there (``FileExistsError``; the
-            destination is untouched). A file system that cannot link raises its own OSError:
-            there is no fall back to replacing. A taken name raises ``FileExistsError`` (an
-            OSError).
+            destination is untouched). A file system that cannot link fails the same way: there is
+            no fall back to replacing.
+
+    Raises:
+        FileExistsError: ``replace_existing`` is False and the destination name is taken.
+        NoReplaceWriteUnsupportedError: ``replace_existing`` is False and the file system cannot
+            link.
 
     """
     aside = partial_path(destination=destination)
@@ -78,7 +92,13 @@ def write_aside_then_replace(
         if replace_existing:
             aside.replace(destination)
         else:
-            os.link(aside, destination)
+            try:
+                os.link(aside, destination)
+            except FileExistsError:
+                raise
+            except OSError as error:
+                message = f'{destination}: its file system cannot link ({error.strerror or error})'
+                raise NoReplaceWriteUnsupportedError(message) from error
     finally:
         aside.unlink(missing_ok=True)
 

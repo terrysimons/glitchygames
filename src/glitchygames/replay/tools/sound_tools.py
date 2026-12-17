@@ -13,7 +13,9 @@ Both run no game (registry.py's ``TOOLS``):
   a version 1 sound file (feature spec 9.1; impl spec 10.4), written with ``tomlkit`` beside it as
   ``<stem>.v1.toml`` (or at PATH; never over FILE, and never over a file already there: that is
   refused with ``CANNOT_WRITE_OUTPUT``, the output that cannot be created, and nothing is
-  written). Each recipe becomes an instrument and a sound of the same name: each tone a source
+  written; so is a folder whose filesystem has no hard links, which the no-replace publish needs:
+  FAT, exFAT, some network and cloud-sync mounts, with a message naming that cause). Each recipe
+  becomes an instrument and a sound of the same name: each tone a source
   (``tone_1``...: its wave or white noise, its start pitch,
   its pitch curve, its filter and its volume as the source's level), the tones' shared envelope
   the instrument's (linear, as version 0's), the recipe's ``peak`` the instrument's normalization
@@ -66,7 +68,11 @@ from glitchygames.audio.render import NORMALIZED_PEAK
 from glitchygames.audio.synth import Waveform
 from glitchygames.audio.waves import current_wave_registry
 from glitchygames.exit_codes import ExitCode
-from glitchygames.output_files import output_refusal, write_aside_then_replace
+from glitchygames.output_files import (
+    NoReplaceWriteUnsupportedError,
+    output_refusal,
+    write_aside_then_replace,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -250,6 +256,12 @@ def _publish_migrated(*, path: Path, destination: Path, text: str) -> ExitCode:
         )
     except FileExistsError:
         sys.stderr.write(f'{_already_exists_message(destination=destination)}\n')
+        return ExitCode.CANNOT_WRITE_OUTPUT
+    except NoReplaceWriteUnsupportedError:
+        sys.stderr.write(
+            f"{destination}: this folder's filesystem does not support the no-replace write "
+            '(hard links); write the output elsewhere with --migrated-output\n'
+        )
         return ExitCode.CANNOT_WRITE_OUTPUT
     except SoundAssetError as error:
         sys.stderr.write(f'{path}: the migrated file would not load: {error}\n')
