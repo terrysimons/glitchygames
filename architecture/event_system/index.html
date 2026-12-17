@@ -4701,7 +4701,7 @@ one as it begins, and the old scene is cleaned up. While it plays, input goes th
 </ul>
 <p>A key or button release goes where its press went. The scene manager keeps one record, for transitions
 and takeovers alike, of who was given the press of each key and button that is down: nobody (a transition
-dropped it), a takeover or a scene (<code>HeldPresses</code> in <code>scenes/scene.py</code>). A press of a control already down
+dropped it, or it is a wheel notch the scene takes as no click), a takeover or a scene (<code>HeldPresses</code> in <code>scenes/scene.py</code>). A press of a control already down
 is key repeat, and never lowers who has it: a scene counts over a takeover, and a takeover over nobody.</p>
 <ul>
 <li>Held before the ride, let go in it: the new scene gets the release. Pressed again in the ride: that
@@ -5417,7 +5417,13 @@ manager sends every key press and release a second time as a chord), each with a
 (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Mouse, <abbr title="Musical Instrument Digital Interface">MIDI</abbr>, stick and
 hat events stay strict: a game that ignores those may have a real gap, so it says so with a
 no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
-ignores their events that way). A game learns of devices from <code>on_input_device_added</code> and
+ignores their events that way, and Bitmappy's editor ignores the wheel). Every sprite has a silent
+handler for the whole mouse (<code>RootSprite</code>), so a widget never raises. <code>Scene</code> passes the presses,
+the releases, the drags and the drops on to the sprites under them, and reports a release over
+nothing. A release is hit-tested once for both its calls (the button's own handler, then
+<code>on_mouse_button_up_event</code>), so a widget a click opens does not get that click's release. A game
+with widgets still declares the motion and the wheel itself.
+A game learns of devices from <code>on_input_device_added</code> and
 <code>on_input_device_removed</code> (<code>Scene.input_devices</code>); one that overrides a raw handler still
 receives the event.</p>
 <p><strong>Built-in scenes.</strong> The engine's own scenes (<code>PauseScene</code>, <code>GameOverScene</code> and the dialog
@@ -5653,6 +5659,18 @@ becomes <code>None</code>). Recordings themselves still store the raw pygame eve
 button-specific and drag/drop events from primitive pygame mouse events.
 Button-specific variants are generated for the left, middle and right buttons
 (and scroll down/up for the old wheel buttons 4 and 5 on button down).</p>
+<p>pygame sends each notch of the wheel twice: as a <code>MOUSEWHEEL</code> (<code>on_mouse_wheel_event</code>), and as a press
+and release of button 4 (up) or 5 (down). By default a scene gets both, so a notch is also a click to
+every handler that takes any button. A scene with <code>WHEEL_NOTCHES_ARE_CLICKS = False</code> gets the
+<code>MOUSEWHEEL</code> alone: the mouse manager drops the press and release before any handler
+(<code>on_mouse_scroll_up_event</code> and <code>on_mouse_scroll_down_event</code> included), so a notch ends no drag and
+takes no focus. Bitmappy's editor and the engine's dialogs (<code>glitchygames.ui.dialogs</code>) say so
+(bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md).
+So a game that opens an engine dialog gets no notch as a click while it is up, and a game's own subclass
+of a dialog gets none either, nor a call of its <code>on_mouse_scroll_*_event</code>, unless it sets
+<code>WHEEL_NOTCHES_ARE_CLICKS = True</code>. The release still goes where the press went: a notch that opened the
+dialog is let go in the game behind it, at the hand-back, and one pressed in a scene that takes none is
+let go nowhere.</p>
 <pre class="mermaid"><code>sequenceDiagram
     participant PG as pygame
     participant MM as MouseEventProxy
@@ -5720,7 +5738,7 @@ chord events, enabling multi-key shortcut detection.</p>
 <p>A sprite with <code>is_active</code> True has the keyboard focus: the keys go to it. Mouse focus, above, is
 another thing. <strong>A press of any mouse button, the wheel's included, takes the focus from every
 sprite of the scene that is not under it</strong>, whatever else is under it, so the keys go to what the
-player pressed last.</p>
+player pressed last. (In a scene with <code>WHEEL_NOTCHES_ARE_CLICKS = False</code> the wheel presses nothing.)</p>
 <ul>
 <li><code>Scene.on_mouse_button_down_event</code> does it before any sprite gets the press: it sets <code>is_active</code>
   to False, then calls the sprite's <code>on_focus_lost()</code> if it has one. A sprite under the press
@@ -7397,7 +7415,9 @@ in the Bitmappy pixel art editor. The editor is Bitmappy's; the dialogs are the 
     SaveDialogScene --&gt; [*] : Saved, from the quit prompt</code></pre>
 <p>Every transition goes through <code>SceneManager.switch_to_scene()</code>. Dialog scenes
 (<code>src/glitchygames/ui/dialogs.py</code>) store a reference to <code>previous_scene</code> so they can
-return to the editor when the user confirms or cancels. The SceneManager itself is one per engine context — there is only
+return to the editor when the user confirms or cancels. They ask nothing else of it: a confirmed
+value goes to the callback the dialog was given (<code>on_new_canvas</code>, <code>on_load</code>, <code>on_save</code>), so they work
+over any scene, and without a callback a confirm only closes the dialog. The SceneManager itself is one per engine context — there is only
 one <code>active_scene</code> at a time, and only that scene receives events.</p>
 <h2 id="event_handlers-dict-construction">EVENT_HANDLERS Dict Construction<a class="headerlink" href="#event_handlers-dict-construction" title="Permanent link">#</a></h2>
 <p>Each engine's own <code>event_handlers</code> dict (<code>engine.event_handlers</code>; <code>GameEngine.EVENT_HANDLERS</code> is
@@ -7524,7 +7544,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 03:12:44 UTC">December 17, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 05:29:37 UTC">December 17, 2026</span>
   </span>
 
     
