@@ -1815,6 +1815,26 @@ class TestAnAnswerTheCanvasRefuses:
         assert shown.startswith('Error loading AI sprite: ')
         assert manager.last_conversation_history is None
 
+    def test_an_editor_without_a_text_box_only_logs_it(self, caplog):
+        """With nowhere to show the refusal, the answer is still not counted as loaded."""
+
+        class RefusingCanvas(FakeCanvas):
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> None:
+                """Keep the sprite, as the real canvas does after its own load error."""
+
+        editor = _editor(canvas=RefusingCanvas(), with_debug_text=False)
+        manager = _manager_with_queues(editor)
+        manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='a red ball')
+
+        with caplog.at_level(logging.INFO):
+            manager._load_ai_sprite('request-1', ANIMATED_SPRITE_TOML)
+
+        assert 'Kept the AI response the canvas refused' in caplog.text
+        assert manager.last_conversation_history is None
+        assert editor.debug_text is None
+
 
 class TestPrepareAiContent:
     """Test AIManager._prepare_ai_content."""
