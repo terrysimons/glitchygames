@@ -4610,15 +4610,28 @@ class TestStillPictureForm:
 
         assert '[[animation]]' not in still_text
         assert 'loop = true' in copied.to_text()
+        # Grown from one frame in an editor, which the copy knows too
+        source.was_one_frame = True
+        copied.copy_sprite_metadata_from(source)
+        copied.set_animation_metadata('idle', {'is_looping': False})
+        assert 'loop = false' in copied.to_text()
+        copied.add_frame('idle', self.make_frame(duration=0.5))
+        assert 'loop = true' in copied.to_text()
 
     def test_loading_again_forgets_how_the_last_sprite_looped(self):
         """What an editor noted about one loaded sprite says nothing about the next."""
         sprite = self.load_still()
         sprite.looping_to_save = True
+        sprite.was_one_frame = True
 
         sprite.load_text(text=self.STILL_TEXT, source_name='lamp.toml')
 
         assert sprite.looping_to_save is None
+        assert sprite.was_one_frame is False
+        # So frames added in code keep the loop flag the code set
+        sprite.set_animation_metadata('lamp', {'is_looping': False})
+        sprite.add_frame('lamp', self.make_frame(duration=0.5))
+        assert 'loop = false' in sprite.to_text()
 
     def test_an_animation_interval_of_its_own_is_kept(self):
         """An animation's interval its frame overrides: the still form has no place for it."""

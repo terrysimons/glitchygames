@@ -1396,6 +1396,23 @@ class AIManager:
 
         self._show_ai_text(error_text)
 
+    def _ai_was_sent_one_frame_that_stops(self, request_id: str) -> bool:
+        """Whether the sprite sent with a request was one frame written with loop = false.
+
+        A still picture's file says nothing of looping, so it is not one.
+
+        Returns:
+            bool: True for one frame in an [[animation]] that does not loop.
+
+        """
+        request_state = self.pending_ai_requests.get(request_id)
+        if request_state is None or not request_state.last_sprite_content:
+            return False
+        animations = tomllib.loads(request_state.last_sprite_content).get('animation', [])
+        return [
+            animation['loop'] for animation in animations for _ in animation.get('frame', [])
+        ] == [False]
+
     def _load_ai_sprite(self, request_id: str, content: str) -> None:
         """Load sprite from AI content using SpriteFactory APIs."""
         # Log AI response content for debugging
@@ -1421,6 +1438,9 @@ class AIManager:
         # Detect sprite type and load appropriately
         try:
             self._detect_and_load_ai_sprite(tmp_path)
+            if self._ai_was_sent_one_frame_that_stops(request_id):
+                # An answer of several frames that repeats its loop = false would play once
+                required(self._canvas_sprite(), what="the canvas's sprite").was_one_frame = True
             self._update_sprite_description(original_prompt)
         except (
             OSError,

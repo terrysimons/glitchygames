@@ -25,7 +25,9 @@
   `[[animation]]` files. A blank sprite name is written as it is. With no loop flag, a one-frame
   animation is written as the sprite loops now (`_animation_loop_for_save`), so a renamed still
   loads as not looping, as before the rename; Bitmappy loops what it previews, so it notes what
-  the opened sprite did (`looping_to_save`).
+  the opened sprite did (`looping_to_save`). Once a sprite that had one frame when Bitmappy opened it
+  has more, it is saved as looping (`was_one_frame`): before, a renamed still was saved as a still, so
+  frames added to it later looped, and a `loop = false` kept from the still would play them once.
 - **Tests**: `TestStillPictureForm` (`tests/sprites/test_animated_sprite.py`; its mixes of name,
   duration, looping, hitboxes and frame counts are the invariant "save then load gives the sprite
   back") and `TestSavingOneFrameInTheRunningEditor` (`test_bitmappy_animated_canvas_sprite.py`).
@@ -37,8 +39,10 @@
   - On the start canvas, an animation renamed and then given the canvas's own name again by typing
     it (`strip_1`; `default` on a New canvas) is saved as a still picture, and loads named after
     the sprite. The save takes the name for the one nobody chose, as after an undo.
-  - A still picture opened, renamed and saved is a one-frame animation with `loop = false`. Frames
-    added after it is opened again play once in a game, and Bitmappy has no control for looping.
+  - A one-frame file that says `loop = false` on purpose loops once Bitmappy saves it with more
+    frames, and Bitmappy has no control for looping. Files of several frames keep what they say.
+  - Sent a one-frame `loop = false` sprite, the AI can't ask for an animation that plays once: its
+    answer is taken to repeat the flag, and loops.
   - A still picture holds no looping: one whose code sets `is_looping` loads as not looping.
   - A still whose sprite is renamed in code loads with its animation named after the new sprite
     name, while its transitions keep the old one. As before this fix; Bitmappy renames no sprite.

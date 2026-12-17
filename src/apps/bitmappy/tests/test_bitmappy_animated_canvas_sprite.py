@@ -27,6 +27,7 @@ from bitmappy.canvas_interfaces import (
     MockPixelEvent,
     MockTrigger,
 )
+from bitmappy.models import AIRequestState
 from bitmappy.pixel_sprite import BitmapPixelSprite
 from glitchygames import events
 from glitchygames.checks import required
@@ -2134,6 +2135,135 @@ class TestSavingOneFrameInTheRunningEditor:
         assert renamed == (False, {'idle': [0.5]})
         assert AnimatedSprite(str(tmp_path / 'renamed.toml')).is_looping is False
         assert 'loop = false' in strip.to_text()
+
+    def _open_one_frame_that_stops(
+        self, editor: UndoingEditor, *, source: str, reopened: bool, path: Path
+    ) -> None:
+        """Open a still picture, or make a New canvas, and rename it: one frame, loop = false."""
+        if source == 'file':
+            self._save(editor, path)
+            editor.scene.load_opened_file(path)
+        else:
+            editor.scene.on_new_file_event('32x32')
+        editor.settle()
+        (unchosen_name,) = editor.scene.canvas.animated_sprite.animations
+        editor.scene.film_strip_coordinator.on_animation_rename(unchosen_name, 'idle')
+        editor.settle()
+        self._save(editor, path)
+        assert self._looping(path) == {'idle': (1, False)}
+        if reopened:
+            editor.scene.load_opened_file(path)
+            editor.settle()
+
+    @staticmethod
+    def _looping(path: Path) -> dict[str, tuple[int, object]]:
+        """Each animation's frame count and looping, as the file loads.
+
+        Returns:
+            dict[str, tuple[int, object]]: By animation name.
+
+        """
+        loaded = AnimatedSprite(str(path))
+        return {
+            name: (len(frames), loaded.get_animation_metadata(name)['is_looping'])
+            for name, frames in loaded.animations.items()
+        }
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('added_by', ['tab', 'dropped picture'])
+    @pytest.mark.parametrize('reopened', [False, True], ids=['same session', 'reopened'])
+    @pytest.mark.parametrize('source', ['file', 'new canvas'])
+    def test_one_frame_that_stops_loops_once_it_has_more(
+        self, tmp_path, source, reopened, added_by
+    ):
+        """Frames added to it make an animation that plays on; undone, it stops again."""
+        path = tmp_path / 'sprite.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            self._open_one_frame_that_stops(editor, source=source, reopened=reopened, path=path)
+            if added_by == 'tab':
+                editor.click_tab(animation='idle', tab_class_name='FilmTabWidget')
+            else:
+                editor.drop_file_at(
+                    editor.write_picture(tmp_path / 'dropped.png', color=(0, 160, 0)),
+                    position=editor.strip_position_off_the_frames('idle'),
+                )
+            self._save(editor, path)
+            grown = self._looping(path)
+            editor.press_with_control(pygame.K_z)
+            self._save(editor, path)
+            undone = self._looping(path)
+
+        assert grown == {'idle': (2, True)}
+        assert undone == {'idle': (1, False)}
+
+    @pytest.mark.draws_frames
+    def test_several_frames_that_stop_still_stop(self, tmp_path):
+        """A file of two frames that says loop = false keeps it, whatever is deleted and added."""
+        path = tmp_path / 'sprite.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            self._save(editor, path)
+            path.write_text(
+                path.read_text(encoding='utf-8').replace('loop = true', 'loop = false'),
+                encoding='utf-8',
+            )
+            editor.scene.load_opened_file(path)
+            editor.settle()
+            found = []
+            self._save(editor, path)
+            found.append(self._looping(path))
+            editor.strip_sprite('strip_1').film_strip_widget._remove_frame('strip_1', 1)
+            editor.settle()
+            self._save(editor, path)
+            found.append(self._looping(path))
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            self._save(editor, path)
+            found.append(self._looping(path))
+
+        assert found == [{'strip_1': (count, False)} for count in (2, 1, 2)]
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('renamed', 'frame_count', 'is_looping'),
+        [(True, 2, True), (True, 1, False), (False, 2, False)],
+        ids=['grown from one that stops', 'still one frame', 'the answer chose to stop'],
+    )
+    def test_an_ai_answer_to_one_frame_that_stops(self, tmp_path, renamed, frame_count, is_looping):
+        """An answer repeating the loop = false it was sent loops once it has several frames.
+
+        Sent a still picture, which says nothing of looping, the AI chose loop = false itself.
+        """
+        path = tmp_path / 'sprite.toml'
+        answer = tmp_path / 'answer.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            self._save(editor, path)
+            editor.scene.load_opened_file(path)
+            editor.settle()
+            if renamed:
+                self._open_one_frame_that_stops(editor, source='file', reopened=True, path=path)
+            ai_manager = editor.scene._ai_integration
+            ai_manager.pending_ai_requests['request-1'] = AIRequestState(
+                original_prompt='make it blink',
+                last_sprite_content=ai_manager._read_canvas_sprite_as_toml(),
+            )
+            frames = editor.scene.canvas.animated_sprite.animations
+            (frame,) = next(iter(frames.values()))
+            answered = AnimatedSprite()
+            answered.name = 'blinker'
+            answered.add_animation('blink', [frame] * frame_count)
+            answered.set_animation_metadata('blink', {'is_looping': False})
+            answered.save(str(answer))
+            ai_manager._load_ai_sprite('request-1', answer.read_text(encoding='utf-8'))
+            editor.settle()
+            self._save(editor, path)
+
+        assert self._looping(path) == {'blink': (frame_count, is_looping)}
 
     @pytest.mark.draws_frames
     def test_the_strip_given_to_the_ai_has_the_form_the_file_has(self):

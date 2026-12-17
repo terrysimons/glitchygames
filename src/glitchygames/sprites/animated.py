@@ -614,10 +614,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # (_still_form_gives_this_sprite_back). A rename leaves this as it is: renaming back, or
         # undoing the rename, is the unchosen name again
         self.unchosen_animation_name: str | None = None
-        # What a save writes as the loop of a one-frame animation that holds no loop flag; None
-        # writes is_looping. Bitmappy loops every sprite it previews, so it keeps here what the
-        # opened one did (animated_canvas.py, _setup_animation_state). A load clears it
-        self.looping_to_save: bool | None = None
+        self._forget_what_an_editor_noted()
         # The document's top-level tables and values the engine doesn't own (a game's own, such
         # as Drawing Fire's [swatches]), as loaded: a save writes them back unchanged
         self._game_tables: dict[str, Any] = {}
@@ -1737,6 +1734,20 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         self.transition_data = [dict(transition) for transition in source.transition_data]
 
+    def _forget_what_an_editor_noted(self: Self) -> None:
+        """Clear what an editor noted about the opened sprite's looping: a new sprite, or a load.
+
+        Both notes decide only what a save writes (_animation_loop_for_save). Bitmappy makes them
+        when it opens a sprite (animated_canvas.py, _setup_animation_state).
+        """
+        # What a save writes as the loop of a one-frame animation that holds no loop flag; None
+        # writes is_looping. Bitmappy loops every sprite it previews, so it keeps here what the
+        # opened one did
+        self.looping_to_save: bool | None = None
+        # Whether the opened sprite had one frame: with more than one now, a save writes its
+        # animations as looping, even from loop = false. Only an editor says so
+        self.was_one_frame: bool = False
+
     def copy_sprite_metadata_from(self: Self, source: AnimatedSprite) -> None:
         """Copy every sprite-level field the TOML writers save from another sprite.
 
@@ -1763,6 +1774,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.copy_transitions_from(source)
         self.unchosen_animation_name = source.unchosen_animation_name
         self.looping_to_save = source.looping_to_save
+        self.was_one_frame = source.was_one_frame
         self._game_tables = copy.deepcopy(source._game_tables)
         self._loaded_text = source._loaded_text
         self._color_map = dict(source._color_map)
@@ -2265,7 +2277,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             log_skipped_transitions: Log each transition skipped as incomplete or unparsable.
 
         """
-        self.looping_to_save = None
+        self._forget_what_an_editor_noted()
         # Auto-create animation state machine if [[transition]] sections exist
         self.state_machine: AnimationStateMachine | None = None
         if transitions:
@@ -3249,8 +3261,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def _animation_loop_for_save(self: Self, animation_name: str) -> bool:
         """Return the [[animation]] loop to write for an animation.
 
-        Its loop flag when it has one. Without one, a sprite of one frame (a still picture that
-        was renamed, say) is written as it loops now: a still's load sets no flag and does not
+        A sprite opened with one frame that has more now loops: one frame's loop = false says only
+        that a still picture stands still, not that an animation plays once. Otherwise, an
+        animation's loop flag when it has one. Without one, a sprite of one frame (a still picture
+        that was renamed, say) is written as it loops now: a still's load sets no flag and does not
         loop, and a save must not change that. Any other sprite's is written as looping, as it
         always was: is_looping is one flag for the whole sprite and says nothing of each of its
         animations.
@@ -3259,10 +3273,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             bool: Whether the animation loops.
 
         """
+        has_one_frame = self.get_total_frame_count() == 1
+        if self.was_one_frame and not has_one_frame:
+            return True
         loop_flag = self._loop_flags.get(animation_name)
         if loop_flag is not None:
             return loop_flag
-        if self.get_total_frame_count() != 1:
+        if not has_one_frame:
             return True
         return self._is_looping if self.looping_to_save is None else self.looping_to_save
 
