@@ -17,7 +17,7 @@ import itertools
 from typing import TYPE_CHECKING
 
 import pygame
-import pytest
+from pydantic import BaseModel, ConfigDict, Field
 
 from glitchygames import events
 from glitchygames.checks import required
@@ -38,6 +38,25 @@ if TYPE_CHECKING:
 IDLE_FRAMES = 5
 # Hex digits of a screen digest: enough to tell two pictures apart in a test
 SCREEN_DIGEST_LENGTH = 16
+
+
+# The mouse wheel's buttons: a notch is a press and a release of one (pygame numbers them 4, 5)
+WHEEL_BUTTONS = frozenset({4, 5})
+
+
+class ExpectedDiscards(BaseModel):
+    """Posted events a frame's rules are expected to discard, and why (``RunningEditor.run_frame``).
+
+    Attributes:
+        events: The events, matched as a delivery is (type and every field posted).
+        reason: Why the engine discards them.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    events: tuple[pygame.event.Event, ...]
+    reason: str = Field(min_length=1)
 
 
 class UndeliveredInputError(AssertionError):
@@ -105,6 +124,8 @@ class RunningEditor:
         # (``PostedPolledInput.follow``); a button's ``pos`` does not. ``run_frame`` keeps it from
         # every posted motion, whoever built it
         self.mouse_position: tuple[int, int] = (0, 0)
+        # The wheel buttons (4, 5) whose press this editor posted and whose release it has not
+        self._pressed_wheel_buttons: set[int] = set()
 
     def undo_steps(self) -> int:
         """Every step undo can take: the global stack and every frame's own stack.
@@ -118,25 +139,40 @@ class RunningEditor:
             len(stack) for stack in undo_redo.frame_undo_stacks.values()
         )
 
-    def run_frame(self, *frame_events: pygame.event.Event) -> None:
+    def run_frame(
+        self,
+        *frame_events: pygame.event.Event,
+        expected_discards: ExpectedDiscards | None = None,
+    ) -> None:
         """Post the events as a player's input, then run one frame of the editor.
 
         Each event goes through ``recording.post_input_event``, as any code driving a game from
         outside its logic posts, and the engine's own frame delivers it (``process_events``,
         through ``HeldPresses``): never ``pygame.event.post``, and never a handler called by hand.
 
-        Every posted event must reach the engine's dispatch in this frame: delivered to the scene,
-        or discarded by the frame's own rules (the release of a wheel notch no scene owned,
-        ``HeldPresses``; a press during a transition). The engine keeps no record of what it
-        delivered (an instant-replay journal and a recording keep the pumped batch, before any
-        discard), so the frame watches its public entries, calling straight through to them:
-        ``GameEngine.process_events``'s ``should_discard`` answers and
+        Every posted event must be delivered to the scene in this frame. The engine keeps no
+        record of what it delivered (an instant-replay journal and a recording keep the pumped
+        batch, before any discard), so the frame watches its public entries, calling straight
+        through to them: ``GameEngine.process_events``'s ``should_discard`` answers and
         ``GameEngine.deliver_pygame_event``. No handler is touched.
+
+        A posted event the frame's rules discarded fails the frame too, but for two:
+
+        - The release of a wheel notch (button 4 or 5) whose press this editor posted: the engine
+          drops it when no scene owned the notch (``SceneManager._drops_outside_transition``).
+        - The events a caller declares, with its reason, in ``expected_discards``. A declared
+          event that is delivered instead fails the frame.
+
+        Args:
+            frame_events: The events to post, in order.
+            expected_discards: Events this frame's rules are expected to discard, and why.
 
         Raises:
             AssertionError: The editor's ``mouse_position`` is not where the posted input puts
                 the frame's pointer (they are one position, kept in two places).
-            UndeliveredInputError: A posted event was neither delivered nor discarded this frame.
+
+        A posted event not delivered, its discard neither the wheel-notch release nor declared,
+        or a declared discard delivered, raises ``UndeliveredInputError`` (``_check_delivery``).
 
         """
         for event in frame_events:
@@ -152,11 +188,30 @@ class RunningEditor:
                 f'but the frame will show it at {snapshot_pointer}'
             )
             raise AssertionError(message)
+        delivered, discarded = self._run_watched_frame()
+        self._check_delivery(
+            posted=frame_events,
+            delivered=delivered,
+            discarded=discarded,
+            expected_discards=expected_discards,
+        )
+
+    def _run_watched_frame(self) -> tuple[list[pygame.event.Event], list[pygame.event.Event]]:
+        """Run one frame, noting each event the engine delivered and each its rules discarded.
+
+        The watchers are set on the engine instance for the frame only, and taken off in a
+        ``finally``, so the class's methods (and any patch or spy of them) are what the engine
+        has again after the frame, whether it ended or raised.
+
+        Returns:
+            The delivered events and the discarded ones, each in the order the engine took them.
+
+        """
         engine = required(self.manager.game_engine, what="the running editor's engine")
         process_events = engine.process_events
         deliver = engine.deliver_pygame_event
-        # Each event the frame delivered or discarded, in the order the engine took them
-        reached: list[pygame.event.Event] = []
+        delivered: list[pygame.event.Event] = []
+        discarded: list[pygame.event.Event] = []
 
         def watched_processing(
             *, should_discard: Callable[[pygame.event.Event], bool] | None = None
@@ -164,23 +219,85 @@ class RunningEditor:
             def watched_discard(event: pygame.event.Event) -> bool:
                 is_discarded = should_discard is not None and should_discard(event)
                 if is_discarded:
-                    reached.append(event)
+                    discarded.append(event)
                 return is_discarded
 
             return process_events(should_discard=watched_discard)
 
         def watched_delivery(*, pygame_event: pygame.event.Event) -> bool:
-            reached.append(pygame_event)
+            delivered.append(pygame_event)
             return deliver(pygame_event=pygame_event)
 
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(engine, 'process_events', watched_processing)
-            patch.setattr(engine, 'deliver_pygame_event', watched_delivery)
+        engine.process_events = watched_processing
+        engine.deliver_pygame_event = watched_delivery
+        try:
             self.manager.run_frame()
-        undelivered = undelivered_events(posted=frame_events, delivered=reached)
-        if undelivered:
-            message = f'posted, but the frame neither delivered nor discarded: {undelivered}'
+        finally:
+            del engine.process_events
+            del engine.deliver_pygame_event
+        return delivered, discarded
+
+    def _check_delivery(
+        self,
+        *,
+        posted: Sequence[pygame.event.Event],
+        delivered: Sequence[pygame.event.Event],
+        discarded: Sequence[pygame.event.Event],
+        expected_discards: ExpectedDiscards | None,
+    ) -> None:
+        """Fail a frame whose posted input was not delivered, but for the accepted discards.
+
+        Raises:
+            UndeliveredInputError: A posted event was not delivered, and its discard was neither
+                the wheel-notch release nor declared; or a declared discard was delivered.
+
+        """
+        declared = () if expected_discards is None else expected_discards.events
+        declared_but_delivered = [
+            event
+            for event in declared
+            if not undelivered_events(posted=[event], delivered=delivered)
+        ]
+        if declared_but_delivered:
+            message = f'declared as discarded, but delivered: {declared_but_delivered}'
             raise UndeliveredInputError(message)
+        unaccepted: list[str] = []
+        for event in undelivered_events(posted=posted, delivered=delivered):
+            was_discarded = not undelivered_events(posted=[event], delivered=discarded)
+            if not was_discarded:
+                unaccepted.append(f'{event} (neither delivered nor discarded)')
+            elif not (
+                self._is_released_wheel_notch(event)
+                or not undelivered_events(posted=[event], delivered=declared)
+            ):
+                unaccepted.append(f'{event} (discarded, and no discard was declared)')
+        for event in posted:
+            self._note_wheel_notch(event)
+        if unaccepted:
+            message = f'posted, but not delivered this frame: {", ".join(unaccepted)}'
+            raise UndeliveredInputError(message)
+
+    def _is_released_wheel_notch(self, event: pygame.event.Event) -> bool:
+        """Say whether an event is the release of a wheel notch this editor posted the press of.
+
+        Returns:
+            True for such a release.
+
+        """
+        return (
+            event.type == pygame.MOUSEBUTTONUP
+            and event.dict.get('button') in WHEEL_BUTTONS
+            and event.button in self._pressed_wheel_buttons
+        )
+
+    def _note_wheel_notch(self, event: pygame.event.Event) -> None:
+        """Note a posted press or release of a wheel button (4 or 5)."""
+        if event.dict.get('button') not in WHEEL_BUTTONS:
+            return
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            self._pressed_wheel_buttons.add(event.button)
+        elif event.type == pygame.MOUSEBUTTONUP:
+            self._pressed_wheel_buttons.discard(event.button)
 
     def key_down_with(self, key: int, *, modifiers: int) -> None:
         """Press a key with modifiers held (held until ``key_up_with``), then run a frame."""
