@@ -651,15 +651,14 @@ flowchart TD
 
     subgraph Picture["A picture (.png), however it arrives"]
         PNG_IN["Canvas drop, Load dialog,\nbrowser picker, --file"] --> CLOAD_PNG["AnimatedCanvasSprite._load_sprite_from_file()"]
-        CLOAD_PNG --> CONVERT["FileIOManager.converted_picture()\nPNG -> TOML in a temporary folder,\nremoved once read"]
+        CLOAD_PNG --> CONVERT["FileIOManager.converted_picture()\nPNG -> TOML text, in memory"]
         CONVERT --> TEXT["AnimatedSprite().load_text()\nnamed by the picture"]
     end
 ```
 
-A picture is converted in a temporary folder outside the player's folders (Python's temporary
-folder, `FileIOManager.converted_picture`), read, and the folder removed, also when the conversion
-or the load fails. Nothing is written beside the picture, so a sprite of the same name there is
-never replaced. The sprite opens with no file name, as after File > New: quitting without a change
+A picture is converted in memory (`FileIOManager.converted_picture` gives the sprite file's text)
+and loaded from that text: no file is written anywhere, beside the picture or in a temporary
+folder, so a sprite of the same name beside it is never replaced. The sprite opens with no file name, as after File > New: quitting without a change
 asks nothing (the picture is still where it was), and Save asks for a name, its box empty. A
 picture dropped on a film strip frame is read straight into that frame and writes no file at all.
 The conversion used to be written beside the picture as `<name>.toml`

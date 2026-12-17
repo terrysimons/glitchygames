@@ -56,7 +56,6 @@ from .sprite_inspection import load_ai_training_data
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Generator, Mapping, Sequence
-    from contextlib import AbstractContextManager
 
     from glitchygames import events
     from glitchygames.events.voice import VoiceEventManager
@@ -1627,16 +1626,15 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Handle drop file event by delegating to FileIOManager."""
         self._file_io.on_drop_file_event(event)
 
-    def converted_picture(self, file_path: str) -> AbstractContextManager[str]:
-        """Convert a picture to our sprite format in a temporary file, through the file I/O.
+    def converted_picture(self, file_path: str) -> str:
+        """Convert a picture to a sprite file's text in memory, through the file I/O delegate.
 
         Args:
             file_path: The picture to convert.
 
         Returns:
-            AbstractContextManager[str]: Gives the converted file's path, removed on leaving it;
-            entering it raises ValueError when the conversion failed
-            (``FileIOManager.converted_picture``).
+            str: The sprite file's text (``FileIOManager.converted_picture``, which raises
+            ValueError when the picture could not be converted).
 
         """
         return self._file_io.converted_picture(file_path)

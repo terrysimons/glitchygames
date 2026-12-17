@@ -8,10 +8,11 @@ first frame into the canvas.
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
+import os
 import tempfile
 import tomllib
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pygame
@@ -30,10 +31,10 @@ from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.ui.dialogs import LoadDialogScene, SaveDialogScene
 from glitchygames.ui.menus import MenuItem
 from glitchygames.user_files import install_user_files
-from tests.interrupted_writes import cut_writes_short
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
+    from pathlib import Path
 
     from bitmappy.protocols import DropTarget
 
@@ -401,15 +402,12 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        converted_folder = tmp_path / 'converted'
-        converted_folder.mkdir()
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(
-            str(png_path), destination_folder=converted_folder
-        )
-
-        assert output_path == str(converted_folder / 'two.toml')
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        assert output_path is not None
+        # In memory: nothing is written beside the picture
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['two.png']
+        data = tomllib.loads(output_path)
         assert data['sprite']['name'] == 'imported_from_two'
         assert data['sprite']['pixels'] == '.a\n'
         assert data['colors'] == {
@@ -422,12 +420,10 @@ class TestConvertPngToBitmappy:
         """Without a canvas the image is scaled to 32x32."""
         png_path = _write_png(path=tmp_path / 'small.png', size=(4, 4), fill=(1, 2, 3))
 
-        output_path = FileIOManager(StandInEditor()).convert_png_to_bitmappy(
-            str(png_path), destination_folder=tmp_path
-        )
+        output_path = FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
-        pixels = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))['sprite']['pixels']
+        pixels = tomllib.loads(output_path)['sprite']['pixels']
         rows = pixels.rstrip('\n').split('\n')
         assert len(rows) == 32
         assert all(row == '.' * 32 for row in rows)
@@ -442,12 +438,10 @@ class TestConvertPngToBitmappy:
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
         caplog.set_level(logging.INFO, logger='game')
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(
-            str(png_path), destination_folder=tmp_path
-        )
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        data = tomllib.loads(output_path)
         assert data['sprite']['pixels'] == '█.\n'
         assert data['colors'] == {
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
@@ -464,12 +458,10 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(
-            str(png_path), destination_folder=tmp_path
-        )
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        data = tomllib.loads(output_path)
         assert data['sprite']['pixels'] == '.█\n'
         assert data['colors']['.'] == {'red': 255, 'green': 255, 'blue': 255}
 
@@ -482,12 +474,10 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(
-            str(png_path), destination_folder=tmp_path
-        )
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        data = tomllib.loads(output_path)
         assert data['sprite']['pixels'] == '█.\n'
 
     def test_opaque_pixels_of_an_alpha_png_keep_their_color(self, tmp_path):
@@ -495,12 +485,10 @@ class TestConvertPngToBitmappy:
         png_path = _write_png(path=tmp_path / 'opaque.png', size=(1, 1), fill=(9, 8, 7, 255))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=1, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(
-            str(png_path), destination_folder=tmp_path
-        )
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
-        data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
+        data = tomllib.loads(output_path)
         assert data['colors'] == {
             '.': {'red': 9, 'green': 8, 'blue': 7},
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
@@ -521,12 +509,10 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=4, pixels_tall=1))
 
-        output_path = FileIOManager(editor).convert_png_to_bitmappy(
-            str(png_path), destination_folder=tmp_path
-        )
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
-        sprite_text = Path(output_path).read_text(encoding='utf-8')
+        sprite_text = output_path
         assert _drawn_colors(sprite_text=sprite_text) == [
             (255, 0, 255, 255),
             TRANSPARENCY_KEY_COLOR,
@@ -543,31 +529,22 @@ class TestConvertPngToBitmappy:
         broken_png = tmp_path / 'broken.png'
         broken_png.write_bytes(b'\x00\x01')
 
-        assert (
-            FileIOManager(StandInEditor()).convert_png_to_bitmappy(
-                str(broken_png), destination_folder=tmp_path
-            )
-            is None
-        )
+        assert FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(broken_png)) is None
 
 
 class TestValidateTomlContent:
     """Test _validate_toml_content."""
 
     @pytest.mark.parametrize('line_end', ['\r\n', '\r'], ids=['crlf', 'lone-cr'])
-    def test_content_with_any_line_end_passes(self, tmp_path, line_end):
-        """A converted file with CRLF or lone-CR line ends validates as with LF."""
-        toml_path = tmp_path / 'ok.toml'
-        toml_path.write_bytes(CONVERTED_TOML.replace('\n', line_end).encode('utf-8'))
+    def test_content_with_any_line_end_passes(self, line_end):
+        """Converted text with CRLF or lone-CR line ends validates as with LF."""
+        FileIOManager(StandInEditor())._validate_toml_content(
+            CONVERTED_TOML.replace('\n', line_end)
+        )
 
-        FileIOManager(StandInEditor())._validate_toml_content(toml_path)
-
-    def test_valid_content_passes(self, tmp_path):
-        """A file with sprite, colors and a color definition validates."""
-        toml_path = tmp_path / 'ok.toml'
-        toml_path.write_text(CONVERTED_TOML, encoding='utf-8')
-
-        FileIOManager(StandInEditor())._validate_toml_content(toml_path)
+    def test_valid_content_passes(self):
+        """Text with sprite, colors and a color definition validates."""
+        FileIOManager(StandInEditor())._validate_toml_content(CONVERTED_TOML)
 
     @pytest.mark.parametrize(
         ('content', 'message'),
@@ -595,13 +572,10 @@ class TestValidateTomlContent:
             ),
         ],
     )
-    def test_incomplete_content_raises_value_error(self, tmp_path, content, message):
+    def test_incomplete_content_raises_value_error(self, content, message):
         """Missing sections or color definitions are rejected."""
-        toml_path = tmp_path / 'bad.toml'
-        toml_path.write_text(content, encoding='utf-8')
-
         with pytest.raises(ValueError, match=message):
-            FileIOManager(StandInEditor())._validate_toml_content(toml_path)
+            FileIOManager(StandInEditor())._validate_toml_content(content)
 
 
 class TestLoadDroppedFile:
@@ -698,23 +672,19 @@ class TestLoadDroppedFile:
 
 
 class TestPngConversionSaveIsWholeOrNothing:
-    """An interrupted conversion leaves an earlier TOML as it was.
+    """A conversion leaves an earlier TOML as it was: it writes no file at all.
 
-    bugs/2026-11-21-sprite-saves-are-not-atomic.md
+    It used to save its file whole or not at all (bugs/2026-11-21-sprite-saves-are-not-atomic.md);
+    since it converts in memory there is no save to interrupt
+    (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
     """
 
-    def test_a_save_stopped_part_way_leaves_the_earlier_file_whole(self, tmp_path, mocker):
+    def test_a_conversion_leaves_the_earlier_file_whole(self, tmp_path):
         png_path = _write_png(path=tmp_path / 'two.png', size=(2, 1), fill=(1, 2, 3))
         toml_path = tmp_path / 'two.toml'
         toml_path.write_text('the earlier file, whole\n', encoding='utf-8')
 
-        with (
-            cut_writes_short(mocker=mocker, characters=10),
-            pytest.raises(KeyboardInterrupt),
-        ):
-            FileIOManager(StandInEditor())._save_and_validate_toml(
-                str(png_path), '[sprite]\nname = "two"\n', destination_folder=tmp_path
-            )
+        assert FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path)) is not None
 
         assert toml_path.read_text(encoding='utf-8') == 'the earlier file, whole\n'
         assert sorted(path.name for path in tmp_path.iterdir()) == ['two.png', 'two.toml']
@@ -1000,10 +970,49 @@ def _assert_nothing_written_for(*, picture: Path, temporary_folder: Path) -> Non
     assert _left_in(temporary_folder) == []
 
 
+# The flags of os.open that write: any of them opens the file to change it
+WRITING_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+@contextlib.contextmanager
+def files_opened_for_writing(mocker) -> Generator[list[str]]:
+    """Note every file Python opens to write, by any route, while the ``with`` runs.
+
+    Every file Python writes is opened by ``io.open`` (``open``, ``Path.open``, ``write_text``)
+    or ``os.open`` (``tempfile``, the engine's whole-or-nothing writes): both are wrapped, so a
+    write anywhere, in any folder, is noted. The wrappers call the real functions.
+
+    Yields:
+        list[str]: The files opened to write, in order.
+
+    """
+    opened: list[str] = []
+    real_io_open = io.open
+    real_os_open = os.open
+
+    def io_open(file, mode='r', *arguments, **keywords):
+        if any(letter in mode for letter in 'wax+'):
+            opened.append(str(file))
+        return real_io_open(file, mode, *arguments, **keywords)
+
+    def os_open(path, flags, *arguments, **keywords):
+        if flags & WRITING_OPEN_FLAGS:
+            opened.append(str(path))
+        return real_os_open(path, flags, *arguments, **keywords)
+
+    io_open_patch = mocker.patch.object(io, 'open', side_effect=io_open)
+    os_open_patch = mocker.patch.object(os, 'open', side_effect=os_open)
+    try:
+        yield opened
+    finally:
+        mocker.stop(os_open_patch)
+        mocker.stop(io_open_patch)
+
+
 @pytest.mark.draws_frames
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
-    """Opening a picture converts it outside the player's folders; it opens with no file name.
+    """Opening a picture converts it in memory, writing nothing; it opens with no file name.
 
     It used to be converted to ``<name>.toml`` beside the picture, replacing a sprite of that
     name without a word and leaving a new file beside every picture opened
@@ -1024,8 +1033,8 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
             # A fresh start, as after New: quitting loses nothing (the picture is still where
             # it was), and no file name is kept (Save asks for one: the test below)
             assert not editor.scene.has_unsaved_changes()
-            # The sprite names the picture, never the removed temporary file: it was loaded from
-            # the converted text, so it has no file of its own
+            # The sprite names the picture: it was loaded from the converted text, so it has no
+            # file of its own
             assert canvas.animated_sprite.source_path is None
             assert canvas.animated_sprite.source_name == _named(
                 way=way, picture=picture_beside_a_sprite
@@ -1041,10 +1050,10 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
     )
-    def test_a_conversion_that_fails_after_writing_leaves_nothing(
+    def test_a_conversion_its_check_refuses_leaves_nothing(
         self, way, picture_beside_a_sprite, temporary_folder, mocker
     ):
-        """The converted file was written, then refused (injected): it is removed all the same."""
+        """The converted text is refused by its check (injected): nothing is loaded or written."""
         mocker.patch.object(
             FileIOManager, '_validate_toml_content', side_effect=ValueError('refused (injected)')
         )
@@ -1117,6 +1126,26 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
             _assert_nothing_written_for(
                 picture=picture_beside_a_sprite, temporary_folder=temporary_folder
             )
+
+    @pytest.mark.parametrize('way', WAYS_IN)
+    def test_opening_a_picture_writes_no_file_anywhere(
+        self, way, picture_beside_a_sprite, temporary_folder, mocker
+    ):
+        """From the editor's start to the picture on its canvas, no file is opened to write.
+
+        In any folder at all, the system's temporary folder included; the null device, which
+        the run opens to write as it starts, holds nothing. The folders are compared too.
+        """
+        with (
+            files_opened_for_writing(mocker) as opened,
+            _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor,
+        ):
+            assert {pixel[:3] for pixel in editor.scene.canvas.pixels} == {PICTURE_COLOR}
+
+        assert [path for path in opened if path != os.devnull] == []
+        _assert_nothing_written_for(
+            picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+        )
 
     def test_save_asks_for_a_name_after_a_picture(self, picture_beside_a_sprite, temporary_folder):
         """The opened picture has no file name: Save's box starts empty, never the picture's."""

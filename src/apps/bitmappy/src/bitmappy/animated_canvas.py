@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 from typing import TYPE_CHECKING, Self, override
 
 import pygame
@@ -1527,12 +1526,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             if parent_scene is None:
                 msg = 'Cannot convert a PNG: the canvas has no editor to convert it with'
                 raise ValueError(msg)
-            # Converted in a temporary file, never beside the picture, and removed once read,
-            # also when the conversion fails. The sprite is named by the picture, so no message
-            # or source names the removed file. Bug record:
-            # bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md
-            with parent_scene.converted_picture(filename) as converted_path:
-                sprite_text = Path(converted_path).read_text(encoding='utf-8')
+            # Converted in memory: nothing is written, beside the picture or anywhere, until the
+            # player saves. The sprite is named by the picture and has no file of its own. See
+            # the bug record bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md
+            sprite_text = parent_scene.converted_picture(filename)
             loaded_sprite.load_text(text=sprite_text, source_name=filename)
         else:
             # Detect file format and load the sprite

@@ -60,8 +60,8 @@ class CanvasEditorServices(Protocol):
         """Note the sprite as it is now as saved (after a save, a load or a new canvas)."""
         ...
 
-    def converted_picture(self, file_path: str) -> AbstractContextManager[str]:
-        """Convert a picture in a temporary file, removed on leaving; ValueError on failure."""
+    def converted_picture(self, file_path: str) -> str:
+        """Convert a picture to a sprite file's text in memory; ValueError on failure."""
         ...
 
     def submit_pixel_changes_if_ready(self) -> None:

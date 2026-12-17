@@ -15,14 +15,16 @@
   `Path(file_path).with_suffix('.toml')`, the picture's own folder and name, with no check for a file
   there. The canvas then loaded that file as if the player had opened it.
 - **Fix** (the owner, 2026-12-17, option B: convert outside the player's folders; asking before
-  overwriting and picking a free name were rejected):
-  - `FileIOManager.converted_picture` converts in a new folder in Python's temporary folder and
-    removes it on leaving, whether the load worked or raised. `convert_png_to_bitmappy` takes the
-    folder to write in (`destination_folder`) and never derives one from the picture.
+  overwriting and picking a free name were rejected. Then, on the review's recommendation, the
+  owner chose the stricter form: in memory, with no temporary file):
+  - `FileIOManager.converted_picture` returns the sprite file's text, converted and checked in
+    memory (`convert_png_to_bitmappy` and `_validate_toml_content` work on text). Nothing is
+    written anywhere until the player saves. The first version of the fix converted in a folder
+    in Python's temporary folder and removed it afterwards.
   - Every way a picture arrives goes through the canvas's load (`_load_sprite_from_file`): a drop on
     the canvas hands the picture to it as Load does, instead of converting on its own first. The
-    canvas reads the converted text and loads it with `load_text`, named by the picture, so no
-    message and no `source_path` names the removed file.
+    canvas loads the converted text with `load_text`, named by the picture, so the sprite has no
+    `source_path`.
   - The sprite opens with no file name, as after File > New: quitting without a change asks nothing,
     as before, since the picture is still where it was; Save asks for a name, its box empty.
   - A picture dropped on a film strip, on a frame or off the frames (a new frame), was already
@@ -32,9 +34,11 @@
 - **Tests**: `TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt` in
   `src/apps/bitmappy/tests/test_bitmappy_file_io.py`: for each way in, the sprite beside the picture
   stays byte-identical, nothing new appears in its folder, the canvas shows the picture, and nothing
-  is left in the temporary folder, also after a conversion refused after writing and after a `.png`
-  that is no picture; the loaded sprite has no `source_path` and is named by the picture, never the
-  removed file; the film strip drops, on a frame and off the frames; Save's box after a picture.
+  is left in the temporary folder, also after a conversion its check refuses and after a `.png`
+  that is no picture; from the editor's start to the picture on its canvas no file is opened to
+  write in any folder (`test_opening_a_picture_writes_no_file_anywhere`, every route Python writes
+  by: `io.open` and `os.open`); the loaded sprite has no `source_path` and is named by the
+  picture; the film strip drops, on a frame and off the frames; Save's box after a picture.
 - **Test gap**: the conversion tests asserted the beside-the-picture file as the intended result
   (`assert output_path == str(tmp_path / 'two.toml')`), each in an empty folder, so none had a sprite
   of the same name to lose, and none looked at the folder afterwards.
