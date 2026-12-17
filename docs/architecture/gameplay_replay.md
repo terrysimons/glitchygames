@@ -1415,6 +1415,8 @@ self.all_sprites.add(ghost)            # never to a collision group
   Hide it with `ghost.hidden = True` (the game's own flag, as for every world sprite). With
   nothing to show (before the track's first sample, or a sample the game had hidden) its image
   is empty, so the engine culls it.
+- A click, a release, a drag or a drop over a ghost goes to what is below it: a ghost takes no
+  input.
 - A ghost in `all_sprites` is in a recording's sprite trace like any sprite. Store tracks in
   saves: a replay serves the saves the recording saw, so a session with a ghost replays
   exactly.

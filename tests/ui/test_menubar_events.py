@@ -537,6 +537,32 @@ class TestMenuHandlersIgnoreOtherSprites:
         assert stranger.handlers_called == []
         assert _menu_events_posted() == []
 
+    @pytest.mark.parametrize(
+        'handler_name',
+        [
+            'on_mouse_motion_event',
+            'on_mouse_enter_event',
+            'on_mouse_exit_event',
+            'on_left_mouse_button_down_event',
+            'on_left_mouse_button_up_event',
+        ],
+    )
+    @pytest.mark.parametrize('make_menu', ['menubar', 'menu_item'])
+    def test_a_sprite_with_no_handlers_over_a_menu_is_not_there(self, make_menu, handler_name):
+        """A menu shares the scene's group, so a replay's ghost can lie over it: no name, no event.
+
+        bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md.
+        """
+        menubar = _create_menubar()
+        menu = menubar if make_menu == 'menubar' else _create_menu_item(menubar.all_sprites)
+        plain_sprite = pygame.sprite.DirtySprite(menubar.all_sprites)
+        plain_sprite.image = pygame.Surface((20, 20))
+        plain_sprite.rect = pygame.Rect(self.STRANGER_RECT)
+
+        getattr(menu, handler_name)(_mouse_event(self.STRANGER_POSITION, pygame.MOUSEBUTTONUP))
+
+        assert _menu_events_posted() == []
+
 
 class TestMenuItemWithoutGroups:
     """A MenuItem made without groups gets a group of its own."""

@@ -264,6 +264,16 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
   early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
   scene's (the bug record above). A recording from before key codes were recorded plays as it did.
+- ~~**A mouse release, drag or drop over a replay's ghost crashes the game**~~ Fixed 2026-12-16: the hit
+  test leaves out a sprite with no mouse handlers
+  (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
+- **A ghost still takes the mouse focus** (found 2026-12-16): the mouse manager gives the focus and the
+  motion to the topmost sprite under the pointer, and a ghost can be that one, so a widget below it
+  loses the hover. Fix: `collided_sprites` (`src/glitchygames/events/mouse.py`) uses
+  `sprites_under_pointer`, as the scene does. It waits for the owner, because an existing test says the
+  focus goes to a sprite with no handlers
+  (`test_a_sprite_without_mouse_handlers_under_the_pointer_is_left_alone` in
+  `tests/events/test_mouse_events.py`).
 - **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
   `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
   `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a

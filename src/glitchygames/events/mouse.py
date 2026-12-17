@@ -524,8 +524,9 @@ def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -
     """Call a sprite's mouse handler, if it has one.
 
     Every RootSprite has them all (silent by default), but a scene may hold a plain pygame
-    sprite (a replay's ghost is one): it gets no call it lacks, as the scene's click dispatch
-    already skips them. The pointer over a sprite without handlers once ended the game.
+    sprite (a replay's ghost is one): it gets no call it lacks. The scene's presses, releases,
+    drags and drops never find such a sprite (``sprites_under_pointer``). The pointer over a
+    sprite without handlers once ended the game.
 
     Args:
         sprite: The sprite under the pointer, or the one leaving or taking the focus.
@@ -536,6 +537,52 @@ def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -
     handler = getattr(sprite, handler_name, None)
     if handler is not None:
         handler(*arguments)
+
+
+# Every mouse handler a RootSprite carries, by name
+MOUSE_HANDLER_NAMES = tuple(sorted(MouseEvents.__abstractmethods__))
+
+
+def takes_mouse_events(sprite: object) -> bool:
+    """Whether a sprite has any mouse handler, so the pointer can be over it.
+
+    Every ``RootSprite`` has them all. A plain pygame sprite with none (a replay's ghost,
+    glitchygames/replay/ghosts.py) is only drawn: to the mouse it is not there.
+
+    Args:
+        sprite: The sprite to check.
+
+    Returns:
+        bool: True if the sprite has at least one mouse handler.
+
+    """
+    return isinstance(sprite, MouseEvents) or any(
+        hasattr(sprite, handler_name) for handler_name in MOUSE_HANDLER_NAMES
+    )
+
+
+def sprites_under_pointer(
+    *, group: pygame.sprite.AbstractGroup[Any], pos: tuple[int, int]
+) -> list[Any]:
+    """Return the sprites at a position that the mouse can touch, the lowest first.
+
+    The hit test of the scene's presses, releases, drags and drops, and of the menus. A sprite
+    with no mouse handlers is left out here, so it gets none of them and no dispatcher has to look
+    for a missing handler (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md). The
+    mouse manager's focus and motion use ``collided_sprites``, which still finds it.
+
+    Args:
+        group: The sprites to look in.
+        pos: The position, in the group's screen coordinates.
+
+    Returns:
+        list: The sprites there that take mouse events, in the group's drawing order.
+
+    """
+    touched: list[Any] = pygame.sprite.spritecollide(
+        sprite=MousePointer(pos=pos), group=group, dokill=False
+    )
+    return [sprite for sprite in touched if takes_mouse_events(sprite)]
 
 
 def collided_sprites(scene: object, event: HashableEvent, index: int | None = None) -> list[Any]:

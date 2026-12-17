@@ -1152,6 +1152,11 @@ changes, the one left gets `on_mouse_unfocus_event(event)` and the one entered
 `on_mouse_focus_event(event, current_focus)`, before it gets the motion (the proxy's
 `current_focus` and `previous_focus` hold them).
 
+A sprite with no mouse handlers at all, such as a replay's ghost, is not there for a press, a
+release, a drag or a drop: `sprites_under_pointer()` (`src/glitchygames/events/mouse.py`), the hit
+test of `Scene.sprites_at_position()` and of the menus, leaves it out, and what is below gets the
+event. The motion's focus still goes to it, so a widget below one loses the hover.
+
 ## Keyboard Chord Detection
 
 The `KeyboardEventManager` tracks all currently pressed keys and emits
